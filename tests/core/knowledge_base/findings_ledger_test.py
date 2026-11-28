@@ -403,6 +403,33 @@ class FindingCheckIdTest(_LedgerTestCase):
         checked = [f for f in findings if f.entry.get("check_id")]
         self.assertTrue(all("note" not in f.entry for f in checked))
 
+    def test_repeat_check_write_leaves_a_title_naming_two_checks(self):
+        for check_id in ("CVE-2023-0286", "CVE-2022-3602"):
+            self._add(
+                LedgerSection.FINDINGS,
+                {"title": "Outdated OpenSSL", "check_id": check_id, "host": "web"},
+            )
+        note = self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Outdated OpenSSL", "host": "web", "note": "which one?"},
+        )
+
+        self._add(
+            LedgerSection.FINDINGS,
+            {
+                "title": "Outdated OpenSSL",
+                "check_id": "CVE-2023-0286",
+                "host": "web",
+                "severity": "high",
+            },
+        )
+
+        findings = self._findings()
+        self.assertEqual(len(findings), 3)
+        self.assertIn(note, [f.id for f in findings])
+        checked = [f for f in findings if f.entry.get("check_id")]
+        self.assertTrue(all("note" not in f.entry for f in checked))
+
     def test_check_key_never_matches_a_title_spelling_it(self):
         legacy = self._add(
             LedgerSection.FINDINGS,
@@ -507,6 +534,17 @@ class FindingCheckIdTest(_LedgerTestCase):
             )
 
         self._add(LedgerSection.HOSTS, {"ip": "10.0.0.9", "hostname": "web"})
+        self.assertEqual(len(self._findings()), 3)
+
+        self._add(
+            LedgerSection.FINDINGS,
+            {
+                "title": "Outdated OpenSSL",
+                "check_id": "CVE-2022-3602",
+                "host": "10.0.0.9",
+                "severity": "high",
+            },
+        )
 
         findings = self._findings()
         self.assertEqual(len(findings), 3)

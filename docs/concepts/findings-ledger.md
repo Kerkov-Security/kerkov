@@ -114,9 +114,10 @@ as `Check:backup`, stays its own finding. The title form stays an alias, so a
 finding recorded before its check was known folds into the checked row, and a
 later title-only write still enriches it. A title alias never joins two findings
 with different `check_id`s; a title-only write that matches several checked
-findings joins none of them. The retroactive fold after a linking hosts write
-follows the same rules. Without a `check_id`, a reworded title is still a second
-row.
+findings joins none of them, and while its title names more than one check on
+the machine, writing either check again leaves it separate. The retroactive fold
+after a linking hosts write follows the same rules. Without a `check_id`, a
+reworded title is still a second row.
 
 SSH credentials with an explicit `port` keep that port in their identity. Two
 containers published on different ports of the same host therefore retain

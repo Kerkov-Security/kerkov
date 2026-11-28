@@ -150,6 +150,10 @@ def _row_addresses(section: LedgerSection, row: sqlite3.Row) -> Set[str]:
     return addresses(addressed_names(section, _decode_entry(row["entry"])))
 
 
+def _row_checks(row: sqlite3.Row) -> Set[str]:
+    return finding_checks(_decode_entry(row["entry"]))
+
+
 def _consistent_rows(
     matched: Sequence[sqlite3.Row],
     exact_rows: Sequence[sqlite3.Row],
@@ -1139,7 +1143,7 @@ class EngagementKnowledgeBase:
         so the rows are folded into one and promoted to the canonical key.
 
         Hosts, services and findings also match rows naming the same machine by
-        another recorded name (`_host_matched_rows`) and are keyed on the merged
+        another recorded name (`_host_folded_rows`) and are keyed on the merged
         entry; a hosts write that links two names refolds rows split across them.
 
         `engagement_id` is set on insert only and records the first
@@ -1166,14 +1170,8 @@ class EngagementKnowledgeBase:
                         (section.value, *keys),
                     ).fetchall()
                     if section in HOST_KEYED_SECTIONS:
-                        rows = sorted(
-                            [
-                                *rows,
-                                *self._host_matched_rows(
-                                    conn, section, payload, keys, rows
-                                ),
-                            ],
-                            key=lambda row: int(row["id"]),
+                        rows = self._host_folded_rows(
+                            conn, section, payload, keys, rows
                         )
                     if rows:
                         # A Docker observation replaces its complete snapshot,
@@ -1295,7 +1293,7 @@ class EngagementKnowledgeBase:
             (_decode_entry(row["entry"]) for row in hosts), write
         )
 
-    def _host_matched_rows(
+    def _host_folded_rows(
         self,
         conn: sqlite3.Connection,
         section: LedgerSection,
@@ -1303,14 +1301,17 @@ class EngagementKnowledgeBase:
         keys: Sequence[str],
         exact_rows: Sequence[sqlite3.Row],
     ) -> List[sqlite3.Row]:
-        """Rows recording the same fact under another name of the same machine.
+        """The rows a write folds: key matches plus the same fact by another name.
 
         A stored row answers to every form its merged fields link and to the
         names hosts entries pin to one address, not only to its `dedup_key`.
-        Exact key matches always fold, since the key is unique; matches through
+        Exact key matches fold, since the key is unique; matches through
         another name are dropped when they would join two different IP addresses
         or two findings with different `check_id`s, or leave a name they
-        recorded, which profiles select on, unstated.
+        recorded, which profiles select on, unstated. A finding without a
+        `check_id` stays out of a checked write, even by exact title key, while
+        its title also names another check on the machine, as the retroactive
+        fold leaves it.
         """
         claims = self._host_claims(conn, write=(section, payload))
         wanted = set(keys) | host_keyed_identity(section, payload, claims)
@@ -1325,6 +1326,15 @@ class EngagementKnowledgeBase:
             and host_keyed_identity(section, _decode_entry(row["entry"]), claims)
             & wanted
         ]
+        if section is LedgerSection.FINDINGS:
+            # Only a title key matches a different check, so several checks mean
+            # the title names more than one; a title-only note could be either.
+            claimed = finding_checks(payload).union(
+                *(_row_checks(row) for row in [*exact_rows, *matched])
+            )
+            if finding_checks(payload) and len(claimed) > 1:
+                exact_rows = [row for row in exact_rows if _row_checks(row)]
+                matched = [row for row in matched if _row_checks(row)]
         matched = _consistent_rows(
             matched,
             exact_rows,
@@ -1334,21 +1344,18 @@ class EngagementKnowledgeBase:
         if section is LedgerSection.FINDINGS:
             # A title alias must not join two findings with different checks.
             matched = _consistent_rows(
-                matched,
-                exact_rows,
-                finding_checks(payload),
-                lambda row: finding_checks(_decode_entry(row["entry"])),
+                matched, exact_rows, finding_checks(payload), _row_checks
             )
         if not matched:
-            return []
+            return list(exact_rows)
         folded = sorted([*exact_rows, *matched], key=lambda row: int(row["id"]))
         if dropped_names(
             section,
             (_decode_entry(row["entry"]) for row in matched),
             _fold_entries(section, folded, payload),
         ):
-            return []
-        return matched
+            return list(exact_rows)
+        return folded
 
     def _refold_host_dependents(
         self, conn: sqlite3.Connection, host_id: int, now: str
