@@ -167,8 +167,9 @@ exactly one IP — including rows already recorded before that host entry. The
 merged row keeps the hostname in `host` and the address in `ip`, so profiles for
 either name still include it; rows that would lose a name (two hostnames on one
 IP) stay separate. A hostname recorded against several IPs links none of them,
-and nothing is inferred from DNS or similar names. Findings with different titles
-stay separate.
+and nothing is inferred from DNS or similar names. IP addresses compare in
+canonical form (`2001:0db8::1` matches `2001:db8::1`) while entries keep the spelling
+they were written with. Findings with different titles stay separate.
 
 For the fact sections, ownership and evidence merge as follows:
 

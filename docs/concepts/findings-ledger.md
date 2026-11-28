@@ -99,6 +99,12 @@ when it would join two different IP addresses. Rows that matched the write's
 exact key still fold, as before. Merged rows are keyed on what the merged entry
 says, so a hostname-only write cannot re-key a host its IP identifies.
 
+Names compare case-insensitively, and IP addresses compare in canonical form,
+so `2001:db8::1` and `2001:0db8:0:0:0:0:0:1` are one machine. Entries keep the
+spelling they were written with; only keys and comparisons use the canonical form.
+A row stored under another spelling's key is still found, and re-keyed when it is
+next written.
+
 Folding is one-way: removing the hosts entry that linked two names does not split
 rows already merged. Findings still match on their title, so a reworded title is
 a second row.
