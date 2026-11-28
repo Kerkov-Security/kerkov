@@ -291,6 +291,55 @@ class HostIdentityTest(_LedgerTestCase):
         self.assertEqual([e.id for e in entries], [service_id])
         self.assertEqual(entries[0].entry["host"], "dc01")
 
+    def test_ipv6_spellings_of_one_address_are_one_machine(self):
+        host_id = self._add(
+            LedgerSection.HOSTS, {"ip": "2001:db8::1", "hostname": "web01"}
+        )
+        self._add(
+            LedgerSection.HOSTS,
+            {"ip": "2001:0DB8:0:0:0:0:0:1", "hostname": "web01", "os": "Linux"},
+        )
+        service_id = self._add(
+            LedgerSection.SERVICES, {"host": "web01", "port": "443", "service": "https"}
+        )
+        self._add(
+            LedgerSection.SERVICES,
+            {"host": "2001:0db8::0001", "port": "443", "version": "nginx"},
+        )
+
+        hosts = self._entries(LedgerSection.HOSTS)
+        self.assertEqual([e.id for e in hosts], [host_id])
+        self.assertEqual(hosts[0].entry["os"], "Linux")
+        services = self._entries(LedgerSection.SERVICES)
+        self.assertEqual([e.id for e in services], [service_id])
+        self.assertEqual(services[0].entry["host"], "web01")
+        self.assertEqual(services[0].entry["ip"], "2001:0db8::0001")
+        self.assertEqual(services[0].entry["version"], "nginx")
+
+    def test_row_keyed_on_an_uncanonical_address_is_found_and_rekeyed(self):
+        spelled = "2001:0db8:0:0:0:0:0:1"
+        stored_id = _run(
+            self.kb.add_ledger_entry(
+                engagement_id="root-1",
+                section=LedgerSection.SERVICES,
+                entry={"host": spelled, "port": "443", "service": "https"},
+                dedup_key=f"{spelled}:443",
+            )
+        )
+        self._add(
+            LedgerSection.SERVICES, {"host": "2001:db8::1", "port": "443", "v": "2"}
+        )
+
+        services = self._entries(LedgerSection.SERVICES)
+        self.assertEqual([e.id for e in services], [stored_id])
+        self.assertEqual(services[0].entry["service"], "https")
+        conn = sqlite3.connect(str(kb_path_for(self.tmpdir, "root-1")))
+        self.addCleanup(conn.close)
+        (key,) = conn.execute(
+            "SELECT dedup_key FROM ledger_entries WHERE id = ?", (stored_id,)
+        ).fetchone()
+        self.assertEqual(key, "2001:db8::1:443")
+
     def test_hostname_on_two_addresses_joins_neither(self):
         self._add(LedgerSection.HOSTS, {"ip": "10.0.0.5", "hostname": "www"})
         self._add(LedgerSection.HOSTS, {"ip": "10.0.0.6", "hostname": "www"})

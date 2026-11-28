@@ -45,6 +45,23 @@ def _norm(value: str) -> str:
     return value.lower().strip()
 
 
+def _machine_name(value: str) -> str:
+    """A host name or address for comparison: lowercased, addresses canonical.
+
+    One IPv6 address has many spellings (`2001:db8::1`, `2001:0db8:0:0:0:0:0:1`);
+    comparing them as text would split one machine into several.
+    """
+    name = _norm(value)
+    try:
+        return str(ip_address(name))
+    except ValueError:
+        return name
+
+
+def _machine_field(entry: Dict[str, Any], key: str) -> str:
+    return _machine_name(field_text(entry, key))
+
+
 # Title and hash keys for findings are lowercase, so no free-text title, however
 # it is spelled, can produce a key in this namespace.
 _CHECK_KEY_PREFIX = "CHECK:"
@@ -122,14 +139,14 @@ def ledger_identity(
         return ContainerObservation.model_validate(entry).identity(), []
     aliases: List[str] = []
     if section is LedgerSection.HOSTS:
-        ip = field_text(entry, "ip")
-        hostname = field_text(entry, "hostname")
+        ip = _machine_field(entry, "ip")
+        hostname = _machine_field(entry, "hostname")
         identity = ip or hostname
         if ip and hostname:
             aliases.append(hostname)
     elif section is LedgerSection.SERVICES:
-        host = field_text(entry, "host")
-        ip = field_text(entry, "ip")
+        host = _machine_field(entry, "host")
+        ip = _machine_field(entry, "ip")
         port = field_text(entry, "port")
         identity = f"{host or ip}:{port}" if (host or ip) and port else ""
         if host and ip and host != ip:
@@ -159,8 +176,8 @@ def ledger_identity(
             aliases = [f"{alias}:port={port}" for alias in aliases] + portless_keys
     elif section is LedgerSection.FINDINGS:
         title = field_text(entry, "title")
-        host = field_text(entry, "host")
-        ip = field_text(entry, "ip")
+        host = _machine_field(entry, "host")
+        ip = _machine_field(entry, "ip")
         check_id = field_text(entry, "check_id")
         identity = f"{title}@{host}" if title else ""
         both_names = bool(host and ip and host != ip)
@@ -193,7 +210,7 @@ def addressed_names(section: LedgerSection, entry: Dict[str, Any]) -> Set[str]:
         LedgerSection.SERVICES: ("host", "ip"),
         LedgerSection.FINDINGS: ("host", "ip"),
     }.get(section, ())
-    return {_norm(field_text(entry, f)) for f in fields if field_text(entry, f)}
+    return {_machine_field(entry, f) for f in fields if field_text(entry, f)}
 
 
 def addresses(names: Iterable[str]) -> Set[str]:
@@ -212,7 +229,7 @@ def _newest_form(entries: Sequence[Dict[str, Any]], names: Set[str]) -> str:
     """How the newest entry naming one of `names` wrote it."""
     for entry in reversed(entries):
         for field in ("host", "ip"):
-            if _norm(field_text(entry, field)) in names:
+            if _machine_field(entry, field) in names:
                 return field_text(entry, field)
     return ""
 
@@ -235,9 +252,9 @@ def keep_machine_names(
     if len(ips) != 1 or not hostnames:
         return merged
     kept = dict(merged)
-    if _norm(field_text(merged, "host")) not in hostnames:
+    if _machine_field(merged, "host") not in hostnames:
         kept["host"] = _newest_form(entries, hostnames)
-    if _norm(field_text(merged, "ip")) not in ips:
+    if _machine_field(merged, "ip") not in ips:
         kept["ip"] = _newest_form(entries, ips)
     return kept
 
@@ -265,7 +282,7 @@ class HostClaims:
     def __init__(self, pairs: Iterable[Tuple[str, str]] = ()) -> None:
         ips_by_name: Dict[str, Set[str]] = defaultdict(set)
         for ip, hostname in pairs:
-            ip, hostname = _norm(ip), _norm(hostname)
+            ip, hostname = _machine_name(ip), _machine_name(hostname)
             if ip and hostname and ip != hostname:
                 ips_by_name[hostname].add(ip)
         self._pinned = {
