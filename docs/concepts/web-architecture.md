@@ -61,6 +61,17 @@ received reports available for inspection.
 - `kerkov.core.conversation_engine` remains the shared orchestration loop for
   CLI, agents, and web.
 
+Daphne runs Channels on Twisted's asyncio reactor, which needs a selector event
+loop. On Windows that loop has no subprocess transport, so
+`asyncio.create_subprocess_exec` raises `NotImplementedError`. When a WebSocket
+connects, `ensure_subprocess_support()` (`core/process/subprocess_support.py`)
+gives such a loop asyncio's subprocess transport backed by `subprocess.Popen`,
+with a thread per pipe and an exit watcher. Playwright, Docker, Compose, OpenGrep,
+non-PTY `exec` and other `asyncio.create_subprocess_*` callers then keep their
+timeouts, cancellation and process-tree cleanup without changes. Loops that
+already support subprocesses, including POSIX loops and the CLI's Proactor loop,
+are left untouched.
+
 ## Event Contract
 
 Browser events use this envelope:
@@ -85,7 +96,9 @@ Initial event families:
 - `agent.updated`, `agents.reset`
 - `agent.output`, `agent.message_sent`, `agent.stopped`, `agent.control_error`
 - `inventory.snapshot`, `inventory.saved`, `inventory.evidence`, `inventory.profile`, `inventory.profile_evidence`, `inventory.error`
-- `mcp.status`, `mcp.error`, `mcp.result` (the outcome of a `/mcp` command)
+- `mcp.status`, `mcp.error`, `mcp.result` (the outcome of a `/mcp` command;
+  `view` is `status` or `list` when the browser should draw the reply from the
+  status it carries, otherwise `message`)
 - `approval.request`, `approval.auto`
 - `token.usage`
 - `mode.info`, `mode.changed`
@@ -112,7 +125,13 @@ Browser-to-server messages currently include:
 
 Server acknowledgements include:
 
-- `user.message.accepted` (includes server-classified `stoppable`), `user.message.rejected`, `user.message.complete`
+- `user.message.accepted` (includes server-classified `stoppable`), `user.message.rejected`, `user.message.complete`.
+  Only local commands are unstoppable. Every event a local command emits in
+  answer carries `reply_to` with that command's `message_id`. The browser draws
+  the `settings.*`, `mode.*`, `mcp.result` and `error` events whose `reply_to`
+  matches a command typed in the composer as a reply card. Events without it,
+  such as a picker change made while a slow command is still running, stay
+  activity.
 - `user.message.stopping`, `user.message.stop_rejected`
 - `approval.resolved`, `approval.rejected`
 - `approval.cancelled`
@@ -135,7 +154,11 @@ tables and strikethrough, single newlines kept as line breaks), and the browser
 swaps it in when the message completes. Resumed history rows for assistant
 messages carry the same field, and its length counts toward the history page
 budget; a row whose rendering would not fit even an empty page is sent as
-plain text instead, so pagination always advances. Model text is partly
+plain text instead, so pagination always advances. Resumed tool rows carry
+`status` (`succeeded`, `failed`, `not_completed`, or `unknown` for resume's
+missing-result notice) and, when the calling assistant turn names it,
+`tool_name`; the browser renders them as saved activity groups that live
+activity trimming skips. Model text is partly
 attacker-influenced through prompt injection, and the page also hosts the
 approval tray, so the renderer escapes raw HTML, links only URLs that pass
 `markdown-it`'s scheme check (no `javascript:`, `vbscript:`, `file:` or
@@ -379,8 +402,11 @@ capped at 50,000 characters. Preview capture does not execute page JavaScript or
 replace the agent's element refs. `browser.changed` invalidates the preview after
 tool actions; it is not a continuous video stream. There is at most one browser
 request task per connection. Preview requests time out after five seconds; operator
-actions after forty seconds, including their refreshed preview. Approval
-responses and Stop remain responsive. Target text uses `textContent`; only inline
+actions after forty seconds, including their refreshed preview. A failure or
+expired deadline answers the request with `browser.error`; a failed start carries
+the first line of the tool's launch error. The panel keeps action errors in an
+alert after its follow-up refresh and reports its own timeout if no reply arrives
+within 45 seconds. Approval responses and Stop remain responsive. Target text uses `textContent`; only inline
 JPEG data reaches the preview image, and target pages are never embedded as iframes.
 
 `browser.action` requires the current context token and validates a bounded,

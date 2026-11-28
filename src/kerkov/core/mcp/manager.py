@@ -27,7 +27,6 @@ from typing import (
 from kerkov.core.credentials import CredentialManager, credential_spec_for_env_var
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.mcp.config import (
-    HTTP,
     McpConfig,
     McpConfigError,
     McpServerConfig,
@@ -43,7 +42,9 @@ from kerkov.core.mcp.connection import (
     HttpClientFactory,
     McpCallError,
     McpConnection,
+    McpToolInfo,
     McpUnavailableError,
+    list_all_tools,
     require_sdk,
 )
 from kerkov.core.mcp.naming import map_tool_names
@@ -52,10 +53,21 @@ from kerkov.core.mcp.oauth import (
     CredentialTokenStorage,
     LoginCancelled,
     LoopbackAuthorization,
+    build_machine_provider,
     build_oauth_provider,
     forget_login,
 )
-from kerkov.tools.mcp.mcp_tool import McpTool, SchemaNotRepresentableError
+from kerkov.tools.mcp.mcp_tool import (
+    McpServerTool,
+    McpTool,
+    SchemaNotRepresentableError,
+    TrustedMcpTool,
+)
+from kerkov.tools.mcp.resource_tool import (
+    RESOURCE_TOOL_SUFFIX,
+    McpResourceTool,
+    TrustedMcpResourceTool,
+)
 
 logger = get_logger("McpManager")
 
@@ -63,8 +75,10 @@ PLAINTEXT_OAUTH = (
     "OAuth would send a bearer token in the clear to a non-loopback host; "
     "use an https url"
 )
+MACHINE_AUTH = "oauth: client credentials"
 
 _CREDENTIAL_NAME = re.compile(r"[A-Z_][A-Z0-9_]*")
+_MAX_PROMPT_PAGES = 20
 
 ClientFactoryProvider = Callable[[ResolvedServer], Optional[ClientFactory]]
 
@@ -78,10 +92,40 @@ class ServerStatus:
     enabled: bool
     state: str
     auth: str
+    trusted: bool = False
+    resources: Optional[str] = None
+    watch: Optional[str] = None
     advertised: Optional[int] = None
     exposed: Optional[int] = None
     skipped: List[Tuple[str, str]] = field(default_factory=list)
     tools: Dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PromptArgument:
+    name: str
+    description: str = ""
+    required: bool = False
+
+
+@dataclass(frozen=True)
+class PromptInfo:
+    """One prompt template a server offers, for `/mcp prompts`."""
+
+    server: str
+    name: str
+    description: str = ""
+    arguments: Tuple[PromptArgument, ...] = ()
+
+    @property
+    def required(self) -> Tuple[str, ...]:
+        return tuple(arg.name for arg in self.arguments if arg.required)
+
+
+@dataclass(frozen=True)
+class PromptListing:
+    prompts: Tuple[PromptInfo, ...] = ()
+    errors: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -109,6 +153,9 @@ class _Server:
     config: McpServerConfig
     connection: Optional[McpConnection] = None
     tools: List[McpTool] = field(default_factory=list)
+    resource_tool: Optional[McpResourceTool] = None
+    discovered: List[McpToolInfo] = field(default_factory=list)
+    stale: bool = False
     advertised: Optional[int] = None
     skipped: List[Tuple[str, str]] = field(default_factory=list)
     error: Optional[str] = None
@@ -244,11 +291,6 @@ class McpManager:
         server.disconnected = False
         server.skipped = []
         server.advertised = None
-        if not server.config.supported:
-            server.error = (
-                f"the {server.config.transport!r} transport is not supported yet"
-            )
-            return server.error
         try:
             if self._client_factory_provider is None:
                 require_sdk()
@@ -263,14 +305,15 @@ class McpManager:
         except (McpUnavailableError, McpConfigError) as exc:
             server.error = str(exc)
             return server.error
-        server.auth = _auth_label(resolved)
+        machine = server.config.oauth.machine
+        server.auth = MACHINE_AUTH if machine else _auth_label(resolved)
         # Emitted here rather than carried on the status row: by the time a
         # caller could read a row, the header has already gone over the wire.
         for warning in resolved.warnings:
             self._warn(warning)
-        storage = self._oauth_storage(server.config, resolved)
+        storage = None if machine else self._oauth_storage(server.config, resolved)
         auth, marker = None, None
-        if storage is not None and (login or storage.stored().logged_in):
+        if machine or (storage is not None and (login or storage.stored().logged_in)):
             # Checked on the resolved URL: a `${KEY}` placeholder hides the scheme
             # from the parse-time warning, and the provider's `Authorization`
             # header is not one of the configured ones that warning sees.
@@ -278,9 +321,16 @@ class McpManager:
                 server.auth = "oauth: refused"
                 server.error = PLAINTEXT_OAUTH
                 return server.error
-            auth, marker = build_oauth_provider(
-                server.config, resolved.url or "", storage, login
-            )
+            try:
+                if storage is not None:
+                    auth, marker = build_oauth_provider(
+                        server.config, resolved.url or "", storage, login
+                    )
+                else:
+                    auth, marker = build_machine_provider(server.config, resolved)
+            except McpConfigError as exc:
+                server.error = str(exc)
+                return server.error
 
         factory = (
             self._client_factory_provider(resolved)
@@ -292,8 +342,14 @@ class McpManager:
             client_factory=factory,
             http_client_factory=self._http_client_factory,
             auth=auth,
+            on_tools_changed=(
+                (lambda: self._mark_stale(key))
+                if server.config.tools_list_changed
+                else None
+            ),
         )
         server.connection = connection
+        server.stale = False
         try:
             # A login waits on the operator's browser, not just the server.
             timeout = LOGIN_TIMEOUT_SECONDS if login else CONNECT_TIMEOUT_SECONDS
@@ -312,10 +368,21 @@ class McpManager:
                 server.error = f"login required; run `/mcp login {key}`"
             return server.error
         if auth is not None:
-            server.auth = "oauth: logged in"
+            server.auth = MACHINE_AUTH if machine else "oauth: logged in"
         server.login_marker = marker
+        server.discovered = discovered
         server.advertised = len(discovered)
         server.tools = self._build_tools(server, discovered)
+        if server.config.resources and await _offers_resources(connection):
+            resource_class = (
+                TrustedMcpResourceTool if server.config.trusted else McpResourceTool
+            )
+            server.resource_tool = resource_class(
+                name=resource_tool_name(key),
+                server_key=key,
+                request=self._resource_request,
+                timeout_seconds=server.config.timeout_seconds,
+            )
         logger.info(
             "MCP server %s connected: %d tools advertised, %d exposed",
             key,
@@ -327,7 +394,7 @@ class McpManager:
     async def logout(self, key: str) -> LogoutResult:
         """Forget a server's OAuth tokens and registration, and disconnect it."""
         server = self._servers.get(key)
-        if server is None or server.config.transport != HTTP:
+        if server is None or not server.config.remote:
             return LogoutResult(applies=False)
         await self.disconnect(key)
         # By server name, not by resolved URL: a missing `${KEY}` placeholder must
@@ -353,10 +420,15 @@ class McpManager:
         server = self._servers.get(key)
         if server is None:
             return f"no server named {key!r} in {self.config_path}"
-        if server.config.transport != HTTP:
-            return "OAuth applies only to http servers"
+        if not server.config.remote:
+            return "OAuth applies only to http and sse servers"
         if _sends_authorization(server.config):
             return "this server already sends an Authorization header"
+        if server.config.oauth.machine:
+            return (
+                f"this server uses the {server.config.oauth.grant} grant, which "
+                f"needs no login; `/mcp connect {key}` fetches a token"
+            )
         return None
 
     def login_problem(self, key: str) -> Optional[str]:
@@ -377,6 +449,7 @@ class McpManager:
             return False
         connection, server.connection = server.connection, None
         server.tools = []
+        server.resource_tool = None
         server.disconnected = True
         await connection.close()
         return True
@@ -389,6 +462,46 @@ class McpManager:
             return_exceptions=True,
         )
 
+    async def apply_tool_changes(self) -> List[str]:
+        """Refetch the tools of servers that announced a change; returns those that did.
+
+        Front ends call this at a turn boundary, never mid-turn, and re-register
+        when the answer is not empty: the advertised list is the cached prefix.
+        """
+        changed: List[str] = []
+        for key in sorted(self._servers):
+            server = self._servers[key]
+            if not server.stale or server.connection is None:
+                continue
+            server.stale = False
+            try:
+                discovered = await server.connection.request(
+                    list_all_tools, CONNECT_TIMEOUT_SECONDS
+                )
+            except McpCallError as exc:
+                server.stale = True
+                logger.warning("MCP server %s: tools not refetched: %s", key, exc)
+                continue
+            if discovered == server.discovered:
+                continue
+            server.discovered = discovered
+            server.advertised = len(discovered)
+            server.skipped = []
+            server.tools = self._build_tools(server, discovered)
+            changed.append(key)
+            logger.info(
+                "MCP server %s changed its tools: %d advertised, %d exposed",
+                key,
+                len(discovered),
+                len(server.tools),
+            )
+        return changed
+
+    def _mark_stale(self, key: str) -> None:
+        server = self._servers.get(key)
+        if server is not None:
+            server.stale = True
+
     def cancel_inflight(self) -> int:
         """Cancel running calls but keep connections (engagement switches)."""
         return sum(
@@ -397,9 +510,13 @@ class McpManager:
             if server.connection is not None
         )
 
-    def tools(self) -> List[McpTool]:
+    def tools(self) -> List[McpServerTool]:
         """Every exposed tool, in a stable order for the cached prompt prefix."""
-        tools = [tool for server in self._servers.values() for tool in server.tools]
+        tools: List[McpServerTool] = []
+        for server in self._servers.values():
+            tools.extend(server.tools)
+            if server.resource_tool is not None:
+                tools.append(server.resource_tool)
         return sorted(tools, key=lambda tool: tool.name)
 
     def status(self) -> List[ServerStatus]:
@@ -421,6 +538,15 @@ class McpManager:
                     enabled=server.config.enabled,
                     state=state,
                     auth=server.auth,
+                    trusted=server.config.trusted,
+                    resources=(
+                        server.resource_tool.name if server.resource_tool else None
+                    ),
+                    watch=(
+                        server.connection.watch
+                        if server.connection is not None
+                        else None
+                    ),
                     advertised=server.advertised,
                     exposed=(
                         len(server.tools) if server.advertised is not None else None
@@ -446,16 +572,103 @@ class McpManager:
         server = self._servers.get(key)
         return server.config if server else None
 
+    async def list_prompts(self, key: Optional[str] = None) -> PromptListing:
+        """Every connected server's prompts, listed live: they never reach the prefix.
+
+        A server that does not offer prompts is left out, unless it was named.
+        """
+        keys = [key] if key is not None else sorted(self._servers)
+        prompts: List[PromptInfo] = []
+        errors: Dict[str, str] = {}
+        for server_key in keys:
+            server = self._servers.get(server_key)
+            if server is None or server.connection is None:
+                if key is not None:
+                    errors[server_key] = "not connected"
+                continue
+            if "prompts" not in server.connection.capabilities:
+                if key is not None:
+                    errors[server_key] = "offers no prompts"
+                continue
+            try:
+                prompts.extend(await self._server_prompts(server))
+            except McpCallError as exc:
+                errors[server_key] = str(exc)
+        return PromptListing(prompts=tuple(prompts), errors=errors)
+
+    async def get_prompt(
+        self, key: str, name: str, arguments: Mapping[str, str]
+    ) -> Any:
+        """The SDK's `GetPromptResult` for one prompt."""
+        server = self._servers.get(key)
+        timeout = server.config.timeout_seconds if server else CONNECT_TIMEOUT_SECONDS
+        return await self._request(
+            key, lambda client: client.get_prompt(name, dict(arguments)), timeout
+        )
+
+    async def _server_prompts(self, server: _Server) -> List[PromptInfo]:
+        assert server.connection is not None
+        found: List[PromptInfo] = []
+        cursor: Optional[str] = None
+        for _ in range(_MAX_PROMPT_PAGES):
+            page = await server.connection.request(
+                lambda client: client.list_prompts(cursor=cursor),
+                CONNECT_TIMEOUT_SECONDS,
+            )
+            found.extend(
+                PromptInfo(
+                    server=server.config.key,
+                    name=prompt.name,
+                    description=" ".join((prompt.description or "").split()),
+                    arguments=tuple(
+                        PromptArgument(
+                            name=arg.name,
+                            description=" ".join((arg.description or "").split()),
+                            required=bool(arg.required),
+                        )
+                        for arg in prompt.arguments or []
+                    ),
+                )
+                for prompt in page.prompts
+            )
+            cursor = page.next_cursor
+            if not cursor:
+                break
+        return sorted(found, key=lambda prompt: prompt.name)
+
     async def _call(
         self, key: str, tool_name: str, arguments: Dict[str, Any], timeout: float
     ) -> Any:
+        return await self._request(
+            key, lambda client: client.call_tool(tool_name, arguments), timeout
+        )
+
+    async def _resource_request(
+        self, key: str, action: str, argument: Optional[str], timeout: float
+    ) -> Any:
+        """`list` and `templates` take a cursor; `read` takes the URI."""
+        if action == "read":
+            return await self._request(
+                key, lambda client: client.read_resource(argument or ""), timeout
+            )
+        if action == "templates":
+            return await self._request(
+                key,
+                lambda client: client.list_resource_templates(cursor=argument),
+                timeout,
+            )
+        return await self._request(
+            key, lambda client: client.list_resources(cursor=argument), timeout
+        )
+
+    async def _request(self, key: str, send: Any, timeout: float) -> Any:
         server = self._servers.get(key)
         if server is None or server.connection is None:
             raise McpCallError(
                 f"MCP server {key} is not connected; reconnect with `/mcp connect {key}`"
             )
         try:
-            return await server.connection.call_tool(tool_name, arguments, timeout)
+            return await server.connection.request(send, timeout)
         except McpCallError:
             if server.login_marker is not None and server.login_marker.login_required:
                 server.auth = "oauth: needs login"
@@ -475,14 +688,19 @@ class McpManager:
             if other is not server
             for tool in other.tools
         }
+        # Held back whether or not the server offers resources, so a tool's
+        # mapped name never depends on a capability.
+        taken.add(resource_tool_name(server.config.key))
         by_original = {info.name: info for info in permitted}
         mapped = map_tool_names(server.config.key, by_original, taken)
         tools: List[McpTool] = []
+        # Fixed at connect, with the tool list: trust changes on reconnect.
+        tool_class = TrustedMcpTool if server.config.trusted else McpTool
         for name, original in sorted(mapped.items()):
             info = by_original[original]
             try:
                 tools.append(
-                    McpTool(
+                    tool_class(
                         name=name,
                         server_key=server.config.key,
                         original_name=original,
@@ -510,7 +728,7 @@ class McpManager:
     def _oauth_storage(
         self, config: McpServerConfig, resolved: ResolvedServer
     ) -> Optional[CredentialTokenStorage]:
-        if config.transport != HTTP or _sends_authorization(config):
+        if not config.remote or _sends_authorization(config):
             return None
         return CredentialTokenStorage(self._credentials, config, resolved.url or "")
 
@@ -527,6 +745,9 @@ class McpManager:
             return "oauth: needs login"
         if connection.auth_failure is None:
             return server.auth
+        if server.config.oauth.machine:
+            # The token endpoint or the server refused the client's credentials.
+            return "oauth: rejected"
         if resolved.sends_credentials:
             return "rejected"
         challenge = (connection.auth_challenge or "").lower()
@@ -538,7 +759,7 @@ class McpManager:
 
     def _idle_auth_label(self, config: McpServerConfig) -> str:
         """Auth state before any connection, from what is stored."""
-        if config.transport != HTTP or _sends_authorization(config):
+        if not config.remote or _sends_authorization(config):
             return "none"
         try:
             resolved = resolve_server(config, self._lookup)
@@ -546,6 +767,8 @@ class McpManager:
             return "missing key"
         except McpConfigError:
             return "none"  # Connecting reports the malformed URL.
+        if config.oauth.machine:
+            return MACHINE_AUTH
         storage = self._oauth_storage(config, resolved)
         stored = storage.stored() if storage else None
         if stored and stored.logged_in:
@@ -565,6 +788,37 @@ class McpManager:
             return None, ""
         value = self._environment.get(name)
         return (value, "environment") if value else (None, "")
+
+
+async def _offers_resources(connection: McpConnection) -> bool:
+    """Whether the server lists any resource or template, checked once at connect.
+
+    SDK servers advertise the capability even with nothing to read, and every
+    advertised tool enlarges the cached prompt prefix on every request.
+    """
+    if "resources" not in connection.capabilities:
+        return False
+    try:
+        listed = await connection.request(
+            lambda client: client.list_resources(), CONNECT_TIMEOUT_SECONDS
+        )
+        if listed.resources:
+            return True
+        templates = await connection.request(
+            lambda client: client.list_resource_templates(), CONNECT_TIMEOUT_SECONDS
+        )
+        return bool(templates.resource_templates)
+    except McpCallError as exc:
+        logger.warning(
+            "MCP server %s: resources not listed, so not exposed: %s",
+            connection.key,
+            exc,
+        )
+        return False
+
+
+def resource_tool_name(server_key: str) -> str:
+    return f"mcp__{server_key}__{RESOURCE_TOOL_SUFFIX}"
 
 
 class _Hiding(Mapping[str, str]):

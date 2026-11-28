@@ -22,6 +22,7 @@ from typing import (
     Any,
     AsyncContextManager,
     AsyncIterator,
+    Awaitable,
     Callable,
     Dict,
     List,
@@ -31,11 +32,19 @@ from typing import (
 )
 
 from kerkov.core.logging.logger_factory import DEFAULT_LOGGING_DIR, get_logger
-from kerkov.core.mcp.config import HTTP, STDIO, ResolvedServer, redact_urls
+from kerkov.core.mcp.config import SSE, STDIO, ResolvedServer, redact_urls
+from kerkov.core.mcp.elicitation import (
+    NOBODY_TO_ASK,
+    UNSUPPORTED_FORM,
+    elicitation_callback,
+)
 
 logger = get_logger("McpConnection")
 
 CONNECT_TIMEOUT_SECONDS = 30.0
+# A dropped watch is opened again after this long; events missed meanwhile are
+# caught by refetching, since a subscription has no replay.
+WATCH_RETRY_SECONDS = 5.0
 CLOSE_TIMEOUT_SECONDS = 10.0
 HTTP_TIMEOUT_SECONDS = 30.0
 # A server may hold a response stream open while a long tool call runs.
@@ -49,16 +58,28 @@ _HTTP_LIBRARY_LOGGER = "httpx2"
 # closing one tab's connection must not unregister another's substitutions.
 _URL_KEYS: Dict["McpConnection", Tuple[Tuple[str, str], ...]] = {}
 # The SDK's default sampling, elicitation and roots callbacks refuse with these
-# messages when a server asks for input mid-call. Kerkov registers no callbacks
-# of its own: registering one advertises the capability and invites requests.
+# messages when a server asks for input mid-call. Kerkov registers only an
+# elicitation callback (unless a server opts out): registering one advertises
+# the capability and invites requests.
 _INVALID_REQUEST = -32600
 _DECLINED_INPUT = {
     "Elicitation not supported": "input from the user (elicitation)",
     "Sampling not supported": "a model completion (sampling)",
     "List roots not supported": "the client's filesystem roots",
 }
+_UNANSWERED_INPUT = {
+    NOBODY_TO_ASK: (
+        "nobody can answer it here: a delegated agent's call, a run without an "
+        "operator, or the web console, which cannot show these requests yet"
+    ),
+    UNSUPPORTED_FORM: "a form with fields Kerkov cannot show",
+}
+
+# Server capabilities Kerkov acts on, read from the initialize result.
+_CAPABILITIES = ("tools", "resources", "prompts")
 
 ClientFactory = Callable[[], AsyncContextManager[Any]]
+ClientRequest = Callable[[Any], Awaitable[Any]]
 HttpClientFactory = Callable[[Dict[str, str]], Any]
 
 
@@ -114,6 +135,7 @@ class McpConnection:
         client_factory: Optional[ClientFactory] = None,
         http_client_factory: Optional[HttpClientFactory] = None,
         auth: Any = None,
+        on_tools_changed: Optional[Callable[[], None]] = None,
     ) -> None:
         self.server = server
         self.key = server.config.key
@@ -123,6 +145,10 @@ class McpConnection:
         # generic JSON-RPC error, which would hide that credentials failed.
         self.auth_failure: Optional[int] = None
         self.auth_challenge: Optional[str] = None
+        self.capabilities: frozenset[str] = frozenset()
+        # None when not watching; otherwise "watching" or why the watch stopped.
+        self.watch: Optional[str] = None
+        self._on_tools_changed = on_tools_changed
         self._auth = auth
         self._client_factory = client_factory
         self._http_client_factory = http_client_factory
@@ -159,12 +185,18 @@ class McpConnection:
         self, name: str, arguments: Dict[str, Any], timeout: float
     ) -> Any:
         """Call one tool; returns the SDK's `CallToolResult`."""
+        return await self.request(
+            lambda client: client.call_tool(name, arguments), timeout
+        )
+
+    async def request(self, send: ClientRequest, timeout: float) -> Any:
+        """Send one request through the entered client, raced against the holder."""
         if self.state is not ConnectionState.CONNECTED or self._holder is None:
             raise McpCallError(
                 f"MCP server {self.key} is not connected ({self.describe_state()})"
             )
         self.auth_failure = None
-        call = asyncio.create_task(self._client.call_tool(name, arguments))
+        call = asyncio.create_task(send(self._client))
         self._calls.add(call)
         call.add_done_callback(self._calls.discard)
         try:
@@ -232,10 +264,16 @@ class McpConnection:
         try:
             async with self._open_client() as client:
                 self._client = client
-                tools = await _list_all_tools(client)
+                self.capabilities = _capabilities(client)
+                tools = (
+                    await list_all_tools(client) if "tools" in self.capabilities else []
+                )
                 self.state = ConnectionState.CONNECTED
                 ready.set_result(tools)
-                await self._stop.wait()
+                if self._on_tools_changed is None:
+                    await self._stop.wait()
+                else:
+                    await self._watch_tools(client, self._on_tools_changed)
         except asyncio.CancelledError:
             if not ready.done():
                 ready.cancel()
@@ -251,12 +289,80 @@ class McpConnection:
         finally:
             self._client = None
 
+    async def _watch_tools(self, client: Any, changed: Callable[[], None]) -> None:
+        """Hold a `subscriptions/listen` stream for tool changes until closed.
+
+        Runs in the holder task, which must enter and leave the stream itself. An
+        event only flags the change; the front end refetches at a turn boundary.
+        """
+        from mcp.client.subscriptions import ListenNotSupportedError, SubscriptionLost
+        from mcp.shared.exceptions import MCPError
+
+        dropped = False
+        while not self._stop.is_set():
+            try:
+                async with client.listen(tools_list_changed=True) as subscription:
+                    if not subscription.honored.tools_list_changed:
+                        self.watch = "not offered by the server"
+                        break
+                    self.watch = "watching"
+                    if dropped:
+                        # A boundary may have refetched during the gap, and a
+                        # change made before this ack is never replayed.
+                        changed()
+                    await self._until_stopped(subscription, changed)
+                    return
+            except ListenNotSupportedError:
+                self.watch = "not supported by the server's protocol version"
+                break
+            except SubscriptionLost as exc:
+                dropped = True
+                self.watch = "reconnecting"
+                logger.info("MCP server %s: tool watch dropped: %s", self.key, exc)
+                changed()
+            except (MCPError, TimeoutError) as exc:
+                self.watch = f"failed: {self._redact(describe_exception(exc))}"
+                break
+            try:
+                await asyncio.wait_for(self._stop.wait(), WATCH_RETRY_SECONDS)
+            except asyncio.TimeoutError:
+                continue
+        if not self._stop.is_set():
+            logger.warning(
+                "MCP server %s: not watching for tool changes (%s)",
+                self.key,
+                self.watch,
+            )
+        await self._stop.wait()
+
+    async def _until_stopped(
+        self, subscription: Any, changed: Callable[[], None]
+    ) -> None:
+        async def drain() -> None:
+            async for _event in subscription:
+                changed()
+
+        events = asyncio.create_task(drain())
+        stop = asyncio.create_task(self._stop.wait())
+        try:
+            done, _ = await asyncio.wait(
+                {events, stop}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if events in done:
+                events.result()  # A lost stream raises here; a graceful end does not.
+                self.watch = "ended by the server"
+                await self._stop.wait()
+        finally:
+            for task in (events, stop):
+                task.cancel()
+            await asyncio.gather(events, stop, return_exceptions=True)
+
     def _open_client(self) -> AsyncContextManager[Any]:
         if self._client_factory is not None:
             return self._client_factory()
         require_sdk()
         transport = self.server.config.transport
-        if transport == HTTP:
+        if self.server.config.remote:
             return self._open_http_client()
         if transport != STDIO:
             raise McpCallError(f"the {transport!r} transport is not supported yet")
@@ -271,12 +377,18 @@ class McpConnection:
         log_path = server_log_path(self.key)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         self._errlog = log_path.open("a", encoding="utf-8")
-        return Client(stdio_client(params, errlog=self._errlog))
+        return Client(
+            stdio_client(params, errlog=self._errlog), **self._client_options()
+        )
+
+    def _client_options(self) -> Dict[str, Any]:
+        if not self.server.config.elicitation:
+            return {}
+        return {"elicitation_callback": elicitation_callback(self.key)}
 
     @asynccontextmanager
     async def _open_http_client(self) -> AsyncIterator[Any]:
         from mcp import Client
-        from mcp.client.streamable_http import streamable_http_client
 
         _redact_logged_urls()
         _URL_KEYS[self] = self.server.url_substitutions
@@ -286,11 +398,21 @@ class McpConnection:
             http.event_hooks = {"response": [self._record_status]}
             if self._auth is not None:
                 http.auth = self._auth
+            url = self.server.url or ""
+            if self.server.config.transport == SSE:
+                from mcp.client.sse import sse_client
+
+                # `sse_client` enters the HTTP client it is given; the headers,
+                # auth and timeouts it would pass are already set on this one.
+                transport = sse_client(url, httpx_client_factory=lambda **_: http)
+                async with Client(transport, **self._client_options()) as client:
+                    yield client
+                return
+            from mcp.client.streamable_http import streamable_http_client
+
             async with http:
-                transport = streamable_http_client(
-                    self.server.url or "", http_client=http
-                )
-                async with Client(transport) as client:
+                transport = streamable_http_client(url, http_client=http)
+                async with Client(transport, **self._client_options()) as client:
                     yield client
         finally:
             _URL_KEYS.pop(self, None)
@@ -310,9 +432,16 @@ class McpConnection:
     def _declined_input_message(self, exc: BaseException) -> Optional[str]:
         leaf = _leaf_exception(exc)
         message = getattr(leaf, "message", None)
-        if getattr(leaf, "code", None) != _INVALID_REQUEST or not isinstance(
-            message, str
-        ):
+        if not isinstance(message, str):
+            return None
+        if message in _UNANSWERED_INPUT:
+            return (
+                f"MCP server {self.key} asked for input from the user during the "
+                f"call, but {_UNANSWERED_INPUT[message]}, so the call ended without "
+                "a result. Retry from the operator's own turn, or with arguments "
+                "that supply what the server needs."
+            )
+        if getattr(leaf, "code", None) != _INVALID_REQUEST:
             return None
         requested = _DECLINED_INPUT.get(message)
         if requested is None:
@@ -375,11 +504,20 @@ def _default_http_client(headers: Dict[str, str]) -> Any:
     )
 
 
-async def _list_all_tools(client: Any) -> List[McpToolInfo]:
+def _capabilities(client: Any) -> frozenset[str]:
+    advertised = getattr(client, "server_capabilities", None)
+    return frozenset(
+        name for name in _CAPABILITIES if getattr(advertised, name, None) is not None
+    )
+
+
+async def list_all_tools(client: Any) -> List[McpToolInfo]:
     tools: List[McpToolInfo] = []
     cursor: Optional[str] = None
     for _ in range(_MAX_LIST_PAGES):
-        page = await client.list_tools(cursor=cursor)
+        # The SDK honors a server's ttlMs; a refetch after a change must not be
+        # served the listing it replaces.
+        page = await client.list_tools(cursor=cursor, cache_mode="refresh")
         tools.extend(
             McpToolInfo(
                 name=tool.name,

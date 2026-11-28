@@ -4,15 +4,15 @@ Kerkov is an [MCP](https://modelcontextprotocol.io) client. Every tool an MCP
 server advertises becomes a Kerkov tool named `mcp__<server>__<tool>`, approved,
 executed, indexed into the knowledge base and persisted like any built-in tool.
 
-Two transports are supported:
+Three transports are supported:
 
 - **stdio** — a local command that Kerkov starts as a child process and talks to
   over standard input and output;
 - **streamable HTTP** — a remote or local server at a URL, authenticated with
-  a key sent in a header or with an OAuth sign-in.
-
-The legacy HTTP+SSE transport and machine-to-machine OAuth follow (tracked in
-[#304](https://github.com/Kerkov-Security/kerkov/issues/304)).
+  a key sent in a header or with an OAuth sign-in;
+- **HTTP+SSE** — the legacy remote transport (`"type": "sse"`), for servers that
+  have not moved to streamable HTTP. Its URL is the server's SSE endpoint,
+  usually ending in `/sse`. Headers, keys and OAuth work as they do for `http`.
 
 ## Install
 
@@ -71,15 +71,19 @@ Kerkov reads the first of:
 
 | Key | Meaning |
 |---|---|
-| `type` | `stdio` or `http`. Inferred from `command` or `url` when omitted. `sse` entries are accepted and shown as not yet supported. |
-| `url`, `headers` | The endpoint and extra request headers of an HTTP server. |
+| `type` | `stdio`, `http` or `sse`. Inferred from `command` or `url` when omitted; a `url` alone means `http`, so an SSE server needs `"type": "sse"`. |
+| `url`, `headers` | The endpoint and extra request headers of an `http` or `sse` server. |
 | `command`, `args` | The program to start and its arguments. |
 | `env` | Extra environment for that server only. Kerkov's provider keys are never passed, even if listed. |
 | `enabled` | `false` keeps the entry without connecting it. Default `true`. |
 | `tools` | `{"allow": [...], "deny": [...]}` glob filters on the server's tool names, applied before advertising. Deny wins. |
 | `optional` | Placeholder names that may be absent; see below. |
 | `timeout` | Seconds to wait for one tool call. Default `300`. |
-| `oauth` | HTTP only, all optional: `scope`, and `clientId` with `callbackPort` for a client registered in advance. See [OAuth](#oauth). |
+| `resources` | `false` withholds the server's [resource tool](#resources). Default `true`. |
+| `elicitation` | `false` stops Kerkov offering to answer the server's [requests for input](#requests-for-input). Default `true`. |
+| `toolsListChanged` | `true` follows the server's tool-list changes; see [Tool changes](#tool-changes). Default `false`. |
+| `trusted` | `true` lets allow rules, saved approvals and `permissive` mode apply to this server's tools. Default `false`. See [Trusted servers](#trusted-servers). |
+| `oauth` | `http` and `sse` only. For a browser sign-in, all optional: `scope`, and `clientId` with `callbackPort` for a client registered in advance. For a machine-to-machine grant, `grant` and its credentials. See [OAuth](#oauth). |
 
 Unknown keys produce a warning and are preserved when `/mcp add` or
 `/mcp remove` rewrites the file. Server names are 1–32 letters, digits, `_` or
@@ -87,8 +91,9 @@ Unknown keys produce a warning and are preserved when `/mcp add` or
 
 ### Keys and placeholders
 
-`${NAME}` and `${NAME:-default}` expand in `command`, `args`, `env`, `url` and
-`headers`. Each name resolves from a session value, then the environment
+`${NAME}` and `${NAME:-default}` expand in `command`, `args`, `env`, `url`,
+`headers` and the `oauth` block's `clientSecret`, `privateKey` and
+`privateKeyFile`. Each name resolves from a session value, then the environment
 (including Kerkov's own `.env`, but not one from a target's directory), then
 Kerkov's credential store. Store one with `/mcp key <server> [NAME]`, which
 prompts with masked input and reconnects the server, or with `/auth set NAME`.
@@ -127,6 +132,8 @@ request, so a `url` that comes from a placeholder is covered too.
 | `oauth: needs login` | The server asked for OAuth and no stored token or refresh worked. Run `/mcp login`. |
 | `oauth: expired` | The stored token expired and the server issued no refresh token. |
 | `oauth: refused` | The URL is plain `http` to a non-loopback host; no token was sent. |
+| `oauth: client credentials` | A machine-to-machine grant; a token is fetched at every connect. |
+| `oauth: rejected` | The authorization server or the MCP server refused the machine-to-machine credentials. |
 
 ## OAuth
 
@@ -162,6 +169,45 @@ could not confirm the deletion.
 Kerkov registers itself dynamically unless the entry names a pre-registered
 `clientId`, which also needs the `callbackPort` it was registered with.
 
+### Machine-to-machine
+
+A server meant for unattended clients can take an OAuth client registered for
+the `client_credentials` grant instead of a person's sign-in. Kerkov fetches a
+token at every connect, with no browser and no `/mcp login`, and keeps it in
+memory only: minting another needs nobody, so storing it would only leave a
+bearer token at rest.
+
+```json
+"intel": {
+  "type": "http",
+  "url": "https://mcp.example.com/mcp",
+  "oauth": {
+    "grant": "client_credentials",
+    "issuer": "https://auth.example.com",
+    "clientId": "kerkov-ci",
+    "clientSecret": "${INTEL_CLIENT_SECRET}",
+    "scope": "mcp:read"
+  }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `grant` | `client_credentials` (a client secret) or `private_key_jwt` (a signed assertion, RFC 7523). Default `authorization_code`, the browser sign-in above. |
+| `issuer` | Required. The authorization server the client is registered with. Credentials go only to the issuer the server's metadata names when it matches exactly; otherwise the connect fails before anything is sent. `https` unless on loopback. |
+| `clientId` | Required. |
+| `clientSecret` | `client_credentials` only, required. Write a `${NAME}` placeholder and store the value with `/mcp key <server> NAME`. |
+| `tokenEndpointAuth` | `client_credentials` only: `client_secret_basic` (default) or `client_secret_post`. |
+| `privateKey`, `privateKeyFile` | `private_key_jwt` only, exactly one: the PEM signing key as a placeholder, or the path of a PEM file. |
+| `algorithm` | `private_key_jwt` only: `RS256` (default), `RS384`, `RS512`, `PS256`, `ES256`, `ES384` or `ES512`. |
+| `scope` | The scope to request. A server that names a scope in its `401` challenge overrides it. |
+
+The assertion Kerkov signs for `private_key_jwt` uses the client ID as issuer
+and subject, the authorization server's issuer as audience, and lives five
+minutes. The https rules above apply to every endpoint the grant reaches.
+`/mcp login` does not apply to these servers; `/mcp connect` fetches a new
+token.
+
 ## Tool names
 
 `mcp__<server>__<tool>`, using the server's name from `mcp.json`. A tool name
@@ -170,6 +216,44 @@ characters, is sanitized and given a short hash suffix; `/mcp list` shows each
 mapped name beside the original. A tool whose input schema cannot be
 represented (a recursive or non-local `$ref`, or an invalid schema) is skipped
 with a warning, and the rest of the server's tools stay available.
+
+## Resources
+
+A server that offers [resources](https://modelcontextprotocol.io/specification/2026-07-28/server/resources)
+— read-only context such as files, records or documents — gets one more tool,
+`mcp__<server>__resources`, with an `action` of:
+
+| Action | Effect |
+|---|---|
+| `list` | One line per resource: URI, name, MIME type and description. Pass the `cursor` it prints for the next page. |
+| `templates` | The server's URI templates, such as `notes://hosts/{host}`, to fill in and read. |
+| `read` | One resource's contents by `uri`. Text is returned inline; binary contents are saved to the run workspace like binary tool results. |
+
+Kerkov checks at connect whether the server lists any resource or template, and
+adds the tool only when it does: SDK-built servers advertise the capability even
+with nothing to read, and every tool enlarges the cached prompt prefix. Set
+`"resources": false` to withhold it anyway. A server tool that is itself named
+`resources` keeps working under a hashed name. Reads are approved like the
+server's tools: each one on its own unless the server is
+[trusted](#trusted-servers), and a stored read is titled with its URI.
+
+## Prompts
+
+Servers can offer [prompts](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts):
+templates you pick, with arguments, that expand into a message. They are never
+advertised to the model, so they do not touch the prompt cache.
+
+- `/mcp prompts [server]` lists each connected server's prompts with their
+  arguments; `*` marks a required one.
+- `/mcp prompt <server> <prompt> [name=value ...]` fetches one and sends it as
+  your next message. Quote a value with spaces: `topic="sql injection"`. The
+  CLI asks for a required argument you left out; the web console reports it
+  instead.
+
+The rendered prompt is the user turn, exactly as if you had typed it. When a
+prompt mixes roles, each part is labelled `[user]` or `[assistant]`; images and
+binary resources in it are saved to the run workspace like tool results. Its
+text comes from the server: read what it says before relying on it.
 
 ## Approval
 
@@ -188,13 +272,41 @@ has nobody to ask, approves every call as it does for other tools.
 - **Arguments are not logged.** Kerkov's log records argument names only, and
   a validation error names the failed constraint, not the submitted value.
 
+### Trusted servers
+
+`"trusted": true` on a server you control (or have vetted) makes its tools
+behave like built-in tools for approval:
+
+- allow rules, including hand-written ones, and `permissive` mode approve its
+  calls without a prompt;
+- the prompt offers "always allow": either any call of that tool, or this exact
+  call. An argument whose name looks like a credential (`token`, `password`,
+  `api_key`, `secret`, `authorization`, ...), or whose value is an object or
+  list holding such a key at any depth, is left out of the saved rule, so its
+  value never reaches `approvals.yaml`. The rest of the exact call is written
+  as given;
+- annotations are still ignored. Trust is your statement about the server, not
+  the server's statement about its own tools.
+- the same applies to its [resource tool](#resources), whose saved rule covers
+  every read.
+
+Trust is fixed when the server connects: after editing the flag, run
+`/mcp connect <server>` (or `/mcp disconnect` then `/mcp connect` when it is
+already connected). `/mcp list` and the web console's MCP panel mark trusted
+servers.
+
 ## Agents
 
 Delegated agents only receive tools their profile names, and no built-in
 profile names an MCP tool. A user `AGENT.md` can opt in by listing the mapped
-name, e.g. `mcp__burp__scan`. Agents auto-approve whitelisted calls, so such a
-profile runs that tool **without a prompt** at every spawn and depth, including
-spawns made through nested `delegate`.
+name, e.g. `mcp__burp__scan`, or every tool of a server with `mcp__burp__*`.
+
+Agents approve whitelisted calls without asking anyone, so only a
+[trusted](#trusted-servers) server's tools reach them: an untrusted server's
+tools are withheld even when a profile names them, since each of their calls
+must be approved by a person. A profile that names a trusted server's tool runs
+it **without a prompt** at every spawn and depth, including spawns made through
+nested `delegate`. See [Agent profiles](../agent-profiles.md#mcp-tools).
 
 ## Results
 
@@ -205,11 +317,36 @@ resources are written to the run workspace as
 enters the conversation. A result marked `isError` is a failed call whose
 message the model can read and correct.
 
-A server that asks for input mid-call (elicitation, sampling or roots) is
-declined, since Kerkov does not support those requests yet; the call fails with
-an error naming what the server asked for. Stored artifacts are titled with the
+A server that asks for a model completion (sampling) or the client's
+filesystem roots mid-call is declined, and the call fails with an error naming
+what it asked for; requests for the operator's input are covered
+[below](#requests-for-input). Stored artifacts are titled with the
 call's scalar arguments, such as `mcp__intel__cve_lookup: cve_id=CVE-2024-3094`,
 so `recall(source=...)` can find them by argument value.
+
+## Requests for input
+
+A server can pause a tool call to ask you something
+([elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation)):
+
+- **A form.** The CLI shows the server's name and message, asks whether to
+  answer, then asks for each field in turn, checking the type and any limits the
+  server set, and asks again after a bad answer. Choices are numbered; a field
+  whose name looks like a credential is read with masked input. Answering `n`
+  declines; Ctrl-C cancels.
+- **A page to visit.** The CLI shows the page's origin and full URL and opens
+  it in the browser only if you answer `y`.
+
+Your answer goes to that server only, as the specification intends: it is not
+added to the conversation, the transcript or the log, and the model sees only
+the tool's eventual result. The server wrote the question, so treat it like any
+server text, and do not give it passwords or keys.
+
+Nobody can answer for a delegated agent, a `--message` run or, for now, the web
+console; there the request is refused and the call fails with an error that
+says so. Kerkov answers requests embedded in a call's result (the 2026-07-28
+protocol). Set `"elicitation": false` for a server that should not be offered
+the capability at all.
 
 ## Trust
 
@@ -223,23 +360,41 @@ with `tools.allow` to keep that prefix small.
 | Command | Effect |
 |---|---|
 | `/mcp`, `/mcp status` | One row per server: transport, state, auth, tools exposed of advertised. |
-| `/mcp list [server]` | Mapped tool names beside the originals, plus skipped tools and why. |
+| `/mcp list [server]` | Mapped tool names beside the originals, the resource tool, and skipped tools and why. |
+| `/mcp prompts [server]` | The prompt templates each connected server offers. |
+| `/mcp prompt <server> <prompt> [name=value ...]` | Send one prompt as your next message. See [Prompts](#prompts). |
 | `/mcp connect [server]` | Re-read `mcp.json`, close servers no longer in it, and connect one server, or every enabled one that is not connected. |
 | `/mcp disconnect <server>` | Close one server and withdraw its tools. |
 | `/mcp login <server>`, `/mcp logout <server>` | Sign in to an OAuth server in the browser, or forget its stored login. |
 | `/mcp key <server> [NAME]` | Prompt for a referenced key, store it, and reconnect. `NAME` is needed only when the server references more than one. |
 | `/mcp add <server> [-e KEY=VALUE ...] -- <command> [args...]` | Add a stdio server to the active `mcp.json` and connect it. Write `${KEY}` placeholders, not secrets. |
-| `/mcp add <server> --url <url> [-H 'Name: value' ...]` | Add an HTTP server the same way. |
+| `/mcp add <server> --url <url> [--transport http\|sse] [-H 'Name: value' ...]` | Add an HTTP server the same way; `--transport sse` for a legacy SSE endpoint. |
 | `/mcp remove <server>` | Disconnect a server and delete its entry. |
 
-The web console accepts `/mcp`, `/mcp status`, `/mcp list`, `/mcp connect` and
-`/mcp disconnect`; the commands that enter credentials or edit `mcp.json` stay
-in the CLI.
+The web console accepts `/mcp`, `/mcp status`, `/mcp list`, `/mcp prompts`,
+`/mcp prompt`, `/mcp connect` and `/mcp disconnect`; the commands that enter
+credentials or edit `mcp.json` stay in the CLI.
 
 `connect`, `disconnect`, `add` and `remove` change the advertised tool list, so
-the next request rebuilds the provider's prompt cache once. Nothing else
-changes it: Kerkov lists a server's tools once per connection and ignores later
-changes until you reconnect.
+the next request rebuilds the provider's prompt cache once. Otherwise Kerkov
+lists a server's tools once per connection and ignores later changes until you
+reconnect, unless the server opted in to [tool changes](#tool-changes).
+
+## Tool changes
+
+A server whose tools come and go — one that unlocks tools after a login step,
+say — can announce changes. With `"toolsListChanged": true`, Kerkov keeps a
+`subscriptions/listen` stream open for them (servers on the 2026-07-28
+protocol). An announcement only marks the server: at the start of your next
+message, Kerkov lists its tools again and, if anything actually differs,
+re-registers them and says so. The provider's prompt cache rebuilds once. The
+tool list never changes in the middle of a turn, and an announcement that
+changes nothing re-registers nothing.
+
+`/mcp list` shows the watch's state: `watching`, `reconnecting` after the stream
+dropped (Kerkov opens it again and refetches, since missed events are not
+replayed), or why it stopped, such as a server that does not offer the
+subscription. Agents keep the tools they were spawned with.
 
 ## Lifetime
 

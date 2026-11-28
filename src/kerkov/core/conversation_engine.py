@@ -91,7 +91,15 @@ Use source_id when the source is a known domain/IP resource. For direct local ex
 For SSH, wait for successful authentication or verified remote command output. Starting the SSH process, a host-key prompt, a password prompt, and failed authentication do not confirm successful SSH access. For other services, require an actual successful connection or response. A tool's success flag alone means the tool ran, not that network access succeeded. URLs, DNS answers, published container ports, and scan listings alone are not confirmation. Keep bulk scan enumeration in hosts/services rather than adding a route for every listed port.
 Attach the confirming artifact, and note authenticated access only when that artifact proves it. A reaches edge records last-observed connectivity; it does not mean a session is still open or establish a multi-hop route. Reuse existing resource/connection identities instead of duplicating them. If evidence or the ledger is unavailable, do not fabricate a confirmed connection.
 """
-_TITLE_PARAM_KEYS = ("command", "url", "file_path", "path", "query", "action")
+_TITLE_PARAM_KEYS = (
+    "command",
+    "url",
+    "file_path",
+    "path",
+    "query",
+    "uri",
+    "action",
+)
 _TOOL_ARTIFACT_KINDS = {
     "read": ArtifactKind.FILE,
     "http": ArtifactKind.HTTP_RESPONSE,
@@ -200,14 +208,18 @@ def extract_raw_blocks(raw_response: Any) -> Optional[List[Any]]:
     return getattr(raw_response, "content", None)
 
 
+_RESULT_HEADER_PREFIX = "Tool '"
+_RESULT_HEADER_SUFFIX = "' execution result:"
+_RESULT_STATUS_LINES = {True: "Status: Success", False: "Status: Failed"}
+
+
 def format_tool_result(
     tool_name: str, tool_result: ToolResult, *, artifact_ref: Optional[int] = None
 ) -> str:
     """Format a tool result for adding to conversation history."""
-    status = "Success" if tool_result.success else "Failed"
     result_parts = [
-        f"Tool '{tool_name}' execution result:",
-        f"Status: {status}",
+        f"{_RESULT_HEADER_PREFIX}{tool_name}{_RESULT_HEADER_SUFFIX}",
+        _RESULT_STATUS_LINES[bool(tool_result.success)],
     ]
     if artifact_ref is not None:
         result_parts.append(
@@ -225,6 +237,20 @@ def format_tool_result(
     result_parts.append(f"{TOOL_OUTPUT_MARKER}{tool_result.output}")
 
     return "\n".join(result_parts)
+
+
+def formatted_tool_result_success(content: str) -> Optional[bool]:
+    """Read the status `format_tool_result` wrote; None for any other tool text."""
+    header, _, rest = content.partition("\n")
+    if not (
+        header.startswith(_RESULT_HEADER_PREFIX)
+        and header.endswith(_RESULT_HEADER_SUFFIX)
+    ):
+        return None
+    status = rest.partition("\n")[0]
+    return next(
+        (ok for ok, line in _RESULT_STATUS_LINES.items() if line == status), None
+    )
 
 
 def _summarize_parameters(params: Optional[dict]) -> dict:

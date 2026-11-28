@@ -22,6 +22,11 @@ class HTBSettings {
     this.dialog.addEventListener("close", () => { this.token.value = ""; });
     document.getElementById("htb-form").addEventListener("submit", (event) => {
       event.preventDefault();
+      if (!this.token.value.trim()) {
+        this.status.textContent = "Enter a valid HTB App Token.";
+        this.token.focus();
+        return;
+      }
       this.request("htb.configure", this.token.value);
       this.token.value = "";
     });
@@ -39,7 +44,9 @@ class HTBSettings {
       if (this.pending) this.status.textContent = "Disconnected before confirmation. Reopen HTB to check setup.";
       this.pending = null;
       clearTimeout(this.timer);
-      for (const element of this.connectionStates) element.textContent = "Offline. Reopen setup after reconnecting to check the saved connection.";
+      if (wasConnected) {
+        for (const element of this.connectionStates) element.textContent = "Offline. Reopen setup after reconnecting to check the saved connection.";
+      }
     }
     this.render();
   }

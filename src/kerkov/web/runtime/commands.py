@@ -104,8 +104,18 @@ def _mcp_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
     return (
         WebCommandArg("status", "Servers, connection and auth state."),
         WebCommandArg("list", "Mapped tool names beside the originals."),
+        WebCommandArg("prompts", "Prompt templates the servers offer."),
+        WebCommandArg("prompt", "Send a server's prompt as your next message."),
         WebCommandArg("connect", "Re-read mcp.json and connect servers."),
         WebCommandArg("disconnect", "Close one server and withdraw its tools."),
+    )
+
+
+def _workflow_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
+    return (
+        WebCommandArg("ctf", "Whether the CTF objective is active."),
+        WebCommandArg("ctf start", "Set the CTF objective for this engagement."),
+        WebCommandArg("ctf stop", "End the CTF objective; later turns run plain."),
     )
 
 
@@ -135,8 +145,15 @@ _WEB_COMMANDS: Tuple[_WebCommandSpec, ...] = (
         name="/mcp",
         scope=WebCommandScope.SERVER,
         # Keys, logins and mcp.json edits stay in the CLI.
-        summary_override="Show, connect or disconnect MCP servers.",
+        summary_override="Show, connect or disconnect MCP servers, or use a prompt.",
         args=_mcp_args,
+    ),
+    _WebCommandSpec(
+        name="/workflow",
+        scope=WebCommandScope.SERVER,
+        # Compliance runs start from its panel, which collects their settings.
+        summary_override="List workflows, or start or stop the CTF objective.",
+        args=_workflow_args,
     ),
 )
 

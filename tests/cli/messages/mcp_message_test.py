@@ -1,6 +1,7 @@
 """`/mcp` parsing, status rendering and config edits through the CLI."""
 
 import asyncio
+import base64
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,13 +24,15 @@ from kerkov.tools.mcp.mcp_tool import McpTool
 
 
 class _FakeClient:
+    server_capabilities = SimpleNamespace(tools=SimpleNamespace())
+
     async def __aenter__(self):
         return self
 
     async def __aexit__(self, *exc_info):
         return None
 
-    async def list_tools(self, cursor=None):
+    async def list_tools(self, cursor=None, cache_mode="use"):
         tool = SimpleNamespace(
             name="scan", description="", input_schema={"type": "object"}
         )
@@ -109,6 +112,14 @@ def test_parses_add_for_an_http_server_with_headers() -> None:
     }
 
 
+def test_parses_add_for_a_legacy_sse_server() -> None:
+    message = McpMessage.parse(
+        "/mcp add intel --url https://mcp.example.com/sse --transport sse"
+    )
+
+    assert message.entry == {"type": "sse", "url": "https://mcp.example.com/sse"}
+
+
 @pytest.mark.parametrize(
     "line",
     [
@@ -116,6 +127,8 @@ def test_parses_add_for_an_http_server_with_headers() -> None:
         "/mcp add burp --url https://x -- npx",
         "/mcp add burp -H 'A: b' -- npx",
         "/mcp add burp -e A=b --url https://x",
+        "/mcp add burp --transport sse -- npx",
+        "/mcp add burp --url https://x --transport stdio",
     ],
 )
 def test_ambiguous_or_mismatched_add_is_invalid(line: str) -> None:
@@ -162,6 +175,39 @@ def test_status_with_no_servers_explains_how_to_add_one(tmp_path: Path) -> None:
     asyncio.run(McpMessage().execute(cli))
 
     assert "No MCP servers configured" in cli.console.export_text()
+
+
+@pytest.mark.parametrize(
+    "servers,server,expected",
+    [
+        (None, None, "No MCP servers configured. Add one with `/mcp add"),
+        ({"demo": {"command": "server"}}, "nope", "No MCP server named nope."),
+    ],
+)
+def test_list_without_a_matching_server_says_why(
+    tmp_path: Path, servers, server, expected: str
+) -> None:
+    cli = _create_mock_cli(tmp_path, servers)
+    cli.mcp.load()
+
+    asyncio.run(McpMessage(action="list", server=server).execute(cli))
+
+    output = cli.console.export_text()
+    assert expected in output
+    assert "No MCP server named ." not in output
+
+
+def test_list_reports_an_unreadable_mcp_json(tmp_path: Path) -> None:
+    cli = _create_mock_cli(tmp_path)
+    (tmp_path / "mcp.json").write_text("{not json", encoding="utf-8")
+    cli.mcp.load()
+    assert cli.mcp.load_error
+
+    asyncio.run(McpMessage(action="list").execute(cli))
+
+    output = cli.console.export_text()
+    assert "cannot read" in output
+    assert "No MCP server" not in output
 
 
 def test_status_bounds_the_table_on_a_wide_terminal(tmp_path: Path) -> None:
@@ -294,3 +340,149 @@ def test_register_swaps_mcp_tools_in_both_pools(tmp_path: Path) -> None:
     assert [t.name for t in cli.tools] == ["exec", "mcp__s__new"]
     assert [t.name for t in cli._master_tools] == ["exec", "mcp__s__new"]
     assert cli._master_tools is pool
+
+
+def test_parses_prompts_and_prompt_with_arguments() -> None:
+    listing = McpMessage.parse("/mcp prompts intel")
+    prompt = McpMessage.parse('/mcp prompt intel triage cve=CVE-1 "note=two words"')
+
+    assert (listing.action, listing.server) == ("prompts", "intel")
+    assert (prompt.action, prompt.server, prompt.prompt) == (
+        "prompt",
+        "intel",
+        "triage",
+    )
+    assert prompt.prompt_arguments == {"cve": "CVE-1", "note": "two words"}
+    assert McpMessage.parse("/mcp prompt intel").action == "invalid"
+    assert McpMessage.parse("/mcp prompt intel triage cve").action == "invalid"
+
+
+PNG = b"\x89PNG\r\n\x1a\n"
+
+
+def _prompt_cli(tmp_path: Path, answers, *, provider: bool = True):
+    pytest.importorskip("mcp")
+    from mcp import Client
+    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.prompts.base import UserMessage
+    from mcp.types import ImageContent
+
+    server = MCPServer("intel")
+
+    @server.prompt(description="Triage one CVE.")
+    def triage(cve: str) -> str:
+        return f"Triage {cve}."
+
+    @server.prompt(description="Review a screenshot.")
+    def review() -> list:
+        data = base64.b64encode(PNG).decode()
+        return [
+            UserMessage(ImageContent(type="image", data=data, mime_type="image/png"))
+        ]
+
+    path = tmp_path / "mcp.json"
+    path.write_text(json.dumps({"mcpServers": {"intel": {"command": "x"}}}))
+    cli = _create_mock_cli(tmp_path)
+    cli.mcp = McpManager(
+        path,
+        credentials=cli.credentials,
+        client_factory_provider=lambda resolved: lambda: Client(server),
+        environment={},
+    )
+    cli.get_response = AsyncMock()
+    cli.require_provider = MagicMock(return_value=provider)
+    cli.engagement_workspace = MagicMock(return_value=tmp_path / "workspace")
+    cli.input_manager = MagicMock(is_watching_for_interrupt=False)
+    cli.input_manager.get_text = AsyncMock(side_effect=answers)
+    return cli
+
+
+def _run_cli(cli, *lines: str) -> None:
+    async def scenario():
+        await cli.mcp.start(set())
+        try:
+            for line in lines:
+                await McpMessage.parse(line).execute(cli)
+        finally:
+            await cli.mcp.close()
+
+    asyncio.run(scenario())
+
+
+def test_prompts_lists_and_prompt_sends_the_expanded_text(tmp_path: Path) -> None:
+    cli = _prompt_cli(tmp_path, [])
+
+    _run_cli(cli, "/mcp prompts", "/mcp prompt intel triage cve=CVE-2026-0001")
+
+    output = cli.console.export_text()
+    assert "triage(cve*): Triage one CVE." in output
+    cli.get_response.assert_awaited_once_with("Triage CVE-2026-0001.")
+
+
+def test_prompt_asks_for_a_missing_argument(tmp_path: Path) -> None:
+    cli = _prompt_cli(tmp_path, ["CVE-2026-0009"])
+
+    _run_cli(cli, "/mcp prompt intel triage")
+
+    cli.get_response.assert_awaited_once_with("Triage CVE-2026-0009.")
+
+
+def test_a_cancelled_argument_sends_nothing(tmp_path: Path) -> None:
+    cli = _prompt_cli(tmp_path, [""])
+
+    _run_cli(cli, "/mcp prompt intel triage")
+
+    cli.get_response.assert_not_awaited()
+    assert "triage needs cve=<value>" in cli.console.export_text()
+    cli.engagement_workspace.assert_not_called()
+
+
+def test_prompt_attachments_go_to_the_engagement_workspace(tmp_path: Path) -> None:
+    cli = _prompt_cli(tmp_path, [])
+
+    _run_cli(cli, "/mcp prompt intel review")
+
+    [saved] = (tmp_path / "workspace" / "mcp" / "intel").iterdir()
+    assert saved.read_bytes() == PNG
+    cli.engagement_workspace.assert_called_once_with()
+    [text] = cli.get_response.await_args.args
+    assert f"saved to {saved}" in text
+
+
+def test_prompt_without_a_provider_loads_nothing(tmp_path: Path) -> None:
+    cli = _prompt_cli(tmp_path, ["CVE-2026-0009"], provider=False)
+
+    _run_cli(cli, "/mcp prompt intel triage")
+
+    cli.input_manager.get_text.assert_not_awaited()
+    cli.engagement_workspace.assert_not_called()
+    cli.get_response.assert_not_awaited()
+
+
+def test_engagement_workspace_starts_the_engagement_first(tmp_path: Path) -> None:
+    from kerkov.core.run_workspace import RunWorkspaceManager
+
+    manager = RunWorkspaceManager(tmp_path)
+    cli = SimpleNamespace(
+        _apply_system_prompt_if_possible=lambda: manager.activate("eng-1")
+    )
+
+    async def scenario():
+        return KerkovCLI.engagement_workspace(cli)
+
+    assert asyncio.run(scenario()) == manager.path_for_engagement("eng-1")
+
+
+@pytest.mark.parametrize("changed", [[], ["lab"]])
+def test_turn_boundary_re_registers_only_changed_servers(changed) -> None:
+    cli = SimpleNamespace(
+        mcp=SimpleNamespace(apply_tool_changes=AsyncMock(return_value=changed)),
+        register_mcp_tools=MagicMock(),
+        console=Console(record=True, width=200),
+    )
+
+    asyncio.run(KerkovCLI.apply_mcp_tool_changes(cli))
+
+    assert cli.register_mcp_tools.called is bool(changed)
+    output = cli.console.export_text()
+    assert ("MCP tools changed on lab" in output) is bool(changed)

@@ -32,6 +32,7 @@ from kerkov.cli.input_manager import (
     InputManager,
 )
 from kerkov.cli.input_parser import GeneralMessage, InputParser
+from kerkov.cli.mcp_elicitation import CliElicitor
 from kerkov.cli.messages.agents_message import AgentReportWakeMessage, AgentsMessage
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.cli.provider_setup_extension import (
@@ -52,7 +53,10 @@ from kerkov.core.conversation_engine import (
     OutputSink,
 )
 from kerkov.core.credentials import CredentialManager, get_credential_manager
-from kerkov.core.engagement.engagement_restore import restored_setting
+from kerkov.core.engagement.engagement_restore import (
+    restored_setting,
+    restored_workflow,
+)
 from kerkov.core.engagement.engagement_store import Engangement
 from kerkov.core.knowledge_base.embeddings import resolve_embedding_backend
 from kerkov.core.knowledge_base.engagement_kb import (
@@ -63,6 +67,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.mcp.config import resolve_config_path
+from kerkov.core.mcp.elicitation import answered_by
 from kerkov.core.mcp.manager import McpManager
 from kerkov.core.run_workspace import get_current_workspace
 from kerkov.core.session import SessionKernel, build_session_state
@@ -82,7 +87,7 @@ from kerkov.models.basic_models import LLMResponse, Message
 from kerkov.tools.base_tool import BaseTool
 from kerkov.tools.http_profile_loader import load_http_profiles
 from kerkov.tools.ledger_tool import LedgerTool
-from kerkov.tools.mcp.mcp_tool import McpTool
+from kerkov.tools.mcp.mcp_tool import McpServerTool
 from kerkov.tools.recall_tool import RecallTool
 from kerkov.tools.skill_tool import SkillTool
 from kerkov.tools.tool_suite import ToolSuite
@@ -228,6 +233,7 @@ class KerkovCLI(ProviderSetupExtension):
                 untrusted_names=self.config.untrusted_env_names,
                 on_warning=_print_mcp_warning,
             )
+        self._mcp_elicitor = CliElicitor(self)
         self.agent_attach = AgentAttachView(
             console, self.agent_supervisor, self.agent_focus, self.output_sink
         )
@@ -265,7 +271,9 @@ class KerkovCLI(ProviderSetupExtension):
                 f"{escape(str(self.config.untrusted_env_file))}: a .env outside the "
                 "Kerkov checkout cannot choose MCP servers.[/yellow]"
             )
-        reserved = {tool.name for tool in self.tools if not isinstance(tool, McpTool)}
+        reserved = {
+            tool.name for tool in self.tools if not isinstance(tool, McpServerTool)
+        }
         await self.mcp.start(reserved)
         for warning in self.mcp.warnings():
             console.print(f"[yellow]mcp.json: {escape(warning)}[/yellow]")
@@ -292,7 +300,22 @@ class KerkovCLI(ProviderSetupExtension):
         # Mutate the shared lists so future agents and nested delegates see the
         # same pool. Agents only receive a tool their profile names explicitly.
         for tools in (self.tools, self._master_tools):
-            tools[:] = [t for t in tools if not isinstance(t, McpTool)] + mcp_tools
+            tools[:] = [
+                t for t in tools if not isinstance(t, McpServerTool)
+            ] + mcp_tools
+
+    async def apply_mcp_tool_changes(self) -> None:
+        """Re-register servers that changed their tools; only at a turn boundary."""
+        if self.mcp is None:
+            return
+        changed = await self.mcp.apply_tool_changes()
+        if not changed:
+            return
+        self.register_mcp_tools()
+        self.console.print(
+            f"[dim]MCP tools changed on {escape(', '.join(changed))}; the next "
+            "request rebuilds the provider's prompt cache.[/dim]"
+        )
 
     async def shutdown_mcp(self) -> None:
         """Close every MCP connection so no server process outlives Kerkov."""
@@ -675,6 +698,9 @@ Type `/help` for commands · `/q` to exit
         self.tool_approval_helper.clear_session_rules()
         self.conversation_history = []
         self.token_tracker.reset()
+        # Until the next turn starts a new engagement, nothing may still read
+        # the old one's state, such as its active workflow.
+        self.engagement_store.detach()
         if self._knowledge_base is not None:
             self._knowledge_base.close()
             self._knowledge_base = None
@@ -690,8 +716,8 @@ Type `/help` for commands · `/q` to exit
         Pure state restoration — callers handle any console output. Returns the
         loaded engagement (so callers can inspect metadata), or None if the
         engagement does not exist. Raises `EngagementRestoreError` when the
-        saved metadata names a mode, verbosity or approval mode this build no
-        longer has. Set clear_session_rules=True for mid-session resumes
+        saved metadata names a mode, verbosity, approval mode or workflow this
+        build no longer has. Set clear_session_rules=True for mid-session resumes
         (e.g. /resume) to drop approval rules from the prior session.
         """
         engagement = self.engagement_store.load_engagement(engagement_id)
@@ -712,6 +738,7 @@ Type `/help` for commands · `/q` to exit
         approval_mode = restored_setting(
             ApprovalMode, metadata.approval_mode, engagement_id, "approval mode"
         )
+        restored_workflow(metadata.workflow, engagement_id)
 
         # Validated before anything is mutated, so a bad value cannot leave the
         # CLI half-restored.
@@ -754,6 +781,7 @@ Type `/help` for commands · `/q` to exit
         # Turn boundary: agents that finished while the user was typing report
         # in before the new message, which is the order they happened in.
         self._deliver_agent_reports()
+        await self.apply_mcp_tool_changes()
 
         if user_message:
             self._append_message_to_conversation(
@@ -838,24 +866,26 @@ Type `/help` for commands · `/q` to exit
         self._start_switcher_watch()
         self.input_manager.hold_raw_mode()
         last_response: Optional[LLMResponse] = None
-        try:
-            last_response = await self.engine.run_loop(session)
-        except Exception as e:
-            logger.error(f"Exception in KerkovCLI turn: {e}")
-            # Through the sink, not the console: a turn that fails while the
-            # user is attached to an agent must not jump the buffer either.
-            self.output_sink.error(f"Error: {escape(str(e))}")
-            from kerkov.providers.codex import CodexModelNotAvailableError
+        # A run without an operator cannot answer an MCP server's question.
+        with answered_by(None if self._non_interactive else self._mcp_elicitor):
+            try:
+                last_response = await self.engine.run_loop(session)
+            except Exception as e:
+                logger.error(f"Exception in KerkovCLI turn: {e}")
+                # Through the sink, not the console: a turn that fails while the
+                # user is attached to an agent must not jump the buffer either.
+                self.output_sink.error(f"Error: {escape(str(e))}")
+                from kerkov.providers.codex import CodexModelNotAvailableError
 
-            if isinstance(e, CodexModelNotAvailableError):
-                return
-            import traceback
+                if isinstance(e, CodexModelNotAvailableError):
+                    return
+                import traceback
 
-            self.output_sink.info(escape(traceback.format_exc()))
-        finally:
-            await self._stop_switcher_watch()
-            self.input_manager.release_raw_mode()
-            self._compaction_warning_shown = session.compaction_warning_shown
+                self.output_sink.info(escape(traceback.format_exc()))
+            finally:
+                await self._stop_switcher_watch()
+                self.input_manager.release_raw_mode()
+                self._compaction_warning_shown = session.compaction_warning_shown
 
         self._announce_turn_end(last_response)
 
@@ -969,6 +999,11 @@ Type `/help` for commands · `/q` to exit
             self._open_knowledge_base(engagement_id)
             console.print(f"[dim]Workspace: {workspace_path}[/dim]")
             self._append_message_to_conversation(system_message)
+
+    def engagement_workspace(self) -> Optional[Path]:
+        """The run workspace, starting the engagement if this is its first turn."""
+        self._apply_system_prompt_if_possible()
+        return get_current_workspace()
 
     def get_resource_ledger(self, *, create: bool = False) -> Optional[FindingsLedger]:
         """Open local inventory on first add; listing never starts a conversation."""

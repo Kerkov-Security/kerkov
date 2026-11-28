@@ -1,9 +1,10 @@
-"""A Kerkov tool backed by one tool discovered on an MCP server."""
+"""Kerkov tools backed by an MCP server: one per discovered tool."""
 
 from __future__ import annotations
 
 import copy
-from typing import Any, Awaitable, Callable, Dict, Optional, Type
+import re
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Type
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError, best_match
@@ -17,6 +18,11 @@ from kerkov.tools.schema import normalize_schema
 
 McpCaller = Callable[[str, str, Dict[str, Any], float], Awaitable[Any]]
 
+_SECRET_ARGUMENT = re.compile(
+    r"(?i)token|secret|passw|api[-_]?key|private[-_]?key|^key$|credential|cookie"
+    r"|authorization|bearer"
+)
+
 
 class McpToolParams(ToolParams):
     """Arguments pass through untouched; the server's own schema validates them."""
@@ -28,15 +34,28 @@ class SchemaNotRepresentableError(ValueError):
     """The server's input schema cannot be advertised to the model."""
 
 
-class McpTool(BaseTool):
+class McpServerTool(BaseTool):
+    """Any tool that forwards to one MCP server; front ends swap them as a set.
+
+    Each call is approved on its own unless the server is trusted, and only
+    argument names are logged: a server's schema may carry tokens or passwords.
+    """
+
+    prompts_every_call = True
+    server_key: str
+    original_name: str
+
+    def loggable_params(self, dict_params: Dict[str, Any]) -> Any:
+        return sorted(dict_params)
+
+
+class McpTool(McpServerTool):
     """Advertises a server's schema verbatim and forwards calls to its connection.
 
     Descriptions, schemas and results come from the server and are untrusted
     data. Tool annotations such as `readOnlyHint` are deliberately ignored: the
     specification marks them untrusted, so they must not shape approval.
     """
-
-    prompts_every_call = True
 
     def __init__(
         self,
@@ -88,10 +107,6 @@ class McpTool(BaseTool):
         detail = _describe_violation(error)
         return f"{location}: {detail}" if location else detail
 
-    def loggable_params(self, dict_params: Dict[str, Any]) -> Any:
-        # A server's schema may carry tokens or passwords; log only the keys.
-        return sorted(dict_params)
-
     async def run(self, toolParams: ToolParams) -> ToolResult:
         from kerkov.core.mcp.connection import McpCallError
 
@@ -110,6 +125,43 @@ class McpTool(BaseTool):
             tool_name=self.original_name,
             call_id=self.execution_call_id,
         )
+
+
+class TrustedMcpTool(McpTool):
+    """A tool from a server the operator marked `trusted` in `mcp.json`.
+
+    Allow rules and `permissive` mode apply as they do to built-in tools, and an
+    approval may be saved. Annotations are still ignored: trust is the
+    operator's statement about the server, not the server's about itself.
+    """
+
+    prompts_every_call = False
+
+    def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
+        # The schema is the server's, so no argument marks a boundary; offer the
+        # whole tool. An argument whose name, or any key nested in its value,
+        # looks like a credential never reaches approvals.yaml.
+        return ApprovalScope.whole_tool(volatile=secret_arguments(params))
+
+
+def secret_arguments(params: Dict[str, Any]) -> List[str]:
+    """Top-level argument names that name, or contain, something credential-like."""
+    return sorted(
+        name
+        for name, value in params.items()
+        if _SECRET_ARGUMENT.search(name) or _holds_secret_key(value)
+    )
+
+
+def _holds_secret_key(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(
+            _SECRET_ARGUMENT.search(str(key)) or _holds_secret_key(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_holds_secret_key(item) for item in value)
+    return False
 
 
 # Messages for these keywords name properties, never the submitted values.

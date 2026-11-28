@@ -74,7 +74,7 @@ from kerkov.tools.base_tool import BaseTool, ToolResult
 from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
 from kerkov.tools.http_profile_loader import load_http_profiles
 from kerkov.tools.ledger_tool import LedgerTool
-from kerkov.tools.mcp.mcp_tool import McpTool
+from kerkov.tools.mcp.mcp_tool import McpServerTool
 from kerkov.tools.recall_tool import RecallTool
 from kerkov.tools.skill_tool import SkillTool
 from kerkov.tools.tool_suite import ToolSuite
@@ -82,15 +82,21 @@ from kerkov.web.runtime.agents import WebAgents
 from kerkov.web.runtime.approval import WebApprovalController, WebApprovalStrategy
 from kerkov.web.runtime.browser import WebBrowser
 from kerkov.web.runtime.commands import command_catalog, unsupported_command_detail
-from kerkov.web.runtime.compliance import build_run
+from kerkov.web.runtime.compliance import build_run, compliance_readiness
 from kerkov.web.runtime.engagements import WebEngagements
-from kerkov.web.runtime.events import WebEventBus, WorkflowEventBus
+from kerkov.web.runtime.events import CommandReplyBus, WebEventBus, WorkflowEventBus
 from kerkov.web.runtime.inventory import WebInventory
-from kerkov.web.runtime.mcp import run_mcp_command
+from kerkov.web.runtime.mcp import (
+    apply_tool_changes,
+    expand_prompt_command,
+    is_prompt_command,
+    run_mcp_command,
+)
 from kerkov.web.runtime.output import WebOutputSink
 from kerkov.web.runtime.projects import ProjectPreparationRequest
 from kerkov.web.runtime.providers import WebProviders
 from kerkov.web.runtime.scripts import WebScripts
+from kerkov.web.runtime.workflows import run_workflow_command
 
 logger = get_logger("WebSession")
 
@@ -116,8 +122,11 @@ def web_command(message: str) -> str | None:
         return "approval_info" if bare else "approval_change"
     if parsed.intent is Intent.AUTONOMY:
         return "autonomy_info" if bare else "autonomy_change"
+    if parsed.intent is Intent.WORKFLOW:
+        return "workflow"
     if parsed.intent is Intent.MCP:
-        return "mcp"
+        # A prompt becomes an ordinary, stoppable turn.
+        return None if is_prompt_command(stripped) else "mcp"
     if parsed.intent is not Intent.CHAT:
         return "unsupported"
     return None
@@ -395,7 +404,9 @@ class WebKerkovSession:
                     "checkout cannot choose MCP servers."
                 },
             )
-        reserved = {tool.name for tool in self.tools if not isinstance(tool, McpTool)}
+        reserved = {
+            tool.name for tool in self.tools if not isinstance(tool, McpServerTool)
+        }
         try:
             await self.mcp.start(reserved)
         except Exception:
@@ -436,7 +447,7 @@ class WebKerkovSession:
         # In place: the delegate tool builds future agents and nested delegates
         # from the snapshot. Agents only receive a tool their profile names.
         for tools in (self._master_tools_snapshot, self.tools):
-            kept = [tool for tool in tools if not isinstance(tool, McpTool)]
+            kept = [tool for tool in tools if not isinstance(tool, McpServerTool)]
             # Ahead of the delegate tools, as `_configure_agents` orders them, so
             # every engagement on this connection advertises the same prefix.
             at = next(
@@ -459,11 +470,16 @@ class WebKerkovSession:
         interrupt: Optional[EventInterrupt] = None,
         workflow_id: Optional[str] = None,
         workflow_request: Optional[dict[str, Any]] = None,
+        message_id: Optional[str] = None,
     ) -> None:
         """Handle one browser-submitted message."""
 
-        event_bus = WorkflowEventBus(self.bus, workflow_id) if workflow_id else self.bus
         message = raw_message.strip()
+        event_bus: WebEventBus = self.bus
+        if workflow_id:
+            event_bus = WorkflowEventBus(self.bus, workflow_id)
+        elif message_id and web_command(message) is not None:
+            event_bus = CommandReplyBus(self.bus, message_id)
         if not message:
             self.bus.emit("error", {"detail": "Message cannot be empty."})
             return
@@ -480,7 +496,18 @@ class WebKerkovSession:
             preparing_workflow = workflow_request is not None and bool(workflow_id)
             active_interrupt = interrupt or EventInterrupt()
             try:
-                if workflow_id is None and await self._handle_web_command(message):
+                await apply_tool_changes(self)
+                if workflow_id is None and is_prompt_command(message):
+                    expanded = await run_cancellable(
+                        expand_prompt_command(self, message),
+                        active_interrupt.interrupt_requested,
+                    )
+                    if expanded is None:
+                        return
+                    message = expanded
+                elif workflow_id is None and await self._handle_web_command(
+                    message, event_bus
+                ):
                     return
                 overlay: list[str] = []
                 if workflow_request is not None and workflow_id:
@@ -617,11 +644,12 @@ class WebKerkovSession:
                     {"detail": "Project preparation failed. Check the server logs."},
                 )
 
-    def set_approval_mode(self, value: str) -> None:
+    def set_approval_mode(self, value: str, bus: Optional[WebEventBus] = None) -> None:
         """Switch approval gating; safe mid-turn since gating is read per tool call."""
+        bus = bus or self.bus
         approval = ApprovalModeManager.parse(value)
         if approval is None:
-            self.bus.emit(
+            bus.emit(
                 "error",
                 {
                     "detail": "Invalid approval mode. Use strict, normal, "
@@ -632,11 +660,11 @@ class WebKerkovSession:
         try:
             new_mode = self.approval_mode_manager.set(approval)
         except ValueError as exc:
-            self.bus.emit("error", {"detail": str(exc)})
+            bus.emit("error", {"detail": str(exc)})
             return
         if self.engagement_store.engagement_id:
             self.engagement_store.update_approval_mode(new_mode.value)
-        self.bus.emit(
+        bus.emit(
             "settings.changed",
             {
                 "setting": "approval",
@@ -727,7 +755,7 @@ class WebKerkovSession:
                 await self.mcp.close()
             await self.browser.close()
 
-    async def _handle_web_command(self, message: str) -> bool:
+    async def _handle_web_command(self, message: str, bus: WebEventBus) -> bool:
         command = web_command(message)
         if command == "clear":
             await self._retire_engagement()
@@ -735,12 +763,12 @@ class WebKerkovSession:
             self.conversation_history = []
             self.token_tracker.reset()
             self.workspace_path = None
-            self.bus.emit("session.cleared", {})
+            bus.emit("session.cleared", {})
             return True
 
         if command == "mode_info":
             current = self.mode_manager.current_mode
-            self.bus.emit(
+            bus.emit(
                 "mode.info",
                 {
                     "current": current.mode_type.value,
@@ -762,7 +790,7 @@ class WebKerkovSession:
             mode_name = message.split(maxsplit=1)[1]
             mode_type = self.mode_manager.parse_mode_string(mode_name)
             if mode_type is None:
-                self.bus.emit(
+                bus.emit(
                     "error",
                     {
                         "detail": f"Invalid mode '{mode_name}'. Use red, purple, or blue."
@@ -771,7 +799,7 @@ class WebKerkovSession:
                 return True
             old_mode = self.mode_manager.current_mode
             if mode_type == old_mode.mode_type:
-                self.bus.emit(
+                bus.emit(
                     "mode.info",
                     {
                         "current": old_mode.mode_type.value,
@@ -786,19 +814,24 @@ class WebKerkovSession:
             self.token_tracker.reset()
             self.approval_strategy.clear_session_rules()
             self.workspace_path = None
-            self.bus.emit(
+            bus.emit(
                 "mode.changed",
                 {
                     "from": old_mode.mode_type.value,
                     "to": new_mode.mode_type.value,
                     "name": new_mode.name,
                     "description": new_mode.description,
+                    "compliance": compliance_readiness(self),
                 },
             )
             return True
 
         if command == "mcp":
-            await run_mcp_command(self, message)
+            await run_mcp_command(self, message, bus)
+            return True
+
+        if command == "workflow":
+            run_workflow_command(self, message, bus)
             return True
 
         if command is not None and command.split("_")[0] in {
@@ -806,17 +839,19 @@ class WebKerkovSession:
             "approval",
             "autonomy",
         }:
-            self._handle_settings_command(command, message)
+            self._handle_settings_command(command, message, bus)
             return True
 
         if command == "unsupported":
             detail = unsupported_command_detail(message, self.mode_manager)
-            self.bus.emit("command.unsupported", {"detail": detail})
+            bus.emit("command.unsupported", {"detail": detail})
             return True
 
         return False
 
-    def _handle_settings_command(self, command: str, message: str) -> None:
+    def _handle_settings_command(
+        self, command: str, message: str, bus: WebEventBus
+    ) -> None:
         """Change verbosity/approval/autonomy in place (no engagement teardown).
 
         Unlike /mode and /clear these keep the conversation; they only adjust how
@@ -825,7 +860,7 @@ class WebKerkovSession:
         """
         if command == "verbosity_info":
             verbosity_now = self.verbosity_manager.current
-            self.bus.emit(
+            bus.emit(
                 "settings.info",
                 {
                     "setting": "verbosity",
@@ -837,7 +872,7 @@ class WebKerkovSession:
         if command == "verbosity_change":
             verbosity = VerbosityManager.parse(message.split()[1])
             if verbosity is None:
-                self.bus.emit(
+                bus.emit(
                     "error",
                     {
                         "detail": "Invalid verbosity. Use guided, standard, "
@@ -849,7 +884,7 @@ class WebKerkovSession:
             apply_verbosity_to_system_prompt(self.conversation_history, new)
             if self.engagement_store.engagement_id:
                 self.engagement_store.update_verbosity(new.value)
-            self.bus.emit(
+            bus.emit(
                 "settings.changed",
                 {
                     "setting": "verbosity",
@@ -861,7 +896,7 @@ class WebKerkovSession:
 
         if command == "approval_info":
             approval_now = self.approval_mode_manager.current
-            self.bus.emit(
+            bus.emit(
                 "settings.info",
                 {
                     "setting": "approval",
@@ -871,13 +906,13 @@ class WebKerkovSession:
             )
             return
         if command == "approval_change":
-            self.set_approval_mode(message.split()[1])
+            self.set_approval_mode(message.split()[1], bus)
             return
 
         if command == "autonomy_info":
             level = self.autonomy_manager.current_level
             if level is None:
-                self.bus.emit(
+                bus.emit(
                     "settings.info",
                     {
                         "setting": "autonomy",
@@ -886,7 +921,7 @@ class WebKerkovSession:
                     },
                 )
                 return
-            self.bus.emit(
+            bus.emit(
                 "settings.info",
                 {
                     "setting": "autonomy",
@@ -898,7 +933,7 @@ class WebKerkovSession:
         if command == "autonomy_change":
             level = AutonomyManager.parse_level(message.split()[1])
             if level is None:
-                self.bus.emit(
+                bus.emit(
                     "error",
                     {
                         "detail": "Invalid autonomy level. Use 1-4 or guided, "
@@ -909,14 +944,14 @@ class WebKerkovSession:
             try:
                 new_level = self.autonomy_manager.set_level(level.value)
             except ValueError as exc:
-                self.bus.emit("error", {"detail": str(exc)})
+                bus.emit("error", {"detail": str(exc)})
                 return
             new_verbosity, new_approval = preset_for(new_level)
             apply_verbosity_to_system_prompt(self.conversation_history, new_verbosity)
             if self.engagement_store.engagement_id:
                 self.engagement_store.update_verbosity(new_verbosity.value)
                 self.engagement_store.update_approval_mode(new_approval.value)
-            self.bus.emit(
+            bus.emit(
                 "settings.changed",
                 {
                     "setting": "autonomy",
@@ -990,6 +1025,12 @@ class WebKerkovSession:
         finally:
             if token is not None:
                 reset_current_workspace(token)
+
+    def engagement_workspace(self) -> Optional[Path]:
+        """The run workspace, starting the engagement if a turn can follow."""
+        if self.provider:
+            self._apply_system_prompt_if_needed()
+        return self.workspace_path
 
     def _apply_system_prompt_if_needed(self) -> None:
         if self.conversation_history:
@@ -1126,5 +1167,7 @@ class WebKerkovSession:
                 "approval_mode": self.approval_mode_manager.current.value,
                 "verbosity": self.verbosity_manager.current.value,
                 "commands": command_catalog(self.mode_manager),
+                "workflow": self.engagement_store.workflow,
+                "compliance": compliance_readiness(self),
             },
         )

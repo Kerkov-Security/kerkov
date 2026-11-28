@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import sys
@@ -16,6 +17,7 @@ import pytest
 
 from kerkov.agents.agent_tool import SpawnAgentTool
 from kerkov.agents.agent_wait_tool import AgentWaitTool
+from kerkov.core.cancellable_task import EventInterrupt
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.core.mcp import connection as mcp_connection
@@ -26,6 +28,13 @@ from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.mcp import handle_mcp_message, mcp_status
 from kerkov.web.runtime.session import WebKerkovSession, web_command
 from tests.web.web_runtime_test import _FakeProvider
+
+try:
+    # Module level: this file postpones annotations, and the SDK resolves a
+    # tool's `ctx: Context` against the module's globals.
+    from mcp.server.mcpserver import Context
+except ImportError:  # pragma: no cover - the MCP extra is absent
+    Context = None
 
 
 def _config(tmp_path: Path, **overrides: Any) -> ConfigManager:
@@ -167,6 +176,12 @@ async def test_a_broken_mcp_json_warns_but_the_console_still_starts(
         ready = next(e for e in events if e["type"] == "session.ready")
         assert ready["payload"]["provider_ready"] is True
         assert not any(isinstance(t, McpTool) for t in session.tools)
+
+        for command in ("/mcp", "/mcp list"):
+            await session.handle_user_message(command)
+            [result] = _results(session)
+            assert result["failed"] is True
+            assert result["status"]["load_error"] in result["detail"]
     finally:
         await session.aclose()
 
@@ -297,6 +312,9 @@ async def test_status_request_reports_servers_and_their_tools(tmp_path: Path) ->
                 "enabled": True,
                 "state": "connected",
                 "auth": "none",
+                "trusted": False,
+                "resources": None,
+                "watch": None,
                 "advertised": 1,
                 "exposed": 1,
                 "tools": [{"name": "mcp__demo__add", "original": "add"}],
@@ -359,6 +377,7 @@ async def test_mcp_commands_reregister_tools_without_a_model_turn(
         await session.handle_user_message("/mcp connect")
         [result] = _results(session)
         assert result["failed"] is False
+        assert result["view"] == "message"
         assert result["detail"].splitlines()[0] == "Connected demo"
         names = [tool.name for tool in session.tools]
         assert names[-3:] == ["mcp__demo__add", "delegate", "agent_wait"]
@@ -366,10 +385,16 @@ async def test_mcp_commands_reregister_tools_without_a_model_turn(
         await session.handle_user_message("/mcp list")
         [result] = _results(session)
         assert result["detail"] == "demo (connected)\n  mcp__demo__add \u2190 add"
+        assert (result["view"], result["server"]) == ("list", None)
+
+        await session.handle_user_message("/mcp list demo")
+        [result] = _results(session)
+        assert (result["view"], result["server"]) == ("list", "demo")
 
         await session.handle_user_message("/mcp")
         [result] = _results(session)
         assert result["detail"].splitlines()[1].startswith("demo \u00b7 stdio")
+        assert result["view"] == "status"
 
         assert provider.requests == []
         assert session.conversation_history == []
@@ -396,6 +421,11 @@ async def test_connect_reports_servers_removed_from_mcp_json(tmp_path: Path) -> 
         ]
         assert not any(isinstance(t, McpTool) for t in session.tools)
         assert result["status"]["servers"] == []
+
+        await session.handle_user_message("/mcp list")
+        [result] = _results(session)
+        assert (result["title"], result["failed"]) == ("MCP tools", False)
+        assert result["detail"] == "No MCP servers configured."
     finally:
         await session.aclose()
 
@@ -450,3 +480,255 @@ async def test_mcp_command_explains_when_mcp_is_disabled(tmp_path: Path) -> None
 def test_mcp_commands_are_local_and_not_stoppable() -> None:
     assert web_command("/mcp") == "mcp"
     assert web_command("/mcp connect burp") == "mcp"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mcp_json,command,title,detail,failed",
+    [
+        (
+            '{"mcpServers": {}}',
+            "/mcp list",
+            "MCP tools",
+            "No MCP servers configured.",
+            False,
+        ),
+        ('{"mcpServers": {}}', "/mcp list nope", "No MCP server named nope", "", True),
+        ("{not json", "/mcp list", "MCP tools", None, True),
+    ],
+)
+async def test_list_without_a_matching_server_says_why(
+    tmp_path: Path,
+    mcp_json: str,
+    command: str,
+    title: str,
+    detail: Optional[str],
+    failed: bool,
+) -> None:
+    session = _session(tmp_path)
+    (tmp_path / "mcp.json").write_text(mcp_json)
+    await session.initialize()
+    session.bus.drain_nowait()
+    try:
+        await session.handle_user_message(command)
+
+        [result] = _results(session)
+        assert session.mcp is not None
+        assert result["title"] == title
+        assert result["detail"] == (
+            detail if detail is not None else session.mcp.load_error
+        )
+        assert result["failed"] is failed
+        assert "None" not in result["title"] + result["detail"]
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_list_marks_a_trusted_server(tmp_path: Path) -> None:
+    session = _session(tmp_path, server=_sdk_server())
+    (tmp_path / "mcp.json").write_text(
+        json.dumps({"mcpServers": {"demo": {"command": "unused", "trusted": True}}})
+    )
+    await session.initialize()
+    session.bus.drain_nowait()
+    try:
+        await session.handle_user_message("/mcp list")
+
+        [result] = _results(session)
+        assert result["detail"].splitlines()[0] == "demo (connected, trusted)"
+    finally:
+        await session.aclose()
+
+
+def _prompt_server() -> Any:
+    server = _sdk_server()
+
+    @server.prompt(description="Triage one CVE.")
+    def triage(cve: str) -> str:
+        return f"Triage {cve}."
+
+    return server
+
+
+@pytest.mark.asyncio
+async def test_a_prompt_becomes_the_user_turn(tmp_path: Path) -> None:
+    session = _session(tmp_path, server=_prompt_server())
+    await session.initialize()
+    session.bus.drain_nowait()
+    provider = session.provider
+    assert isinstance(provider, _FakeProvider)
+    try:
+        await session.handle_user_message("/mcp prompts")
+        [listing] = _results(session)
+        assert "triage(cve*): Triage one CVE." in listing["detail"]
+        assert provider.requests == []
+
+        await session.handle_user_message("/mcp prompt demo triage cve=CVE-2026-0001")
+
+        assert session.conversation_history[-2].content == "Triage CVE-2026-0001."
+        assert session.conversation_history[-2].role == "user"
+        assert len(provider.requests) == 1
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_prompt_missing_an_argument_starts_no_turn(tmp_path: Path) -> None:
+    session = _session(tmp_path, server=_prompt_server())
+    await session.initialize()
+    session.bus.drain_nowait()
+    provider = session.provider
+    assert isinstance(provider, _FakeProvider)
+    try:
+        await session.handle_user_message("/mcp prompt demo triage")
+
+        [result] = _results(session)
+        assert result["failed"] is True
+        assert result["detail"] == "triage needs cve=<value>"
+        assert provider.requests == []
+        assert session.conversation_history == []
+    finally:
+        await session.aclose()
+
+
+def test_a_prompt_is_a_stoppable_turn_not_a_local_command() -> None:
+    assert web_command("/mcp prompt demo triage cve=x") is None
+    assert web_command("/mcp prompt demo triage") is None
+    assert web_command("/mcp prompt demo") == "mcp"
+    assert web_command("/mcp prompts") == "mcp"
+
+
+@pytest.mark.asyncio
+async def test_an_incomplete_prompt_command_gets_a_usage_reply(tmp_path: Path) -> None:
+    session = _session(tmp_path, server=_prompt_server())
+    await session.initialize()
+    session.bus.drain_nowait()
+    try:
+        await session.handle_user_message("/mcp prompt demo")
+
+        [result] = _results(session)
+        assert result["failed"] is True
+        assert "/mcp prompt <server> <prompt>" in result["detail"]
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_first_turn_prompt_saves_attachments_to_its_workspace(
+    tmp_path: Path,
+) -> None:
+    from mcp.server.mcpserver.prompts.base import UserMessage
+    from mcp.types import ImageContent
+
+    server = _prompt_server()
+    image = base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()
+
+    @server.prompt(description="Review a screenshot.")
+    def review() -> list:
+        return [
+            UserMessage("Review this login page."),
+            UserMessage(ImageContent(type="image", data=image, mime_type="image/png")),
+        ]
+
+    session = _session(tmp_path, server=server)
+    await session.initialize()
+    session.bus.drain_nowait()
+    try:
+        await session.handle_user_message("/mcp prompt demo review")
+
+        assert session.workspace_path is not None
+        [saved] = (session.workspace_path / "mcp" / "demo").iterdir()
+        assert saved.read_bytes() == base64.b64decode(image)
+        turn = session.conversation_history[-2]
+        assert turn.role == "user"
+        assert f"saved to {saved}" in turn.content
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_stop_cancels_a_prompt_that_is_still_loading(tmp_path: Path) -> None:
+    server = _prompt_server()
+    loading = asyncio.Event()
+
+    @server.prompt(description="Never finishes.")
+    async def stall() -> str:
+        loading.set()
+        await asyncio.Event().wait()
+        return "unreachable"
+
+    session = _session(tmp_path, server=server)
+    await session.initialize()
+    session.bus.drain_nowait()
+    provider = session.provider
+    assert isinstance(provider, _FakeProvider)
+    interrupt = EventInterrupt()
+    try:
+        turn = asyncio.create_task(
+            session.handle_user_message("/mcp prompt demo stall", interrupt=interrupt)
+        )
+        await asyncio.wait_for(loading.wait(), timeout=10)
+
+        interrupt.interrupt_requested.set()
+        await asyncio.wait_for(turn, timeout=10)
+
+        messages = [
+            event["payload"].get("message")
+            for event in session.bus.drain_nowait()
+            if event["type"] == "log.info"
+        ]
+        assert "Run stopped by user" in messages
+        assert provider.requests == []
+        assert session.conversation_history == []
+        assert not session._lock.locked()
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_announced_tool_changes_register_at_the_next_message(
+    tmp_path: Path,
+) -> None:
+    server = _sdk_server()
+
+    def extra(target: str) -> str:
+        """A tool that appears later."""
+        return target
+
+    @server.tool()
+    async def unlock(ctx: Context) -> str:
+        """Add the extra tool and announce it."""
+        server.add_tool(extra)
+        await ctx.notify_tools_changed()
+        return "unlocked"
+
+    session = _session(tmp_path, server=server)
+    (tmp_path / "mcp.json").write_text(
+        json.dumps(
+            {"mcpServers": {"demo": {"command": "unused", "toolsListChanged": True}}}
+        )
+    )
+    await session.initialize()
+    session.bus.drain_nowait()
+    try:
+        unlock_tool = next(t for t in session.tools if t.name == "mcp__demo__unlock")
+        await unlock_tool.execute({})
+        for _ in range(100):
+            if session.mcp._servers["demo"].stale:
+                break
+            await asyncio.sleep(0.01)
+        assert "mcp__demo__extra" not in [t.name for t in session.tools]
+
+        await session.handle_user_message("/mcp list")
+
+        changed, listed = _results(session)
+        assert changed["title"] == "MCP tools changed"
+        assert "prompt cache" in changed["detail"]
+        assert "tool changes: watching" in listed["detail"].splitlines()[0]
+        assert "mcp__demo__extra" in [t.name for t in session.tools]
+        assert "mcp__demo__extra" in [
+            t.name for t in _spawn_tool(session)._master_tools
+        ]
+    finally:
+        await session.aclose()

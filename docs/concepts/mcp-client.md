@@ -13,7 +13,8 @@ server processes from outliving it. The operator-facing page is
 | `core/mcp/connection.py` | One holder task per server |
 | `core/mcp/manager.py` | Connects every server, builds tools, status rows, cancellation and shutdown |
 | `tools/mcp/mcp_tool.py` | The `BaseTool` adapter |
-| `tools/mcp/results.py` | `CallToolResult` to `ToolResult` |
+| `tools/mcp/resource_tool.py` | The per-server resource tool |
+| `tools/mcp/results.py` | Tool and resource results to `ToolResult` |
 
 The adapter lives under `tools/` so the approval-scope coverage test, which walks
 `kerkov.tools`, checks it. The SDK is imported only inside the connection layer,
@@ -25,6 +26,15 @@ so the adapter module imports and is tested without the `mcp` extra.
 check after deny rules: allow rules and `permissive` mode skip the prompt for
 other tools but never for this one. `ApprovalScope(saveable=False)` separately
 keeps the prompt from offering a saved rule.
+
+A server marked `trusted` gets `TrustedMcpTool` instances instead, chosen when
+its tools are built at connect. Trust is a subclass rather than an instance
+flag so that `approval_scope()` stays independent of instance state: the
+approval-scope coverage test calls it on the class, and a subclass answers for
+its own breadth there. `TrustedMcpTool` clears `prompts_every_call` and returns
+`ApprovalScope.whole_tool()` with every credential-looking argument volatile —
+named like one, or holding such a key anywhere in a nested value — since the
+schema is the server's and no argument marks a boundary Kerkov could defend.
 
 `load_config()` records the names a `.env` outside the Kerkov checkout added
 to the environment (`ConfigManager.untrusted_env_names`). It drops the
@@ -62,8 +72,8 @@ transport shuts down normally. The holder is cancelled only if that takes longer
 than ten seconds.
 
 Tool calls do not go through the holder. The entered client accepts requests
-from any task, so `call_tool` runs in the caller's task, raced against the
-holder: if the server dies, the call fails at once instead of waiting for its
+from any task, so `request` — which `call_tool` and the resource reads use —
+runs in the caller's task, raced against the holder: if the server dies, the call fails at once instead of waiting for its
 timeout. Cancelling the caller cancels the request.
 
 ## Process ownership
@@ -83,7 +93,12 @@ minus any Kerkov-managed credential. Its stderr goes to
 
 For an HTTP server Kerkov builds the `httpx2` client itself, with the server's
 resolved headers and a 300-second read timeout for long tool calls, and enters
-it inside the holder task. The SDK reports a `401` or `403` as a generic
+it inside the holder task. The legacy SSE transport uses the same client:
+`sse_client` takes a client factory and enters what it returns, so Kerkov hands
+it a factory that returns the prepared client, and the headers, OAuth provider,
+status hook and URL redaction below apply to both transports unchanged. That
+read timeout also bounds an idle SSE stream; SDK servers send keep-alive pings
+well inside it. The SDK reports a `401` or `403` as a generic
 JSON-RPC error, so a response hook on that client records the status; the
 connection error comes from it rather than from the SDK's message.
 
@@ -173,6 +188,14 @@ does discovery, registration, PKCE, refresh and retry:
   to the *resource* server's own origin, so refreshing there would hand the
   refresh token to whoever answers it. A login stored without that record is
   left to a `401` and a fresh `/mcp login`.
+- The plaintext and registration guard is a mixin, `_GuardedFlow`, placed ahead
+  of whichever SDK provider class is in use, so the machine-to-machine grants
+  (`ClientCredentialsOAuthProvider`, `PrivateKeyJWTOAuthProvider`) get the same
+  per-request check as the browser flow. They always pass the configured
+  `issuer` to the SDK, which then builds a token request only from metadata for
+  exactly that issuer: without it the server being connected to would choose
+  where the client secret goes. Their tokens live in a per-connection memory
+  store, not `CredentialTokenStorage`; every connect mints a new one.
 
 ## Cleanup paths
 
@@ -210,8 +233,8 @@ carries the new status for the Settings panel.
 Tool schemas sit inside Anthropic's cached prelude, which must stay
 byte-identical across turns. So:
 
-- tools are listed once per connection and frozen; Kerkov does not subscribe to
-  `toolsListChanged`;
+- tools are listed once per connection and frozen, unless the server opts in
+  to `toolsListChanged` (below);
 - `McpManager.tools()` sorts by mapped name rather than trusting server order;
 - each adapter normalizes its schema once, at construction;
 - only `/mcp connect`, `disconnect`, `add` and `remove` change the list, and
@@ -219,6 +242,50 @@ byte-identical across turns. So:
 
 `tests/tools/mcp/mcp_tool_test.py` checks that two builds of an Anthropic request
 with MCP tools are byte-identical.
+
+With `toolsListChanged` the holder task, rather than parking on the stop event,
+holds a `subscriptions/listen` stream: anyio needs the stream entered and left
+in the task that owns the client, so the listen lives there and a child task
+drains its events. An event does nothing but set `_Server.stale`. Each front end
+calls `McpManager.apply_tool_changes()` at its turn boundary — the CLI in
+`get_response`, the web console at the top of `handle_user_message` inside the
+message lock — which refetches flagged servers through the ordinary request
+path, compares the result with what was discovered, and rebuilds only on a
+real difference. That refetch asks the SDK for `cache_mode="refresh"`, because
+the client otherwise serves a listing cached under the server's `ttlMs`. A
+dropped stream marks the server stale and is reopened after a pause; once the
+new stream is acknowledged it marks the server stale again, because a
+subscription has no replay and a boundary may have refetched during the gap.
+Running agents keep the tool objects they were built with.
+
+## Requests for input
+
+`core/mcp/elicitation.py` gives each client an `elicitation_callback` unless the
+server sets `"elicitation": false` (registering one is what advertises the
+capability). The callback looks up an `Elicitor` in a context variable: the CLI
+sets its `CliElicitor` around every interactive turn in `_run_turn`, and a
+`--message` run sets none. That works because a 2026-07-28 server embeds its
+input request in the call's result, and the SDK drives it inside `call_tool` —
+in the request task `McpConnection.request` creates from the caller's context.
+`AgentRunner` clears the variable at the start of its run, since the supervisor
+starts agents from inside the master's turn and they would otherwise inherit
+the operator's elicitor. With no elicitor the callback returns an error that
+`McpConnection` turns into a message for the model. The answer itself goes only
+to the server.
+
+## Resources
+
+The front ends swap MCP tools as a set by `isinstance(tool, McpServerTool)`, the
+common base of the per-tool adapter and the per-server resource tool. Resource
+tools come from the same connect: the holder records the server's capabilities
+from the initialize result, and the manager then lists resources and templates
+once. Only a non-empty answer adds `mcp__<server>__resources`, because SDK
+servers advertise the capability unconditionally and the tool would otherwise
+sit in every cached prefix. That name is added to the taken set before the
+server's own tools are mapped, whether or not resources are offered, so a tool
+named `resources` always maps to the same hashed name. Like tools, the resource
+tool is a plain or a trusted class chosen at connect, so an agent profile's
+`mcp__<server>__*` grant covers it only for a trusted server.
 
 ## Schemas
 

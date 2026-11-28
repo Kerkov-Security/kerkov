@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import shlex
 from typing import Any, Optional
 
 from kerkov.core.mcp.manager import McpManager, ServerStatus
+from kerkov.core.mcp.prompts import (
+    PromptError,
+    describe_prompt,
+    expand_prompt,
+    parse_prompt_arguments,
+)
+from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.providers import REQUEST_ID_PATTERN
 
 MCP_REQUESTS = frozenset({"mcp.status"})
 _FIELDS = frozenset({"type", "request_id"})
 _USAGE = (
-    "Use `/mcp`, `/mcp list [server]`, `/mcp connect [server]` or "
+    "Use `/mcp`, `/mcp list [server]`, `/mcp prompts [server]`, "
+    "`/mcp prompt <server> <prompt> [name=value ...]`, `/mcp connect [server]` or "
     "`/mcp disconnect <server>`."
 )
 _CACHE_NOTE = (
@@ -72,6 +81,9 @@ def _server(row: ServerStatus) -> dict[str, Any]:
         "enabled": row.enabled,
         "state": row.state,
         "auth": row.auth,
+        "trusted": row.trusted,
+        "resources": row.resources,
+        "watch": row.watch,
         "advertised": row.advertised,
         "exposed": row.exposed,
         "tools": [
@@ -82,35 +94,133 @@ def _server(row: ServerStatus) -> dict[str, Any]:
     }
 
 
-async def run_mcp_command(session: Any, message: str) -> None:
+async def run_mcp_command(session: Any, message: str, bus: WebEventBus) -> None:
     """Status, list, connect and disconnect; key entry and edits stay in the CLI."""
     verb, *rest = message.split()[1:] or ["status"]
     verb = verb.lower()
     manager: Optional[McpManager] = session.mcp
     if verb in _CLI_ONLY:
         _result(
-            session,
+            bus,
+            manager,
             f"/mcp {verb} runs in the CLI",
             _CLI_ONLY[verb].format(verb=verb),
             failed=True,
         )
     elif manager is None:
         _result(
-            session,
+            bus,
+            manager,
             "MCP is disabled",
             "Set MCP_ENABLED=true and restart Kerkov.",
             failed=True,
         )
     elif verb == "status" and not rest:
-        _result(session, "MCP servers", "\n".join(_status_lines(manager)))
+        _result(
+            bus,
+            manager,
+            "MCP servers",
+            "\n".join(_status_lines(manager)),
+            failed=bool(manager.load_error),
+            view="status",
+        )
     elif verb == "list" and len(rest) <= 1:
-        _list(session, manager, rest[0] if rest else None)
+        _list(bus, manager, rest[0] if rest else None)
+    elif verb == "prompts" and len(rest) <= 1:
+        await _prompts(bus, manager, rest[0] if rest else None)
+    elif verb == "prompt":
+        _result(
+            bus,
+            manager,
+            "MCP prompt not loaded",
+            "Name the server and the prompt: "
+            "/mcp prompt <server> <prompt> [name=value ...]. /mcp prompts lists them.",
+            failed=True,
+        )
     elif verb == "connect" and len(rest) <= 1:
-        await _connect(session, manager, rest[0] if rest else None)
+        await _connect(session, bus, manager, rest[0] if rest else None)
     elif verb == "disconnect" and len(rest) == 1:
-        await _disconnect(session, manager, rest[0])
+        await _disconnect(session, bus, manager, rest[0])
     else:
-        _result(session, "Invalid /mcp command", _USAGE, failed=True)
+        _result(bus, manager, "Invalid /mcp command", _USAGE, failed=True)
+
+
+async def apply_tool_changes(session: Any) -> None:
+    """Re-register servers that changed their tools; called at a turn boundary."""
+    manager: Optional[McpManager] = session.mcp
+    if manager is None:
+        return
+    changed = await manager.apply_tool_changes()
+    if not changed:
+        return
+    session.register_mcp_tools()
+    _result(
+        session.bus,
+        manager,
+        "MCP tools changed",
+        f"{', '.join(changed)} changed the tools it offers. {_CACHE_NOTE}",
+    )
+
+
+def is_prompt_command(message: str) -> bool:
+    """`/mcp prompt <server> <prompt> ...`; shorter forms get a usage reply."""
+    words = message.split(maxsplit=4)
+    return len(words) >= 4 and words[0] == "/mcp" and words[1].lower() == "prompt"
+
+
+async def expand_prompt_command(session: Any, message: str) -> Optional[str]:
+    """The prompt's text for the next user turn, or None after reporting why not.
+
+    The console cannot ask for a missing argument, so required ones must be given.
+    """
+    manager: Optional[McpManager] = session.mcp
+    if manager is None:
+        _result(
+            session.bus,
+            manager,
+            "MCP is disabled",
+            "Set MCP_ENABLED=true and restart Kerkov.",
+            failed=True,
+        )
+        return None
+    try:
+        words = shlex.split(message)[2:]
+        if len(words) < 2:
+            raise PromptError("name the server and the prompt")
+        server, name, *rest = words
+        return await expand_prompt(
+            manager,
+            server,
+            name,
+            parse_prompt_arguments(rest),
+            workspace=session.engagement_workspace,
+        )
+    except (PromptError, ValueError) as exc:
+        _result(session.bus, manager, "MCP prompt not loaded", str(exc), failed=True)
+        return None
+
+
+async def _prompts(
+    bus: WebEventBus, manager: McpManager, server: Optional[str]
+) -> None:
+    listing = await manager.list_prompts(server)
+    lines: list[str] = []
+    current = None
+    for prompt in listing.prompts:
+        if prompt.server != current:
+            current = prompt.server
+            lines.append(current)
+        lines.append(f"  {describe_prompt(prompt)}")
+    lines += [f"{key}: {error}" for key, error in sorted(listing.errors.items())]
+    if listing.prompts:
+        lines.append("* required. Use /mcp prompt <server> <prompt> [name=value ...].")
+    _result(
+        bus,
+        manager,
+        "MCP prompts",
+        "\n".join(lines) or "No connected MCP server offers prompts.",
+        failed=bool(listing.errors) and not listing.prompts,
+    )
 
 
 def _status_lines(manager: McpManager) -> list[str]:
@@ -132,24 +242,44 @@ def _status_lines(manager: McpManager) -> list[str]:
     return lines
 
 
-def _list(session: Any, manager: McpManager, server: Optional[str]) -> None:
+def _list(bus: WebEventBus, manager: McpManager, server: Optional[str]) -> None:
     rows = [row for row in manager.status() if server in (None, row.key)]
-    if not rows:
-        _result(session, f"No MCP server named {server}", "", failed=True)
+    if server is not None and not rows:
+        _result(bus, manager, f"No MCP server named {server}", "", failed=True)
         return
-    lines: list[str] = []
+    # Without servers this is the load error or "No MCP servers configured."
+    lines = [] if rows else _status_lines(manager)[1:]
     for row in rows:
-        lines.append(f"{row.key} ({row.state})")
+        lines.append(f"{row.key} ({_row_flags(row)})")
         lines.extend(
             f"  {mapped} ← {original}" for mapped, original in sorted(row.tools.items())
         )
+        if row.resources:
+            lines.append(f"  {row.resources} ← resources (list, read)")
         lines.extend(f"  skipped {name}: {reason}" for name, reason in row.skipped)
-        if not row.tools and not row.skipped:
+        if not row.tools and not row.skipped and not row.resources:
             lines.append("  no tools exposed")
-    _result(session, "MCP tools", "\n".join(lines))
+    _result(
+        bus,
+        manager,
+        "MCP tools",
+        "\n".join(lines),
+        failed=bool(manager.load_error),
+        view="list",
+        server=server,
+    )
 
 
-async def _connect(session: Any, manager: McpManager, server: Optional[str]) -> None:
+def _row_flags(row: ServerStatus) -> str:
+    flags = [row.state] + (["trusted"] if row.trusted else [])
+    if row.watch:
+        flags.append(f"tool changes: {row.watch}")
+    return ", ".join(flags)
+
+
+async def _connect(
+    session: Any, bus: WebEventBus, manager: McpManager, server: Optional[str]
+) -> None:
     result = await manager.reconnect(server)
     if result.changed:
         session.register_mcp_tools()
@@ -163,25 +293,39 @@ async def _connect(session: Any, manager: McpManager, server: Optional[str]) -> 
     if result.changed:
         lines.append(_CACHE_NOTE)
     failed = bool(manager.load_error) or any(result.attempted.values())
-    _result(session, "MCP connect", "\n".join(lines), failed=failed)
+    _result(bus, manager, "MCP connect", "\n".join(lines), failed=failed)
 
 
-async def _disconnect(session: Any, manager: McpManager, server: str) -> None:
+async def _disconnect(
+    session: Any, bus: WebEventBus, manager: McpManager, server: str
+) -> None:
     if not await manager.disconnect(server):
-        _result(session, f"{server} is not connected", "", failed=True)
+        _result(bus, manager, f"{server} is not connected", "", failed=True)
         return
     session.register_mcp_tools()
-    _result(session, f"Disconnected {server}", _CACHE_NOTE)
+    _result(bus, manager, f"Disconnected {server}", _CACHE_NOTE)
 
 
-def _result(session: Any, title: str, detail: str, *, failed: bool = False) -> None:
+def _result(
+    bus: WebEventBus,
+    manager: Optional[McpManager],
+    title: str,
+    detail: str,
+    *,
+    failed: bool = False,
+    view: str = "message",
+    server: Optional[str] = None,
+) -> None:
     # The status rides along so the Settings panel never shows a stale tool set.
-    session.bus.emit(
+    # For the `status` and `list` views the browser draws the reply from it too.
+    bus.emit(
         "mcp.result",
         {
             "title": title,
             "detail": detail,
             "failed": failed,
-            "status": mcp_status(session.mcp),
+            "view": view,
+            "server": server,
+            "status": mcp_status(manager),
         },
     )

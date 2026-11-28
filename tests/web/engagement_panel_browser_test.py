@@ -221,9 +221,7 @@ def test_new_session_and_disconnect(dashboard):
             "engagement_id": None,
         },
     )
-    expect(page.locator("#message-stream")).to_contain_text(
-        "Conversation history cleared."
-    )
+    expect(page.locator(".command-reply-title")).to_have_text("Conversation cleared")
     expect(page.locator("#message-input")).to_be_enabled()
     expect(page.get_by_role("tab", name="Conversation")).to_have_attribute(
         "aria-selected", "true"
@@ -297,3 +295,112 @@ def test_resumed_history_renders_markdown_with_plain_notes(dashboard):
         "[Interrupted response]"
     )
     expect(page.locator(".message.user .message-body")).to_have_text("**scan** it")
+
+
+def test_engagement_row_title_pluralizes_message_count(dashboard):
+    page = dashboard
+    listing(page, [row(message_count=1), row("saved-two", message_count=2)])
+    items = page.locator(".engagement-item")
+    expect(items.nth(0)).to_have_attribute("title", "saved-one · 1 message")
+    expect(items.nth(1)).to_have_attribute("title", "saved-two · 2 messages")
+
+
+def test_start_hint_hides_once_conversation_has_messages(dashboard):
+    page = dashboard
+    hint = page.locator("#composer-start-hint")
+    page.get_by_role("tab", name="Conversation").click()
+    expect(hint).to_be_visible()
+    expect(hint).to_have_text("Give your target and scope to get started.")
+    page.get_by_role("tab", name="Engagements", exact=True).click()
+    select(page)
+    page.get_by_role("button", name="Resume engagement", exact=True).click()
+    resumed(page)
+    expect(hint).to_be_hidden()
+    expect(page.locator("#composer-hint")).to_contain_text("Shift + Enter")
+    emit(page, "session.cleared", {})
+    expect(hint).to_be_visible()
+
+
+@pytest.mark.parametrize(
+    ("event", "payload"),
+    [
+        ("session.cleared", {}),
+        ("mode.changed", {"to": "red", "name": "Red", "description": "Offense"}),
+    ],
+)
+def test_start_hint_stays_hidden_when_resumed_page_has_no_user_message(
+    dashboard, event, payload
+):
+    page = dashboard
+    hint = page.locator("#composer-start-hint")
+    select(page)
+    page.get_by_role("button", name="Resume engagement", exact=True).click()
+    # The newest page of a long tool sequence: the user's turn is further back.
+    resumed(page, before=40, messages=[{"role": "tool", "content": "port 22 open"}])
+    expect(page.locator(".message.user")).to_have_count(0)
+    expect(hint).to_be_hidden()
+    emit(page, event, payload)
+    expect(hint).to_be_visible()
+
+
+def test_start_hint_shows_after_resuming_an_empty_history(dashboard):
+    page = dashboard
+    select(page)
+    page.get_by_role("button", name="Resume engagement", exact=True).click()
+    resumed(page, messages=[])
+    expect(page.locator("#composer-start-hint")).to_be_visible()
+
+
+def test_resumed_tool_results_render_as_collapsed_text_activity(dashboard):
+    page = dashboard
+    select(page)
+    page.get_by_role("button", name="Resume engagement", exact=True).click()
+    hostile = '<img src=x onerror="window.hacked=1">uid=0'
+    resumed(
+        page,
+        messages=[
+            {"role": "user", "content": "who am I?"},
+            {
+                "role": "tool",
+                "tool_name": "exec",
+                "status": "succeeded",
+                "content": f"Tool 'exec' execution result:\nOutput:\n{hostile}",
+                "truncated": True,
+            },
+            {"role": "tool", "tool_name": "http", "status": "failed", "content": "x"},
+            {"role": "assistant", "content": "You are root."},
+            {
+                "role": "tool",
+                "tool_name": "ansible",
+                "status": "unknown",
+                "content": "Tool 'ansible' has no recorded result.",
+            },
+        ],
+    )
+    stream = page.locator("#message-stream")
+    expect(stream.locator(".message")).to_have_count(2)
+    finished, unknown = stream.locator(".saved-activity").all()
+    expect(finished.locator(":scope > summary")).to_have_text(
+        "Activity · 2 events · 1 failed"
+    )
+    assert finished.evaluate("group => group.open") is False
+    expect(finished.locator(".activity-title")).to_have_text(
+        ["Tool finished: exec", "Tool failed: http"]
+    )
+    expect(finished.locator(".activity-detail").first).to_have_text(
+        f"Tool 'exec' execution result:\nOutput:\n{hostile}\n"
+        "[Preview clipped. The full result remains in the saved engagement.]"
+    )
+    assert page.locator("#message-stream img").count() == 0
+    assert page.evaluate("window.hacked") is None
+
+    assert unknown.evaluate("group => group.open") is True
+    expect(unknown.locator(".activity-title")).to_have_text(
+        "Tool outcome unknown: ansible"
+    )
+    expect(unknown.locator(".activity-detail")).to_be_visible()
+
+    for index in range(45):
+        emit(page, "log.info", {"message": f"live {index}"})
+    expect(stream.locator(".saved-activity .activity-item")).to_have_count(3)
+    expect(stream.locator(".activity-group:not(.saved-activity)")).to_have_count(1)
