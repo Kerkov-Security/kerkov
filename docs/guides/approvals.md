@@ -88,7 +88,10 @@ read-only `process` actions (`list`, `poll`, `log`), read-only `zap` actions,
 
 Deny rules bind [delegated agents](../reference/tools/delegate.md) too, in every
 mode except `yolo`. An agent approves its other calls itself, without asking you:
-allow rules and unmatched calls make no difference to it.
+allow rules and unmatched calls make no difference to it. A `--message` one-shot
+auto-approves the main conversation's calls without checking any rule, but its
+agents still honour deny rules; see
+[Non-interactive use](non-interactive.md#approvals-in-non-interactive-runs).
 
 Some tools are **deliberately left unmatched** so they prompt in `normal` mode:
 `sbom_generate` and `vulnerability_scan` (they may pull images, update

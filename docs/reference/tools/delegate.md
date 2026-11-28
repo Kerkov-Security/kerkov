@@ -69,8 +69,13 @@ bypasses the prompt, and that scan is worth seeing.
 Your **deny rules still apply** to every agent, in every mode except `yolo`, and
 are read live: a deny saved or a mode switched mid-run reaches agents already
 running. The packaged `rm -rf`, `sudo`, `mkfs` and `shred` denies therefore
-block an agent's `exec` as they block yours. Allow rules and unmatched calls do
-not change what an agent does: it approves those itself.
+block an agent's `exec` as they block yours in an interactive session. Allow
+rules and unmatched calls do not change what an agent does: it approves those
+itself.
+
+A [`--message` one-shot](../../guides/non-interactive.md#approvals-in-non-interactive-runs)
+is the exception on the master's side: it auto-approves the master's own calls,
+deny-matched ones included, while its agents still check your deny rules.
 
 That autonomy reaches further than the batch you approved. Below
 [`AGENT_MAX_DEPTH`](../configuration.md#agents) every spawned agent receives a
