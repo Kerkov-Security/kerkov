@@ -892,6 +892,34 @@ class ConsoleSinkToolDisplayTest(unittest.TestCase):
             set(re.findall(r"\x1b\[[0-9;]*m", preview)), {"\x1b[2m", "\x1b[0m"}
         )
 
+    def test_result_too_deeply_nested_to_preview_is_still_recorded(self):
+        nested = "[" * 100_000
+        tool = _EchoTool()
+        tool.execute = AsyncMock(return_value=ToolResult(success=True, output=nested))
+        provider = _make_provider(
+            [
+                LLMResponse(
+                    content="",
+                    model="test",
+                    tool_calls=[
+                        ToolCall(tool_name="echo", parameters={}, call_id="c1")
+                    ],
+                ),
+                LLMResponse(content="done", model="test"),
+            ]
+        )
+        console = self._create_console()
+        session = _make_session(provider, tools=[tool], output=ConsoleSink(console))
+
+        _run(ConversationEngine().run_loop(session))
+
+        self.assertEqual(
+            [m.role for m in session.history], ["assistant", "tool", "assistant"]
+        )
+        self.assertEqual(session.history[1].call_id, "c1")
+        self.assertIn("[[[[", session.history[1].content)
+        self.assertIn("✓ done", console.file.getvalue())
+
 
 class WritePreviewLexerTest(unittest.TestCase):
     def test_filename_detection_covers_scripts_and_configuration(self):

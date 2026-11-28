@@ -52,7 +52,7 @@ def _summarize_json(output: str, width: int) -> Any:
         return None
     try:
         value = json.loads(stripped)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if isinstance(value, dict):
         pieces = [

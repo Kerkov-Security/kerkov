@@ -100,6 +100,10 @@ class SummarizeOutputTest(unittest.TestCase):
     def test_invalid_json_falls_back_to_text(self):
         self.assertEqual(summarize_output("{not json", 80), ["{not json"])
 
+    def test_json_too_deep_to_parse_falls_back_to_text(self):
+        output = "[" * 100_000
+        self.assertEqual(summarize_output(output, 20), [output[:19] + "…"])
+
 
 if __name__ == "__main__":
     unittest.main()
