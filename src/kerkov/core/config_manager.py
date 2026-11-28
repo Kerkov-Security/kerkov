@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import threading
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import AbstractSet, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from dotenv import dotenv_values, load_dotenv
@@ -99,13 +99,18 @@ def _operator_config_dir() -> Path:
     return Path.home() / USER_CONFIG_SUBDIR
 
 
-def _anchor_operator_path(entry: str, base: Path) -> str:
-    """Anchor a relative configured path to trusted configuration, not the cwd."""
-    candidate = Path(entry)
-    # A drive or a root is enough: Windows calls a driveless `/srv/skills`
-    # relative, and rewriting it against the base would invent a drive.
-    if entry.startswith("~") or candidate.drive or candidate.root:
+def _anchor_operator_path(entry: str, base: PurePath) -> Optional[str]:
+    """Anchor a relative configured path to trusted configuration, not the cwd.
+
+    Returns None for a Windows path with a drive but no root (`C:skills`) or a
+    root but no drive (`/skills`): those resolve against that drive's current
+    directory or the launch drive, so the resulting root would follow the cwd.
+    """
+    candidate = type(base)(entry)
+    if entry.startswith("~") or candidate.is_absolute():
         return entry
+    if candidate.drive or candidate.root:
+        return None
     return str(base / candidate)
 
 
@@ -587,11 +592,9 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
         environment_config.pop(name, None)
     config_dict = _load_user_settings()
     config_dict.update(environment_config)
-    skills_base = _operator_config_dir()
-    config_dict[SKILLS_EXTRA_DIRS_KEY] = [
-        _anchor_operator_path(entry, skills_base)
-        for entry in _parse_dir_list(environment_config.get(SKILLS_EXTRA_DIRS_KEY))
-    ]
+    config_dict[SKILLS_EXTRA_DIRS_KEY] = _anchored_skills_extra_dirs(
+        environment_config.get(SKILLS_EXTRA_DIRS_KEY), logger
+    )
 
     codex_static_config = _load_codex_static_config(env_path)
     config_dict.update(codex_static_config)
@@ -630,6 +633,23 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
         f"max_tokens={config.max_context_tokens}"
     )
     return config
+
+
+def _anchored_skills_extra_dirs(value: object, logger: logging.Logger) -> list[str]:
+    """Anchor each configured skill root, dropping ones only the cwd could place."""
+    base = _operator_config_dir()
+    anchored: list[str] = []
+    for entry in _parse_dir_list(value):
+        path = _anchor_operator_path(entry, base)
+        if path is None:
+            logger.warning(
+                f"Ignoring {SKILLS_EXTRA_DIRS_KEY} entry {entry!r}: give a full "
+                "path with both a drive and a root, or a path relative to "
+                f"{base}"
+            )
+            continue
+        anchored.append(path)
+    return anchored
 
 
 def load_env_file(env_file: str, trusted: bool = False) -> None:

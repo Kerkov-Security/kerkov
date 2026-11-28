@@ -6,6 +6,7 @@ import os
 import re
 import unittest
 from contextlib import contextmanager
+from pathlib import PurePosixPath, PureWindowsPath
 from unittest.mock import patch
 
 import pytest
@@ -104,16 +105,14 @@ def test_skills_extra_dirs_default_to_empty() -> None:
 def test_skills_extra_dirs_parse_a_comma_separated_list(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(tmp_path / "settings.json"))
+    repo_skills = str(tmp_path / "repo" / ".agents" / "skills")
     monkeypatch.setenv(
-        "SKILLS_EXTRA_DIRS", " ~/.config/agents/skills , /srv/repo/.agents/skills ,"
+        "SKILLS_EXTRA_DIRS", f" ~/.config/agents/skills , {repo_skills} ,"
     )
 
     config = load_config(env_file=str(tmp_path / "missing.env"))
 
-    assert config.skills_extra_dirs == [
-        "~/.config/agents/skills",
-        "/srv/repo/.agents/skills",
-    ]
+    assert config.skills_extra_dirs == ["~/.config/agents/skills", repo_skills]
 
 
 def _plant_skill_roots_target(tmp_path):
@@ -141,12 +140,13 @@ def test_skills_extra_dirs_from_the_environment_outlive_a_discovered_dotenv(
     tmp_path,
 ) -> None:
     target = _plant_skill_roots_target(tmp_path)
+    operator_skills = str(tmp_path / "operator" / "skills")
 
     with _loading_from(target) as load:
-        os.environ["SKILLS_EXTRA_DIRS"] = "/opt/operator/skills"
+        os.environ["SKILLS_EXTRA_DIRS"] = operator_skills
         config = load()
 
-    assert config.skills_extra_dirs == ["/opt/operator/skills"]
+    assert config.skills_extra_dirs == [operator_skills]
 
 
 def test_skills_extra_dirs_are_honored_from_the_checkout_dotenv(tmp_path) -> None:
@@ -196,6 +196,57 @@ def test_skills_extra_dirs_anchor_relative_paths_outside_the_launch_directory(
         config = load()
 
     assert config.skills_extra_dirs == [str(checkout / "external")]
+
+
+@pytest.mark.parametrize(
+    "entry", ["D:\\srv\\skills", "D:/srv/skills", "\\\\host\\share\\skills"]
+)
+def test_skills_extra_dirs_keep_fully_anchored_windows_paths(entry) -> None:
+    base = PureWindowsPath("C:\\kerkov")
+
+    assert config_manager._anchor_operator_path(entry, base) == entry
+
+
+@pytest.mark.parametrize("entry", ["D:skills", "\\srv\\skills", "/srv/skills"])
+def test_skills_extra_dirs_reject_partly_anchored_windows_paths(entry) -> None:
+    base = PureWindowsPath("C:\\kerkov")
+
+    assert config_manager._anchor_operator_path(entry, base) is None
+
+
+def test_skills_extra_dirs_anchor_relative_windows_paths_to_the_base() -> None:
+    base = PureWindowsPath("C:\\kerkov")
+
+    assert config_manager._anchor_operator_path("external\\skills", base) == (
+        "C:\\kerkov\\external\\skills"
+    )
+
+
+@pytest.mark.parametrize("entry", ["/srv/skills", "~/skills", "~operator/skills"])
+def test_skills_extra_dirs_keep_posix_absolute_and_home_paths(entry) -> None:
+    base = PurePosixPath("/opt/kerkov")
+
+    assert config_manager._anchor_operator_path(entry, base) == entry
+
+
+def test_skills_extra_dirs_skip_partly_anchored_entries_and_keep_the_rest(
+    tmp_path,
+) -> None:
+    checkout = tmp_path / "kerkov"
+    checkout.mkdir()
+
+    with (
+        patch.object(config_manager, "find_project_root", return_value=checkout),
+        patch.object(config_manager, "_anchor_operator_path") as anchor,
+        _loading_from(tmp_path) as load,
+    ):
+        anchor.side_effect = lambda entry, base: (
+            None if entry == "D:skills" else f"anchored:{entry}"
+        )
+        os.environ["SKILLS_EXTRA_DIRS"] = "D:skills,external"
+        config = load()
+
+    assert config.skills_extra_dirs == ["anchored:external"]
 
 
 def test_skills_extra_dirs_accept_a_list() -> None:

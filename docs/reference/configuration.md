@@ -140,7 +140,10 @@ or a repository cloned inside the Kerkov checkout or a run workspace — cannot
 add skill roots; the value is ignored and logged, and stays ignored when the
 configuration is reloaded later in the same process. Relative entries resolve
 against the Kerkov checkout (or `~/.kerkov` when running from an installed
-package), not the working directory. A root that cannot be expanded or read,
+package), not the working directory. On Windows a partly anchored entry —
+`D:skills` (drive, no root) or `\skills` (root, no drive) — would still depend on
+the launch drive or that drive's current directory, so it is logged and skipped; use a full
+`D:\skills` path. A root that cannot be expanded or read,
 such as `~unknown-user/skills` or a directory without permission, is logged and
 skipped; the remaining roots still load.
 

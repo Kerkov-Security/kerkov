@@ -93,7 +93,9 @@ Kerkov deliberately ignores it when it comes from any other `.env` found from th
 directory you launched in, so starting an engagement inside a target's checkout
 can never add that checkout's `SKILL.md` files to the catalog. Relative entries
 resolve against the Kerkov checkout (else `~/.kerkov`) rather than the working
-directory.
+directory. On Windows, give an absolute path with both a drive and a root
+(`D:\skills`): `D:skills` and `\skills` depend on the launch location, so they
+are logged and skipped.
 
 No Node.js is needed for manual installation: copy the skill's directory,
 `SKILL.md` and its `scripts/`, `references/`, and `assets/` together, into any
