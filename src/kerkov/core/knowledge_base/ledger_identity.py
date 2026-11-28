@@ -45,6 +45,15 @@ def _norm(value: str) -> str:
     return value.lower().strip()
 
 
+# Title and hash keys for findings are lowercase, so no free-text title, however
+# it is spelled, can produce a key in this namespace.
+_CHECK_KEY_PREFIX = "CHECK:"
+
+
+def _check_key(check_id: str, name: str) -> str:
+    return _CHECK_KEY_PREFIX + _norm(f"{check_id}@{name}")
+
+
 def identity_error(section: LedgerSection, entry: Dict[str, Any]) -> Optional[str]:
     """Why `entry` cannot be identified in `section`, or None if it can.
 
@@ -158,12 +167,13 @@ def ledger_identity(
         if title and both_names:
             aliases.append(f"{title}@{ip}")
         if check_id:
-            # A stable check outlives rewording; the title form is the same
+            # A stable check outlives rewording; the title forms are the same
             # finding recorded before its check was known.
-            aliases.append(identity)
+            check_keys = [_check_key(check_id, host)]
             if both_names:
-                aliases.append(f"check:{check_id}@{ip}")
-            identity = f"check:{check_id}@{host}"
+                check_keys.append(_check_key(check_id, ip))
+            title_keys = [_norm(key) for key in (identity, *aliases) if _norm(key)]
+            return check_keys[0], [*check_keys[1:], *title_keys]
     elif section is LedgerSection.FLAGS:
         identity = field_text(entry, "value")
     else:  # NEXT_STEPS

@@ -107,13 +107,16 @@ rows already merged.
 A finding's free-text title is the weakest identity in the ledger:
 `SMB signing disabled` and `SMB signing not required` are one weakness. A finding
 may therefore carry a `check_id` — a CVE or scanner check/template id the model
-supplies — and is then keyed on `check_id@host` instead of `title@host`. The title
-form stays an alias, so a finding recorded before its check was known folds into
-the checked row, and a later title-only write still enriches it. A title alias
-never joins two findings with different `check_id`s; a title-only write that
-matches several checked findings joins none of them. The retroactive fold after
-a linking hosts write follows the same rules. Without a `check_id`, a reworded
-title is still a second row.
+supplies — and is then keyed on `check_id@host` instead of `title@host`. Check
+keys live in their own namespace (an uppercase `CHECK:` prefix that the lowercase
+title keys can never produce), so a title that happens to spell a check key, such
+as `Check:backup`, stays its own finding. The title form stays an alias, so a
+finding recorded before its check was known folds into the checked row, and a
+later title-only write still enriches it. A title alias never joins two findings
+with different `check_id`s; a title-only write that matches several checked
+findings joins none of them. The retroactive fold after a linking hosts write
+follows the same rules. Without a `check_id`, a reworded title is still a second
+row.
 
 SSH credentials with an explicit `port` keep that port in their identity. Two
 containers published on different ports of the same host therefore retain

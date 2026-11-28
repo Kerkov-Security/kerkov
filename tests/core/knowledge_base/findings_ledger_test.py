@@ -403,6 +403,22 @@ class FindingCheckIdTest(_LedgerTestCase):
         checked = [f for f in findings if f.entry.get("check_id")]
         self.assertTrue(all("note" not in f.entry for f in checked))
 
+    def test_check_key_never_matches_a_title_spelling_it(self):
+        legacy = self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Check:backup", "host": "db", "note": "legacy"},
+        )
+        checked = self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Nightly backup missing", "check_id": "backup", "host": "db"},
+        )
+
+        findings = {f.id: f.entry for f in self._findings()}
+        self.assertNotEqual(legacy, checked)
+        self.assertEqual(findings[legacy]["title"], "Check:backup")
+        self.assertNotIn("check_id", findings[legacy])
+        self.assertNotIn("note", findings[checked])
+
     def test_check_matches_across_a_linked_hosts_names(self):
         first = self._add(
             LedgerSection.FINDINGS,
