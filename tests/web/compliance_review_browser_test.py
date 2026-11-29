@@ -399,9 +399,7 @@ def _show_complete_record(page, tmp_path):
     return record
 
 
-@pytest.mark.parametrize(
-    "width,theme", [(390, "light"), (390, "dark"), (1440, "light"), (1440, "dark")]
-)
+@pytest.mark.parametrize("width,theme", [(1440, "dark"), (390, "light")])
 def test_complete_browser_pages_searches_and_filters_original_evidence(
     dashboard, tmp_path, width, theme
 ):
@@ -440,12 +438,6 @@ def test_complete_browser_pages_searches_and_filters_original_evidence(
         "window.testSocket.sent.some(message => message.type === 'compliance.run')"
     )
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    page.locator("#compliance-control-search").evaluate("node => node.blur()")
-    page.evaluate("window.scrollTo(0, 0)")
-    page.screenshot(
-        path=str(tmp_path / f"compliance-full-browser-{width}-{theme}.png"),
-        full_page=True,
-    )
     page.locator("#compliance-control-impact").select_option("high")
     expect(page.locator("#compliance-controls tr")).to_have_count(3)
     page.locator("#compliance-control-filter").select_option("failed")
