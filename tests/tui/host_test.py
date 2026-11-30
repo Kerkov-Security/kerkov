@@ -10,13 +10,14 @@ from unittest.mock import MagicMock, patch
 
 from pydantic import Field
 
+from kerkov.cli.input_parser import GeneralMessage
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tui.app import KerkovTui
-from kerkov.tui.dialogs import SelectDialog
+from kerkov.tui.dialogs import ConfirmDialog
 from kerkov.tui.runtime.host import TuiHost
 from kerkov.tui.runtime.store import (
     AssistantRow,
@@ -155,6 +156,36 @@ async def _wait_idle(app: KerkovTui, pilot: Any, timeout: float = 5.0) -> None:
     await pilot.pause()
 
 
+async def _wait_for_approval(app: KerkovTui, pilot: Any) -> None:
+    for _ in range(100):
+        await pilot.pause(0.05)
+        if app.store.pending_approval is not None:
+            await pilot.pause()
+            return
+    raise AssertionError("no approval was requested")
+
+
+async def _wait_for_confirm(app: KerkovTui, pilot: Any) -> None:
+    for _ in range(100):
+        await pilot.pause(0.05)
+        if isinstance(app.screen, ConfirmDialog):
+            return
+    raise AssertionError("no confirmation was shown")
+
+
+def _echo_turn(text: str = "hi", follow_up: str = "Done.") -> list[LLMResponse]:
+    return [
+        LLMResponse(
+            content="",
+            model="m",
+            tool_calls=[
+                ToolCall(tool_name="echo", parameters={"text": text}, call_id="c1")
+            ],
+        ),
+        LLMResponse(content=follow_up, model="m"),
+    ]
+
+
 class ConversationTurnTest(unittest.TestCase):
     def test_a_streamed_answer_becomes_user_assistant_and_footer_rows(self):
         async def body(app, host, pilot):
@@ -188,11 +219,9 @@ class ConversationTurnTest(unittest.TestCase):
     def test_approved_tool_call_runs_and_renders(self):
         async def body(app, host, pilot):
             await pilot.press(*"echo it", "enter")
-            for _ in range(50):
-                await pilot.pause(0.05)
-                if isinstance(app.screen, SelectDialog):
-                    break
-            self.assertIsInstance(app.screen, SelectDialog)
+            await _wait_for_approval(app, pilot)
+            self.assertTrue(app.session_view.approval.has_class("active"))
+            self.assertFalse(app.session_view.prompt.display)
             tool = app.store.current_tool()
             self.assertEqual(tool.state, ToolState.AWAITING_APPROVAL)
             await pilot.press("enter")
@@ -223,10 +252,7 @@ class ConversationTurnTest(unittest.TestCase):
     def test_denied_tool_call_is_marked_denied(self):
         async def body(app, host, pilot):
             await pilot.press(*"echo it", "enter")
-            for _ in range(50):
-                await pilot.pause(0.05)
-                if isinstance(app.screen, SelectDialog):
-                    break
+            await _wait_for_approval(app, pilot)
             await pilot.press("escape")
             await _wait_idle(app, pilot)
             tool_row = next(r for r in app.store.rows if isinstance(r, ToolRow))
@@ -475,5 +501,111 @@ class ResumeTest(unittest.TestCase):
             await pilot.press(*"/prompt x.md", "enter")
             await _wait_idle(app, pilot)
             self.assertEqual(app.store.rows[-1].level, "warning")
+
+        _run([], body)
+
+
+class ApprovalPromptTest(unittest.TestCase):
+    def test_deny_with_message_reaches_the_model(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_for_approval(app, pilot)
+            keys = [o.key for o in app.store.pending_approval.options]
+            await pilot.press(str(keys.index("deny_message") + 1))
+            await pilot.pause()
+            await pilot.press(*"out of scope", "enter")
+            await _wait_idle(app, pilot)
+            tool = next(r for r in app.store.rows if isinstance(r, ToolRow))
+            self.assertEqual(tool.state, ToolState.DENIED)
+            denial = next(m for m in host.conversation_history if m.role == "tool")
+            self.assertIn("out of scope", denial.content)
+            self.assertTrue(app.session_view.prompt.display)
+
+        _run(_echo_turn(), body)
+
+    def test_escape_in_the_message_field_returns_to_the_options(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_for_approval(app, pilot)
+            keys = [o.key for o in app.store.pending_approval.options]
+            await pilot.press(str(keys.index("deny_message") + 1))
+            await pilot.pause()
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertIsNotNone(app.store.pending_approval)
+            await pilot.press("1")
+            await _wait_idle(app, pilot)
+            tool = next(r for r in app.store.rows if isinstance(r, ToolRow))
+            self.assertEqual(tool.state, ToolState.SUCCEEDED)
+
+        _run(_echo_turn(), body)
+
+    def test_saving_a_rule_skips_the_next_identical_prompt(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_for_approval(app, pilot)
+            options = app.store.pending_approval.options
+            keys = [o.key for o in options]
+            self.assertIn("save:0", keys)
+            self.assertIn("echo", options[keys.index("save:0")].detail)
+            await pilot.press(str(keys.index("save:0") + 1))
+            await _wait_idle(app, pilot)
+            await pilot.press(*"again", "enter")
+            await _wait_idle(app, pilot)
+            self.assertIsNone(app.store.pending_approval)
+            tools = [r for r in app.store.rows if isinstance(r, ToolRow)]
+            self.assertEqual(
+                [t.state for t in tools], [ToolState.SUCCEEDED, ToolState.SUCCEEDED]
+            )
+
+        _run([*_echo_turn(), *_echo_turn()], body)
+
+    def test_approval_from_home_switches_to_the_session(self):
+        async def body(app, host, pilot):
+            app.run_host_message(GeneralMessage("echo it"))
+            app.show_view("home")
+            await _wait_for_approval(app, pilot)
+            self.assertEqual(app.current_view, "session")
+            await pilot.press("1")
+            await _wait_idle(app, pilot)
+
+        _run(_echo_turn(), body)
+
+    def test_quit_while_waiting_withdraws_the_request(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_for_approval(app, pilot)
+            await pilot.press("ctrl+q")
+            await pilot.pause()
+
+        host = _run(_echo_turn(), body)
+        self.assertTrue(host._closed)
+
+
+class ApprovalModeTest(unittest.TestCase):
+    def test_shift_tab_cycles_and_never_reaches_yolo(self):
+        async def body(app, host, pilot):
+            seen = []
+            for _ in range(4):
+                await pilot.press("shift+tab")
+                await pilot.pause()
+                seen.append(app.status.approval_mode)
+            self.assertEqual(seen, ["permissive", "strict", "normal", "permissive"])
+
+        _run([], body)
+
+    def test_yolo_asks_first_and_declining_changes_nothing(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"/yolo", "enter")
+            await _wait_for_confirm(app, pilot)
+            await pilot.press("n")
+            await _wait_idle(app, pilot)
+            self.assertEqual(app.status.approval_mode, "normal")
+            app.active_prompt.text = "/approval yolo"
+            await pilot.press("enter")
+            await _wait_for_confirm(app, pilot)
+            await pilot.press("y")
+            await _wait_idle(app, pilot)
+            self.assertEqual(app.status.approval_mode, "yolo")
 
         _run([], body)

@@ -1,20 +1,35 @@
-"""Tool approval for the TUI: the shared rules, a TUI way of asking."""
+"""Tool approval for the TUI: the shared rules, asked in place of the prompt.
+
+Rule tiers and the strict/normal/permissive/yolo modes are the CLI helper's.
+Only the question changes: `_ask` puts an `ApprovalRequest` in the store and
+waits; the approval prompt that replaces the input resolves it.
+"""
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
+from kerkov.cli.messages.switch_approval_message import SwitchApprovalMessage
+from kerkov.cli.messages.user_message import UserMessage
+from kerkov.cli.messages.yolo_message import YoloMessage
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
 from kerkov.core.approval_types import ToolApprovalResult
-from kerkov.core.session.approval_mode_manager import ApprovalMode
+from kerkov.core.session.approval_mode_manager import ApprovalMode, ApprovalModeManager
 from kerkov.core.session.approval_rules import (
+    AllowRuleChoice,
     ApprovalRulesEngine,
     allow_rule_choices,
     render_call_string,
 )
 from kerkov.tools.base_tool import BaseTool
-from kerkov.tui.dialogs import SelectDialog, SelectOption, TextPromptDialog
-from kerkov.tui.runtime.store import ToolState, TranscriptStore
+from kerkov.tui.runtime.store import (
+    ApprovalAnswer,
+    ApprovalOption,
+    ApprovalRequest,
+    ToolState,
+    TranscriptStore,
+)
 
 if TYPE_CHECKING:
     from kerkov.tui.runtime.input import TuiInputManager
@@ -24,10 +39,53 @@ DENY = "deny"
 DENY_WITH_MESSAGE = "deny_message"
 SAVE_PREFIX = "save:"
 
+# shift+tab cycles these; yolo is never one keypress away.
+APPROVAL_CYCLE = (ApprovalMode.STRICT, ApprovalMode.NORMAL, ApprovalMode.PERMISSIVE)
+
+
+def next_approval_mode(current: ApprovalMode) -> ApprovalMode:
+    if current not in APPROVAL_CYCLE:
+        return APPROVAL_CYCLE[0]
+    return APPROVAL_CYCLE[(APPROVAL_CYCLE.index(current) + 1) % len(APPROVAL_CYCLE)]
+
+
+def enables_yolo(message: UserMessage, current: ApprovalMode) -> bool:
+    """Whether running `message` would turn approvals off."""
+    if isinstance(message, SwitchApprovalMessage):
+        return ApprovalModeManager.parse(message.mode_str) is ApprovalMode.YOLO
+    if isinstance(message, YoloMessage):
+        if message.arg in {"on", "true", "1", "yes"}:
+            return True
+        return message.arg == "" and current is not ApprovalMode.YOLO
+    return False
+
+
+def approval_options(
+    tool: BaseTool, choices: list[AllowRuleChoice], scope: str
+) -> list[ApprovalOption]:
+    """Allow once, one save option per scoped rule, deny, deny with message.
+
+    Saving is offered only for rules the tool's `approval_scope` allows, and
+    never for a tool asked about on every call, where a rule could not apply.
+    """
+    options = [ApprovalOption(ALLOW, "Allow once")]
+    if not tool.prompts_every_call:
+        for index, choice in enumerate(choices):
+            options.append(
+                ApprovalOption(
+                    f"{SAVE_PREFIX}{index}",
+                    f"Allow {choice.label}, save rule",
+                    f"{scope} · {choice.rule_string}",
+                )
+            )
+    options += [
+        ApprovalOption(DENY, "Deny"),
+        ApprovalOption(DENY_WITH_MESSAGE, "Deny with message…"),
+    ]
+    return options
+
 
 class TuiApprovalHelper(ToolApprovalCliHelper):
-    """Rule tiers and approval modes stay the CLI's; only the question differs."""
-
     def __init__(
         self,
         input_manager: "TuiInputManager",
@@ -36,7 +94,6 @@ class TuiApprovalHelper(ToolApprovalCliHelper):
     ) -> None:
         super().__init__(input_manager, rules_engine)  # type: ignore[arg-type]
         self._store = store
-        self._tui_input = input_manager
 
     async def get_tool_usage_approval(
         self,
@@ -65,33 +122,28 @@ class TuiApprovalHelper(ToolApprovalCliHelper):
         parameters: Dict[str, Any],
         requester: Optional[str],
     ) -> ToolApprovalResult:
-        app = self._tui_input._require_app()
         choices = allow_rule_choices(tool, parameters)
-        options = [SelectOption(ALLOW, "Allow once")]
-        for index, choice in enumerate(choices):
-            options.append(
-                SelectOption(
-                    f"{SAVE_PREFIX}{index}",
-                    f"Allow and save rule ({self.save_scope})",
-                    choice.rule_string,
-                )
-            )
-        options += [
-            SelectOption(DENY, "Deny"),
-            SelectOption(DENY_WITH_MESSAGE, "Deny with message…"),
-        ]
-        title = f"Approve {render_call_string(tool.name, parameters)}"
-        if requester is not None:
-            title += f" · {requester}"
-        answer = await app.dialogs.open(SelectDialog(title, options))
-        if answer == ALLOW:
+        request = ApprovalRequest(
+            tool_name=tool.name,
+            call=render_call_string(tool.name, parameters),
+            options=approval_options(tool, choices, self.save_scope),
+            future=asyncio.get_running_loop().create_future(),
+            requester=requester,
+        )
+        self._store.request_approval(request)
+        try:
+            answer = await request.future
+        finally:
+            # Cancelled (quit, interrupt) or answered: the prompt goes away.
+            self._store.withdraw_approval(request)
+        return self._result(answer, choices)
+
+    def _result(
+        self, answer: ApprovalAnswer, choices: list[AllowRuleChoice]
+    ) -> ToolApprovalResult:
+        if answer.key == ALLOW:
             return ToolApprovalResult(approved=True)
-        if answer is not None and answer.startswith(SAVE_PREFIX):
-            self._save_allow_rule(choices[int(answer[len(SAVE_PREFIX) :])])
+        if answer.key.startswith(SAVE_PREFIX):
+            self._save_allow_rule(choices[int(answer.key[len(SAVE_PREFIX) :])])
             return ToolApprovalResult(approved=True)
-        if answer == DENY_WITH_MESSAGE:
-            message = await app.dialogs.open(
-                TextPromptDialog("Deny with message", "Tell the model why.")
-            )
-            return ToolApprovalResult(approved=False, user_message=message or None)
-        return ToolApprovalResult(approved=False)
+        return ToolApprovalResult(approved=False, user_message=answer.message or None)

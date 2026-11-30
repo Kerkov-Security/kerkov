@@ -24,9 +24,14 @@ from kerkov.core.engagement.engagement_store import Engangement
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.process.session_registry import get_session_registry
 from kerkov.core.run_workspace import get_current_workspace
+from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRulesEngine
 from kerkov.core.session.modes import ModeType
-from kerkov.tui.runtime.approval import TuiApprovalHelper
+from kerkov.tui.runtime.approval import (
+    TuiApprovalHelper,
+    enables_yolo,
+    next_approval_mode,
+)
 from kerkov.tui.runtime.commands import unsupported_reason
 from kerkov.tui.runtime.console import TuiConsole
 from kerkov.tui.runtime.history import rows_from_history
@@ -206,7 +211,24 @@ class TuiHost(KerkovCLI):
         message = InputParser.parse_for_message_type(text)
         if isinstance(message, GeneralMessage):
             self.store.add_user(text)
+        elif self.app is not None and enables_yolo(
+            message, self.approval_mode_manager.current
+        ):
+            if not await self.app.confirm_yolo():
+                self.store.add_notice(
+                    "[dim]YOLO not enabled; approvals unchanged.[/dim]", level="info"
+                )
+                return
         await self.run_message(message)
+
+    def cycle_approval_mode(self) -> ApprovalMode:
+        """strict → normal → permissive; yolo is never a keypress away."""
+        mode = self.approval_mode_manager.set(
+            next_approval_mode(self.approval_mode_manager.current)
+        )
+        self.engagement_store.update_approval_mode(mode.value)
+        self.refresh_status()
+        return mode
 
     async def run_message(self, message: UserMessage) -> None:
         self.running = True

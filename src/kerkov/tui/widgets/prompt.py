@@ -205,9 +205,20 @@ def _suggestion_label(command: SlashCommand) -> Text:
     return label
 
 
-def meta_line(status: StatusState) -> str:
-    """mode · approval mode · provider and model."""
-    return (
-        f"{status.mode_label} · {status.approval_mode} approvals · "
-        f"{status.model_label}"
+APPROVAL_CHIP_STYLES = {
+    "strict": "bold blue",
+    "normal": "green",
+    "permissive": "yellow",
+    "yolo": "bold red",
+}
+
+
+def meta_line(status: StatusState) -> Text:
+    """mode · approval mode (coloured) · provider and model."""
+    line = Text(f"{status.mode_label} · ")
+    line.append(
+        f"{status.approval_mode} approvals",
+        style=APPROVAL_CHIP_STYLES.get(status.approval_mode, ""),
     )
+    line.append(f" · {status.model_label}")
+    return line
