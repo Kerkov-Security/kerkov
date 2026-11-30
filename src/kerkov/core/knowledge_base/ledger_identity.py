@@ -7,6 +7,7 @@ write transaction.
 
 import hashlib
 import json
+import re
 from collections import defaultdict
 from ipaddress import ip_address
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -25,6 +26,9 @@ from kerkov.core.knowledge_base.ssh_access import (
     SSH_CREDENTIAL_KINDS,
     normalize_ssh_port,
 )
+
+# A POSIX, home-relative, UNC or drive-letter path: repository selectors.
+_LOCAL_PATH = re.compile(r"[/\\~]|[A-Za-z]:[/\\]")
 
 # Sections whose identity names a machine, so recorded host names and addresses
 # can tie together rows written under different forms of the same machine.
@@ -45,32 +49,48 @@ def _norm(value: str) -> str:
     return value.lower().strip()
 
 
+def _case_sensitive_selector(name: str) -> Optional[str]:
+    """`name` normalized as its resource is, if it is a URL or a local path."""
+    if "://" in name:
+        try:
+            return Resource.from_stored({"kind": "url", "value": name}).value
+        except (ValidationError, ValueError):
+            return name
+    if _LOCAL_PATH.match(name):
+        return name
+    return None
+
+
 def _machine_name(value: str) -> str:
     """A machine name for comparison: hostnames lowercased, addresses canonical.
 
     One IPv6 address has many spellings (`2001:db8::1`, `2001:0db8:0:0:0:0:0:1`);
-    comparing them as text would split one machine into several. An address is
-    parsed before any case folding, because a link-local scope (`fe80::1%eth0`)
-    names an interface, and interface names are case-sensitive.
+    comparing them as text would split one machine into several. Case folding
+    comes last, and only for hostnames: a link-local scope (`fe80::1%eth0`)
+    names an interface, and a finding's `host` may be a URL or repository path,
+    all case-sensitive. Folding them would merge facts about distinct resources.
     """
     name = value.strip()
     try:
         return str(ip_address(name))
     except ValueError:
-        return _norm(name)
+        pass
+    selector = _case_sensitive_selector(name)
+    return _norm(name) if selector is None else selector
 
 
 def _machine_field(entry: Dict[str, Any], key: str) -> str:
     return _machine_name(field_text(entry, key))
 
 
-# Title and hash keys for findings are lowercase, so no free-text title, however
-# it is spelled, can produce a key in this namespace.
+# Title keys start with the lowercased title and hash keys with "hash:", so no
+# free-text title, however it is spelled, can produce a key in this namespace.
 _CHECK_KEY_PREFIX = "CHECK:"
 
 
 def _check_key(check_id: str, name: str) -> str:
-    return _CHECK_KEY_PREFIX + _norm(f"{check_id}@{name}")
+    """`name` is already a `_machine_name`; folding it again would lose its case."""
+    return f"{_CHECK_KEY_PREFIX}{_norm(check_id)}@{name}"
 
 
 def identity_error(section: LedgerSection, entry: Dict[str, Any]) -> Optional[str]:
@@ -181,17 +201,18 @@ def ledger_identity(
         host = _machine_field(entry, "host")
         ip = _machine_field(entry, "ip")
         check_id = field_text(entry, "check_id")
-        identity = f"{title}@{host}" if title else ""
+        where = host or ip
+        identity = f"{title}@{where}" if title else ""
         both_names = bool(host and ip and host != ip)
         if title and both_names:
             aliases.append(f"{title}@{ip}")
         if check_id:
             # A stable check outlives rewording; the title forms are the same
             # finding recorded before its check was known.
-            check_keys = [_check_key(check_id, host)]
+            check_keys = [_check_key(check_id, where)]
             if both_names:
                 check_keys.append(_check_key(check_id, ip))
-            title_keys = [_norm(key) for key in (identity, *aliases) if _norm(key)]
+            title_keys = [key for key in (identity, *aliases) if key]
             return check_keys[0], [*check_keys[1:], *title_keys]
     elif section is LedgerSection.FLAGS:
         identity = field_text(entry, "value")

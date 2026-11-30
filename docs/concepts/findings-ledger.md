@@ -99,8 +99,10 @@ when it would join two different IP addresses. Rows that matched the write's
 exact key still fold, as before. Merged rows are keyed on what the merged entry
 says, so a hostname-only write cannot re-key a host its IP identifies.
 
-Names compare case-insensitively, and IP addresses compare in canonical form,
-so `2001:db8::1` and `2001:0db8:0:0:0:0:0:1` are one machine. Entries keep the
+Hostnames compare case-insensitively, and IP addresses compare in canonical form,
+so `2001:db8::1` and `2001:0db8:0:0:0:0:0:1` are one machine. An IPv6 scope
+(`fe80::1%eth0`) keeps its case, and a URL or repository path recorded in a
+finding's `host` compares as its resource does, preserving path case. Entries keep the
 spelling they were written with; only keys and comparisons use the canonical form.
 A row stored under another spelling's key is still found, and re-keyed when it is
 next written.
@@ -113,7 +115,8 @@ rows already merged.
 A finding's free-text title is the weakest identity in the ledger:
 `SMB signing disabled` and `SMB signing not required` are one weakness. A finding
 may therefore carry a `check_id` — a CVE or scanner check/template id the model
-supplies — and is then keyed on `check_id@host` instead of `title@host`. Check
+supplies — and is then keyed on `check_id@host` instead of `title@host`, with
+`ip` standing in for a missing `host` in either form. Check
 keys live in their own namespace (an uppercase `CHECK:` prefix that the lowercase
 title keys can never produce), so a title that happens to spell a check key, such
 as `Check:backup`, stays its own finding. The title form stays an alias, so a

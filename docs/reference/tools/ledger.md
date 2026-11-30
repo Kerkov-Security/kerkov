@@ -169,10 +169,12 @@ either name still include it; rows that would lose a name (two hostnames on one
 IP) stay separate. A hostname recorded against several IPs links none of them,
 and nothing is inferred from DNS or similar names. IP addresses compare in
 canonical form (`2001:0db8::1` matches `2001:db8::1`) while entries keep the spelling
-they were written with.
+they were written with. Hostnames ignore case; IPv6 scopes and the paths of URL or
+repository hosts do not.
 
 A finding with a `check_id` (a CVE or scanner check/template id) is identified by
-that check and its host, so a reworded title still merges; the same finding
+that check and its host (or its `ip` when `host` is absent), so a reworded title
+still merges; the same finding
 recorded earlier by title alone folds in too. Same-titled findings with different
 `check_id`s stay separate, and without a `check_id` different titles are
 different findings.

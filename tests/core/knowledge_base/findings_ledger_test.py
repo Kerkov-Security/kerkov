@@ -440,6 +440,56 @@ class FindingCheckIdTest(_LedgerTestCase):
         self.assertEqual(findings[0].entry["title"], "SMB signing not required")
         self.assertEqual(findings[0].entry["severity"], "medium")
 
+    def test_check_keeps_case_sensitive_selectors_apart(self):
+        selectors = (
+            "https://example.test/Admin",
+            "https://example.test/admin",
+            "/srv/Project",
+            "/srv/project",
+        )
+        for number, host in enumerate(selectors):
+            self._add(
+                LedgerSection.FINDINGS,
+                {"title": f"Exposed panel {number}", "check_id": "panel", "host": host},
+            )
+        self._add(
+            LedgerSection.FINDINGS,
+            {
+                "title": "Exposed panel",
+                "check_id": "panel",
+                "host": "HTTPS://Example.TEST/Admin",
+            },
+        )
+
+        # The second /Admin spelling folds in; an entry keeps its newest spelling.
+        hosts = sorted(f.entry["host"] for f in self._findings())
+        merged = ["HTTPS://Example.TEST/Admin", *selectors[1:]]
+        self.assertEqual(hosts, sorted(merged))
+
+    def test_check_on_an_ip_only_finding_is_keyed_on_that_ip(self):
+        for number, ip in enumerate(("192.0.2.1", "192.0.2.2")):
+            self._add(
+                LedgerSection.FINDINGS,
+                {"title": f"Weak TLS {number}", "check_id": "weak-tls", "ip": ip},
+            )
+        self._add(LedgerSection.FINDINGS, {"title": "Open SMB", "ip": "192.0.2.1"})
+        self._add(LedgerSection.FINDINGS, {"title": "Open SMB", "ip": "192.0.2.2"})
+        self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Weak TLS 1", "check_id": "weak-tls", "ip": "192.0.2.2", "v": 2},
+        )
+
+        findings = self._findings()
+        self.assertEqual(
+            sorted((f.entry["title"], f.entry["ip"]) for f in findings),
+            [
+                ("Open SMB", "192.0.2.1"),
+                ("Open SMB", "192.0.2.2"),
+                ("Weak TLS 0", "192.0.2.1"),
+                ("Weak TLS 1", "192.0.2.2"),
+            ],
+        )
+
     def test_check_learned_later_folds_into_the_titled_finding(self):
         first = self._add(
             LedgerSection.FINDINGS, {"title": "Log4Shell", "host": "app01"}
