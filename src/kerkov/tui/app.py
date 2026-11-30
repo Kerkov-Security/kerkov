@@ -378,9 +378,13 @@ class KerkovTui(App[int]):
         return self.host is not None and (self.host.running or not self.host.ready)
 
     def on_prompt_box_submitted(self, event: PromptBox.Submitted) -> None:
-        if self.busy:
+        if not self.submit_text(event.text):
             # Nothing was sent: give the text back rather than lose it.
             event.prompt.text = event.text
+
+    def submit_text(self, text: str, *, show_session: bool = True) -> bool:
+        """Run operator input as a turn; False if it was refused."""
+        if self.busy:
             self.notify(
                 (
                     "Kerkov is still starting. Send this once it is ready."
@@ -390,14 +394,14 @@ class KerkovTui(App[int]):
                 severity="warning",
                 timeout=4,
             )
-            return
-        self.show_view("session")
+            return False
+        if show_session:
+            self.show_view("session")
         if self._submit_handler is None:
             self.notify("No conversation host is attached.", severity="warning")
-            return
-        self.run_worker(
-            self._submit_handler(event.text), group="turn", exit_on_error=False
-        )
+            return False
+        self.run_worker(self._submit_handler(text), group="turn", exit_on_error=False)
+        return True
 
     def run_host_message(self, message: "UserMessage") -> None:
         """Run a host message (such as a report wake-up) as a turn."""

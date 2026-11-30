@@ -120,6 +120,34 @@ class AgentViewTest(unittest.TestCase):
 
         _run([], body)
 
+    def test_back_command_runs_instead_of_reaching_the_agent(self):
+        async def body(app, host, pilot):
+            session = _create_mock_session(host)
+            app.show_agent_view("a1")
+            await pilot.pause()
+            await pilot.press(*"/back", "enter")
+            await _wait_idle(app, pilot)
+            self.assertEqual(app.current_view, "session")
+            self.assertTrue(host.agent_focus.is_master)
+            self.assertTrue(session.inbox.empty())
+            self.assertEqual(app.agent_view.input.value, "")
+
+        _run([], body)
+
+    def test_review_command_toggles_review_and_stays_attached(self):
+        async def body(app, host, pilot):
+            session = _create_mock_session(host)
+            app.show_agent_view("a1")
+            await pilot.pause()
+            await pilot.press(*"/agents review a1", "enter")
+            await _wait_idle(app, pilot)
+            self.assertTrue(session.review_tools)
+            self.assertEqual(app.current_view, "agent")
+            self.assertTrue(session.inbox.empty())
+            self.assertEqual(app.agent_view.input.value, "")
+
+        _run([], body)
+
     def test_ctrl_r_toggles_review_only_for_this_agent(self):
         async def body(app, host, pilot):
             session = _create_mock_session(host)
