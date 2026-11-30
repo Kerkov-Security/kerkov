@@ -101,11 +101,22 @@ and [`/model`](slash-commands.md#providers-and-models).
 
 | Setting | Default | Effect |
 |---|---|---|
-| `INTERFACE` | _(prompt)_ | Saved startup interface, `cli` or `web`. Lives only in `~/.kerkov/settings.json`, not `.env`. With no saved value and an interactive terminal, `kerkov` asks on first launch and offers to remember the choice. |
+| `INTERFACE` | _(prompt)_ | Saved startup interface, `cli`, `tui` (experimental) or `web`. Lives only in `~/.kerkov/settings.json`, not `.env`. With no saved value and an interactive terminal, `kerkov` asks on first launch and offers to remember the choice. |
 
 The [`--interface`](cli.md#kerkov) flag overrides the saved value for one run;
 `--message`, `--continue`, and `--resume` always use the CLI. Picking `web`
 launches the console (`kerkov-web`), which needs the `web` extra.
+
+`tui` is the experimental full-screen terminal interface. It needs an
+interactive terminal: one-shot (`--message`, piped stdin) and non-TTY runs use
+the CLI instead, as do `--continue` and `--resume` for now. A saved `tui`
+preference gives way to the CLI for `--mode`, as a saved `web` does.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `TUI_MOUSE` | `true` | Let the TUI capture the mouse (wheel scrolling, clicks). Set `false` to keep the terminal's own mouse handling and selection. Read from the environment or `.env`. |
+| `TUI_SIDEBAR` | `auto` | Saved sidebar choice: `auto` (shown when the terminal is at least 110 columns wide), `show` or `hide`. Written by the sidebar toggle to `~/.kerkov/settings.json`. |
+| `TUI_KEYBINDINGS` | _(unset)_ | Key overrides in `~/.kerkov/settings.json`: an object of command id to key, such as `{"help.show": "f2", "sidebar.toggle": "<leader> s", "leader": "ctrl+g"}`. A `<leader>` value rebinds the key pressed after the leader chord; other values rebind a command's direct key. `F1` in the TUI lists every command id. |
 
 ## Context and compaction
 

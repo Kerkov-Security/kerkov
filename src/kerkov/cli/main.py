@@ -36,6 +36,7 @@ Examples:
   uv run kerkov --continue         # Resume the most recent engagement
   uv run kerkov --resume abc123    # Resume a specific engagement
   uv run kerkov --interface web    # Launch the browser web console
+  uv run kerkov --interface tui    # Full-screen terminal interface (experimental)
   uv run kerkov setup opengrep     # Explicitly install optional OpenGrep tooling
         """,
     )
@@ -122,10 +123,10 @@ Examples:
     parser.add_argument(
         "--interface",
         type=str,
-        choices=["cli", "web"],
+        choices=["cli", "tui", "web"],
         default=None,
-        help="Start the terminal CLI or the browser web console "
-        "(overrides the saved preference)",
+        help="Start the terminal CLI, the experimental full-screen TUI, or the "
+        "browser web console (overrides the saved preference)",
     )
 
     return parser.parse_args(argv)
@@ -167,6 +168,21 @@ def _launch_web_console(args: argparse.Namespace) -> int:
         )
 
     return launch_web_console(console, environment=environment)
+
+
+def _launch_tui(args: argparse.Namespace) -> int:
+    """Start the experimental full-screen interface."""
+    from kerkov.core.session.mode_manager import ModeManager
+    from kerkov.tui.launch import TuiLaunchOptions, run_tui
+
+    mode = ModeManager.parse_mode_string(args.mode or "purple")
+    if mode is None:
+        console.print(f"[bold red]Error:[/bold red] Invalid mode '{args.mode}'")
+        return 1
+    approval = "yolo" if args.yolo else args.approval
+    return run_tui(
+        TuiLaunchOptions(mode=mode, approval_mode=approval, verbosity=args.verbosity)
+    )
 
 
 async def _run_cli(
@@ -244,6 +260,7 @@ def main() -> None:
         from kerkov.cli.interface_selector import (
             prompt_for_interface,
             resolve_interface,
+            tui_unavailable_reason,
         )
         from kerkov.core.config_manager import load_user_setting
 
@@ -258,14 +275,25 @@ def main() -> None:
             load_user_setting("INTERFACE"),
             wants_cli_session,
         )
+        interactive_terminal = sys.stdin.isatty() and sys.stdout.isatty()
         if interface is None:
-            if sys.stdin.isatty() and sys.stdout.isatty():
+            if interactive_terminal:
                 interface = prompt_for_interface(console)
             else:
                 interface = "cli"
 
         if interface == "web":
             sys.exit(_launch_web_console(args))
+
+        if interface == "tui":
+            reason = tui_unavailable_reason(
+                one_shot=bool(non_interactive_inputs),
+                interactive_terminal=interactive_terminal,
+                resume_requested=bool(args.continue_engagement or args.resume),
+            )
+            if reason is None:
+                sys.exit(_launch_tui(args))
+            console.print(f"[yellow]{reason}[/yellow]")
 
         from kerkov.cli.kerkov_cli import KerkovCLI
         from kerkov.core.session.mode_manager import ModeManager
