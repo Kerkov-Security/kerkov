@@ -89,8 +89,12 @@ _CHECK_KEY_PREFIX = "CHECK:"
 
 
 def _check_key(check_id: str, name: str) -> str:
-    """`name` is already a `_machine_name`; folding it again would lose its case."""
-    return f"{_CHECK_KEY_PREFIX}{_norm(check_id)}@{name}"
+    """`name` is already a `_machine_name`; folding it again would lose its case.
+
+    Both parts may contain `@` (`rule@/srv` on `/Db`, `rule` on `/srv@/Db`), so
+    they are encoded as a pair rather than joined.
+    """
+    return _CHECK_KEY_PREFIX + json.dumps([_norm(check_id), name])
 
 
 def identity_error(section: LedgerSection, entry: Dict[str, Any]) -> Optional[str]:

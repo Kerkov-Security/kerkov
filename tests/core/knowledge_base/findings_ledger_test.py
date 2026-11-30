@@ -466,6 +466,22 @@ class FindingCheckIdTest(_LedgerTestCase):
         merged = ["HTTPS://Example.TEST/Admin", *selectors[1:]]
         self.assertEqual(hosts, sorted(merged))
 
+    def test_check_and_selector_containing_at_signs_stay_apart(self):
+        first = self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Hardcoded secret", "check_id": "rule@/srv", "host": "/Db"},
+        )
+        second = self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Debug endpoint", "check_id": "rule", "host": "/srv@/Db"},
+        )
+
+        self.assertNotEqual(first, second)
+        self.assertEqual(
+            sorted((f.entry["check_id"], f.entry["host"]) for f in self._findings()),
+            [("rule", "/srv@/Db"), ("rule@/srv", "/Db")],
+        )
+
     def test_check_on_an_ip_only_finding_is_keyed_on_that_ip(self):
         for number, ip in enumerate(("192.0.2.1", "192.0.2.2")):
             self._add(

@@ -119,7 +119,9 @@ supplies — and is then keyed on `check_id@host` instead of `title@host`, with
 `ip` standing in for a missing `host` in either form. Check
 keys live in their own namespace (an uppercase `CHECK:` prefix that the lowercase
 title keys can never produce), so a title that happens to spell a check key, such
-as `Check:backup`, stays its own finding. The title form stays an alias, so a
+as `Check:backup`, stays its own finding. A check key stores the check and the
+selector as a pair rather than joining them, because either may contain `@`
+(`rule@/srv` on `/Db` is not `rule` on `/srv@/Db`). The title form stays an alias, so a
 finding recorded before its check was known folds into the checked row, and a
 later title-only write still enriches it. A title alias never joins two findings
 with different `check_id`s; a title-only write that matches several checked
