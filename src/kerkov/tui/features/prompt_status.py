@@ -59,6 +59,13 @@ def status_right(status: StatusState) -> str:
     return " · ".join(parts)
 
 
+class StatusCounts(Static):
+    """The right-hand counts; a click opens the activity drawer (`ctrl+x a`)."""
+
+    async def on_click(self) -> None:
+        await self.app.run_action("toggle_activity")
+
+
 class PromptStatusLine(Horizontal):
     DEFAULT_CSS = """
     PromptStatusLine {
@@ -84,7 +91,7 @@ class PromptStatusLine(Horizontal):
 
     def compose(self) -> ComposeResult:
         yield Static("", classes="status-left", markup=False)
-        yield Static("", classes="status-right", markup=False)
+        yield StatusCounts("", classes="status-right", markup=False)
 
     def on_mount(self) -> None:
         self.watch(self.app, "status", self._show, init=True)

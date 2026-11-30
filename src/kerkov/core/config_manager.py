@@ -45,6 +45,7 @@ SUPPORTED_USER_SETTINGS = frozenset(
         "INTERFACE",
         "TUI_KEYBINDINGS",
         "TUI_SIDEBAR",
+        "TUI_THEME",
     }
 )
 CODEX_STATIC_FIELDS = {

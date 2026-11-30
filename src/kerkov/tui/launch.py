@@ -47,6 +47,7 @@ def build_host(options: TuiLaunchOptions) -> "TuiHost":
 def run_tui(options: TuiLaunchOptions, console: Optional[Console] = None) -> int:
     """Run the app until it exits; returns the process exit code."""
     from kerkov.tui.app import SIDEBAR_SETTING, KerkovTui
+    from kerkov.tui.themes import THEME_SETTING
 
     console = console or Console()
     try:
@@ -58,6 +59,7 @@ def run_tui(options: TuiLaunchOptions, console: Optional[Console] = None) -> int
     app = KerkovTui(
         key_overrides=load_user_setting(KEYBINDINGS_SETTING),
         sidebar_preference=load_user_setting(SIDEBAR_SETTING),
+        theme=load_user_setting(THEME_SETTING),
         host=host,
     )
     result = app.run(mouse=config.tui_mouse)

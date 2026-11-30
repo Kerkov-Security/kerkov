@@ -74,7 +74,11 @@ class ToolWidget(Widget):
     }
     """
 
-    BINDINGS = [Binding("enter", "toggle_expanded", "Expand", show=False)]
+    BINDINGS = [
+        Binding("enter", "toggle_expanded", "Expand", show=False),
+        Binding("o", "app.open_output", "Full output", show=False),
+        Binding("c", "app.copy_tool_output", "Copy output", show=False),
+    ]
 
     def __init__(self, row: ToolRow) -> None:
         super().__init__(classes="tool-row")

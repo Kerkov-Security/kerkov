@@ -1,0 +1,234 @@
+"""Panels, copy commands, the theme picker and click actions."""
+
+import asyncio
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+from kerkov.core.knowledge_base.models import LedgerEntry, LedgerSection
+from kerkov.core.session.approval_mode_manager import ApprovalMode
+from kerkov.tui.app import KerkovTui
+from kerkov.tui.clipboard import copy_text
+from kerkov.tui.dialogs import SelectDialog
+from kerkov.tui.runtime.store import ToolRow, ToolState
+from kerkov.tui.status import StatusState
+from kerkov.tui.themes import THEME_SETTING
+from kerkov.tui.widgets.panels import entry_detail, entry_title
+from tests.tui.host_test import _create_mock_host, _echo_turn, _isolated, _wait_idle
+
+
+def _create_mock_app(**kwargs: Any) -> KerkovTui:
+    kwargs.setdefault("save_setting", MagicMock())
+    return KerkovTui(StatusState(), show_launch_notice=False, **kwargs)
+
+
+def _run_app(app: KerkovTui, body, size=(150, 40)) -> None:
+    async def scenario() -> None:
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause()
+            await body(app, pilot)
+
+    asyncio.run(scenario())
+
+
+def _run_host(responses, body) -> None:
+    with TemporaryDirectory() as tmp, _isolated(Path(tmp), kb=True):
+        host = _create_mock_host(Path(tmp), responses)
+        host.approval_mode_manager.set(ApprovalMode.PERMISSIVE)
+
+        async def scenario() -> None:
+            app = KerkovTui(
+                host=host, save_setting=MagicMock(), show_launch_notice=False
+            )
+            async with app.run_test(size=(150, 40)) as pilot:
+                await pilot.pause()
+                try:
+                    await body(app, host, pilot)
+                finally:
+                    if host._knowledge_base is not None:
+                        host._knowledge_base.close()
+
+        asyncio.run(scenario())
+
+
+class LedgerEntryTextTest(unittest.TestCase):
+    def test_titles_prefer_identifying_fields(self):
+        host = LedgerEntry(
+            id=1,
+            engagement_id="e",
+            section=LedgerSection.SERVICES,
+            entry={"host": "10.0.0.5", "port": 8080},
+        )
+        self.assertEqual(entry_title(host), "10.0.0.5:8080")
+        finding = LedgerEntry(
+            id=2,
+            engagement_id="e",
+            section=LedgerSection.FINDINGS,
+            entry={"title": "Jenkins exposed", "severity": "high"},
+        )
+        self.assertEqual(entry_title(finding), "[high] Jenkins exposed")
+        detail = entry_detail(finding)
+        self.assertIn("#2 · findings · from e", detail)
+        self.assertIn('"severity": "high"', detail)
+
+
+class PanelTest(unittest.TestCase):
+    def test_output_panel_replaces_the_sidebar_and_esc_restores_it(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_idle(app, pilot)
+            view = app.session_view
+            self.assertTrue(view.sidebar.display)
+            await pilot.press("ctrl+x", "o")
+            await pilot.pause()
+            self.assertEqual(view.panel.current, "panel-output")
+            self.assertFalse(view.sidebar.display)
+            text = str(view.panel.query_one("#output-text").render())
+            self.assertIn("echo:hi", text)
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertFalse(view.panel.is_open)
+            self.assertTrue(view.sidebar.display)
+
+        _run_host(_echo_turn(), body)
+
+    def test_ledger_panel_lists_and_filters_entries(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_idle(app, pilot)
+            ledger = host._findings_ledger
+            await ledger.add(
+                LedgerSection.HOSTS, {"address": "10.0.0.5"}, engagement_id="e"
+            )
+            await ledger.add(
+                LedgerSection.FINDINGS,
+                {"title": "Jenkins exposed", "severity": "high", "host": "10.0.0.5"},
+                engagement_id="e",
+            )
+            await pilot.press("ctrl+x", "l")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            browser = app.session_view.panel.query_one("#panel-ledger")
+            self.assertEqual(len(browser._visible), 2)
+            await pilot.press(*"jenkins")
+            await pilot.pause()
+            self.assertEqual(len(browser._visible), 1)
+            await pilot.press("ctrl+x", "l")
+            await pilot.pause()
+            self.assertFalse(app.session_view.panel.is_open)
+
+        _run_host(_echo_turn(), body)
+
+    def test_ledger_without_a_knowledge_base_warns(self):
+        app = _create_mock_app()
+
+        async def body(app, pilot):
+            app.notify = MagicMock()
+            await pilot.press("ctrl+x", "l")
+            await app.workers.wait_for_complete()
+            self.assertFalse(app.session_view.panel.is_open)
+
+        _run_app(app, body)
+
+
+class CopyTest(unittest.TestCase):
+    def test_copy_commands_take_the_last_response_and_tool_output(self):
+        copied: list[str] = []
+
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_idle(app, pilot)
+            with patch(
+                "kerkov.tui.app.copy_text", side_effect=lambda a, t: copied.append(t)
+            ):
+                await pilot.press("ctrl+x", "y")
+                await pilot.press("ctrl+x", "c")
+                await pilot.pause()
+            self.assertEqual(copied, ["Done.", "echo:hi"])
+
+        _run_host(_echo_turn(), body)
+
+    def test_copy_text_uses_the_terminal_clipboard(self):
+        app = MagicMock()
+        with patch("kerkov.tui.clipboard.sys.platform", "linux"):
+            self.assertFalse(copy_text(app, "abc"))
+        app.copy_to_clipboard.assert_called_once_with("abc")
+
+    @unittest.skipUnless(sys.platform == "win32", "Win32 clipboard")
+    def test_windows_clipboard_round_trip(self):
+        import ctypes
+
+        app = MagicMock()
+        if not copy_text(app, "kerkov ✓ clip"):
+            self.skipTest("clipboard unavailable in this session")
+        user32 = ctypes.WinDLL("user32")
+        kernel32 = ctypes.WinDLL("kernel32")
+        user32.GetClipboardData.restype = ctypes.c_void_p
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = (ctypes.c_void_p,)
+        kernel32.GlobalUnlock.argtypes = (ctypes.c_void_p,)
+        self.assertTrue(user32.OpenClipboard(None))
+        try:
+            handle = user32.GetClipboardData(13)
+            pointer = kernel32.GlobalLock(handle)
+            text = ctypes.wstring_at(pointer)
+            kernel32.GlobalUnlock(handle)
+        finally:
+            user32.CloseClipboard()
+        self.assertEqual(text, "kerkov ✓ clip")
+
+
+class ThemeTest(unittest.TestCase):
+    def test_picker_switches_and_saves_the_theme(self):
+        save = MagicMock()
+
+        async def body(app, pilot):
+            await pilot.press("ctrl+x", "t")
+            for _ in range(50):
+                await pilot.pause(0.05)
+                if isinstance(app.screen, SelectDialog):
+                    break
+            await pilot.press(*"kerkov-light", "enter")
+            await pilot.pause()
+            self.assertEqual(app.theme, "kerkov-light")
+
+        _run_app(_create_mock_app(save_setting=save), body)
+        save.assert_called_once_with(THEME_SETTING, "kerkov-light")
+
+    def test_saved_theme_applies_and_unknown_falls_back(self):
+        self.assertEqual(_create_mock_app(theme="kerkov-light").theme, "kerkov-light")
+        self.assertEqual(_create_mock_app(theme="nope").theme, "kerkov-dark")
+
+
+class ClickTest(unittest.TestCase):
+    def test_clicking_a_delegate_row_opens_its_agent(self):
+        from kerkov.tui.widgets.tools.kerkov import DelegateLine
+
+        row = ToolRow(
+            1,
+            name="delegate",
+            state=ToolState.SUCCEEDED,
+            metadata={"agents": [{"id": "a1", "name": "recon-web"}]},
+        )
+        line = DelegateLine(row)
+        app = MagicMock()
+        with patch.object(DelegateLine, "app", app):
+            line.on_click()
+        app.show_agent_view.assert_called_once_with("a1")
+
+    def test_clicking_the_status_counts_opens_the_drawer(self):
+        async def body(app, pilot):
+            app.show_view("session")
+            await pilot.pause()
+            await pilot.click(".status-right")
+            await pilot.pause()
+            self.assertTrue(app.session_view.drawer.is_open)
+
+        _run_app(_create_mock_app(), body)
+
+
+if __name__ == "__main__":
+    unittest.main()

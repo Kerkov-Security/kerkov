@@ -7,6 +7,9 @@ from textual.theme import Theme
 from kerkov.core.session.modes import ModeType
 
 DEFAULT_THEME = "kerkov-dark"
+THEME_SETTING = "TUI_THEME"
+# Offered by the theme picker; Textual's own pair is a high-contrast fallback.
+THEME_CHOICES = ("kerkov-dark", "kerkov-light", "textual-dark", "textual-light")
 
 # One accent per security-team role, used for the prompt bar, the user-message
 # bar and the mode chip, so the active mode reads at a glance.
