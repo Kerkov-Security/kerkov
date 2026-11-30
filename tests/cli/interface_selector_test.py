@@ -47,18 +47,17 @@ class TuiUnavailableReasonTest(unittest.TestCase):
     """The experimental TUI only takes interactive, fresh sessions."""
 
     def _reason(self, **overrides):
-        kwargs = dict(one_shot=False, interactive_terminal=True, resume_requested=False)
+        kwargs = dict(one_shot=False, interactive_terminal=True)
         kwargs.update(overrides)
         return tui_unavailable_reason(**kwargs)
 
     def test_interactive_fresh_session_may_use_the_tui(self):
         self.assertIsNone(self._reason())
 
-    def test_one_shot_non_tty_and_resume_fall_back(self):
+    def test_one_shot_and_non_tty_fall_back(self):
         for overrides in (
             {"one_shot": True},
             {"interactive_terminal": False},
-            {"resume_requested": True},
         ):
             with self.subTest(**overrides):
                 self.assertIsNotNone(self._reason(**overrides))
