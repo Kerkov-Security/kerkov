@@ -221,6 +221,23 @@ def test_community_scan_uses_verified_cache_without_repreparing(dashboard):
     assert not sent(page, "compliance.project.prepare")
 
 
+def test_prepared_community_profile_survives_an_ssh_endpoint_change(dashboard):
+    page = dashboard
+    _open(page, cached=True)
+    _reply(page, "compliance.project.cached", url=URL, project=_ready())
+    emit_access(page, [_create_mock_access(), _create_mock_access(2233, 41)])
+    picker = page.get_by_label("SSH endpoint")
+    picker.select_option("40")
+    picker.select_option("41")
+
+    page.get_by_role("button", name="Scan host", exact=True).click()
+
+    scan = last_request(page, "compliance.run")["workflow_request"]["scan"]
+    assert scan["port"] == 2233
+    assert scan["profile"] == _ready()["profile"]
+    assert not sent(page, "compliance.project.prepare")
+
+
 def test_cached_catalog_selection_checks_local_copy_without_url_validation(
     dashboard: Page,
 ):

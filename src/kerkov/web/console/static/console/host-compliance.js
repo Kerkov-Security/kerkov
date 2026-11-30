@@ -287,6 +287,7 @@ class HostCompliance {
     this.resetScap();
     if (!keepBenchmark) return;
     if (this.baselineId === "custom") this.field("profile").value = profile;
+    if (this.baselineId === "remote") this.field("profile").value = this.projects.ready?.profile || "";
     if (this.isOpenScap()) {
       this.field("scap_datastream").value = path;
       this.field("scap_sha256").value = sha256;
