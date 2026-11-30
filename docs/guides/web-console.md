@@ -571,9 +571,9 @@ example **Assessment failed:** with the reason, rather than a generic finish.
 
 **Before you run**, above the form, lists conditions that are known before any
 connection details are entered. With `EXECUTION_ENABLED` off, or on a Windows
-controller (use Linux, macOS or WSL), the run buttons are disabled. Outside Blue
-mode it notes that compliance targets Blue and that `/mode blue` starts a new
-engagement; runs remain available. The list updates when the mode changes or a
+controller (use Linux, macOS or WSL), the run buttons are disabled. In Red
+mode it explains that compliance targets Blue or Purple and that changing mode
+starts a new engagement. Runs remain available in Red. The list updates when the mode changes or a
 saved engagement is resumed, and the server still checks every condition when
 a run starts.
 Execution requires `EXECUTION_ENABLED`, Docker/Cinc and Ansible prerequisites;

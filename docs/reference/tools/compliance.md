@@ -580,8 +580,9 @@ from the default checklist used by the scanner. It can run with execution
 disabled. Changing the path clears the digest and profile selection. Scan
 preparation rechecks the selected digest and profile before requesting approval.
 
-Select a profile, enter the exact target distribution and release reported by
-Ansible, and select **Scan host**. The controller can check its own Ansible
+Select a profile, enter the target distribution and the release reported by
+Ansible, and select **Scan host**. Enter a major version followed by `.*` (such
+as `9.*`) to allow any minor release in that series. The controller can check its own Ansible
 executable and the local SSH files. If Ansible is missing, install it and
 select **Recheck Ansible** to update readiness with the current profile intact.
 The approved scan checks target access,
@@ -618,8 +619,9 @@ package repository or an offline package bundle.
 
 For reviewed multi-host runs, use `builtin:openscap_assess` with a static
 inventory, or declare `openscap_assess.yml` in an engagement Ansible profile.
-Start with `openscap-vars.example.yaml`. Set the exact platform, full XCCDF
-profile ID, absolute datastream path, and SHA-256. The path is on the target
+Start with `openscap-vars.example.yaml`. Set the distribution, exact release or
+major version pattern (such as `9.*`), full XCCDF profile ID, absolute datastream
+path, and SHA-256. The path is on the target
 by default. To upload a reviewed controller file, set
 `openscap_controller_content: true`. Configure SSH host-key verification and
 `become` in the reviewed inventory where applicable.
