@@ -656,6 +656,9 @@ class HostCompliance {
     for (const button of this.el("compliance-evidence-actions").querySelectorAll("button")) button.disabled = !this.inventory.connected;
     for (const button of this.el("compliance-controls").querySelectorAll("button")) button.disabled = !this.inventory.connected;
     for (const format of ["html", "json"]) this.el(`compliance-export-${format}`).disabled = !this.inventory.connected || !this.savedRun || this.savedRun.status === "running" || !!this.exportRequest || !!this.controlsRequest;
+    for (const button of document.querySelectorAll("#message-stream [data-compliance-write]")) {
+      button.disabled = !writable || !!this.readiness.blockers.length;
+    }
     this.updateSettingsStatus();
     this.updateFixActions();
   }
