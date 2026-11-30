@@ -14,6 +14,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
     kb_path_for,
 )
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
+from kerkov.core.knowledge_base.ledger_identity import ledger_identity
 from kerkov.core.knowledge_base.models import LedgerSection
 from kerkov.core.knowledge_base.ssh_access import project_ssh_access
 
@@ -315,6 +316,31 @@ class HostIdentityTest(_LedgerTestCase):
         self.assertEqual(services[0].entry["host"], "web01")
         self.assertEqual(services[0].entry["ip"], "2001:0db8::0001")
         self.assertEqual(services[0].entry["version"], "nginx")
+
+    def test_ipv6_scope_keeps_its_case(self):
+        first = self._add(
+            LedgerSection.HOSTS,
+            {"ip": "fe80:0000:0000:0000:0000:0000:0000:1%LinkA", "hostname": "a"},
+        )
+        second = self._add(
+            LedgerSection.HOSTS, {"ip": "fe80::1%linka", "hostname": "b"}
+        )
+        self._add(LedgerSection.HOSTS, {"ip": "FE80::1%LinkA", "os": "Linux"})
+        self._add(LedgerSection.SERVICES, {"host": "fe80::1%LinkA", "port": "22"})
+        self._add(LedgerSection.SERVICES, {"host": "fe80::1%linka", "port": "22"})
+
+        hosts = {e.id: e.entry for e in self._entries(LedgerSection.HOSTS)}
+        self.assertEqual(sorted(hosts), sorted([first, second]))
+        self.assertEqual(hosts[first]["hostname"], "a")
+        self.assertEqual(hosts[first]["os"], "Linux")
+        self.assertEqual(hosts[second]["hostname"], "b")
+        self.assertEqual(len(self._entries(LedgerSection.SERVICES)), 2)
+        self.assertEqual(
+            ledger_identity(
+                LedgerSection.SERVICES, {"host": "FE80::1%LinkA", "port": "22"}
+            ),
+            ("fe80::1%LinkA:22", []),
+        )
 
     def test_row_keyed_on_an_uncanonical_address_is_found_and_rekeyed(self):
         spelled = "2001:0db8:0:0:0:0:0:1"

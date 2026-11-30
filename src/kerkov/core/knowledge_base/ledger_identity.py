@@ -46,16 +46,18 @@ def _norm(value: str) -> str:
 
 
 def _machine_name(value: str) -> str:
-    """A host name or address for comparison: lowercased, addresses canonical.
+    """A machine name for comparison: hostnames lowercased, addresses canonical.
 
     One IPv6 address has many spellings (`2001:db8::1`, `2001:0db8:0:0:0:0:0:1`);
-    comparing them as text would split one machine into several.
+    comparing them as text would split one machine into several. An address is
+    parsed before any case folding, because a link-local scope (`fe80::1%eth0`)
+    names an interface, and interface names are case-sensitive.
     """
-    name = _norm(value)
+    name = value.strip()
     try:
         return str(ip_address(name))
     except ValueError:
-        return name
+        return _norm(name)
 
 
 def _machine_field(entry: Dict[str, Any], key: str) -> str:
@@ -147,7 +149,7 @@ def ledger_identity(
     elif section is LedgerSection.SERVICES:
         host = _machine_field(entry, "host")
         ip = _machine_field(entry, "ip")
-        port = field_text(entry, "port")
+        port = _norm(field_text(entry, "port"))
         identity = f"{host or ip}:{port}" if (host or ip) and port else ""
         if host and ip and host != ip:
             aliases.append(f"{ip}:{port}")
@@ -175,7 +177,7 @@ def ledger_identity(
             identity = f"{identity}:port={port}"
             aliases = [f"{alias}:port={port}" for alias in aliases] + portless_keys
     elif section is LedgerSection.FINDINGS:
-        title = field_text(entry, "title")
+        title = _norm(field_text(entry, "title"))
         host = _machine_field(entry, "host")
         ip = _machine_field(entry, "ip")
         check_id = field_text(entry, "check_id")
@@ -196,11 +198,15 @@ def ledger_identity(
     else:  # NEXT_STEPS
         identity = field_text(entry, "step") or field_text(entry, "text")
 
-    identity = _norm(identity)
+    if section not in HOST_KEYED_SECTIONS:
+        # Host-keyed parts are normalized above; folding the whole key would
+        # also fold an IPv6 scope.
+        identity = _norm(identity)
+        aliases = [_norm(a) for a in aliases]
     if not identity:
         canonical = json.dumps(entry, sort_keys=True, default=str)
         return "hash:" + hashlib.sha1(canonical.encode("utf-8")).hexdigest(), []
-    return identity, [_norm(a) for a in aliases if _norm(a)]
+    return identity, [a for a in aliases if a]
 
 
 def addressed_names(section: LedgerSection, entry: Dict[str, Any]) -> Set[str]:
