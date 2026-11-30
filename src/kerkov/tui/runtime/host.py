@@ -29,6 +29,7 @@ from kerkov.core.run_workspace import get_current_workspace
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRulesEngine
 from kerkov.core.session.modes import ModeType
+from kerkov.tui.dialogs.info import WaitDialog
 from kerkov.tui.runtime.agents import TuiAgentAttach
 from kerkov.tui.runtime.approval import (
     TuiApprovalHelper,
@@ -39,6 +40,7 @@ from kerkov.tui.runtime.commands import unsupported_reason
 from kerkov.tui.runtime.console import TuiConsole
 from kerkov.tui.runtime.history import rows_from_history
 from kerkov.tui.runtime.input import TuiInputManager
+from kerkov.tui.runtime.native import run_native
 from kerkov.tui.runtime.output import TuiOutputSink
 from kerkov.tui.runtime.store import NoticeRow, StoreEvent, TranscriptStore
 from kerkov.tui.runtime.summary import (
@@ -259,7 +261,8 @@ class TuiHost(KerkovCLI):
         self.running = True
         self.refresh_status()
         try:
-            await self._execute_user_message_safely(message)
+            if not await self._run_native_safely(message):
+                await self._execute_user_message_safely(message)
         except (KeyboardInterrupt, EOFError):
             self.store.add_notice("[dim]Cancelled.[/dim]", level="info")
         finally:
@@ -269,6 +272,35 @@ class TuiHost(KerkovCLI):
         await self.refresh_summary()
         if self.agent_supervisor.has_undelivered_reports():
             self._wake_for_reports()
+
+    async def _run_native_safely(self, message: UserMessage) -> bool:
+        """A TUI-native command; a failure is reported like a handler's."""
+        try:
+            return await run_native(self, message)
+        except Exception as exc:
+            logger.error(f"TUI command failed: {type(exc).__name__}: {exc}")
+            self.store.add_notice(
+                f"[bold red]Command failed ({type(exc).__name__}).[/bold red]",
+                level="error",
+            )
+            return True
+
+    async def prompt_for_codex_login(self) -> bool:
+        """Browser sign-in, with a wait dialog over the app while it runs."""
+        app = self.app
+        dialog: Optional[WaitDialog] = None
+        if app is not None:
+            dialog = WaitDialog(
+                "Sign in to Codex",
+                "Complete sign-in in the browser window Kerkov opened, then "
+                "return here. Codex activates automatically.",
+            )
+            await app.push_screen(dialog)
+        try:
+            return await super().prompt_for_codex_login()
+        finally:
+            if app is not None and app.screen is dialog:
+                dialog.dismiss()
 
     def _wake_for_reports(self) -> None:
         """Deliver a finished agent's report now if the master is idle."""

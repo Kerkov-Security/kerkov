@@ -7,8 +7,9 @@ transcript, rendered natively, without each handler being rewritten.
 
 from __future__ import annotations
 
+import contextlib
 import io
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from rich.console import Console, Group, RenderableType
 from rich.errors import MissingStyle, StyleSyntaxError
@@ -63,6 +64,17 @@ class TuiConsole(Console):
             legacy_windows=False,
         )
         self._store = store
+        self._captures: list[list[RenderableType]] = []
+
+    @contextlib.contextmanager
+    def capture(self) -> Iterator[list[RenderableType]]:
+        """Collect prints into a list (for a dialog) instead of the transcript."""
+        captured: list[RenderableType] = []
+        self._captures.append(captured)
+        try:
+            yield captured
+        finally:
+            self._captures.remove(captured)
 
     def print(  # type: ignore[override]
         self,
@@ -75,8 +87,12 @@ class TuiConsole(Console):
         **_: Any,
     ) -> None:
         renderables = self._collect(objects, sep, style, markup, highlight)
-        if renderables:
-            body = renderables[0] if len(renderables) == 1 else Group(*renderables)
+        if not renderables:
+            return
+        body = renderables[0] if len(renderables) == 1 else Group(*renderables)
+        if self._captures:
+            self._captures[-1].append(body)
+        else:
             self._store.add_notice(body)
 
     def _collect(
