@@ -42,8 +42,8 @@ may return `None` if the provider genuinely cannot determine the value.
 ### Override `caches_prompt_prefix` if the backend caches a prefix
 
 `caches_prompt_prefix` is a property that defaults to `False`. Return `True` when
-the backend caches a stable prompt prefix across turns (Anthropic and DeepSeek
-do). The engine reads it as a *placement hint*: when it is true, the mutable
+the backend caches a stable prompt prefix across turns. `OpenAICompatibleProvider`
+returns `True`, as do Anthropic and Codex; Ollama and Gemini return `False`. The engine reads it as a *placement hint*: when it is true, the mutable
 [findings ledger](../concepts/findings-ledger.md) is injected at the **tail** of
 the request so a ledger update never invalidates the cached
 system-plus-tools-plus-history prefix; when false, the ledger is placed high,

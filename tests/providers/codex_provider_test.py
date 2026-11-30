@@ -64,6 +64,34 @@ class CodexProviderTest(unittest.TestCase):
             account_id="test-account",
         )
 
+    def test_only_leading_system_messages_become_instructions(self):
+        provider = self._provider()
+        messages = [
+            Message(role="system", content="base prompt"),
+            Message(role="user", content="scan the host"),
+            Message(role="system", content="ledger: 10.0.0.5 open 22"),
+        ]
+
+        self.assertTrue(provider.caches_prompt_prefix)
+        self.assertEqual(provider._extract_instructions(messages), "base prompt")
+        self.assertEqual(
+            provider._convert_messages_to_responses_input(messages),
+            [
+                {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": "scan the host"}],
+                },
+                {
+                    "type": "message",
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "ledger: 10.0.0.5 open 22"}
+                    ],
+                },
+            ],
+        )
+
     def test_usage_breaks_out_cached_input_tokens(self):
         usage = self._provider()._extract_usage(
             {

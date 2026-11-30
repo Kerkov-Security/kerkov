@@ -110,10 +110,11 @@ the ledger block. Neither the ledger nor the transient prompts are written into
 
 Where the ledger block lands depends on `provider.caches_prompt_prefix`:
 
-- **Providers that cache a stable prefix** (Anthropic, DeepSeek) get the ledger at
+- **Providers that cache a stable prefix** (Anthropic, Codex, DeepSeek, NVIDIA,
+  OpenRouter) get the ledger at
   the **tail**, after the history, so a ledger update never invalidates the cached
   system + tools + history prefix. Only the small ledger tail is re-sent uncached.
-- **Every other provider** gets it **high**, just under the base system prompt,
+- **Ollama and Gemini** get it **high**, just under the base system prompt,
   where it is most salient.
 
 This is the one place the loop adapts to a provider capability, and it is a
