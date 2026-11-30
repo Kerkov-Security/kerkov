@@ -356,7 +356,7 @@ class HostCompliance {
     this.text("compliance-settings-status", !this.host() ? "Select a host to get started."
       : this.workflowId && !this.run && !this.projects?.preparation ? "Finding recorded access in this engagement…"
       : blocked ? (this.scapRequest?.type === "compliance.ansible.check" ? "Checking Ansible on the controller…"
-        : this.ansibleCheckError || "Ansible is missing on the controller. Run kerkov setup ansible, then recheck.")
+        : this.ansibleCheckError || this.ansibleUnavailableMessage())
       : remotePending ? "Prepare the selected profile in Customize to continue."
       : ambiguous && !this.accessDirty ? "Choose which recorded connection to use below."
       : missingAccess && !this.accessDirty ? "Let Kerkov find the connection details from this engagement."
@@ -369,6 +369,12 @@ class HostCompliance {
 
   isOpenScap() {
     return this.baselineId === "openscap";
+  }
+
+  ansibleUnavailableMessage() {
+    return this.ansibleSupported === false
+      ? "Ansible requires a Linux, macOS or WSL controller."
+      : "Ansible is missing on the controller. Run kerkov setup ansible, then recheck.";
   }
 
   ansibleBlocked() {
@@ -436,6 +442,7 @@ class HostCompliance {
       this.scapRequest = null;
       this.ansibleCheckError = payload.detail || "";
       if (!payload.detail) {
+        this.ansibleSupported = payload.ansible_supported;
         this.ansibleAvailable = payload.ansible_available;
         if (this.ansibleAvailable) {
           this.text("compliance-scap-status", "Ansible is available on the controller.");
@@ -451,12 +458,13 @@ class HostCompliance {
       this.text("compliance-scap-status", payload.detail);
     } else {
       const { profiles, sha256, ansible_available: ansibleAvailable } = payload;
+      this.ansibleSupported = payload.ansible_supported;
       this.ansibleAvailable = ansibleAvailable;
       this.field("scap_sha256").value = sha256;
       this.setScapProfiles(profiles, request.selected || (profiles.length === 1 ? profiles[0].id : ""));
       this.text("compliance-scap-status", ansibleAvailable
         ? "Datastream inspected. Ansible is available on the controller."
-        : "Datastream inspected. Install Ansible on the controller before scanning. Run kerkov setup ansible for guidance.");
+        : `Datastream inspected. ${this.ansibleUnavailableMessage()}`);
     }
     this.setState();
   }
@@ -564,7 +572,7 @@ class HostCompliance {
     this.el("compliance-scap-inspect").disabled = !writable || !this.host() || !!this.scapRequest || !this.fieldComplete("scap_datastream");
     this.field("scap_profile_id").disabled ||= !this.fieldComplete("scap_sha256");
     const recheck = this.el("compliance-scap-recheck");
-    recheck.hidden = !this.host() || !this.ansibleBlocked();
+    recheck.hidden = !this.host() || !this.ansibleBlocked() || this.ansibleSupported === false;
     recheck.disabled = !writable || !!this.scapRequest;
     if (this.isOpenScap() && (this.scapRequest || this.ansibleBlocked())) {
       this.form.querySelector('[data-compliance-action="assess"]').disabled = true;

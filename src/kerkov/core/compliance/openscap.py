@@ -170,6 +170,10 @@ def _datastream_root(raw: bytes) -> Any:
 def inspect_datastream(path: Path) -> tuple[str, list[dict[str, str]]]:
     """Return the digest and selectable profiles from OpenSCAP's default checklist."""
     raw = _read_datastream(path)
+    return hashlib.sha256(raw).hexdigest(), _selectable_profiles(raw)
+
+
+def _selectable_profiles(raw: bytes) -> list[dict[str, str]]:
     root = _datastream_root(raw)
     ref = root.find(
         f"{DATASTREAM_NS}data-stream/{DATASTREAM_NS}checklists/"
@@ -218,7 +222,7 @@ def inspect_datastream(path: Path) -> tuple[str, list[dict[str, str]]]:
         raise ValueError(
             "The default OpenSCAP checklist has no selectable XCCDF profiles"
         )
-    return hashlib.sha256(raw).hexdigest(), [
+    return [
         {"id": profile_id, "title": title} for profile_id, title in profiles.items()
     ]
 
@@ -228,13 +232,9 @@ def datastream_bytes(path: Path, expected_sha256: str, profile_id: str) -> bytes
     raw = _read_datastream(path)
     if hashlib.sha256(raw).hexdigest() != expected_sha256:
         raise ValueError("OpenSCAP datastream does not match the reviewed SHA-256")
-    root = _datastream_root(raw)
-    profiles = (
-        item for ns in XCCDF_NAMESPACES for item in root.iter(f"{{{ns}}}Profile")
-    )
-    if not any(item.get("id") == profile_id for item in profiles):
+    if not any(item["id"] == profile_id for item in _selectable_profiles(raw)):
         raise ValueError(
-            "The SCAP datastream does not contain the selected XCCDF profile"
+            "The selected XCCDF profile is unavailable in the default checklist"
         )
     return raw
 

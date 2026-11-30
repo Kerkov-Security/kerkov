@@ -46,6 +46,12 @@ def test_inspection_pins_bytes_and_only_lists_default_checklist_profiles(tmp_pat
         {"id": "xccdf_example_profile_workstation", "title": "Workstation baseline"},
     ]
     assert datastream_bytes(path, digest, profiles[0]["id"]) == raw
+    for unavailable in (
+        "xccdf_example_profile_template",
+        "xccdf_example_profile_other",
+    ):
+        with pytest.raises(ValueError, match="unavailable in the default checklist"):
+            datastream_bytes(path, digest, unavailable)
     path.write_bytes(raw + b"\n")
     with pytest.raises(ValueError, match="reviewed SHA-256"):
         datastream_bytes(path, digest, profiles[0]["id"])

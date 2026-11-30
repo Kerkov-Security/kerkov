@@ -351,7 +351,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                         "context_id": content["context_id"],
                         "run_id": content.get("run_id"),
                         "request_id": request_id,
-                        "detail": "A compliance review is still running. Wait and retry.",
+                        "detail": "A compliance request is still running. Wait and retry.",
                     },
                 )
             else:
