@@ -6,8 +6,9 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
-from kerkov.tui.runtime.store import TranscriptStore
+from kerkov.tui.runtime.store import StoreEvent, TranscriptStore
 from kerkov.tui.slots import PROMPT_ABOVE, PROMPT_STATUS, Slot
+from kerkov.tui.widgets.approval import ApprovalPrompt
 from kerkov.tui.widgets.prompt import PromptBox
 from kerkov.tui.widgets.sidebar import Sidebar
 from kerkov.tui.widgets.transcript import Transcript
@@ -60,12 +61,41 @@ class SessionView(Horizontal):
                 yield Transcript(self._store, id="transcript")
                 yield JumpToLatest("Jump to latest ↓", markup=False)
             yield Slot(PROMPT_ABOVE)
+            yield ApprovalPrompt(self._store)
             yield PromptBox(id="session-prompt")
             yield Slot(PROMPT_STATUS)
         yield Sidebar()
 
     def on_mount(self) -> None:
         self.watch(self.transcript, "scroll_y", self._update_jump_hint)
+        self._unsubscribe = self._store.subscribe(self._on_store_event)
+        self._sync_approval()
+
+    def on_unmount(self) -> None:
+        self._unsubscribe()
+
+    def _on_store_event(self, event: StoreEvent) -> None:
+        if event.name in ("approval.requested", "approval.resolved"):
+            self._sync_approval()
+
+    def _sync_approval(self) -> None:
+        """While a call waits, the approval prompt stands in for the input."""
+        request = self._store.pending_approval
+        approval = self.query_one(ApprovalPrompt)
+        prompt = self.prompt
+        if request is not None:
+            approval.show(request)
+            prompt.display = False
+        else:
+            had_focus = approval.has_focus_within
+            approval.hide()
+            prompt.display = True
+            if had_focus:
+                prompt.focus_input()
+
+    @property
+    def approval(self) -> ApprovalPrompt:
+        return self.query_one(ApprovalPrompt)
 
     def _update_jump_hint(self) -> None:
         transcript = self.transcript

@@ -8,6 +8,7 @@ web console's (`turn.start`, `assistant.stream.delta`, `tool.result`, ...).
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -95,6 +96,30 @@ class TurnFooterRow(Row):
 
 
 @dataclass(frozen=True)
+class ApprovalOption:
+    key: str
+    label: str
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class ApprovalAnswer:
+    key: str
+    message: Optional[str] = None
+
+
+@dataclass(eq=False)
+class ApprovalRequest:
+    """One tool call waiting for the operator; the prompt resolves `future`."""
+
+    tool_name: str
+    call: str
+    options: list[ApprovalOption]
+    future: "asyncio.Future[ApprovalAnswer]"
+    requester: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class StoreEvent:
     name: str
     row: Optional[Row] = None
@@ -117,6 +142,7 @@ class TranscriptStore:
         self.turn_output_tokens: Optional[int] = None
         self.last_usage: Optional[TokenUsage] = None
         self._stream_row: Optional[AssistantRow] = None
+        self.pending_approval: Optional[ApprovalRequest] = None
         # The row a completed stream belongs to, until its final text lands.
         self._streamed_row: Optional[AssistantRow] = None
 
@@ -244,6 +270,25 @@ class TranscriptStore:
         if state.finished and row.finished_at is None:
             row.finished_at = self._clock()
         self.updated(row)
+
+    # Approvals ------------------------------------------------------------
+
+    def request_approval(self, request: ApprovalRequest) -> None:
+        self.pending_approval = request
+        self._emit("approval.requested")
+
+    def resolve_approval(self, answer: ApprovalAnswer) -> None:
+        request = self.pending_approval
+        if request is not None and not request.future.done():
+            request.future.set_result(answer)
+        self.withdraw_approval(request)
+
+    def withdraw_approval(self, request: Optional[ApprovalRequest]) -> None:
+        """Drop `request` if it is still the pending one (answered or abandoned)."""
+        if request is None or self.pending_approval is not request:
+            return
+        self.pending_approval = None
+        self._emit("approval.resolved")
 
     # Turn -----------------------------------------------------------------
 

@@ -295,3 +295,16 @@ def conversation_commands() -> list[TuiCommand]:
             palette=False,
         ),
     ]
+
+
+def approval_commands() -> list[TuiCommand]:
+    return [
+        TuiCommand(
+            id="approval.cycle",
+            title="Cycle approval mode",
+            group="Approvals",
+            action="cycle_approval",
+            help="strict → normal → permissive (yolo always asks first).",
+            key="shift+tab",
+        ),
+    ]
