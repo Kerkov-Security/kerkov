@@ -291,6 +291,9 @@ def test_openscap_html_and_json_exports_include_bounded_benchmark_guidance(tmp_p
     page = browse_controls(tmp_path, record, ControlQuery(impact="unknown"))
     assert page["total"] == len(summary["controls"])
     assert all(control["impact"] is None for control in page["controls"])
+    high = browse_controls(tmp_path, record, ControlQuery(impact="high"))
+    assert high["controls"]
+    assert all(control["impact"] == 0.8 for control in high["controls"])
 
     outside = browse_controls(tmp_path, record, ControlQuery(outcome="outside_profile"))
     assert outside["matched"] == 1

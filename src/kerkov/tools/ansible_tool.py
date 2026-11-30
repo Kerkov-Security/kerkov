@@ -369,9 +369,11 @@ class AnsibleTool(BaseTool):
             ]
             success = command.exit_code == 0 and not problems
             metadata.update(host_count=summary["host_count"], totals=totals)
-            for key in ("changed_tasks", "changed_tasks_truncated"):
-                if key in summary:
-                    metadata[key] = summary[key]
+            task_details = {
+                key: summary.pop(key)
+                for key in ("changed_tasks", "changed_tasks_truncated")
+                if key in summary
+            }
             metadata["status"] = "completed" if success else "failed"
             error = None
             if not success:
@@ -385,7 +387,7 @@ class AnsibleTool(BaseTool):
                 success=success,
                 output=json.dumps({**summary, **metadata}, separators=(",", ":")),
                 error=error,
-                metadata=metadata,
+                metadata={**metadata, **task_details},
             )
         except ValidationError as exc:
             details = "; ".join(

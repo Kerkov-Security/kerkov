@@ -91,8 +91,8 @@ class HostCompliance {
     for (const id of ["compliance-control-impact", "compliance-control-sort", "compliance-page-size"]) {
       this.el(id).addEventListener("change", () => this.renderControlRows());
     }
-    this.el("compliance-page-previous").addEventListener("click", () => this.renderControlRows(this.controlsPage - 1));
-    this.el("compliance-page-next").addEventListener("click", () => this.renderControlRows(this.controlsPage + 1));
+    this.el("compliance-page-previous").addEventListener("click", () => this.stepControlsPage(-1));
+    this.el("compliance-page-next").addEventListener("click", () => this.stepControlsPage(1));
     this.el("compliance-controls-retry").addEventListener("click", () => {
       this.controlsKey = null;
       this.renderControlRows(this.controlsPage);
@@ -850,8 +850,16 @@ class HostCompliance {
     form.addEventListener("submit", event => {
       event.preventDefault();
       if (card !== this.assessmentCard || card.context !== this.inventory.contextId || !this.inventory.canWrite()) return;
-      const value = field.value.trim();
+      let value = field.value.trim();
       if (!value) return;
+      if (value.startsWith("[") && value.endsWith("]")) value = value.slice(1, -1);
+      if (/[:/@?#]/.test(value) && (!value.includes(":") ||
+        value.includes("://") || /[/@?#]/.test(value) || value.split(":").length < 3 ||
+        /[\[\]]/.test(value))) {
+        card.status.textContent = "Enter a hostname or IP address without a scheme, path or port.";
+        field.focus();
+        return;
+      }
       const kind = value.includes(":") || /^[0-9]+(?:\.[0-9]+){3}$/.test(value) ? "ip" : "domain";
       submit.disabled = cancel.disabled = field.disabled = true;
       card.status.textContent = "Saving the target…";
@@ -997,6 +1005,10 @@ class HostCompliance {
 
   scanHost() {
     if (!this.inventory.canWrite() || this.pendingAssessment) return;
+    if (!this.hosts().length && !this.readiness.blockers.length) {
+      this.requestAssessmentHost();
+      return;
+    }
     const remote = this.baselineId === "remote";
     const profileReady = remote ? !!this.projects.selected
       : this.assessmentFields().slice(COMPLIANCE_SSH_FIELDS.length).every(name => this.fieldComplete(name));
@@ -1005,10 +1017,6 @@ class HostCompliance {
       return;
     }
     const hosts = this.hosts();
-    if (!hosts.length) {
-      this.requestAssessmentHost();
-      return;
-    }
     if (hosts.length > 1 && this.chosenHostIdentity !== this.selectedIdentity) {
       this.chooseAssessmentTarget("Which host should I assess?", hosts.map(row => ({
         label: row.entry.name ? row.entry.name + " (" + row.entry.value + ")" : row.entry.value,
@@ -1029,7 +1037,6 @@ class HostCompliance {
       projectSequence: remote ? this.projects.sequence : null,
       attemptedLookup: false,
       checkedProject: false,
-      projectCommit: null,
     };
     this.continueAssessmentSetup();
     this.setState();
@@ -1057,10 +1064,6 @@ class HostCompliance {
     }
     if (remote && !this.projects.ready) {
       this.continueProjectSetup(pending);
-      return;
-    }
-    if (pending.projectCommit && pending.projectCommit !== this.projects.ready?.commit) {
-      this.stopAssessmentSetup("The prepared profile revision changed. Review the selected profile before scanning.");
       return;
     }
     this.pendingAssessment = null;
@@ -1099,12 +1102,11 @@ class HostCompliance {
     if (this.projects.selectionPending()) {
       pending.checkedProject = true;
       this.text("compliance-status", "Checking the selected community profile…");
-    } else if (pending.projectCommit) {
-      this.stopAssessmentSetup("The prepared profile could not be verified. Review the profile details before scanning.");
     } else if (this.projects.validated?.commit && !this.projects.validated.refresh) {
-      pending.projectCommit = this.projects.validated.commit;
-      if (!this.projects.prepare(false)) this.stopAssessmentSetup("Could not start profile preparation. Try Scan host again.");
-      else this.text("compliance-status", "Preparing the selected profile before the assessment…");
+      this.stopAssessmentSetup("Review the selected profile revision and dependencies, then choose Download & prepare before scanning.");
+      this.inventory.showView("compliance");
+      this.el("compliance-setup").open = true;
+      this.el("compliance-project-prepare").focus();
     } else if (!pending.checkedProject) {
       pending.checkedProject = true;
       this.text("compliance-status", "Checking the selected community profile…");
@@ -1257,17 +1259,15 @@ class HostCompliance {
   handleWorkflowEvent(type, payload, conversation = false) {
     this.projects.handleWorkflowEvent(type, payload);
     this.handleEvent(type, payload);
-    if (!conversation) {
-      this.el("compliance-workflow-details").hidden = false;
-      this.el("compliance-run-details").hidden = false;
-    }
+    this.el("compliance-workflow-details").hidden = false;
+    this.el("compliance-run-details").hidden = false;
     if (type === "tool.start") {
       const stages = { compliance_scan: this.savedRun?.stage === "verification" ? "Verifying baseline…" : "Assessing baseline…",
         ansible: this.run?.action === "preview" ? "Previewing changes…" : "Applying baseline…",
         write: "Preparing configuration…", ledger: "Updating engagement context…", recall: "Retrieving known context…" };
       this.text("compliance-status", stages[payload.name] || "Working…");
     }
-    if (type === "tool.result" && !conversation) {
+    if (type === "tool.result") {
       const output = this.el("compliance-workflow-output");
       output.textContent += `\n${payload.success ? "Finished" : "Failed"}: ${payload.name}\n${payload.error || payload.output || ""}\n`;
       output.textContent = output.textContent.slice(-32000);
@@ -1276,7 +1276,8 @@ class HostCompliance {
     if (conversation && this.workflowError && ["error", "provider.error"].includes(type)) {
       this.text("compliance-status", this.workflowError);
     }
-    if (!conversation && ["assistant.message", "error", "provider.error", "log.warning"].includes(type)) {
+    if (["error", "provider.error", "log.warning"].includes(type) ||
+      (!conversation && type === "assistant.message")) {
       const output = this.el("compliance-workflow-output");
       output.textContent = (output.textContent + "\n" + (payload.content || payload.detail || payload.message || "")).slice(-32000);
     }
@@ -1517,7 +1518,10 @@ class HostCompliance {
       ? `${excluded.notapplicable || 0} not applicable · ${excluded.notselected || 0} outside this profile${report.has_inconclusive_results ? " · Some results are inconclusive" : ""}`
       : counts ? Object.entries(counts).filter(([key, value]) => !["passed", "failed", "error"].includes(key) && value).map(([key, value]) => `${value} ${key.replaceAll("_", " ")}`).join(" · ") : "");
     this.renderControlRows(this.controlsPage);
-    this.text("compliance-controls-notice", counts ? (report.controls_truncated && !this.hasControlEvidence() ? "Only the saved summary is available here. Complete results require the original evidence." : "") : record.controls?.length ? "Showing the saved summary." : "No verified assessment evidence received yet.");
+    this.text("compliance-controls-notice", this.hasControlEvidence()
+      ? (report ? "" : "Showing previous evidence while the reassessment has no results.")
+      : counts && report.controls_truncated ? "Only the saved summary is available here. Complete results require the original evidence."
+      : record.controls?.length ? "Showing the saved summary." : "No verified assessment evidence received yet.");
     const actions = [];
     for (const phase of ["before", "after", "remediation"]) {
       if (!record[phase]) continue;
@@ -1588,6 +1592,14 @@ class HostCompliance {
     this.setState();
   }
 
+  stepControlsPage(direction) {
+    if (!this.inventory.connected) return;
+    const page = this.controlsPage + direction;
+    if (page >= 1 && page <= this.controlsResult?.pages) {
+      this.renderControlRows(page);
+    }
+  }
+
   renderControlRows(page = 1) {
     const search = this.el("compliance-control-search").value.trim().toLowerCase();
     const filter = this.el("compliance-control-filter").value;
@@ -1656,11 +1668,16 @@ class HostCompliance {
       const loaded = !!result && !result.detail;
       const matched = result?.matched || 0;
       const start = matched ? (result.page - 1) * result.page_size + 1 : 0;
-      this.text("compliance-filter-notice", result?.detail || (!loaded ? "Searching complete saved evidence…" : matched ? "Select a check to review its saved evidence." : "No checks match these filters."));
+      this.text("compliance-filter-notice", result?.detail || result?.notice || (!loaded ? "Searching complete saved evidence…" : matched ? "Select a check to review its saved evidence." : "No checks match these filters."));
       this.text("compliance-page-summary", loaded ? `${start}–${matched ? start + controls.length - 1 : 0} of ${matched} matching checks · ${result.total} total` : "");
       this.text("compliance-page-number", loaded ? `Page ${result.page} of ${result.pages}` : "");
-      this.el("compliance-page-previous").disabled = !loaded || result.page <= 1 || !this.inventory.connected;
-      this.el("compliance-page-next").disabled = !loaded || result.page >= result.pages || !this.inventory.connected;
+      const previous = this.el("compliance-page-previous");
+      const next = this.el("compliance-page-next");
+      for (const [button, unavailable] of [[previous, !loaded || result.page <= 1],
+        [next, !loaded || result.page >= result.pages]]) {
+        button.disabled = !this.inventory.connected;
+        button.setAttribute("aria-disabled", String(unavailable || button.disabled));
+      }
     }
     for (const metric of this.el("compliance-metrics").querySelectorAll("[data-outcome]")) metric.setAttribute("aria-pressed", String(metric.dataset.outcome === filter));
   }

@@ -218,10 +218,9 @@ It does not update an already-cached tag on each scan.
 
 ### Catalog and URL downloads
 
-For a listed community profile, select it and choose **Scan host**. Kerkov
-prepares the pinned profile on first use and continues to assessment once the
-prepared revision is verified. Preparation and assessment each use the current
-approval mode. The scan controls show preparation status and provide a
+For a listed community profile, review the pinned revision and dependencies,
+then choose **Download & prepare**. When the profile is ready, select
+**Scan host**. Preparation and assessment each use the current approval mode. The scan controls show preparation status and provide a
 **Profile source and dependencies** disclosure. Subsequent scans reuse the
 prepared copy.
 
@@ -575,8 +574,8 @@ available. These explain the check; they are not observed target evidence.
 In **Workflows → Compliance**, select **SCAP datastream**. Enter the path to a
 reviewed, self-contained SCAP source datastream on the controller and select
 **Inspect datastream**. Relative paths resolve within the engagement workspace.
-Inspection reads the local file, displays its SHA-256, and lists XCCDF profiles
-from the default checklist used by the scanner. It can run with execution
+Inspection reads the local file, displays its SHA-256, and lists non-abstract XCCDF
+profiles from the default checklist used by the scanner. It can run with execution
 disabled. Changing the path clears the digest and profile selection. Scan
 preparation rechecks the selected digest and profile before requesting approval.
 
@@ -588,7 +587,8 @@ select **Recheck Ansible** to update readiness with the current profile intact.
 The approved scan checks target access,
 privileges, Python, platform and OpenSCAP. In chat, supply the same settings
 including the full XCCDF profile ID and digest for `compliance_scan`. Use
-`oscap info <datastream>` on a system with OpenSCAP to list profile IDs manually.
+`oscap info <datastream>` on a system with OpenSCAP to inspect the datastream. It can also
+list profiles from other checklists.
 
 OpenSCAP assessment needs Ansible on the controller and Python and `oscap` on
 the target. The approved scan stages the reviewed XML over SSH in a private
