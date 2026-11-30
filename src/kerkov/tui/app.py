@@ -249,6 +249,7 @@ class KerkovTui(App[int]):
         if event.name == "approval.requested":
             if self.current_view != "agent":
                 self.show_view("session")
+            self.session_view.drawer.hide()
             self.call_after_refresh(self.focus_input_area)
 
     # Panels, copying and themes -------------------------------------------
@@ -341,9 +342,13 @@ class KerkovTui(App[int]):
             logger.warning(f"Could not save the theme: {exc}")
 
     def action_toggle_activity(self) -> None:
+        drawer = self.session_view.drawer
+        if self.store.pending_approval and not drawer.is_open:
+            self.notify("Answer the pending approval first.", timeout=3)
+            return
         if self.current_view != "session":
             self.show_view("session")
-        self.session_view.drawer.toggle()
+        drawer.toggle()
 
     def action_cycle_approval(self) -> None:
         if len(self.screen_stack) > 1:

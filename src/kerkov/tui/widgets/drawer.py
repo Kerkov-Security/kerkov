@@ -113,8 +113,12 @@ class ActivityDrawer(Vertical):
         self.refresh_lists()
         self.query_one("#agent-list", OptionList).focus()
 
-    def action_close(self) -> None:
+    def hide(self) -> None:
+        """Close without handing focus back to the prompt."""
         self.remove_class("open")
+
+    def action_close(self) -> None:
+        self.hide()
         self.app.call_after_refresh(self.app.focus_input_area)  # type: ignore[attr-defined]
 
     def _supervisor(self) -> Optional["AgentSupervisor"]:
@@ -165,7 +169,7 @@ class ActivityDrawer(Vertical):
             return
         if 0 <= event.option_index < len(self._agent_ids):
             agent_id = self._agent_ids[event.option_index]
-            self.remove_class("open")
+            self.hide()
             self.app.show_agent_view(agent_id)  # type: ignore[attr-defined]
 
     def action_stop_agent(self) -> None:
