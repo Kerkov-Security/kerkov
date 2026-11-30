@@ -77,13 +77,14 @@ A [`--message` one-shot](../../guides/non-interactive.md#approvals-in-non-intera
 is the exception on the master's side: it auto-approves the master's own calls,
 deny-matched ones included, while its agents still check your deny rules.
 
-That autonomy reaches further than the batch you approved. Below
+That autonomy reaches further than the batch you approved, but no wider. Below
 [`AGENT_MAX_DEPTH`](../configuration.md#agents) every spawned agent receives a
 nested `delegate` of its own — outside its whitelist, since the runner appends it
-after `allowed_tools` is applied — and its nested tasks may name any profile,
-wider ones included. Approving a `delegate` therefore approves fan-out to the depth
-cap, not one level of it; see [the ceiling is per agent, not per
-subtree](../agent-profiles.md#the-ceiling-is-per-agent-not-per-subtree).
+after `allowed_tools` is applied. Its nested tasks may name any profile, but each
+child gets only the tools its parent holds. Approving a `delegate` therefore
+approves fan-out to the depth cap, bounded by the tools of the tasks you approved;
+see [the ceiling covers the whole
+subtree](../agent-profiles.md#the-ceiling-covers-the-whole-subtree).
 
 ### Returns
 
