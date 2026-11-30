@@ -307,6 +307,18 @@ class KerkovTui(App[int]):
         if self.status.interrupt_armed:
             self.status = self.status.with_changes(interrupt_armed=False)
 
+    def action_resume_picker(self) -> None:
+        if self.host is None:
+            return
+        if self.busy:
+            self.notify("Wait for the turn to finish first.", severity="warning")
+            return
+        from kerkov.cli.messages.resume_message import ResumeMessage
+
+        self.run_worker(
+            self.host.run_message(ResumeMessage()), group="turn", exit_on_error=False
+        )
+
     def action_new_conversation(self) -> None:
         if self.host is None:
             return

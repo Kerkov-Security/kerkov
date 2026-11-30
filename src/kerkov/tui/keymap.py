@@ -269,6 +269,14 @@ def conversation_commands() -> list[TuiCommand]:
             leader_key="n",
         ),
         TuiCommand(
+            id="conversation.resume",
+            title="Resume a conversation",
+            group="Conversation",
+            action="resume_picker",
+            help="Pick a saved conversation to continue (/resume).",
+            leader_key="r",
+        ),
+        TuiCommand(
             id="transcript.latest",
             title="Jump to latest",
             group="Transcript",
