@@ -33,10 +33,14 @@ EOF
 ## Approvals in non-interactive runs
 
 !!! danger "Non-interactive runs auto-approve tool calls"
-    There is no operator to answer a prompt, so tool calls that would otherwise
-    prompt are auto-approved. Deny rules from your
-    [approval configuration](approvals.md) still apply, but treat a
-    non-interactive run as effectively hands-off.
+    There is no operator to answer a prompt, so the main conversation's tool
+    calls are all auto-approved, whatever the approval mode. Deny rules from
+    your [approval configuration](approvals.md) do **not** stop them, the
+    packaged `rm -rf` and `sudo` denies included; treat a non-interactive run
+    as hands-off.
+
+    [Delegated agents](../reference/tools/delegate.md) are the exception: they
+    still check your deny rules (except in `yolo`), as they do interactively.
 
     Run these only in an isolated environment, with a tightly scoped prompt and
     target. For extra clarity you can make it explicit with `--approval` or
