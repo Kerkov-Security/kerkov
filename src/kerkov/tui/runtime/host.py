@@ -38,6 +38,12 @@ from kerkov.tui.runtime.history import rows_from_history
 from kerkov.tui.runtime.input import TuiInputManager
 from kerkov.tui.runtime.output import TuiOutputSink
 from kerkov.tui.runtime.store import NoticeRow, StoreEvent, TranscriptStore
+from kerkov.tui.runtime.summary import (
+    EngagementSummary,
+    engagement_cost,
+    ledger_counts,
+    service_states,
+)
 from kerkov.tui.status import StatusState
 
 if TYPE_CHECKING:
@@ -112,6 +118,7 @@ class TuiHost(KerkovCLI):
         await self.start_mcp()
         if self.provder_manager.provider is None:
             await self._offer_provider_setup()
+        await self.refresh_summary()
 
     async def _offer_provider_setup(self) -> None:
         try:
@@ -241,6 +248,7 @@ class TuiHost(KerkovCLI):
             self.running = False
             self.input_manager.reset_interrupt()
             self.refresh_status()
+        await self.refresh_summary()
         if self.agent_supervisor.has_undelivered_reports():
             self._wake_for_reports()
 
@@ -282,6 +290,24 @@ class TuiHost(KerkovCLI):
             agents_running=len(self.agent_supervisor.active()),
             processes_running=processes,
         )
+
+    async def refresh_summary(self) -> None:
+        """Recompute the sidebar's ledger counts, cost and services."""
+        available, counts, severities = await ledger_counts(self._findings_ledger)
+        cost = await engagement_cost(
+            self.config,
+            self.engagement_store.store_dir,
+            self.engagement_store.engagement_id,
+        )
+        summary = EngagementSummary(
+            ledger_available=available,
+            ledger_counts=counts,
+            finding_severities=severities,
+            cost=cost,
+            services=service_states(self.config, self.mcp),
+        )
+        if self.app is not None:
+            self.app.status = self.app.status.with_changes(summary=summary)
 
     def _on_store_event(self, event: StoreEvent) -> None:
         # Deltas change nothing the status shows; skip the per-token work.
