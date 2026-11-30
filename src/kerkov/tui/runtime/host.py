@@ -12,18 +12,24 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 
 from rich.console import RenderableType
+from rich.markup import escape
 
+from kerkov.cli.agent_transcript import show_agent_run_if_agent
 from kerkov.cli.input_parser import GeneralMessage, InputParser
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.agents_message import AgentReportWakeMessage
 from kerkov.cli.messages.user_message import UserMessage
+from kerkov.core.engagement.engagement_restore import EngagementRestoreError
+from kerkov.core.engagement.engagement_store import Engangement
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.process.session_registry import get_session_registry
 from kerkov.core.run_workspace import get_current_workspace
 from kerkov.core.session.approval_rules import ApprovalRulesEngine
 from kerkov.core.session.modes import ModeType
 from kerkov.tui.runtime.approval import TuiApprovalHelper
+from kerkov.tui.runtime.commands import unsupported_reason
 from kerkov.tui.runtime.console import TuiConsole
+from kerkov.tui.runtime.history import rows_from_history
 from kerkov.tui.runtime.input import TuiInputManager
 from kerkov.tui.runtime.output import TuiOutputSink
 from kerkov.tui.runtime.store import NoticeRow, StoreEvent, TranscriptStore
@@ -45,6 +51,8 @@ class TuiHost(KerkovCLI):
         self.running = False
         self._closed = False
         self._exit_notices_from: Optional[int] = None
+        # Set by the launcher for --resume / --continue; restored in start().
+        self.startup_engagement_id: Optional[str] = None
         self.store.subscribe(self._on_store_event)
 
     # Front-end hooks ------------------------------------------------------
@@ -84,6 +92,8 @@ class TuiHost(KerkovCLI):
             if self.app is not None:
                 self.app.exit(1)
             return
+        if self.startup_engagement_id is not None:
+            await self.resume_at_start(self.startup_engagement_id)
         await self.start_mcp()
         if self.provder_manager.provider is None:
             await self._offer_provider_setup()
@@ -139,10 +149,51 @@ class TuiHost(KerkovCLI):
             self.app.show_view("home")
             self.app.notify("New conversation.", timeout=3)
 
+    def restore_engagement(
+        self, engagement_id: str, *, clear_session_rules: bool = False
+    ) -> Optional[Engangement]:
+        engagement = super().restore_engagement(
+            engagement_id, clear_session_rules=clear_session_rules
+        )
+        if engagement is not None:
+            self.store.replace_rows(
+                rows_from_history(self.store, self.conversation_history)
+            )
+            if self.app is not None:
+                self.app.show_view("session")
+            self.refresh_status()
+        return engagement
+
+    async def resume_at_start(self, engagement_id: str) -> bool:
+        """Restore `--resume`/`--continue` once the app is up; False on failure."""
+        if show_agent_run_if_agent(self.console, self.engagement_store, engagement_id):
+            if self.app is not None:
+                self.app.show_view("session")
+            return False
+        try:
+            engagement = self.restore_engagement(engagement_id)
+        except EngagementRestoreError as exc:
+            self.console.print(f"[red]Could not resume:[/red] {escape(str(exc))}")
+            return False
+        if engagement is None:
+            self.console.print(
+                f"[red]Engagement '{escape(engagement_id)}' not found.[/red]"
+            )
+            return False
+        self.console.print(
+            f"[green]✓[/green] Resumed engagement [cyan]{escape(engagement_id)}[/cyan] "
+            f"({len(engagement.messages)} messages)"
+        )
+        return True
+
     # Input ----------------------------------------------------------------
 
     async def submit(self, text: str) -> None:
         """Run one line of operator input: a chat message or a slash command."""
+        reason = unsupported_reason(text)
+        if reason is not None:
+            self.store.add_notice(f"[yellow]{escape(reason)}[/yellow]", level="warning")
+            return
         message = InputParser.parse_for_message_type(text)
         if isinstance(message, GeneralMessage):
             self.store.add_user(text)

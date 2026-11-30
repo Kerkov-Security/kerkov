@@ -319,3 +319,130 @@ class ConversationTurnTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _tool_turn() -> list[LLMResponse]:
+    blocks = {
+        "output": [
+            {
+                "type": "function_call",
+                "call_id": "c1",
+                "name": "echo",
+                "arguments": '{"text": "hi"}',
+            }
+        ]
+    }
+    return [
+        LLMResponse(
+            content="Checking.",
+            model="m",
+            raw_response=blocks,
+            tool_calls=[
+                ToolCall(tool_name="echo", parameters={"text": "hi"}, call_id="c1")
+            ],
+        ),
+        LLMResponse(content="All done.", model="m"),
+    ]
+
+
+class ResumeTest(unittest.TestCase):
+    def _record_engagement(self, tmp: Path) -> str:
+        from kerkov.core.session.approval_mode_manager import ApprovalMode
+
+        host = _create_mock_host(tmp, _tool_turn())
+        host.approval_mode_manager.set(ApprovalMode.PERMISSIVE)
+
+        async def scenario() -> None:
+            app = KerkovTui(
+                host=host, save_setting=MagicMock(), show_launch_notice=False
+            )
+            async with app.run_test(size=(140, 40)) as pilot:
+                await pilot.pause()
+                await pilot.press(*"echo it", "enter")
+                await _wait_idle(app, pilot)
+
+        asyncio.run(scenario())
+        return host.engagement_store.engagement_id
+
+    def _visible(self, rows):
+        return [r for r in rows if not isinstance(r, NoticeRow)]
+
+    def test_startup_resume_rebuilds_rows_from_the_saved_conversation(self):
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+            engagement_id = self._record_engagement(Path(tmp))
+            host = _create_mock_host(Path(tmp), [])
+            host.startup_engagement_id = engagement_id
+
+            async def scenario() -> None:
+                app = KerkovTui(
+                    host=host, save_setting=MagicMock(), show_launch_notice=False
+                )
+                async with app.run_test(size=(140, 40)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    rows = self._visible(app.store.rows)
+                    self.assertEqual(
+                        [type(r) for r in rows],
+                        [UserRow, AssistantRow, ToolRow, AssistantRow],
+                    )
+                    tool = rows[2]
+                    self.assertEqual(
+                        (tool.name, tool.state), ("echo", ToolState.SUCCEEDED)
+                    )
+                    self.assertEqual(tool.output, "echo:hi")
+                    self.assertEqual(app.current_view, "session")
+                    self.assertEqual(app.status.engagement_id, engagement_id)
+                    transcript = app.session_view.transcript
+                    self.assertEqual(transcript.mounted_rows, len(app.store.rows))
+
+            asyncio.run(scenario())
+
+    def test_slash_resume_replaces_the_transcript(self):
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+            engagement_id = self._record_engagement(Path(tmp))
+            host = _create_mock_host(Path(tmp), [LLMResponse(content="new", model="m")])
+
+            async def scenario() -> None:
+                app = KerkovTui(
+                    host=host, save_setting=MagicMock(), show_launch_notice=False
+                )
+                async with app.run_test(size=(140, 40)) as pilot:
+                    await pilot.pause()
+                    await pilot.press(*"fresh question", "enter")
+                    await _wait_idle(app, pilot)
+                    app.active_prompt.text = f"/resume {engagement_id}"
+                    await pilot.press("enter")
+                    await _wait_idle(app, pilot)
+                    texts = [r.text for r in app.store.rows if isinstance(r, UserRow)]
+                    self.assertEqual(texts, ["echo it"])
+                    self.assertEqual(host.engagement_store.engagement_id, engagement_id)
+
+            asyncio.run(scenario())
+
+    def test_unknown_engagement_reports_and_keeps_going(self):
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+            host = _create_mock_host(Path(tmp), [])
+            host.startup_engagement_id = "missing-id"
+
+            async def scenario() -> None:
+                app = KerkovTui(
+                    host=host, save_setting=MagicMock(), show_launch_notice=False
+                )
+                async with app.run_test(size=(140, 40)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    self.assertTrue(app.is_running)
+                    texts = [
+                        str(getattr(r.body, "plain", r.body)) for r in app.store.rows
+                    ]
+                    self.assertTrue(any("not found" in t for t in texts))
+
+            asyncio.run(scenario())
+
+    def test_editor_command_is_refused_with_a_notice(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"/prompt x.md", "enter")
+            await _wait_idle(app, pilot)
+            self.assertEqual(app.store.rows[-1].level, "warning")
+
+        _run([], body)

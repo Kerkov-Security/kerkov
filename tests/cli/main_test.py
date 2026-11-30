@@ -312,14 +312,16 @@ class TuiInterfaceStartupTest(unittest.TestCase):
         run_tui.assert_not_called()
         cli_cls.assert_called_once()
 
-    def test_resume_falls_back_to_the_cli_for_now(self):
+    def test_resume_and_continue_reach_the_tui(self):
         code, run_tui, cli_cls = self._run_main(
             ["--interface", "tui", "--resume", "abc"]
         )
 
-        self.assertIsNone(code)
-        run_tui.assert_not_called()
-        cli_cls.assert_called_once()
+        self.assertEqual(code, 0)
+        self.assertEqual(run_tui.call_args.args[0].resume, "abc")
+        cli_cls.assert_not_called()
+        _, run_tui, _ = self._run_main(["--interface", "tui", "--continue"])
+        self.assertTrue(run_tui.call_args.args[0].continue_latest)
 
 
 class ResumeEntryPointTest(unittest.TestCase):

@@ -26,6 +26,7 @@ from kerkov.tui.keymap import (
     conversation_commands,
     parse_key_overrides,
 )
+from kerkov.tui.runtime.commands import SlashCommand, slash_commands
 from kerkov.tui.runtime.store import TranscriptStore
 from kerkov.tui.slots import SlotRegistry
 from kerkov.tui.status import StatusState
@@ -269,6 +270,29 @@ class KerkovTui(App[int]):
                 command.help or command.group,
                 partial(self.run_action, command.action),
             )
+        if self.host is None:
+            return
+        for slash in slash_commands():
+            yield SystemCommand(
+                slash.name,
+                slash.summary,
+                partial(self.offer_slash_command, slash),
+                discover=False,
+            )
+
+    def offer_slash_command(self, command: SlashCommand) -> None:
+        """Run a complete bare command, or put it in the prompt to finish."""
+        if command.runs_bare and not self.busy:
+            self.show_view("session")
+            self.run_worker(
+                self._submit_handler(command.name),  # type: ignore[misc]
+                group="turn",
+                exit_on_error=False,
+            )
+            return
+        prompt = self.active_prompt
+        prompt.text = f"{command.name} "
+        prompt.focus_input()
 
     def action_leader(self) -> None:
         if isinstance(self.screen, LeaderDialog):

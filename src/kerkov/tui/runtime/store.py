@@ -141,7 +141,7 @@ class TranscriptStore:
         self._emit("row.added", row)
         return row
 
-    def _new_id(self) -> int:
+    def next_id(self) -> int:
         row_id = self._next_id
         self._next_id += 1
         return row_id
@@ -153,17 +153,17 @@ class TranscriptStore:
     # Rows -----------------------------------------------------------------
 
     def add_user(self, text: str) -> UserRow:
-        row = UserRow(self._new_id(), text=text)
+        row = UserRow(self.next_id(), text=text)
         self._add(row)
         return row
 
     def add_notice(self, body: RenderableType, level: str = "output") -> NoticeRow:
-        row = NoticeRow(self._new_id(), body=body, level=level)
+        row = NoticeRow(self.next_id(), body=body, level=level)
         self._add(row)
         return row
 
     def add_assistant(self, text: str, *, partial: bool = False) -> AssistantRow:
-        row = AssistantRow(self._new_id(), text=text, partial=partial)
+        row = AssistantRow(self.next_id(), text=text, partial=partial)
         self._add(row)
         return row
 
@@ -171,7 +171,7 @@ class TranscriptStore:
         self, name: str, params: dict, state: ToolState = ToolState.STARTING
     ) -> ToolRow:
         row = ToolRow(
-            self._new_id(),
+            self.next_id(),
             name=name,
             params=dict(params or {}),
             state=state,
@@ -179,6 +179,12 @@ class TranscriptStore:
         )
         self._add(row)
         return row
+
+    def replace_rows(self, rows: list[Row]) -> None:
+        """Swap in a rebuilt transcript (resume); listeners re-render it."""
+        self.clear()
+        self.rows = list(rows)
+        self._emit("transcript.cleared")
 
     def clear(self) -> None:
         self.rows = []
@@ -190,7 +196,7 @@ class TranscriptStore:
     # Streaming ------------------------------------------------------------
 
     def begin_stream(self) -> AssistantRow:
-        row = AssistantRow(self._new_id(), streaming=True)
+        row = AssistantRow(self.next_id(), streaming=True)
         self._stream_row = row
         self._streamed_row = None
         self._add(row)
@@ -276,7 +282,7 @@ class TranscriptStore:
         self.turn_started_at = None
         if started is not None:
             footer = TurnFooterRow(
-                self._new_id(),
+                self.next_id(),
                 provider=provider,
                 model=model,
                 seconds=self._clock() - started,

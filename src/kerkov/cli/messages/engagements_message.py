@@ -1,6 +1,5 @@
 from typing import TYPE_CHECKING, List
 
-from rich.console import Console
 from rich.table import Table
 
 from kerkov.cli.messages.user_message import UserMessage
@@ -9,7 +8,6 @@ from kerkov.core.engagement.engagement_store import EngagementInfo
 if TYPE_CHECKING:
     from kerkov.cli.kerkov_cli import KerkovCLI
 
-console = Console()
 
 LIST_LIMIT = 10
 
@@ -33,13 +31,13 @@ class EngagementsMessage(UserMessage):
         hidden_agent_count = cli.engagement_store.count_by_kind("agent")
 
         if not engagements:
-            console.print("[dim]No saved engagements found.[/dim]")
+            cli.console.print("[dim]No saved engagements found.[/dim]")
             if hidden_agent_count:
-                console.print(
+                cli.console.print(
                     f"[dim]({hidden_agent_count} agent sub-run(s) present; "
                     "see /engagements agents.)[/dim]"
                 )
-            console.print()
+            cli.console.print()
             return
 
         table = Table(title="Saved Engagements", border_style="dim")
@@ -60,14 +58,14 @@ class EngagementsMessage(UserMessage):
                 engagement.summary or "[dim]—[/dim]",
             )
 
-        console.print(table)
+        cli.console.print(table)
         if hidden_agent_count:
-            console.print(
+            cli.console.print(
                 f"[dim]({hidden_agent_count} agent sub-run(s) hidden; "
                 "/engagements agents to list them.)[/dim]"
             )
-        console.print("[dim]Use /resume <id> to resume an engagement.[/dim]")
-        console.print()
+        cli.console.print("[dim]Use /resume <id> to resume an engagement.[/dim]")
+        cli.console.print()
 
     def _list_agent_runs(self, cli: "KerkovCLI") -> None:
         """Agent transcripts, each linked back to the conversation that spawned it."""
@@ -75,11 +73,11 @@ class EngagementsMessage(UserMessage):
             limit=LIST_LIMIT, kind="agent"
         )
         if not runs:
-            console.print("[dim]No agent sub-runs have been recorded.[/dim]")
-            console.print(
+            cli.console.print("[dim]No agent sub-runs have been recorded.[/dim]")
+            cli.console.print(
                 "[dim]They appear here once the assistant delegates work.[/dim]"
             )
-            console.print()
+            cli.console.print()
             return
 
         table = Table(title="Agent Sub-runs", border_style="dim")
@@ -100,12 +98,12 @@ class EngagementsMessage(UserMessage):
                 run.task_instruction or run.summary or "[dim]—[/dim]",
             )
 
-        console.print(table)
-        console.print(
+        cli.console.print(table)
+        cli.console.print(
             "[dim]Use /resume <id> to read one — an agent transcript opens "
             "read-only, it is not resumed.[/dim]"
         )
-        console.print()
+        cli.console.print()
 
 
 def _updated(engagement: EngagementInfo) -> str:
