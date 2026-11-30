@@ -1,0 +1,140 @@
+"""Sidebar sections: engagement, context and cost, ledger, services, workspace."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Callable, Optional
+
+from rich.console import Group
+from rich.text import Text
+from textual.widgets import Static
+
+from kerkov.core.knowledge_base.models import LedgerSection
+from kerkov.tui.features.prompt_status import short_path
+from kerkov.tui.slots import SIDEBAR_FOOTER, SIDEBAR_SECTIONS, SlotRegistry
+from kerkov.tui.status import StatusState
+from kerkov.tui.themes import SEVERITY_COLOURS
+
+if TYPE_CHECKING:
+    from textual.app import App
+
+
+def plural(count: int, noun: str, plural_noun: Optional[str] = None) -> str:
+    return f"{count} {noun if count == 1 else (plural_noun or noun + 's')}"
+
+
+def heading(title: str) -> Text:
+    return Text(title, style="bold")
+
+
+def engagement_section(status: StatusState) -> Text:
+    text = Text()
+    engagement = status.engagement_id or "new conversation"
+    text.append(engagement, style="bold")
+    text.append(f"  {status.mode_label}")
+    text.append(f"\n{status.model_label}", style="dim")
+    return text
+
+
+def context_section(status: StatusState) -> Group:
+    lines = [heading("Context")]
+    if status.context_tokens:
+        line = f" {status.context_tokens:,} tokens"
+        pct = status.context_pct
+        if pct is not None:
+            line += f" · {pct}%"
+        lines.append(Text(line))
+    else:
+        lines.append(Text(" no usage yet", style="dim"))
+    if status.summary.cost is not None:
+        lines.append(Text(f" {status.summary.cost}"))
+    return Group(*lines)
+
+
+def ledger_section(status: StatusState) -> Optional[Group]:
+    summary = status.summary
+    if not summary.ledger_available:
+        return None
+    hosts = summary.count(LedgerSection.HOSTS)
+    services = summary.count(LedgerSection.SERVICES)
+    findings = summary.count(LedgerSection.FINDINGS)
+    credentials = summary.count(LedgerSection.CREDENTIALS)
+    flags = summary.count(LedgerSection.FLAGS)
+    lines = [
+        heading("Ledger"),
+        Text(f" {plural(hosts, 'host')} · {plural(services, 'service')}"),
+    ]
+    finding_line = Text(f" {plural(findings, 'finding')}")
+    if summary.finding_severities:
+        finding_line.append(" (")
+        for index, (severity, count) in enumerate(summary.finding_severities):
+            if index:
+                finding_line.append(", ")
+            finding_line.append(
+                f"{count} {severity}", style=SEVERITY_COLOURS.get(severity, "")
+            )
+        finding_line.append(")")
+    lines.append(finding_line)
+    lines.append(
+        Text(f" {plural(credentials, 'cred')} · {plural(flags, 'flag')}", style="dim")
+    )
+    return Group(*lines)
+
+
+def services_section(status: StatusState) -> Optional[Group]:
+    services = status.summary.services
+    if not services:
+        return None
+    lines = [heading("Services")]
+    for name, state in services:
+        lines.append(Text(f" {name}: {state}", overflow="ellipsis", no_wrap=True))
+    return Group(*lines)
+
+
+def workspace_footer(status: StatusState) -> Text:
+    if not status.workspace:
+        return Text("workspace created on first message", style="dim")
+    return Text(short_path(status.workspace), style="dim", overflow="fold")
+
+
+class SidebarSection(Static):
+    """A section redrawn from the app's status; hidden when it has nothing."""
+
+    DEFAULT_CSS = """
+    SidebarSection {
+        height: auto;
+        margin-bottom: 1;
+    }
+    """
+
+    def __init__(self, build: Callable[[StatusState], object], key: str) -> None:
+        super().__init__("", classes=f"sidebar-{key}")
+        self._build = build
+
+    def on_mount(self) -> None:
+        self.watch(self.app, "status", self._show, init=True)
+
+    def _show(self, status: StatusState) -> None:
+        content = self._build(status)
+        self.display = content is not None
+        if content is not None:
+            self.update(content)
+
+
+def _section(
+    build: Callable[[StatusState], object], key: str
+) -> Callable[["App[object]"], SidebarSection]:
+    def factory(app: "App[object]") -> SidebarSection:
+        return SidebarSection(build, key)
+
+    factory.__name__ = f"sidebar_{key}"
+    return factory
+
+
+def register(slots: SlotRegistry) -> None:
+    slots.register(
+        SIDEBAR_SECTIONS, _section(engagement_section, "engagement"), order=10
+    )
+    slots.register(SIDEBAR_SECTIONS, _section(context_section, "context"), order=20)
+    slots.register(SIDEBAR_SECTIONS, _section(ledger_section, "ledger"), order=30)
+    slots.register(SIDEBAR_SECTIONS, _section(services_section, "services"), order=50)
+    slots.register(SIDEBAR_FOOTER, _section(workspace_footer, "workspace"), order=10)

@@ -94,11 +94,12 @@ def _usage(out: int) -> TokenUsage:
 
 
 @contextlib.contextmanager
-def _isolated(tmp: Path) -> Iterator[ConfigManager]:
+def _isolated(tmp: Path, kb: bool = False) -> Iterator[ConfigManager]:
     config = ConfigManager(
         GOOGLE_API_KEY="test",
         MCP_ENABLED=False,
-        KB_ENABLED=False,
+        KB_ENABLED=kb,
+        KB_EMBEDDINGS=False,
         WORKSPACE_DIR=str(tmp / "workspaces"),
         USER_APPROVALS_PATH=str(tmp / "approvals.yaml"),
         HTTP_PROFILES_PATH=str(tmp / "missing-http-profiles.yaml"),
@@ -578,3 +579,26 @@ class ApprovalModeTest(unittest.TestCase):
             self.assertEqual(app.status.approval_mode, "yolo")
 
         _run([], body)
+
+
+class SidebarSummaryTest(unittest.TestCase):
+    def test_summary_refreshes_after_a_turn(self):
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp), kb=True):
+            host = _create_mock_host(Path(tmp), [LLMResponse(content="hi", model="m")])
+
+            async def scenario() -> None:
+                app = KerkovTui(
+                    host=host, save_setting=MagicMock(), show_launch_notice=False
+                )
+                async with app.run_test(size=(150, 40)) as pilot:
+                    await pilot.pause()
+                    self.assertFalse(app.status.summary.ledger_available)
+                    await pilot.press(*"hello", "enter")
+                    await _wait_idle(app, pilot)
+                    summary = app.status.summary
+                    self.assertTrue(summary.ledger_available)
+                    self.assertIn("zap", dict(summary.services))
+                    self.assertIsNone(summary.cost)
+                    host._knowledge_base.close()
+
+            asyncio.run(scenario())
