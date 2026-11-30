@@ -292,6 +292,7 @@ def test_cached_usage_is_preserved_and_priced(tmp_path, streaming):
         "total_tokens": 115,
         "cache_read_tokens": 30,
         "cache_creation_tokens": 20,
+        "cache_reported": True,
     }
     store = EngagementStore(tmp_path)
     store.start_engagement(

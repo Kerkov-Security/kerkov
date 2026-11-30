@@ -122,6 +122,21 @@ def test_usage_breaks_out_cached_prompt_tokens(provider: str) -> None:
     assert response.usage.prompt_tokens == 100
     assert response.usage.total_tokens == 105
     assert response.usage.cache_read_tokens == 60
+    assert response.usage.cache_reported
+
+
+@pytest.mark.parametrize("provider", _PROVIDERS)
+def test_usage_without_cache_details_is_unreported(provider: str) -> None:
+    response = _FACTORIES[provider]()._parse_completion_response(
+        {
+            "choices": [{"message": {"role": "assistant", "content": "hi"}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 5},
+        }
+    )
+
+    assert response.usage is not None
+    assert response.usage.cache_read_tokens == 0
+    assert not response.usage.cache_reported
 
 
 @pytest.mark.parametrize("provider", _PROVIDERS)

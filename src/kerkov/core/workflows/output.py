@@ -65,6 +65,9 @@ class WorkflowOutput(OutputSink):
     def token_usage(self, usage: Optional[TokenUsage]) -> None:
         self.inner.token_usage(usage)
 
+    def cache_miss(self, dropped_tokens: int) -> None:
+        self.inner.cache_miss(dropped_tokens)
+
     def iteration_start(self, n: int) -> None:
         self.inner.iteration_start(n)
 

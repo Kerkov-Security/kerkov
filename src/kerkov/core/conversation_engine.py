@@ -329,6 +329,22 @@ def looks_like_deferred_execution(content: str) -> bool:
     return any(marker in lowered for marker in markers)
 
 
+def format_cache_share(usage: TokenUsage) -> str:
+    """Render the cached part of a prompt, e.g. ` (9600 cached, 96%)`."""
+    if not usage.cache_reported:
+        return ""
+    share = usage.cache_read_tokens * 100 // max(usage.prompt_tokens, 1)
+    return f" ({usage.cache_read_tokens} cached, {share}%)"
+
+
+def cache_miss_message(dropped_tokens: int) -> str:
+    return (
+        f"Likely cache miss: {dropped_tokens} fewer prompt tokens came from the "
+        "provider's cache than on the previous call. Something early in the "
+        "prompt changed, so they were processed and billed again."
+    )
+
+
 class OutputSink(ABC):
     """Where the loop's narration is delivered."""
 
@@ -400,6 +416,9 @@ class OutputSink(ABC):
     def token_usage(self, usage: Optional[TokenUsage]) -> None:
         """Report per-turn token usage."""
         pass
+
+    def cache_miss(self, dropped_tokens: int) -> None:
+        """A call read `dropped_tokens` fewer cached tokens than the call before."""
 
     def iteration_start(self, n: int) -> None:
         """A new loop iteration is beginning (1-based)."""
@@ -635,10 +654,13 @@ class ConsoleSink(OutputSink):
     def token_usage(self, usage: Optional[TokenUsage]) -> None:
         if usage:
             self._console.print(
-                f"[dim]Tokens: {usage.prompt_tokens} in, "
+                f"[dim]Tokens: {usage.prompt_tokens} in{format_cache_share(usage)}, "
                 f"{usage.completion_tokens} out, "
                 f"{usage.total_tokens} total[/dim]"
             )
+
+    def cache_miss(self, dropped_tokens: int) -> None:
+        self._console.print(f"[yellow]{cache_miss_message(dropped_tokens)}[/yellow]")
 
 
 class QuietSink(OutputSink):
@@ -1472,6 +1494,15 @@ class ConversationEngine:
             session.token_tracker.record_usage(
                 usage.prompt_tokens, usage.completion_tokens
             )
+            if usage.cache_reported:
+                model_key = (
+                    f"{provider_name(session.provider)}/{session.provider.model}"
+                )
+                dropped = session.token_tracker.record_cache_read(
+                    model_key, usage.cache_read_tokens
+                )
+                if dropped:
+                    session.output.cache_miss(dropped)
 
     def _update_engagement_summary(self, session: LoopSession) -> None:
         """Set the engagement summary to the first user message (truncated)."""
@@ -1517,6 +1548,10 @@ class ConversationEngine:
         session.history[:] = updated_history
         session.compaction_warning_shown = False
         session.compaction_stalled_warning_shown = False
+        if session.token_tracker is not None:
+            # The rewritten history cannot match the cached prefix, so the next
+            # call's smaller cache read is expected, not a miss worth reporting.
+            session.token_tracker.forget_cache_read()
         tokens = (
             session.token_tracker.total_tokens
             if session.token_tracker is not None

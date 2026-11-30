@@ -19,6 +19,48 @@ class RecordUsageTest(unittest.TestCase):
         self.assertEqual(tracker.total_tokens, 500)
 
 
+class RecordCacheReadTest(unittest.TestCase):
+    def test_first_read_sets_the_baseline(self):
+        tracker = TokenTracker()
+
+        self.assertEqual(tracker.record_cache_read("anthropic/m", 50_000), 0)
+
+    def test_growing_reads_are_not_misses(self):
+        tracker = TokenTracker()
+        tracker.record_cache_read("anthropic/m", 50_000)
+
+        self.assertEqual(tracker.record_cache_read("anthropic/m", 52_000), 0)
+
+    def test_large_drop_on_the_same_model_is_reported(self):
+        tracker = TokenTracker()
+        tracker.record_cache_read("anthropic/m", 50_000)
+
+        self.assertEqual(tracker.record_cache_read("anthropic/m", 4_000), 46_000)
+
+    def test_drop_within_block_noise_is_ignored(self):
+        tracker = TokenTracker()
+        tracker.record_cache_read("openrouter/m", 50_000)
+
+        self.assertEqual(tracker.record_cache_read("openrouter/m", 48_000), 0)
+
+    def test_model_switch_starts_a_new_baseline(self):
+        tracker = TokenTracker()
+        tracker.record_cache_read("anthropic/a", 50_000)
+
+        self.assertEqual(tracker.record_cache_read("anthropic/b", 0), 0)
+        self.assertEqual(tracker.record_cache_read("anthropic/b", 0), 0)
+
+    def test_forget_and_reset_drop_the_baseline(self):
+        tracker = TokenTracker()
+        tracker.record_cache_read("anthropic/m", 50_000)
+        tracker.forget_cache_read()
+        self.assertEqual(tracker.record_cache_read("anthropic/m", 0), 0)
+
+        tracker.record_cache_read("anthropic/m", 50_000)
+        tracker.reset()
+        self.assertEqual(tracker.record_cache_read("anthropic/m", 0), 0)
+
+
 class RecordSideSpendTest(unittest.TestCase):
     def test_adds_to_cumulative_without_changing_size(self):
         tracker = TokenTracker()
