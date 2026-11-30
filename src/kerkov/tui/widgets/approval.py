@@ -123,8 +123,8 @@ class ApprovalPrompt(Vertical):
         options.highlighted = 0
         self.remove_class("with-message")
         self.query_one(Input).value = ""
+        # Focus is the app's call: the view holding this prompt may be hidden.
         self.add_class("active")
-        options.focus()
 
     def hide(self) -> None:
         self.request = None

@@ -95,6 +95,16 @@ class TurnFooterRow(Row):
     kind: ClassVar[str] = "turn_footer"
 
 
+@dataclass(eq=False)
+class ReportRow(Row):
+    """A delegated agent's report, as delivered to the main conversation."""
+
+    agent: str = ""
+    status: str = ""
+    text: str = ""
+    kind: ClassVar[str] = "report"
+
+
 @dataclass(frozen=True)
 class ApprovalOption:
     key: str
@@ -190,6 +200,11 @@ class TranscriptStore:
 
     def add_assistant(self, text: str, *, partial: bool = False) -> AssistantRow:
         row = AssistantRow(self.next_id(), text=text, partial=partial)
+        self._add(row)
+        return row
+
+    def add_report(self, agent: str, status: str, text: str) -> ReportRow:
+        row = ReportRow(self.next_id(), agent=agent, status=status, text=text)
         self._add(row)
         return row
 

@@ -9,6 +9,7 @@ from textual.widgets import Static
 from kerkov.tui.runtime.store import StoreEvent, TranscriptStore
 from kerkov.tui.slots import PROMPT_ABOVE, PROMPT_STATUS, Slot
 from kerkov.tui.widgets.approval import ApprovalPrompt
+from kerkov.tui.widgets.drawer import ActivityDrawer
 from kerkov.tui.widgets.prompt import PromptBox
 from kerkov.tui.widgets.sidebar import Sidebar
 from kerkov.tui.widgets.transcript import Transcript
@@ -60,6 +61,7 @@ class SessionView(Horizontal):
             with Vertical(id="transcript-pane"):
                 yield Transcript(self._store, id="transcript")
                 yield JumpToLatest("Jump to latest ↓", markup=False)
+            yield ActivityDrawer()
             yield Slot(PROMPT_ABOVE)
             yield ApprovalPrompt(self._store)
             yield PromptBox(id="session-prompt")
@@ -92,6 +94,10 @@ class SessionView(Horizontal):
             prompt.display = True
             if had_focus:
                 prompt.focus_input()
+
+    @property
+    def drawer(self) -> ActivityDrawer:
+        return self.query_one(ActivityDrawer)
 
     @property
     def approval(self) -> ApprovalPrompt:

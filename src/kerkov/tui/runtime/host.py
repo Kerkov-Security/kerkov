@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Optional
 from rich.console import RenderableType
 from rich.markup import escape
 
+from kerkov.agents.agent_session import AgentSession
+from kerkov.agents.models import AgentRunReport
 from kerkov.cli.agent_transcript import show_agent_run_if_agent
 from kerkov.cli.input_parser import GeneralMessage, InputParser
 from kerkov.cli.kerkov_cli import KerkovCLI
@@ -27,6 +29,7 @@ from kerkov.core.run_workspace import get_current_workspace
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRulesEngine
 from kerkov.core.session.modes import ModeType
+from kerkov.tui.runtime.agents import TuiAgentAttach
 from kerkov.tui.runtime.approval import (
     TuiApprovalHelper,
     enables_yolo,
@@ -55,6 +58,8 @@ logger = get_logger("TuiHost")
 class TuiHost(KerkovCLI):
     input_manager: TuiInputManager  # type: ignore[assignment]
 
+    AGENTS_VIEW_HINT = "ctrl+x a to view"
+
     def __init__(self, mode: Optional[ModeType] = None) -> None:
         self.store = TranscriptStore()
         super().__init__(mode=mode)
@@ -65,6 +70,9 @@ class TuiHost(KerkovCLI):
         # Set by the launcher for --resume / --continue; restored in start().
         self.startup_engagement_id: Optional[str] = None
         self.store.subscribe(self._on_store_event)
+        self.agent_attach = TuiAgentAttach(  # type: ignore[assignment]
+            self.agent_focus, lambda: self.app
+        )
 
     # Front-end hooks ------------------------------------------------------
 
@@ -153,6 +161,11 @@ class TuiHost(KerkovCLI):
     def print_resume_command(self) -> None:
         # Printed on the real terminal once the app has exited (see launch.py).
         return None
+
+    def _announce_report(
+        self, session: AgentSession, report: AgentRunReport, content: str
+    ) -> None:
+        self.store.add_report(session.label(), report.status, content)
 
     def clear_history(self) -> None:
         super().clear_history()
