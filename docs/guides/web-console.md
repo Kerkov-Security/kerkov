@@ -19,8 +19,8 @@ kerkov-web runserver     # or start the server directly
 ```
 
 `kerkov` with no arguments and an interactive terminal asks whether to start
-the CLI or the web console on first launch, and can remember your choice;
-`--interface cli|web` overrides it. See the [CLI reference](../reference/cli.md)
+the terminal UI or the web console on first launch, and can remember your
+choice; `--interface tui|web` overrides it. See the [CLI reference](../reference/cli.md)
 for the flag and the `INTERFACE` preference.
 
 Then open `http://127.0.0.1:8764/` (the `--interface web` path opens it for

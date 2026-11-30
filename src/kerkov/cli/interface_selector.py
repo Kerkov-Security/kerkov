@@ -1,4 +1,4 @@
-"""Startup interface selection: terminal CLI, experimental TUI, or web console."""
+"""Startup interface selection: the terminal UI, the web console, or the legacy CLI."""
 
 from __future__ import annotations
 
@@ -22,25 +22,48 @@ DEFAULT_WEB_ADDRPORT = "127.0.0.1:8764"
 WEB_READY_TIMEOUT_SECONDS = 20.0
 
 
+LEGACY_INTERFACE = "cli"
+# The prompt offers these; the legacy CLI is reached with --interface cli.
+PROMPT_INTERFACES = ("tui", "web")
+LEGACY_SAVED_NOTICE = (
+    "The full-screen terminal UI is now Kerkov's terminal interface, so your "
+    "saved 'cli' preference now opens it. Start with --interface cli for the "
+    "legacy CLI."
+)
+
+
 def resolve_interface(
     explicit: Optional[str],
     saved: Optional[str],
-    wants_cli_session: bool,
+    wants_terminal_session: bool,
 ) -> Optional[str]:
     """Resolve the interface, or None when an interactive prompt is warranted.
 
-    An explicit ``--interface`` wins; a CLI-only invocation (--message /
-    --continue / --resume) forces ``cli`` over a saved ``web`` default; otherwise
-    the saved preference applies, and None means nothing decided it yet.
+    An explicit ``--interface`` wins; a terminal session (--continue /
+    --resume / --mode) takes the terminal UI over a saved ``web`` default;
+    otherwise the saved preference applies, and None means nothing decided it.
+    A saved ``cli`` predates the terminal UI and means the terminal UI now.
     """
 
     if explicit in VALID_INTERFACES:
         return explicit
-    if wants_cli_session:
-        return "cli"
+    if wants_terminal_session:
+        return "tui"
+    if saved == LEGACY_INTERFACE:
+        return "tui"
     if saved in VALID_INTERFACES:
         return saved
     return None
+
+
+def migrate_saved_cli(console: Console) -> None:
+    """Tell an operator with a saved ``cli`` about the change, once."""
+
+    console.print(f"[yellow]{LEGACY_SAVED_NOTICE}[/yellow]")
+    try:
+        save_user_setting(INTERFACE_SETTING, "tui")
+    except (OSError, ValueError) as exc:
+        console.print(f"[dim]Could not update the saved preference: {exc}[/dim]")
 
 
 def prompt_for_interface(console: Console) -> str:
@@ -48,18 +71,15 @@ def prompt_for_interface(console: Console) -> str:
 
     console.print()
     console.print("[bold]How would you like to run Kerkov?[/bold]")
-    console.print("  [cyan]cli[/cyan]  Interactive terminal assistant (default)")
-    console.print(
-        "  [cyan]tui[/cyan]  Full-screen terminal interface [yellow](experimental)[/yellow]"
-    )
+    console.print("  [cyan]tui[/cyan]  Full-screen terminal interface (default)")
     console.print(
         "  [cyan]web[/cyan]  Browser console on "
         f"http://{DEFAULT_WEB_ADDRPORT} (local-only, unauthenticated)"
     )
     choice = Prompt.ask(
         "Interface",
-        choices=list(VALID_INTERFACES),
-        default="cli",
+        choices=list(PROMPT_INTERFACES),
+        default="tui",
         console=console,
     )
 
@@ -72,7 +92,8 @@ def prompt_for_interface(console: Console) -> str:
         try:
             save_user_setting(INTERFACE_SETTING, choice)
             console.print(
-                "[dim]Saved. Run with --interface cli|tui|web to override.[/dim]"
+                "[dim]Saved. Run with --interface tui|web to override, or "
+                "--interface cli for the legacy CLI.[/dim]"
             )
         except (OSError, ValueError) as exc:
             console.print(f"[yellow]Could not save preference:[/yellow] {exc}")
@@ -85,12 +106,12 @@ def tui_unavailable_reason(
     one_shot: bool,
     interactive_terminal: bool,
 ) -> Optional[str]:
-    """Why this invocation must use the CLI instead of the TUI, if it must."""
+    """Why this invocation must use the legacy CLI instead of the TUI, if it must."""
 
     if one_shot:
-        return "One-shot input runs in the CLI; the TUI is interactive only."
+        return "One-shot input runs in the legacy CLI; the TUI is interactive only."
     if not interactive_terminal:
-        return "The TUI needs an interactive terminal; using the CLI."
+        return "The TUI needs an interactive terminal; using the legacy CLI."
     return None
 
 

@@ -1,4 +1,4 @@
-"""Start the experimental TUI from the `kerkov` entry point."""
+"""Start the terminal UI from the `kerkov` entry point."""
 
 from __future__ import annotations
 

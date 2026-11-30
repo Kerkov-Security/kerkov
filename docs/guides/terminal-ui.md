@@ -1,20 +1,21 @@
-# Terminal UI (experimental)
+# Terminal UI
 
-`kerkov --interface tui` starts a full-screen terminal interface built on
+Kerkov's terminal interface is a full-screen app built on
 [Textual](https://textual.textualize.io/). It runs the same conversation
-engine, approvals, agents, knowledge base and ledger as the CLI and the web
-console. It is **experimental**: the classic CLI stays the default, and
-`--interface cli` always returns to it.
+engine, approvals, agents, knowledge base and ledger as the web console.
 
 ```bash
-uv run kerkov --interface tui              # start fresh
-uv run kerkov --interface tui --continue   # resume the latest conversation
-uv run kerkov --interface tui --mode red   # pick the operational mode
+uv run kerkov                  # start (asks tui or web on first launch)
+uv run kerkov --continue       # resume the latest conversation
+uv run kerkov --mode red       # pick the operational mode
 ```
 
-Save it as your default with the interface prompt, or set `INTERFACE` to
-`tui` in `~/.kerkov/settings.json`. One-shot runs (`--message`, piped stdin)
-and non-interactive terminals always use the CLI.
+`--continue`, `--resume` and `--mode` always open the terminal UI, even over
+a saved `web` preference. One-shot runs (`--message`, piped stdin) and
+non-interactive terminals use the **legacy CLI**, the earlier prompt-loop
+interface; start it explicitly with `--interface cli`. A saved `cli`
+preference from before the terminal UI now opens the terminal UI, with a
+one-time notice.
 
 ## Layout
 
@@ -84,10 +85,10 @@ so they also work in the classic console window.
 
 ## Windows
 
-The TUI targets PowerShell 5.1 and 7 in both Windows Terminal and the
-classic console window. Checking both hosts is part of leaving experimental
-status; report anything that renders or responds wrongly in either.
+PowerShell 5.1 and 7 are supported in Windows Terminal and in the classic
+console window. Copying uses the system clipboard there too (see above).
 
 ## Not in the TUI
 
-`/prompt`, which opens an external editor, is CLI-only.
+`/prompt`, which opens an external editor, needs the legacy CLI
+(`--interface cli`).

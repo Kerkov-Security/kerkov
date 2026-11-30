@@ -1,4 +1,4 @@
-"""KerkovTui: the full-screen terminal interface (experimental)."""
+"""KerkovTui: Kerkov's full-screen terminal interface."""
 
 from __future__ import annotations
 
@@ -59,8 +59,8 @@ logger = get_logger("KerkovTui")
 SIDEBAR_SETTING = "TUI_SIDEBAR"
 SIDEBAR_PREFERENCES = ("auto", "show", "hide")
 LAUNCH_NOTICE = (
-    "The terminal interface is experimental. "
-    "Start with --interface cli to use the classic CLI."
+    "F1 lists every key, ctrl+p every command. "
+    "Start with --interface cli for the legacy CLI."
 )
 
 # The first esc of a turn arms the interrupt; a second within this window fires.
@@ -162,7 +162,7 @@ class KerkovTui(App[int]):
             if self.status.approval_mode == "yolo":
                 self.notify(YOLO_NOTICE, severity="error", timeout=10)
         if self._show_launch_notice:
-            self.notify(LAUNCH_NOTICE, title="Experimental", timeout=8)
+            self.notify(LAUNCH_NOTICE, title="Kerkov", timeout=6)
         for error in self._key_override_errors:
             self.notify(error, title="Key bindings", severity="warning", timeout=10)
         self._apply_sidebar()

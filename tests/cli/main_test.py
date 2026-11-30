@@ -155,9 +155,11 @@ class MainTest(unittest.TestCase):
         self, mock_cli_cls, _mock_run_cli, _mock_asyncio_run
     ):
         with (
-            patch.object(main, "parse_args", return_value=main.parse_args([])),
+            patch.object(
+                main, "parse_args", return_value=main.parse_args(["--interface", "cli"])
+            ),
             patch.object(main.sys.stdin, "isatty", return_value=True),
-            patch("kerkov.core.config_manager.load_user_setting", return_value="cli"),
+            patch("kerkov.core.config_manager.load_user_setting", return_value=None),
         ):
             main.main()
 
@@ -227,15 +229,6 @@ class WebInterfaceStartupTest(unittest.TestCase):
         launch.assert_not_called()
         cli_cls.assert_not_called()
 
-    def test_mode_selects_the_cli_over_a_saved_web_preference(self):
-        code, launch, cli_cls = self._run_main(
-            ["--mode", "red", "--approval", "strict"], saved_interface="web"
-        )
-
-        self.assertIsNone(code)
-        launch.assert_not_called()
-        cli_cls.assert_called_once_with(mode=ModeType.RED)
-
     def test_yolo_is_forwarded_by_default(self):
         code, launch, _ = self._run_main(["--interface", "web", "--yolo"])
 
@@ -246,7 +239,7 @@ class WebInterfaceStartupTest(unittest.TestCase):
 
 
 class TuiInterfaceStartupTest(unittest.TestCase):
-    """The experimental TUI starts only for interactive, fresh sessions."""
+    """The terminal UI is the default interactive interface; the CLI is legacy."""
 
     def _run_main(
         self,
@@ -267,6 +260,11 @@ class TuiInterfaceStartupTest(unittest.TestCase):
                 return_value=saved_interface,
             ),
             patch("kerkov.tui.launch.run_tui", return_value=0) as run_tui,
+            patch("kerkov.cli.interface_selector.save_user_setting") as self.save,
+            patch(
+                "kerkov.cli.interface_selector.prompt_for_interface",
+                return_value="tui",
+            ) as self.prompt,
             patch("kerkov.cli.kerkov_cli.KerkovCLI") as cli_cls,
             patch("kerkov.cli.main.asyncio.run"),
             patch("kerkov.cli.main._run_cli", new_callable=MagicMock),
@@ -294,12 +292,52 @@ class TuiInterfaceStartupTest(unittest.TestCase):
         self.assertEqual(code, 0)
         run_tui.assert_called_once()
 
-    def test_one_shot_falls_back_to_the_cli(self):
-        code, run_tui, cli_cls = self._run_main(
-            ["--interface", "tui", "--message", "hi"]
-        )
+    def test_one_shot_runs_in_the_legacy_cli_whatever_is_saved(self):
+        for argv, saved in (
+            (["--interface", "tui", "--message", "hi"], None),
+            (["--message", "hi"], "tui"),
+        ):
+            with self.subTest(argv=argv, saved=saved):
+                code, run_tui, cli_cls = self._run_main(argv, saved_interface=saved)
+                self.assertIsNone(code)
+                run_tui.assert_not_called()
+                cli_cls.assert_called_once()
+
+    def test_session_flags_start_the_tui_over_a_saved_web_preference(self):
+        for argv in (["--mode", "red"], ["--continue"], ["--resume", "abc"]):
+            with self.subTest(argv=argv):
+                code, run_tui, cli_cls = self._run_main(argv, saved_interface="web")
+                self.assertEqual(code, 0)
+                run_tui.assert_called_once()
+                cli_cls.assert_not_called()
+
+    def test_explicit_cli_is_the_legacy_opt_in(self):
+        code, run_tui, cli_cls = self._run_main(["--interface", "cli"], "tui")
 
         self.assertIsNone(code)
+        run_tui.assert_not_called()
+        cli_cls.assert_called_once()
+
+    def test_a_saved_cli_starts_the_tui_and_is_migrated_once(self):
+        code, run_tui, cli_cls = self._run_main([], saved_interface="cli")
+
+        self.assertEqual(code, 0)
+        run_tui.assert_called_once()
+        cli_cls.assert_not_called()
+        self.save.assert_called_once_with("INTERFACE", "tui")
+
+    def test_no_preference_prompts_with_the_tui_offered(self):
+        code, run_tui, _ = self._run_main([])
+
+        self.assertEqual(code, 0)
+        self.prompt.assert_called_once()
+        run_tui.assert_called_once()
+
+    def test_non_tty_without_a_preference_uses_the_legacy_cli(self):
+        code, run_tui, cli_cls = self._run_main([], tty=False)
+
+        self.assertIsNone(code)
+        self.prompt.assert_not_called()
         run_tui.assert_not_called()
         cli_cls.assert_called_once()
 

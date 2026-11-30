@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 from kerkov.cli import interface_selector
 from kerkov.cli.interface_selector import (
     launch_web_console,
+    migrate_saved_cli,
     prompt_for_interface,
     resolve_interface,
     tui_unavailable_reason,
@@ -17,41 +18,74 @@ class ResolveInterfaceTest(unittest.TestCase):
     """The deterministic half of interface selection."""
 
     def test_explicit_flag_wins_over_everything(self):
-        self.assertEqual(
-            resolve_interface("web", saved="cli", wants_cli_session=True),
-            "web",
-        )
+        for explicit in ("web", "cli", "tui"):
+            with self.subTest(explicit=explicit):
+                self.assertEqual(
+                    resolve_interface(
+                        explicit, saved="tui", wants_terminal_session=True
+                    ),
+                    explicit,
+                )
 
-    def test_cli_session_overrides_saved_web_default(self):
+    def test_terminal_session_takes_the_tui_over_saved_web(self):
         self.assertEqual(
-            resolve_interface(None, saved="web", wants_cli_session=True),
-            "cli",
+            resolve_interface(None, saved="web", wants_terminal_session=True),
+            "tui",
         )
 
     def test_saved_preference_applies_when_nothing_else_decides(self):
+        for saved in ("web", "tui"):
+            with self.subTest(saved=saved):
+                self.assertEqual(
+                    resolve_interface(None, saved=saved, wants_terminal_session=False),
+                    saved,
+                )
+
+    def test_a_saved_cli_now_means_the_tui(self):
         self.assertEqual(
-            resolve_interface(None, saved="web", wants_cli_session=False),
-            "web",
+            resolve_interface(None, saved="cli", wants_terminal_session=False),
+            "tui",
         )
 
     def test_returns_none_when_no_signal(self):
-        self.assertIsNone(resolve_interface(None, saved=None, wants_cli_session=False))
+        self.assertIsNone(
+            resolve_interface(None, saved=None, wants_terminal_session=False)
+        )
 
     def test_garbage_saved_value_is_ignored(self):
         self.assertIsNone(
-            resolve_interface(None, saved="nonsense", wants_cli_session=False)
+            resolve_interface(None, saved="nonsense", wants_terminal_session=False)
         )
 
 
+class MigrateSavedCliTest(unittest.TestCase):
+    def test_notice_is_printed_and_the_preference_rewritten_once(self):
+        console = MagicMock()
+        with patch.object(interface_selector, "save_user_setting") as save:
+            migrate_saved_cli(console)
+
+        save.assert_called_once_with("INTERFACE", "tui")
+        self.assertIn("--interface cli", console.print.call_args.args[0])
+
+    def test_save_failure_is_reported_not_raised(self):
+        console = MagicMock()
+        with patch.object(
+            interface_selector, "save_user_setting", side_effect=OSError("ro")
+        ):
+            migrate_saved_cli(console)
+
+        self.assertEqual(console.print.call_count, 2)
+
+
 class TuiUnavailableReasonTest(unittest.TestCase):
-    """The experimental TUI only takes interactive, fresh sessions."""
+    """One-shot and non-TTY runs take the legacy CLI."""
 
     def _reason(self, **overrides):
         kwargs = dict(one_shot=False, interactive_terminal=True)
         kwargs.update(overrides)
         return tui_unavailable_reason(**kwargs)
 
-    def test_interactive_fresh_session_may_use_the_tui(self):
+    def test_interactive_session_uses_the_tui(self):
         self.assertIsNone(self._reason())
 
     def test_one_shot_and_non_tty_fall_back(self):
@@ -60,20 +94,20 @@ class TuiUnavailableReasonTest(unittest.TestCase):
             {"interactive_terminal": False},
         ):
             with self.subTest(**overrides):
-                self.assertIsNotNone(self._reason(**overrides))
+                self.assertIn("legacy CLI", self._reason(**overrides))
 
-    def test_explicit_tui_wins_like_any_explicit_flag(self):
-        self.assertEqual(
-            resolve_interface("tui", saved="web", wants_cli_session=True), "tui"
-        )
 
-    def test_saved_tui_gives_way_to_a_cli_session(self):
-        self.assertEqual(
-            resolve_interface(None, saved="tui", wants_cli_session=True), "cli"
-        )
-        self.assertEqual(
-            resolve_interface(None, saved="tui", wants_cli_session=False), "tui"
-        )
+class PromptChoicesTest(unittest.TestCase):
+    def test_prompt_offers_tui_and_web_with_tui_as_default(self):
+        console = MagicMock()
+        with (
+            patch.object(interface_selector.Prompt, "ask", return_value="tui") as ask,
+            patch.object(interface_selector.Confirm, "ask", return_value=False),
+        ):
+            self.assertEqual(prompt_for_interface(console), "tui")
+
+        self.assertEqual(ask.call_args.kwargs["choices"], ["tui", "web"])
+        self.assertEqual(ask.call_args.kwargs["default"], "tui")
 
 
 class WebStartupEnvironmentTest(unittest.TestCase):

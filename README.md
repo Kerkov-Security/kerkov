@@ -74,10 +74,12 @@ first.
 git clone https://github.com/Kerkov-Security/kerkov.git
 cd kerkov
 uv sync --locked
-uv run kerkov --interface cli
+uv run kerkov --interface tui
 ```
 
-Choose a provider and follow setup. API keys use a masked prompt and are saved
+This opens the full-screen [terminal UI](https://kerkov-security.github.io/kerkov/guides/terminal-ui/)
+(`F1` lists its keys; `--interface cli` starts the legacy CLI). Choose a
+provider and follow setup. API keys use a masked prompt and are saved
 through the OS keyring or a protected local-file fallback; Codex uses browser
 sign-in. No `.env` file is required for ordinary interactive use.
 

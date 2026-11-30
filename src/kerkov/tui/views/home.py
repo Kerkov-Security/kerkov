@@ -17,9 +17,7 @@ LOGO = r"""
 |_|\_\___|_|  |_|\_\___/ \_/
 """.strip("\n")
 
-EXPERIMENTAL_NOTE = (
-    "experimental terminal interface · --interface cli for the classic CLI"
-)
+HOME_NOTE = "security assistant · F1 keys · ctrl+p commands"
 
 
 class HomeView(Vertical):
@@ -53,7 +51,7 @@ class HomeView(Vertical):
             with Center():
                 yield Static(LOGO, classes="home-logo", markup=False)
             with Center():
-                yield Static(EXPERIMENTAL_NOTE, classes="home-note", markup=False)
+                yield Static(HOME_NOTE, classes="home-note", markup=False)
             yield PromptBox(id="home-prompt")
             yield Slot(HOME_FOOTER)
 

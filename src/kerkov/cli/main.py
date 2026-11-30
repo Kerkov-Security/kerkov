@@ -36,7 +36,7 @@ Examples:
   uv run kerkov --continue         # Resume the most recent engagement
   uv run kerkov --resume abc123    # Resume a specific engagement
   uv run kerkov --interface web    # Launch the browser web console
-  uv run kerkov --interface tui    # Full-screen terminal interface (experimental)
+  uv run kerkov --interface cli    # Legacy prompt-loop CLI
   uv run kerkov setup opengrep     # Explicitly install optional OpenGrep tooling
         """,
     )
@@ -125,8 +125,8 @@ Examples:
         type=str,
         choices=["cli", "tui", "web"],
         default=None,
-        help="Start the terminal CLI, the experimental full-screen TUI, or the "
-        "browser web console (overrides the saved preference)",
+        help="Start the full-screen terminal UI, the browser web console, or the "
+        "legacy CLI (overrides the saved preference)",
     )
 
     return parser.parse_args(argv)
@@ -171,7 +171,7 @@ def _launch_web_console(args: argparse.Namespace) -> int:
 
 
 def _launch_tui(args: argparse.Namespace) -> int:
-    """Start the experimental full-screen interface."""
+    """Start the full-screen terminal interface."""
     from kerkov.core.session.mode_manager import ModeManager
     from kerkov.tui.launch import TuiLaunchOptions, run_tui
 
@@ -264,29 +264,38 @@ def main() -> None:
         non_interactive_inputs = collect_non_interactive_inputs(args)
 
         from kerkov.cli.interface_selector import (
+            LEGACY_INTERFACE,
+            migrate_saved_cli,
             prompt_for_interface,
             resolve_interface,
             tui_unavailable_reason,
         )
         from kerkov.core.config_manager import load_user_setting
 
-        wants_cli_session = bool(
-            non_interactive_inputs
-            or args.continue_engagement
-            or args.resume
-            or args.mode is not None
-        )
-        interface = resolve_interface(
-            args.interface,
-            load_user_setting("INTERFACE"),
-            wants_cli_session,
-        )
         interactive_terminal = sys.stdin.isatty() and sys.stdout.isatty()
+        saved = load_user_setting("INTERFACE")
+        wants_terminal_session = bool(
+            args.continue_engagement or args.resume or args.mode is not None
+        )
+        if non_interactive_inputs and args.interface != "web":
+            # One-shot input has no terminal UI to show; it is the legacy path.
+            interface: Optional[str] = LEGACY_INTERFACE
+        else:
+            interface = resolve_interface(args.interface, saved, wants_terminal_session)
+            if (
+                args.interface is None
+                and saved == LEGACY_INTERFACE
+                and interactive_terminal
+            ):
+                migrate_saved_cli(console)
         if interface is None:
             if interactive_terminal:
                 interface = prompt_for_interface(console)
             else:
-                interface = "cli"
+                console.print(
+                    "[dim]Not an interactive terminal; using the legacy CLI.[/dim]"
+                )
+                interface = LEGACY_INTERFACE
 
         if interface == "web":
             sys.exit(_launch_web_console(args))

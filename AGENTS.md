@@ -23,7 +23,8 @@ tool-execution loop with operator approval.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/kerkov/cli/` | `main.py`, `kerkov_cli.py`, `input_parser.py`; terminal UI |
+| `src/kerkov/cli/` | `main.py` startup routing, `kerkov_cli.py` (legacy CLI and the TUI host's base), `input_parser.py`, handlers |
+| `src/kerkov/tui/` | Textual terminal UI; `runtime/host.py` extends `KerkovCLI`, `runtime/store.py` holds transcript state |
 | `src/kerkov/core/session/` | Modes, approvals and session state |
 | `src/kerkov/core/commands/` | `COMMAND_SPECS` registry shared by the CLI and web console |
 | `src/kerkov/web/` | Django/Channels console; `runtime/` adapts the shared engine |
@@ -73,7 +74,14 @@ tool-execution loop with operator approval.
   `tests/tools/approval_scope_coverage_test.py` enforces that.
 - Keep shared conversation behavior in `ConversationEngine`; route presentation
   and approval interactions through the sink/strategy interfaces. Check the CLI,
-  web and agent callers when changing their shared contracts.
+  TUI, web and agent callers when changing their shared contracts.
+- The terminal UI (`kerkov`, `--interface tui`) is the terminal interface; the
+  prompt-loop CLI is legacy (`--interface cli`) and the one-shot/non-TTY path.
+  `TuiHost` subclasses `KerkovCLI` and swaps only its console, sink, input and
+  approval prompt, so handlers print through `cli.console` (never a module
+  `Console()`) and quit/switch cleanup stays shared. Widgets render from
+  `TranscriptStore`; the TUI never writes history itself. See
+  `docs/guides/terminal-ui.md`.
 - Prefer clear names and small functions to explanatory comments. Use `#` only
   for non-obvious workarounds, non-local constraints, ordering or rationale;
   never restate the next line.
