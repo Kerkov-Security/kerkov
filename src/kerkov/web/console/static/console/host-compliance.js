@@ -1106,6 +1106,8 @@ class HostCompliance {
       this.stopAssessmentSetup("Review the selected profile revision and dependencies, then choose Download & prepare before scanning.");
       this.inventory.showView("compliance");
       this.el("compliance-setup").open = true;
+      this.el("compliance-advanced").open = true;
+      this.el("compliance-profile-options").open = true;
       this.el("compliance-project-prepare").focus();
     } else if (!pending.checkedProject) {
       pending.checkedProject = true;
