@@ -207,9 +207,10 @@ def browse_controls(
     total = len(controls)
     search = query.search.strip().casefold()
     request = record["request"]
-    reassessment = request["action"] == "assess" and (
-        record.get("after") or request.get("assessment_of")
+    use_after = record.get("after") or (
+        request["action"] == "assess" and request.get("assessment_of")
     )
+    phase = "after" if use_after else "before"
     priority = {
         status: index
         for index, status in enumerate(
@@ -227,9 +228,6 @@ def browse_controls(
     }
 
     def latest(control: dict[str, Any]) -> str:
-        phase = (
-            "after" if reassessment or control["after"] != "unassessed" else "before"
-        )
         if control.get(f"{phase}_xccdf_result") == "notselected":
             return "outside_profile"
         return control[phase]
