@@ -62,9 +62,9 @@ class ComplianceProjects {
     this.request("compliance.projects");
   }
 
-  request(type, url = null, { notice = null, refresh = false } = {}) {
+  request(type, url = null, { notice = null, refresh = false, expectedCommit } = {}) {
     const id = this.inventory.requestId();
-    const request = { type, url, notice, refresh, sequence: this.sequence, context: this.inventory.contextId };
+    const request = { type, url, notice, refresh, expectedCommit, sequence: this.sequence, context: this.inventory.contextId };
     this.requests.set(id, request);
     if (!this.inventory.send({ type, request_id: id, context_id: request.context, ...(url ? { url } : {}) })) {
       this.requests.delete(id);
@@ -123,7 +123,10 @@ class ComplianceProjects {
     const request = { url: this.selected, refresh, commit: this.validated.commit };
     const id = this.inventory.startWorkflow("Prepare profile project", null, request, !!this.host.assessmentCard);
     if (!id) { this.status("Wait for current work to finish and check the console connection."); return; }
-    this.preparation = { id, url: this.selected, sequence: this.sequence, context: this.inventory.contextId, refresh };
+    this.preparation = {
+      id, url: this.selected, sequence: this.sequence, context: this.inventory.contextId,
+      refresh, commit: request.commit, previousCommit: this.ready?.commit ?? null,
+    };
     this.host.workflowId = id;
     this.host.el("compliance-workflow-output").textContent = "";
     this.status(refresh ? "Refreshing the project; the previous copy stays available until preparation succeeds…" : "Downloading and preparing the project. Review the tool approval to continue…");
@@ -197,7 +200,7 @@ class ComplianceProjects {
         } else {
           this.status(request.refresh
             ? "Update available. Review the revision and dependencies before updating."
-            : "The first scan prepares this revision. Review its source and dependencies here.");
+            : "Review this revision and its dependencies, then choose Download & prepare.");
           const installed = this.ready;
           const oldDependencies = installed?.dependency_sources
             ? this.dependencyLines(installed.dependency_sources)
@@ -217,6 +220,13 @@ class ComplianceProjects {
           ].join("\n"));
         }
         if (!request.refresh && !this.cacheError && this.cache.has(this.selected)) this.request("compliance.project.cached", this.selected);
+      } else if (payload.project && request.expectedCommit !== undefined &&
+        payload.project.commit !== request.expectedCommit) {
+        this.ready = null;
+        this.cacheError = true;
+        this.cache.delete(request.url);
+        this.host.field("profile").value = "";
+        this.status(request.notice || "The cached revision changed. Review the source and prepare it again.");
       } else if (payload.project) {
         this.ready = payload.project;
         this.cache.set(payload.project.url, payload.project);
@@ -225,7 +235,7 @@ class ComplianceProjects {
       } else {
         this.cache.delete(request.url);
         this.ready = null;
-        this.status(request.notice || "No prepared copy is available. Choose Scan host to prepare this profile.");
+        this.status(request.notice || "No prepared copy is available. Review the revision and choose Download & prepare.");
       }
       this.host.renderSelection();
       this.host.continueAssessmentSetup();
@@ -238,9 +248,12 @@ class ComplianceProjects {
         this.status(payload.stopped ? "Preparation stopped. Checking the previous ready copy…" : "Checking the prepared project copy…");
         const notice = payload.stopped ? "Preparation stopped."
           : type === "user.message.rejected" ? payload.detail
-          : finished.error;
+          : finished.error || (finished.succeeded ? null : "No prepared copy was returned.");
         if (finished.refresh) this.validated = null;
-        this.request("compliance.project.cached", finished.url, { notice: finished.error || notice });
+        this.request("compliance.project.cached", finished.url, {
+          notice,
+          expectedCommit: notice ? finished.previousCommit : finished.commit,
+        });
       }
       this.render();
     }

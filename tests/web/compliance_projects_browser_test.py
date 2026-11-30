@@ -60,6 +60,9 @@ def _prepare_from_scan(page):
     page.get_by_role("button", name="Scan host", exact=True).click()
     assert sent(page, "compliance.project.prepare") == []
     _reply(page, "compliance.project.validate", validated=_ready(ref="main"))
+    expect(page.locator("#compliance-project-detail")).to_contain_text(COMMIT)
+    assert sent(page, "compliance.project.prepare") == []
+    page.locator("#compliance-project-prepare").click()
     return last_request(page, "compliance.project.prepare")
 
 
@@ -85,7 +88,7 @@ def _preparation_result(page, request, *, success=True, error=None, stopped=Fals
 
 
 @pytest.mark.parametrize("width", [390, 1440])
-def test_catalog_first_use_validates_then_prepares_before_assessment(
+def test_catalog_first_use_requires_explicit_preparation_before_assessment(
     dashboard: Page, width
 ):
     page = dashboard
@@ -97,9 +100,8 @@ def test_catalog_first_use_validates_then_prepares_before_assessment(
         "aria-expanded", "false"
     )
     request = _prepare_from_scan(page)
-    expect(page.locator("#conversation-view")).to_be_visible()
-    expect(page.get_by_role("article", name="Compliance assessment")).to_contain_text(
-        "Preparing the selected profile"
+    expect(page.locator("#compliance-project-status")).to_contain_text(
+        "Downloading and preparing the project"
     )
     expect(page.locator("#compliance-project-detail")).to_contain_text(COMMIT)
     assert sent(page, "compliance.run") == []
@@ -143,7 +145,8 @@ def test_catalog_first_use_validates_then_prepares_before_assessment(
     expect(page.locator("#compliance-local-profile")).to_be_hidden()
     expect(page.locator('#compliance-form [name="bootstrap_python"]')).to_be_hidden()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    page.screenshot(path=f"/tmp/kerkov-url-catalog-{width}.png", full_page=True)
+    assert sent(page, "compliance.run") == []
+    page.get_by_role("button", name="Scan host", exact=True).click()
     workflow = last_request(page, "compliance.run")["workflow_request"]
     assert workflow["action"] == "assess"
     assert workflow["scan"]["profile"] == _ready()["profile"]
@@ -172,7 +175,10 @@ def test_community_scan_stops_when_approved_preparation_cannot_be_used(
         "stopped": "stopped",
         "replaced": "revision changed",
     }
-    expect(page.locator("#compliance-status")).to_contain_text(expected[outcome])
+    expect(page.locator("#compliance-project-status")).to_contain_text(
+        expected[outcome]
+    )
+    assert not page.locator('#compliance-form [name="profile"]').input_value()
 
 
 def test_community_scan_lookup_and_preparation_continue_in_order(dashboard):
@@ -189,9 +195,13 @@ def test_community_scan_lookup_and_preparation_continue_in_order(dashboard):
     assert not sent(page, "compliance.project.prepare")
     emit(page, "user.message.complete", {"message_id": discovery["message_id"]})
     emit_access(page, [_create_mock_access()])
+    assert not sent(page, "compliance.project.prepare")
+    page.locator("#compliance-project-prepare").click()
     preparation = last_request(page, "compliance.project.prepare")
     _preparation_result(page, preparation)
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
+    assert len(sent(page, "compliance.run")) == 1
+    page.get_by_role("button", name="Scan host", exact=True).click()
     runs = sent(page, "compliance.run")
     assert len(runs) == 2
     scan = runs[-1]["workflow_request"]["scan"]
