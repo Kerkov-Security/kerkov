@@ -9,6 +9,66 @@ from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 
 _MODEL_LIST_TIMEOUT_SECONDS = 10
 
+_CACHE_BREAKPOINT = {"type": "ephemeral"}
+
+# Upstreams that cache only behind explicit `cache_control` breakpoints. The
+# others cache automatically, and Gemini uses only the last breakpoint, which
+# would sit on the changing ledger and pay for a new cache entry every call.
+_EXPLICIT_CACHE_PREFIXES = ("anthropic/", "qwen/", "alibaba/qwen")
+
+
+def _cache_family(model: str) -> Optional[str]:
+    """`anthropic`, `qwen` or None; `~` marks OpenRouter's latest-model aliases."""
+    slug = model.removeprefix("~")
+    if not slug.startswith(_EXPLICIT_CACHE_PREFIXES):
+        return None
+    return "anthropic" if slug.startswith("anthropic/") else "qwen"
+
+
+def _with_breakpoint(message: Dict[str, Any]) -> Dict[str, Any]:
+    """Mark the message's last text part; text-less messages stay unmarked."""
+    content = message.get("content")
+    if isinstance(content, str):
+        parts: List[Any] = [{"type": "text", "text": content}] if content else []
+    elif isinstance(content, list):
+        parts = list(content)
+    else:
+        return message
+    for index in range(len(parts) - 1, -1, -1):
+        part = parts[index]
+        if isinstance(part, dict) and part.get("type") == "text" and part["text"]:
+            parts[index] = {**part, "cache_control": dict(_CACHE_BREAKPOINT)}
+            return {**message, "content": parts}
+    return message
+
+
+def add_cache_breakpoints(
+    messages: List[Dict[str, Any]], family: str
+) -> List[Dict[str, Any]]:
+    """Cache the system prompt and the conversation, not the volatile tail.
+
+    The trailing system messages (findings ledger, per-turn prompts) change
+    between calls, so the second breakpoint goes on the last message before
+    them, as `AnthropicProvider` places it. For Claude the tail is sent as user
+    text: system messages after the first may be folded into the top-level
+    system prompt, which would put the ledger ahead of the whole cached prefix.
+    """
+    result = list(messages)
+    leading = 0
+    while leading < len(result) and result[leading]["role"] == "system":
+        leading += 1
+    tail = len(result)
+    while tail > leading and result[tail - 1]["role"] == "system":
+        tail -= 1
+    if leading:
+        result[leading - 1] = _with_breakpoint(result[leading - 1])
+    if tail > leading:
+        result[tail - 1] = _with_breakpoint(result[tail - 1])
+    if family == "anthropic":
+        for index in range(tail, len(result)):
+            result[index] = {**result[index], "role": "user"}
+    return result
+
 
 class OpenRouterProvider(OpenAICompatibleProvider):
     """Hosted inference through OpenRouter API endpoints."""
@@ -34,6 +94,11 @@ class OpenRouterProvider(OpenAICompatibleProvider):
         self.app_title = app_title
         self._context_window_cache: Dict[str, Optional[int]] = {}
         self._max_output_cache: Dict[str, Optional[int]] = {}
+
+    def _adjust_payload(self, payload: Dict[str, Any]) -> None:
+        family = _cache_family(self.model)
+        if family is not None:
+            payload["messages"] = add_cache_breakpoints(payload["messages"], family)
 
     @property
     def _headers(self) -> Dict[str, str]:

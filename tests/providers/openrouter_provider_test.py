@@ -603,3 +603,89 @@ def test_factory_supports_openrouter() -> None:
     assert provider.model == "openrouter/auto"
     assert provider.timeout_seconds == 42
     assert "openrouter" in list_providers()
+
+
+def _cache_provider(model: str) -> OpenRouterProvider:
+    return OpenRouterProvider(
+        api_key="test-key", base_url="https://openrouter.ai/api/v1", model=model
+    )
+
+
+def _payload_messages(model: str, messages: list) -> list:
+    provider = _cache_provider(model)
+    payload = {"messages": provider._convert_messages(messages)}
+    provider._adjust_payload(payload)
+    return payload["messages"]
+
+
+_CONVERSATION = [
+    Message(role="system", content="base prompt"),
+    Message(role="user", content="scan the host"),
+    Message(role="system", content="ledger: 10.0.0.5 open 22"),
+]
+_MARK = {"type": "ephemeral"}
+
+
+@pytest.mark.parametrize("model", ["anthropic/claude-sonnet-5", "~anthropic/latest"])
+def test_claude_caches_the_prompt_and_conversation_but_not_the_ledger(model):
+    messages = _payload_messages(model, _CONVERSATION)
+
+    assert messages == [
+        {
+            "role": "system",
+            "content": [
+                {"type": "text", "text": "base prompt", "cache_control": _MARK}
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "scan the host", "cache_control": _MARK}
+            ],
+        },
+        {"role": "user", "content": "ledger: 10.0.0.5 open 22"},
+    ]
+
+
+def test_qwen_marks_the_same_points_and_keeps_the_tail_as_system():
+    messages = _payload_messages("qwen/qwen3-max", _CONVERSATION)
+
+    assert messages[0]["content"][0]["cache_control"] == _MARK
+    assert messages[1]["content"][0]["cache_control"] == _MARK
+    assert messages[2] == {"role": "system", "content": "ledger: 10.0.0.5 open 22"}
+
+
+def test_tool_result_before_the_ledger_carries_the_breakpoint():
+    messages = _payload_messages(
+        "anthropic/claude-sonnet-5",
+        [
+            Message(role="system", content="base prompt"),
+            Message(role="user", content="scan"),
+            Message(role="tool", content="22/tcp open", call_id="c1"),
+            Message(role="system", content="ledger"),
+        ],
+    )
+
+    assert messages[2]["role"] == "tool"
+    assert messages[2]["content"] == [
+        {"type": "text", "text": "22/tcp open", "cache_control": _MARK}
+    ]
+    assert "cache_control" not in str(messages[1])
+
+
+def test_empty_content_is_never_marked():
+    messages = _payload_messages(
+        "anthropic/claude-sonnet-5",
+        [Message(role="system", content="base"), Message(role="user", content="")],
+    )
+
+    assert messages[1] == {"role": "user", "content": ""}
+
+
+@pytest.mark.parametrize(
+    "model", ["openai/gpt-4", "google/gemini-2.5-pro", "deepseek/deepseek-chat"]
+)
+def test_automatically_cached_models_are_sent_unchanged(model):
+    messages = _payload_messages(model, _CONVERSATION)
+
+    assert messages == _cache_provider(model)._convert_messages(_CONVERSATION)
