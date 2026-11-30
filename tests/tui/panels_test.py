@@ -122,6 +122,64 @@ class PanelTest(unittest.TestCase):
 
         _run_host(_echo_turn(), body)
 
+    async def _submit(self, app, pilot, text):
+        app.active_prompt.focus_input()
+        app.active_prompt.text = text
+        await pilot.press("enter")
+        await _wait_idle(app, pilot)
+
+    def _assert_closed_with_sidebar(self, app):
+        self.assertFalse(app.session_view.panel.is_open)
+        self.assertTrue(app.session_view.sidebar.display)
+
+    def test_clear_closes_the_output_panel(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_idle(app, pilot)
+            await pilot.press("ctrl+x", "o")
+            await pilot.pause()
+            self.assertEqual(app.session_view.panel.current, "panel-output")
+            await self._submit(app, pilot, "/clear")
+            self.assertEqual(app.current_view, "home")
+            self._assert_closed_with_sidebar(app)
+
+        _run_host(_echo_turn(), body)
+
+    def test_clear_closes_the_ledger_panel(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_idle(app, pilot)
+            await host._findings_ledger.add(
+                LedgerSection.HOSTS, {"address": "10.0.0.5"}, engagement_id="e"
+            )
+            await pilot.press("ctrl+x", "l")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            self.assertEqual(app.session_view.panel.current, "panel-ledger")
+            await self._submit(app, pilot, "/clear")
+            self._assert_closed_with_sidebar(app)
+
+        _run_host(_echo_turn(), body)
+
+    def test_resume_closes_the_output_panel(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_idle(app, pilot)
+            first = host.engagement_store.engagement_id
+            await self._submit(app, pilot, "/clear")
+            await pilot.press(*"echo again", "enter")
+            await _wait_idle(app, pilot)
+            self.assertNotEqual(host.engagement_store.engagement_id, first)
+            await pilot.press("ctrl+x", "o")
+            await pilot.pause()
+            self.assertEqual(app.session_view.panel.current, "panel-output")
+            await self._submit(app, pilot, f"/resume {first}")
+            self.assertEqual(host.engagement_store.engagement_id, first)
+            self.assertEqual(app.current_view, "session")
+            self._assert_closed_with_sidebar(app)
+
+        _run_host(_echo_turn() + _echo_turn("there"), body)
+
     def test_ledger_without_a_knowledge_base_warns(self):
         app = _create_mock_app()
 

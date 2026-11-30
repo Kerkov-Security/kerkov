@@ -269,6 +269,12 @@ class KerkovTui(App[int]):
         self.show_view("session")
         self.session_view.panel.show_ledger(entries)
 
+    def close_panel(self) -> None:
+        """Close the right-hand panel and drop a ledger load still in flight."""
+        self.workers.cancel_group(self, "panel")
+        if self.session_view.panel.is_open:
+            self.session_view.panel.action_close()
+
     def open_output_panel(self, row: ToolRow) -> None:
         self.show_view("session")
         self.session_view.panel.show_output(row)
