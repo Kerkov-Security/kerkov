@@ -571,9 +571,10 @@ It retains the specified trusted known-hosts reference and strict checking.
 Saved assessments and reviewed plans survive engagement resume. Select a history
 entry to inspect its stages, readiness checks, evidence and control outcomes.
 Select a control ID to open its before/after assertion details and remediation
-mapping. Search controls or filter by the latest assessed outcome; unresolved
-includes failed, errored, skipped, waived and empty checks. The loaded table is
-bounded, while **Download HTML report** and **Download JSON report** include every
+mapping. Search controls or filter by the latest outcome. Once verification
+is available, checks missing from it appear as **Unassessed**. Unresolved
+includes failed, errored, skipped, waived, empty, and unassessed checks. The loaded
+table is bounded. **Download HTML report** and **Download JSON report** include every
 control from the saved evidence regardless of table filters. HTML reports are
 self-contained and printable. Assertion messages can contain sensitive target
 configuration; these local details and downloads are not sent to the model.

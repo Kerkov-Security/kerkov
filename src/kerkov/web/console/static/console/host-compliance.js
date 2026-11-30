@@ -1004,14 +1004,12 @@ class HostCompliance {
     const result = complete ? this.controlsResult || (!this.inventory.connected ? { detail: "Connection lost. Reconnect and retry loading checks." } : null) : null;
     const controls = complete ? result?.controls || [] : this.savedRun?.controls || [];
     const assessmentOnly = this.savedRun?.request.action === "assess";
-    const assessmentPhase = this.assessmentPhase(this.savedRun);
+    const latestPhase = this.assessmentPhase(this.savedRun);
     this.el("compliance-impact-heading").hidden = false;
     this.el("compliance-before-heading").textContent = assessmentOnly ? "Result" : "Before";
     this.el("compliance-after-heading").hidden = !!assessmentOnly;
     const visible = complete ? controls : controls.filter(control => {
-      const phase = !assessmentOnly && control.after && control.after !== "unassessed" ? "after"
-        : assessmentOnly ? assessmentPhase : "before";
-      const latest = this.controlOutcome(control, phase);
+      const latest = this.controlOutcome(control, latestPhase);
       return (impact === "all" || this.impactBand(control.impact) === impact) &&
         (filter === "all" || (filter === "unresolved" ? !["passed", "outside_profile"].includes(latest) : latest === filter)) &&
         [control.control_id, control.title, control.profile].join(" ").toLowerCase().includes(search);
@@ -1034,7 +1032,7 @@ class HostCompliance {
       row.append(title);
       row.append(this.impactCell(control.impact));
       if (assessmentOnly) {
-        const latest = this.controlOutcome(control, assessmentPhase);
+        const latest = this.controlOutcome(control, latestPhase);
         row.append(this.outcomeCell(latest));
       } else {
         for (const phase of ["before", "after"]) row.append(this.outcomeCell(this.controlOutcome(control, phase)));

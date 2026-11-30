@@ -115,7 +115,10 @@ def test_filters_use_latest_assessed_outcome_and_search_profile_title_or_id(dash
     expect(page.locator("#compliance-filter-notice")).to_have_text(
         "No loaded controls match these filters."
     )
-    record["controls"][0]["after"] = "passed"
+    record["request"]["action"] = "apply"
+    record["after"] = {"counts": {"passed": 2, "failed": 0}}
+    for control in record["controls"][:2]:
+        control["after"] = "passed"
     emit(page, "compliance.updated", {"context_id": "context-1", "run": record})
     page.locator("#compliance-control-search").fill("")
     filter.select_option("unresolved")
@@ -369,6 +372,24 @@ def test_reassessment_distinguishes_latest_result_from_a_previous_pass(dashboard
     drawer = page.locator("#compliance-control-drawer")
     expect(drawer).to_contain_text("Result: unassessed")
     expect(drawer).to_contain_text("Previous: passed")
+
+
+def test_saved_apply_uses_verification_outcomes_when_available(dashboard):
+    page = dashboard
+    record = _show_record(page)
+    record["request"]["action"] = "apply"
+    emit(page, "compliance.updated", {"context_id": "context-1", "run": record})
+    outcome = page.locator("#compliance-control-filter")
+    outcome.select_option("passed")
+    check = page.get_by_role("button", name="Check passed", exact=True)
+    expect(check).to_be_visible()
+
+    record["after"] = {"counts": {"passed": 0, "failed": 0}}
+    emit(page, "compliance.updated", {"context_id": "context-1", "run": record})
+    outcome.select_option("passed")
+    expect(check).to_have_count(0)
+    outcome.select_option("unassessed")
+    expect(check.locator("xpath=ancestor::tr")).to_contain_text("unassessed")
 
 
 def _show_complete_record(page, tmp_path):
