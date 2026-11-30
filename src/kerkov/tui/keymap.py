@@ -246,3 +246,52 @@ def builtin_commands() -> list[TuiCommand]:
             leader_key="b",
         ),
     ]
+
+
+def conversation_commands() -> list[TuiCommand]:
+    """Commands that act on the conversation and its transcript."""
+    return [
+        TuiCommand(
+            id="turn.interrupt",
+            title="Interrupt the turn (press twice)",
+            group="Conversation",
+            action="interrupt",
+            key="escape",
+            priority=False,
+            palette=False,
+        ),
+        TuiCommand(
+            id="conversation.new",
+            title="New conversation",
+            group="Conversation",
+            action="new_conversation",
+            help="Settle agents and start over (/clear).",
+            leader_key="n",
+        ),
+        TuiCommand(
+            id="transcript.latest",
+            title="Jump to latest",
+            group="Transcript",
+            action="jump_to_latest",
+            help="Scroll to the newest row and follow it.",
+            key="end",
+        ),
+        TuiCommand(
+            id="transcript.page_up",
+            title="Scroll transcript up",
+            group="Transcript",
+            action="page_transcript(-1)",
+            priority=False,
+            key="pageup",
+            palette=False,
+        ),
+        TuiCommand(
+            id="transcript.page_down",
+            title="Scroll transcript down",
+            group="Transcript",
+            action="page_transcript(1)",
+            priority=False,
+            key="pagedown",
+            palette=False,
+        ),
+    ]

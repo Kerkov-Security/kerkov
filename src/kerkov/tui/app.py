@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import Awaitable, Callable, Iterable, Optional
+from typing import TYPE_CHECKING, Awaitable, Callable, Iterable, Optional
 
 from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import BindingsMap
 from textual.reactive import reactive
 from textual.screen import Screen
-from textual.widgets import ContentSwitcher
+from textual.widgets import ContentSwitcher, Input
 
 from kerkov.core.config_manager import save_user_setting
 from kerkov.core.logging.logger_factory import get_logger
@@ -23,8 +23,10 @@ from kerkov.tui.keymap import (
     CommandRegistry,
     LeaderMap,
     builtin_commands,
+    conversation_commands,
     parse_key_overrides,
 )
+from kerkov.tui.runtime.store import TranscriptStore
 from kerkov.tui.slots import SlotRegistry
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import DEFAULT_THEME, KERKOV_THEMES, mode_accent
@@ -32,6 +34,10 @@ from kerkov.tui.views.home import HomeView
 from kerkov.tui.views.session import SessionView
 from kerkov.tui.widgets.prompt import PromptBox
 from kerkov.tui.widgets.sidebar import sidebar_visible
+
+if TYPE_CHECKING:
+    from kerkov.cli.messages.user_message import UserMessage
+    from kerkov.tui.runtime.host import TuiHost
 
 logger = get_logger("KerkovTui")
 
@@ -42,12 +48,16 @@ LAUNCH_NOTICE = (
     "Start with --interface cli to use the classic CLI."
 )
 
+# The first esc of a turn arms the interrupt; a second within this window fires.
+INTERRUPT_ARM_SECONDS = 2.0
+STATUS_POLL_SECONDS = 1.0
+
 SubmitHandler = Callable[[str], Awaitable[None]]
 SettingSaver = Callable[[str, str], object]
 
 
 class KerkovTui(App[int]):
-    """Views, overlays and global bindings; the conversation plugs in later."""
+    """Views, overlays and global bindings; the host runs the conversation."""
 
     TITLE = "Kerkov"
 
@@ -73,8 +83,13 @@ class KerkovTui(App[int]):
         save_setting: SettingSaver = save_user_setting,
         submit_handler: Optional[SubmitHandler] = None,
         show_launch_notice: bool = True,
+        host: Optional["TuiHost"] = None,
     ) -> None:
-        self.commands = commands or CommandRegistry(builtin_commands())
+        self.host = host
+        self.store = host.store if host is not None else TranscriptStore()
+        self.commands = commands or CommandRegistry(
+            [*builtin_commands(), *conversation_commands()]
+        )
         self.slots = slots or SlotRegistry()
         if commands is None and slots is None:
             register_builtin_features(self.slots, self.commands)
@@ -100,7 +115,7 @@ class KerkovTui(App[int]):
             sidebar_preference if sidebar_preference in SIDEBAR_PREFERENCES else "auto"
         )
         self._save_setting = save_setting
-        self._submit_handler = submit_handler
+        self._submit_handler = submit_handler or (host.submit if host else None)
         self._show_launch_notice = show_launch_notice
 
     # Layout ---------------------------------------------------------------
@@ -108,9 +123,14 @@ class KerkovTui(App[int]):
     def compose(self) -> ComposeResult:
         with ContentSwitcher(initial="home", id="views"):
             yield HomeView(id="home")
-            yield SessionView(id="session")
+            yield SessionView(self.store, id="session")
 
     def on_mount(self) -> None:
+        if self.host is not None:
+            self.host.attach(self)
+            self.run_worker(self.host.start(), group="host", exit_on_error=False)
+            # Agents and processes change outside any turn; poll their counts.
+            self.set_interval(STATUS_POLL_SECONDS, self.host.refresh_status)
         if self._show_launch_notice:
             self.notify(LAUNCH_NOTICE, title="Experimental", timeout=8)
         for error in self._key_override_errors:
@@ -163,16 +183,82 @@ class KerkovTui(App[int]):
 
     # Prompt ---------------------------------------------------------------
 
-    async def on_prompt_box_submitted(self, event: PromptBox.Submitted) -> None:
-        self.show_view("session")
-        if self._submit_handler is None:
+    @property
+    def busy(self) -> bool:
+        return self.host is not None and self.host.running
+
+    def on_prompt_box_submitted(self, event: PromptBox.Submitted) -> None:
+        if self.busy:
+            # Nothing was sent: give the text back rather than lose it.
+            event.prompt.text = event.text
             self.notify(
-                "Conversations are not available in this build of the "
-                "experimental interface yet.",
+                "A turn is running. Press esc twice to interrupt it.",
                 severity="warning",
+                timeout=4,
             )
             return
-        await self._submit_handler(event.text)
+        self.show_view("session")
+        if self._submit_handler is None:
+            self.notify("No conversation host is attached.", severity="warning")
+            return
+        self.run_worker(
+            self._submit_handler(event.text), group="turn", exit_on_error=False
+        )
+
+    def run_host_message(self, message: "UserMessage") -> None:
+        """Run a host message (such as a report wake-up) as a turn."""
+        if self.host is None or self.busy:
+            return
+        self.show_view("session")
+        self.run_worker(
+            self.host.run_message(message), group="turn", exit_on_error=False
+        )
+
+    def action_interrupt(self) -> None:
+        if self.dismiss_top_screen():
+            return
+        if self.host is None or not self.status.busy:
+            return
+        if self.status.interrupt_armed:
+            self.host.request_interrupt()
+            self.status = self.status.with_changes(interrupt_armed=False)
+            return
+        self.status = self.status.with_changes(interrupt_armed=True)
+        self.set_timer(INTERRUPT_ARM_SECONDS, self._disarm_interrupt)
+
+    def _disarm_interrupt(self) -> None:
+        if self.status.interrupt_armed:
+            self.status = self.status.with_changes(interrupt_armed=False)
+
+    def action_new_conversation(self) -> None:
+        if self.host is None:
+            return
+        if self.busy:
+            self.notify("Wait for the turn to finish first.", severity="warning")
+            return
+        from kerkov.cli.messages.clear_message import ClearMessage
+
+        self.run_worker(
+            self.host.run_message(ClearMessage()), group="turn", exit_on_error=False
+        )
+
+    def action_jump_to_latest(self) -> None:
+        # `end` is a priority key, so give it back to whichever input has text.
+        focused = self.focused
+        if isinstance(focused, Input) and (focused.value or len(self.screen_stack) > 1):
+            focused.action_end()
+            return
+        if len(self.screen_stack) > 1:
+            return
+        self.show_view("session")
+        self.session_view.transcript.jump_to_latest()
+
+    def action_page_transcript(self, direction: int) -> None:
+        transcript = self.session_view.transcript
+        if direction < 0:
+            transcript.page_up()
+        else:
+            transcript.scroll_page_down()
 
     # Commands -------------------------------------------------------------
 
@@ -235,4 +321,9 @@ class KerkovTui(App[int]):
         return False
 
     async def action_quit(self) -> None:
+        if self.host is not None:
+            try:
+                await self.host.shutdown()
+            except Exception as exc:
+                logger.error(f"TUI shutdown failed: {exc}")
         self.exit(0)

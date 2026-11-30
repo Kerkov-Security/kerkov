@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
-from kerkov.core.config_manager import ConfigManager, get_config, load_user_setting
+from rich.console import Console
+
+from kerkov.core.config_manager import get_config, load_user_setting
 from kerkov.core.session.modes import ModeType
 from kerkov.tui.keymap import KEYBINDINGS_SETTING
-from kerkov.tui.status import StatusState
+
+if TYPE_CHECKING:
+    from kerkov.tui.runtime.host import TuiHost
 
 
 @dataclass(frozen=True)
@@ -18,27 +22,38 @@ class TuiLaunchOptions:
     verbosity: Optional[str] = None
 
 
-def startup_status(config: ConfigManager, options: TuiLaunchOptions) -> StatusState:
-    """What the status lines show before a provider has been initialized."""
-    provider = config.llm_provider or None
-    model = getattr(config, f"default_{provider}_model", None) if provider else None
-    return StatusState(
-        mode=options.mode,
-        approval_mode=options.approval_mode or config.approval_mode or "normal",
-        provider=provider,
-        model=model if isinstance(model, str) and model else None,
-    )
+def build_host(options: TuiLaunchOptions) -> "TuiHost":
+    """The session host, with the startup overrides the CLI would apply."""
+    from kerkov.core.session.approval_mode_manager import ApprovalMode
+    from kerkov.core.session.verbosity_manager import Verbosity
+    from kerkov.tui.runtime.host import TuiHost
+
+    host = TuiHost(mode=options.mode)
+    if options.verbosity:
+        host.verbosity_manager.set(Verbosity(options.verbosity))
+    if options.approval_mode:
+        host.approval_mode_manager.set(ApprovalMode(options.approval_mode))
+    return host
 
 
-def run_tui(options: TuiLaunchOptions) -> int:
+def run_tui(options: TuiLaunchOptions, console: Optional[Console] = None) -> int:
     """Run the app until it exits; returns the process exit code."""
     from kerkov.tui.app import SIDEBAR_SETTING, KerkovTui
 
+    console = console or Console()
+    try:
+        host = build_host(options)
+    except ValueError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        return 1
     config = get_config()
     app = KerkovTui(
-        startup_status(config, options),
         key_overrides=load_user_setting(KEYBINDINGS_SETTING),
         sidebar_preference=load_user_setting(SIDEBAR_SETTING),
+        host=host,
     )
     result = app.run(mouse=config.tui_mouse)
+    for notice in host.exit_notices():
+        console.print(notice)
+    console.print(f"[dim]{host.get_resume_command_message()}[/dim]")
     return result or 0

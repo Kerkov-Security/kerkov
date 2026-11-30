@@ -18,6 +18,12 @@ class StatusState:
     model: Optional[str] = None
     engagement_id: Optional[str] = None
     workspace: Optional[str] = None
+    busy: bool = False
+    interrupt_armed: bool = False
+    context_tokens: int = 0
+    context_limit: Optional[int] = None
+    agents_running: int = 0
+    processes_running: int = 0
 
     def with_changes(self, **changes: Any) -> "StatusState":
         """A copy with `changes` applied."""
@@ -26,6 +32,12 @@ class StatusState:
     @property
     def mode_label(self) -> str:
         return self.mode.name
+
+    @property
+    def context_pct(self) -> Optional[int]:
+        if not self.context_limit:
+            return None
+        return round(100 * self.context_tokens / self.context_limit)
 
     @property
     def model_label(self) -> str:
