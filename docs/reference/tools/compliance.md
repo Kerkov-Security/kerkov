@@ -218,10 +218,9 @@ It does not update an already-cached tag on each scan.
 
 ### Catalog and URL downloads
 
-For a listed community profile, select it and choose **Scan host**. Kerkov
-prepares the pinned profile on first use and continues to assessment once the
-prepared revision is verified. Preparation and assessment each use the current
-approval mode. The scan controls show preparation status and provide a
+For a listed community profile, review the pinned revision and dependencies,
+then choose **Download & prepare**. When the profile is ready, select
+**Scan host**. Preparation and assessment each use the current approval mode. The scan controls show preparation status and provide a
 **Profile source and dependencies** disclosure. Subsequent scans reuse the
 prepared copy.
 

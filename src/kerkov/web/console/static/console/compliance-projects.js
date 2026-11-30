@@ -123,7 +123,7 @@ class ComplianceProjects {
     const request = { url: this.selected, refresh, commit: this.validated.commit };
     const id = this.inventory.startWorkflow("Prepare profile project", null, request, !!this.host.assessmentCard);
     if (!id) { this.status("Wait for current work to finish and check the console connection."); return; }
-    this.preparation = { id, url: this.selected, sequence: this.sequence, context: this.inventory.contextId, refresh, forScan: this.host.pendingAssessment?.projectCommit === request.commit };
+    this.preparation = { id, url: this.selected, sequence: this.sequence, context: this.inventory.contextId, refresh };
     this.host.workflowId = id;
     this.host.el("compliance-workflow-output").textContent = "";
     this.status(refresh ? "Refreshing the project; the previous copy stays available until preparation succeeds…" : "Downloading and preparing the project. Review the tool approval to continue…");
@@ -239,10 +239,6 @@ class ComplianceProjects {
         const notice = payload.stopped ? "Preparation stopped."
           : type === "user.message.rejected" ? payload.detail
           : finished.error;
-        if (finished.forScan && (notice || !finished.succeeded)) {
-          finished.error = notice || "No prepared profile was recorded. Choose Scan host to try again.";
-          this.host.stopAssessmentSetup(finished.error);
-        }
         if (finished.refresh) this.validated = null;
         this.request("compliance.project.cached", finished.url, { notice: finished.error || notice });
       }

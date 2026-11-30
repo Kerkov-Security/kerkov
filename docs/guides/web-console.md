@@ -506,10 +506,9 @@ keys stay in their existing files; normal approvals still govern execution.
 
 - **Scan host** checks the selected baseline without requesting remediation.
   Under **Community profiles**, choose a profile and select **Scan host**. The
-  first scan checks the repository and prepares the pinned revision before
-  assessing the host. Expand **Profile source and dependencies** next to the
-  scan controls to inspect the revision. Preparation and assessment each use
-  the normal tool approvals. Later scans use the prepared copy. Use
+  first scan checks the repository. Review the commit and dependencies in
+  **Customize**, choose **Download & prepare**, then return to **Scan host**.
+  Preparation and assessment use the normal tool approvals. Later scans use the prepared copy. Use
   **Customize → Profile search & imports** to validate your own public GitHub URL
   or explicitly update a prepared profile. A failed update keeps the previous
   copy. See [catalog and URL downloads](../reference/tools/compliance.md#catalog-and-url-downloads).

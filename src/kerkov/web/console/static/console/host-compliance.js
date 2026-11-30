@@ -850,8 +850,16 @@ class HostCompliance {
     form.addEventListener("submit", event => {
       event.preventDefault();
       if (card !== this.assessmentCard || card.context !== this.inventory.contextId || !this.inventory.canWrite()) return;
-      const value = field.value.trim();
+      let value = field.value.trim();
       if (!value) return;
+      if (value.startsWith("[") && value.endsWith("]")) value = value.slice(1, -1);
+      if (/[:/@?#]/.test(value) && (!value.includes(":") ||
+        value.includes("://") || /[/@?#]/.test(value) || value.split(":").length < 3 ||
+        /[\[\]]/.test(value))) {
+        card.status.textContent = "Enter a hostname or IP address without a scheme, path or port.";
+        field.focus();
+        return;
+      }
       const kind = value.includes(":") || /^[0-9]+(?:\.[0-9]+){3}$/.test(value) ? "ip" : "domain";
       submit.disabled = cancel.disabled = field.disabled = true;
       card.status.textContent = "Saving the target…";
@@ -997,6 +1005,10 @@ class HostCompliance {
 
   scanHost() {
     if (!this.inventory.canWrite() || this.pendingAssessment) return;
+    if (!this.hosts().length && !this.readiness.blockers.length) {
+      this.requestAssessmentHost();
+      return;
+    }
     const remote = this.baselineId === "remote";
     const profileReady = remote ? !!this.projects.selected
       : this.assessmentFields().slice(COMPLIANCE_SSH_FIELDS.length).every(name => this.fieldComplete(name));
@@ -1005,10 +1017,6 @@ class HostCompliance {
       return;
     }
     const hosts = this.hosts();
-    if (!hosts.length) {
-      this.requestAssessmentHost();
-      return;
-    }
     if (hosts.length > 1 && this.chosenHostIdentity !== this.selectedIdentity) {
       this.chooseAssessmentTarget("Which host should I assess?", hosts.map(row => ({
         label: row.entry.name ? row.entry.name + " (" + row.entry.value + ")" : row.entry.value,
@@ -1029,7 +1037,6 @@ class HostCompliance {
       projectSequence: remote ? this.projects.sequence : null,
       attemptedLookup: false,
       checkedProject: false,
-      projectCommit: null,
     };
     this.continueAssessmentSetup();
     this.setState();
@@ -1057,10 +1064,6 @@ class HostCompliance {
     }
     if (remote && !this.projects.ready) {
       this.continueProjectSetup(pending);
-      return;
-    }
-    if (pending.projectCommit && pending.projectCommit !== this.projects.ready?.commit) {
-      this.stopAssessmentSetup("The prepared profile revision changed. Review the selected profile before scanning.");
       return;
     }
     this.pendingAssessment = null;
@@ -1099,12 +1102,11 @@ class HostCompliance {
     if (this.projects.selectionPending()) {
       pending.checkedProject = true;
       this.text("compliance-status", "Checking the selected community profile…");
-    } else if (pending.projectCommit) {
-      this.stopAssessmentSetup("The prepared profile could not be verified. Review the profile details before scanning.");
     } else if (this.projects.validated?.commit && !this.projects.validated.refresh) {
-      pending.projectCommit = this.projects.validated.commit;
-      if (!this.projects.prepare(false)) this.stopAssessmentSetup("Could not start profile preparation. Try Scan host again.");
-      else this.text("compliance-status", "Preparing the selected profile before the assessment…");
+      this.stopAssessmentSetup("Review the selected profile revision and dependencies, then choose Download & prepare before scanning.");
+      this.inventory.showView("compliance");
+      this.el("compliance-setup").open = true;
+      this.el("compliance-project-prepare").focus();
     } else if (!pending.checkedProject) {
       pending.checkedProject = true;
       this.text("compliance-status", "Checking the selected community profile…");
@@ -1257,17 +1259,15 @@ class HostCompliance {
   handleWorkflowEvent(type, payload, conversation = false) {
     this.projects.handleWorkflowEvent(type, payload);
     this.handleEvent(type, payload);
-    if (!conversation) {
-      this.el("compliance-workflow-details").hidden = false;
-      this.el("compliance-run-details").hidden = false;
-    }
+    this.el("compliance-workflow-details").hidden = false;
+    this.el("compliance-run-details").hidden = false;
     if (type === "tool.start") {
       const stages = { compliance_scan: this.savedRun?.stage === "verification" ? "Verifying baseline…" : "Assessing baseline…",
         ansible: this.run?.action === "preview" ? "Previewing changes…" : "Applying baseline…",
         write: "Preparing configuration…", ledger: "Updating engagement context…", recall: "Retrieving known context…" };
       this.text("compliance-status", stages[payload.name] || "Working…");
     }
-    if (type === "tool.result" && !conversation) {
+    if (type === "tool.result") {
       const output = this.el("compliance-workflow-output");
       output.textContent += `\n${payload.success ? "Finished" : "Failed"}: ${payload.name}\n${payload.error || payload.output || ""}\n`;
       output.textContent = output.textContent.slice(-32000);
@@ -1276,7 +1276,8 @@ class HostCompliance {
     if (conversation && this.workflowError && ["error", "provider.error"].includes(type)) {
       this.text("compliance-status", this.workflowError);
     }
-    if (!conversation && ["assistant.message", "error", "provider.error", "log.warning"].includes(type)) {
+    if (["error", "provider.error", "log.warning"].includes(type) ||
+      (!conversation && type === "assistant.message")) {
       const output = this.el("compliance-workflow-output");
       output.textContent = (output.textContent + "\n" + (payload.content || payload.detail || payload.message || "")).slice(-32000);
     }
