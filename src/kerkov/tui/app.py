@@ -213,14 +213,19 @@ class KerkovTui(App[int]):
         """Switch between `home` and `session`, keeping unsent prompt text."""
         if name == self.current_view:
             return
-        if self.current_view == "agent" and self.host is not None:
+        detaching = self.host if self.current_view == "agent" else None
+        if detaching is not None:
             # Leaving the agent view detaches: review stops applying.
-            self.host.agent_focus.focus_master()
+            detaching.agent_focus.focus_master()
         pending = self.active_prompt.text
         self.query_one("#views", ContentSwitcher).current = name
         self.active_prompt.text = pending
         self.focus_input_area()
         self._apply_sidebar()
+        if detaching is not None:
+            # A report that landed while attached was held back; the CLI's idle
+            # prompt delivers it on return, and the TUI has no prompt loop.
+            detaching.deliver_waiting_reports()
 
     def focus_input_area(self) -> None:
         """Focus a waiting approval if there is one, else the prompt."""
