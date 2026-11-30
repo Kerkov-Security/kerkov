@@ -485,7 +485,7 @@ class AnsibleBinarySmokeTest(unittest.TestCase):
             self.assertEqual(payload["failed_tasks"][0]["task"], "[no_log]")
             self.assertEqual(payload["totals"]["changed"], 2)
             self.assertCountEqual(
-                result.metadata["changed_tasks"],
+                payload["changed_tasks"],
                 [
                     {"host": "first", "task": "Preview named task"},
                     {"host": "second", "task": "[no_log]"},

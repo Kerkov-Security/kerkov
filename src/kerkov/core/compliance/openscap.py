@@ -437,7 +437,9 @@ def assessment_controls(
             "profile": profile,
             "control_id": rule_id,
             "title": rules[0]["title"],
-            "impact": None,
+            "impact": {"low": 0.3, "medium": 0.5, "high": 0.8}.get(
+                rules[0].get("severity")
+            ),
             "status": CONTROL_STATUSES[rules[0]["result"]],
             "xccdf_result": rules[0]["result"],
         }
