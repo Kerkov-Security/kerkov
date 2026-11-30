@@ -21,6 +21,7 @@ from kerkov.agents.agent_session import AgentSession
 from kerkov.agents.agent_supervisor import AgentSupervisor
 from kerkov.agents.agent_tool import SpawnAgentTool
 from kerkov.agents.agent_wait_tool import AgentWaitTool
+from kerkov.agents.models import AgentRunReport
 from kerkov.agents.report_format import format_report_for_injection
 from kerkov.cli.agent_attach import AgentAttachView
 from kerkov.cli.agent_display import agent_prompt_label, agent_strip
@@ -113,6 +114,8 @@ class KerkovCLI(ProviderSetupExtension):
     # A `--message` one-shot has no follow-up turn, so a plan-only answer gets
     # one nudge to act; workflow turns also carry transient prompts but don't.
     _non_interactive: bool = False
+    # How the operator opens the agent list; front ends name their own key.
+    AGENTS_VIEW_HINT = "Ctrl-O to view"
 
     def __init__(self, mode: Optional[ModeType] = None):
         """
@@ -391,17 +394,19 @@ class KerkovCLI(ProviderSetupExtension):
         """
         delivered = self.agent_supervisor.drain_finished_reports()
         for session, report in delivered:
-            self._append_message_to_conversation(
-                Message(
-                    role="user",
-                    content=format_report_for_injection(session, report),
-                )
-            )
-            self.output_sink.info(
-                f"{escape(session.display_name())} finished "
-                f"({report.status}) — report added to the conversation."
-            )
+            content = format_report_for_injection(session, report)
+            self._append_message_to_conversation(Message(role="user", content=content))
+            self._announce_report(session, report, content)
         return len(delivered)
+
+    def _announce_report(
+        self, session: AgentSession, report: AgentRunReport, content: str
+    ) -> None:
+        """Tell the operator a report reached the conversation."""
+        self.output_sink.info(
+            f"{escape(session.display_name())} finished "
+            f"({report.status}) — report added to the conversation."
+        )
 
     def _wake_on_finished_report(self, session: AgentSession, event: str) -> None:
         """End an idle prompt when a detached agent's report lands.
@@ -922,7 +927,7 @@ Type `/help` for commands · `/q` to exit
             n = len(running)
             self.output_sink.info(
                 f"{n} agent{'' if n == 1 else 's'} still running — "
-                "Ctrl-O to view; they report back automatically."
+                f"{self.AGENTS_VIEW_HINT}; they report back automatically."
             )
 
     def _start_switcher_watch(self) -> None:

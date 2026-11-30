@@ -23,6 +23,7 @@ from kerkov.tui.keymap import (
     LEADER_COMMAND_ID,
     CommandRegistry,
     LeaderMap,
+    agent_commands,
     approval_commands,
     builtin_commands,
     conversation_commands,
@@ -33,6 +34,7 @@ from kerkov.tui.runtime.store import StoreEvent, TranscriptStore
 from kerkov.tui.slots import SlotRegistry
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import DEFAULT_THEME, KERKOV_THEMES, mode_accent
+from kerkov.tui.views.agent import AgentView
 from kerkov.tui.views.home import HomeView
 from kerkov.tui.views.session import SessionView
 from kerkov.tui.widgets.prompt import PromptBox
@@ -92,7 +94,12 @@ class KerkovTui(App[int]):
         self.host = host
         self.store = host.store if host is not None else TranscriptStore()
         self.commands = commands or CommandRegistry(
-            [*builtin_commands(), *conversation_commands(), *approval_commands()]
+            [
+                *builtin_commands(),
+                *conversation_commands(),
+                *approval_commands(),
+                *agent_commands(),
+            ]
         )
         self.slots = slots or SlotRegistry()
         if commands is None and slots is None:
@@ -128,6 +135,7 @@ class KerkovTui(App[int]):
         with ContentSwitcher(initial="home", id="views"):
             yield HomeView(id="home")
             yield SessionView(self.store, id="session")
+            yield AgentView(self.store, id="agent")
 
     def on_mount(self) -> None:
         if self.host is not None:
@@ -168,14 +176,31 @@ class KerkovTui(App[int]):
 
     @property
     def active_prompt(self) -> PromptBox:
+        """The master's prompt for the current view (the session's in an agent view)."""
         if self.current_view == "home":
             return self.query_one(HomeView).prompt
         return self.session_view.prompt
+
+    @property
+    def agent_view(self) -> AgentView:
+        return self.query_one(AgentView)
+
+    def show_agent_view(self, agent_id: str) -> None:
+        """Attach: focus moves to the agent and its view opens."""
+        if not self.agent_view.show(agent_id):
+            self.notify("That agent is no longer available.", severity="warning")
+            return
+        if self.host is not None:
+            self.host.agent_focus.focus_agent(agent_id)
+        self.show_view("agent")
 
     def show_view(self, name: str) -> None:
         """Switch between `home` and `session`, keeping unsent prompt text."""
         if name == self.current_view:
             return
+        if self.current_view == "agent" and self.host is not None:
+            # Leaving the agent view detaches: review stops applying.
+            self.host.agent_focus.focus_master()
         pending = self.active_prompt.text
         self.query_one("#views", ContentSwitcher).current = name
         self.active_prompt.text = pending
@@ -184,7 +209,9 @@ class KerkovTui(App[int]):
 
     def focus_input_area(self) -> None:
         """Focus a waiting approval if there is one, else the prompt."""
-        if self.current_view == "session" and self.store.pending_approval:
+        if self.current_view == "agent":
+            self.agent_view.focus_input_area()
+        elif self.current_view == "session" and self.store.pending_approval:
             self.session_view.approval.options.focus()
         else:
             self.active_prompt.focus_input()
@@ -198,10 +225,17 @@ class KerkovTui(App[int]):
     # Prompt ---------------------------------------------------------------
 
     def _on_store_event(self, event: StoreEvent) -> None:
-        # An approval is answered in the session view, wherever the operator is.
+        # An approval is answered where the operator is looking: the agent view
+        # (reviewing that agent) or else the session view.
         if event.name == "approval.requested":
-            self.show_view("session")
+            if self.current_view != "agent":
+                self.show_view("session")
             self.call_after_refresh(self.focus_input_area)
+
+    def action_toggle_activity(self) -> None:
+        if self.current_view != "session":
+            self.show_view("session")
+        self.session_view.drawer.toggle()
 
     def action_cycle_approval(self) -> None:
         if len(self.screen_stack) > 1:

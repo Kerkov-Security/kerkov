@@ -15,6 +15,7 @@ from textual.widget import Widget
 from kerkov.tui.runtime.store import (
     AssistantRow,
     NoticeRow,
+    ReportRow,
     Row,
     StoreEvent,
     ToolRow,
@@ -23,6 +24,7 @@ from kerkov.tui.runtime.store import (
     UserRow,
 )
 from kerkov.tui.widgets.rows import (
+    AgentReportRow,
     AssistantMessageRow,
     NoticeRowWidget,
     TurnFooterWidget,
@@ -51,6 +53,8 @@ def build_row_widget(row: Row, renderers: ToolRendererRegistry) -> Widget:
         return TurnFooterWidget(row)
     if isinstance(row, NoticeRow):
         return NoticeRowWidget(row)
+    if isinstance(row, ReportRow):
+        return AgentReportRow(row)
     raise TypeError(f"No widget for transcript row {type(row).__name__}")
 
 
