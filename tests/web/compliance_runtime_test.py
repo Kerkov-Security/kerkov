@@ -111,11 +111,11 @@ async def test_scap_plan_requires_only_ansible_and_rejects_changed_content(tmp_p
     session = _create_mock_session(tmp_path)
     original = _create_mock_request(tmp_path, action="assess").model_dump()
     profile = "xccdf_example_profile_server"
-    raw = (
-        '<data-stream-collection xmlns="http://scap.nist.gov/schema/scap/source/1.2">'
-        f'<Profile xmlns="http://checklists.nist.gov/xccdf/1.2" id="{profile}"/>'
-        "</data-stream-collection>"
-    ).encode()
+    fixture = (
+        Path(__file__).resolve().parents[1]
+        / "core/compliance/fixtures/openscap-datastream.xml"
+    )
+    raw = fixture.read_bytes()
     datastream = tmp_path / "datastream.xml"
     datastream.write_bytes(raw)
     original["baseline_id"] = None
