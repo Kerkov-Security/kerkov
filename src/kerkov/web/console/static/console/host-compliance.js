@@ -91,8 +91,8 @@ class HostCompliance {
     for (const id of ["compliance-control-impact", "compliance-control-sort", "compliance-page-size"]) {
       this.el(id).addEventListener("change", () => this.renderControlRows());
     }
-    this.el("compliance-page-previous").addEventListener("click", () => this.renderControlRows(this.controlsPage - 1));
-    this.el("compliance-page-next").addEventListener("click", () => this.renderControlRows(this.controlsPage + 1));
+    this.el("compliance-page-previous").addEventListener("click", () => this.stepControlsPage(-1));
+    this.el("compliance-page-next").addEventListener("click", () => this.stepControlsPage(1));
     this.el("compliance-controls-retry").addEventListener("click", () => {
       this.controlsKey = null;
       this.renderControlRows(this.controlsPage);
@@ -656,9 +656,6 @@ class HostCompliance {
     for (const button of this.el("compliance-evidence-actions").querySelectorAll("button")) button.disabled = !this.inventory.connected;
     for (const button of this.el("compliance-controls").querySelectorAll("button")) button.disabled = !this.inventory.connected;
     for (const format of ["html", "json"]) this.el(`compliance-export-${format}`).disabled = !this.inventory.connected || !this.savedRun || this.savedRun.status === "running" || !!this.exportRequest || !!this.controlsRequest;
-    for (const button of document.querySelectorAll("#message-stream [data-compliance-write]")) {
-      button.disabled = !writable || !!this.readiness.blockers.length;
-    }
     this.updateSettingsStatus();
     this.updateFixActions();
   }
@@ -1518,7 +1515,10 @@ class HostCompliance {
       ? `${excluded.notapplicable || 0} not applicable · ${excluded.notselected || 0} outside this profile${report.has_inconclusive_results ? " · Some results are inconclusive" : ""}`
       : counts ? Object.entries(counts).filter(([key, value]) => !["passed", "failed", "error"].includes(key) && value).map(([key, value]) => `${value} ${key.replaceAll("_", " ")}`).join(" · ") : "");
     this.renderControlRows(this.controlsPage);
-    this.text("compliance-controls-notice", counts ? (report.controls_truncated && !this.hasControlEvidence() ? "Only the saved summary is available here. Complete results require the original evidence." : "") : record.controls?.length ? "Showing the saved summary." : "No verified assessment evidence received yet.");
+    this.text("compliance-controls-notice", this.hasControlEvidence()
+      ? (report ? "" : "Showing previous evidence while the reassessment has no results.")
+      : counts && report.controls_truncated ? "Only the saved summary is available here. Complete results require the original evidence."
+      : record.controls?.length ? "Showing the saved summary." : "No verified assessment evidence received yet.");
     const actions = [];
     for (const phase of ["before", "after", "remediation"]) {
       if (!record[phase]) continue;
@@ -1589,6 +1589,14 @@ class HostCompliance {
     this.setState();
   }
 
+  stepControlsPage(direction) {
+    if (!this.inventory.connected) return;
+    const page = this.controlsPage + direction;
+    if (page >= 1 && page <= this.controlsResult?.pages) {
+      this.renderControlRows(page);
+    }
+  }
+
   renderControlRows(page = 1) {
     const search = this.el("compliance-control-search").value.trim().toLowerCase();
     const filter = this.el("compliance-control-filter").value;
@@ -1657,11 +1665,16 @@ class HostCompliance {
       const loaded = !!result && !result.detail;
       const matched = result?.matched || 0;
       const start = matched ? (result.page - 1) * result.page_size + 1 : 0;
-      this.text("compliance-filter-notice", result?.detail || (!loaded ? "Searching complete saved evidence…" : matched ? "Select a check to review its saved evidence." : "No checks match these filters."));
+      this.text("compliance-filter-notice", result?.detail || result?.notice || (!loaded ? "Searching complete saved evidence…" : matched ? "Select a check to review its saved evidence." : "No checks match these filters."));
       this.text("compliance-page-summary", loaded ? `${start}–${matched ? start + controls.length - 1 : 0} of ${matched} matching checks · ${result.total} total` : "");
       this.text("compliance-page-number", loaded ? `Page ${result.page} of ${result.pages}` : "");
-      this.el("compliance-page-previous").disabled = !loaded || result.page <= 1 || !this.inventory.connected;
-      this.el("compliance-page-next").disabled = !loaded || result.page >= result.pages || !this.inventory.connected;
+      const previous = this.el("compliance-page-previous");
+      const next = this.el("compliance-page-next");
+      for (const [button, unavailable] of [[previous, !loaded || result.page <= 1],
+        [next, !loaded || result.page >= result.pages]]) {
+        button.disabled = !this.inventory.connected;
+        button.setAttribute("aria-disabled", String(unavailable || button.disabled));
+      }
     }
     for (const metric of this.el("compliance-metrics").querySelectorAll("[data-outcome]")) metric.setAttribute("aria-pressed", String(metric.dataset.outcome === filter));
   }

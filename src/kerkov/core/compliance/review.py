@@ -198,11 +198,23 @@ def browse_controls(
     evidence: ReviewEvidence | None = None,
 ) -> dict[str, Any]:
     evidence = evidence or ReviewEvidence()
-    phases = {
-        phase: evidence.load(workspace, record[phase])[0]
-        for phase in ("before", "after")
-        if record.get(phase)
-    }
+    phases = {}
+    notice = None
+    for phase in ("after", "before"):
+        if not record.get(phase):
+            continue
+        try:
+            phases[phase] = evidence.load(workspace, record[phase])[0]
+        except (OSError, ValueError):
+            if (
+                phase != "before"
+                or not record["request"].get("assessment_of")
+                or not phases
+            ):
+                raise
+            notice = (
+                "Previous evidence is unavailable. Showing the verified reassessment."
+            )
     controls = control_comparison(phases)
     total = len(controls)
     search = query.search.strip().casefold()
@@ -282,6 +294,7 @@ def browse_controls(
         "controls": controls[start : start + query.page_size],
         "total": total,
         "matched": matched,
+        "notice": notice,
         "page": page,
         "pages": pages,
         "page_size": query.page_size,
