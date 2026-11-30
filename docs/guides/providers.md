@@ -74,6 +74,13 @@ Use a browser on the same computer as Kerkov to receive the local callback.
   `OPENROUTER_HTTP_REFERER` and `OPENROUTER_APP_TITLE` for app attribution.
 - **Codex** uses OAuth rather than a key; static client configuration lives in
   `config/codex.json` (copy from `config/codex.example.json`).
+- **Anthropic**: Claude Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5 and
+  the Fable and Mythos models reject a temperature, so Kerkov omits it for them,
+  including on compaction calls. Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable and
+  Mythos 5.1 and later tie each thinking block to the conversation before it.
+  Kerkov moves its per-turn ledger and prompts forward each request, so when the
+  API rejects the replayed blocks Kerkov retries once with mismatched blocks
+  dropped and keeps dropping them for that model for the rest of the session.
 
 ## Context budget
 
