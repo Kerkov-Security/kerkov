@@ -557,8 +557,10 @@ reviewed, self-contained SCAP source datastream on the controller, its SHA-256,
 the full XCCDF profile ID, and the exact target distribution and release as
 reported by Ansible. Select **Assess asset**. In chat, provide the same
 information and the target. The model passes it to `compliance_scan` as
-`profile` plus `openscap` settings. Use `oscap info <datastream>` on a system
-with OpenSCAP to list profile IDs in that content.
+`profile` plus `openscap` settings. Use **Inspect datastream** to list profiles
+you can run. Choose a non-abstract profile from the single XCCDF Benchmark in
+the default checklist. `oscap info <datastream>` can also list profiles from
+other checklists.
 
 OpenSCAP assessment needs Ansible on the controller and Python and `oscap` on
 the target. The approved scan stages the reviewed XML over SSH in a private
