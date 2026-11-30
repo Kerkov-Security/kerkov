@@ -1031,7 +1031,7 @@ class HostCompliance {
       const loaded = !!result && !result.detail;
       const matched = result?.matched || 0;
       const start = matched ? (result.page - 1) * result.page_size + 1 : 0;
-      this.text("compliance-filter-notice", result?.detail || (!loaded ? "Searching complete saved evidence…" : matched ? "Select a check to review its saved evidence." : "No checks match these filters."));
+      this.text("compliance-filter-notice", result?.detail || result?.notice || (!loaded ? "Searching complete saved evidence…" : matched ? "Select a check to review its saved evidence." : "No checks match these filters."));
       this.text("compliance-page-summary", loaded ? `${start}–${matched ? start + controls.length - 1 : 0} of ${matched} matching checks · ${result.total} total` : "");
       this.text("compliance-page-number", loaded ? `Page ${result.page} of ${result.pages}` : "");
       this.el("compliance-page-previous").disabled = !loaded || result.page <= 1 || !this.inventory.connected;

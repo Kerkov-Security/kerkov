@@ -289,7 +289,10 @@ def test_openscap_html_and_json_exports_include_bounded_benchmark_guidance(tmp_p
         assert "raw-secret" not in exported["body"]
     assert "Status: failed" in export_report(tmp_path, record, "html")["body"]
     page = browse_controls(tmp_path, record, ControlQuery(impact="unknown"))
-    assert page["total"] == len(summary["controls"])
+    assert page["total"] == sum(
+        control["xccdf_result"] != "notselected" for control in summary["controls"]
+    )
+    assert all(control["control_id"] != "ignored_rule" for control in page["controls"])
     assert all(control["impact"] is None for control in page["controls"])
 
 
@@ -428,3 +431,17 @@ def test_reassessment_filters_a_previous_pass_as_unassessed(
             assert result["matched"] == 1
             assert result["controls"][0]["before"] == "passed"
             assert result["controls"][0]["after"] == "unassessed"
+
+
+def test_browse_verified_reassessment_with_missing_original_evidence(tmp_path):
+    record = _create_mock_large_record(tmp_path)
+    record["request"].update(action="assess", assessment_of="b" * 32)
+    record["after"] = record["before"]
+    record["before"] = {"counts": record["after"]["counts"]}
+    result = browse_controls(tmp_path, record, ControlQuery())
+    assert result["total"] > 200
+    assert result["controls"][0]["before"] == "unassessed"
+    assert (
+        result["notice"]
+        == "Previous evidence is unavailable. Showing the verified reassessment."
+    )
