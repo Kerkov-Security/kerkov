@@ -98,9 +98,9 @@ do not report cache reads (Ollama, and OpenAI-compatible servers that omit
 never zero. `/usage` totals cache reads and writes for an engagement.
 
 When a call reads markedly fewer tokens from the cache than the previous call
-to the same model, Kerkov reports that the **cache read dropped**: the provider
-processed and billed those tokens at the full input rate. The report states the
-drop, not its cause. Either a change early in the prompt or an expired cache
-entry (providers keep cached prefixes only for a few minutes without use)
-produces it. The call after a compaction is not reported, since compaction
+to the same model, Kerkov reports that the **cache read dropped** and by how
+many tokens. The report states the observed drop, not its cause or its cost:
+a change early in the prompt or an expired cache entry (providers keep cached
+prefixes only for a few minutes without use) can produce it, and the call's
+token line shows how much of the prompt was still cached. The call after a compaction is not reported, since compaction
 rewrites history by design.

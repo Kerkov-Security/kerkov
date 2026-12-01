@@ -802,6 +802,12 @@ class ConsoleSinkTokenUsageTest(unittest.TestCase):
         self.assertIn("change early in the prompt", output)
         self.assertNotIn("Likely", output)
 
+    def test_cache_miss_states_the_drop_without_a_billing_claim(self):
+        output = " ".join(self._render(lambda sink: sink.cache_miss(4_000)).split())
+
+        self.assertNotIn("billed", output)
+        self.assertNotIn("full input rate", output)
+
 
 class ConsoleSinkMarkupTest(unittest.TestCase):
     """Tool names, params and output are data, never Rich markup."""

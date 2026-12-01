@@ -340,9 +340,8 @@ def format_cache_share(usage: TokenUsage) -> str:
 def cache_miss_message(dropped_tokens: int) -> str:
     return (
         f"Cache read dropped: {dropped_tokens} fewer prompt tokens came from the "
-        "provider's cache than on the previous call, so they were processed and "
-        "billed at the full input rate. An expired cache entry or a change early "
-        "in the prompt both cause this."
+        "provider's cache than on the previous call. Possible causes include an "
+        "expired cache entry or a change early in the prompt."
     )
 
 
