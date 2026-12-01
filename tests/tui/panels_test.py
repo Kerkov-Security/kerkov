@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+from textual.widgets import Static
+
 from kerkov.core.knowledge_base.models import LedgerEntry, LedgerSection
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.tui.app import KerkovTui
@@ -16,7 +18,7 @@ from kerkov.tui.dialogs import SelectDialog
 from kerkov.tui.runtime.store import ToolRow, ToolState
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import THEME_SETTING
-from kerkov.tui.widgets.panels import entry_detail, entry_title
+from kerkov.tui.widgets.panels import LedgerBrowser, entry_detail, entry_title
 from tests.tui.host_test import _create_mock_host, _echo_turn, _isolated, _wait_idle
 
 
@@ -179,6 +181,53 @@ class PanelTest(unittest.TestCase):
             self._assert_closed_with_sidebar(app)
 
         _run_host(_echo_turn() + _echo_turn("there"), body)
+
+    def test_clear_forgets_the_panel_contents(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_idle(app, pilot)
+            await host._findings_ledger.add(
+                LedgerSection.HOSTS, {"address": "10.0.0.5"}, engagement_id="e"
+            )
+            await pilot.press("ctrl+x", "o")
+            await pilot.pause()
+            await pilot.press("ctrl+x", "l")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            panel = app.session_view.panel
+            self.assertEqual(len(panel.query_one(LedgerBrowser)._entries), 1)
+            await self._submit(app, pilot, "/clear")
+            self.assertEqual(panel.query_one(LedgerBrowser)._entries, [])
+            output = panel.query_one("#output-text", Static)
+            self.assertNotIn("echo:hi", str(output.render()))
+
+        _run_host(_echo_turn(), body)
+
+    def test_a_ledger_read_finishing_after_clear_is_discarded(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_idle(app, pilot)
+            ledger = host._findings_ledger
+            gate = asyncio.Event()
+            real_list = ledger.list
+
+            async def slow_list(*args, **kwargs):
+                entries = await real_list(*args, **kwargs)
+                await gate.wait()
+                return entries
+
+            ledger.list = slow_list
+            # Outside the panel group, so only the engagement check can stop it.
+            read = asyncio.create_task(app._open_ledger())
+            await pilot.pause(0.1)
+            await self._submit(app, pilot, "/clear")
+            gate.set()
+            await asyncio.wait_for(read, 5)
+            await pilot.pause()
+            self.assertFalse(app.session_view.panel.is_open)
+            self.assertEqual(app.current_view, "home")
+
+        _run_host(_echo_turn(), body)
 
     def test_ledger_without_a_knowledge_base_warns(self):
         app = _create_mock_app()

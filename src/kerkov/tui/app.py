@@ -130,6 +130,9 @@ class KerkovTui(App[int]):
         self.leader_key = overrides.direct.get(LEADER_COMMAND_ID, DEFAULT_LEADER_KEY)
         self.leader_map = LeaderMap(self.commands, overrides.leader)
         self.dialogs = DialogStack(self)
+        # Bumped whenever the engagement changes; a ledger read started before
+        # then must not open the panel on the retired engagement's entries.
+        self._panel_generation = 0
         for kerkov_theme in KERKOV_THEMES:
             self.register_theme(kerkov_theme)
         self.theme = theme if theme in self.available_themes else DEFAULT_THEME
@@ -258,22 +261,30 @@ class KerkovTui(App[int]):
         self.run_worker(self._open_ledger(), group="panel", exit_on_error=False)
 
     async def _open_ledger(self) -> None:
-        ledger = self.host._findings_ledger if self.host is not None else None
-        if ledger is None:
+        host = self.host
+        ledger = host._findings_ledger if host is not None else None
+        if host is None or ledger is None:
             self.notify(
                 "The ledger opens with the engagement (needs KB_ENABLED).",
                 severity="warning",
             )
             return
+        generation = self._panel_generation
+        engagement_id = host.engagement_store.engagement_id
         entries = await ledger.list()
+        if (
+            generation != self._panel_generation
+            or engagement_id != host.engagement_store.engagement_id
+        ):
+            return
         self.show_view("session")
         self.session_view.panel.show_ledger(entries)
 
     def close_panel(self) -> None:
-        """Close the right-hand panel and drop a ledger load still in flight."""
+        """Close and empty the right-hand panel; drop ledger reads in flight."""
+        self._panel_generation += 1
         self.workers.cancel_group(self, "panel")
-        if self.session_view.panel.is_open:
-            self.session_view.panel.action_close()
+        self.session_view.panel.reset()
 
     def open_output_panel(self, row: ToolRow) -> None:
         self.show_view("session")

@@ -152,6 +152,9 @@ class OutputViewer(VerticalScroll):
         self.query_one("#output-text", Static).update(escape_display_controls(text))
         self.scroll_home(animate=False)
 
+    def clear(self) -> None:
+        self.query_one("#output-text", Static).update("")
+
 
 class RightPanel(Vertical):
     """`esc` closes; the sidebar comes back if it was showing."""
@@ -217,3 +220,11 @@ class RightPanel(Vertical):
         self.remove_class("open")
         self.app.refresh_panes()  # type: ignore[attr-defined]
         self.app.call_after_refresh(self.app.focus_input_area)  # type: ignore[attr-defined]
+
+    def reset(self) -> None:
+        """Close, and forget the entries and output of the engagement shown."""
+        if self.is_open:
+            self.action_close()
+        self.query_one(".panel-title", Static).update("")
+        self.query_one(LedgerBrowser).load([])
+        self.query_one(OutputViewer).clear()
