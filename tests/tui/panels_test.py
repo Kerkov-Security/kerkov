@@ -2,6 +2,7 @@
 
 import asyncio
 import sys
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -75,6 +76,14 @@ class LedgerEntryTextTest(unittest.TestCase):
         detail = entry_detail(finding)
         self.assertIn("#2 · findings · from e", detail)
         self.assertIn('"severity": "high"', detail)
+
+
+def _open_clipboard_for_test(user32) -> bool:
+    for _ in range(50):
+        if user32.OpenClipboard(None):
+            return True
+        time.sleep(0.02)
+    return False
 
 
 class PanelTest(unittest.TestCase):
@@ -269,15 +278,18 @@ class CopyTest(unittest.TestCase):
         import ctypes
 
         app = MagicMock()
-        if not copy_text(app, "kerkov ✓ clip"):
-            self.skipTest("clipboard unavailable in this session")
         user32 = ctypes.WinDLL("user32")
+        if not _open_clipboard_for_test(user32):
+            self.skipTest("clipboard unavailable in this session")
+        user32.CloseClipboard()
+        self.assertTrue(copy_text(app, "kerkov ✓ clip"))
         kernel32 = ctypes.WinDLL("kernel32")
         user32.GetClipboardData.restype = ctypes.c_void_p
         kernel32.GlobalLock.restype = ctypes.c_void_p
         kernel32.GlobalLock.argtypes = (ctypes.c_void_p,)
         kernel32.GlobalUnlock.argtypes = (ctypes.c_void_p,)
-        self.assertTrue(user32.OpenClipboard(None))
+        # Clipboard history and other listeners open it after every change.
+        self.assertTrue(_open_clipboard_for_test(user32))
         try:
             handle = user32.GetClipboardData(13)
             pointer = kernel32.GlobalLock(handle)
@@ -286,6 +298,29 @@ class CopyTest(unittest.TestCase):
         finally:
             user32.CloseClipboard()
         self.assertEqual(text, "kerkov ✓ clip")
+
+    @unittest.skipUnless(sys.platform == "win32", "Win32 clipboard")
+    def test_windows_clipboard_is_opened_with_a_live_owner_window(self):
+        from kerkov.tui import clipboard
+
+        user32, kernel32 = clipboard._libraries()
+        owners = []
+
+        class _RecordingUser32:
+            def __getattr__(self, name):
+                return getattr(user32, name)
+
+            def OpenClipboard(self, hwnd):
+                owners.append(bool(hwnd) and bool(user32.IsWindow(hwnd)))
+                return user32.OpenClipboard(hwnd)
+
+        with patch.object(
+            clipboard, "_libraries", return_value=(_RecordingUser32(), kernel32)
+        ):
+            copied = copy_text(MagicMock(), "owned copy")
+        self.assertTrue(owners)
+        self.assertTrue(all(owners), "clipboard opened without a live owner window")
+        self.assertTrue(copied)
 
 
 class ThemeTest(unittest.TestCase):
