@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.engagement.engagement_store import EngagementStore
+from kerkov.core.knowledge_base.findings_ledger import LEDGER_HEADER
 from kerkov.models.basic_models import Message
 from kerkov.providers import create_provider_from_name, list_providers
 from kerkov.providers.openrouter_provider import OpenRouterProvider
@@ -618,10 +619,11 @@ def _payload_messages(model: str, messages: list) -> list:
     return payload["messages"]
 
 
+_LEDGER = f"{LEDGER_HEADER}\nhost 10.0.0.5 open 22"
 _CONVERSATION = [
     Message(role="system", content="base prompt"),
     Message(role="user", content="scan the host"),
-    Message(role="system", content="ledger: 10.0.0.5 open 22"),
+    Message(role="system", content=_LEDGER),
 ]
 _MARK = {"type": "ephemeral"}
 
@@ -643,7 +645,7 @@ def test_claude_caches_the_prompt_and_conversation_but_not_the_ledger(model):
                 {"type": "text", "text": "scan the host", "cache_control": _MARK}
             ],
         },
-        {"role": "user", "content": "ledger: 10.0.0.5 open 22"},
+        {"role": "user", "content": _LEDGER},
     ]
 
 
@@ -652,7 +654,7 @@ def test_qwen_marks_the_same_points_and_keeps_the_tail_as_system():
 
     assert messages[0]["content"][0]["cache_control"] == _MARK
     assert messages[1]["content"][0]["cache_control"] == _MARK
-    assert messages[2] == {"role": "system", "content": "ledger: 10.0.0.5 open 22"}
+    assert messages[2] == {"role": "system", "content": _LEDGER}
 
 
 def test_tool_result_before_the_ledger_carries_the_breakpoint():
@@ -662,7 +664,7 @@ def test_tool_result_before_the_ledger_carries_the_breakpoint():
             Message(role="system", content="base prompt"),
             Message(role="user", content="scan"),
             Message(role="tool", content="22/tcp open", call_id="c1"),
-            Message(role="system", content="ledger"),
+            Message(role="system", content=_LEDGER),
         ],
     )
 
@@ -671,6 +673,36 @@ def test_tool_result_before_the_ledger_carries_the_breakpoint():
         {"type": "text", "text": "22/tcp open", "cache_control": _MARK}
     ]
     assert "cache_control" not in str(messages[1])
+
+
+def test_claude_keeps_the_workflow_overlay_above_the_operator():
+    messages = _payload_messages(
+        "anthropic/claude-sonnet-5",
+        [
+            Message(role="system", content="base prompt"),
+            Message(role="user", content="run the assessment"),
+            Message(role="system", content="workflow overlay"),
+            Message(role="system", content=_LEDGER),
+        ],
+    )
+
+    assert messages[1]["role"] == "user"
+    assert messages[1]["content"][0]["cache_control"] == _MARK
+    assert messages[2] == {"role": "system", "content": "workflow overlay"}
+    assert messages[3] == {"role": "user", "content": _LEDGER}
+
+
+def test_claude_keeps_a_workflow_overlay_without_a_ledger_as_system():
+    messages = _payload_messages(
+        "anthropic/claude-sonnet-5",
+        [
+            Message(role="system", content="base prompt"),
+            Message(role="user", content="run the assessment"),
+            Message(role="system", content="workflow overlay"),
+        ],
+    )
+
+    assert messages[2] == {"role": "system", "content": "workflow overlay"}
 
 
 def test_empty_content_is_never_marked():

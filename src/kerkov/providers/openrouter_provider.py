@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from kerkov.core.knowledge_base.findings_ledger import LEDGER_HEADER
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 
 _MODEL_LIST_TIMEOUT_SECONDS = 10
@@ -61,9 +62,11 @@ def add_cache_breakpoints(
 
     The trailing system messages (findings ledger, per-turn prompts) change
     between calls, so the second breakpoint goes on the last message before
-    them, as `AnthropicProvider` places it. For Claude the tail is sent as user
-    text: system messages after the first may be folded into the top-level
-    system prompt, which would put the ledger ahead of the whole cached prefix.
+    them, as `AnthropicProvider` places it. For Claude the ledger is sent as
+    user text: system messages after the first may be folded into the top-level
+    system prompt, which would put it ahead of the whole cached prefix. Other
+    tail messages, such as a workflow overlay, are trusted instructions that
+    are static for the turn, so they keep the `system` role and its priority.
     """
     result = list(messages)
     leading = 0
@@ -78,8 +81,14 @@ def add_cache_breakpoints(
         result[tail - 1] = _with_breakpoint(result[tail - 1])
     if family == "anthropic":
         for index in range(tail, len(result)):
-            result[index] = {**result[index], "role": "user"}
+            if _is_ledger(result[index]):
+                result[index] = {**result[index], "role": "user"}
     return result
+
+
+def _is_ledger(message: Dict[str, Any]) -> bool:
+    content = message.get("content")
+    return isinstance(content, str) and content.startswith(LEDGER_HEADER)
 
 
 class OpenRouterProvider(OpenAICompatibleProvider):

@@ -77,7 +77,7 @@ Use a browser on the same computer as Kerkov to receive the local callback.
   `qwen/qwen3-coder-plus`, `qwen/qwen3-coder-flash`) cache only behind
   explicit breakpoints, so Kerkov marks the system prompt and the end of the
   conversation; for Claude it sends the findings ledger as user text after
-  them. Other OpenRouter models, including dated Qwen snapshots, are sent
+  them, while workflow instructions keep the system role. Other OpenRouter models, including dated Qwen snapshots, are sent
   unchanged, and so is every request to a custom `OPENROUTER_BASE_URL`.
 - **Codex** uses OAuth rather than a key; static client configuration lives in
   `config/codex.json` (copy from `config/codex.example.json`).
