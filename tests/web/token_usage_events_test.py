@@ -1,4 +1,4 @@
-"""The browser receives cached-token counts and likely cache misses."""
+"""The browser receives cached-token counts and drops in cached tokens."""
 
 from kerkov.models.basic_models import TokenUsage
 from kerkov.web.runtime.events import WebEventBus

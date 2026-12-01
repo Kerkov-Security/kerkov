@@ -463,6 +463,10 @@ function showTokenUsage(usage) {
   cacheState.textContent = `${cached.toLocaleString()} (${share}%)`;
 }
 
+function showCacheReadDrop(payload) {
+  appendActivity("Cache read dropped", false, payload.message);
+}
+
 function resetTokenUsage() {
   tokenState.textContent = "0";
   cacheState.textContent = "—";
@@ -950,6 +954,7 @@ function handleSocketEvent(data) {
     inventoryPanel.compliance.handleWorkflowEvent(payload.event_type, payload.payload || {});
     if (payload.event_type === "tool.result") inventoryPanel.refresh();
     if (payload.event_type === "token.usage") showTokenUsage(payload.payload);
+    if (payload.event_type === "token.cache_miss") showCacheReadDrop(payload.payload || {});
     return;
   }
   inventoryPanel.compliance.handleEvent(data.type, payload);
@@ -1191,7 +1196,7 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "token.cache_miss") {
-    appendActivity("Likely cache miss", false, payload.message);
+    showCacheReadDrop(payload);
     return;
   }
 

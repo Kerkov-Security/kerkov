@@ -11,7 +11,7 @@ is what it has cost to get here.
 
 Finally it remembers the last cache read per model, so a call that read
 markedly less from the provider's prompt cache than the one before it can be
-reported as a likely cache miss.
+reported as a drop in cached tokens.
 """
 
 from typing import Optional, Tuple

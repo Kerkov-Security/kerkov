@@ -1,4 +1,4 @@
-"""The session panel shows cached prompt tokens and flags likely cache misses."""
+"""The session panel shows cached prompt tokens and flags drops in cached tokens."""
 
 import os
 
@@ -67,7 +67,31 @@ def test_cache_miss_appears_in_the_activity_stream(dashboard: Page):
     emit(
         page,
         "token.cache_miss",
-        {"dropped_tokens": 49000, "message": "Likely cache miss: 49000 fewer"},
+        {"dropped_tokens": 49000, "message": "Cache read dropped: 49000 fewer"},
     )
 
-    expect(page.locator(".activity-item")).to_contain_text("Likely cache miss")
+    expect(page.locator(".activity-item")).to_contain_text("Cache read dropped")
+
+
+def test_cache_drop_during_a_compliance_run_appears_in_the_activity_stream(
+    dashboard: Page,
+):
+    from tests.web.compliance_status_browser_test import _start_assessment
+
+    page = dashboard
+    message_id = _start_assessment(page)
+
+    emit(
+        page,
+        "compliance.event",
+        {
+            "message_id": message_id,
+            "event_type": "token.cache_miss",
+            "payload": {
+                "dropped_tokens": 49000,
+                "message": "Cache read dropped: 49000 fewer",
+            },
+        },
+    )
+
+    expect(page.locator(".activity-item")).to_contain_text("Cache read dropped")

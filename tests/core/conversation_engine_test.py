@@ -791,9 +791,16 @@ class ConsoleSinkTokenUsageTest(unittest.TestCase):
         self.assertNotIn("cached", output)
 
     def test_cache_miss_names_the_dropped_tokens(self):
-        output = self._render(lambda sink: sink.cache_miss(49_000))
+        output = " ".join(self._render(lambda sink: sink.cache_miss(49_000)).split())
 
-        self.assertIn("Likely cache miss: 49000 fewer prompt tokens", output)
+        self.assertIn("Cache read dropped: 49000 fewer prompt tokens", output)
+
+    def test_cache_miss_names_expiry_as_well_as_a_prompt_change(self):
+        output = " ".join(self._render(lambda sink: sink.cache_miss(49_000)).split())
+
+        self.assertIn("expired cache entry", output)
+        self.assertIn("change early in the prompt", output)
+        self.assertNotIn("Likely", output)
 
 
 class ConsoleSinkMarkupTest(unittest.TestCase):
