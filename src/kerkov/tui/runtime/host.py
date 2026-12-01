@@ -299,8 +299,9 @@ class TuiHost(KerkovCLI):
         try:
             return await super().prompt_for_codex_login()
         finally:
-            if app is not None and app.screen is dialog:
-                dialog.dismiss()
+            if dialog is not None:
+                # Help may be open above it; then it closes when uncovered.
+                dialog.finish()
 
     def _wake_for_reports(self) -> None:
         """Deliver a finished agent's report now if the master is idle."""

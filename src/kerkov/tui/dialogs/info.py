@@ -53,6 +53,18 @@ class WaitDialog(Dialog[None]):
         super().__init__()
         self._title = title
         self._message = message
+        self._finished = False
+
+    def finish(self) -> None:
+        """End the wait: close now if on top, else once whatever covers it closes."""
+        self._finished = True
+        # Not `is_current`: that also holds while a modal above leaves it visible.
+        if self.app.screen is self:
+            self.dismiss()
+
+    def on_screen_resume(self) -> None:
+        if self._finished:
+            self.dismiss()
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog-frame"):

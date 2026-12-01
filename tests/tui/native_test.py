@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 from kerkov.models.basic_models import LLMResponse
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.dialogs import SelectDialog
+from kerkov.tui.dialogs.help import HelpDialog
 from kerkov.tui.dialogs.info import InfoDialog, WaitDialog
 from kerkov.tui.runtime.console import TuiConsole
 from kerkov.tui.runtime.store import NoticeRow, TranscriptStore, UserRow
@@ -164,6 +165,44 @@ class CodexSignInTest(unittest.TestCase):
             self.assertTrue(seen["dialog"])
             self.assertTrue(result)
             self.assertNotIsInstance(app.screen, WaitDialog)
+
+        _run(body)
+
+    def test_sign_in_finishing_behind_help_retires_the_wait_dialog(self):
+        release = asyncio.Event()
+
+        async def body(app, host, pilot, engagement_id):
+            def login(config):
+                return True, "Signed in."
+
+            async def slow_to_thread(func, *args):
+                await release.wait()
+                return func(*args)
+
+            with (
+                patch(
+                    "kerkov.cli.provider_setup_extension.run_codex_oauth_browser_login",
+                    side_effect=login,
+                ),
+                patch(
+                    "kerkov.cli.provider_setup_extension.asyncio.to_thread",
+                    side_effect=slow_to_thread,
+                ),
+            ):
+                task = asyncio.create_task(host.prompt_for_codex_login())
+                await pilot.pause(0.1)
+                self.assertIsInstance(app.screen, WaitDialog)
+                await pilot.press("f1")
+                await pilot.pause()
+                self.assertIsInstance(app.screen, HelpDialog)
+                release.set()
+                self.assertTrue(await asyncio.wait_for(task, 5))
+            await pilot.pause()
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertFalse(
+                any(isinstance(screen, WaitDialog) for screen in app.screen_stack)
+            )
 
         _run(body)
 
