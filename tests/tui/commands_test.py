@@ -81,13 +81,42 @@ class PromptCompletionTest(unittest.TestCase):
 
         _run(body)
 
-    def test_enter_on_a_partial_bare_command_runs_it(self):
+    def test_enter_on_a_partial_bare_command_completes_it_first(self):
         async def body(app, pilot):
             await pilot.press(*"/cle", "enter")
+            await pilot.pause()
+            self.assertEqual(app.active_prompt.text, "/clear")
+            self.assertEqual(app.submitted, [])
+            await pilot.press("enter")
             await pilot.pause()
 
         app = _run(body)
         self.assertEqual(app.submitted, ["/clear"])
+
+    def test_enter_on_a_misspelled_command_does_not_run_the_fuzzy_match(self):
+        async def body(app, pilot):
+            await pilot.press(*"/clera", "enter")
+            await pilot.pause()
+            self.assertEqual(app.active_prompt.text, "/clear")
+
+        app = _run(body)
+        self.assertEqual(app.submitted, [])
+
+    def test_enter_on_an_exact_alias_runs_it_as_typed(self):
+        typed = next(
+            alias
+            for command in slash_commands()
+            if command.runs_bare
+            for alias in command.aliases
+            if alias.startswith("/") and alias[1:].isalpha()
+        )
+
+        async def body(app, pilot):
+            await pilot.press(*typed, "enter")
+            await pilot.pause()
+
+        app = _run(body)
+        self.assertEqual(app.submitted, [typed])
 
     def test_a_command_needing_arguments_completes_with_a_space(self):
         command = SlashCommand("/scan", (), "Scan.", "Tools", ("/scan <target>",))

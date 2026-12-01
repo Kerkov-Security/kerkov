@@ -11,7 +11,7 @@ from textual.message import Message
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from kerkov.tui.runtime.commands import SlashCommand, suggest
+from kerkov.tui.runtime.commands import SlashCommand, find_command, suggest
 from kerkov.tui.status import StatusState
 
 PROMPT_PLACEHOLDER = "ask, or / for commands"
@@ -187,12 +187,11 @@ class PromptBox(Vertical):
         event.stop()
         text = event.value
         command = self._highlighted()
-        if command is not None and text.strip() != command.name:
-            # A partly typed name completes first; a bare command then runs.
+        if command is not None and find_command(text.strip()) is None:
+            # Only an exact name or alias runs. Anything else, a typo included,
+            # completes to the suggestion and waits for another enter.
             self._fill(command)
-            if not command.runs_bare:
-                return
-            text = command.name
+            return
         if not text.strip():
             return
         self._show_suggestions([])
