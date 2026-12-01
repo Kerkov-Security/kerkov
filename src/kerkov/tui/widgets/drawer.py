@@ -131,10 +131,14 @@ class ActivityDrawer(Vertical):
         sessions = sorted(sessions, key=lambda s: (not s.is_active, s.id))
         agents = self.query_one("#agent-list", OptionList)
         highlighted = agents.highlighted
+        # Follow the agent, not the row: a reorder must not retarget stop.
+        selected = self._selected_agent()
         agents.clear_options()
         agents.add_options([Option(agent_option(s)) for s in sessions])
         self._agent_ids = [s.id for s in sessions]
-        if sessions:
+        if selected in self._agent_ids:
+            agents.highlighted = self._agent_ids.index(selected)
+        elif sessions:
             agents.highlighted = min(highlighted or 0, len(sessions) - 1)
         agents.display = bool(sessions)
         self.query_one(".agents-empty").display = not sessions

@@ -96,6 +96,30 @@ class AgentViewTest(unittest.TestCase):
 
         _run([], body)
 
+    def test_unsent_text_stays_with_the_agent_it_was_typed_for(self):
+        async def body(app, host, pilot):
+            first = _create_mock_session(host, "a1")
+            second = _create_mock_session(host, "a2")
+            app.show_agent_view("a1")
+            await pilot.pause()
+            await pilot.press(*"draft for a1")
+            await pilot.press("escape")
+            await pilot.pause()
+            app.show_agent_view("a2")
+            await pilot.pause()
+            self.assertEqual(app.agent_view.input.value, "")
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertTrue(second.inbox.empty())
+            await pilot.press("escape")
+            await pilot.pause()
+            app.show_agent_view("a1")
+            await pilot.pause()
+            self.assertEqual(app.agent_view.input.value, "draft for a1")
+            self.assertTrue(first.inbox.empty())
+
+        _run([], body)
+
     def test_ctrl_r_toggles_review_only_for_this_agent(self):
         async def body(app, host, pilot):
             session = _create_mock_session(host)
@@ -189,6 +213,25 @@ class DrawerTest(unittest.TestCase):
             self.assertEqual(app.current_view, "agent")
             self.assertEqual(app.agent_view.agent_id, "a1")
             self.assertFalse(drawer.is_open)
+
+        _run([], body)
+
+    def test_refresh_keeps_the_highlighted_agent_when_the_order_changes(self):
+        async def body(app, host, pilot):
+            first = _create_mock_session(host, "a1")
+            _create_mock_session(host, "a2")
+            _create_mock_session(host, "a3")
+            await pilot.press("ctrl+x", "a")
+            await pilot.pause()
+            drawer = app.session_view.drawer
+            await pilot.press("down")
+            await pilot.pause()
+            self.assertEqual(drawer._selected_agent(), "a2")
+            first.state = AgentState.DONE
+            drawer.refresh_lists()
+            await pilot.pause()
+            self.assertEqual(drawer._agent_ids, ["a2", "a3", "a1"])
+            self.assertEqual(drawer._selected_agent(), "a2")
 
         _run([], body)
 

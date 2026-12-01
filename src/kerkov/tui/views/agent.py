@@ -85,6 +85,9 @@ class AgentView(Vertical):
         self.agent_id: Optional[str] = None
         self._cursor = 0
         self._subscribed = False
+        # One input serves every agent; unsent text is kept per agent so a
+        # draft for one is never sent to another.
+        self._drafts: dict[str, str] = {}
 
     def compose(self) -> ComposeResult:
         yield Static("", classes="agent-header")
@@ -137,6 +140,9 @@ class AgentView(Vertical):
         if not self._subscribed:
             supervisor.subscribe(self._on_agent_event)
             self._subscribed = True
+        if self.agent_id is not None and self.input.value:
+            self._drafts[self.agent_id] = self.input.value
+        self.input.value = self._drafts.pop(agent_id, "")
         self.agent_id = agent_id
         self._cursor = 0
         self.log_widget.clear()
