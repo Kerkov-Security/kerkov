@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import MagicMock
 
 from kerkov.cli.messages.switch_approval_message import SwitchApprovalMessage
+from kerkov.cli.messages.switch_autonomy_message import SwitchAutonomyMessage
 from kerkov.cli.messages.yolo_message import YoloMessage
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.tui.runtime.approval import (
@@ -51,6 +52,13 @@ class EnablesYoloTest(unittest.TestCase):
         self.assertTrue(enables_yolo(YoloMessage(), normal))
         self.assertFalse(enables_yolo(YoloMessage(), ApprovalMode.YOLO))
         self.assertFalse(enables_yolo(YoloMessage("off"), normal))
+
+    def test_the_autonomous_preset_turns_approvals_off(self):
+        normal = ApprovalMode.NORMAL
+        self.assertTrue(enables_yolo(SwitchAutonomyMessage("4"), normal))
+        self.assertTrue(enables_yolo(SwitchAutonomyMessage("autonomous"), normal))
+        self.assertFalse(enables_yolo(SwitchAutonomyMessage("3"), normal))
+        self.assertFalse(enables_yolo(SwitchAutonomyMessage("9"), normal))
 
 
 class ApprovalOptionsTest(unittest.TestCase):

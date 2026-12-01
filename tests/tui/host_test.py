@@ -27,6 +27,7 @@ from kerkov.tui.runtime.store import (
     TurnFooterRow,
     UserRow,
 )
+from kerkov.tui.widgets.approval import ApprovalPrompt
 from kerkov.tui.widgets.rows import AssistantMessageRow
 from kerkov.tui.widgets.tools.registry import ToolWidget
 
@@ -571,6 +572,27 @@ class ApprovalPromptTest(unittest.TestCase):
 
         _run(_echo_turn(), body)
 
+    def test_long_arguments_scroll_while_the_choices_stay_visible(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_for_approval(app, pilot)
+            approval = app.query_one(ApprovalPrompt)
+            options = approval.options
+            screen_height = app.screen.size.height
+            self.assertGreater(options.region.height, 0)
+            self.assertLessEqual(options.region.bottom, screen_height)
+            details = approval.call_details
+            self.assertLessEqual(details.region.height, 8)
+            self.assertGreater(details.max_scroll_y, 0)
+            await pilot.press("pagedown")
+            await pilot.pause()
+            self.assertGreater(details.scroll_y, 0)
+            self.assertIsNotNone(app.store.pending_approval)
+            await pilot.press("1")
+            await _wait_idle(app, pilot)
+
+        _run(_echo_turn(text="x" * 4500), body)
+
     def test_quit_while_waiting_withdraws_the_request(self):
         async def body(app, host, pilot):
             await pilot.press(*"echo it", "enter")
@@ -602,6 +624,25 @@ class ApprovalModeTest(unittest.TestCase):
             await _wait_idle(app, pilot)
             self.assertEqual(app.status.approval_mode, "normal")
             app.active_prompt.text = "/approval yolo"
+            await pilot.press("enter")
+            await _wait_for_confirm(app, pilot)
+            await pilot.press("y")
+            await _wait_idle(app, pilot)
+            self.assertEqual(app.status.approval_mode, "yolo")
+
+        _run([], body)
+
+    def test_autonomy_preset_that_enables_yolo_asks_first(self):
+        async def body(app, host, pilot):
+            verbosity = host.verbosity_manager.current
+            app.active_prompt.text = "/autonomy 4"
+            await pilot.press("enter")
+            await _wait_for_confirm(app, pilot)
+            await pilot.press("n")
+            await _wait_idle(app, pilot)
+            self.assertEqual(app.status.approval_mode, "normal")
+            self.assertEqual(host.verbosity_manager.current, verbosity)
+            app.active_prompt.text = "/autonomy 4"
             await pilot.press("enter")
             await _wait_for_confirm(app, pilot)
             await pilot.press("y")

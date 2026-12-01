@@ -10,9 +10,10 @@ from typing import Optional
 
 from rich.text import Text
 from textual import events
+from textual.actions import SkipAction
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalScroll
 from textual.message import Message
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
@@ -23,9 +24,13 @@ from kerkov.tui.runtime.store import ApprovalAnswer, ApprovalRequest, Transcript
 
 
 class ApprovalOptions(OptionList):
-    """Digits pick an option directly; `esc` denies."""
+    """Digits pick an option directly; `esc` denies; page keys scroll the call."""
 
-    BINDINGS = [Binding("escape", "deny", "Deny", show=False)]
+    BINDINGS = [
+        Binding("escape", "deny", "Deny", show=False),
+        Binding("pageup", "scroll_call(-1)", show=False),
+        Binding("pagedown", "scroll_call(1)", show=False),
+    ]
 
     def on_key(self, event: events.Key) -> None:
         if event.character and event.character.isdigit() and event.character != "0":
@@ -37,6 +42,16 @@ class ApprovalOptions(OptionList):
 
     def action_deny(self) -> None:
         self.post_message(ApprovalPrompt.Answered(ApprovalAnswer(DENY)))
+
+    def action_scroll_call(self, direction: int) -> None:
+        details = self.query_ancestor(ApprovalPrompt).call_details
+        if details.max_scroll_y == 0:
+            # Nothing hidden: let the page keys reach the transcript.
+            raise SkipAction()
+        if direction < 0:
+            details.scroll_page_up(animate=False)
+        else:
+            details.scroll_page_down(animate=False)
 
 
 class ApprovalPrompt(Vertical):
@@ -55,9 +70,15 @@ class ApprovalPrompt(Vertical):
         color: $warning;
         text-style: bold;
     }
+    ApprovalPrompt .approval-call-details {
+        height: auto;
+        max-height: 8;
+        overflow-x: hidden;
+        margin-bottom: 1;
+        scrollbar-size-vertical: 1;
+    }
     ApprovalPrompt .approval-call {
         padding-left: 2;
-        margin-bottom: 1;
     }
     ApprovalPrompt ApprovalOptions, ApprovalPrompt ApprovalOptions:focus {
         height: auto;
@@ -94,11 +115,12 @@ class ApprovalPrompt(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Static("", classes="approval-title", markup=False)
-        yield Static("", classes="approval-call", markup=False)
+        with VerticalScroll(classes="approval-call-details"):
+            yield Static("", classes="approval-call", markup=False)
         yield ApprovalOptions()
         yield Input(placeholder="tell the model why, then enter", id="deny-message")
         yield Static(
-            "↑/↓ choose · enter confirm · 1-9 pick · esc deny",
+            "↑/↓ choose · enter confirm · 1-9 pick · pgup/pgdn scroll call · esc deny",
             classes="approval-hint",
             markup=False,
         )
@@ -107,16 +129,23 @@ class ApprovalPrompt(Vertical):
     def options(self) -> ApprovalOptions:
         return self.query_one(ApprovalOptions)
 
+    @property
+    def call_details(self) -> VerticalScroll:
+        return self.query_one(".approval-call-details", VerticalScroll)
+
     def show(self, request: ApprovalRequest) -> None:
         self.request = request
         title = "⚠ Approval required"
         if request.requester:
             title += f" · {request.requester}"
         self.query_one(".approval-title", Static).update(title)
-        call = Text(no_wrap=True, overflow="ellipsis")
+        # Wrapped in full: the details scroll, so a long argument stays readable
+        # without pushing the choices off screen.
+        call = Text()
         call.append(escape_display_controls(request.tool_name), style="bold")
         call.append("  " + escape_display_controls(_arguments(request)))
         self.query_one(".approval-call", Static).update(call)
+        self.call_details.scroll_home(animate=False)
         options = self.options
         options.clear_options()
         options.add_options([Option(_option_label(o)) for o in request.options])
