@@ -11,18 +11,30 @@ _MODEL_LIST_TIMEOUT_SECONDS = 10
 
 _CACHE_BREAKPOINT = {"type": "ephemeral"}
 
-# Upstreams that cache only behind explicit `cache_control` breakpoints. The
-# others cache automatically, and Gemini uses only the last breakpoint, which
-# would sit on the changing ledger and pay for a new cache entry every call.
-_EXPLICIT_CACHE_PREFIXES = ("anthropic/", "qwen/", "alibaba/qwen")
+# Models that cache only behind explicit `cache_control` breakpoints: every
+# Claude model, and the Qwen models OpenRouter lists for Alibaba's explicit
+# caching (its dated snapshot endpoints are excluded). The others cache
+# automatically, and Gemini uses only the last breakpoint, which would sit on
+# the changing ledger and pay for a new cache entry every call.
+_EXPLICIT_CACHE_QWEN_MODELS = frozenset(
+    {
+        "qwen/qwen3-max",
+        "qwen/qwen-plus",
+        "qwen/qwen3.6-plus",
+        "qwen/qwen3-coder-plus",
+        "qwen/qwen3-coder-flash",
+    }
+)
 
 
 def _cache_family(model: str) -> Optional[str]:
     """`anthropic`, `qwen` or None; `~` marks OpenRouter's latest-model aliases."""
     slug = model.removeprefix("~")
-    if not slug.startswith(_EXPLICIT_CACHE_PREFIXES):
-        return None
-    return "anthropic" if slug.startswith("anthropic/") else "qwen"
+    if slug.startswith("anthropic/"):
+        return "anthropic"
+    if slug.partition(":")[0] in _EXPLICIT_CACHE_QWEN_MODELS:
+        return "qwen"
+    return None
 
 
 def _with_breakpoint(message: Dict[str, Any]) -> Dict[str, Any]:
@@ -96,6 +108,10 @@ class OpenRouterProvider(OpenAICompatibleProvider):
         self._max_output_cache: Dict[str, Optional[int]] = {}
 
     def _adjust_payload(self, payload: Dict[str, Any]) -> None:
+        # A custom OPENROUTER_BASE_URL may be any OpenAI-compatible server,
+        # which can reject content parts or OpenRouter's cache fields.
+        if not self._is_hosted_openrouter():
+            return
         family = _cache_family(self.model)
         if family is not None:
             payload["messages"] = add_cache_breakpoints(payload["messages"], family)

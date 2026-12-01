@@ -683,9 +683,53 @@ def test_empty_content_is_never_marked():
 
 
 @pytest.mark.parametrize(
-    "model", ["openai/gpt-4", "google/gemini-2.5-pro", "deepseek/deepseek-chat"]
+    "model",
+    [
+        "openai/gpt-4",
+        "google/gemini-2.5-pro",
+        "deepseek/deepseek-chat",
+        "qwen/qwen3.5-plus-02-15",
+        "qwen/qwen3.5-flash-02-23",
+        "qwen/qwen3-235b-a22b",
+    ],
 )
-def test_automatically_cached_models_are_sent_unchanged(model):
+def test_models_without_explicit_caching_are_sent_unchanged(model):
     messages = _payload_messages(model, _CONVERSATION)
 
     assert messages == _cache_provider(model)._convert_messages(_CONVERSATION)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "qwen/qwen3-max",
+        "qwen/qwen-plus",
+        "qwen/qwen3.6-plus",
+        "qwen/qwen3-coder-plus",
+        "qwen/qwen3-coder-flash",
+        "qwen/qwen3-coder-flash:free",
+    ],
+)
+def test_listed_qwen_models_get_breakpoints(model):
+    messages = _payload_messages(model, _CONVERSATION)
+
+    assert messages[0]["content"][0]["cache_control"] == _MARK
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://proxy.example/api/v1",
+        "http://localhost:8080/v1",
+        "https://openrouter.ai/api/v1/custom",
+    ],
+)
+@pytest.mark.parametrize("model", ["anthropic/claude-sonnet-5", "qwen/qwen3-max"])
+def test_custom_endpoints_get_the_standard_payload(base_url, model):
+    provider = OpenRouterProvider(api_key="test-key", base_url=base_url, model=model)
+    standard = provider._convert_messages(_CONVERSATION)
+    payload = {"messages": provider._convert_messages(_CONVERSATION)}
+
+    provider._adjust_payload(payload)
+
+    assert payload["messages"] == standard

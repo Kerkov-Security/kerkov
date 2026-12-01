@@ -72,10 +72,13 @@ Use a browser on the same computer as Kerkov to receive the local callback.
 - **NVIDIA NIM**, **OpenRouter**, and **DeepSeek** each have a `*_BASE_URL`
   override for self-hosted or proxied endpoints. OpenRouter also accepts
   `OPENROUTER_HTTP_REFERER` and `OPENROUTER_APP_TITLE` for app attribution.
-  Claude (`anthropic/…`) and Qwen models on OpenRouter cache only behind
+  Claude (`anthropic/…`) and the Qwen models OpenRouter lists for explicit
+  caching (`qwen/qwen3-max`, `qwen/qwen-plus`, `qwen/qwen3.6-plus`,
+  `qwen/qwen3-coder-plus`, `qwen/qwen3-coder-flash`) cache only behind
   explicit breakpoints, so Kerkov marks the system prompt and the end of the
   conversation; for Claude it sends the findings ledger as user text after
-  them. Other OpenRouter models cache automatically and are sent unchanged.
+  them. Other OpenRouter models, including dated Qwen snapshots, are sent
+  unchanged, and so is every request to a custom `OPENROUTER_BASE_URL`.
 - **Codex** uses OAuth rather than a key; static client configuration lives in
   `config/codex.json` (copy from `config/codex.example.json`).
 - **Anthropic**: Claude Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5 and
