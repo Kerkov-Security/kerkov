@@ -778,7 +778,8 @@ def test_scap_path_edits_discard_stale_responses_and_clear_the_digest(dashboard:
     assert not sent(page, "compliance.run")
 
 
-def test_missing_ansible_blocks_scanning_until_rechecked(dashboard: Page):
+@pytest.mark.parametrize("supported", [True, False], ids=["missing", "unsupported"])
+def test_unavailable_ansible_blocks_scanning(dashboard: Page, supported: bool):
     page = dashboard
     open_compliance(page, configure=True)
     connect(page)
@@ -795,6 +796,7 @@ def test_missing_ansible_blocks_scanning_until_rechecked(dashboard: Page):
             "sha256": "a" * 64,
             "profiles": [{"id": profile_id, "title": "Server"}],
             "ansible_available": False,
+            "ansible_supported": supported,
         },
     )
     page.get_by_label("Target distribution", exact=True).fill("Ubuntu")
@@ -802,17 +804,32 @@ def test_missing_ansible_blocks_scanning_until_rechecked(dashboard: Page):
     ready = page.locator("#compliance-settings-status")
     scan = page.get_by_role("button", name="Scan host", exact=True)
     recheck = page.get_by_role("button", name="Recheck Ansible")
-    expect(ready).to_contain_text("Ansible is missing on the controller")
     expect(scan).to_be_disabled()
+    if not supported:
+        guidance = "Ansible requires a Linux, macOS or WSL controller."
+        expect(ready).to_contain_text(guidance)
+        expect(page.locator("#compliance-scap-status")).to_contain_text(guidance)
+        expect(recheck).to_be_hidden()
+        assert not sent(page, "compliance.ansible.check")
+        return
+    expect(ready).to_contain_text("Ansible is missing on the controller")
     recheck.click()
     check = last_request(page, "compliance.ansible.check")
     expect(recheck).to_be_disabled()
-    emit(page, check["type"], {**check, "ansible_available": False})
+    emit(
+        page,
+        check["type"],
+        {**check, "ansible_available": False, "ansible_supported": True},
+    )
     expect(scan).to_be_disabled()
     recheck.click()
     retry = last_request(page, "compliance.ansible.check")
     assert retry["request_id"] != check["request_id"]
-    emit(page, retry["type"], {**retry, "ansible_available": True})
+    emit(
+        page,
+        retry["type"],
+        {**retry, "ansible_available": True, "ansible_supported": True},
+    )
     expect(ready).to_contain_text("Ready to assess")
     expect(recheck).to_be_hidden()
     expect(page.get_by_label("XCCDF profile", exact=True)).to_have_value(profile_id)

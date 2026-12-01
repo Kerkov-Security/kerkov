@@ -30,6 +30,7 @@ class HostCompliance {
     this.assessmentOf = null;
     this.scapRequest = null;
     this.ansibleAvailable = null;
+    this.ansibleSupported = null;
     this.ansibleCheckError = "";
     this.historyContext = null;
     this.controlRequest = null;
@@ -228,6 +229,7 @@ class HostCompliance {
     this.resetAccess();
     this.form.reset();
     this.ansibleAvailable = null;
+    this.ansibleSupported = null;
     this.resetScap();
     this.selectedId = null;
     this.selectedIdentity = null;
@@ -426,10 +428,10 @@ class HostCompliance {
     this.text("compliance-settings-status", !this.host() ? "Scan host will ask which host to assess."
       : this.workflowId && !this.run && !this.projects?.preparation ? "Finding recorded access in this engagement…"
       : blocked ? (this.scapRequest?.type === "compliance.ansible.check" ? "Checking Ansible on the controller…"
-        : this.ansibleCheckError || "Ansible is missing on the controller. Run kerkov setup ansible, then recheck.")
+        : this.ansibleCheckError || this.ansibleUnavailableMessage())
       : missingAccess && this.mustChooseEndpoint() ? "Choose an SSH endpoint next to Host."
       : missingAccess && !this.accessDirty ? "Scan host looks up SSH access recorded in this engagement."
-      : remotePending && this.projects.selected && !missingAccess ? "The selected community profile will be prepared on its first scan."
+      : remotePending && this.projects.selected && !missingAccess ? "Review the profile revision and choose Download & prepare before scanning."
       : missing.length ? "Review the missing details in Customize."
       : "Ready to assess. Access is checked when the workflow runs.");
     const button = this.el("compliance-complete-settings");
@@ -439,6 +441,12 @@ class HostCompliance {
 
   isOpenScap() {
     return this.baselineId === "openscap";
+  }
+
+  ansibleUnavailableMessage() {
+    return this.ansibleSupported === false
+      ? "Ansible requires a Linux, macOS or WSL controller."
+      : "Ansible is missing on the controller. Run kerkov setup ansible, then recheck.";
   }
 
   ansibleBlocked() {
@@ -507,6 +515,7 @@ class HostCompliance {
       this.ansibleCheckError = payload.detail || "";
       if (!payload.detail) {
         this.ansibleAvailable = payload.ansible_available;
+        this.ansibleSupported = payload.ansible_supported;
         if (this.ansibleAvailable) {
           this.text("compliance-scap-status", "Ansible is available on the controller.");
           this.text("compliance-status", "");
@@ -522,11 +531,12 @@ class HostCompliance {
     } else {
       const { profiles, sha256, ansible_available: ansibleAvailable } = payload;
       this.ansibleAvailable = ansibleAvailable;
+      this.ansibleSupported = payload.ansible_supported;
       this.field("scap_sha256").value = sha256;
       this.setScapProfiles(profiles, request.selected || (profiles.length === 1 ? profiles[0].id : ""));
       this.text("compliance-scap-status", ansibleAvailable
         ? "Datastream inspected. Ansible is available on the controller."
-        : "Datastream inspected. Install Ansible on the controller before scanning. Run kerkov setup ansible for guidance.");
+        : `Datastream inspected. ${this.ansibleUnavailableMessage()}`);
     }
     this.setState();
   }
@@ -632,7 +642,7 @@ class HostCompliance {
     this.el("compliance-scap-inspect").disabled = !writable || !this.host() || !!this.scapRequest || !this.fieldComplete("scap_datastream");
     this.field("scap_profile_id").disabled ||= !this.fieldComplete("scap_sha256");
     const recheck = this.el("compliance-scap-recheck");
-    recheck.hidden = !this.host() || !this.ansibleBlocked();
+    recheck.hidden = !this.host() || !this.ansibleBlocked() || this.ansibleSupported === false;
     recheck.disabled = !writable || !!this.scapRequest;
     if (this.isOpenScap() && (this.scapRequest || this.ansibleBlocked())) {
       this.form.querySelector('[data-compliance-action="assess"]').disabled = true;
@@ -1828,6 +1838,7 @@ class HostCompliance {
     this.finishAssessmentCard(detail);
     this.pendingAssessment = null;
     this.ansibleAvailable = null;
+    this.ansibleSupported = null;
     if (this.scapRequest?.type === "compliance.ansible.check") {
       clearTimeout(this.scapRequest.timer);
       this.scapRequest = null;

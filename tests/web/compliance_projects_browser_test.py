@@ -196,6 +196,9 @@ def test_community_scan_lookup_and_preparation_continue_in_order(dashboard):
     emit(page, "user.message.complete", {"message_id": discovery["message_id"]})
     emit_access(page, [_create_mock_access()])
     assert not sent(page, "compliance.project.prepare")
+    expect(page.locator("#compliance-settings-status")).to_contain_text(
+        "Review the profile revision and choose Download & prepare before scanning."
+    )
     page.locator("#compliance-project-prepare").click()
     preparation = last_request(page, "compliance.project.prepare")
     _preparation_result(page, preparation)
