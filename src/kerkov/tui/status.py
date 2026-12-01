@@ -1,0 +1,37 @@
+"""The session facts the TUI's status lines and sidebar show."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import Any, Optional
+
+from kerkov.core.session.modes import ModeType
+
+
+@dataclass(frozen=True)
+class StatusState:
+    """An immutable snapshot; the app swaps in a new one so watchers fire."""
+
+    mode: ModeType = ModeType.PURPLE
+    approval_mode: str = "normal"
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    engagement_id: Optional[str] = None
+    workspace: Optional[str] = None
+
+    def with_changes(self, **changes: Any) -> "StatusState":
+        """A copy with `changes` applied."""
+        return replace(self, **changes)
+
+    @property
+    def mode_label(self) -> str:
+        return self.mode.name
+
+    @property
+    def model_label(self) -> str:
+        """Provider and model for one-line display."""
+        if not self.provider:
+            return "no provider"
+        if not self.model:
+            return self.provider
+        return f"{self.provider} {self.model}"

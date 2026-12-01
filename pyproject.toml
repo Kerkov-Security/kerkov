@@ -25,7 +25,8 @@ classifiers = [
 requires-python = ">=3.11.5,<3.15"
 dependencies = [
     "click>=8.1.0",
-    "rich>=13.0.0",
+    "rich>=14.2.0",
+    "textual>=8.2,<9",
     "anthropic>=0.7.0",
     "openai>=1.0.0",
     "google-genai>=1.0.0",

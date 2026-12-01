@@ -43,6 +43,8 @@ SUPPORTED_USER_SETTINGS = frozenset(
         "ZAP_API_URL",
         "ZAP_MANAGED",
         "INTERFACE",
+        "TUI_KEYBINDINGS",
+        "TUI_SIDEBAR",
     }
 )
 CODEX_STATIC_FIELDS = {
@@ -258,6 +260,7 @@ class ConfigManager(BaseModel):
     execution_enabled: bool = Field(True, alias="EXECUTION_ENABLED")
     write_tool_enabled: bool = Field(True, alias="WRITE_TOOL_ENABLED")
     stream_output: bool = Field(True, alias="STREAM_OUTPUT")
+    tui_mouse: bool = Field(True, alias="TUI_MOUSE")
     max_rate_limit: int = Field(10, alias="MAX_RATE_LIMIT")
 
     # Autonomy Settings (legacy preset bundle — also fills verbosity + approval_mode when those are unset)
@@ -370,6 +373,7 @@ class ConfigManager(BaseModel):
         "execution_enabled",
         "write_tool_enabled",
         "stream_output",
+        "tui_mouse",
         "zap_api_verify_tls",
         "zap_api_allow_remote",
         "zap_managed",
@@ -723,8 +727,9 @@ def _load_user_settings() -> dict[str, str]:
             type(exc).__name__,
         )
         return {}
+    # Structured values such as TUI_KEYBINDINGS may be written as JSON objects.
     return {
-        key: str(value)
+        key: json.dumps(value) if isinstance(value, (dict, list)) else str(value)
         for key, value in data.items()
         if key in SUPPORTED_USER_SETTINGS and value is not None
     }
