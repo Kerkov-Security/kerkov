@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from typing import TYPE_CHECKING, Any
 
 from kerkov.core.automation.ansible import ansible_binary
@@ -148,7 +149,10 @@ async def read_compliance_details(
 
     def read() -> dict[str, Any]:
         if event_type == "compliance.ansible.check":
-            return {"ansible_available": ansible_binary() is not None}
+            return {
+                "ansible_available": ansible_binary() is not None,
+                "ansible_supported": sys.platform != "win32",
+            }
         if event_type == "compliance.datastream.inspect":
             path = content.get("path")
             if (
@@ -162,6 +166,7 @@ async def read_compliance_details(
                 "sha256": sha256,
                 "profiles": profiles,
                 "ansible_available": ansible_binary() is not None,
+                "ansible_supported": sys.platform != "win32",
             }
         record = WorkflowStore(workspace).load(content.get("run_id", ""))
         if event_type == "compliance.controls":
