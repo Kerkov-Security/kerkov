@@ -43,6 +43,9 @@ class TuiHost(KerkovCLI):
         super().__init__(mode=mode)
         self.app: Optional["KerkovTui"] = None
         self.running = False
+        # False until `start()` has connected the provider and registered MCP
+        # tools; a turn sent earlier would run without them.
+        self.ready = False
         self._closed = False
         self._exit_notices_from: Optional[int] = None
         self.store.subscribe(self._on_store_event)
@@ -77,6 +80,13 @@ class TuiHost(KerkovCLI):
     async def start(self) -> None:
         """Connect the provider and MCP servers once the app is on screen."""
         try:
+            await self._start()
+        finally:
+            self.ready = True
+            self.refresh_status()
+
+    async def _start(self) -> None:
+        try:
             if self.provder_manager.provider is None:
                 await self._initialize_provider()
         except SystemExit:
@@ -87,7 +97,6 @@ class TuiHost(KerkovCLI):
         await self.start_mcp()
         if self.provder_manager.provider is None:
             await self._offer_provider_setup()
-        self.refresh_status()
 
     async def _offer_provider_setup(self) -> None:
         try:

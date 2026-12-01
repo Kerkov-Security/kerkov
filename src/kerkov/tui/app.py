@@ -184,15 +184,24 @@ class KerkovTui(App[int]):
     # Prompt ---------------------------------------------------------------
 
     @property
+    def starting(self) -> bool:
+        """Whether the host is still connecting the provider and MCP servers."""
+        return self.host is not None and not self.host.ready
+
+    @property
     def busy(self) -> bool:
-        return self.host is not None and self.host.running
+        return self.host is not None and (self.host.running or not self.host.ready)
 
     def on_prompt_box_submitted(self, event: PromptBox.Submitted) -> None:
         if self.busy:
             # Nothing was sent: give the text back rather than lose it.
             event.prompt.text = event.text
             self.notify(
-                "A turn is running. Press esc twice to interrupt it.",
+                (
+                    "Kerkov is still starting. Send this once it is ready."
+                    if self.starting
+                    else "A turn is running. Press esc twice to interrupt it."
+                ),
                 severity="warning",
                 timeout=4,
             )

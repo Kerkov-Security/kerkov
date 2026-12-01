@@ -125,9 +125,12 @@ def _create_mock_host(tmp: Path, responses: list[LLMResponse]) -> TuiHost:
 def _run(
     responses: list[LLMResponse],
     body: Callable[[KerkovTui, TuiHost, Any], Coroutine[Any, Any, None]],
+    prepare: Optional[Callable[[TuiHost], None]] = None,
 ) -> TuiHost:
     with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
         host = _create_mock_host(Path(tmp), responses)
+        if prepare is not None:
+            prepare(host)
 
         async def scenario() -> None:
             app = KerkovTui(
@@ -274,6 +277,34 @@ class ConversationTurnTest(unittest.TestCase):
             await _wait_idle(app, pilot)
 
         _run([], body)
+
+    def test_submitting_before_startup_finishes_keeps_the_text(self):
+        gate = asyncio.Event()
+
+        def block_mcp(host):
+            async def slow_start_mcp():
+                await gate.wait()
+
+            host.start_mcp = slow_start_mcp
+
+        async def body(app, host, pilot):
+            self.assertTrue(app.starting)
+            await pilot.press(*"hello", "enter")
+            await pilot.pause(0.1)
+            self.assertEqual(host.provder_manager.provider.requests, [])
+            self.assertEqual(app.active_prompt.text, "hello")
+            gate.set()
+            await _wait_idle(app, pilot)
+            self.assertFalse(app.starting)
+            await pilot.press("enter")
+            await _wait_idle(app, pilot)
+            self.assertEqual(len(host.provder_manager.provider.requests), 1)
+
+        _run(
+            [LLMResponse(content="ready", model="m", usage=_usage(1))],
+            body,
+            prepare=block_mcp,
+        )
 
     def test_double_escape_interrupts_a_running_turn(self):
         async def body(app, host, pilot):
