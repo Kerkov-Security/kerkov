@@ -118,7 +118,11 @@ Where the ledger block lands depends on `provider.caches_prompt_prefix`:
   where it is most salient.
 
 This is the one place the loop adapts to a provider capability, and it is a
-deliberate trade of head-position salience for cache stability.
+deliberate trade of head-position salience for cache stability. Codex puts only
+the leading system messages in `instructions`; the system messages that follow
+the history (transient prompts such as a workflow overlay, then the ledger) go
+into `input` as `developer` messages, so they still outrank the operator's
+`user` turns.
 
 ## Usage, engagement summary, interrupts
 

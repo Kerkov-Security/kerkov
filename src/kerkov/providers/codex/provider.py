@@ -439,11 +439,14 @@ class CodexProvider(BaseLLMProvider):
         items: List[Dict[str, Any]] = []
         for message in messages[_leading_system_count(messages) :]:
             if message.role == "system":
+                # Application text (workflow overlays, transient prompts, the
+                # ledger) keeps the priority it had in `instructions`, above the
+                # operator's `user` turns.
                 if message.content:
                     items.append(
                         {
                             "type": "message",
-                            "role": "user",
+                            "role": "developer",
                             "content": [
                                 {"type": "input_text", "text": message.content}
                             ],
