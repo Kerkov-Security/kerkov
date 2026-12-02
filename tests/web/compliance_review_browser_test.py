@@ -295,7 +295,7 @@ def test_completed_assessment_prioritizes_counts_and_failures_with_editable_setu
     expect(page.locator("#compliance-controls tr")).to_have_count(1)
     assert page.locator(".compliance-controls th:visible").all_text_contents() == [
         "Check",
-        "Impact",
+        "Severity",
         "Result",
     ]
     expect(page.locator("#compliance-controls")).not_to_contain_text("xccdf_example")
