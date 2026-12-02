@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.engagement.engagement_store import EngagementStore
+from kerkov.core.knowledge_base.findings_ledger import LEDGER_HEADER
 from kerkov.models.basic_models import Message
 from kerkov.providers import create_provider_from_name, list_providers
 from kerkov.providers.openrouter_provider import OpenRouterProvider
@@ -603,3 +604,164 @@ def test_factory_supports_openrouter() -> None:
     assert provider.model == "openrouter/auto"
     assert provider.timeout_seconds == 42
     assert "openrouter" in list_providers()
+
+
+def _cache_provider(model: str) -> OpenRouterProvider:
+    return OpenRouterProvider(
+        api_key="test-key", base_url="https://openrouter.ai/api/v1", model=model
+    )
+
+
+def _payload_messages(model: str, messages: list) -> list:
+    provider = _cache_provider(model)
+    payload = {"messages": provider._convert_messages(messages)}
+    provider._adjust_payload(payload)
+    return payload["messages"]
+
+
+_LEDGER = f"{LEDGER_HEADER}\nhost 10.0.0.5 open 22"
+_CONVERSATION = [
+    Message(role="system", content="base prompt"),
+    Message(role="user", content="scan the host"),
+    Message(role="system", content=_LEDGER),
+]
+_MARK = {"type": "ephemeral"}
+
+
+@pytest.mark.parametrize("model", ["anthropic/claude-sonnet-5", "~anthropic/latest"])
+def test_claude_caches_the_prompt_and_conversation_but_not_the_ledger(model):
+    messages = _payload_messages(model, _CONVERSATION)
+
+    assert messages == [
+        {
+            "role": "system",
+            "content": [
+                {"type": "text", "text": "base prompt", "cache_control": _MARK}
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "scan the host", "cache_control": _MARK}
+            ],
+        },
+        {"role": "user", "content": _LEDGER},
+    ]
+
+
+def test_qwen_marks_the_same_points_and_keeps_the_tail_as_system():
+    messages = _payload_messages("qwen/qwen3-max", _CONVERSATION)
+
+    assert messages[0]["content"][0]["cache_control"] == _MARK
+    assert messages[1]["content"][0]["cache_control"] == _MARK
+    assert messages[2] == {"role": "system", "content": _LEDGER}
+
+
+def test_tool_result_before_the_ledger_carries_the_breakpoint():
+    messages = _payload_messages(
+        "anthropic/claude-sonnet-5",
+        [
+            Message(role="system", content="base prompt"),
+            Message(role="user", content="scan"),
+            Message(role="tool", content="22/tcp open", call_id="c1"),
+            Message(role="system", content=_LEDGER),
+        ],
+    )
+
+    assert messages[2]["role"] == "tool"
+    assert messages[2]["content"] == [
+        {"type": "text", "text": "22/tcp open", "cache_control": _MARK}
+    ]
+    assert "cache_control" not in str(messages[1])
+
+
+def test_claude_keeps_the_workflow_overlay_above_the_operator():
+    messages = _payload_messages(
+        "anthropic/claude-sonnet-5",
+        [
+            Message(role="system", content="base prompt"),
+            Message(role="user", content="run the assessment"),
+            Message(role="system", content="workflow overlay"),
+            Message(role="system", content=_LEDGER),
+        ],
+    )
+
+    assert messages[1]["role"] == "user"
+    assert messages[1]["content"][0]["cache_control"] == _MARK
+    assert messages[2] == {"role": "system", "content": "workflow overlay"}
+    assert messages[3] == {"role": "user", "content": _LEDGER}
+
+
+def test_claude_keeps_a_workflow_overlay_without_a_ledger_as_system():
+    messages = _payload_messages(
+        "anthropic/claude-sonnet-5",
+        [
+            Message(role="system", content="base prompt"),
+            Message(role="user", content="run the assessment"),
+            Message(role="system", content="workflow overlay"),
+        ],
+    )
+
+    assert messages[2] == {"role": "system", "content": "workflow overlay"}
+
+
+def test_empty_content_is_never_marked():
+    messages = _payload_messages(
+        "anthropic/claude-sonnet-5",
+        [Message(role="system", content="base"), Message(role="user", content="")],
+    )
+
+    assert messages[1] == {"role": "user", "content": ""}
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "openai/gpt-4",
+        "google/gemini-2.5-pro",
+        "deepseek/deepseek-chat",
+        "qwen/qwen3.5-plus-02-15",
+        "qwen/qwen3.5-flash-02-23",
+        "qwen/qwen3-235b-a22b",
+    ],
+)
+def test_models_without_explicit_caching_are_sent_unchanged(model):
+    messages = _payload_messages(model, _CONVERSATION)
+
+    assert messages == _cache_provider(model)._convert_messages(_CONVERSATION)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "qwen/qwen3-max",
+        "qwen/qwen-plus",
+        "qwen/qwen3.6-plus",
+        "qwen/qwen3-coder-plus",
+        "qwen/qwen3-coder-flash",
+        "qwen/qwen3-coder-flash:free",
+    ],
+)
+def test_listed_qwen_models_get_breakpoints(model):
+    messages = _payload_messages(model, _CONVERSATION)
+
+    assert messages[0]["content"][0]["cache_control"] == _MARK
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://proxy.example/api/v1",
+        "http://localhost:8080/v1",
+        "https://openrouter.ai/api/v1/custom",
+    ],
+)
+@pytest.mark.parametrize("model", ["anthropic/claude-sonnet-5", "qwen/qwen3-max"])
+def test_custom_endpoints_get_the_standard_payload(base_url, model):
+    provider = OpenRouterProvider(api_key="test-key", base_url=base_url, model=model)
+    standard = provider._convert_messages(_CONVERSATION)
+    payload = {"messages": provider._convert_messages(_CONVERSATION)}
+
+    provider._adjust_payload(payload)
+
+    assert payload["messages"] == standard
