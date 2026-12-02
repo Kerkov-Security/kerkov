@@ -24,7 +24,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def emit(page, event_type, payload):
-    if event_type.startswith(("tool.", "assistant.")):
+    if event_type.startswith(("tool.", "assistant.")) or event_type == "log.warning":
         request = last_request(page, "compliance.run")
         emit_socket(
             page,
@@ -226,6 +226,7 @@ def test_assessment_records_a_new_host_from_conversation(dashboard: Page, opensc
     snapshot(page, [])
     page.locator("#compliance-tab").click()
     if openscap:
+        page.locator("#compliance-customize").click()
         page.locator('[data-compliance-baseline="openscap"]').click()
     page.get_by_role("button", name="Scan host", exact=True).click()
     card = page.get_by_role("article", name="Compliance assessment")
