@@ -632,6 +632,33 @@ class ApprovalPromptTest(unittest.TestCase):
 
         _run(_echo_turn(text="x" * 4500), body)
 
+    def test_approval_closes_the_activity_drawer_and_takes_focus(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await pilot.press("ctrl+x", "a")
+            await _wait_for_approval(app, pilot)
+            self.assertFalse(app.session_view.drawer.is_open)
+            self.assertIs(app.focused, app.session_view.approval.options)
+            await pilot.press("1")
+            await _wait_idle(app, pilot)
+            tool = next(r for r in app.store.rows if isinstance(r, ToolRow))
+            self.assertEqual(tool.state, ToolState.SUCCEEDED)
+
+        _run(_echo_turn(), body)
+
+    def test_activity_drawer_stays_closed_while_an_approval_waits(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_for_approval(app, pilot)
+            await pilot.press("ctrl+x", "a")
+            await pilot.pause()
+            self.assertFalse(app.session_view.drawer.is_open)
+            self.assertIs(app.focused, app.session_view.approval.options)
+            await pilot.press("1")
+            await _wait_idle(app, pilot)
+
+        _run(_echo_turn(), body)
+
     def test_quit_while_waiting_withdraws_the_request(self):
         async def body(app, host, pilot):
             await pilot.press(*"echo it", "enter")
