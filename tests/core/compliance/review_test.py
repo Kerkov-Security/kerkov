@@ -339,7 +339,9 @@ def _create_mock_large_record(workspace):
         {
             "id": f"control-{index:03}",
             "title": f"{'SSH configuration' if index >= 269 else 'System protection'} {index:03}",
-            "impact": (None, 0.3, 0.4, 0.7, 1.0, 0.0, 0.005)[index % 7],
+            "impact": {0: 0.0, 5: 0.005}.get(
+                index, (None, 0.3, 0.4, 0.7, 1.0)[index % 5]
+            ),
             "results": [{"status": "failed" if index % 3 == 0 else "passed"}],
         }
         for index in range(275)
