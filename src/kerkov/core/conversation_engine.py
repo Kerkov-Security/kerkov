@@ -1425,15 +1425,16 @@ class ConversationEngine:
         """Build the message list sent to the provider.
 
         Placement of the mutable ledger block depends on the provider. Providers
-        that cache a stable prompt prefix (`caches_prompt_prefix`, currently only
-        Anthropic) get the ledger at the *tail*, after the conversation, so it
-        stays out of the cached prefix and only the small ledger tail is re-sent
-        uncached each turn. This trades the ledger's head-position salience for
-        recency-position salience — a deliberate change from the historical
-        "high-priority working state before the history" placement, made to keep
-        the cache prefix stable. Every other provider keeps the ledger high (just
-        under the base system prompt), where it is most salient and where a
-        trailing system block would risk a consecutive same-role turn.
+        that cache a stable prompt prefix (`caches_prompt_prefix`: every hosted
+        provider except Gemini) get the ledger at the *tail*, after the
+        conversation, so it stays out of the cached prefix and only the small
+        ledger tail is re-sent uncached each turn. This trades the ledger's
+        head-position salience for recency-position salience — a deliberate
+        change from the historical "high-priority working state before the
+        history" placement, made to keep the cache prefix stable. Ollama and
+        Gemini keep the ledger high (just under the base system prompt), where it
+        is most salient and where a trailing system block would risk a
+        consecutive same-role turn.
 
         Transient prompts (non-interactive nudge, verbosity) always append at the
         end. Neither the ledger nor transient prompts are written into `history`.

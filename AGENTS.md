@@ -170,9 +170,9 @@ tool-execution loop with operator approval.
   both ephemeral breakpoints (stable prelude and last block of the recent turn).
   Run `tests/providers/anthropic_caching_test.py` after prompt/schema changes.
 - Mutable ledger state follows stable history for
-  `BaseLLMProvider.caches_prompt_prefix` providers (Anthropic and DeepSeek), after
-  Anthropic's last breakpoint; others keep it at the front. Preserve this ordering
-  in `ConversationEngine._messages_for_provider`.
+  `BaseLLMProvider.caches_prompt_prefix` providers (all but Ollama and Gemini),
+  after Anthropic's last breakpoint; others keep it at the front. Preserve this
+  ordering in `ConversationEngine._messages_for_provider`.
 - Anthropic prompt totals include uncached input plus cache reads and creations;
   DeepSeek prompt totals already include cache hits. Do not double-count or
   substitute local token estimates for authoritative `response.usage`.

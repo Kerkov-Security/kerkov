@@ -126,6 +126,11 @@ def test_usage_breaks_out_cached_prompt_tokens(provider: str) -> None:
 
 
 @pytest.mark.parametrize("provider", _PROVIDERS)
+def test_ledger_rides_the_tail_for_hosted_prefix_caches(provider: str) -> None:
+    assert _FACTORIES[provider]().caches_prompt_prefix is True
+
+
+@pytest.mark.parametrize("provider", _PROVIDERS)
 def test_usage_without_cache_details_is_unreported(provider: str) -> None:
     response = _FACTORIES[provider]()._parse_completion_response(
         {

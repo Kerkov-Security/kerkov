@@ -457,3 +457,7 @@ class ConvertMessagesToolCallTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_ledger_stays_high_until_trailing_turns_are_verified():
+    assert _make_provider().caches_prompt_prefix is False

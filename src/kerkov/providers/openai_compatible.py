@@ -24,6 +24,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     empty_assistant_content: ClassVar[Optional[str]] = None
     # Whether `reasoning_content` is replayed on later requests.
     replays_reasoning: ClassVar[bool] = False
+    # Hosted chat-completions APIs cache an unchanged prompt prefix on their own.
+    caches_prompt_prefix = True
 
     def __init__(
         self,

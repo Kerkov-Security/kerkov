@@ -54,8 +54,9 @@ starts automatically when it is selected.
 
 Providers are not quite interchangeable to the engine in one respect: a provider
 declares `caches_prompt_prefix`, and the engine uses that to decide where to place
-the mutable [findings ledger](findings-ledger.md) in the request. Anthropic and
-DeepSeek cache a stable prefix; the rest do not. That is the one provider
+the mutable [findings ledger](findings-ledger.md) in the request. Every hosted
+provider except Gemini caches a stable prefix; Ollama and Gemini are treated as
+not caching. That is the one provider
 capability the loop reads directly.
 
 An in-flight agent runs against a *shallow copy* of the provider, so a `/model` or
