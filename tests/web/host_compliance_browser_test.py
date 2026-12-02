@@ -220,10 +220,13 @@ def test_multiple_container_ports_are_selectable_in_conversation(
     assert request["scan"]["port"] == 2233
 
 
-def test_assessment_records_a_new_host_from_conversation(dashboard: Page):
+@pytest.mark.parametrize("openscap", [False, True])
+def test_assessment_records_a_new_host_from_conversation(dashboard: Page, openscap):
     page = dashboard
     snapshot(page, [])
     page.locator("#compliance-tab").click()
+    if openscap:
+        page.locator('[data-compliance-baseline="openscap"]').click()
     page.get_by_role("button", name="Scan host", exact=True).click()
     card = page.get_by_role("article", name="Compliance assessment")
     expect(card).to_contain_text("Which host should I assess?")
@@ -248,6 +251,15 @@ def test_assessment_records_a_new_host_from_conversation(dashboard: Page):
             "entries": [new_host],
         },
     )
+    if openscap:
+        expect(page.locator("#compliance-view")).to_be_visible()
+        expect(page.locator("#compliance-status")).to_contain_text(
+            "Inspect the datastream before scanning."
+        )
+        expect(page.get_by_label("Datastream path")).to_be_focused()
+        expect(card.get_by_role("button", name="Use host")).to_have_count(0)
+        assert not sent(page, "compliance.run")
+        return
     lookup = last_request(page, "inventory.ssh_access")
     assert lookup["entry_id"] == 9
     emit_socket(
@@ -739,6 +751,44 @@ def test_switching_hosts_reuses_only_the_inspected_benchmark(dashboard: Page):
     assert not sent(page, "compliance.run")
 
 
+def test_reinspection_preserves_existing_settings_until_success(dashboard: Page):
+    page = dashboard
+    open_compliance(page, configure=True)
+    connect(page)
+    page.locator('[data-compliance-baseline="openscap"]').click()
+    page.get_by_label("Datastream path").fill("profiles/datastream.xml")
+    inspect = page.get_by_role("button", name="Inspect datastream")
+    digest = page.get_by_label("Datastream SHA-256")
+    profile = page.get_by_label("XCCDF profile", exact=True)
+    status = page.locator("#compliance-scap-status")
+    profile_id = "xccdf_example_profile_server"
+    result = {
+        "sha256": "a" * 64,
+        "profiles": [{"id": profile_id}],
+        "ansible_available": True,
+    }
+
+    inspect.click()
+    original = last_request(page, "compliance.datastream.inspect")
+    emit(page, original["type"], {**original, **result})
+    expect(profile).to_have_value(profile_id)
+
+    inspect.click()
+    busy = last_request(page, original["type"])
+    expect(digest).to_have_value("a" * 64)
+    emit(page, busy["type"], {**busy, "detail": "Another compliance read is running."})
+    expect(status).to_contain_text("Another compliance read")
+    expect(digest).to_have_value("a" * 64)
+    expect(profile).to_have_value(profile_id)
+
+    inspect.click()
+    changed = last_request(page, original["type"])
+    emit(page, changed["type"], {**changed, **result, "sha256": "b" * 64})
+    expect(status).to_contain_text("datastream digest changed")
+    expect(digest).to_have_value("b" * 64)
+    expect(profile).to_have_value("")
+
+
 def test_scap_path_edits_discard_stale_responses_and_clear_the_digest(dashboard: Page):
     page = dashboard
     open_compliance(page, configure=True)
@@ -1146,6 +1196,17 @@ def test_assessment_progress_approvals_and_result_link_in_conversation(
     update("running", "assessment", "Readiness checks complete.")
     emit(page, "tool.start", {"name": "compliance_scan", "params": {}})
     expect(card).to_contain_text("Assessing baseline…")
+    activity = page.locator("#message-stream")
+    expect(activity).to_contain_text("Tool requested: compliance_scan")
+    emit(
+        page,
+        "tool.result",
+        {"name": "compliance_scan", "success": True, "output": "Scan evidence saved."},
+    )
+    expect(activity).to_contain_text("Tool finished: compliance_scan")
+    emit(page, "log.warning", {"message": "Review skipped checks."})
+    expect(activity).to_contain_text("Review skipped checks.")
+
     emit(
         page,
         "approval.request",
@@ -1165,6 +1226,7 @@ def test_assessment_progress_approvals_and_result_link_in_conversation(
         "approval.resolved",
         {"approval_id": "workflow-approval", "decision": "approve"},
     )
+    expect(activity).to_contain_text("Approved: approval response accepted")
     emit(
         page,
         "assistant.message",
@@ -1176,6 +1238,9 @@ def test_assessment_progress_approvals_and_result_link_in_conversation(
     )
     update("passed", "finished", "All selected checks passed.")
     emit(page, "user.message.complete", {"message_id": request["message_id"]})
+    expect(activity.locator(":scope > :last-child")).to_contain_text(
+        "Compliance assessment"
+    )
     expect(card).to_contain_text("All selected checks passed.")
     expect(page.locator("#stop-button")).to_be_hidden()
     card.get_by_role("button", name="View assessment results").click()

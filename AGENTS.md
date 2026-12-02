@@ -411,7 +411,9 @@ tool-execution loop with operator approval.
   `EngagementStore` write paths, because `_check_compaction` rewrites the JSONL
   with the compacted history — an in-memory mark would be lost on `/resume`, and
   the next compaction would re-summarize summaries.
-- `context_only` hides workflow messages from web chat, never from the model.
+- `context_only` keeps workflow messages available to the model and hides them
+  from the restored web transcript. Conversation workflows can show replies and
+  tool activity live.
   Summarization and both rollup levels keep visible and hidden messages in
   separate groups (at most two outputs per pass), with separate artifact indexes.
   A workflow must neither hide visible chat nor leak into its visible summary.

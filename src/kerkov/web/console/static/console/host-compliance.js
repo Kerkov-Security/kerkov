@@ -482,7 +482,6 @@ class HostCompliance {
         !this.fieldComplete("scap_datastream")) return;
     const path = this.field("scap_datastream").value.trim();
     const selected = this.field("scap_profile_id").value;
-    this.resetScap();
     this.requestScap("compliance.datastream.inspect", { path }, selected);
   }
 
@@ -514,8 +513,8 @@ class HostCompliance {
       this.scapRequest = null;
       this.ansibleCheckError = payload.detail || "";
       if (!payload.detail) {
-        this.ansibleAvailable = payload.ansible_available;
         this.ansibleSupported = payload.ansible_supported;
+        this.ansibleAvailable = payload.ansible_available;
         if (this.ansibleAvailable) {
           this.text("compliance-scap-status", "Ansible is available on the controller.");
           this.text("compliance-status", "");
@@ -525,18 +524,24 @@ class HostCompliance {
       return;
     }
     if (request.path !== this.field("scap_datastream").value.trim()) return;
-    this.resetScap();
+    clearTimeout(request.timer);
+    this.scapRequest = null;
     if (payload.detail) {
       this.text("compliance-scap-status", payload.detail);
     } else {
       const { profiles, sha256, ansible_available: ansibleAvailable } = payload;
-      this.ansibleAvailable = ansibleAvailable;
+      const previousDigest = this.field("scap_sha256").value;
+      const changed = previousDigest && previousDigest !== sha256;
       this.ansibleSupported = payload.ansible_supported;
+      this.ansibleAvailable = ansibleAvailable;
       this.field("scap_sha256").value = sha256;
-      this.setScapProfiles(profiles, request.selected || (profiles.length === 1 ? profiles[0].id : ""));
-      this.text("compliance-scap-status", ansibleAvailable
-        ? "Datastream inspected. Ansible is available on the controller."
-        : `Datastream inspected. ${this.ansibleUnavailableMessage()}`);
+      this.setScapProfiles(profiles, changed ? "" : request.selected || (profiles.length === 1 ? profiles[0].id : ""));
+      const status = changed
+        ? "The datastream digest changed since it was last saved or inspected. Review the profiles and select one again."
+        : "Datastream inspected.";
+      this.text("compliance-scap-status", status + (ansibleAvailable
+        ? " Ansible is available on the controller."
+        : " " + this.ansibleUnavailableMessage()));
     }
     this.setState();
   }
@@ -922,7 +927,10 @@ class HostCompliance {
     if (!card) return;
     card.status.textContent = detail;
     card.controls.replaceChildren();
-    if (!record) return;
+    if (!record) {
+      card.moveToLatest();
+      return;
+    }
     if (card.action !== "assess") this.renderRemediationSummary(card, record);
     if (card.action === "assess" && this.canPreviewFixes(record)) {
       const warning = this.node("p", "compliance-caption", this.el("compliance-result-preview-warning").textContent);
@@ -943,7 +951,7 @@ class HostCompliance {
       this.openSavedRun(this.records.get(record.id) || record);
       this.inventory.showView("compliance");
     }));
-    if (card.action !== "assess") card.moveToLatest();
+    card.moveToLatest();
   }
 
   renderRemediationSummary(card, record) {
@@ -1172,16 +1180,13 @@ class HostCompliance {
     const openscap = this.isOpenScap();
     if (openscap && action !== "assess") return;
     if (this.ansibleBlocked()) {
-      const recheck = this.el("compliance-scap-recheck");
-      this.openSettings(recheck);
-      recheck.focus();
+      const field = this.ansibleSupported === false ? this.field("scap_datastream") : this.el("compliance-scap-recheck");
+      this.showInvalidAssessmentSettings(field, this.ansibleUnavailableMessage());
       return;
     }
     if (openscap && !this.fieldComplete("scap_sha256")) {
       const field = this.fieldComplete("scap_datastream") ? this.el("compliance-scap-inspect") : this.field("scap_datastream");
-      this.openSettings(field);
-      this.text("compliance-status", "Inspect the datastream before scanning.");
-      field.focus();
+      this.showInvalidAssessmentSettings(field, "Inspect the datastream before scanning.");
       return;
     }
     if (this.baselineId === "remote" && (action !== "assess" || !this.projects.ready || this.projects.preparation)) {
@@ -1412,8 +1417,7 @@ class HostCompliance {
     if (type === "user.message.rejected") return payload.detail;
     if (projectPreparation) {
       if (projectPreparation.error) return projectPreparation.error;
-      return this.pendingAssessment ? "Checking the prepared profile before the assessment…"
-        : "Project preparation finished. Review its ready status above.";
+      return "Project preparation finished. Review its ready status above.";
     }
     const run = this.run?.messageId === payload.message_id ? this.run : null;
     const outcomes = { failed: "failed", blocked: "was blocked", interrupted: "was interrupted", incomplete: "is incomplete" };

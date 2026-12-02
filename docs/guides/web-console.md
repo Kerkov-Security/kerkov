@@ -401,8 +401,10 @@ returns to Compliance with the saved host selected. **Scan host** opens
 Conversation with the assessment. Kerkov uses the sole recorded host when
 available. If there are multiple hosts or SSH endpoints, choose one in
 Conversation. If the engagement has no host, enter its hostname or IP address
-there and Kerkov records it for you. SSH access lookup, preparation, approvals,
-progress and Stop stay in Conversation. Choose **View assessment results**
+there and Kerkov records it for you. SSH access lookup, scan approvals,
+progress and Stop stay in Conversation. If a community profile needs preparation,
+Kerkov opens **Customize** so you can review and approve the download there.
+Choose **View assessment results**
 there when the assessment ends to open the saved report in Compliance.
 The workspace lists each normalized
 IP/domain host once, preferring its asset record when both roles exist.
@@ -559,12 +561,12 @@ Selecting a saved preview restores its original profile source path. The reviewe
 snapshot remains evidence; substituting that snapshot path would change the plan
 signature and prevent applying the preview.
 
-Actions run in **Compliance**, with progress, approvals, Stop and evidence in the
-panel. They reuse the shared execution loop and current approval mode. Workflow
-instructions and results are saved as context in the same engagement, so a later
-chat message can ask about the outcome without repeating the host or evidence.
-They do not appear as chat bubbles, including after resume. One run executes at a
-time; the conversation composer becomes available again when the workflow ends.
+Workflows reuse the shared execution loop and current approval mode. When a
+workflow opens in Conversation, tool activity and assistant replies are visible
+during the run. Its internal prompts and replies are saved as context for the
+model and are hidden in the restored transcript. Open **Run details** or saved
+assessment history to review the durable evidence. The conversation composer
+becomes available again when the workflow ends.
 The status line under the actions reports the saved outcome when a run ends, for
 example **Assessment failed:** with the reason, rather than a generic finish.
 
