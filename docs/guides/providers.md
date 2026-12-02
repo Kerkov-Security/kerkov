@@ -82,3 +82,25 @@ per-response output by `MAX_RESPONSE_TOKENS`; compaction runs at
 `COMPACTION_THRESHOLD_PCT` (65%) of the budget. Raise these for longer
 conversations, within the selected model's limits and your cost budget. What
 survives compaction is covered under [Memory](memory.md).
+
+## Prompt caching
+
+Every call re-sends the whole conversation. Providers that cache prompts read
+an unchanged start of the prompt from their cache, which bills those tokens at
+a fraction of the input price and returns the first token sooner. It changes
+cost and speed, not what the model sees or how large the context is.
+
+Each turn's token line shows the cached share when the provider reports it,
+for example `Tokens: 98412 in (96100 cached, 97%), 640 out, 99052 total`; the
+web console shows it as **Cached** under **Session context**. Providers that
+do not report cache reads (Ollama, and OpenAI-compatible servers that omit
+`prompt_tokens_details.cached_tokens`) show the plain line or **Not reported**,
+never zero. `/usage` totals cache reads and writes for an engagement.
+
+When a call reads markedly fewer tokens from the cache than the previous call
+to the same model, Kerkov reports that the **cache read dropped** and by how
+many tokens. The report states the observed drop, not its cause or its cost:
+a change early in the prompt or an expired cache entry (providers keep cached
+prefixes only for a few minutes without use) can produce it, and the call's
+token line shows how much of the prompt was still cached. The call after a compaction is not reported, since compaction
+rewrites history by design.

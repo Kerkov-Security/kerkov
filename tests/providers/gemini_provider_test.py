@@ -216,6 +216,7 @@ def test_thinking_and_cached_usage_can_be_priced(tmp_path, streaming):
         "total_tokens": 150,
         "cache_read_tokens": 60,
         "cache_creation_tokens": 0,
+        "cache_reported": True,
     }
     store = EngagementStore(tmp_path)
     store.start_engagement(

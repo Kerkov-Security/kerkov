@@ -211,7 +211,8 @@ class AnthropicProvider(BaseLLMProvider):
         if not message.usage:
             return None
         input_tokens = message.usage.input_tokens or 0
-        cache_read = getattr(message.usage, "cache_read_input_tokens", 0) or 0
+        reported_read = getattr(message.usage, "cache_read_input_tokens", None)
+        cache_read = reported_read or 0
         cache_creation = getattr(message.usage, "cache_creation_input_tokens", 0) or 0
         prompt_tokens = input_tokens + cache_read + cache_creation
         completion_tokens = message.usage.output_tokens or 0
@@ -221,6 +222,7 @@ class AnthropicProvider(BaseLLMProvider):
             total_tokens=prompt_tokens + completion_tokens,
             cache_read_tokens=cache_read,
             cache_creation_tokens=cache_creation,
+            cache_reported=reported_read is not None,
         )
 
     def _convert_messages(self, messages: List[Message]) -> List[Dict[str, Any]]:

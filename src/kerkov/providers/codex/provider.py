@@ -654,11 +654,15 @@ class CodexProvider(BaseLLMProvider):
         input_tokens = int(usage.get("input_tokens", 0) or 0)
         output_tokens = int(usage.get("output_tokens", 0) or 0)
         total_tokens = int(usage.get("total_tokens", input_tokens + output_tokens) or 0)
+        details = usage.get("input_tokens_details")
+        cached = details.get("cached_tokens") if isinstance(details, dict) else None
 
         return TokenUsage(
             prompt_tokens=input_tokens,
             completion_tokens=output_tokens,
             total_tokens=total_tokens,
+            cache_read_tokens=int(cached or 0),
+            cache_reported=cached is not None,
         )
 
     @staticmethod

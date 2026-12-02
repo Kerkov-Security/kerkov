@@ -7,7 +7,7 @@ import time
 import uuid
 from typing import Any, ContextManager, Optional
 
-from kerkov.core.conversation_engine import OutputSink
+from kerkov.core.conversation_engine import OutputSink, cache_miss_message
 from kerkov.models.basic_models import TokenUsage
 from kerkov.tools.base_tool import ToolResult
 from kerkov.web.runtime.events import WebEventBus
@@ -174,5 +174,17 @@ class WebOutputSink(OutputSink):
                 "prompt_tokens": usage.prompt_tokens,
                 "completion_tokens": usage.completion_tokens,
                 "total_tokens": usage.total_tokens,
+                "cache_read_tokens": usage.cache_read_tokens,
+                "cache_creation_tokens": usage.cache_creation_tokens,
+                "cache_reported": usage.cache_reported,
+            },
+        )
+
+    def cache_miss(self, dropped_tokens: int) -> None:
+        self._bus.emit(
+            "token.cache_miss",
+            {
+                "dropped_tokens": dropped_tokens,
+                "message": cache_miss_message(dropped_tokens),
             },
         )

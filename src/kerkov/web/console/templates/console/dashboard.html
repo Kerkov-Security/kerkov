@@ -33,7 +33,7 @@
     <script src="{% static 'console/htb.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/mcp.css' %}?v=2">
     <script src="{% static 'console/mcp.js' %}?v=3" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=33" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=34" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -400,6 +400,7 @@
                     <div><dt>Model</dt><dd id="provider-state">Waiting</dd></div>
                     <div><dt>Approval</dt><dd id="approval-state">Normal</dd></div>
                     <div><dt>Tokens</dt><dd id="token-state">0</dd></div>
+                    <div><dt>Cached</dt><dd id="cache-state" title="Prompt tokens the provider read from its cache on the last call">—</dd></div>
                   </dl>
                   <div class="approval-picker" id="approval-picker" role="group" aria-label="Approval mode">
                     {% for approval in approval_modes %}

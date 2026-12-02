@@ -12,6 +12,7 @@ const approvalTray = document.querySelector("#approval-tray");
 const approvalList = document.querySelector("#approval-list");
 const approvalOptions = Array.from(document.querySelectorAll(".approval-option"));
 const tokenState = document.querySelector("#token-state");
+const cacheState = document.querySelector("#cache-state");
 const workspaceTitle = document.querySelector("#workspace-title");
 const modeButtons = Array.from(document.querySelectorAll(".mode-chip"));
 const ctfObjectiveState = document.querySelector("#ctf-objective-state");
@@ -148,7 +149,7 @@ const engagementPanel = new EngagementPanel({
     requestedApprovalMode = null;
     approvalState.textContent = idleApprovalState;
     renderApprovalPicker();
-    tokenState.textContent = "0";
+    resetTokenUsage();
     resumedSavedHistory = Boolean(payload.messages?.length) || (payload.before !== null && payload.before !== undefined);
     renderSavedHistory(payload);
     appendActivity("Engagement resumed", false, `Saved model: ${payload.saved_model}. Your currently selected model remains active. Token usage starts from this resume.`);
@@ -449,6 +450,26 @@ function isFollowingLatest() {
     return followingLatest;
   }
   return stream.scrollHeight - stream.scrollTop - stream.clientHeight < 48;
+}
+
+function showTokenUsage(usage) {
+  tokenState.textContent = Number(usage.total_tokens || 0).toLocaleString();
+  if (!usage.cache_reported) {
+    cacheState.textContent = "Not reported";
+    return;
+  }
+  const cached = Number(usage.cache_read_tokens || 0);
+  const share = Math.floor((cached * 100) / Math.max(Number(usage.prompt_tokens || 0), 1));
+  cacheState.textContent = `${cached.toLocaleString()} (${share}%)`;
+}
+
+function showCacheReadDrop(payload) {
+  appendActivity("Cache read dropped", false, payload.message);
+}
+
+function resetTokenUsage() {
+  tokenState.textContent = "0";
+  cacheState.textContent = "—";
 }
 
 function appendActivity(text, idle = false, detail = "", failed = false) {
@@ -932,7 +953,8 @@ function handleSocketEvent(data) {
     if (!pendingSubmission?.workflow || payload.message_id !== pendingSubmission.id) return;
     inventoryPanel.compliance.handleWorkflowEvent(payload.event_type, payload.payload || {});
     if (payload.event_type === "tool.result") inventoryPanel.refresh();
-    if (payload.event_type === "token.usage") tokenState.textContent = Number(payload.payload.total_tokens || 0).toLocaleString();
+    if (payload.event_type === "token.usage") showTokenUsage(payload.payload);
+    if (payload.event_type === "token.cache_miss") showCacheReadDrop(payload.payload || {});
     return;
   }
   inventoryPanel.compliance.handleEvent(data.type, payload);
@@ -1169,7 +1191,12 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "token.usage") {
-    tokenState.textContent = Number(payload.total_tokens || 0).toLocaleString();
+    showTokenUsage(payload);
+    return;
+  }
+
+  if (data.type === "token.cache_miss") {
+    showCacheReadDrop(payload);
     return;
   }
 
@@ -1192,7 +1219,7 @@ function handleSocketEvent(data) {
     syncControls();
     inventoryPanel.refresh();
     setMode(payload.to, payload.name);
-    tokenState.textContent = "0";
+    resetTokenUsage();
     resumedSavedHistory = false;
     stream.replaceChildren();
     appendCommandReply(`Mode switched to ${payload.name}`, {
@@ -1210,7 +1237,7 @@ function handleSocketEvent(data) {
     scriptsPanel.reset();
     syncControls();
     inventoryPanel.refresh();
-    tokenState.textContent = "0";
+    resetTokenUsage();
     resumedSavedHistory = false;
     stream.replaceChildren();
     appendCommandReply("Conversation cleared", { body: "History and approvals granted this session were reset." });

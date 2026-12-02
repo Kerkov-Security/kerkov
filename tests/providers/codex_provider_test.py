@@ -64,6 +64,30 @@ class CodexProviderTest(unittest.TestCase):
             account_id="test-account",
         )
 
+    def test_usage_breaks_out_cached_input_tokens(self):
+        usage = self._provider()._extract_usage(
+            {
+                "usage": {
+                    "input_tokens": 1000,
+                    "output_tokens": 20,
+                    "total_tokens": 1020,
+                    "input_tokens_details": {"cached_tokens": 900},
+                }
+            }
+        )
+
+        self.assertEqual(usage.prompt_tokens, 1000)
+        self.assertEqual(usage.cache_read_tokens, 900)
+        self.assertTrue(usage.cache_reported)
+
+    def test_usage_without_input_details_leaves_cache_unreported(self):
+        usage = self._provider()._extract_usage(
+            {"usage": {"input_tokens": 1000, "output_tokens": 20}}
+        )
+
+        self.assertEqual(usage.cache_read_tokens, 0)
+        self.assertFalse(usage.cache_reported)
+
     def test_complete_payload_preserves_optional_tool_arguments(self):
         from kerkov.tools.compliance_scan_tool import ComplianceScanTool
 
