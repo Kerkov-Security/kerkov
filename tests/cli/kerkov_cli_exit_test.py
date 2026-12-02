@@ -36,9 +36,9 @@ class KerkovCliExitTest(unittest.TestCase):
             "No active engagement has been saved yet, so there is no resume command.",
         )
 
-    @patch("kerkov.cli.kerkov_cli.console")
-    def test_print_resume_command_uses_shared_message(self, mock_console):
+    def test_print_resume_command_uses_shared_message(self):
         cli = self._create_cli_with_engagement("abc123")
+        mock_console = cli.console = MagicMock()
 
         cli.print_resume_command()
 
@@ -46,9 +46,9 @@ class KerkovCliExitTest(unittest.TestCase):
             "[dim]Resume this session with: uv run kerkov --resume abc123[/dim]"
         )
 
-    @patch("kerkov.cli.kerkov_cli.console")
-    def test_print_resume_command_is_idempotent(self, mock_console):
+    def test_print_resume_command_is_idempotent(self):
         cli = self._create_cli_with_engagement("abc123")
+        mock_console = cli.console = MagicMock()
 
         cli.print_resume_command()
         cli.print_resume_command()
@@ -101,7 +101,7 @@ class ShutdownAgentsTest(unittest.TestCase):
                 parent_depth=0,
             )
             await asyncio.sleep(0)
-            with patch("kerkov.cli.kerkov_cli.console") as mock_console:
+            with patch.object(cli, "console", create=True) as mock_console:
                 await cli.shutdown_agents()
                 printed.extend(
                     str(call.args[0]) for call in mock_console.print.call_args_list
@@ -117,7 +117,7 @@ class ShutdownAgentsTest(unittest.TestCase):
     def test_shutdown_is_silent_when_no_agents_are_running(self):
         async def scenario():
             cli = self._create_cli()
-            with patch("kerkov.cli.kerkov_cli.console") as mock_console:
+            with patch.object(cli, "console", create=True) as mock_console:
                 await cli.shutdown_agents()
                 return mock_console.print.call_count
 

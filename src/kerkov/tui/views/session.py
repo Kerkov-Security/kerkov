@@ -3,11 +3,33 @@
 from __future__ import annotations
 
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical
+from textual.widgets import Static
 
+from kerkov.tui.runtime.store import TranscriptStore
 from kerkov.tui.slots import PROMPT_ABOVE, PROMPT_STATUS, Slot
 from kerkov.tui.widgets.prompt import PromptBox
 from kerkov.tui.widgets.sidebar import Sidebar
+from kerkov.tui.widgets.transcript import Transcript
+
+
+class JumpToLatest(Static):
+    """Shown while the reader is scrolled up; `end` or a click jumps back."""
+
+    DEFAULT_CSS = """
+    JumpToLatest {
+        dock: bottom;
+        width: auto;
+        height: 1;
+        offset-x: 100%;
+        margin-right: 2;
+        color: $text-muted;
+        display: none;
+    }
+    """
+
+    def on_click(self) -> None:
+        self.app.run_action("jump_to_latest")
 
 
 class SessionView(Horizontal):
@@ -20,29 +42,42 @@ class SessionView(Horizontal):
         height: 1fr;
         padding: 0 1;
     }
-    SessionView #transcript {
-        height: 1fr;
-    }
     SessionView.narrow #session-main {
         padding: 0;
     }
+    SessionView #transcript-pane {
+        height: 1fr;
+    }
     """
+
+    def __init__(self, store: TranscriptStore, **kwargs: object) -> None:
+        super().__init__(**kwargs)  # type: ignore[arg-type]
+        self._store = store
 
     def compose(self) -> ComposeResult:
         with Vertical(id="session-main"):
-            yield VerticalScroll(id="transcript")
+            with Vertical(id="transcript-pane"):
+                yield Transcript(self._store, id="transcript")
+                yield JumpToLatest("Jump to latest ↓", markup=False)
             yield Slot(PROMPT_ABOVE)
             yield PromptBox(id="session-prompt")
             yield Slot(PROMPT_STATUS)
         yield Sidebar()
+
+    def on_mount(self) -> None:
+        self.watch(self.transcript, "scroll_y", self._update_jump_hint)
+
+    def _update_jump_hint(self) -> None:
+        transcript = self.transcript
+        self.query_one(JumpToLatest).display = not transcript.is_following
 
     @property
     def prompt(self) -> PromptBox:
         return self.query_one(PromptBox)
 
     @property
-    def transcript(self) -> VerticalScroll:
-        return self.query_one("#transcript", VerticalScroll)
+    def transcript(self) -> Transcript:
+        return self.query_one(Transcript)
 
     @property
     def sidebar(self) -> Sidebar:
