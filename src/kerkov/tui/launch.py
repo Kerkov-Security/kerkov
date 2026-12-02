@@ -60,6 +60,7 @@ def run_tui(options: TuiLaunchOptions, console: Optional[Console] = None) -> int
         key_overrides=load_user_setting(KEYBINDINGS_SETTING),
         sidebar_preference=load_user_setting(SIDEBAR_SETTING),
         theme=load_user_setting(THEME_SETTING),
+        splash=True,
         host=host,
     )
     result = app.run(mouse=config.tui_mouse)

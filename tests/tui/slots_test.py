@@ -67,7 +67,7 @@ class SlotWidgetTest(unittest.TestCase):
 
         asyncio.run(scenario())
 
-    def test_builtin_home_footer_shows_the_status(self):
+    def test_builtin_home_footer_shows_the_keys(self):
         async def scenario():
             app = KerkovTui(
                 StatusState(provider="gemini", model="g-2"), show_launch_notice=False
@@ -75,8 +75,8 @@ class SlotWidgetTest(unittest.TestCase):
             async with app.run_test(size=(140, 40)):
                 slot = next(s for s in app.query(Slot) if s.slot_name == HOME_FOOTER)
                 text = str(slot.children[0].render())
-                self.assertIn("gemini g-2", text)
-                self.assertIn("PURPLE", text)
+                self.assertIn("ctrl+p commands", text)
+                self.assertIn(f"{app.leader_key} leader", text)
 
         asyncio.run(scenario())
 
