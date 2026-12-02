@@ -11,7 +11,13 @@ from textual.widgets import Markdown, Static
 from textual.widgets.markdown import MarkdownStream
 
 from kerkov.tui.runtime.console import markup_text
-from kerkov.tui.runtime.store import AssistantRow, NoticeRow, TurnFooterRow, UserRow
+from kerkov.tui.runtime.store import (
+    AssistantRow,
+    NoticeRow,
+    ReportRow,
+    TurnFooterRow,
+    UserRow,
+)
 
 
 class UserMessageRow(Static):
@@ -191,3 +197,38 @@ class TurnFooterWidget(Static):
     def __init__(self, row: TurnFooterRow) -> None:
         super().__init__(footer_text(row), markup=False)
         self.row = row
+
+
+class AgentReportRow(Vertical):
+    """A card for a delegated agent's delivered report, as the model saw it."""
+
+    DEFAULT_CSS = """
+    AgentReportRow {
+        height: auto;
+        background: $surface;
+        border-left: tall $secondary;
+        padding: 0 1;
+        margin: 1 0 0 1;
+    }
+    AgentReportRow .report-title {
+        text-style: bold;
+    }
+    AgentReportRow Markdown {
+        margin: 0;
+        padding: 0;
+        background: transparent;
+    }
+    """
+
+    def __init__(self, row: ReportRow) -> None:
+        super().__init__()
+        self.row = row
+
+    def compose(self) -> ComposeResult:
+        yield Static(
+            f"◆ {self.row.agent} reported [{self.row.status}]",
+            classes="report-title",
+            markup=False,
+        )
+        _, _, body = self.row.text.partition("\n")
+        yield Markdown(body)

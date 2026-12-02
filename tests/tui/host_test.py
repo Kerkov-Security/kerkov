@@ -577,7 +577,7 @@ class ApprovalPromptTest(unittest.TestCase):
         async def body(app, host, pilot):
             await pilot.press(*"echo it", "enter")
             await _wait_for_approval(app, pilot)
-            approval = app.query_one(ApprovalPrompt)
+            approval = app.session_view.query_one(ApprovalPrompt)
             options = approval.options
             screen_height = app.screen.size.height
             self.assertGreater(options.region.height, 0)

@@ -308,3 +308,16 @@ def approval_commands() -> list[TuiCommand]:
             key="shift+tab",
         ),
     ]
+
+
+def agent_commands() -> list[TuiCommand]:
+    return [
+        TuiCommand(
+            id="activity.toggle",
+            title="Agents and processes",
+            group="Agents",
+            action="toggle_activity",
+            help="Open the activity drawer; enter on an agent opens its view.",
+            leader_key="a",
+        ),
+    ]

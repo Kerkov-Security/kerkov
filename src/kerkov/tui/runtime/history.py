@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Iterable, Optional
 
 from kerkov.core.conversation_engine import formatted_tool_result_success
@@ -12,6 +13,7 @@ from kerkov.tui.runtime.console import markup_text
 from kerkov.tui.runtime.store import (
     AssistantRow,
     NoticeRow,
+    ReportRow,
     Row,
     ToolRow,
     ToolState,
@@ -21,6 +23,20 @@ from kerkov.tui.runtime.store import (
 
 ERROR_PREFIX = "Error: "
 DENIED_PREFIX = "User denied"
+# The first line `format_report_for_injection` writes for a delivered report.
+REPORT_HEADER = re.compile(
+    r"^Agent (?P<agent>.+?) \((?P<profile>[^,]+), id: (?P<id>[\w-]+).*?\) "
+    r"reported \[(?P<status>[\w-]+)\]\."
+)
+
+
+def report_header(content: str) -> Optional[tuple[str, str]]:
+    """(agent label, status) when `content` is a delivered agent report."""
+    match = REPORT_HEADER.match(content)
+    if match is None:
+        return None
+    label = f"{match['agent']} ({match['id']}, {match['profile']})"
+    return label, match["status"]
 
 
 def rows_from_history(store: TranscriptStore, messages: Iterable[Message]) -> list[Row]:
@@ -46,7 +62,18 @@ def rows_from_history(store: TranscriptStore, messages: Iterable[Message]) -> li
             )
             continue
         if message.role == "user":
-            if message.content.strip():
+            report = report_header(message.content)
+            if report is not None:
+                agent, status = report
+                rows.append(
+                    ReportRow(
+                        store.next_id(),
+                        agent=agent,
+                        status=status,
+                        text=message.content,
+                    )
+                )
+            elif message.content.strip():
                 rows.append(UserRow(store.next_id(), text=message.content))
         elif message.role == "assistant":
             if message.content.strip():
