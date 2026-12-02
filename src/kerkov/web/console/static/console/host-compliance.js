@@ -95,6 +95,7 @@ class HostCompliance {
     this.el("compliance-page-previous").addEventListener("click", () => this.stepControlsPage(-1));
     this.el("compliance-page-next").addEventListener("click", () => this.stepControlsPage(1));
     this.el("compliance-controls-retry").addEventListener("click", () => {
+      this.el("compliance-controls").closest("[role=region]").focus();
       this.controlsKey = null;
       this.renderControlRows(this.controlsPage);
     });
@@ -1576,15 +1577,18 @@ class HostCompliance {
     return cell;
   }
 
-  impactBand(impact) {
+  impactBand(control) {
+    if (control.severity) return control.severity;
+    const impact = control.impact;
     if (impact == null) return "unknown";
+    if (impact < 0.01) return "none";
     return impact >= 0.7 ? "high" : impact >= 0.4 ? "medium" : "low";
   }
 
-  impactCell(impact) {
-    const band = this.impactBand(impact);
+  impactCell(control) {
+    const band = this.impactBand(control);
     const label = band[0].toUpperCase() + band.slice(1);
-    return this.node("td", "compliance-impact", impact == null ? label : `${label} · ${impact}`);
+    return this.node("td", "compliance-impact", control.impact == null ? label : `${label} · ${control.impact}`);
   }
 
   requestControls() {
@@ -1638,22 +1642,31 @@ class HostCompliance {
       this.controlsDebounce = setTimeout(() => this.requestControls(), 200);
     }
     const result = complete ? this.controlsResult || (!this.inventory.connected ? { detail: "Connection lost. Reconnect and retry loading checks." } : null) : null;
-    const controls = complete ? result?.controls || [] : this.savedRun?.controls || [];
+    const useSummary = !complete || !!result?.detail;
+    const controls = useSummary ? this.savedRun?.controls || [] : result?.controls || [];
     const assessmentOnly = this.savedRun?.request.action === "assess";
     const latestPhase = this.assessmentPhase(this.savedRun);
     this.el("compliance-impact-heading").hidden = false;
     this.el("compliance-before-heading").textContent = assessmentOnly ? "Result" : "Before";
     this.el("compliance-after-heading").hidden = !!assessmentOnly;
-    const visible = complete ? controls : controls.filter(control => {
+    const visible = !useSummary ? controls : controls.filter(control => {
       const latest = this.controlOutcome(control, latestPhase);
-      return (impact === "all" || this.impactBand(control.impact) === impact) &&
+      return (impact === "all" || this.impactBand(control) === impact) &&
         (filter === "all" || (filter === "unresolved" ? !["passed", "outside_profile"].includes(latest) : latest === filter)) &&
         [control.control_id, control.title, control.profile].join(" ").toLowerCase().includes(search);
     });
-    if (!complete && sort !== "priority") visible.sort((a, b) => {
-      if (sort.startsWith("impact_")) return (a.impact == null) - (b.impact == null) || ((a.impact || 0) - (b.impact || 0)) * (sort === "impact_desc" ? -1 : 1);
-      return String(a[sort] || a.control_id).localeCompare(String(b[sort] || b.control_id));
-    });
+    if (useSummary && sort !== "priority") {
+      const severities = { info: 0, low: 1, medium: 2, high: 3 };
+      const rank = control => control.severity ? severities[control.severity] : control.impact;
+      visible.sort((a, b) => {
+        if (sort.startsWith("impact_")) {
+          const left = rank(a);
+          const right = rank(b);
+          return (left == null) - (right == null) || ((left || 0) - (right || 0)) * (sort === "impact_desc" ? -1 : 1);
+        }
+        return String(a[sort] || a.control_id).localeCompare(String(b[sort] || b.control_id));
+      });
+    }
     this.el("compliance-controls").replaceChildren(...visible.map(control => {
       const row = this.node("tr", "", "");
       const title = this.node("td", "", "");
@@ -1666,7 +1679,7 @@ class HostCompliance {
       title.append(button);
       if (complete) title.append(this.node("span", "compliance-control-identity", `${control.control_id} · ${control.profile}`));
       row.append(title);
-      row.append(this.impactCell(control.impact));
+      row.append(this.impactCell(control));
       if (assessmentOnly) {
         const latest = this.controlOutcome(control, latestPhase);
         row.append(this.outcomeCell(latest));
@@ -1685,7 +1698,8 @@ class HostCompliance {
       const loaded = !!result && !result.detail;
       const matched = result?.matched || 0;
       const start = matched ? (result.page - 1) * result.page_size + 1 : 0;
-      this.text("compliance-filter-notice", result?.detail || result?.notice || (!loaded ? "Searching complete saved evidence…" : matched ? "Select a check to review its saved evidence." : "No checks match these filters."));
+      const failureNotice = result?.detail && (controls.length ? `${result.detail} Showing ${visible.length} of ${controls.length} checks from the saved summary.` : result.detail);
+      this.text("compliance-filter-notice", failureNotice || result?.notice || (!loaded ? "Searching complete saved evidence…" : matched ? "Select a check to review its saved evidence." : "No checks match these filters."));
       this.text("compliance-page-summary", loaded ? `${start}–${matched ? start + controls.length - 1 : 0} of ${matched} matching checks · ${result.total} total` : "");
       this.text("compliance-page-number", loaded ? `Page ${result.page} of ${result.pages}` : "");
       const previous = this.el("compliance-page-previous");
