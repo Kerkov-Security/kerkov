@@ -628,7 +628,13 @@ def test_results_keep_outcome_labels_distinct_and_show_impact_bands(dashboard):
         page.locator("#compliance-controls tr").nth(7).locator(".compliance-impact")
     ).to_have_text("Unknown")
     impact = page.locator("#compliance-control-impact")
-    for band, count in (("high", 1), ("medium", 5), ("low", 1), ("unknown", 1)):
+    for band, count in (
+        ("high", 1),
+        ("medium", 5),
+        ("low", 0),
+        ("none", 1),
+        ("unknown", 1),
+    ):
         impact.select_option(band)
         cells = page.locator("#compliance-controls .compliance-impact")
         expect(cells).to_have_count(count)

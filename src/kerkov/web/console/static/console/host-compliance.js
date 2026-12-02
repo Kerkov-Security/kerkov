@@ -1647,6 +1647,7 @@ class HostCompliance {
     const assessmentOnly = this.savedRun?.request.action === "assess";
     const latestPhase = this.assessmentPhase(this.savedRun);
     this.el("compliance-impact-heading").hidden = false;
+    this.text("compliance-impact-heading", this.savedRun?.request.scan.openscap ? "Severity" : "Impact");
     this.el("compliance-before-heading").textContent = assessmentOnly ? "Result" : "Before";
     this.el("compliance-after-heading").hidden = !!assessmentOnly;
     const visible = !useSummary ? controls : controls.filter(control => {
