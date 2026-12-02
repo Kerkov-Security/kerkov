@@ -95,11 +95,12 @@ def _usage(out: int) -> TokenUsage:
 
 
 @contextlib.contextmanager
-def _isolated(tmp: Path) -> Iterator[ConfigManager]:
+def _isolated(tmp: Path, kb: bool = False) -> Iterator[ConfigManager]:
     config = ConfigManager(
         GOOGLE_API_KEY="test",
         MCP_ENABLED=False,
-        KB_ENABLED=False,
+        KB_ENABLED=kb,
+        KB_EMBEDDINGS=False,
         WORKSPACE_DIR=str(tmp / "workspaces"),
         USER_APPROVALS_PATH=str(tmp / "approvals.yaml"),
         HTTP_PROFILES_PATH=str(tmp / "missing-http-profiles.yaml"),
@@ -650,3 +651,81 @@ class ApprovalModeTest(unittest.TestCase):
             self.assertEqual(app.status.approval_mode, "yolo")
 
         _run([], body)
+
+
+class SidebarSummaryTest(unittest.TestCase):
+    def test_summary_refreshes_after_a_turn(self):
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp), kb=True):
+            host = _create_mock_host(Path(tmp), [LLMResponse(content="hi", model="m")])
+
+            async def scenario() -> None:
+                app = KerkovTui(
+                    host=host, save_setting=MagicMock(), show_launch_notice=False
+                )
+                async with app.run_test(size=(150, 40)) as pilot:
+                    await pilot.pause()
+                    self.assertFalse(app.status.summary.ledger_available)
+                    await pilot.press(*"hello", "enter")
+                    await _wait_idle(app, pilot)
+                    summary = app.status.summary
+                    self.assertTrue(summary.ledger_available)
+                    self.assertIn("zap", dict(summary.services))
+                    self.assertIsNone(summary.cost)
+                    host._knowledge_base.close()
+
+            asyncio.run(scenario())
+
+    def test_a_late_read_from_a_cleared_engagement_is_discarded(self):
+        from kerkov.tui.runtime import host as host_module
+
+        real_counts = host_module.ledger_counts
+        stale = (True, (("hosts", 3),), ())
+        gate = asyncio.Event()
+        entered = asyncio.Event()
+        calls = 0
+
+        async def first_read_is_slow(ledger):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                entered.set()
+                await gate.wait()
+                return stale
+            return await real_counts(ledger)
+
+        with (
+            TemporaryDirectory() as tmp,
+            _isolated(Path(tmp), kb=True),
+            patch.object(host_module, "ledger_counts", first_read_is_slow),
+        ):
+            host = _create_mock_host(Path(tmp), [LLMResponse(content="hi", model="m")])
+
+            async def scenario() -> None:
+                app = KerkovTui(
+                    host=host, save_setting=MagicMock(), show_launch_notice=False
+                )
+                async with app.run_test(size=(150, 40)) as pilot:
+                    await pilot.pause()
+                    while app.starting:
+                        await pilot.pause(0.05)
+                    await pilot.press(*"hello", "enter")
+                    await asyncio.wait_for(entered.wait(), 5)
+                    old_engagement = app.status.engagement_id
+                    app.active_prompt.text = "/clear"
+                    await pilot.press("enter")
+                    for _ in range(100):
+                        await pilot.pause(0.05)
+                        if calls >= 3 and not host.running:
+                            break
+                    self.assertNotEqual(
+                        host.engagement_store.engagement_id, old_engagement
+                    )
+                    cleared = app.status.summary
+                    gate.set()
+                    await _wait_idle(app, pilot)
+                    self.assertEqual(app.status.summary, cleared)
+                    self.assertNotIn(("hosts", 3), app.status.summary.ledger_counts)
+                    if host._knowledge_base is not None:
+                        host._knowledge_base.close()
+
+            asyncio.run(scenario())

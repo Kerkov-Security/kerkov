@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 from kerkov.core.session.modes import ModeType
+from kerkov.tui.runtime.summary import EngagementSummary
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class StatusState:
     context_limit: Optional[int] = None
     agents_running: int = 0
     processes_running: int = 0
+    summary: EngagementSummary = EngagementSummary()
 
     def with_changes(self, **changes: Any) -> "StatusState":
         """A copy with `changes` applied."""

@@ -52,6 +52,9 @@ def status_right(status: StatusState) -> str:
     pct = status.context_pct
     if pct is not None and status.context_tokens:
         parts.append(f"{pct}% context")
+    cost = status.summary.cost
+    if cost is not None:
+        parts.append(cost.removesuffix(" spent"))
     parts.append("ctrl+p commands")
     return " · ".join(parts)
 
