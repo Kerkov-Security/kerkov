@@ -163,7 +163,7 @@ class AnsibleToolTest(unittest.TestCase):
         self.assertEqual(payload["totals"]["unreachable"], 1)
         self.assertEqual(payload["exit_code"], 4)
         self.assertEqual(
-            result.error, "Ansible reported 1 unreachable host. See the saved log."
+            result.error, "Ansible reported 1 unreachable result. See the saved log."
         )
 
     def test_failed_task_error_reports_the_failure_count(self):

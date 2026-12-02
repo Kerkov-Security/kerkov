@@ -49,15 +49,20 @@ def test_disabled_runtime_never_prepares_or_executes(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize(
+    "observed_version,accepted", [("9.6", True), ("90.1", False), ("9", False)]
+)
 def test_collection_uses_arf_benchmark_metadata_for_control_reviews_and_exports(
-    tmp_path,
+    tmp_path, observed_version, accepted
 ):
     raw = (Path(__file__).parent / "fixtures/openscap-arf.xml").read_bytes()
     root = etree.fromstring(raw)
     result = next(root.iter("{http://checklists.nist.gov/xccdf/1.2}TestResult"))
     profile = result.find("{http://checklists.nist.gov/xccdf/1.2}profile").get("idref")
     params = _create_mock_params()
-    settings = params.openscap.model_copy(update={"profile_id": profile})
+    settings = params.openscap.model_copy(
+        update={"profile_id": profile, "distribution": "RedHat", "version": "9.*"}
+    )
     params = params.model_copy(update={"openscap": settings})
     artifacts = tmp_path / "artifacts/ansible/run"
     evidence = artifacts / "openscap/selected_asset"
@@ -70,7 +75,7 @@ def test_collection_uses_arf_benchmark_metadata_for_control_reviews_and_exports(
                 "inventory_alias": "selected_asset",
                 "inventory_address": params.host,
                 "distribution": settings.distribution,
-                "distribution_version": settings.version,
+                "distribution_version": observed_version,
                 "content_sha256": settings.sha256,
                 "profile_id": profile,
                 "scanner_exit_code": 0,
@@ -79,9 +84,15 @@ def test_collection_uses_arf_benchmark_metadata_for_control_reviews_and_exports(
         )
     )
 
+    if not accepted:
+        with pytest.raises(ValueError, match="does not match the approved assessment"):
+            _collect(tmp_path, params, settings, artifacts)
+        return
+
     with patch("kerkov.core.compliance.openscap.MAX_REPORT_BYTES", len(raw) - 1):
         summary = _collect(tmp_path, params, settings, artifacts)
 
+    assert summary["platform"] == {"distribution": "RedHat", "version": "9.6"}
     assert summary["format"] == "arf"
     assert summary["benchmark_version"] == "0.1.82"
     assert summary["controls"][0]["title"] == "Check account configuration"

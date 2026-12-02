@@ -363,7 +363,7 @@ class AnsibleTool(BaseTool):
                 f"{count} {label}{'s' if count != 1 else ''}"
                 for count, label in (
                     (totals["failures"], "failed task"),
-                    (totals["unreachable"], "unreachable host"),
+                    (totals["unreachable"], "unreachable result"),
                 )
                 if count
             ]

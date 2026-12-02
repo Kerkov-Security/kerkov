@@ -419,7 +419,7 @@ COMMAND_SPECS: List[CommandSpec] = [
             ],
             details=(
                 f"Available workflows: {', '.join(workflow_names())}. Each "
-                "declares the team role it is designed for; running one in a "
+                "declares the team roles it supports; running one in a "
                 "different mode only warns, because /mode starts a new "
                 "engagement. `assess` and `preview` prompt for a recorded asset, "
                 "a baseline and SSH settings (prefilled from recorded SSH "

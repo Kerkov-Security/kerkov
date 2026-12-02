@@ -287,11 +287,11 @@ tool-execution loop with operator approval.
   `user.message.stop`. A racing completion is discarded with its usage recorded
   as side spend, except one carrying a stop-exempt `report`, whose findings still
   win. `/clear`, `clear` and `/mode` are not stoppable.
-- `core/workflows/`: both front ends read `WORKFLOW_DEFINITIONS` (role, static
+- `core/workflows/`: both front ends read `WORKFLOW_DEFINITIONS` (supported roles, static
   overlay sent as a transient prompt); CTF's active state is
   `EngagementStore.workflow`, never front-end state. `ComplianceRun` gates plan
   calls before shared approvals via a `WorkflowContext` of live getters; never
-  snapshot them.
+  snapshot them. Compliance supports Blue and Purple.
   Denial, changed files or storage failure block runs; records live in
   `automation/compliance-runs/`. Web `compliance.run` shares admission, turn lock
   and Stop; CLI `/workflow` refuses `--message`. Keep one approval path.

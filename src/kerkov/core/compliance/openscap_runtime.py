@@ -105,7 +105,8 @@ def _matches_version(observed: Any, expected: str) -> bool:
     if not isinstance(observed, str) or not observed:
         return False
     if expected.endswith(".*"):
-        return observed.partition(".")[0] == expected[:-2]
+        major, _, minor = observed.partition(".")
+        return major == expected[:-2] and bool(minor) and minor[0] in "0123456789"
     return observed == expected
 
 

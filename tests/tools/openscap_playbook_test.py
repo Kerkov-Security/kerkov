@@ -173,9 +173,11 @@ class OpenScapPlaybookTest(unittest.TestCase):
 
     def test_major_release_requires_matching_distribution_and_dotted_version(self):
         self.variables["openscap_expected_version"] = "9.*"
-        self.variables["ansible_facts"]["distribution_version"] = "90.1"
-        self.assertFalse(self._run(limit="first").success)
-        self.assertFalse((self.workspace / "calls.jsonl").exists())
+        for invalid in ("90.1", "9"):
+            with self.subTest(distribution_version=invalid):
+                self.variables["ansible_facts"]["distribution_version"] = invalid
+                self.assertFalse(self._run(limit="first").success)
+                self.assertFalse((self.workspace / "calls.jsonl").exists())
         self.variables["ansible_facts"]["distribution_version"] = "9.6"
         run = self._run(limit="first")
         self.assertTrue(run.success, run.error)
