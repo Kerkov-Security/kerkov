@@ -1,7 +1,6 @@
 """Local control and export requests stay bound to their saved engagement."""
 
 import asyncio
-import hashlib
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -12,7 +11,6 @@ from kerkov.core.compliance.workflows import WorkflowStore
 from kerkov.web.console.consumers import ConsoleConsumer
 from kerkov.web.runtime.compliance import read_compliance_details
 from kerkov.web.runtime.events import WebEventBus
-from tests.core.compliance.openscap_test import DATASTREAM_FIXTURE
 from tests.core.compliance.review_test import _create_mock_record
 
 
@@ -61,79 +59,6 @@ async def test_control_and_export_requests_route_without_a_model_turn(tmp_path):
     assert [event["type"] for event in events] == ["compliance.export"]
     assert events[0]["payload"]["mime"] == "application/json"
     assert '"control_count": 6' in events[0]["payload"]["body"]
-
-
-@pytest.mark.asyncio
-async def test_datastream_inspection_routes_through_local_review(tmp_path):
-    session, request = _create_mock_session(tmp_path)
-    session.config = SimpleNamespace(execution_enabled=False)
-    datastream = tmp_path / "content.xml"
-    datastream.write_bytes(DATASTREAM_FIXTURE.read_bytes())
-    consumer = ConsoleConsumer()
-    consumer.session = session
-    consumer.bus = session.bus
-    consumer._compliance_review_task = None
-    consumer._review_evidence = ReviewEvidence()
-    with patch("kerkov.web.runtime.compliance.ansible_binary", return_value=None):
-        await consumer.receive_json(
-            {
-                "type": "compliance.datastream.inspect",
-                "context_id": request["context_id"],
-                "request_id": "inspect-1",
-                "path": "content.xml",
-            }
-        )
-        await consumer._compliance_review_task
-    event = session.bus.drain_nowait()[0]
-    assert event["type"] == "compliance.datastream.inspect"
-    assert event["payload"]["request_id"] == "inspect-1"
-    assert (
-        event["payload"]["sha256"]
-        == hashlib.sha256(datastream.read_bytes()).hexdigest()
-    )
-    assert event["payload"]["profiles"][0] == {
-        "id": "xccdf_example_profile_server",
-        "title": "Server baseline",
-    }
-    assert event["payload"]["ansible_available"] is False
-
-
-@pytest.mark.asyncio
-async def test_datastream_inspection_rejects_relative_workspace_escape(tmp_path):
-    session, request = _create_mock_session(tmp_path)
-    await read_compliance_details(
-        session,
-        {**request, "type": "compliance.datastream.inspect", "path": "../content.xml"},
-    )
-    payload = session.bus.drain_nowait()[0]["payload"]
-    assert (
-        "relative paths must stay inside the engagement workspace" in payload["detail"]
-    )
-    assert "sha256" not in payload and "profiles" not in payload
-
-
-@pytest.mark.asyncio
-async def test_ansible_can_be_rechecked_without_reading_a_datastream(tmp_path):
-    session, request = _create_mock_session(tmp_path)
-    consumer = ConsoleConsumer()
-    consumer.session = session
-    consumer.bus = session.bus
-    consumer._compliance_review_task = None
-    consumer._review_evidence = ReviewEvidence()
-    with (
-        patch(
-            "kerkov.web.runtime.compliance.ansible_binary",
-            return_value="/bin/ansible-playbook",
-        ),
-        patch("kerkov.web.runtime.compliance.local_file") as read_file,
-    ):
-        await consumer.receive_json({**request, "type": "compliance.ansible.check"})
-        await consumer._compliance_review_task
-    read_file.assert_not_called()
-    event = session.bus.drain_nowait()[0]
-    assert event["type"] == "compliance.ansible.check"
-    assert event["payload"]["request_id"] == request["request_id"]
-    assert event["payload"]["ansible_available"] is True
 
 
 @pytest.mark.asyncio
@@ -239,50 +164,3 @@ async def test_review_requests_leave_stop_responsive_and_reject_overlap(tmp_path
         finally:
             release.set()
             await task
-
-
-@pytest.mark.asyncio
-async def test_control_page_routes_through_read_only_review(tmp_path):
-    session, request = _create_mock_session(tmp_path)
-    consumer = ConsoleConsumer()
-    consumer.session = session
-    consumer.bus = session.bus
-    consumer._compliance_review_task = None
-    consumer._review_evidence = ReviewEvidence()
-    await consumer.receive_json(
-        {
-            **request,
-            "type": "compliance.controls",
-            "query": {"search": "skip", "page_size": 25},
-        }
-    )
-    await consumer._compliance_review_task
-    event = session.bus.drain_nowait()[0]
-    assert event["type"] == "compliance.controls"
-    assert event["payload"]["request_id"] == request["request_id"]
-    assert event["payload"]["total"] == 6
-    assert event["payload"]["matched"] == 1
-    assert event["payload"]["controls"][0]["control_id"] == "skip"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "query",
-    [
-        {"page": 0},
-        {"page": True},
-        {"page_size": 10000},
-        {"search": "x" * 257},
-        {"sort": "unexpected"},
-        {"impact": "critical"},
-    ],
-)
-async def test_control_page_rejects_invalid_queries(tmp_path, query):
-    session, request = _create_mock_session(tmp_path)
-    await read_compliance_details(
-        session, {**request, "type": "compliance.controls", "query": query}
-    )
-    payload = session.bus.drain_nowait()[0]["payload"]
-    assert payload["request_id"] == request["request_id"]
-    assert "detail" in payload
-    assert "controls" not in payload

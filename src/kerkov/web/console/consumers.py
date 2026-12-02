@@ -329,10 +329,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             return
 
         if event_type in (
-            "compliance.ansible.check",
             "compliance.control",
-            "compliance.datastream.inspect",
-            "compliance.controls",
             "compliance.export",
         ):
             request_id = content.get("request_id")
@@ -353,7 +350,6 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                         "run_id": content.get("run_id"),
                         "request_id": request_id,
                         "detail": "A compliance review is still running. Wait and retry.",
-                        "retry_after_ms": 300,
                     },
                 )
             else:

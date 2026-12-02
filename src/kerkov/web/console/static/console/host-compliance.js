@@ -903,7 +903,7 @@ class HostCompliance {
         const latest = control.after && control.after !== "unassessed" ? control.after : control.before || "unassessed";
         row.append(this.node("td", `compliance-outcome-${latest}`, latest.replaceAll("_", " ")));
       } else {
-        row.append(this.node("td", "", control.impact == null ? "Unknown" : String(control.impact)));
+        row.append(this.node("td", "", String(control.severity ?? control.impact ?? "Unknown")));
         for (const phase of ["before", "after"]) row.append(this.node("td", `compliance-outcome-${control[phase]}`, (control[phase] || "unassessed").replaceAll("_", " ")));
       }
       return row;

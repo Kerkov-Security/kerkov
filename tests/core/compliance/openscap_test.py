@@ -14,7 +14,6 @@ from kerkov.core.compliance.openscap import (
     RESULTS,
     XCCDF_NAMESPACES,
     datastream_bytes,
-    inspect_datastream,
     parse_report,
 )
 from kerkov.core.compliance.review import _assertions
@@ -35,25 +34,9 @@ def _create_mock_report(outcomes=("pass",), result_id="assessment"):
     return result
 
 
-def test_inspection_pins_bytes_and_only_lists_default_checklist_profiles(tmp_path):
-    raw = DATASTREAM_FIXTURE.read_bytes()
-    path = tmp_path / "datastream.xml"
-    path.write_bytes(raw)
-    digest, profiles = inspect_datastream(path)
-    assert digest == hashlib.sha256(raw).hexdigest()
-    assert profiles == [
-        {"id": "xccdf_example_profile_server", "title": "Server baseline"},
-        {"id": "xccdf_example_profile_workstation", "title": "Workstation baseline"},
-    ]
-    assert datastream_bytes(path, digest, profiles[0]["id"]) == raw
-    path.write_bytes(raw + b"\n")
-    with pytest.raises(ValueError, match="reviewed SHA-256"):
-        datastream_bytes(path, digest, profiles[0]["id"])
-
-
 def test_staging_rejects_profiles_the_default_checklist_cannot_run():
     path = FIXTURE.with_name("openscap-datastream.xml")
-    digest, _ = inspect_datastream(path)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
     for profile in ("xccdf_example_profile_other", "xccdf_example_profile_template"):
         with pytest.raises(ValueError, match="selected XCCDF profile"):
             datastream_bytes(path, digest, profile)
@@ -80,11 +63,14 @@ def test_staging_rejects_profiles_the_default_checklist_cannot_run():
         ),
     ],
 )
-def test_inspection_rejects_unusable_datastreams(tmp_path, old, new, message):
+def test_staging_rejects_unusable_datastreams(tmp_path, old, new, message):
     path = tmp_path / "datastream.xml"
-    path.write_bytes(DATASTREAM_FIXTURE.read_bytes().replace(old, new, 1))
+    raw = DATASTREAM_FIXTURE.read_bytes().replace(old, new, 1)
+    path.write_bytes(raw)
     with pytest.raises(ValueError, match=message):
-        inspect_datastream(path)
+        datastream_bytes(
+            path, hashlib.sha256(raw).hexdigest(), "xccdf_example_profile_server"
+        )
 
 
 class OpenScapReportTest(unittest.TestCase):
