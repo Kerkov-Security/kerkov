@@ -17,6 +17,8 @@ from textual.containers import Vertical
 from textual.widgets import Input, Log, Static
 
 from kerkov.agents.agent_session import AgentSession
+from kerkov.core.commands.intents import Intent
+from kerkov.core.commands.parser import parse
 from kerkov.tui.runtime.agents import send_to_agent
 from kerkov.tui.runtime.store import StoreEvent, TranscriptStore
 from kerkov.tui.widgets.approval import ApprovalPrompt
@@ -208,7 +210,7 @@ class AgentView(Vertical):
         if event.input.id != "agent-input":
             return
         event.stop()
-        if event.value.startswith("/"):
+        if parse(event.value).intent is not Intent.CHAT:
             # Commands run as at the main prompt, so `/back` keeps working while
             # attached; they change the view themselves when they need to.
             if self.app.submit_text(event.value, show_session=False):
