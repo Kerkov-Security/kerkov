@@ -74,6 +74,7 @@ async def test_datastream_inspection_routes_through_local_review(tmp_path):
     consumer.session = session
     consumer.bus = session.bus
     consumer._compliance_review_task = None
+    consumer._pending_compliance_reviews = {}
     consumer._review_evidence = ReviewEvidence()
     with patch("kerkov.web.runtime.compliance.ansible_binary", return_value=None):
         await consumer.receive_json(
@@ -120,6 +121,7 @@ async def test_ansible_can_be_rechecked_without_reading_a_datastream(tmp_path):
     consumer.session = session
     consumer.bus = session.bus
     consumer._compliance_review_task = None
+    consumer._pending_compliance_reviews = {}
     consumer._review_evidence = ReviewEvidence()
     with (
         patch(
