@@ -1,0 +1,112 @@
+"""The command registry, key overrides and leader map."""
+
+import unittest
+
+from kerkov.tui.keymap import (
+    DEFAULT_LEADER_KEY,
+    LEADER_COMMAND_ID,
+    CommandRegistry,
+    LeaderMap,
+    TuiCommand,
+    builtin_commands,
+    parse_key_overrides,
+)
+
+
+def _create_mock_registry() -> CommandRegistry:
+    return CommandRegistry(builtin_commands())
+
+
+class CommandRegistryTest(unittest.TestCase):
+    def test_duplicate_ids_are_rejected(self):
+        registry = _create_mock_registry()
+        with self.assertRaises(ValueError):
+            registry.register(
+                TuiCommand(id="help.show", title="x", group="g", action="a")
+            )
+
+    def test_unknown_layer_is_rejected(self):
+        with self.assertRaises(ValueError):
+            CommandRegistry(
+                [TuiCommand(id="x", title="x", group="g", action="a", layer="bogus")]
+            )
+
+    def test_bindings_carry_command_ids_and_the_leader(self):
+        bindings = {b.id: b for b in _create_mock_registry().bindings()}
+        self.assertEqual(bindings[LEADER_COMMAND_ID].key, DEFAULT_LEADER_KEY)
+        self.assertEqual(bindings["help.show"].key, "f1")
+        self.assertTrue(bindings["prompt.clear_or_quit"].priority)
+        # Leader-only commands are not direct bindings.
+        self.assertNotIn("sidebar.toggle", bindings)
+
+    def test_palette_hides_disabled_and_non_palette_commands(self):
+        registry = _create_mock_registry()
+        registry.register(
+            TuiCommand(
+                id="off", title="Off", group="g", action="a", enabled=lambda app: False
+            )
+        )
+        ids = [c.id for c in registry.palette_commands(app=None)]  # type: ignore[arg-type]
+        self.assertNotIn("off", ids)
+        self.assertNotIn("palette.open", ids)
+        self.assertIn("sidebar.toggle", ids)
+
+    def test_every_palette_command_is_reachable_by_a_key(self):
+        registry = _create_mock_registry()
+        leader = LeaderMap(registry)
+        for command in registry:
+            with self.subTest(command=command.id):
+                self.assertTrue(
+                    command.key or leader.key_for(command.id),
+                    f"{command.id} has no key binding",
+                )
+
+
+class KeyOverridesTest(unittest.TestCase):
+    def test_empty_or_missing_settings_change_nothing(self):
+        for raw in (None, "", "   "):
+            overrides = parse_key_overrides(raw, _create_mock_registry())
+            self.assertEqual((overrides.direct, overrides.leader), ({}, {}))
+
+    def test_direct_leader_and_leader_chord_overrides(self):
+        overrides = parse_key_overrides(
+            '{"help.show": "f2", "sidebar.toggle": "<leader> s", "leader": "ctrl+g"}',
+            _create_mock_registry(),
+        )
+        self.assertEqual(overrides.direct, {"help.show": "f2", "leader": "ctrl+g"})
+        self.assertEqual(overrides.leader, {"sidebar.toggle": "s"})
+        self.assertEqual(overrides.errors, [])
+
+    def test_invalid_entries_are_reported(self):
+        overrides = parse_key_overrides(
+            '{"nope": "f5", "sidebar.toggle": "ctrl+b", "app.quit": "<leader>",'
+            ' "help.show": 3, "leader": "<leader> x"}',
+            _create_mock_registry(),
+        )
+        self.assertEqual(overrides.direct, {})
+        self.assertEqual(len(overrides.errors), 5)
+
+    def test_malformed_json_and_non_objects_are_reported(self):
+        for raw in ("{", "[1]"):
+            overrides = parse_key_overrides(raw, _create_mock_registry())
+            self.assertEqual(len(overrides.errors), 1)
+
+
+class LeaderMapTest(unittest.TestCase):
+    def test_defaults_and_overrides_resolve(self):
+        registry = _create_mock_registry()
+        leader = LeaderMap(registry, {"sidebar.toggle": "s"})
+        self.assertEqual(leader.resolve("s").id, "sidebar.toggle")
+        self.assertIsNone(leader.resolve("b"))
+        self.assertEqual(leader.resolve("h").id, "help.show")
+        self.assertEqual(leader.key_for("app.quit"), "q")
+
+    def test_entries_follow_registry_order(self):
+        registry = _create_mock_registry()
+        ids = [command.id for _, command in LeaderMap(registry).entries()]
+        order = [c.id for c in registry if c.id in ids]
+        self.assertEqual(ids, order)
+
+
+if __name__ == "__main__":
+    unittest.main()

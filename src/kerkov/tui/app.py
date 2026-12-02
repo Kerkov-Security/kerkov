@@ -1,0 +1,568 @@
+"""KerkovTui: the full-screen terminal interface (experimental)."""
+
+from __future__ import annotations
+
+from functools import partial
+from typing import TYPE_CHECKING, Awaitable, Callable, Iterable, Optional
+
+from textual.app import App, ComposeResult, SystemCommand
+from textual.binding import BindingsMap
+from textual.reactive import reactive
+from textual.screen import Screen
+from textual.widgets import ContentSwitcher, Input
+
+from kerkov.core.config_manager import save_user_setting
+from kerkov.core.logging.logger_factory import get_logger
+from kerkov.tui.clipboard import copy_text
+from kerkov.tui.dialogs import SelectDialog, SelectOption
+from kerkov.tui.dialogs.confirm import ConfirmDialog
+from kerkov.tui.dialogs.help import HelpDialog, help_table
+from kerkov.tui.dialogs.leader import LeaderDialog
+from kerkov.tui.dialogs.stack import DialogStack
+from kerkov.tui.features import register_builtin_features
+from kerkov.tui.keymap import (
+    DEFAULT_LEADER_KEY,
+    LEADER_COMMAND_ID,
+    CommandRegistry,
+    LeaderMap,
+    agent_commands,
+    approval_commands,
+    builtin_commands,
+    conversation_commands,
+    panel_commands,
+    parse_key_overrides,
+)
+from kerkov.tui.runtime.commands import SlashCommand, slash_commands
+from kerkov.tui.runtime.store import AssistantRow, StoreEvent, ToolRow, TranscriptStore
+from kerkov.tui.slots import SlotRegistry
+from kerkov.tui.status import StatusState
+from kerkov.tui.themes import (
+    DEFAULT_THEME,
+    KERKOV_THEMES,
+    THEME_CHOICES,
+    THEME_SETTING,
+    mode_accent,
+)
+from kerkov.tui.views.agent import AgentView
+from kerkov.tui.views.home import HomeView
+from kerkov.tui.views.session import SessionView
+from kerkov.tui.widgets.prompt import PromptBox
+from kerkov.tui.widgets.sidebar import sidebar_visible
+from kerkov.tui.widgets.tools.registry import ToolWidget
+
+if TYPE_CHECKING:
+    from kerkov.cli.messages.user_message import UserMessage
+    from kerkov.tui.runtime.host import TuiHost
+
+logger = get_logger("KerkovTui")
+
+SIDEBAR_SETTING = "TUI_SIDEBAR"
+SIDEBAR_PREFERENCES = ("auto", "show", "hide")
+LAUNCH_NOTICE = (
+    "The terminal interface is experimental. "
+    "Start with --interface cli to use the classic CLI."
+)
+
+# The first esc of a turn arms the interrupt; a second within this window fires.
+INTERRUPT_ARM_SECONDS = 2.0
+STATUS_POLL_SECONDS = 1.0
+YOLO_NOTICE = "YOLO mode: tool approvals are bypassed for this run."
+
+SubmitHandler = Callable[[str], Awaitable[None]]
+SettingSaver = Callable[[str, str], object]
+
+
+class KerkovTui(App[int]):
+    """Views, overlays and global bindings; the host runs the conversation."""
+
+    TITLE = "Kerkov"
+
+    CSS = """
+    Screen {
+        background: $background;
+    }
+    #views {
+        height: 1fr;
+    }
+    """
+
+    status: reactive[StatusState] = reactive(StatusState)
+
+    def __init__(
+        self,
+        status: Optional[StatusState] = None,
+        *,
+        commands: Optional[CommandRegistry] = None,
+        slots: Optional[SlotRegistry] = None,
+        key_overrides: Optional[str] = None,
+        sidebar_preference: Optional[str] = None,
+        theme: Optional[str] = None,
+        save_setting: SettingSaver = save_user_setting,
+        submit_handler: Optional[SubmitHandler] = None,
+        show_launch_notice: bool = True,
+        host: Optional["TuiHost"] = None,
+    ) -> None:
+        self.host = host
+        self.store = host.store if host is not None else TranscriptStore()
+        self.commands = commands or CommandRegistry(
+            [
+                *builtin_commands(),
+                *conversation_commands(),
+                *approval_commands(),
+                *agent_commands(),
+                *panel_commands(),
+            ]
+        )
+        self.slots = slots or SlotRegistry()
+        if commands is None and slots is None:
+            register_builtin_features(self.slots, self.commands)
+        super().__init__()
+        # Registry commands are added per instance so features can contribute
+        # commands; Textual's keymap then applies user overrides by binding id.
+        self._bindings = BindingsMap.merge(
+            [self._bindings, BindingsMap(self.commands.bindings())]
+        )
+        overrides = parse_key_overrides(key_overrides, self.commands)
+        self._key_override_errors = overrides.errors
+        self._direct_keys = dict(overrides.direct)
+        if overrides.direct:
+            self.set_keymap(overrides.direct)
+        self.leader_key = overrides.direct.get(LEADER_COMMAND_ID, DEFAULT_LEADER_KEY)
+        self.leader_map = LeaderMap(self.commands, overrides.leader)
+        self.dialogs = DialogStack(self)
+        # Bumped whenever the engagement changes; a ledger read started before
+        # then must not open the panel on the retired engagement's entries.
+        self._panel_generation = 0
+        for kerkov_theme in KERKOV_THEMES:
+            self.register_theme(kerkov_theme)
+        self.theme = theme if theme in self.available_themes else DEFAULT_THEME
+        self.set_reactive(KerkovTui.status, status or StatusState())
+        self.sidebar_preference = (
+            sidebar_preference if sidebar_preference in SIDEBAR_PREFERENCES else "auto"
+        )
+        self._save_setting = save_setting
+        self._submit_handler = submit_handler or (host.submit if host else None)
+        self._show_launch_notice = show_launch_notice
+
+    # Layout ---------------------------------------------------------------
+
+    def compose(self) -> ComposeResult:
+        with ContentSwitcher(initial="home", id="views"):
+            yield HomeView(id="home")
+            yield SessionView(self.store, id="session")
+            yield AgentView(self.store, id="agent")
+
+    def on_mount(self) -> None:
+        if self.host is not None:
+            self.host.attach(self)
+            self.run_worker(self.host.start(), group="host", exit_on_error=False)
+            # Agents and processes change outside any turn; poll their counts.
+            self.set_interval(STATUS_POLL_SECONDS, self.host.refresh_status)
+            self.store.subscribe(self._on_store_event)
+            if self.status.approval_mode == "yolo":
+                self.notify(YOLO_NOTICE, severity="error", timeout=10)
+        if self._show_launch_notice:
+            self.notify(LAUNCH_NOTICE, title="Experimental", timeout=8)
+        for error in self._key_override_errors:
+            self.notify(error, title="Key bindings", severity="warning", timeout=10)
+        self._apply_sidebar()
+        self.active_prompt.focus_input()
+
+    def on_resize(self) -> None:
+        self._apply_sidebar()
+
+    def get_css_variables(self) -> dict[str, str]:
+        return {
+            **super().get_css_variables(),
+            "mode-accent": mode_accent(self.status.mode),
+        }
+
+    def watch_status(self, old: StatusState, new: StatusState) -> None:
+        if old.mode != new.mode:
+            self.refresh_css()
+
+    @property
+    def current_view(self) -> str:
+        return self.query_one("#views", ContentSwitcher).current or "home"
+
+    @property
+    def session_view(self) -> SessionView:
+        return self.query_one(SessionView)
+
+    @property
+    def active_prompt(self) -> PromptBox:
+        """The master's prompt for the current view (the session's in an agent view)."""
+        if self.current_view == "home":
+            return self.query_one(HomeView).prompt
+        return self.session_view.prompt
+
+    @property
+    def agent_view(self) -> AgentView:
+        return self.query_one(AgentView)
+
+    def show_agent_view(self, agent_id: str) -> None:
+        """Attach: focus moves to the agent and its view opens."""
+        if not self.agent_view.show(agent_id):
+            self.notify("That agent is no longer available.", severity="warning")
+            return
+        if self.host is not None:
+            self.host.agent_focus.focus_agent(agent_id)
+        self.show_view("agent")
+
+    def show_view(self, name: str) -> None:
+        """Switch between `home` and `session`, keeping unsent prompt text."""
+        if name == self.current_view:
+            return
+        detaching = self.host if self.current_view == "agent" else None
+        if detaching is not None:
+            # Leaving the agent view detaches: review stops applying.
+            detaching.agent_focus.focus_master()
+        pending = self.active_prompt.text
+        self.query_one("#views", ContentSwitcher).current = name
+        self.active_prompt.text = pending
+        self.focus_input_area()
+        self._apply_sidebar()
+        if detaching is not None:
+            # A report that landed while attached was held back; the CLI's idle
+            # prompt delivers it on return, and the TUI has no prompt loop.
+            detaching.deliver_waiting_reports()
+
+    def focus_input_area(self) -> None:
+        """Focus a waiting approval if there is one, else the prompt."""
+        if self.current_view == "agent":
+            self.agent_view.focus_input_area()
+        elif self.current_view == "session" and self.store.pending_approval:
+            self.session_view.approval.options.focus()
+        else:
+            self.active_prompt.focus_input()
+
+    def _apply_sidebar(self) -> None:
+        if not self.is_mounted:
+            return
+        # At most one right-hand pane: an open panel takes the sidebar's place.
+        visible = sidebar_visible(self.sidebar_preference, self.size.width)
+        self.session_view.show_sidebar(visible and not self.session_view.panel.is_open)
+
+    def refresh_panes(self) -> None:
+        self._apply_sidebar()
+
+    # Prompt ---------------------------------------------------------------
+
+    def _on_store_event(self, event: StoreEvent) -> None:
+        # An approval is answered where the operator is looking: the agent view
+        # (reviewing that agent) or else the session view.
+        if event.name == "approval.requested":
+            if self.current_view != "agent":
+                self.show_view("session")
+            self.session_view.drawer.hide()
+            self.call_after_refresh(self.focus_input_area)
+
+    # Panels, copying and themes -------------------------------------------
+
+    def action_toggle_ledger(self) -> None:
+        panel = self.session_view.panel
+        if panel.current == "panel-ledger":
+            panel.action_close()
+            return
+        self.run_worker(self._open_ledger(), group="panel", exit_on_error=False)
+
+    async def _open_ledger(self) -> None:
+        host = self.host
+        ledger = host._findings_ledger if host is not None else None
+        if host is None or ledger is None:
+            self.notify(
+                "The ledger opens with the engagement (needs KB_ENABLED).",
+                severity="warning",
+            )
+            return
+        generation = self._panel_generation
+        engagement_id = host.engagement_store.engagement_id
+        entries = await ledger.list()
+        if (
+            generation != self._panel_generation
+            or engagement_id != host.engagement_store.engagement_id
+        ):
+            return
+        self.show_view("session")
+        self.session_view.panel.show_ledger(entries)
+
+    def close_panel(self) -> None:
+        """Close and empty the right-hand panel; drop ledger reads in flight."""
+        self._panel_generation += 1
+        self.workers.cancel_group(self, "panel")
+        self.session_view.panel.reset()
+
+    def open_output_panel(self, row: ToolRow) -> None:
+        self.show_view("session")
+        self.session_view.panel.show_output(row)
+
+    def _focused_or_latest_tool(self) -> Optional[ToolRow]:
+        focused = self.focused
+        if isinstance(focused, ToolWidget):
+            return focused.row
+        for row in reversed(self.store.rows):
+            if isinstance(row, ToolRow) and (row.output or row.error):
+                return row
+        return None
+
+    def action_open_output(self) -> None:
+        row = self._focused_or_latest_tool()
+        if row is None:
+            self.notify("No tool output yet.", timeout=3)
+            return
+        self.open_output_panel(row)
+
+    def action_copy_last_response(self) -> None:
+        for row in reversed(self.store.rows):
+            if isinstance(row, AssistantRow) and row.text.strip():
+                self._copy(row.text, "response")
+                return
+        self.notify("No response to copy yet.", timeout=3)
+
+    def action_copy_tool_output(self) -> None:
+        row = self._focused_or_latest_tool()
+        if row is None:
+            self.notify("No tool output to copy yet.", timeout=3)
+            return
+        self._copy(row.output or row.error or "", f"{row.name} output")
+
+    def _copy(self, text: str, what: str) -> None:
+        copy_text(self, text)
+        self.notify(f"Copied {what} ({len(text):,} characters).", timeout=3)
+
+    def action_pick_theme(self) -> None:
+        self.run_worker(self._pick_theme(), group="theme", exit_on_error=False)
+
+    async def _pick_theme(self) -> None:
+        options = [SelectOption(name, name) for name in THEME_CHOICES]
+        chosen = await self.dialogs.open(
+            SelectDialog("Theme", options, default=self.theme)
+        )
+        if chosen is None:
+            return
+        self.theme = chosen
+        try:
+            self._save_setting(THEME_SETTING, chosen)
+        except (OSError, ValueError) as exc:
+            logger.warning(f"Could not save the theme: {exc}")
+
+    def action_toggle_activity(self) -> None:
+        drawer = self.session_view.drawer
+        if self.store.pending_approval and not drawer.is_open:
+            self.notify("Answer the pending approval first.", timeout=3)
+            return
+        if self.current_view != "session":
+            self.show_view("session")
+        drawer.toggle()
+
+    def action_cycle_approval(self) -> None:
+        if len(self.screen_stack) > 1:
+            # In a dialog, shift+tab keeps its usual meaning.
+            self.screen.focus_previous()
+            return
+        if self.host is None:
+            return
+        mode = self.host.cycle_approval_mode()
+        self.notify(f"Approval mode: {mode.value}", timeout=3)
+
+    async def confirm_yolo(self) -> bool:
+        return bool(
+            await self.dialogs.open(
+                ConfirmDialog(
+                    "Turn off tool approvals?",
+                    "YOLO runs every tool call without asking, including commands "
+                    "against targets, for the rest of this session.",
+                    confirm_label="Enable YOLO",
+                    danger=True,
+                )
+            )
+        )
+
+    @property
+    def starting(self) -> bool:
+        """Whether the host is still connecting the provider and MCP servers."""
+        return self.host is not None and not self.host.ready
+
+    @property
+    def busy(self) -> bool:
+        return self.host is not None and (self.host.running or not self.host.ready)
+
+    def on_prompt_box_submitted(self, event: PromptBox.Submitted) -> None:
+        if self.busy:
+            # Nothing was sent: give the text back rather than lose it.
+            event.prompt.text = event.text
+            self.notify(
+                (
+                    "Kerkov is still starting. Send this once it is ready."
+                    if self.starting
+                    else "A turn is running. Press esc twice to interrupt it."
+                ),
+                severity="warning",
+                timeout=4,
+            )
+            return
+        self.show_view("session")
+        if self._submit_handler is None:
+            self.notify("No conversation host is attached.", severity="warning")
+            return
+        self.run_worker(
+            self._submit_handler(event.text), group="turn", exit_on_error=False
+        )
+
+    def run_host_message(self, message: "UserMessage") -> None:
+        """Run a host message (such as a report wake-up) as a turn."""
+        if self.host is None or self.busy:
+            return
+        self.show_view("session")
+        self.run_worker(
+            self.host.run_message(message), group="turn", exit_on_error=False
+        )
+
+    def action_interrupt(self) -> None:
+        if self.dismiss_top_screen():
+            return
+        if self.host is None or not self.status.busy:
+            return
+        if self.status.interrupt_armed:
+            self.host.request_interrupt()
+            self.status = self.status.with_changes(interrupt_armed=False)
+            return
+        self.status = self.status.with_changes(interrupt_armed=True)
+        self.set_timer(INTERRUPT_ARM_SECONDS, self._disarm_interrupt)
+
+    def _disarm_interrupt(self) -> None:
+        if self.status.interrupt_armed:
+            self.status = self.status.with_changes(interrupt_armed=False)
+
+    def action_resume_picker(self) -> None:
+        if self.host is None:
+            return
+        if self.busy:
+            self.notify("Wait for the turn to finish first.", severity="warning")
+            return
+        from kerkov.cli.messages.resume_message import ResumeMessage
+
+        self.run_worker(
+            self.host.run_message(ResumeMessage()), group="turn", exit_on_error=False
+        )
+
+    def action_new_conversation(self) -> None:
+        if self.host is None:
+            return
+        if self.busy:
+            self.notify("Wait for the turn to finish first.", severity="warning")
+            return
+        from kerkov.cli.messages.clear_message import ClearMessage
+
+        self.run_worker(
+            self.host.run_message(ClearMessage()), group="turn", exit_on_error=False
+        )
+
+    def action_jump_to_latest(self) -> None:
+        # `end` is a priority key, so give it back to whichever input has text.
+        focused = self.focused
+        if isinstance(focused, Input) and (focused.value or len(self.screen_stack) > 1):
+            focused.action_end()
+            return
+        if len(self.screen_stack) > 1:
+            return
+        self.show_view("session")
+        self.session_view.transcript.jump_to_latest()
+
+    def action_page_transcript(self, direction: int) -> None:
+        transcript = self.session_view.transcript
+        if direction < 0:
+            transcript.page_up()
+        else:
+            transcript.scroll_page_down()
+
+    # Commands -------------------------------------------------------------
+
+    def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
+        for command in self.commands.palette_commands(self):
+            yield SystemCommand(
+                command.title,
+                command.help or command.group,
+                partial(self.run_action, command.action),
+            )
+        if self.host is None:
+            return
+        for slash in slash_commands():
+            yield SystemCommand(
+                slash.name,
+                slash.summary,
+                partial(self.offer_slash_command, slash),
+                discover=False,
+            )
+
+    def offer_slash_command(self, command: SlashCommand) -> None:
+        """Run a complete bare command, or put it in the prompt to finish."""
+        if command.runs_bare and not self.busy:
+            self.show_view("session")
+            self.run_worker(
+                self._submit_handler(command.name),  # type: ignore[misc]
+                group="turn",
+                exit_on_error=False,
+            )
+            return
+        prompt = self.active_prompt
+        prompt.text = f"{command.name} "
+        prompt.focus_input()
+
+    def action_leader(self) -> None:
+        if isinstance(self.screen, LeaderDialog):
+            # A second chord closes the first rather than stacking another.
+            self.screen.action_cancel()
+            return
+        self.run_worker(self._leader(), group="leader", exclusive=True)
+
+    async def _leader(self) -> None:
+        command_id = await self.dialogs.open(
+            LeaderDialog(self.leader_map, self.leader_key)
+        )
+        command = self.commands.get(command_id) if command_id else None
+        if command is not None and command.is_enabled(self):
+            await self.run_action(command.action)
+
+    def action_show_help(self) -> None:
+        table = help_table(
+            self.commands, self.leader_map, self.leader_key, self._direct_keys
+        )
+        self.push_screen(HelpDialog(table))
+
+    def action_toggle_sidebar(self) -> None:
+        visible = sidebar_visible(self.sidebar_preference, self.size.width)
+        self.sidebar_preference = "hide" if visible else "show"
+        self._apply_sidebar()
+        try:
+            self._save_setting(SIDEBAR_SETTING, self.sidebar_preference)
+        except (OSError, ValueError) as exc:
+            logger.warning(f"Could not save the sidebar preference: {exc}")
+
+    async def action_clear_or_quit(self) -> None:
+        if self.dismiss_top_screen():
+            return
+        prompt = self.active_prompt
+        if prompt.text:
+            prompt.clear()
+            return
+        await self.action_quit()
+
+    def dismiss_top_screen(self) -> bool:
+        """Close a dialog or the palette, if one is open; True when one was."""
+        dialog = self.dialogs.top
+        if dialog is not None:
+            dialog.action_cancel()
+            return True
+        if len(self.screen_stack) > 1:
+            self.pop_screen()
+            return True
+        return False
+
+    async def action_quit(self) -> None:
+        if self.host is not None:
+            try:
+                await self.host.shutdown()
+            except Exception as exc:
+                logger.error(f"TUI shutdown failed: {exc}")
+        self.exit(0)

@@ -1,0 +1,336 @@
+"""Agents in the TUI: the agent view, the activity drawer and report rows."""
+
+import asyncio
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any
+from unittest.mock import MagicMock
+
+from kerkov.agents.agent_session import AgentSession, AgentState
+from kerkov.agents.models import AgentRunReport
+from kerkov.cli.input_parser import InputParser
+from kerkov.models.basic_models import LLMResponse
+from kerkov.tui.app import KerkovTui
+from kerkov.tui.runtime.agents import send_to_agent
+from kerkov.tui.runtime.history import report_header, rows_from_history
+from kerkov.tui.runtime.store import ReportRow, TranscriptStore
+from kerkov.tui.views.agent import agent_header
+from tests.tui.host_test import _create_mock_host, _isolated, _wait_idle
+
+
+def _create_mock_session(
+    host, agent_id: str = "a1", state: AgentState = AgentState.RUNNING
+) -> AgentSession:
+    supervisor = host.agent_supervisor
+    session = AgentSession(
+        id=agent_id,
+        agent_run_id=f"run-{agent_id}",
+        profile="recon",
+        task="fingerprint 80/8080",
+        name=f"recon-{agent_id}",
+        state=state,
+        top_level=True,
+    )
+    session.on_event = supervisor._fan_out
+    supervisor._sessions[agent_id] = session
+    return session
+
+
+def _report(status: str = "completed") -> AgentRunReport:
+    return AgentRunReport(
+        status=status,
+        findings="Port 8080 runs Jenkins 2.4.",
+        agent_type="recon",
+        agent_run_id="run-a1",
+        tokens_used=1200,
+    )
+
+
+def _run(responses, body) -> Any:
+    with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+        host = _create_mock_host(Path(tmp), responses)
+
+        async def scenario() -> None:
+            app = KerkovTui(
+                host=host, save_setting=MagicMock(), show_launch_notice=False
+            )
+            async with app.run_test(size=(140, 40)) as pilot:
+                await pilot.pause()
+                await body(app, host, pilot)
+
+        asyncio.run(scenario())
+        return host
+
+
+class AgentViewTest(unittest.TestCase):
+    def test_view_replays_output_follows_new_lines_and_esc_detaches(self):
+        async def body(app, host, pilot):
+            session = _create_mock_session(host)
+            session.events.info("tool: exec nmap")
+            app.show_agent_view("a1")
+            await pilot.pause()
+            self.assertEqual(app.current_view, "agent")
+            self.assertEqual(host.agent_focus.agent_id, "a1")
+            log = app.agent_view.log_widget
+            self.assertIn("tool: exec nmap", "\n".join(log.lines))
+            session.events.info("found 8080")
+            await pilot.pause()
+            self.assertIn("found 8080", "\n".join(log.lines))
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertEqual(app.current_view, "session")
+            self.assertTrue(host.agent_focus.is_master)
+
+        _run([], body)
+
+    def test_typed_text_is_queued_for_the_agent(self):
+        async def body(app, host, pilot):
+            session = _create_mock_session(host)
+            app.show_agent_view("a1")
+            await pilot.pause()
+            await pilot.press(*"also check 8443", "enter")
+            await pilot.pause()
+            self.assertEqual(session.inbox.get_nowait(), "also check 8443")
+            self.assertEqual(app.agent_view.input.value, "")
+
+        _run([], body)
+
+    def test_unsent_text_stays_with_the_agent_it_was_typed_for(self):
+        async def body(app, host, pilot):
+            first = _create_mock_session(host, "a1")
+            second = _create_mock_session(host, "a2")
+            app.show_agent_view("a1")
+            await pilot.pause()
+            await pilot.press(*"draft for a1")
+            await pilot.press("escape")
+            await pilot.pause()
+            app.show_agent_view("a2")
+            await pilot.pause()
+            self.assertEqual(app.agent_view.input.value, "")
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertTrue(second.inbox.empty())
+            await pilot.press("escape")
+            await pilot.pause()
+            app.show_agent_view("a1")
+            await pilot.pause()
+            self.assertEqual(app.agent_view.input.value, "draft for a1")
+            self.assertTrue(first.inbox.empty())
+
+        _run([], body)
+
+    def test_ctrl_r_toggles_review_only_for_this_agent(self):
+        async def body(app, host, pilot):
+            session = _create_mock_session(host)
+            app.show_agent_view("a1")
+            await pilot.pause()
+            await pilot.press("ctrl+r")
+            self.assertTrue(session.review_tools)
+            self.assertTrue(host.agent_review.should_review(session))
+            await pilot.press("escape")
+            await pilot.pause()
+            # Detached: nobody to ask, so the agent is not held up.
+            self.assertFalse(host.agent_review.should_review(session))
+
+        _run([], body)
+
+    def test_review_approval_is_answered_in_the_agent_view(self):
+        from kerkov.tui.runtime.store import (
+            ApprovalAnswer,
+            ApprovalOption,
+            ApprovalRequest,
+        )
+
+        async def body(app, host, pilot):
+            _create_mock_session(host)
+            app.show_agent_view("a1")
+            await pilot.pause()
+            future = asyncio.get_running_loop().create_future()
+            app.store.request_approval(
+                ApprovalRequest(
+                    tool_name="exec",
+                    call="exec(command='id')",
+                    options=[ApprovalOption("allow", "Allow once")],
+                    future=future,
+                    requester="recon-a1 (a1, recon)",
+                )
+            )
+            await pilot.pause()
+            self.assertEqual(app.current_view, "agent")
+            self.assertFalse(app.agent_view.input.display)
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertEqual(future.result(), ApprovalAnswer("allow"))
+            self.assertTrue(app.agent_view.input.display)
+
+        _run([], body)
+
+    def test_agents_command_attaches_through_the_view(self):
+        async def body(app, host, pilot):
+            _create_mock_session(host)
+            await host.run_message(InputParser.parse_for_message_type("/agents a1"))
+            await pilot.pause()
+            self.assertEqual(app.current_view, "agent")
+            await host.run_message(InputParser.parse_for_message_type("/back"))
+            await pilot.pause()
+            self.assertEqual(app.current_view, "session")
+
+        _run([], body)
+
+    def test_unknown_agent_is_reported(self):
+        async def body(app, host, pilot):
+            app.show_agent_view("a9")
+            await pilot.pause()
+            self.assertNotEqual(app.current_view, "agent")
+
+        _run([], body)
+
+    def test_header_names_the_agent_and_its_state(self):
+        session = AgentSession(
+            id="a1", agent_run_id="r", profile="recon", task="t", name="recon-web"
+        )
+        session.iteration = 3
+        session.max_iterations = 30
+        session.review_tools = True
+        text = agent_header(session).plain
+        self.assertIn("recon-web (a1, recon) · queued · iter 3/30", text)
+        self.assertIn("reviewing tool calls", text)
+
+
+class DrawerTest(unittest.TestCase):
+    def test_leader_a_lists_agents_and_enter_opens_one(self):
+        async def body(app, host, pilot):
+            _create_mock_session(host, "a1")
+            _create_mock_session(host, "a2", AgentState.DONE)
+            await pilot.press("ctrl+x", "a")
+            await pilot.pause()
+            drawer = app.session_view.drawer
+            self.assertTrue(drawer.is_open)
+            self.assertEqual(drawer._agent_ids, ["a1", "a2"])
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertEqual(app.current_view, "agent")
+            self.assertEqual(app.agent_view.agent_id, "a1")
+            self.assertFalse(drawer.is_open)
+
+        _run([], body)
+
+    def test_refresh_keeps_the_highlighted_agent_when_the_order_changes(self):
+        async def body(app, host, pilot):
+            first = _create_mock_session(host, "a1")
+            _create_mock_session(host, "a2")
+            _create_mock_session(host, "a3")
+            await pilot.press("ctrl+x", "a")
+            await pilot.pause()
+            drawer = app.session_view.drawer
+            await pilot.press("down")
+            await pilot.pause()
+            self.assertEqual(drawer._selected_agent(), "a2")
+            first.state = AgentState.DONE
+            drawer.refresh_lists()
+            await pilot.pause()
+            self.assertEqual(drawer._agent_ids, ["a2", "a3", "a1"])
+            self.assertEqual(drawer._selected_agent(), "a2")
+
+        _run([], body)
+
+    def test_escape_closes_the_drawer(self):
+        async def body(app, host, pilot):
+            await pilot.press("ctrl+x", "a")
+            await pilot.pause()
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertFalse(app.session_view.drawer.is_open)
+            self.assertIs(app.focused, app.active_prompt.input)
+
+        _run([], body)
+
+
+class ReportTest(unittest.TestCase):
+    def test_a_finished_report_becomes_one_report_row(self):
+        async def body(app, host, pilot):
+            session = _create_mock_session(host, state=AgentState.DONE)
+            session.report = _report()
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            reports = [r for r in app.store.rows if isinstance(r, ReportRow)]
+            self.assertEqual(len(reports), 1)
+            self.assertEqual(reports[0].agent, "recon-a1 (a1, recon)")
+            self.assertTrue(session.report_delivered)
+            injected = [
+                m for m in host.conversation_history if m.content.startswith("Agent ")
+            ]
+            self.assertEqual(len(injected), 1)
+            # Delivered exactly once: a second turn adds no second row.
+            await pilot.press(*"again", "enter")
+            await _wait_idle(app, pilot)
+            reports = [r for r in app.store.rows if isinstance(r, ReportRow)]
+            self.assertEqual(len(reports), 1)
+
+        _run(
+            [
+                LLMResponse(content="ok", model="m"),
+                LLMResponse(content="ok", model="m"),
+            ],
+            body,
+        )
+
+    def test_report_held_while_attached_is_delivered_on_return(self):
+        async def body(app, host, pilot):
+            _create_mock_session(host, "a1")
+            other = _create_mock_session(host, "a2")
+            app.show_agent_view("a1")
+            await pilot.pause()
+            other.report = _report()
+            other.set_state(AgentState.DONE)
+            await pilot.pause()
+            self.assertFalse(other.report_delivered)
+            self.assertFalse([r for r in app.store.rows if isinstance(r, ReportRow)])
+            await pilot.press("escape")
+            await _wait_idle(app, pilot)
+            reports = [r for r in app.store.rows if isinstance(r, ReportRow)]
+            self.assertEqual(len(reports), 1)
+            self.assertEqual(reports[0].agent, "recon-a2 (a2, recon)")
+            self.assertTrue(other.report_delivered)
+
+        _run([LLMResponse(content="ok", model="m")], body)
+
+    def test_clear_cancels_agents_and_leaves_the_agent_view(self):
+        async def body(app, host, pilot):
+            _create_mock_session(host)
+            app.show_agent_view("a1")
+            await pilot.pause()
+            await host.run_message(InputParser.parse_for_message_type("/clear"))
+            await pilot.pause()
+            self.assertNotEqual(app.current_view, "agent")
+            self.assertTrue(host.agent_focus.is_master)
+
+        _run([], body)
+
+    def test_resumed_reports_rebuild_as_report_rows(self):
+        from kerkov.agents.report_format import format_report_for_injection
+        from kerkov.models.basic_models import Message
+
+        session = AgentSession(
+            id="a1", agent_run_id="r", profile="recon", task="t", name="recon-web"
+        )
+        content = format_report_for_injection(session, _report("partial"))
+        self.assertEqual(report_header(content), ("recon-web (a1, recon)", "partial"))
+        rows = rows_from_history(
+            TranscriptStore(), [Message(role="user", content=content)]
+        )
+        self.assertIsInstance(rows[0], ReportRow)
+        self.assertIsNone(report_header("Agents are great"))
+
+
+class SendToAgentTest(unittest.TestCase):
+    def test_finished_agents_and_blank_text_are_refused(self):
+        session = AgentSession(id="a1", agent_run_id="r", profile="p", task="t")
+        self.assertFalse(send_to_agent(session, "   "))
+        session.state = AgentState.DONE
+        self.assertFalse(send_to_agent(session, "hi"))
+
+
+if __name__ == "__main__":
+    unittest.main()

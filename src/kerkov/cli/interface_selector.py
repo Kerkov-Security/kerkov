@@ -1,4 +1,4 @@
-"""Startup interface selection: terminal CLI or the browser web console."""
+"""Startup interface selection: terminal CLI, experimental TUI, or web console."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from rich.prompt import Confirm, Prompt
 from kerkov.core.config_manager import save_user_setting
 
 INTERFACE_SETTING = "INTERFACE"
-VALID_INTERFACES = ("cli", "web")
+VALID_INTERFACES = ("cli", "tui", "web")
 DEFAULT_WEB_ADDRPORT = "127.0.0.1:8764"
 WEB_READY_TIMEOUT_SECONDS = 20.0
 
@@ -50,6 +50,9 @@ def prompt_for_interface(console: Console) -> str:
     console.print("[bold]How would you like to run Kerkov?[/bold]")
     console.print("  [cyan]cli[/cyan]  Interactive terminal assistant (default)")
     console.print(
+        "  [cyan]tui[/cyan]  Full-screen terminal interface [yellow](experimental)[/yellow]"
+    )
+    console.print(
         "  [cyan]web[/cyan]  Browser console on "
         f"http://{DEFAULT_WEB_ADDRPORT} (local-only, unauthenticated)"
     )
@@ -68,11 +71,27 @@ def prompt_for_interface(console: Console) -> str:
     ):
         try:
             save_user_setting(INTERFACE_SETTING, choice)
-            console.print("[dim]Saved. Run with --interface cli|web to override.[/dim]")
+            console.print(
+                "[dim]Saved. Run with --interface cli|tui|web to override.[/dim]"
+            )
         except (OSError, ValueError) as exc:
             console.print(f"[yellow]Could not save preference:[/yellow] {exc}")
 
     return choice
+
+
+def tui_unavailable_reason(
+    *,
+    one_shot: bool,
+    interactive_terminal: bool,
+) -> Optional[str]:
+    """Why this invocation must use the CLI instead of the TUI, if it must."""
+
+    if one_shot:
+        return "One-shot input runs in the CLI; the TUI is interactive only."
+    if not interactive_terminal:
+        return "The TUI needs an interactive terminal; using the CLI."
+    return None
 
 
 def web_startup_environment(

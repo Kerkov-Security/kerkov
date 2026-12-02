@@ -1,0 +1,160 @@
+"""Slash-command completion, palette entries and the unsupported list."""
+
+import asyncio
+import unittest
+from unittest.mock import MagicMock
+
+from kerkov.tui.app import KerkovTui
+from kerkov.tui.runtime.commands import (
+    SlashCommand,
+    find_command,
+    slash_commands,
+    suggest,
+    unsupported_reason,
+)
+from kerkov.tui.status import StatusState
+
+
+class SuggestTest(unittest.TestCase):
+    def test_prefix_matches_come_first(self):
+        names = [c.name for c in suggest("/re")]
+        self.assertEqual(names[0], "/resume")
+
+    def test_aliases_match_by_prefix(self):
+        self.assertIn("/provider", [c.name for c in suggest("/providers")])
+
+    def test_text_with_arguments_or_without_slash_suggests_nothing(self):
+        self.assertEqual(suggest("/mode red"), [])
+        self.assertEqual(suggest("hello"), [])
+
+    def test_bare_slash_lists_commands(self):
+        self.assertTrue(suggest("/"))
+
+    def test_runs_bare_follows_the_syntax(self):
+        self.assertTrue(find_command("/clear").runs_bare)
+        self.assertTrue(find_command("/mode").runs_bare)
+        self.assertEqual(find_command("quit").name, "/q")
+
+    def test_editor_command_is_not_offered(self):
+        self.assertNotIn("/prompt", [c.name for c in slash_commands()])
+        self.assertIsNotNone(unsupported_reason("/prompt notes.md"))
+        self.assertIsNone(unsupported_reason("/help"))
+
+
+class _RecordingApp(KerkovTui):
+    def __init__(self) -> None:
+        self.submitted: list[str] = []
+
+        async def submit(text: str) -> None:
+            self.submitted.append(text)
+
+        super().__init__(
+            StatusState(),
+            save_setting=MagicMock(),
+            submit_handler=submit,
+            show_launch_notice=False,
+        )
+
+
+def _run(body) -> _RecordingApp:
+    app = _RecordingApp()
+
+    async def scenario() -> None:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            await body(app, pilot)
+
+    asyncio.run(scenario())
+    return app
+
+
+class PromptCompletionTest(unittest.TestCase):
+    def test_typing_a_slash_shows_suggestions_and_tab_completes(self):
+        async def body(app, pilot):
+            await pilot.press(*"/res")
+            prompt = app.active_prompt
+            self.assertTrue(prompt.suggestions_visible)
+            self.assertEqual(prompt.suggestion_names[0], "/resume")
+            await pilot.press("tab")
+            self.assertEqual(prompt.text, "/resume")
+            self.assertFalse(prompt.suggestions_visible)
+
+        _run(body)
+
+    def test_enter_on_a_partial_bare_command_completes_it_first(self):
+        async def body(app, pilot):
+            await pilot.press(*"/cle", "enter")
+            await pilot.pause()
+            self.assertEqual(app.active_prompt.text, "/clear")
+            self.assertEqual(app.submitted, [])
+            await pilot.press("enter")
+            await pilot.pause()
+
+        app = _run(body)
+        self.assertEqual(app.submitted, ["/clear"])
+
+    def test_enter_on_a_misspelled_command_does_not_run_the_fuzzy_match(self):
+        async def body(app, pilot):
+            await pilot.press(*"/clera", "enter")
+            await pilot.pause()
+            self.assertEqual(app.active_prompt.text, "/clear")
+
+        app = _run(body)
+        self.assertEqual(app.submitted, [])
+
+    def test_enter_on_an_exact_alias_runs_it_as_typed(self):
+        typed = next(
+            alias
+            for command in slash_commands()
+            if command.runs_bare
+            for alias in command.aliases
+            if alias.startswith("/") and alias[1:].isalpha()
+        )
+
+        async def body(app, pilot):
+            await pilot.press(*typed, "enter")
+            await pilot.pause()
+
+        app = _run(body)
+        self.assertEqual(app.submitted, [typed])
+
+    def test_a_command_needing_arguments_completes_with_a_space(self):
+        command = SlashCommand("/scan", (), "Scan.", "Tools", ("/scan <target>",))
+
+        async def body(app, pilot):
+            prompt = app.active_prompt
+            prompt._show_suggestions([command])
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertEqual(prompt.text, "/scan ")
+
+        app = _run(body)
+        self.assertEqual(app.submitted, [])
+
+    def test_arrows_move_and_escape_hides(self):
+        async def body(app, pilot):
+            await pilot.press(*"/")
+            prompt = app.active_prompt
+            first = prompt.suggestion_names[0]
+            await pilot.press("down", "tab")
+            self.assertNotEqual(prompt.text.strip(), first)
+            await pilot.press("ctrl+u", *"/m")
+            self.assertTrue(prompt.suggestions_visible)
+            await pilot.press("escape")
+            self.assertFalse(prompt.suggestions_visible)
+
+        _run(body)
+
+    def test_a_typed_space_closes_suggestions(self):
+        async def body(app, pilot):
+            await pilot.press(*"/mode ")
+            self.assertFalse(app.active_prompt.suggestions_visible)
+            await pilot.press(*"red", "enter")
+            await pilot.pause()
+
+        app = _run(body)
+        self.assertEqual(app.submitted, ["/mode red"])
+
+
+if __name__ == "__main__":
+    unittest.main()

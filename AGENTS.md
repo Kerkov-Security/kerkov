@@ -170,9 +170,9 @@ tool-execution loop with operator approval.
   both ephemeral breakpoints (stable prelude and last block of the recent turn).
   Run `tests/providers/anthropic_caching_test.py` after prompt/schema changes.
 - Mutable ledger state follows stable history for
-  `BaseLLMProvider.caches_prompt_prefix` providers (Anthropic and DeepSeek), after
-  Anthropic's last breakpoint; others keep it at the front. Preserve this ordering
-  in `ConversationEngine._messages_for_provider`.
+  `BaseLLMProvider.caches_prompt_prefix` providers (all but Ollama and Gemini),
+  after Anthropic's last breakpoint; others keep it at the front. Preserve this
+  ordering in `ConversationEngine._messages_for_provider`.
 - Anthropic prompt totals include uncached input plus cache reads and creations;
   DeepSeek prompt totals already include cache hits. Do not double-count or
   substitute local token estimates for authoritative `response.usage`.
@@ -205,10 +205,16 @@ tool-execution loop with operator approval.
   validation, so no profile lists it), but `report` alone fails: it leaves no
   usable tools.
 - Nested delegation is an exception to the whitelist: `_build_runner()` adds
-  `delegate` when depth permits regardless of the profile's allowlist, and
-  supplies the master's tool pool. Agents use `WhitelistAutoApproval`, so a
-  restricted parent can spawn a more capable child without another approval.
-  **Profile allowlists are not permission limits across descendants.**
+  `delegate` when depth permits regardless of the profile's allowlist. Its pool
+  is the **parent agent's own tools**, never the master's, so a child gets its
+  profile intersected with what its parent holds and a profile allowlist caps
+  the whole subtree. Agents use `SupervisedAgentApproval`, so a wider pool
+  reaching a child would bypass approval; nested validation rejects requests
+  naming tools the parent lacks or profiles sharing none of its tools.
+- Agents honour the operator's **deny rules** (`AgentDenyRules`: the front
+  end's live rules engine and approval mode, skipped only in `yolo`) before
+  whitelist auto-approval; allow rules and unmatched calls do not affect them.
+  Both front ends must pass `deny_rules=` to the master `SpawnAgentTool`.
 - Agents get their own `TokenTracker` + `ContextCompactor` targeting their own
   window; otherwise a long run hits a provider context-limit error, which the
   master sees as `stuck` rather than partial findings. Agent spend is **not**
@@ -360,7 +366,7 @@ tool-execution loop with operator approval.
 - Ledger identity is required, not guessed: `identity_error()` rejects an `add`
   that cannot be identified, because a hash-fallback row never merges with its
   own later enrichment and host-less services would all collapse onto one port.
-  Identity firms up over time, so `_identity()` also returns alias keys and
+  Identity firms up over time, so `ledger_identity()` also returns alias keys and
   `add_ledger_entry` folds duplicates into the oldest row, whose `engagement_id`
   records the first contributor. Deleting an agent sub-run never removes ledger
   rows: the master may have enriched or acted on what the agent recorded. DNS

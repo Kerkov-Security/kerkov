@@ -1,14 +1,11 @@
 from typing import Optional
 
-from rich.console import Console
 from rich.table import Table
 
 from kerkov.cli.agent_transcript import show_agent_run_if_agent
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.run_workspace import get_current_workspace
-
-console = Console()
 
 
 class ResumeMessage(UserMessage):
@@ -27,8 +24,8 @@ class ResumeMessage(UserMessage):
                 limit=10, kind="conversation"
             )
             if not engagement_infos:
-                console.print("[dim]No saved engagements to resume.[/dim]")
-                console.print()
+                cli.console.print("[dim]No saved engagements to resume.[/dim]")
+                cli.console.print()
                 return
 
             table = Table(title="Recent Engagements", border_style="dim")
@@ -51,7 +48,7 @@ class ResumeMessage(UserMessage):
                     engagement.summary or "[dim]—[/dim]",
                 )
 
-            console.print(table)
+            cli.console.print(table)
             choice = (
                 await cli.input_manager.get_line(
                     '<style fg="cyan">Enter # or engagement ID (or press Enter to cancel):</style> '
@@ -59,8 +56,8 @@ class ResumeMessage(UserMessage):
             ).strip()
 
             if not choice:
-                console.print("[dim]Cancelled.[/dim]")
-                console.print()
+                cli.console.print("[dim]Cancelled.[/dim]")
+                cli.console.print()
                 return
 
             if choice.isdigit():
@@ -68,8 +65,8 @@ class ResumeMessage(UserMessage):
                 if 0 <= idx < len(engagement_infos):
                     engagement_id = engagement_infos[idx].id
                 else:
-                    console.print("[red]Invalid selection.[/red]")
-                    console.print()
+                    cli.console.print("[red]Invalid selection.[/red]")
+                    cli.console.print()
                     return
             else:
                 engagement_id = choice
@@ -77,29 +74,31 @@ class ResumeMessage(UserMessage):
         # Before restoring: an agent run has mode "agent", which is not a mode
         # the CLI can switch into, and continuing one would detach it from the
         # `report` its parent is waiting on.
-        if show_agent_run_if_agent(console, cli.engagement_store, engagement_id):
+        if show_agent_run_if_agent(cli.console, cli.engagement_store, engagement_id):
             return
 
         try:
             engagement = cli.restore_engagement(engagement_id, clear_session_rules=True)
         except EngagementRestoreError as e:
-            console.print(f"[red]Could not resume:[/red] {e}")
-            console.print()
+            cli.console.print(f"[red]Could not resume:[/red] {e}")
+            cli.console.print()
             return
 
         if engagement is None:
-            console.print(f"[red]Engagement '{engagement_id}' not found.[/red]")
-            console.print()
+            cli.console.print(f"[red]Engagement '{engagement_id}' not found.[/red]")
+            cli.console.print()
             return
 
         # After the restore succeeds, so a mistyped id costs nobody their agents.
         await cli.settle_agents_for_conversation_switch()
 
         msg_count = len(engagement.messages)
-        console.print(
+        cli.console.print(
             f"[green]✓[/green] Resumed engagement [cyan]{engagement_id}[/cyan] "
             f"({msg_count} messages)"
         )
-        console.print(f"[dim]Workspace: {get_current_workspace()}[/dim]")
-        console.print("[dim]Continue the conversation by typing your message.[/dim]")
-        console.print()
+        cli.console.print(f"[dim]Workspace: {get_current_workspace()}[/dim]")
+        cli.console.print(
+            "[dim]Continue the conversation by typing your message.[/dim]"
+        )
+        cli.console.print()

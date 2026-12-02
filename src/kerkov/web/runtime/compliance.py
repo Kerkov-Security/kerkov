@@ -9,7 +9,13 @@ from typing import TYPE_CHECKING, Any
 from kerkov.core.automation.ansible import ansible_binary
 from kerkov.core.automation.profiles import local_file
 from kerkov.core.compliance.openscap import inspect_datastream
-from kerkov.core.compliance.review import ReviewEvidence, export_report, review_control
+from kerkov.core.compliance.review import (
+    ControlQuery,
+    ReviewEvidence,
+    browse_controls,
+    export_report,
+    review_control,
+)
 from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore
 from kerkov.core.workflows.compliance import (
     ComplianceRun,
@@ -163,6 +169,13 @@ async def read_compliance_details(
                 "ansible_supported": sys.platform != "win32",
             }
         record = WorkflowStore(workspace).load(content.get("run_id", ""))
+        if event_type == "compliance.controls":
+            return browse_controls(
+                workspace,
+                record,
+                ControlQuery.model_validate(content.get("query", {})),
+                evidence=evidence,
+            )
         if event_type == "compliance.export":
             return export_report(
                 workspace, record, content.get("format", ""), evidence=evidence

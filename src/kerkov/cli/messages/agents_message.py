@@ -21,7 +21,6 @@ from kerkov.cli.messages.user_message import UserMessage
 if TYPE_CHECKING:
     from kerkov.cli.kerkov_cli import KerkovCLI
 
-console = Console()
 
 MASTER_CHOICE_LABEL = "Main conversation"
 
@@ -46,15 +45,15 @@ class AgentsMessage(UserMessage):
 
     async def execute(self, cli: "KerkovCLI"):
         if self.action == "invalid":
-            console.print(
+            cli.console.print(
                 "[yellow]Usage: /agents stop <name|id>[/yellow] "
                 "[dim]— name the agent; `/q` stops everything.[/dim]"
             )
-            console.print(
+            cli.console.print(
                 "[yellow]       /agents review <name|id> [on|off][/yellow] "
                 "[dim]— review that agent's tool calls while attached.[/dim]"
             )
-            console.print()
+            cli.console.print()
             return
 
         if self.action == "stop":
@@ -69,15 +68,15 @@ class AgentsMessage(UserMessage):
 
         sessions = cli.agent_supervisor.list()
         if not sessions:
-            console.print("[dim]No agents have run in this session.[/dim]")
-            console.print(
+            cli.console.print("[dim]No agents have run in this session.[/dim]")
+            cli.console.print(
                 "[dim]Agents appear here once the assistant delegates work.[/dim]"
             )
-            console.print()
+            cli.console.print()
             return
 
-        console.print(_build_table(sessions))
-        console.print()
+        cli.console.print(_build_table(sessions))
+        cli.console.print()
         selected = await cli.input_manager.choose(
             "Switch focus",
             _build_options(cli, sessions),
@@ -91,50 +90,50 @@ class AgentsMessage(UserMessage):
         """Ask one agent to stop; it still reports whatever it already found."""
         session = cli.agent_supervisor.get(handle)
         if session is None:
-            _report_unknown(handle)
+            _report_unknown(cli.console, handle)
             return
         name = escape(session.display_name())
         if session.is_finished:
-            console.print(f"[dim]{name} has already finished.[/dim]")
-            console.print()
+            cli.console.print(f"[dim]{name} has already finished.[/dim]")
+            cli.console.print()
             return
         # Detach first: the view would otherwise keep streaming an agent the
         # user just told to stop, and the prompt would stay pointed at it.
         if session.id == cli.agent_focus.agent_id:
             cli.agent_attach.detach()
-        console.print(f"[dim]Stopping {name}…[/dim]")
+        cli.console.print(f"[dim]Stopping {name}…[/dim]")
         await cli.agent_supervisor.cancel(session.id)
         status = session.report.status if session.report is not None else "unknown"
-        console.print(
+        cli.console.print(
             f"[yellow]Stopped {name}[/yellow] "
             f"[dim]({status}) — its report arrives at your next turn.[/dim]"
         )
-        console.print()
+        cli.console.print()
 
     def _review(self, cli: "KerkovCLI", handle: str) -> None:
         """Turn operator review of one agent's tool calls on or off."""
         session = cli.agent_supervisor.get(handle)
         if session is None:
-            _report_unknown(handle)
+            _report_unknown(cli.console, handle)
             return
         name = escape(session.display_name())
         if session.is_finished:
-            console.print(f"[dim]{name} has already finished.[/dim]")
-            console.print()
+            cli.console.print(f"[dim]{name} has already finished.[/dim]")
+            cli.console.print()
             return
 
         session.review_tools = (
             not session.review_tools if self.value is None else self.value
         )
         if not session.review_tools:
-            console.print(
+            cli.console.print(
                 f"[dim]{name} is back to auto-approving within its tool "
                 "whitelist.[/dim]"
             )
-            console.print()
+            cli.console.print()
             return
 
-        console.print(
+        cli.console.print(
             f"[yellow]Reviewing {name}'s tool calls.[/yellow] "
             "[dim]You are asked before each one that your approval mode would "
             "prompt for.[/dim]"
@@ -142,30 +141,30 @@ class AgentsMessage(UserMessage):
         # Review needs somebody watching: the prompt is the agent's only way to
         # ask, and it is only pointed at one agent at a time.
         if cli.agent_focus.agent_id != session.id:
-            console.print(
+            cli.console.print(
                 f"[dim]It only applies while you are attached — `/agents "
                 f"{name}` to watch it.[/dim]"
             )
-        console.print()
+        cli.console.print()
 
     def _switch_to(self, cli: "KerkovCLI", handle: str) -> None:
         if handle == MASTER_FOCUS:
             if cli.agent_focus.is_master:
-                console.print("[dim]Already on the main conversation.[/dim]")
-                console.print()
+                cli.console.print("[dim]Already on the main conversation.[/dim]")
+                cli.console.print()
                 return
             cli.agent_attach.detach()
             return
 
         session = cli.agent_supervisor.get(handle)
         if session is None:
-            _report_unknown(handle)
+            _report_unknown(cli.console, handle)
             return
         if session.id == cli.agent_focus.agent_id:
-            console.print(
+            cli.console.print(
                 f"[dim]Already attached to {escape(session.display_name())}.[/dim]"
             )
-            console.print()
+            cli.console.print()
             return
         cli.agent_attach.attach(session)
 
@@ -192,13 +191,13 @@ class BackMessage(UserMessage):
 
     async def execute(self, cli: "KerkovCLI"):
         if cli.agent_focus.is_master:
-            console.print("[dim]Already on the main conversation.[/dim]")
-            console.print()
+            cli.console.print("[dim]Already on the main conversation.[/dim]")
+            cli.console.print()
             return
         cli.agent_attach.detach()
 
 
-def _report_unknown(handle: str) -> None:
+def _report_unknown(console: Console, handle: str) -> None:
     console.print(f"[yellow]No agent named {escape(handle)}.[/yellow]")
     console.print("[dim]Run `/agents` to see this session's agents.[/dim]")
     console.print()

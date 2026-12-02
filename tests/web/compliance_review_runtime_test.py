@@ -43,6 +43,7 @@ async def test_control_and_export_requests_route_without_a_model_turn(tmp_path):
     consumer.session = session
     consumer.bus = session.bus
     consumer._compliance_review_task = None
+    consumer._pending_compliance_reviews = {}
     consumer._review_evidence = ReviewEvidence()
     await consumer.receive_json(request)
     await consumer._compliance_review_task
@@ -204,17 +205,23 @@ async def test_interrupted_record_exports_unknown_final_outcome_without_rewritin
 
 
 @pytest.mark.asyncio
-async def test_review_requests_leave_stop_responsive_and_reject_overlap(tmp_path):
+async def test_review_requests_keep_latest_of_each_type_and_leave_stop_responsive(
+    tmp_path,
+):
     session, request = _create_mock_session(tmp_path)
     consumer = ConsoleConsumer()
     consumer.session = session
     consumer.bus = session.bus
     consumer._compliance_review_task = None
+    consumer._pending_compliance_reviews = {}
     consumer._review_evidence = ReviewEvidence()
     entered = asyncio.Event()
     release = asyncio.Event()
 
-    async def review(*args):
+    reviewed = []
+
+    async def review(session, request, evidence):
+        reviewed.append(request["request_id"])
         entered.set()
         await release.wait()
 
@@ -228,10 +235,11 @@ async def test_review_requests_leave_stop_responsive_and_reject_overlap(tmp_path
         task = consumer._compliance_review_task
         try:
             await asyncio.wait_for(entered.wait(), timeout=1)
-            await consumer.receive_json({**request, "request_id": "overlap"})
-            payload = session.bus.drain_nowait()[0]["payload"]
-            assert payload["request_id"] == "overlap"
-            assert "still running" in payload["detail"]
+            await consumer.receive_json({**request, "request_id": "superseded"})
+            await consumer.receive_json(
+                {**request, "type": "compliance.controls", "request_id": "page"}
+            )
+            await consumer.receive_json({**request, "request_id": "latest"})
             await consumer.receive_json(
                 {"type": "user.message.stop", "message_id": "turn"}
             )
@@ -239,3 +247,52 @@ async def test_review_requests_leave_stop_responsive_and_reject_overlap(tmp_path
         finally:
             release.set()
             await task
+    assert reviewed == [request["request_id"], "latest", "page"]
+
+
+@pytest.mark.asyncio
+async def test_control_page_routes_through_read_only_review(tmp_path):
+    session, request = _create_mock_session(tmp_path)
+    consumer = ConsoleConsumer()
+    consumer.session = session
+    consumer.bus = session.bus
+    consumer._compliance_review_task = None
+    consumer._pending_compliance_reviews = {}
+    consumer._review_evidence = ReviewEvidence()
+    await consumer.receive_json(
+        {
+            **request,
+            "type": "compliance.controls",
+            "query": {"search": "skip", "page_size": 25},
+        }
+    )
+    await consumer._compliance_review_task
+    event = session.bus.drain_nowait()[0]
+    assert event["type"] == "compliance.controls"
+    assert event["payload"]["request_id"] == request["request_id"]
+    assert event["payload"]["total"] == 6
+    assert event["payload"]["matched"] == 1
+    assert event["payload"]["controls"][0]["control_id"] == "skip"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "query",
+    [
+        {"page": 0},
+        {"page": True},
+        {"page_size": 10000},
+        {"search": "x" * 257},
+        {"sort": "unexpected"},
+        {"impact": "critical"},
+    ],
+)
+async def test_control_page_rejects_invalid_queries(tmp_path, query):
+    session, request = _create_mock_session(tmp_path)
+    await read_compliance_details(
+        session, {**request, "type": "compliance.controls", "query": query}
+    )
+    payload = session.bus.drain_nowait()[0]["payload"]
+    assert payload["request_id"] == request["request_id"]
+    assert "detail" in payload
+    assert "controls" not in payload

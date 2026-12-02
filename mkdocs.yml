@@ -102,6 +102,7 @@ nav:
       - Skills: guides/skills.md
       - Memory — recall & ledger: guides/memory.md
       - Web console: guides/web-console.md
+      - Terminal UI (experimental): guides/terminal-ui.md
       - Non-interactive use: guides/non-interactive.md
   - Reference:
       - Command-line interface: reference/cli.md

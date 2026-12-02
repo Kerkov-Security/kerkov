@@ -100,7 +100,8 @@ Initial event families:
   `view` is `status` or `list` when the browser should draw the reply from the
   status it carries, otherwise `message`)
 - `approval.request`, `approval.auto`
-- `token.usage`
+- `token.usage` (token counts, including `cache_read_tokens`, `cache_creation_tokens`
+  and whether the provider reports caching), `token.cache_miss`
 - `mode.info`, `mode.changed`
 - `provider.error`
 - `provider.catalog`, `provider.models`, `provider.changed`, `provider.selection_error`

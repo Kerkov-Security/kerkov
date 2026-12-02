@@ -1,0 +1,219 @@
+"""The windowed transcript.
+
+Textual has no virtualised list of mixed widgets, so the transcript mounts the
+newest `WINDOW_ROWS` rows, mounts older ones in batches when the reader
+scrolls to the top, and drops the oldest while it is following the bottom.
+"""
+
+from __future__ import annotations
+
+from typing import Callable, Optional
+
+from textual.containers import VerticalScroll
+from textual.widget import Widget
+
+from kerkov.tui.runtime.store import (
+    AssistantRow,
+    NoticeRow,
+    ReportRow,
+    Row,
+    StoreEvent,
+    ToolRow,
+    TranscriptStore,
+    TurnFooterRow,
+    UserRow,
+)
+from kerkov.tui.widgets.rows import (
+    AgentReportRow,
+    AssistantMessageRow,
+    NoticeRowWidget,
+    TurnFooterWidget,
+    UserMessageRow,
+)
+from kerkov.tui.widgets.tools.registry import (
+    ToolRendererRegistry,
+    ToolWidget,
+    default_tool_renderers,
+)
+
+WINDOW_ROWS = 300
+LOAD_BATCH = 100
+SPINNER_INTERVAL = 0.1
+TOP_THRESHOLD = 1
+
+
+def build_row_widget(row: Row, renderers: ToolRendererRegistry) -> Widget:
+    if isinstance(row, UserRow):
+        return UserMessageRow(row)
+    if isinstance(row, AssistantRow):
+        return AssistantMessageRow(row)
+    if isinstance(row, ToolRow):
+        return renderers.create(row)
+    if isinstance(row, TurnFooterRow):
+        return TurnFooterWidget(row)
+    if isinstance(row, NoticeRow):
+        return NoticeRowWidget(row)
+    if isinstance(row, ReportRow):
+        return AgentReportRow(row)
+    raise TypeError(f"No widget for transcript row {type(row).__name__}")
+
+
+class Transcript(VerticalScroll):
+    DEFAULT_CSS = """
+    Transcript {
+        height: 1fr;
+        scrollbar-size-vertical: 1;
+    }
+    """
+
+    def __init__(
+        self,
+        store: TranscriptStore,
+        *,
+        renderers: Optional[ToolRendererRegistry] = None,
+        window: int = WINDOW_ROWS,
+        id: Optional[str] = None,
+    ) -> None:
+        super().__init__(id=id)
+        self.store = store
+        self.renderers = renderers or default_tool_renderers()
+        self.window = window
+        self._widgets: dict[int, Widget] = {}
+        self._first_index = 0
+        self._unsubscribe: Optional[Callable[[], None]] = None
+
+    # Lifecycle ------------------------------------------------------------
+
+    def on_mount(self) -> None:
+        self._unsubscribe = self.store.subscribe(self._on_store_event)
+        self._rebuild()
+        self.anchor()
+        self.set_interval(SPINNER_INTERVAL, self._tick)
+
+    def on_unmount(self) -> None:
+        if self._unsubscribe is not None:
+            self._unsubscribe()
+            self._unsubscribe = None
+
+    def _rebuild(self) -> None:
+        self.remove_children()
+        self._widgets.clear()
+        rows = self.store.rows
+        self._first_index = max(0, len(rows) - self.window)
+        widgets = [self._widget_for(row) for row in rows[self._first_index :]]
+        if widgets:
+            self.mount_all(widgets)
+
+    def _widget_for(self, row: Row) -> Widget:
+        widget = build_row_widget(row, self.renderers)
+        self._widgets[row.id] = widget
+        return widget
+
+    @property
+    def mounted_rows(self) -> int:
+        return len(self._widgets)
+
+    @property
+    def first_index(self) -> int:
+        return self._first_index
+
+    def widget_for_row(self, row_id: int) -> Optional[Widget]:
+        return self._widgets.get(row_id)
+
+    # Store events ---------------------------------------------------------
+
+    def _on_store_event(self, event: StoreEvent) -> None:
+        if event.name == "transcript.cleared":
+            self._rebuild()
+            return
+        row = event.row
+        if row is None:
+            return
+        if event.name == "row.added":
+            self._append(row)
+            return
+        widget = self._widgets.get(row.id)
+        if widget is None:
+            return
+        if event.name == "assistant.stream.delta" and isinstance(
+            widget, AssistantMessageRow
+        ):
+            widget.append_delta(event.text)
+        elif event.name == "assistant.stream.end" and isinstance(
+            widget, AssistantMessageRow
+        ):
+            widget.end_stream()
+        elif event.name == "row.updated":
+            update = getattr(widget, "update_row", None)
+            if update is not None:
+                update(row)
+
+    def _append(self, row: Row) -> None:
+        self.mount(self._widget_for(row))
+        if self.is_following and len(self._widgets) > self.window:
+            self._drop_oldest(len(self._widgets) - self.window)
+
+    def _drop_oldest(self, count: int) -> None:
+        rows = self.store.rows
+        for row in rows[self._first_index : self._first_index + count]:
+            widget = self._widgets.pop(row.id, None)
+            if widget is not None:
+                widget.remove()
+        self._first_index += count
+
+    # Scrolling ------------------------------------------------------------
+
+    @property
+    def is_following(self) -> bool:
+        return self.is_vertical_scroll_end or self.max_scroll_y == 0
+
+    # Older rows load on the reader's own upward scrolls only: layout changes
+    # also move `scroll_y` to 0, and must not pull in the whole history.
+
+    def on_mouse_scroll_up(self) -> None:
+        self.call_after_refresh(self._load_older_at_top)
+
+    def action_scroll_up(self) -> None:
+        super().action_scroll_up()
+        self._load_older_at_top()
+
+    def action_page_up(self) -> None:
+        super().action_page_up()
+        self._load_older_at_top()
+
+    def action_scroll_home(self) -> None:
+        super().action_scroll_home()
+        self._load_older_at_top()
+
+    def page_up(self) -> None:
+        """Scroll up a page, loading older rows once at the top."""
+        self.scroll_page_up(animate=False)
+        self._load_older_at_top()
+
+    def _load_older_at_top(self) -> None:
+        if self.scroll_y <= TOP_THRESHOLD and self._first_index > 0:
+            self.load_older()
+
+    def load_older(self) -> int:
+        """Mount the batch of rows before the first mounted one."""
+        if self._first_index == 0:
+            return 0
+        start = max(0, self._first_index - LOAD_BATCH)
+        rows = self.store.rows[start : self._first_index]
+        first = self.children[0] if self.children else None
+        widgets = [self._widget_for(row) for row in rows]
+        if first is not None:
+            self.mount_all(widgets, before=first)
+        else:
+            self.mount_all(widgets)
+        self._first_index = start
+        return len(widgets)
+
+    def jump_to_latest(self) -> None:
+        self.scroll_end(animate=False)
+        self.anchor()
+
+    def _tick(self) -> None:
+        for widget in self._widgets.values():
+            if isinstance(widget, ToolWidget) and not widget.row.state.finished:
+                widget.tick()

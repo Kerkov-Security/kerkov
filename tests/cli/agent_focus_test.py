@@ -138,7 +138,6 @@ class AgentsCommandParsingTest(unittest.TestCase):
         self.assertIsInstance(InputParser.parse_for_message_type("/back"), BackMessage)
 
 
-@patch("kerkov.cli.messages.agents_message.console", MagicMock())
 class AgentsStopTest(unittest.TestCase):
 
     def test_stopping_the_focused_agent_detaches_first(self):
@@ -181,7 +180,6 @@ class AgentsStopTest(unittest.TestCase):
         cli.agent_supervisor.cancel.assert_not_called()
 
 
-@patch("kerkov.cli.messages.agents_message.console", MagicMock())
 class AgentsReviewTest(unittest.TestCase):
     """`/agents review` — the opt-in that puts an agent's calls to the operator."""
 
@@ -263,7 +261,6 @@ class AgentsReviewParsingTest(unittest.TestCase):
         self.assertEqual(message.action, "invalid")
 
 
-@patch("kerkov.cli.messages.agents_message.console", MagicMock())
 class AgentsPickerTest(unittest.TestCase):
 
     def test_picker_lists_master_and_every_agent(self):

@@ -25,10 +25,10 @@ class ResumeMessageTest(unittest.TestCase):
             engagement_store=MagicMock(),
             restore_engagement=MagicMock(return_value=engagement),
             settle_agents_for_conversation_switch=AsyncMock(),
+            console=MagicMock(),
         )
 
         with (
-            patch("kerkov.cli.messages.resume_message.console"),
             patch(
                 "kerkov.cli.messages.resume_message.get_current_workspace",
                 return_value="/tmp/workspaces/eng123",
@@ -46,10 +46,10 @@ class ResumeMessageTest(unittest.TestCase):
             engagement_store=MagicMock(),
             restore_engagement=MagicMock(return_value=None),
             settle_agents_for_conversation_switch=AsyncMock(),
+            console=MagicMock(),
         )
 
         with (
-            patch("kerkov.cli.messages.resume_message.console"),
             patch(
                 "kerkov.cli.messages.resume_message.get_current_workspace"
             ) as mock_workspace,
@@ -94,15 +94,15 @@ class ResumeAgentRunTest(unittest.TestCase):
             engagement_store=self.store,
             restore_engagement=MagicMock(),
             settle_agents_for_conversation_switch=AsyncMock(),
+            console=MagicMock(),
         )
 
     def tearDown(self):
         self._tmp.cleanup()
 
     def _resume(self, engagement_id):
-        with patch("kerkov.cli.messages.resume_message.console") as console:
-            asyncio.run(ResumeMessage(engagement_id).execute(self.cli))
-        return console
+        asyncio.run(ResumeMessage(engagement_id).execute(self.cli))
+        return self.cli.console
 
     def test_an_agent_id_is_never_restored(self):
         self._resume(self.agent_id)
@@ -112,8 +112,7 @@ class ResumeAgentRunTest(unittest.TestCase):
 
     def test_the_transcript_and_its_parent_are_shown(self):
         with patch("kerkov.cli.agent_transcript.render_agent_transcript") as render:
-            with patch("kerkov.cli.messages.resume_message.console"):
-                asyncio.run(ResumeMessage(self.agent_id).execute(self.cli))
+            asyncio.run(ResumeMessage(self.agent_id).execute(self.cli))
 
         metadata, messages = render.call_args.args[1], render.call_args.args[2]
         self.assertEqual(metadata.agent_type, "recon")
@@ -140,10 +139,11 @@ class ResumeAgentRunTest(unittest.TestCase):
             restore_engagement=MagicMock(return_value=None),
             settle_agents_for_conversation_switch=AsyncMock(),
             input_manager=MagicMock(get_line=AsyncMock(return_value="")),
+            console=MagicMock(),
         )
 
-        with patch("kerkov.cli.messages.resume_message.console") as console:
-            asyncio.run(ResumeMessage().execute(cli))
+        asyncio.run(ResumeMessage().execute(cli))
+        console = cli.console
 
         table = console.print.call_args_list[0].args[0]
         listed = [cell for column in table.columns for cell in column.cells]
