@@ -227,8 +227,8 @@ def browse_controls(
     total = len(controls)
     search = query.search.strip().casefold()
     request = record["request"]
-    reassessment = request["action"] == "assess" and (
-        record.get("after") or request.get("assessment_of")
+    use_after = "after" in phases or (
+        request["action"] == "assess" and request.get("assessment_of")
     )
     priority = {
         status: index
@@ -238,11 +238,7 @@ def browse_controls(
     }
 
     def latest(control: dict[str, Any]) -> str:
-        return (
-            control["after"]
-            if reassessment or control["after"] != "unassessed"
-            else control["before"]
-        )
+        return control["after" if use_after else "before"]
 
     def impact_band(control: dict[str, Any]) -> str:
         impact = control.get("impact")

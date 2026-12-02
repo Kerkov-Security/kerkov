@@ -990,8 +990,7 @@ class HostCompliance {
     this.el("compliance-before-heading").textContent = assessmentOnly ? "Result" : "Before";
     this.el("compliance-after-heading").hidden = !!assessmentOnly;
     const visible = complete ? controls : controls.filter(control => {
-      const latest = (assessmentOnly ? control[assessmentPhase]
-        : control.after && control.after !== "unassessed" ? control.after : control.before) || "unassessed";
+      const latest = control[assessmentOnly ? assessmentPhase : record.after ? "after" : "before"] || "unassessed";
       return (impact === "all" || this.impactBand(control.impact) === impact) &&
         (filter === "all" || (filter === "unresolved" ? latest !== "passed" : latest === filter)) &&
         [control.control_id, control.title, control.profile].join(" ").toLowerCase().includes(search);

@@ -404,12 +404,16 @@ def test_control_browser_compares_full_phases_and_rechecks_cached_evidence(tmp_p
         browse_controls(tmp_path, record, ControlQuery(), evidence=evidence)
 
 
-@pytest.mark.parametrize("has_latest_evidence", [False, True])
-def test_reassessment_filters_a_previous_pass_as_unassessed(
-    tmp_path, has_latest_evidence
+@pytest.mark.parametrize(
+    "action,has_latest_evidence", [("assess", False), ("assess", True), ("apply", True)]
+)
+def test_current_results_filter_a_previous_pass_as_unassessed(
+    tmp_path, action, has_latest_evidence
 ):
     record = _create_mock_large_record(tmp_path)
-    record["request"].update(action="assess", assessment_of="b" * 32)
+    record["request"].update(
+        action=action, assessment_of="b" * 32 if action == "assess" else None
+    )
     if has_latest_evidence:
         source = Path(record["before"]["report_artifact"])
         changed = json.loads(source.read_bytes())
