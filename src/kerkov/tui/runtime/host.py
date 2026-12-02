@@ -75,6 +75,7 @@ class TuiHost(KerkovCLI):
         self._summary_generation = 0
         self._closed = False
         self._exit_notices_from: Optional[int] = None
+        self._message_start: Optional[int] = None
         # Set by the launcher for --resume / --continue; restored in start().
         self.startup_engagement_id: Optional[str] = None
         self.store.subscribe(self._on_store_event)
@@ -184,11 +185,24 @@ class TuiHost(KerkovCLI):
     def clear_history(self) -> None:
         super().clear_history()
         self._summary_generation += 1
+        kept = self._running_message_notices()
         self.store.clear()
+        for notice in kept:
+            self.store.add_notice(notice.body, notice.level)
         if self.app is not None:
             self.app.close_panel()
             self.app.show_view("home")
             self.app.notify("New conversation.", timeout=3)
+
+    def _running_message_notices(self) -> list[NoticeRow]:
+        """What the running command printed, such as `/mode`'s confirmation."""
+        if self._message_start is None:
+            return []
+        return [
+            row
+            for row in self.store.rows[self._message_start :]
+            if isinstance(row, NoticeRow)
+        ]
 
     def restore_engagement(
         self, engagement_id: str, *, clear_session_rules: bool = False
@@ -261,6 +275,7 @@ class TuiHost(KerkovCLI):
 
     async def run_message(self, message: UserMessage) -> None:
         self.running = True
+        self._message_start = len(self.store.rows)
         self.refresh_status()
         try:
             if not await self._run_native_safely(message):
@@ -269,6 +284,7 @@ class TuiHost(KerkovCLI):
             self.store.add_notice("[dim]Cancelled.[/dim]", level="info")
         finally:
             self.running = False
+            self._message_start = None
             self.input_manager.reset_interrupt()
             self.refresh_status()
         await self.refresh_summary()

@@ -175,6 +175,10 @@ async def _wait_for_confirm(app: KerkovTui, pilot: Any) -> None:
     raise AssertionError("no confirmation was shown")
 
 
+def _notice_texts(app: KerkovTui) -> list[str]:
+    return [str(r.body) for r in app.store.rows if isinstance(r, NoticeRow)]
+
+
 def _echo_turn(text: str = "hi", follow_up: str = "Done.") -> list[LLMResponse]:
     return [
         LLMResponse(
@@ -364,6 +368,40 @@ class ConversationTurnTest(unittest.TestCase):
                 [r for r in app.store.rows if not isinstance(r, NoticeRow)], []
             )
             self.assertEqual(host.conversation_history, [])
+
+        _run([LLMResponse(content="hi", model="m")], body)
+
+    def test_mode_switch_keeps_its_notices_after_clearing(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            await pilot.press(*"/mode red", "enter")
+            await _wait_idle(app, pilot)
+            self.assertFalse(
+                any(isinstance(r, (UserRow, AssistantRow)) for r in app.store.rows)
+            )
+            notices = _notice_texts(app)
+            self.assertTrue(any("Mode switched" in text for text in notices))
+            self.assertTrue(
+                any("Conversation history cleared" in text for text in notices)
+            )
+            self.assertEqual(app.current_view, "home")
+
+        _run([LLMResponse(content="hi", model="m")], body)
+
+    def test_clear_keeps_its_confirmation(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            await pilot.press(*"/clear", "enter")
+            await _wait_idle(app, pilot)
+            notices = _notice_texts(app)
+            self.assertTrue(
+                any("Conversation history cleared" in text for text in notices)
+            )
+            self.assertEqual(
+                [r for r in app.store.rows if not isinstance(r, NoticeRow)], []
+            )
 
         _run([LLMResponse(content="hi", model="m")], body)
 
