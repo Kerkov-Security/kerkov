@@ -115,11 +115,14 @@ def test_filters_use_latest_assessed_outcome_and_search_profile_title_or_id(dash
     expect(page.locator("#compliance-filter-notice")).to_have_text(
         "No loaded controls match these filters."
     )
+    record["request"]["action"] = "apply"
+    record["after"] = {"counts": {"passed": 1}}
     record["controls"][0]["after"] = "passed"
     emit(page, "compliance.updated", {"context_id": "context-1", "run": record})
     page.locator("#compliance-control-search").fill("")
     filter.select_option("unresolved")
-    expect(page.locator("#compliance-controls tr")).to_have_count(4)
+    expect(page.locator("#compliance-controls tr")).to_have_count(5)
+    expect(page.get_by_role("button", name="Check passed", exact=True)).to_be_visible()
 
 
 def test_result_counts_filter_checks_and_clear_restores_all_loaded_controls(dashboard):
