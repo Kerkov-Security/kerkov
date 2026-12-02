@@ -1189,12 +1189,12 @@ class HostCompliance {
 
   disconnected() {
     this.ansibleAvailable = null;
-    if (this.scapRequest?.type === "compliance.ansible.check") {
+    if (this.scapRequest) {
       clearTimeout(this.scapRequest.timer);
+      if (this.scapRequest.type === "compliance.datastream.inspect") {
+        this.text("compliance-scap-status", "Connection lost. Reconnect to inspect the datastream.");
+      }
       this.scapRequest = null;
-    } else if (this.scapRequest) {
-      this.resetScap();
-      this.text("compliance-scap-status", "Connection lost. Reconnect to inspect the datastream.");
     }
     for (const request of this.projects.requests.values()) clearTimeout(request.timer);
     this.projects.requests.clear();
