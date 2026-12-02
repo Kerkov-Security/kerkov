@@ -80,8 +80,8 @@ more than the write's own keys:
   other (`HostClaims`). A services write that states both `host` and `ip` contributes
   its own pair while it is matched.
 - **A linking hosts write is retroactive.** When a hosts write leaves a row with
-  both names, services on the same port and findings with the same title that were
-  already split across those names fold into the oldest.
+  both names, services on the same port and findings recording the same fact
+  (see below) that were already split across those names fold into the oldest.
 - **A fold keeps every name.** [Resource profiles](#resource-profiles) select
   services and findings by an exact `host` or `ip`, so a merged service or finding
   keeps the hostname in `host` and the address in `ip` instead of letting the newest
@@ -99,15 +99,36 @@ when it would join two different IP addresses. Rows that matched the write's
 exact key still fold, as before. Merged rows are keyed on what the merged entry
 says, so a hostname-only write cannot re-key a host its IP identifies.
 
-Names compare case-insensitively, and IP addresses compare in canonical form,
-so `2001:db8::1` and `2001:0db8:0:0:0:0:0:1` are one machine. Entries keep the
+Hostnames compare case-insensitively, and IP addresses compare in canonical form,
+so `2001:db8::1` and `2001:0db8:0:0:0:0:0:1` are one machine. An IPv6 scope
+(`fe80::1%eth0`) keeps its case, and a URL or repository path recorded in a
+finding's `host` compares as its resource does, preserving path case. Entries keep the
 spelling they were written with; only keys and comparisons use the canonical form.
 A row stored under another spelling's key is still found, and re-keyed when it is
 next written.
 
 Folding is one-way: removing the hosts entry that linked two names does not split
-rows already merged. Findings still match on their title, so a reworded title is
-a second row.
+rows already merged.
+
+### Findings: a stable check ahead of the title
+
+A finding's free-text title is the weakest identity in the ledger:
+`SMB signing disabled` and `SMB signing not required` are one weakness. A finding
+may therefore carry a `check_id` — a CVE or scanner check/template id the model
+supplies — and is then keyed on `check_id@host` instead of `title@host`, with
+`ip` standing in for a missing `host` in either form. Check
+keys live in their own namespace (an uppercase `CHECK:` prefix that the lowercase
+title keys can never produce), so a title that happens to spell a check key, such
+as `Check:backup`, stays its own finding. A check key stores the check and the
+selector as a pair rather than joining them, because either may contain `@`
+(`rule@/srv` on `/Db` is not `rule` on `/srv@/Db`). The title form stays an alias, so a
+finding recorded before its check was known folds into the checked row, and a
+later title-only write still enriches it. A title alias never joins two findings
+with different `check_id`s; a title-only write that matches several checked
+findings joins none of them, and while its title names more than one check on
+the machine, writing either check again leaves it separate. The retroactive fold
+after a linking hosts write follows the same rules. Without a `check_id`, a
+reworded title is still a second row.
 
 SSH credentials with an explicit `port` keep that port in their identity. Two
 containers published on different ports of the same host therefore retain

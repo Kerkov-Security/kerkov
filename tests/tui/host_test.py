@@ -175,6 +175,10 @@ async def _wait_for_confirm(app: KerkovTui, pilot: Any) -> None:
     raise AssertionError("no confirmation was shown")
 
 
+def _notice_texts(app: KerkovTui) -> list[str]:
+    return [str(r.body) for r in app.store.rows if isinstance(r, NoticeRow)]
+
+
 def _echo_turn(text: str = "hi", follow_up: str = "Done.") -> list[LLMResponse]:
     return [
         LLMResponse(
@@ -364,6 +368,40 @@ class ConversationTurnTest(unittest.TestCase):
                 [r for r in app.store.rows if not isinstance(r, NoticeRow)], []
             )
             self.assertEqual(host.conversation_history, [])
+
+        _run([LLMResponse(content="hi", model="m")], body)
+
+    def test_mode_switch_keeps_its_notices_after_clearing(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            await pilot.press(*"/mode red", "enter")
+            await _wait_idle(app, pilot)
+            self.assertFalse(
+                any(isinstance(r, (UserRow, AssistantRow)) for r in app.store.rows)
+            )
+            notices = _notice_texts(app)
+            self.assertTrue(any("Mode switched" in text for text in notices))
+            self.assertTrue(
+                any("Conversation history cleared" in text for text in notices)
+            )
+            self.assertEqual(app.current_view, "home")
+
+        _run([LLMResponse(content="hi", model="m")], body)
+
+    def test_clear_keeps_its_confirmation(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            await pilot.press(*"/clear", "enter")
+            await _wait_idle(app, pilot)
+            notices = _notice_texts(app)
+            self.assertTrue(
+                any("Conversation history cleared" in text for text in notices)
+            )
+            self.assertEqual(
+                [r for r in app.store.rows if not isinstance(r, NoticeRow)], []
+            )
 
         _run([LLMResponse(content="hi", model="m")], body)
 
@@ -593,6 +631,33 @@ class ApprovalPromptTest(unittest.TestCase):
             await _wait_idle(app, pilot)
 
         _run(_echo_turn(text="x" * 4500), body)
+
+    def test_approval_closes_the_activity_drawer_and_takes_focus(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await pilot.press("ctrl+x", "a")
+            await _wait_for_approval(app, pilot)
+            self.assertFalse(app.session_view.drawer.is_open)
+            self.assertIs(app.focused, app.session_view.approval.options)
+            await pilot.press("1")
+            await _wait_idle(app, pilot)
+            tool = next(r for r in app.store.rows if isinstance(r, ToolRow))
+            self.assertEqual(tool.state, ToolState.SUCCEEDED)
+
+        _run(_echo_turn(), body)
+
+    def test_activity_drawer_stays_closed_while_an_approval_waits(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_for_approval(app, pilot)
+            await pilot.press("ctrl+x", "a")
+            await pilot.pause()
+            self.assertFalse(app.session_view.drawer.is_open)
+            self.assertIs(app.focused, app.session_view.approval.options)
+            await pilot.press("1")
+            await _wait_idle(app, pilot)
+
+        _run(_echo_turn(), body)
 
     def test_quit_while_waiting_withdraws_the_request(self):
         async def body(app, host, pilot):

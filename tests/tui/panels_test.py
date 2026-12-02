@@ -106,6 +106,27 @@ class PanelTest(unittest.TestCase):
 
         _run_host(_echo_turn(), body)
 
+    def test_panel_shares_a_narrow_terminal_with_a_readable_transcript(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"echo it", "enter")
+            await _wait_idle(app, pilot)
+            view = app.session_view
+            await pilot.press("ctrl+x", "o")
+            await pilot.pause()
+            self.assertEqual(view.panel.outer_size.width, 64)
+            await pilot.resize_terminal(70, 24)
+            await pilot.pause()
+            self.assertTrue(view.panel.is_open)
+            self.assertGreaterEqual(view.transcript.size.width, 30)
+            self.assertLessEqual(view.panel.outer_size.width, 35)
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertFalse(view.panel.is_open)
+            self.assertFalse(view.sidebar.display)
+            self.assertEqual(view.transcript.outer_size.width, 70)
+
+        _run_host(_echo_turn(), body)
+
     def test_ledger_panel_lists_and_filters_entries(self):
         async def body(app, host, pilot):
             await pilot.press(*"echo it", "enter")
