@@ -173,12 +173,14 @@ class WebInterfaceStartupTest(unittest.TestCase):
         self,
         argv: list[str],
         saved_interface: Optional[str] = None,
+        tty: bool = True,
     ) -> tuple[Optional[int], MagicMock, MagicMock]:
         config = MagicMock()
         exit_code: Optional[int] = None
         with (
             patch.object(main, "parse_args", return_value=main.parse_args(argv)),
-            patch.object(main.sys.stdin, "isatty", return_value=True),
+            patch.object(main.sys.stdin, "isatty", return_value=tty),
+            patch.object(main.sys.stdout, "isatty", return_value=tty),
             patch.object(main, "console"),
             patch(
                 "kerkov.core.config_manager.load_user_setting",
@@ -219,6 +221,22 @@ class WebInterfaceStartupTest(unittest.TestCase):
         self.assertEqual(
             launch.call_args.kwargs["environment"], {"APPROVAL_MODE": "strict"}
         )
+
+    def test_non_tty_ignores_a_saved_web_preference(self):
+        with patch.object(main.sys.stdin, "read", return_value=""):
+            code, launch, cli_cls = self._run_main([], saved_interface="web", tty=False)
+
+        self.assertIsNone(code)
+        launch.assert_not_called()
+        cli_cls.assert_called_once()
+
+    def test_non_tty_still_honours_an_explicit_web_interface(self):
+        with patch.object(main.sys.stdin, "read", return_value=""):
+            code, launch, cli_cls = self._run_main(["--interface", "web"], tty=False)
+
+        self.assertEqual(code, 0)
+        launch.assert_called_once()
+        cli_cls.assert_not_called()
 
     def test_explicit_web_with_mode_is_refused_before_launch(self):
         code, launch, cli_cls = self._run_main(

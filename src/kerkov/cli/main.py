@@ -280,6 +280,10 @@ def main() -> None:
         if non_interactive_inputs and args.interface != "web":
             # One-shot input has no terminal UI to show; it is the legacy path.
             interface: Optional[str] = LEGACY_INTERFACE
+        elif args.interface is None and not interactive_terminal:
+            # A saved preference applies to interactive starts only; without a
+            # terminal, only an explicit --interface leaves the legacy path.
+            interface = None
         else:
             interface = resolve_interface(args.interface, saved, wants_terminal_session)
             if (
