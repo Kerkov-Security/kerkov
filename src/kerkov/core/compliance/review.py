@@ -182,7 +182,7 @@ class ControlQuery(BaseModel):
         "unassessed",
         "outside_profile",
     ] = "all"
-    impact: Literal["all", "high", "medium", "low", "unknown"] = "all"
+    impact: Literal["all", "high", "medium", "low", "info", "none", "unknown"] = "all"
     sort: Literal["priority", "impact_desc", "impact_asc", "title", "control_id"] = (
         "priority"
     )
@@ -244,10 +244,16 @@ def browse_controls(
             return "outside_profile"
         return control[phase]
 
+    severity_order = {"info": 0, "low": 1, "medium": 2, "high": 3}
+
     def impact_band(control: dict[str, Any]) -> str:
+        if control.get("severity") is not None:
+            return control["severity"]
         impact = control.get("impact")
         if impact is None:
             return "unknown"
+        if impact < 0.01:
+            return "none"
         return "high" if impact >= 0.7 else "medium" if impact >= 0.4 else "low"
 
     controls = [
@@ -269,7 +275,11 @@ def browse_controls(
     ]
 
     def sort_key(control: dict[str, Any]) -> tuple[Any, ...]:
-        impact = control.get("impact")
+        impact = (
+            severity_order.get(control["severity"])
+            if control.get("severity") is not None
+            else control.get("impact")
+        )
         identity = (control["profile"].casefold(), control["control_id"].casefold())
         by_impact = (impact is None, -(impact or 0))
         if query.sort == "priority":
@@ -592,10 +602,15 @@ def export_report(
         rows = []
         for control in report["controls"]:
             rows.append(
-                '<tr><td data-label="Control / impact">'
+                '<tr><td data-label="Control / impact or severity">'
                 + "<br>".join(
                     escape("Unknown" if control.get(key) is None else str(control[key]))
-                    for key in ("profile", "control_id", "title", "impact")
+                    for key in (
+                        "profile",
+                        "control_id",
+                        "title",
+                        "severity" if control.get("severity") is not None else "impact",
+                    )
                 )
                 + "</td>"
                 + "".join(
@@ -628,7 +643,7 @@ def export_report(
             + "<details><summary>Full provenance and evidence references</summary>"
             f"<pre>{escape(json.dumps(metadata, indent=2, ensure_ascii=True))}</pre></details>"
             f'<h2>Control outcomes ({len(rows)})</h2><div class="controls"><table><thead><tr>'
-            "<th>Control / impact</th><th>Before</th><th>After</th><th>Remediation mapping</th>"
+            "<th>Control / impact or severity</th><th>Before</th><th>After</th><th>Remediation mapping</th>"
             "</tr></thead><tbody>"
             + "".join(rows)
             + "</tbody></table></div></body></html>"
