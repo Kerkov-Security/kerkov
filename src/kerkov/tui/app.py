@@ -213,14 +213,19 @@ class KerkovTui(App[int]):
         """Switch between `home` and `session`, keeping unsent prompt text."""
         if name == self.current_view:
             return
-        if self.current_view == "agent" and self.host is not None:
+        detaching = self.host if self.current_view == "agent" else None
+        if detaching is not None:
             # Leaving the agent view detaches: review stops applying.
-            self.host.agent_focus.focus_master()
+            detaching.agent_focus.focus_master()
         pending = self.active_prompt.text
         self.query_one("#views", ContentSwitcher).current = name
         self.active_prompt.text = pending
         self.focus_input_area()
         self._apply_sidebar()
+        if detaching is not None:
+            # A report that landed while attached was held back; the CLI's idle
+            # prompt delivers it on return, and the TUI has no prompt loop.
+            detaching.deliver_waiting_reports()
 
     def focus_input_area(self) -> None:
         """Focus a waiting approval if there is one, else the prompt."""
@@ -249,6 +254,7 @@ class KerkovTui(App[int]):
         if event.name == "approval.requested":
             if self.current_view != "agent":
                 self.show_view("session")
+            self.session_view.drawer.hide()
             self.call_after_refresh(self.focus_input_area)
 
     # Panels, copying and themes -------------------------------------------
@@ -341,9 +347,13 @@ class KerkovTui(App[int]):
             logger.warning(f"Could not save the theme: {exc}")
 
     def action_toggle_activity(self) -> None:
+        drawer = self.session_view.drawer
+        if self.store.pending_approval and not drawer.is_open:
+            self.notify("Answer the pending approval first.", timeout=3)
+            return
         if self.current_view != "session":
             self.show_view("session")
-        self.session_view.drawer.toggle()
+        drawer.toggle()
 
     def action_cycle_approval(self) -> None:
         if len(self.screen_stack) > 1:

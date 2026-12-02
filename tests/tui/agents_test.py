@@ -276,6 +276,26 @@ class ReportTest(unittest.TestCase):
             body,
         )
 
+    def test_report_held_while_attached_is_delivered_on_return(self):
+        async def body(app, host, pilot):
+            _create_mock_session(host, "a1")
+            other = _create_mock_session(host, "a2")
+            app.show_agent_view("a1")
+            await pilot.pause()
+            other.report = _report()
+            other.set_state(AgentState.DONE)
+            await pilot.pause()
+            self.assertFalse(other.report_delivered)
+            self.assertFalse([r for r in app.store.rows if isinstance(r, ReportRow)])
+            await pilot.press("escape")
+            await _wait_idle(app, pilot)
+            reports = [r for r in app.store.rows if isinstance(r, ReportRow)]
+            self.assertEqual(len(reports), 1)
+            self.assertEqual(reports[0].agent, "recon-a2 (a2, recon)")
+            self.assertTrue(other.report_delivered)
+
+        _run([LLMResponse(content="ok", model="m")], body)
+
     def test_clear_cancels_agents_and_leaves_the_agent_view(self):
         async def body(app, host, pilot):
             _create_mock_session(host)

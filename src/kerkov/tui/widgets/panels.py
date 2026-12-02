@@ -164,6 +164,7 @@ class RightPanel(Vertical):
     DEFAULT_CSS = f"""
     RightPanel {{
         width: {PANEL_WIDTH};
+        max-width: 50%;
         height: 1fr;
         background: $panel;
         padding: 0 1;

@@ -7,6 +7,7 @@ write transaction.
 
 import hashlib
 import json
+import re
 from collections import defaultdict
 from ipaddress import ip_address
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -25,6 +26,9 @@ from kerkov.core.knowledge_base.ssh_access import (
     SSH_CREDENTIAL_KINDS,
     normalize_ssh_port,
 )
+
+# A POSIX, home-relative, UNC or drive-letter path: repository selectors.
+_LOCAL_PATH = re.compile(r"[/\\~]|[A-Za-z]:[/\\]")
 
 # Sections whose identity names a machine, so recorded host names and addresses
 # can tie together rows written under different forms of the same machine.
@@ -45,23 +49,52 @@ def _norm(value: str) -> str:
     return value.lower().strip()
 
 
+def _case_sensitive_selector(name: str) -> Optional[str]:
+    """`name` normalized as its resource is, if it is a URL or a local path."""
+    if "://" in name:
+        try:
+            return Resource.from_stored({"kind": "url", "value": name}).value
+        except (ValidationError, ValueError):
+            return name
+    if _LOCAL_PATH.match(name):
+        return name
+    return None
+
+
 def _machine_name(value: str) -> str:
     """A machine name for comparison: hostnames lowercased, addresses canonical.
 
     One IPv6 address has many spellings (`2001:db8::1`, `2001:0db8:0:0:0:0:0:1`);
-    comparing them as text would split one machine into several. An address is
-    parsed before any case folding, because a link-local scope (`fe80::1%eth0`)
-    names an interface, and interface names are case-sensitive.
+    comparing them as text would split one machine into several. Case folding
+    comes last, and only for hostnames: a link-local scope (`fe80::1%eth0`)
+    names an interface, and a finding's `host` may be a URL or repository path,
+    all case-sensitive. Folding them would merge facts about distinct resources.
     """
     name = value.strip()
     try:
         return str(ip_address(name))
     except ValueError:
-        return _norm(name)
+        pass
+    selector = _case_sensitive_selector(name)
+    return _norm(name) if selector is None else selector
 
 
 def _machine_field(entry: Dict[str, Any], key: str) -> str:
     return _machine_name(field_text(entry, key))
+
+
+# Title keys start with the lowercased title and hash keys with "hash:", so no
+# free-text title, however it is spelled, can produce a key in this namespace.
+_CHECK_KEY_PREFIX = "CHECK:"
+
+
+def _check_key(check_id: str, name: str) -> str:
+    """`name` is already a `_machine_name`; folding it again would lose its case.
+
+    Both parts may contain `@` (`rule@/srv` on `/Db`, `rule` on `/srv@/Db`), so
+    they are encoded as a pair rather than joined.
+    """
+    return _CHECK_KEY_PREFIX + json.dumps([_norm(check_id), name])
 
 
 def identity_error(section: LedgerSection, entry: Dict[str, Any]) -> Optional[str]:
@@ -171,9 +204,20 @@ def ledger_identity(
         title = _norm(field_text(entry, "title"))
         host = _machine_field(entry, "host")
         ip = _machine_field(entry, "ip")
-        identity = f"{title}@{host}" if title else ""
-        if title and host and ip and host != ip:
+        check_id = field_text(entry, "check_id")
+        where = host or ip
+        identity = f"{title}@{where}" if title else ""
+        both_names = bool(host and ip and host != ip)
+        if title and both_names:
             aliases.append(f"{title}@{ip}")
+        if check_id:
+            # A stable check outlives rewording; the title forms are the same
+            # finding recorded before its check was known.
+            check_keys = [_check_key(check_id, where)]
+            if both_names:
+                check_keys.append(_check_key(check_id, ip))
+            title_keys = [key for key in (identity, *aliases) if key]
+            return check_keys[0], [*check_keys[1:], *title_keys]
     elif section is LedgerSection.FLAGS:
         identity = field_text(entry, "value")
     else:  # NEXT_STEPS
@@ -325,8 +369,34 @@ def host_keyed_identity(
     return keys
 
 
-def host_independent_key(section: LedgerSection, entry: Dict[str, Any]) -> str:
-    """What else must match, besides the machine, for two rows to be one fact."""
-    if section is LedgerSection.SERVICES:
-        return _norm(field_text(entry, "port"))
-    return _norm(field_text(entry, "title"))
+def same_fact_groups(
+    section: LedgerSection, entries: Sequence[Dict[str, Any]]
+) -> List[List[int]]:
+    """Indexes of one machine's entries grouped by the fact each records.
+
+    Services group by port and findings by `check_id`, else by title. A finding
+    without a `check_id` joins the check whose findings share its title, as a
+    write would, unless that title names more than one check.
+    """
+    groups: Dict[Tuple[str, str], List[int]] = defaultdict(list)
+    checks_by_title: Dict[str, Set[Tuple[str, str]]] = defaultdict(set)
+    for index, entry in enumerate(entries):
+        if section is LedgerSection.SERVICES:
+            groups[("port", _norm(field_text(entry, "port")))].append(index)
+            continue
+        title = _norm(field_text(entry, "title"))
+        check_id = _norm(field_text(entry, "check_id"))
+        key = ("check", check_id) if check_id else ("title", title)
+        groups[key].append(index)
+        if check_id:
+            checks_by_title[title].add(key)
+    for title, checks in checks_by_title.items():
+        if len(checks) == 1 and ("title", title) in groups:
+            groups[next(iter(checks))].extend(groups.pop(("title", title)))
+    return [sorted(indexes) for indexes in groups.values()]
+
+
+def finding_checks(entry: Dict[str, Any]) -> Set[str]:
+    """The finding's normalized `check_id`, if it has one."""
+    check_id = _norm(field_text(entry, "check_id"))
+    return {check_id} if check_id else set()
