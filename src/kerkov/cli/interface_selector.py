@@ -84,7 +84,6 @@ def tui_unavailable_reason(
     *,
     one_shot: bool,
     interactive_terminal: bool,
-    resume_requested: bool,
 ) -> Optional[str]:
     """Why this invocation must use the CLI instead of the TUI, if it must."""
 
@@ -92,11 +91,6 @@ def tui_unavailable_reason(
         return "One-shot input runs in the CLI; the TUI is interactive only."
     if not interactive_terminal:
         return "The TUI needs an interactive terminal; using the CLI."
-    if resume_requested:
-        return (
-            "The experimental TUI cannot resume an engagement yet; "
-            "resuming in the CLI."
-        )
     return None
 
 

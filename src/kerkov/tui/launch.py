@@ -20,6 +20,8 @@ class TuiLaunchOptions:
     mode: ModeType = ModeType.PURPLE
     approval_mode: Optional[str] = None
     verbosity: Optional[str] = None
+    resume: Optional[str] = None
+    continue_latest: bool = False
 
 
 def build_host(options: TuiLaunchOptions) -> "TuiHost":
@@ -33,6 +35,12 @@ def build_host(options: TuiLaunchOptions) -> "TuiHost":
         host.verbosity_manager.set(Verbosity(options.verbosity))
     if options.approval_mode:
         host.approval_mode_manager.set(ApprovalMode(options.approval_mode))
+    if options.continue_latest:
+        host.startup_engagement_id = host.engagement_store.get_latest_engagement_id()
+        if host.startup_engagement_id is None:
+            host.console.print("[yellow]No previous engagements found.[/yellow]")
+    elif options.resume:
+        host.startup_engagement_id = options.resume
     return host
 
 

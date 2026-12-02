@@ -109,7 +109,7 @@ launches the console (`kerkov-web`), which needs the `web` extra.
 
 `tui` is the experimental full-screen terminal interface. It needs an
 interactive terminal: one-shot (`--message`, piped stdin) and non-TTY runs use
-the CLI instead, as do `--continue` and `--resume` for now. A saved `tui`
+the CLI instead. `--interface tui` also takes `--continue` and `--resume`. A saved `tui`
 preference gives way to the CLI for `--mode`, as a saved `web` does.
 
 | Setting | Default | Effect |

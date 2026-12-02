@@ -181,7 +181,13 @@ def _launch_tui(args: argparse.Namespace) -> int:
         return 1
     approval = "yolo" if args.yolo else args.approval
     return run_tui(
-        TuiLaunchOptions(mode=mode, approval_mode=approval, verbosity=args.verbosity)
+        TuiLaunchOptions(
+            mode=mode,
+            approval_mode=approval,
+            verbosity=args.verbosity,
+            resume=args.resume,
+            continue_latest=args.continue_engagement,
+        )
     )
 
 
@@ -289,7 +295,6 @@ def main() -> None:
             reason = tui_unavailable_reason(
                 one_shot=bool(non_interactive_inputs),
                 interactive_terminal=interactive_terminal,
-                resume_requested=bool(args.continue_engagement or args.resume),
             )
             if reason is None:
                 sys.exit(_launch_tui(args))

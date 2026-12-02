@@ -37,7 +37,7 @@ class EngagementsMessageTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.store = EngagementStore(store_dir=Path(self._tmp.name))
-        self.cli = SimpleNamespace(engagement_store=self.store)
+        self.cli = SimpleNamespace(engagement_store=self.store, console=MagicMock())
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -64,10 +64,8 @@ class EngagementsMessageTest(unittest.TestCase):
         conversation = self._start_conversation()
         agent = self._start_agent_run(conversation)
 
-        with patch(
-            "kerkov.cli.messages.engagements_message.console", MagicMock()
-        ) as console:
-            _run(EngagementsMessage().execute(self.cli))
+        _run(EngagementsMessage().execute(self.cli))
+        console = self.cli.console
 
         output = _rendered(console)
         self.assertIn(conversation, output)
@@ -78,10 +76,8 @@ class EngagementsMessageTest(unittest.TestCase):
         conversation = self._start_conversation()
         agent = self._start_agent_run(conversation)
 
-        with patch(
-            "kerkov.cli.messages.engagements_message.console", MagicMock()
-        ) as console:
-            _run(EngagementsMessage(show_agents=True).execute(self.cli))
+        _run(EngagementsMessage(show_agents=True).execute(self.cli))
+        console = self.cli.console
 
         output = _rendered(console)
         self.assertIn(agent, output)
@@ -92,10 +88,8 @@ class EngagementsMessageTest(unittest.TestCase):
     def test_agents_view_says_so_when_there_are_none(self):
         self._start_conversation()
 
-        with patch(
-            "kerkov.cli.messages.engagements_message.console", MagicMock()
-        ) as console:
-            _run(EngagementsMessage(show_agents=True).execute(self.cli))
+        _run(EngagementsMessage(show_agents=True).execute(self.cli))
+        console = self.cli.console
 
         self.assertIn("No agent sub-runs", _rendered(console))
 
@@ -105,10 +99,8 @@ class EngagementsMessageTest(unittest.TestCase):
         for _ in range(15):
             self._start_agent_run(conversation)
 
-        with patch(
-            "kerkov.cli.messages.engagements_message.console", MagicMock()
-        ) as console:
-            _run(EngagementsMessage().execute(self.cli))
+        _run(EngagementsMessage().execute(self.cli))
+        console = self.cli.console
 
         self.assertIn(conversation, _rendered(console))
 
