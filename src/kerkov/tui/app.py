@@ -13,6 +13,8 @@ from textual.widgets import ContentSwitcher, Input
 
 from kerkov.core.config_manager import save_user_setting
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.tui.clipboard import copy_text
+from kerkov.tui.dialogs import SelectDialog, SelectOption
 from kerkov.tui.dialogs.confirm import ConfirmDialog
 from kerkov.tui.dialogs.help import HelpDialog, help_table
 from kerkov.tui.dialogs.leader import LeaderDialog
@@ -27,18 +29,26 @@ from kerkov.tui.keymap import (
     approval_commands,
     builtin_commands,
     conversation_commands,
+    panel_commands,
     parse_key_overrides,
 )
 from kerkov.tui.runtime.commands import SlashCommand, slash_commands
-from kerkov.tui.runtime.store import StoreEvent, TranscriptStore
+from kerkov.tui.runtime.store import AssistantRow, StoreEvent, ToolRow, TranscriptStore
 from kerkov.tui.slots import SlotRegistry
 from kerkov.tui.status import StatusState
-from kerkov.tui.themes import DEFAULT_THEME, KERKOV_THEMES, mode_accent
+from kerkov.tui.themes import (
+    DEFAULT_THEME,
+    KERKOV_THEMES,
+    THEME_CHOICES,
+    THEME_SETTING,
+    mode_accent,
+)
 from kerkov.tui.views.agent import AgentView
 from kerkov.tui.views.home import HomeView
 from kerkov.tui.views.session import SessionView
 from kerkov.tui.widgets.prompt import PromptBox
 from kerkov.tui.widgets.sidebar import sidebar_visible
+from kerkov.tui.widgets.tools.registry import ToolWidget
 
 if TYPE_CHECKING:
     from kerkov.cli.messages.user_message import UserMessage
@@ -86,6 +96,7 @@ class KerkovTui(App[int]):
         slots: Optional[SlotRegistry] = None,
         key_overrides: Optional[str] = None,
         sidebar_preference: Optional[str] = None,
+        theme: Optional[str] = None,
         save_setting: SettingSaver = save_user_setting,
         submit_handler: Optional[SubmitHandler] = None,
         show_launch_notice: bool = True,
@@ -99,6 +110,7 @@ class KerkovTui(App[int]):
                 *conversation_commands(),
                 *approval_commands(),
                 *agent_commands(),
+                *panel_commands(),
             ]
         )
         self.slots = slots or SlotRegistry()
@@ -118,9 +130,12 @@ class KerkovTui(App[int]):
         self.leader_key = overrides.direct.get(LEADER_COMMAND_ID, DEFAULT_LEADER_KEY)
         self.leader_map = LeaderMap(self.commands, overrides.leader)
         self.dialogs = DialogStack(self)
-        for theme in KERKOV_THEMES:
-            self.register_theme(theme)
-        self.theme = DEFAULT_THEME
+        # Bumped whenever the engagement changes; a ledger read started before
+        # then must not open the panel on the retired engagement's entries.
+        self._panel_generation = 0
+        for kerkov_theme in KERKOV_THEMES:
+            self.register_theme(kerkov_theme)
+        self.theme = theme if theme in self.available_themes else DEFAULT_THEME
         self.set_reactive(KerkovTui.status, status or StatusState())
         self.sidebar_preference = (
             sidebar_preference if sidebar_preference in SIDEBAR_PREFERENCES else "auto"
@@ -219,8 +234,12 @@ class KerkovTui(App[int]):
     def _apply_sidebar(self) -> None:
         if not self.is_mounted:
             return
+        # At most one right-hand pane: an open panel takes the sidebar's place.
         visible = sidebar_visible(self.sidebar_preference, self.size.width)
-        self.session_view.show_sidebar(visible)
+        self.session_view.show_sidebar(visible and not self.session_view.panel.is_open)
+
+    def refresh_panes(self) -> None:
+        self._apply_sidebar()
 
     # Prompt ---------------------------------------------------------------
 
@@ -231,6 +250,95 @@ class KerkovTui(App[int]):
             if self.current_view != "agent":
                 self.show_view("session")
             self.call_after_refresh(self.focus_input_area)
+
+    # Panels, copying and themes -------------------------------------------
+
+    def action_toggle_ledger(self) -> None:
+        panel = self.session_view.panel
+        if panel.current == "panel-ledger":
+            panel.action_close()
+            return
+        self.run_worker(self._open_ledger(), group="panel", exit_on_error=False)
+
+    async def _open_ledger(self) -> None:
+        host = self.host
+        ledger = host._findings_ledger if host is not None else None
+        if host is None or ledger is None:
+            self.notify(
+                "The ledger opens with the engagement (needs KB_ENABLED).",
+                severity="warning",
+            )
+            return
+        generation = self._panel_generation
+        engagement_id = host.engagement_store.engagement_id
+        entries = await ledger.list()
+        if (
+            generation != self._panel_generation
+            or engagement_id != host.engagement_store.engagement_id
+        ):
+            return
+        self.show_view("session")
+        self.session_view.panel.show_ledger(entries)
+
+    def close_panel(self) -> None:
+        """Close and empty the right-hand panel; drop ledger reads in flight."""
+        self._panel_generation += 1
+        self.workers.cancel_group(self, "panel")
+        self.session_view.panel.reset()
+
+    def open_output_panel(self, row: ToolRow) -> None:
+        self.show_view("session")
+        self.session_view.panel.show_output(row)
+
+    def _focused_or_latest_tool(self) -> Optional[ToolRow]:
+        focused = self.focused
+        if isinstance(focused, ToolWidget):
+            return focused.row
+        for row in reversed(self.store.rows):
+            if isinstance(row, ToolRow) and (row.output or row.error):
+                return row
+        return None
+
+    def action_open_output(self) -> None:
+        row = self._focused_or_latest_tool()
+        if row is None:
+            self.notify("No tool output yet.", timeout=3)
+            return
+        self.open_output_panel(row)
+
+    def action_copy_last_response(self) -> None:
+        for row in reversed(self.store.rows):
+            if isinstance(row, AssistantRow) and row.text.strip():
+                self._copy(row.text, "response")
+                return
+        self.notify("No response to copy yet.", timeout=3)
+
+    def action_copy_tool_output(self) -> None:
+        row = self._focused_or_latest_tool()
+        if row is None:
+            self.notify("No tool output to copy yet.", timeout=3)
+            return
+        self._copy(row.output or row.error or "", f"{row.name} output")
+
+    def _copy(self, text: str, what: str) -> None:
+        copy_text(self, text)
+        self.notify(f"Copied {what} ({len(text):,} characters).", timeout=3)
+
+    def action_pick_theme(self) -> None:
+        self.run_worker(self._pick_theme(), group="theme", exit_on_error=False)
+
+    async def _pick_theme(self) -> None:
+        options = [SelectOption(name, name) for name in THEME_CHOICES]
+        chosen = await self.dialogs.open(
+            SelectDialog("Theme", options, default=self.theme)
+        )
+        if chosen is None:
+            return
+        self.theme = chosen
+        try:
+            self._save_setting(THEME_SETTING, chosen)
+        except (OSError, ValueError) as exc:
+            logger.warning(f"Could not save the theme: {exc}")
 
     def action_toggle_activity(self) -> None:
         if self.current_view != "session":

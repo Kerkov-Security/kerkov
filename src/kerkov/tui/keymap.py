@@ -329,3 +329,46 @@ def agent_commands() -> list[TuiCommand]:
             leader_key="a",
         ),
     ]
+
+
+def panel_commands() -> list[TuiCommand]:
+    return [
+        TuiCommand(
+            id="panel.ledger",
+            title="Ledger browser",
+            group="Panels",
+            action="toggle_ledger",
+            help="Browse and filter every ledger entry.",
+            leader_key="l",
+        ),
+        TuiCommand(
+            id="panel.output",
+            title="Full tool output",
+            group="Panels",
+            action="open_output",
+            help="Open the focused (or latest) tool call's complete output.",
+            leader_key="o",
+        ),
+        TuiCommand(
+            id="copy.response",
+            title="Copy last response",
+            group="Copy",
+            action="copy_last_response",
+            leader_key="y",
+        ),
+        TuiCommand(
+            id="copy.tool_output",
+            title="Copy tool output",
+            group="Copy",
+            action="copy_tool_output",
+            help="The focused tool call's output, or the latest one's.",
+            leader_key="c",
+        ),
+        TuiCommand(
+            id="theme.pick",
+            title="Change theme",
+            group="View",
+            action="pick_theme",
+            leader_key="t",
+        ),
+    ]

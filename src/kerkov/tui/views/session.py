@@ -10,6 +10,7 @@ from kerkov.tui.runtime.store import StoreEvent, TranscriptStore
 from kerkov.tui.slots import PROMPT_ABOVE, PROMPT_STATUS, Slot
 from kerkov.tui.widgets.approval import ApprovalPrompt
 from kerkov.tui.widgets.drawer import ActivityDrawer
+from kerkov.tui.widgets.panels import RightPanel
 from kerkov.tui.widgets.prompt import PromptBox
 from kerkov.tui.widgets.sidebar import Sidebar
 from kerkov.tui.widgets.transcript import Transcript
@@ -30,8 +31,8 @@ class JumpToLatest(Static):
     }
     """
 
-    def on_click(self) -> None:
-        self.app.run_action("jump_to_latest")
+    async def on_click(self) -> None:
+        await self.app.run_action("jump_to_latest")
 
 
 class SessionView(Horizontal):
@@ -67,6 +68,7 @@ class SessionView(Horizontal):
             yield PromptBox(id="session-prompt")
             yield Slot(PROMPT_STATUS)
         yield Sidebar()
+        yield RightPanel()
 
     def on_mount(self) -> None:
         self.watch(self.transcript, "scroll_y", self._update_jump_hint)
@@ -94,6 +96,10 @@ class SessionView(Horizontal):
             prompt.display = True
             if had_focus:
                 prompt.focus_input()
+
+    @property
+    def panel(self) -> RightPanel:
+        return self.query_one(RightPanel)
 
     @property
     def drawer(self) -> ActivityDrawer:

@@ -186,6 +186,7 @@ class TuiHost(KerkovCLI):
         self._summary_generation += 1
         self.store.clear()
         if self.app is not None:
+            self.app.close_panel()
             self.app.show_view("home")
             self.app.notify("New conversation.", timeout=3)
 
@@ -201,6 +202,7 @@ class TuiHost(KerkovCLI):
                 rows_from_history(self.store, self.conversation_history)
             )
             if self.app is not None:
+                self.app.close_panel()
                 self.app.show_view("session")
             self.refresh_status()
         return engagement

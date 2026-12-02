@@ -127,7 +127,16 @@ class LedgerLine(ToolLine):
 
 
 class DelegateLine(ToolLine):
-    """Names the agents a `delegate` call started; PR 6 opens their views."""
+    """Names the agents a `delegate` call started; a click opens the first."""
+
+    def on_click(self) -> None:
+        agents = self.row.metadata.get("agents")
+        if isinstance(agents, list) and agents and isinstance(agents[0], dict):
+            agent_id = agents[0].get("id")
+            if agent_id and hasattr(self.app, "show_agent_view"):
+                self.app.show_agent_view(agent_id)
+                return
+        super().on_click()
 
     def result_note(self) -> Optional[str]:
         agents = self.row.metadata.get("agents")
