@@ -410,7 +410,6 @@ class HostCompliance {
         !this.fieldComplete("scap_datastream")) return;
     const path = this.field("scap_datastream").value.trim();
     const selected = this.field("scap_profile_id").value;
-    this.resetScap();
     this.requestScap("compliance.datastream.inspect", { path }, selected);
   }
 
@@ -453,18 +452,24 @@ class HostCompliance {
       return;
     }
     if (request.path !== this.field("scap_datastream").value.trim()) return;
-    this.resetScap();
+    clearTimeout(request.timer);
+    this.scapRequest = null;
     if (payload.detail) {
       this.text("compliance-scap-status", payload.detail);
     } else {
       const { profiles, sha256, ansible_available: ansibleAvailable } = payload;
+      const previousDigest = this.field("scap_sha256").value;
+      const changed = previousDigest && previousDigest !== sha256;
       this.ansibleSupported = payload.ansible_supported;
       this.ansibleAvailable = ansibleAvailable;
       this.field("scap_sha256").value = sha256;
-      this.setScapProfiles(profiles, request.selected || (profiles.length === 1 ? profiles[0].id : ""));
-      this.text("compliance-scap-status", ansibleAvailable
-        ? "Datastream inspected. Ansible is available on the controller."
-        : `Datastream inspected. ${this.ansibleUnavailableMessage()}`);
+      this.setScapProfiles(profiles, changed ? "" : request.selected || (profiles.length === 1 ? profiles[0].id : ""));
+      const status = changed
+        ? "The datastream digest changed since it was last saved or inspected. Review the profiles and select one again."
+        : "Datastream inspected.";
+      this.text("compliance-scap-status", status + (ansibleAvailable
+        ? " Ansible is available on the controller."
+        : " " + this.ansibleUnavailableMessage()));
     }
     this.setState();
   }

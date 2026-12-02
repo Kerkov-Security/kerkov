@@ -473,6 +473,44 @@ def test_scap_datastream_routes_to_assessment_only(dashboard: Page):
     assert request["scan"]["openscap"] == settings
 
 
+def test_reinspection_preserves_existing_settings_until_success(dashboard: Page):
+    page = dashboard
+    open_compliance(page, configure=True)
+    connect(page)
+    page.locator('[data-compliance-baseline="openscap"]').click()
+    page.get_by_label("Datastream path").fill("profiles/datastream.xml")
+    inspect = page.get_by_role("button", name="Inspect datastream")
+    digest = page.get_by_label("Datastream SHA-256")
+    profile = page.get_by_label("XCCDF profile", exact=True)
+    status = page.locator("#compliance-scap-status")
+    profile_id = "xccdf_example_profile_server"
+    result = {
+        "sha256": "a" * 64,
+        "profiles": [{"id": profile_id}],
+        "ansible_available": True,
+    }
+
+    inspect.click()
+    original = last_request(page, "compliance.datastream.inspect")
+    emit(page, original["type"], {**original, **result})
+    expect(profile).to_have_value(profile_id)
+
+    inspect.click()
+    busy = last_request(page, original["type"])
+    expect(digest).to_have_value("a" * 64)
+    emit(page, busy["type"], {**busy, "detail": "Another compliance read is running."})
+    expect(status).to_contain_text("Another compliance read")
+    expect(digest).to_have_value("a" * 64)
+    expect(profile).to_have_value(profile_id)
+
+    inspect.click()
+    changed = last_request(page, original["type"])
+    emit(page, changed["type"], {**changed, **result, "sha256": "b" * 64})
+    expect(status).to_contain_text("datastream digest changed")
+    expect(digest).to_have_value("b" * 64)
+    expect(profile).to_have_value("")
+
+
 def test_scap_path_edits_discard_stale_responses_and_clear_the_digest(dashboard: Page):
     page = dashboard
     open_compliance(page, configure=True)
