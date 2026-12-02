@@ -288,8 +288,7 @@ class TuiHost(KerkovCLI):
             self.input_manager.reset_interrupt()
             self.refresh_status()
         await self.refresh_summary()
-        if self.agent_supervisor.has_undelivered_reports():
-            self._wake_for_reports()
+        self.deliver_waiting_reports()
 
     async def _run_native_safely(self, message: UserMessage) -> bool:
         """A TUI-native command; a failure is reported like a handler's."""
@@ -320,6 +319,11 @@ class TuiHost(KerkovCLI):
             if dialog is not None:
                 # Help may be open above it; then it closes when uncovered.
                 dialog.finish()
+
+    def deliver_waiting_reports(self) -> None:
+        """Wake the idle master if a finished agent's report is still undelivered."""
+        if self.agent_supervisor.has_undelivered_reports():
+            self._wake_for_reports()
 
     def _wake_for_reports(self) -> None:
         """Deliver a finished agent's report now if the master is idle."""
