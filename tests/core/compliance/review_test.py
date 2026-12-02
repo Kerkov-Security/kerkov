@@ -287,13 +287,18 @@ def test_openscap_html_and_json_exports_include_bounded_benchmark_guidance(tmp_p
         assert "Individual accounts preserve accountability." in exported["body"]
         assert "Set PermitRootLogin to no" in exported["body"]
         assert "raw-secret" not in exported["body"]
-    assert "Status: failed" in export_report(tmp_path, record, "html")["body"]
+    html = export_report(tmp_path, record, "html")["body"]
+    assert "Status: failed" in html
+    assert "<br>high</td>" in html
     page = browse_controls(tmp_path, record, ControlQuery(impact="unknown"))
     assert page["total"] == len(summary["controls"])
     assert all(control["impact"] is None for control in page["controls"])
     high = browse_controls(tmp_path, record, ControlQuery(impact="high"))
     assert high["controls"]
-    assert all(control["impact"] == 0.8 for control in high["controls"])
+    assert all(
+        control["severity"] == "high" and control["impact"] is None
+        for control in high["controls"]
+    )
 
     outside = browse_controls(tmp_path, record, ControlQuery(outcome="outside_profile"))
     assert outside["matched"] == 1
@@ -334,7 +339,7 @@ def _create_mock_large_record(workspace):
         {
             "id": f"control-{index:03}",
             "title": f"{'SSH configuration' if index >= 269 else 'System protection'} {index:03}",
-            "impact": (None, 0.3, 0.4, 0.7, 1.0)[index % 5],
+            "impact": (None, 0.3, 0.4, 0.7, 1.0, 0.0, 0.005)[index % 7],
             "results": [{"status": "failed" if index % 3 == 0 else "passed"}],
         }
         for index in range(275)
@@ -367,7 +372,13 @@ def test_control_browser_paginates_complete_evidence_without_raw_assertions(tmp_
 
 @pytest.mark.parametrize(
     "band,expected",
-    [("unknown", {None}), ("low", {0.3}), ("medium", {0.4}), ("high", {0.7, 1.0})],
+    [
+        ("unknown", {None}),
+        ("none", {0.0, 0.005}),
+        ("low", {0.3}),
+        ("medium", {0.4}),
+        ("high", {0.7, 1.0}),
+    ],
 )
 def test_control_browser_impact_bands_and_sorting(tmp_path, band, expected):
     record = _create_mock_large_record(tmp_path)

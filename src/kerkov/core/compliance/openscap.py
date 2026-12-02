@@ -218,15 +218,6 @@ def _default_profiles(root: Any) -> dict[str, str]:
     return profiles
 
 
-def inspect_datastream(path: Path) -> tuple[str, list[dict[str, str]]]:
-    """Return the digest and selectable profiles from OpenSCAP's default checklist."""
-    raw = _read_datastream(path)
-    profiles = _default_profiles(_datastream_root(raw))
-    return hashlib.sha256(raw).hexdigest(), [
-        {"id": profile_id, "title": title} for profile_id, title in profiles.items()
-    ]
-
-
 def datastream_bytes(path: Path, expected_sha256: str, profile_id: str) -> bytes:
     """Read the exact reviewed SCAP source datastream before staging it."""
     raw = _read_datastream(path)
@@ -437,9 +428,8 @@ def assessment_controls(
             "profile": profile,
             "control_id": rule_id,
             "title": rules[0]["title"],
-            "impact": {"low": 0.3, "medium": 0.5, "high": 0.8}.get(
-                rules[0].get("severity")
-            ),
+            "impact": None,
+            "severity": rules[0]["severity"],
             "status": CONTROL_STATUSES[rules[0]["result"]],
             "xccdf_result": rules[0]["result"],
         }
