@@ -13,6 +13,7 @@ from textual.widgets import ContentSwitcher, Input
 
 from kerkov.core.config_manager import save_user_setting
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.tui.dialogs.confirm import ConfirmDialog
 from kerkov.tui.dialogs.help import HelpDialog, help_table
 from kerkov.tui.dialogs.leader import LeaderDialog
 from kerkov.tui.dialogs.stack import DialogStack
@@ -22,12 +23,13 @@ from kerkov.tui.keymap import (
     LEADER_COMMAND_ID,
     CommandRegistry,
     LeaderMap,
+    approval_commands,
     builtin_commands,
     conversation_commands,
     parse_key_overrides,
 )
 from kerkov.tui.runtime.commands import SlashCommand, slash_commands
-from kerkov.tui.runtime.store import TranscriptStore
+from kerkov.tui.runtime.store import StoreEvent, TranscriptStore
 from kerkov.tui.slots import SlotRegistry
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import DEFAULT_THEME, KERKOV_THEMES, mode_accent
@@ -52,6 +54,7 @@ LAUNCH_NOTICE = (
 # The first esc of a turn arms the interrupt; a second within this window fires.
 INTERRUPT_ARM_SECONDS = 2.0
 STATUS_POLL_SECONDS = 1.0
+YOLO_NOTICE = "YOLO mode: tool approvals are bypassed for this run."
 
 SubmitHandler = Callable[[str], Awaitable[None]]
 SettingSaver = Callable[[str, str], object]
@@ -89,7 +92,7 @@ class KerkovTui(App[int]):
         self.host = host
         self.store = host.store if host is not None else TranscriptStore()
         self.commands = commands or CommandRegistry(
-            [*builtin_commands(), *conversation_commands()]
+            [*builtin_commands(), *conversation_commands(), *approval_commands()]
         )
         self.slots = slots or SlotRegistry()
         if commands is None and slots is None:
@@ -132,6 +135,9 @@ class KerkovTui(App[int]):
             self.run_worker(self.host.start(), group="host", exit_on_error=False)
             # Agents and processes change outside any turn; poll their counts.
             self.set_interval(STATUS_POLL_SECONDS, self.host.refresh_status)
+            self.store.subscribe(self._on_store_event)
+            if self.status.approval_mode == "yolo":
+                self.notify(YOLO_NOTICE, severity="error", timeout=10)
         if self._show_launch_notice:
             self.notify(LAUNCH_NOTICE, title="Experimental", timeout=8)
         for error in self._key_override_errors:
@@ -173,8 +179,15 @@ class KerkovTui(App[int]):
         pending = self.active_prompt.text
         self.query_one("#views", ContentSwitcher).current = name
         self.active_prompt.text = pending
-        self.active_prompt.focus_input()
+        self.focus_input_area()
         self._apply_sidebar()
+
+    def focus_input_area(self) -> None:
+        """Focus a waiting approval if there is one, else the prompt."""
+        if self.current_view == "session" and self.store.pending_approval:
+            self.session_view.approval.options.focus()
+        else:
+            self.active_prompt.focus_input()
 
     def _apply_sidebar(self) -> None:
         if not self.is_mounted:
@@ -183,6 +196,35 @@ class KerkovTui(App[int]):
         self.session_view.show_sidebar(visible)
 
     # Prompt ---------------------------------------------------------------
+
+    def _on_store_event(self, event: StoreEvent) -> None:
+        # An approval is answered in the session view, wherever the operator is.
+        if event.name == "approval.requested":
+            self.show_view("session")
+            self.call_after_refresh(self.focus_input_area)
+
+    def action_cycle_approval(self) -> None:
+        if len(self.screen_stack) > 1:
+            # In a dialog, shift+tab keeps its usual meaning.
+            self.screen.focus_previous()
+            return
+        if self.host is None:
+            return
+        mode = self.host.cycle_approval_mode()
+        self.notify(f"Approval mode: {mode.value}", timeout=3)
+
+    async def confirm_yolo(self) -> bool:
+        return bool(
+            await self.dialogs.open(
+                ConfirmDialog(
+                    "Turn off tool approvals?",
+                    "YOLO runs every tool call without asking, including commands "
+                    "against targets, for the rest of this session.",
+                    confirm_label="Enable YOLO",
+                    danger=True,
+                )
+            )
+        )
 
     @property
     def starting(self) -> bool:
