@@ -490,15 +490,21 @@ def test_complete_browser_reports_changed_evidence_and_retries(dashboard, tmp_pa
     expect(page.locator("#compliance-page-summary")).to_contain_text("275 total")
     path = Path(record["before"]["report_artifact"])
     original = path.read_bytes()
+    saved_check = record["controls"][0]
+    page.locator("#compliance-control-filter").select_option("all")
     path.write_text("changed")
-    page.locator("#compliance-control-search").fill("SSH")
-    expect(page.locator("#compliance-filter-notice")).to_contain_text("SHA-256")
-    expect(page.locator("#compliance-controls tr")).to_have_count(0)
+    page.locator("#compliance-control-search").fill(saved_check["control_id"])
+    notice = page.locator("#compliance-filter-notice")
+    expect(notice).to_contain_text("SHA-256")
+    expect(notice).to_contain_text("from the saved summary")
+    expect(page.locator("#compliance-controls tr")).to_have_count(1)
+    expect(page.locator("#compliance-controls")).to_contain_text(saved_check["title"])
     expect(page.locator("#compliance-page-next")).to_be_disabled()
     path.write_bytes(original)
     page.locator("#compliance-controls-retry").click()
+    expect(page.get_by_role("region", name="Control outcomes")).to_be_focused()
     expect(page.locator("#compliance-page-summary")).to_contain_text(
-        "2 matching checks"
+        "1 matching checks"
     )
 
 
@@ -617,7 +623,7 @@ def test_results_keep_outcome_labels_distinct_and_show_impact_bands(dashboard):
     ).to_have_text("Medium · 0.4")
     expect(
         page.locator("#compliance-controls tr").nth(6).locator(".compliance-impact")
-    ).to_have_text("Low · 0")
+    ).to_have_text("None · 0")
     expect(
         page.locator("#compliance-controls tr").nth(7).locator(".compliance-impact")
     ).to_have_text("Unknown")

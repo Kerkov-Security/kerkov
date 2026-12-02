@@ -571,10 +571,14 @@ It retains the specified trusted known-hosts reference and strict checking.
 Saved assessments and reviewed plans survive engagement resume. Select a history
 entry to inspect its stages, readiness checks, evidence and control outcomes.
 Select a control ID to open its before/after assertion details and remediation
-mapping. Search controls or filter by the latest outcome. Once verification
-is available, checks missing from it appear as **Unassessed**. Unresolved
-includes failed, errored, skipped, waived, empty, and unassessed checks. The loaded
-table is bounded. **Download HTML report** and **Download JSON report** include every
+mapping. Search all checks in verified evidence and filter by latest outcome,
+Cinc impact or OpenSCAP severity. Sort by priority, impact or severity, title,
+or ID, and choose 25, 50, or 100 rows per page. After verification, checks
+missing from it appear as **Unassessed**. **Unresolved** includes failed, errored,
+skipped, waived, empty, and unassessed checks. Select **Outside profile** to see
+OpenSCAP rules the assessment did not select. If the evidence is unavailable,
+the table can show the bounded saved summary. **Download HTML report** and
+**Download JSON report** include every
 control from the saved evidence regardless of table filters. HTML reports are
 self-contained and printable. Assertion messages can contain sensitive target
 configuration; these local details and downloads are not sent to the model.
