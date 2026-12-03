@@ -94,7 +94,9 @@ def test_catalog_first_use_requires_explicit_preparation_before_assessment(
     page = dashboard
     page.set_viewport_size({"width": width, "height": 1000})
     _open(page, configure=False)
-    expect(page.locator("#compliance-projects button")).to_have_count(2)
+    expect(page.locator('[data-compliance-project="devsec-linux"]')).to_have_attribute(
+        "aria-pressed", "true"
+    )
     expect(page.locator("#compliance-profile-name")).to_have_text("Linux hardening")
     expect(page.locator("#compliance-customize")).to_have_attribute(
         "aria-expanded", "false"
