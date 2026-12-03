@@ -1085,13 +1085,16 @@ class HostCompliance {
     return cell;
   }
 
-  impactBand(impact) {
+  impactBand(control) {
+    if (control.severity) return control.severity;
+    const impact = control.impact;
     if (impact == null) return "unknown";
     return impact >= 0.7 ? "high" : impact >= 0.4 ? "medium" : "low";
   }
 
-  impactCell(impact) {
-    const band = this.impactBand(impact);
+  impactCell(control) {
+    const impact = control.impact;
+    const band = this.impactBand(control);
     const label = band[0].toUpperCase() + band.slice(1);
     return this.node("td", "compliance-impact", impact == null ? label : `${label} · ${impact}`);
   }
@@ -1146,7 +1149,7 @@ class HostCompliance {
     this.el("compliance-after-heading").hidden = !!assessmentOnly;
     const visible = complete ? controls : controls.filter(control => {
       const latest = control[assessmentPhase] || "unassessed";
-      return (impact === "all" || this.impactBand(control.impact) === impact) &&
+      return (impact === "all" || this.impactBand(control) === impact) &&
         (filter === "all" || (filter === "unresolved" ? latest !== "passed" : latest === filter)) &&
         [control.control_id, control.title, control.profile].join(" ").toLowerCase().includes(search);
     });
@@ -1166,7 +1169,7 @@ class HostCompliance {
       title.append(button);
       if (complete) title.append(this.node("span", "compliance-control-identity", `${control.control_id} · ${control.profile}`));
       row.append(title);
-      row.append(this.impactCell(control.impact));
+      row.append(this.impactCell(control));
       if (assessmentOnly) {
         const latest = control[assessmentPhase] || "unassessed";
         row.append(this.outcomeCell(latest));

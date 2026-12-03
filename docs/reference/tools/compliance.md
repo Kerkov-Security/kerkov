@@ -577,8 +577,9 @@ executable and the local SSH files. If Ansible is missing, install it and
 select **Recheck Ansible** to update readiness with the current profile intact.
 The approved scan checks target access,
 privileges, Python, platform and OpenSCAP. In chat, supply the same settings
-including the full XCCDF profile ID and digest for `compliance_scan`. Use
-`oscap info <datastream>` on a system with OpenSCAP to list profile IDs manually.
+including the full XCCDF profile ID and digest for `compliance_scan`. Choose a
+non-abstract profile from the XCCDF Benchmark in the default checklist.
+`oscap info <datastream>` can also list profiles from other checklists.
 
 OpenSCAP assessment needs Ansible on the controller and Python and `oscap` on
 the target. The approved scan stages the reviewed XML over SSH in a private

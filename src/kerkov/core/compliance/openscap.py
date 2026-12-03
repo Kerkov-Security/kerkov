@@ -438,6 +438,7 @@ def assessment_controls(
             "control_id": rule_id,
             "title": rules[0]["title"],
             "impact": None,
+            "severity": rules[0]["severity"],
             "status": CONTROL_STATUSES[rules[0]["result"]],
             "xccdf_result": rules[0]["result"],
         }
