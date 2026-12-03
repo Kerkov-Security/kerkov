@@ -595,21 +595,45 @@ class WebKerkovSession:
         self, request: Any, message_id: str, interrupt: EventInterrupt
     ) -> None:
         event_bus = WorkflowEventBus(self.bus, message_id)
+        importing = isinstance(request, dict) and "fix_id" in request
+        context_id = self.inventory.context_id
+        # A stopped import still needs a response to release the fix library's pending request.
+        import_result: dict[str, Any] = {"detail": "Community fix import stopped."}
         if self._lock.locked():
-            event_bus.emit(
-                "error", {"detail": "Kerkov is already working on a message."}
-            )
+            detail = "Kerkov is already working on a message."
+            event_bus.emit("error", {"detail": detail})
+            if importing and not self._closed:
+                self.bus.emit(
+                    "compliance.fix.import",
+                    {
+                        "detail": detail,
+                        "context_id": context_id,
+                        "request_id": message_id,
+                    },
+                )
             return
 
         async with self._lock:
             try:
                 if interrupt.interrupt_requested.is_set():
                     return
-                project = ProjectPreparationRequest.model_validate(request)
-                url = ProfileSource.parse(project.url).url
+                if importing:
+                    if request.keys() != {"fix_id"} or not isinstance(
+                        request["fix_id"], str
+                    ):
+                        raise ValueError("Select a community fix from the catalog.")
+                    params = {"action": "import_fix", "fix_id": request["fix_id"]}
+                else:
+                    project = ProjectPreparationRequest.model_validate(request)
+                    params = {
+                        "action": "prepare",
+                        "url": ProfileSource.parse(project.url).url,
+                        "refresh": project.refresh,
+                        "expected_commit": project.commit,
+                    }
                 if not self.config.execution_enabled:
                     raise ValueError(
-                        "Enable EXECUTION_ENABLED before preparing profile projects."
+                        "Enable EXECUTION_ENABLED before preparing profiles or importing fixes."
                     )
                 tool = next(
                     tool
@@ -621,12 +645,6 @@ class WebKerkovSession:
                 token = set_current_workspace(self.workspace_path)
                 try:
                     output = WebOutputSink(event_bus, stream=False)
-                    params = {
-                        "action": "prepare",
-                        "url": url,
-                        "refresh": project.refresh,
-                        "expected_commit": project.commit,
-                    }
                     output.tool_start(tool.name, params)
                     approval, result = await self.engine.execute_tool_call(
                         tool,
@@ -642,13 +660,18 @@ class WebKerkovSession:
                         result = ToolResult(
                             success=False,
                             output="",
-                            error=approval.user_message
-                            or "Project preparation was denied.",
+                            error=approval.user_message or "Preparation was denied.",
                         )
                     if result.success:
                         output.tool_succeeded(tool.name, result)
                     else:
                         output.tool_failed(tool.name, result)
+                    if importing:
+                        import_result = (
+                            (result.metadata or {})
+                            if result.success
+                            else {"detail": result.error}
+                        )
                 finally:
                     reset_current_workspace(token)
             except InterruptedByUser:
@@ -658,13 +681,26 @@ class WebKerkovSession:
                     "error", {"detail": "Invalid project preparation request."}
                 )
             except ValueError as exc:
-                event_bus.emit("error", {"detail": str(exc)})
+                import_result = {"detail": str(exc)}
+                event_bus.emit("error", import_result)
             except Exception:
                 logger.exception("Project preparation failed")
-                event_bus.emit(
-                    "error",
-                    {"detail": "Project preparation failed. Check the server logs."},
-                )
+                import_result = {"detail": "Preparation failed. Check the server logs."}
+                event_bus.emit("error", import_result)
+            finally:
+                if (
+                    importing
+                    and self.inventory.context_id == context_id
+                    and not self._closed
+                ):
+                    self.bus.emit(
+                        "compliance.fix.import",
+                        {
+                            **(import_result or {}),
+                            "context_id": context_id,
+                            "request_id": message_id,
+                        },
+                    )
 
     def set_approval_mode(self, value: str, bus: Optional[WebEventBus] = None) -> None:
         """Switch approval gating; safe mid-turn since gating is read per tool call."""

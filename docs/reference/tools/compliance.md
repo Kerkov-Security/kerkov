@@ -208,6 +208,26 @@ Locate all built-in paths from the installed package:
 uv run python -c 'from kerkov.core.compliance.baselines import builtin_baselines; print(builtin_baselines())'
 ```
 
+### Community remediation library
+
+The GUI library imports pinned DevSec roles for Linux, SSH, and NGINX,
+Ansible-Lockdown roles for Ubuntu 22.04 and 24.04 and RHEL 8 and 9 STIG,
+and ComplianceAsCode PCI DSS playbooks for RHEL 8, 9, and 10. It groups entries
+by benchmark family and identifies the platform, release, and breadth of each
+import. **Review fixes** opens a read-only Conversation review from the saved
+assessment. Choose **Import pinned playbook** or **Review playbook** to open
+the verified source on the same card. Imports require Linux, macOS or WSL and `EXECUTION_ENABLED`. They use the
+current tool approval mode.
+
+GitHub role imports are cached beneath `COMPLIANCE_PROJECTS_DIR/fixes/`
+and use the same bounded archive extraction as community assessment profiles.
+The import creates an Ansible playbook entry point with its local role or collection.
+The library verifies the cached bundle before opening its playbook. PCI DSS
+playbooks share the pinned SCAP release cache and are verified against their
+published-release content digests. Imports write local files. Role variables,
+external collection dependencies, and all target execution are reviewed
+separately through the Ansible workflow.
+
 ### Custom profiles from the web console
 
 **New profile** on the Compliance screen builds an assessment from file,
@@ -303,12 +323,15 @@ The CLI/model-facing tool has these operations:
 
 ```json
 {"action": "list"}
+{"action": "import_fix", "fix_id": "<ID from community_fix_catalog>"}
 {"action": "validate", "url": "https://github.com/dev-sec/linux-baseline"}
 {"action": "prepare", "url": "https://github.com/dev-sec/linux-baseline", "expected_commit": "<validated commit>"}
 {"action": "prepare", "url": "https://github.com/dev-sec/linux-baseline", "expected_commit": "<validated commit>", "refresh": true}
 ```
 
-Invoke them with `compliance_profile`. `prepare` returns a ready `profile` path
+Invoke them with `compliance_profile`. `list` includes the
+`community_fix_catalog` with IDs for `import_fix`. An approved import caches the
+pinned source and returns its review preview. `prepare` returns a ready `profile` path
 for `compliance_scan`. It requires an active engagement for private preparation
 logs; `list` and `validate` do not execute processes. Preparation defaults to
 600 seconds (`timeout_seconds`: 30–1,800). Saved interactive grants apply only

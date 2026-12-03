@@ -676,3 +676,92 @@ async def test_workflow_readiness_errors_are_specific_and_cleanup_is_safe(
             assert session.compliance_run is None
         finally:
             await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", ["deny", "approve"])
+async def test_community_import_uses_workflow_approval(tmp_path, decision):
+    from kerkov.core.session.approval_mode_manager import ApprovalMode
+    from kerkov.web.runtime.session import WebKerkovSession
+    from tests.web.web_runtime_test import _config, _FakeProvider
+
+    bus = WebEventBus()
+    session = WebKerkovSession(
+        bus,
+        config=_config(tmp_path, execution_enabled=True),
+        provider=_FakeProvider([]),
+    )
+    await session.initialize()
+    session.approval_mode_manager.set(ApprovalMode.STRICT)
+    bus.drain_nowait()
+    fix_id = "fixture"
+    try:
+        with (
+            patch(
+                "kerkov.core.compliance.community_fixes.CommunityFixStore.import_fix",
+                new=AsyncMock(return_value=[fix_id]),
+            ) as import_fix,
+            patch(
+                "kerkov.core.compliance.community_fixes.CommunityFixStore.review",
+                return_value={"id": fix_id},
+            ),
+        ):
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(
+                    session.handle_project_preparation(
+                        {"fix_id": fix_id}, "import-1", EventInterrupt()
+                    )
+                )
+                async with asyncio.timeout(2):
+                    while (event := await bus.next_event())[
+                        "type"
+                    ] != "approval.request":
+                        pass
+                assert event["payload"]["params"]["fix_id"] == fix_id
+                assert event["payload"]["allow_rule_choices"] == []
+                assert session.resolve_approval(
+                    event["payload"]["approval_id"], decision
+                )
+            reply = next(
+                event["payload"]
+                for event in bus.drain_nowait()
+                if event["type"] == "compliance.fix.import"
+            )
+            assert reply["request_id"] == "import-1"
+            if decision == "approve":
+                import_fix.assert_awaited_once_with(fix_id)
+                assert reply["fix"] == {"id": fix_id}
+            else:
+                import_fix.assert_not_awaited()
+                assert "denied" in reply["detail"].lower()
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_busy_session_replies_to_community_import(tmp_path):
+    from kerkov.web.runtime.session import WebKerkovSession
+    from tests.web.web_runtime_test import _config, _FakeProvider
+
+    bus = WebEventBus()
+    session = WebKerkovSession(
+        bus,
+        config=_config(tmp_path, execution_enabled=True),
+        provider=_FakeProvider([]),
+    )
+    await session.initialize()
+    try:
+        async with session._lock:
+            await session.handle_project_preparation(
+                {"fix_id": "fixture"}, "import-busy", EventInterrupt()
+            )
+        reply = next(
+            event["payload"]
+            for event in bus.drain_nowait()
+            if event["type"] == "compliance.fix.import"
+        )
+        assert reply["request_id"] == "import-busy"
+        assert reply["context_id"] == session.inventory.context_id
+        assert "already working" in reply["detail"]
+    finally:
+        await session.aclose()

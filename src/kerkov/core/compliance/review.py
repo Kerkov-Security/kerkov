@@ -190,6 +190,13 @@ class ControlQuery(BaseModel):
     page_size: Literal[25, 50, 100] = 50
 
 
+def _control_priority(control: dict[str, Any]) -> float | None:
+    severity = control.get("severity")
+    if severity is not None:
+        return {"info": 0, "low": 1, "medium": 2, "high": 3}.get(severity)
+    return control.get("impact")
+
+
 def browse_controls(
     workspace: Path,
     record: dict[str, Any],
@@ -244,8 +251,6 @@ def browse_controls(
             return "outside_profile"
         return control[phase]
 
-    severity_order = {"info": 0, "low": 1, "medium": 2, "high": 3}
-
     def impact_band(control: dict[str, Any]) -> str:
         if control.get("severity") is not None:
             return control["severity"]
@@ -275,11 +280,7 @@ def browse_controls(
     ]
 
     def sort_key(control: dict[str, Any]) -> tuple[Any, ...]:
-        impact = (
-            severity_order.get(control["severity"])
-            if control.get("severity") is not None
-            else control.get("impact")
-        )
+        impact = _control_priority(control)
         identity = (control["profile"].casefold(), control["control_id"].casefold())
         by_impact = (impact is None, -(impact or 0))
         if query.sort == "priority":
@@ -308,6 +309,65 @@ def browse_controls(
         "page": page,
         "pages": pages,
         "page_size": query.page_size,
+    }
+
+
+def plan_fixes(
+    workspace: Path, record: dict[str, Any], *, evidence: ReviewEvidence | None = None
+) -> dict[str, Any]:
+    """Summarize confirmed failures and publisher guidance for a saved assessment."""
+    assessment = record.get("after") or record.get("before")
+    if record["status"] != "attention" or not assessment:
+        raise ValueError("Select a completed assessment with failed checks")
+    parsed, entries = (evidence or ReviewEvidence()).load(workspace, assessment)
+    failures = [
+        control for control in parsed["controls"] if control["status"] == "failed"
+    ]
+
+    def by_priority(control: dict[str, Any]) -> tuple[bool, float, str, str]:
+        priority = _control_priority(control)
+        return (
+            priority is None,
+            -(priority or 0),
+            control["profile"],
+            control["control_id"],
+        )
+
+    failures.sort(key=by_priority)
+    checks = []
+    for control in failures[:8]:
+        entry = entries[(control["profile"], control["control_id"])]
+        description = (
+            entry[0].get("description")
+            if isinstance(entry, list)
+            else entry.get("desc")
+        )
+        guidance = ""
+        if isinstance(entry, dict):
+            descriptions = entry.get("descriptions")
+            if isinstance(descriptions, list):
+                guidance = next(
+                    (
+                        _text(item.get("data"))
+                        for item in descriptions
+                        if isinstance(item, dict) and item.get("label") == "fix"
+                    ),
+                    "",
+                )
+        checks.append(
+            {
+                "title": control.get("title") or control["control_id"],
+                "control_id": control["control_id"],
+                "impact": control.get("impact"),
+                "severity": control.get("severity"),
+                "guidance": guidance or _text(description),
+                "publisher_fix": bool(guidance),
+            }
+        )
+    return {
+        "failed": len(failures),
+        "errors": parsed["counts"].get("error", 0),
+        "checks": checks,
     }
 
 
@@ -460,8 +520,11 @@ def build_report(
             else None
         ),
         "plan": {
-            key: plan.get(key)
-            for key in ("fingerprint", "coverage", "changes", "profile_bundle")
+            **{
+                key: plan.get(key)
+                for key in ("fingerprint", "coverage", "changes", "profile_bundle")
+            },
+            **({"scap_source": plan["scap_source"]} if "scap_source" in plan else {}),
         },
         "assessments": assessments,
         "remediation": (
