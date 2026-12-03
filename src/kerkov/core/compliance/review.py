@@ -180,8 +180,9 @@ class ControlQuery(BaseModel):
         "waived",
         "no_tests",
         "unassessed",
+        "outside_profile",
     ] = "all"
-    impact: Literal["all", "high", "medium", "low", "unknown"] = "all"
+    impact: Literal["all", "high", "medium", "low", "info", "none", "unknown"] = "all"
     sort: Literal["priority", "impact_desc", "impact_asc", "title", "control_id"] = (
         "priority"
     )
@@ -203,7 +204,7 @@ def browse_controls(
         if not record.get(phase):
             continue
         try:
-            parsed = evidence.load(workspace, record[phase])[0]
+            phases[phase] = evidence.load(workspace, record[phase])[0]
         except (OSError, ValueError):
             if (
                 phase != "before"
@@ -214,38 +215,45 @@ def browse_controls(
             notice = (
                 "Previous evidence is unavailable. Showing the verified reassessment."
             )
-            continue
-        phases[phase] = {
-            **parsed,
-            "controls": [
-                control
-                for control in parsed["controls"]
-                if control.get("xccdf_result") != "notselected"
-            ],
-        }
     controls = control_comparison(phases)
     total = len(controls)
     search = query.search.strip().casefold()
     request = record["request"]
-    use_after = "after" in phases or (
+    use_after = record.get("after") or (
         request["action"] == "assess" and request.get("assessment_of")
     )
+    phase = "after" if use_after else "before"
     priority = {
         status: index
         for index, status in enumerate(
-            ("error", "failed", "skipped", "no_tests", "waived", "unassessed", "passed")
+            (
+                "error",
+                "failed",
+                "skipped",
+                "no_tests",
+                "waived",
+                "unassessed",
+                "passed",
+                "outside_profile",
+            )
         )
     }
 
     def latest(control: dict[str, Any]) -> str:
-        return control["after" if use_after else "before"]
+        if control.get(f"{phase}_xccdf_result") == "notselected":
+            return "outside_profile"
+        return control[phase]
+
+    severity_order = {"info": 0, "low": 1, "medium": 2, "high": 3}
 
     def impact_band(control: dict[str, Any]) -> str:
-        if control.get("severity"):
+        if control.get("severity") is not None:
             return control["severity"]
         impact = control.get("impact")
         if impact is None:
             return "unknown"
+        if impact < 0.01:
+            return "none"
         return "high" if impact >= 0.7 else "medium" if impact >= 0.4 else "low"
 
     controls = [
@@ -253,7 +261,10 @@ def browse_controls(
         for control in controls
         if (
             query.outcome == "all"
-            or (query.outcome == "unresolved" and latest(control) != "passed")
+            or (
+                query.outcome == "unresolved"
+                and latest(control) not in {"passed", "outside_profile"}
+            )
             or latest(control) == query.outcome
         )
         and (query.impact == "all" or impact_band(control) == query.impact)
@@ -264,10 +275,9 @@ def browse_controls(
     ]
 
     def sort_key(control: dict[str, Any]) -> tuple[Any, ...]:
-        severity = control.get("severity")
         impact = (
-            {"info": 0, "low": 1, "medium": 2, "high": 3}.get(severity)
-            if severity
+            severity_order.get(control["severity"])
+            if control.get("severity") is not None
             else control.get("impact")
         )
         identity = (control["profile"].casefold(), control["control_id"].casefold())

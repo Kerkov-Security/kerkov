@@ -569,7 +569,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 return "This preview does not include a verification stage"
             actual = ComplianceScanParams.model_validate(params).model_dump()
             expected = dict(self.scan)
-            if self.assessment_count:
+            if self.assessment_count and not self.request.scan.openscap:
                 expected["profile"] = (
                     self.record["before"]["artifact_directory"] + "/profile"
                 )

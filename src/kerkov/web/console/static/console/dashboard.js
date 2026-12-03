@@ -53,7 +53,23 @@ let followingLatest = true;
 const inventoryPanel = new InventoryPanel({
   send: sendSocketEvent,
   requestId: createMessageId,
-  startWorkflow: (message, workflowRequest = null, projectRequest = null) => submitUserMessage(message, { showInConversation: false, preserveDraft: true, workflow: true, workflowRequest, projectRequest }) ? pendingSubmission.id : null,
+  startWorkflow: (message, workflowRequest = null, projectRequest = null, conversationWorkflow = false) =>
+    submitUserMessage(message, { showInConversation: false, preserveDraft: true, workflow: true, workflowRequest, projectRequest, conversationWorkflow }) ? pendingSubmission.id : null,
+  appendComplianceCard: (title, body) => {
+    const article = appendCommandReply(title, { body });
+    return {
+      article,
+      moveToLatest: () => {
+        if (article.parentElement !== stream) return;
+        if (article !== stream.lastElementChild) {
+          const focused = document.activeElement === article;
+          stream.append(article);
+          if (focused) article.focus({ preventScroll: true });
+        }
+        if (followingLatest && inventoryPanel.view === "conversation") scrollToLatest();
+      },
+    };
+  },
   onPendingChange: syncControls,
   onViewChange: (view) => {
     resizeInput();
@@ -488,6 +504,20 @@ function appendActivity(text, idle = false, detail = "", failed = false) {
   }
 }
 
+
+function appendToolActivity(type, payload) {
+  if (type === "tool.start") {
+    appendActivity(`Tool requested: ${payload.name}`, false, safeJson(payload.params));
+  } else {
+    appendActivity(
+      `${payload.success ? "Tool finished" : "Tool failed"}: ${payload.name}`,
+      !payload.success,
+      payload.error || payload.output || "",
+      !payload.success,
+    );
+  }
+}
+
 // Saved groups belong to the restored transcript, so live trimming skips them.
 function createActivityGroup(saved = false) {
   const group = document.createElement("details");
@@ -556,8 +586,12 @@ function findApproval(approvalId) {
   );
 }
 
+function workflowUsesCompliancePanel() {
+  return Boolean(pendingSubmission?.workflow && !pendingSubmission.conversationWorkflow);
+}
+
 function syncApprovalTray() {
-  const workflow = Boolean(pendingSubmission?.workflow);
+  const workflow = workflowUsesCompliancePanel();
   const host = document.querySelector(workflow ? "#compliance-approval-host" : "#conversation-approval-host");
   if (approvalTray.parentElement !== host) host.append(approvalTray);
   approvalTray.hidden = approvalList.children.length === 0;
@@ -572,7 +606,7 @@ function disableApprovalActions(row) {
 
 function appendApproval(payload) {
   const wasViewingInventory = inventoryPanel.view !== "conversation";
-  inventoryPanel.showView(pendingSubmission?.workflow ? "compliance" : "conversation", false);
+  inventoryPanel.showView(workflowUsesCompliancePanel() ? "compliance" : "conversation", false);
   const row = document.createElement("div");
   row.className = "activity-item approval";
   row.dataset.approvalId = payload.approval_id;
@@ -650,10 +684,10 @@ function resolveApproval(payload, accepted) {
   if (accepted) {
     const label = payload.decision === "deny" ? "Denied" : "Approved";
     title.textContent = `${label}: approval response accepted`;
-    if (!pendingSubmission?.workflow) appendActivity(`${label}: approval response accepted`);
+    if (!workflowUsesCompliancePanel()) appendActivity(`${label}: approval response accepted`);
   } else {
     title.textContent = "Approval response rejected";
-    if (!pendingSubmission?.workflow) appendActivity("Approval response rejected", true, payload.detail || "Unknown approval error");
+    if (!workflowUsesCompliancePanel()) appendActivity("Approval response rejected", true, payload.detail || "Unknown approval error");
   }
   row.remove();
   syncApprovalTray();
@@ -663,7 +697,7 @@ function resolveApproval(payload, accepted) {
 function expireApprovals() {
   for (const row of approvalList.querySelectorAll("[data-approval-id]")) {
     disableApprovalActions(row);
-    if (!pendingSubmission?.workflow) appendActivity("Approval expired: session disconnected", true);
+    if (!workflowUsesCompliancePanel()) appendActivity("Approval expired: session disconnected", true);
     row.remove();
   }
   syncApprovalTray();
@@ -678,7 +712,7 @@ function cancelApproval(payload) {
   row.remove();
   syncApprovalTray();
   approvalState.textContent = approvalTray.hidden ? idleApprovalState : "Awaiting decision";
-  if (!pendingSubmission?.workflow) appendActivity("Approval cancelled", false, payload.detail || "The pending action was cancelled.");
+  if (!workflowUsesCompliancePanel()) appendActivity("Approval cancelled", false, payload.detail || "The pending action was cancelled.");
 }
 
 function setSocketState(label, stateClass = "") {
@@ -712,7 +746,7 @@ function syncControls() {
   stopButton.textContent = stopping ? "Stopping…" : "Stop";
   stopButton.setAttribute("aria-label", stopping ? "Stopping main run" : "Stop main run");
   const workflowStop = document.querySelector("#compliance-stop");
-  workflowStop.hidden = !canStop || !pendingSubmission?.workflow;
+  workflowStop.hidden = !canStop || !workflowUsesCompliancePanel();
   workflowStop.disabled = !canStop || stopping;
   workflowStop.textContent = stopping ? "Stopping…" : "Stop workflow";
   syncApprovalTray();
@@ -891,7 +925,7 @@ function renderCommandHelp() {
   appendCommandReply("Commands", { meta: "Type these in the composer", body: list });
 }
 
-function submitUserMessage(message, { showInConversation = true, preserveDraft = false, workflow = false, workflowRequest = null, projectRequest = null } = {}) {
+function submitUserMessage(message, { showInConversation = true, preserveDraft = false, workflow = false, workflowRequest = null, projectRequest = null, conversationWorkflow = false } = {}) {
   const normalized = message.trim();
   if (!normalized || busy || engagementPanel.switching || inventoryPanel.saving || providerPanel.switching || providerPanel.saving || !sessionReady || !socketIsOpen()) {
     return false;
@@ -911,6 +945,7 @@ function submitUserMessage(message, { showInConversation = true, preserveDraft =
     showInConversation,
     preserveDraft,
     workflow,
+    conversationWorkflow,
     canStop: false,
     stopping: false,
     focusTarget: document.activeElement,
@@ -951,7 +986,14 @@ function handleSocketEvent(data) {
   const payload = data.payload || {};
   if (data.type === "compliance.event") {
     if (!pendingSubmission?.workflow || payload.message_id !== pendingSubmission.id) return;
-    inventoryPanel.compliance.handleWorkflowEvent(payload.event_type, payload.payload || {});
+    const detail = payload.payload || {};
+    const conversation = pendingSubmission.conversationWorkflow;
+    inventoryPanel.compliance.handleWorkflowEvent(payload.event_type, detail, conversation);
+    if (conversation) {
+      if (payload.event_type === "assistant.message") completeAssistantMessage(detail);
+      if (["tool.start", "tool.result"].includes(payload.event_type)) appendToolActivity(payload.event_type, detail);
+      if (payload.event_type === "log.warning") appendActivity(detail.message, true);
+    }
     if (payload.event_type === "tool.result") inventoryPanel.refresh();
     if (payload.event_type === "token.usage") showTokenUsage(payload.payload);
     if (payload.event_type === "token.cache_miss") showCacheReadDrop(payload.payload || {});
@@ -1081,7 +1123,7 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "user.message.rejected") {
-    if (!pendingSubmission?.workflow) appendActivity("Message rejected", true, payload.detail || "Unknown message error");
+    if (!workflowUsesCompliancePanel()) appendActivity("Message rejected", true, payload.detail || "Unknown message error");
     finishSubmission(payload.message_id);
     return;
   }
@@ -1103,7 +1145,7 @@ function handleSocketEvent(data) {
     }
     pendingSubmission.stopping = data.type === "user.message.stopping";
     if (!pendingSubmission.stopping && pendingSubmission.workflow) {
-      inventoryPanel.compliance.handleWorkflowEvent("error", { detail: payload.detail || "Unable to stop the workflow. Try again." });
+      inventoryPanel.compliance.handleWorkflowEvent("error", { detail: payload.detail || "Unable to stop the workflow. Try again." }, pendingSubmission.conversationWorkflow);
     } else if (!pendingSubmission.stopping) {
       appendActivity("Unable to stop run", true, payload.detail || "Try stopping the run again.");
     }
@@ -1144,7 +1186,7 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "tool.start") {
-    appendActivity(`Tool requested: ${payload.name}`, false, safeJson(payload.params));
+    appendToolActivity(data.type, payload);
     return;
   }
 
@@ -1175,17 +1217,12 @@ function handleSocketEvent(data) {
 
   if (data.type === "approval.auto") {
     const action = payload.approved ? "Auto-approved" : "Auto-denied";
-    if (!pendingSubmission?.workflow) appendActivity(`${action}: ${payload.tool}`, !payload.approved, payload.reason || "");
+    if (!workflowUsesCompliancePanel()) appendActivity(`${action}: ${payload.tool}`, !payload.approved, payload.reason || "");
     return;
   }
 
   if (data.type === "tool.result") {
-    appendActivity(
-      `${payload.success ? "Tool finished" : "Tool failed"}: ${payload.name}`,
-      !payload.success,
-      payload.error || payload.output || "",
-      !payload.success,
-    );
+    appendToolActivity(data.type, payload);
     inventoryPanel.refresh();
     return;
   }

@@ -293,11 +293,11 @@ tool-execution loop with operator approval.
   `user.message.stop`. A racing completion is discarded with its usage recorded
   as side spend, except one carrying a stop-exempt `report`, whose findings still
   win. `/clear`, `clear` and `/mode` are not stoppable.
-- `core/workflows/`: both front ends read `WORKFLOW_DEFINITIONS` (role, static
+- `core/workflows/`: both front ends read `WORKFLOW_DEFINITIONS` (supported roles, static
   overlay sent as a transient prompt); CTF's active state is
   `EngagementStore.workflow`, never front-end state. `ComplianceRun` gates plan
   calls before shared approvals via a `WorkflowContext` of live getters; never
-  snapshot them.
+  snapshot them. Compliance supports Blue and Purple.
   Denial, changed files or storage failure block runs; records live in
   `automation/compliance-runs/`. Web `compliance.run` shares admission, turn lock
   and Stop; CLI `/workflow` refuses `--message`. Keep one approval path.
@@ -417,7 +417,9 @@ tool-execution loop with operator approval.
   `EngagementStore` write paths, because `_check_compaction` rewrites the JSONL
   with the compacted history — an in-memory mark would be lost on `/resume`, and
   the next compaction would re-summarize summaries.
-- `context_only` hides workflow messages from web chat, never from the model.
+- `context_only` keeps workflow messages available to the model and hides them
+  from the restored web transcript. Conversation workflows can show replies and
+  tool activity live.
   Summarization and both rollup levels keep visible and hidden messages in
   separate groups (at most two outputs per pass), with separate artifact indexes.
   A workflow must neither hide visible chat nor leak into its visible summary.
