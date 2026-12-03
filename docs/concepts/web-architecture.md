@@ -183,7 +183,11 @@ session-wide teardown behavior.
 `compliance.run` uses the same admission, interrupt, approval and engine lifecycle
 as a conversation turn. `web/runtime/compliance.py` binds the session to the
 front-end-neutral `ComplianceRun` described in [workflows](workflows.md), and the
-workflow's objective overlay rides along as a transient prompt. Its output is wrapped in `compliance.event` for the panel;
+workflow's objective overlay rides along as a transient prompt. The server wraps
+its output in `compliance.event`. Assessment, preview and apply use Conversation
+for live output and approvals. Preview and remediation cards use the saved
+Ansible recap for task names and counts, with links to evidence in Compliance.
+Apply submits the exact saved preview ID and request settings.
 `user.message.stop` stops it using the same message ID. Saved `context_only`
 messages remain in provider context but are excluded from visible chat, including
 after compaction and resume. See [context and compaction](context-and-compaction.md).

@@ -291,13 +291,23 @@ def test_openscap_html_and_json_exports_include_bounded_benchmark_guidance(tmp_p
     assert "Status: failed" in html
     assert "<br>high</td>" in html
     page = browse_controls(tmp_path, record, ControlQuery(impact="unknown"))
-    assert page["total"] == sum(
-        control["xccdf_result"] != "notselected" for control in summary["controls"]
-    )
-    assert all(control["control_id"] != "ignored_rule" for control in page["controls"])
+    assert page["total"] == len(summary["controls"])
     assert all(control["impact"] is None for control in page["controls"])
     high = browse_controls(tmp_path, record, ControlQuery(impact="high"))
-    assert high["controls"][0]["severity"] == "high"
+    assert high["controls"]
+    assert all(
+        control["severity"] == "high" and control["impact"] is None
+        for control in high["controls"]
+    )
+
+    outside = browse_controls(tmp_path, record, ControlQuery(outcome="outside_profile"))
+    assert outside["matched"] == 1
+    assert outside["controls"][0]["control_id"] == "xccdf_example_rule_unselected"
+    unresolved = browse_controls(tmp_path, record, ControlQuery(outcome="unresolved"))
+    assert all(
+        control.get("before_xccdf_result") != "notselected"
+        for control in unresolved["controls"]
+    )
 
 
 def test_waiver_details_survive_review_and_both_exports(tmp_path):
@@ -329,7 +339,9 @@ def _create_mock_large_record(workspace):
         {
             "id": f"control-{index:03}",
             "title": f"{'SSH configuration' if index >= 269 else 'System protection'} {index:03}",
-            "impact": (None, 0.3, 0.4, 0.7, 1.0)[index % 5],
+            "impact": {0: 0.0, 5: 0.005}.get(
+                index, (None, 0.3, 0.4, 0.7, 1.0)[index % 5]
+            ),
             "results": [{"status": "failed" if index % 3 == 0 else "passed"}],
         }
         for index in range(275)
@@ -362,7 +374,13 @@ def test_control_browser_paginates_complete_evidence_without_raw_assertions(tmp_
 
 @pytest.mark.parametrize(
     "band,expected",
-    [("unknown", {None}), ("low", {0.3}), ("medium", {0.4}), ("high", {0.7, 1.0})],
+    [
+        ("unknown", {None}),
+        ("none", {0.0, 0.005}),
+        ("low", {0.3}),
+        ("medium", {0.4}),
+        ("high", {0.7, 1.0}),
+    ],
 )
 def test_control_browser_impact_bands_and_sorting(tmp_path, band, expected):
     record = _create_mock_large_record(tmp_path)
@@ -408,16 +426,15 @@ def test_control_browser_compares_full_phases_and_rechecks_cached_evidence(tmp_p
         browse_controls(tmp_path, record, ControlQuery(), evidence=evidence)
 
 
-@pytest.mark.parametrize(
-    "action,has_latest_evidence", [("assess", False), ("assess", True), ("apply", True)]
-)
-def test_current_results_filter_a_previous_pass_as_unassessed(
-    tmp_path, action, has_latest_evidence
+@pytest.mark.parametrize("has_latest_evidence", [False, True])
+@pytest.mark.parametrize("action", ["assess", "apply"])
+def test_control_browser_filters_a_previous_pass_by_the_current_phase(
+    tmp_path, has_latest_evidence, action
 ):
     record = _create_mock_large_record(tmp_path)
-    record["request"].update(
-        action=action, assessment_of="b" * 32 if action == "assess" else None
-    )
+    record["request"]["action"] = action
+    if action == "assess":
+        record["request"]["assessment_of"] = "b" * 32
     if has_latest_evidence:
         source = Path(record["before"]["report_artifact"])
         changed = json.loads(source.read_bytes())
@@ -429,14 +446,17 @@ def test_current_results_filter_a_previous_pass_as_unassessed(
             "report_artifact": str(after),
             "report_sha256": hashlib.sha256(after.read_bytes()).hexdigest(),
         }
+    matching_filters = (
+        {"unassessed", "unresolved"}
+        if action == "assess" or has_latest_evidence
+        else {"passed"}
+    )
     for outcome in ("passed", "unassessed", "unresolved"):
         result = browse_controls(
             tmp_path, record, ControlQuery(search="control-001", outcome=outcome)
         )
-        if outcome == "passed":
-            assert result["matched"] == 0
-        else:
-            assert result["matched"] == 1
+        assert result["matched"] == int(outcome in matching_filters)
+        if outcome in matching_filters:
             assert result["controls"][0]["before"] == "passed"
             assert result["controls"][0]["after"] == "unassessed"
 

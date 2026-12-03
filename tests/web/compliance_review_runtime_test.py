@@ -65,7 +65,8 @@ async def test_control_and_export_requests_route_without_a_model_turn(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_datastream_inspection_routes_through_local_review(tmp_path):
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+async def test_datastream_inspection_routes_through_local_review(tmp_path, platform):
     session, request = _create_mock_session(tmp_path)
     session.config = SimpleNamespace(execution_enabled=False)
     datastream = tmp_path / "content.xml"
@@ -76,7 +77,10 @@ async def test_datastream_inspection_routes_through_local_review(tmp_path):
     consumer._compliance_review_task = None
     consumer._pending_compliance_reviews = {}
     consumer._review_evidence = ReviewEvidence()
-    with patch("kerkov.web.runtime.compliance.ansible_binary", return_value=None):
+    with (
+        patch("kerkov.web.runtime.compliance.ansible_binary", return_value=None),
+        patch("kerkov.web.runtime.compliance.sys", SimpleNamespace(platform=platform)),
+    ):
         await consumer.receive_json(
             {
                 "type": "compliance.datastream.inspect",
@@ -98,6 +102,7 @@ async def test_datastream_inspection_routes_through_local_review(tmp_path):
         "title": "Server baseline",
     }
     assert event["payload"]["ansible_available"] is False
+    assert event["payload"]["ansible_supported"] is (platform != "win32")
 
 
 @pytest.mark.asyncio

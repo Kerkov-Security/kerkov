@@ -295,7 +295,7 @@ def test_completed_assessment_prioritizes_counts_and_failures_with_editable_setu
     expect(page.locator("#compliance-controls tr")).to_have_count(1)
     assert page.locator(".compliance-controls th:visible").all_text_contents() == [
         "Check",
-        "Impact / severity",
+        "Severity",
         "Result",
     ]
     expect(page.locator("#compliance-controls")).not_to_contain_text("xccdf_example")
@@ -338,7 +338,7 @@ def test_completed_assessment_prioritizes_counts_and_failures_with_editable_setu
     )
     expect(page.get_by_role("button", name="Scan host", exact=True)).to_be_visible()
     expect(page.locator('[data-compliance-action="preview"]')).to_be_hidden()
-    expect(page.locator('#compliance-form button[type="submit"]')).to_be_hidden()
+    expect(page.get_by_role("button", name="Apply fixes", exact=True)).to_be_hidden()
     assert not page.evaluate(
         "window.testSocket.sent.some(message => message.type === 'compliance.run')"
     )
@@ -374,6 +374,24 @@ def test_reassessment_distinguishes_latest_result_from_a_previous_pass(dashboard
     expect(drawer).to_contain_text("Previous: passed")
 
 
+def test_saved_apply_uses_verification_outcomes_when_available(dashboard):
+    page = dashboard
+    record = _show_record(page)
+    record["request"]["action"] = "apply"
+    emit(page, "compliance.updated", {"context_id": "context-1", "run": record})
+    outcome = page.locator("#compliance-control-filter")
+    outcome.select_option("passed")
+    check = page.get_by_role("button", name="Check passed", exact=True)
+    expect(check).to_be_visible()
+
+    record["after"] = {"counts": {"passed": 0, "failed": 0}}
+    emit(page, "compliance.updated", {"context_id": "context-1", "run": record})
+    outcome.select_option("passed")
+    expect(check).to_have_count(0)
+    outcome.select_option("unassessed")
+    expect(check.locator("xpath=ancestor::tr")).to_contain_text("unassessed")
+
+
 def _show_complete_record(page, tmp_path):
     open_compliance(page, configure=True)
     connect(page)
@@ -407,7 +425,9 @@ def _show_complete_record(page, tmp_path):
     return record
 
 
-@pytest.mark.parametrize("width,theme", [(1440, "dark"), (390, "light")])
+@pytest.mark.parametrize(
+    "width,theme", [(390, "light"), (390, "dark"), (1440, "light"), (1440, "dark")]
+)
 def test_complete_browser_pages_searches_and_filters_original_evidence(
     dashboard, tmp_path, width, theme
 ):
@@ -446,6 +466,12 @@ def test_complete_browser_pages_searches_and_filters_original_evidence(
         "window.testSocket.sent.some(message => message.type === 'compliance.run')"
     )
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator("#compliance-control-search").evaluate("node => node.blur()")
+    page.evaluate("window.scrollTo(0, 0)")
+    page.screenshot(
+        path=str(tmp_path / f"compliance-full-browser-{width}-{theme}.png"),
+        full_page=True,
+    )
     page.locator("#compliance-control-impact").select_option("high")
     expect(page.locator("#compliance-controls tr")).to_have_count(3)
     page.locator("#compliance-control-filter").select_option("failed")
@@ -464,15 +490,21 @@ def test_complete_browser_reports_changed_evidence_and_retries(dashboard, tmp_pa
     expect(page.locator("#compliance-page-summary")).to_contain_text("275 total")
     path = Path(record["before"]["report_artifact"])
     original = path.read_bytes()
+    saved_check = record["controls"][0]
+    page.locator("#compliance-control-filter").select_option("all")
     path.write_text("changed")
-    page.locator("#compliance-control-search").fill("SSH")
-    expect(page.locator("#compliance-filter-notice")).to_contain_text("SHA-256")
-    expect(page.locator("#compliance-controls tr")).to_have_count(0)
+    page.locator("#compliance-control-search").fill(saved_check["control_id"])
+    notice = page.locator("#compliance-filter-notice")
+    expect(notice).to_contain_text("SHA-256")
+    expect(notice).to_contain_text("from the saved summary")
+    expect(page.locator("#compliance-controls tr")).to_have_count(1)
+    expect(page.locator("#compliance-controls")).to_contain_text(saved_check["title"])
     expect(page.locator("#compliance-page-next")).to_be_disabled()
     path.write_bytes(original)
     page.locator("#compliance-controls-retry").click()
+    expect(page.get_by_role("region", name="Control outcomes")).to_be_focused()
     expect(page.locator("#compliance-page-summary")).to_contain_text(
-        "2 matching checks"
+        "1 matching checks"
     )
 
 
@@ -591,12 +623,18 @@ def test_results_keep_outcome_labels_distinct_and_show_impact_bands(dashboard):
     ).to_have_text("Medium · 0.4")
     expect(
         page.locator("#compliance-controls tr").nth(6).locator(".compliance-impact")
-    ).to_have_text("Low · 0")
+    ).to_have_text("None · 0")
     expect(
         page.locator("#compliance-controls tr").nth(7).locator(".compliance-impact")
     ).to_have_text("Unknown")
     impact = page.locator("#compliance-control-impact")
-    for band, count in (("high", 1), ("medium", 5), ("low", 1), ("unknown", 1)):
+    for band, count in (
+        ("high", 1),
+        ("medium", 5),
+        ("low", 0),
+        ("none", 1),
+        ("unknown", 1),
+    ):
         impact.select_option(band)
         cells = page.locator("#compliance-controls .compliance-impact")
         expect(cells).to_have_count(count)
