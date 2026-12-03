@@ -122,10 +122,27 @@ async def _download_archive(path: Path) -> None:
         raise ValueError("Downloaded SCAP release does not match the reviewed SHA-256")
 
 
+_FIX_FILES = {
+    8: "41f1910c702786ae9939d32768d19af8f0ac21ff5b28ad9044bc274252c68885",
+    9: "e221f28c61516997eb6aeb0bf55dac086ae2aaab11065659dacc768557188a46",
+    10: "a89e524ff6e6ea363c82b0750a8929d885527b3685848cf1db98b03e3664d111",
+}
+
+
+def scap_playbook_name(major: int) -> str:
+    return f"rhel{major}-playbook-pci-dss.yml"
+
+
 def _release_files() -> dict[str, tuple[str, str]]:
     return {
-        preset.filename: (preset.filename, preset.sha256)
-        for preset in _PRESETS.values()
+        **{
+            preset.filename: (preset.filename, preset.sha256)
+            for preset in _PRESETS.values()
+        },
+        **{
+            scap_playbook_name(major): (f"ansible/{scap_playbook_name(major)}", digest)
+            for major, digest in _FIX_FILES.items()
+        },
     }
 
 
@@ -168,6 +185,33 @@ def _scap_cache(root: Path) -> Path:
 
 async def prepare_scap_preset(root: Path, preset: ScapPreset) -> Path:
     return await _prepare_release_file(root, preset.filename, preset.sha256)
+
+
+async def prepare_scap_playbook(root: Path, major: int) -> Path:
+    return await _prepare_release_file(
+        root, scap_playbook_name(major), _FIX_FILES[major]
+    )
+
+
+def read_scap_playbook(path: Path, major: int) -> bytes:
+    """Read exactly the PCI DSS Ansible content pinned for this release."""
+    with path.open("rb") as handle:
+        body = handle.read(MAX_REPORT_BYTES + 1)
+    if (
+        len(body) > MAX_REPORT_BYTES
+        or hashlib.sha256(body).hexdigest() != _FIX_FILES[major]
+    ):
+        raise ValueError("The PCI DSS playbook does not match its pinned SHA-256")
+    return body
+
+
+def cached_scap_playbook(
+    root: Path, major: int, *, verify: bool = False
+) -> Path | None:
+    path = _scap_cache(root) / scap_playbook_name(major)
+    if verify:
+        return path if _cached_match(path, _FIX_FILES[major]) else None
+    return path if path.is_file() and not path.is_symlink() else None
 
 
 async def _prepare_release_file(root: Path, filename: str, sha256: str) -> Path:

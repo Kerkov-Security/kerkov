@@ -314,6 +314,8 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             "compliance.project.validate",
             "compliance.project.cached",
             "compliance.custom.save",
+            "compliance.fixes",
+            "compliance.fix.review",
         }:
             if event_type == "compliance.custom.save" and (
                 self._engagement_mutation_pending()
@@ -357,6 +359,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             "compliance.control",
             "compliance.controls",
             "compliance.datastream.inspect",
+            "compliance.fix.plan",
             "compliance.export",
         ):
             request_id = content.get("request_id")

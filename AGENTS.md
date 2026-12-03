@@ -306,6 +306,10 @@ tool-execution loop with operator approval.
 - Web `compliance.project.prepare` shares admission, turn lock, Stop and tool
   approval. It executes one `compliance_profile` call with the reviewed commit
   and routes output through `compliance.event` outside the transcript and KB.
+- Community fix imports share project preparation admission, Stop and tool
+  approval and respect the execution setting. Imports cache pinned source under
+  `COMPLIANCE_PROJECTS_DIR` for review and do not execute playbooks. Saved
+  interactive grants are disabled.
 - Recommendation uses the same admission, Stop, and tool approval for a
   read-only SSH release probe. It emits tool activity through
   `compliance.event` and does not create a saved assessment.

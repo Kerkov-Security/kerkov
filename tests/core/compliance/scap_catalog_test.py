@@ -12,11 +12,15 @@ import pytest
 from kerkov.core.compliance import scap_catalog
 
 
-def _create_mock_release(streams):
+def _create_mock_release(streams, playbook):
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
         for preset, raw in streams:
             bundle.writestr(f"{scap_catalog._RELEASE_NAME}/{preset.filename}", raw)
+        bundle.writestr(
+            f"{scap_catalog._RELEASE_NAME}/ansible/{scap_catalog.scap_playbook_name(9)}",
+            playbook,
+        )
     return archive.getvalue()
 
 
@@ -30,7 +34,11 @@ def test_concurrent_profiles_share_one_release_and_cache_is_reverified(
         (scap_catalog.ScapPreset(major, hashlib.sha256(raw).hexdigest()), raw)
         for major, raw in [(8, b"rhel8"), (9, b"rhel9"), (10, b"rhel10")]
     ]
-    archive = _create_mock_release(streams)
+    playbook = b"fixture remediation"
+    archive = _create_mock_release(streams, playbook)
+    monkeypatch.setattr(
+        scap_catalog, "_FIX_FILES", {9: hashlib.sha256(playbook).hexdigest()}
+    )
     monkeypatch.setattr(
         scap_catalog, "_ARCHIVE_SHA256", hashlib.sha256(archive).hexdigest()
     )
@@ -59,6 +67,9 @@ def test_concurrent_profiles_share_one_release_and_cache_is_reverified(
             )
         )
         assert [path.read_bytes() for path in paths] == [raw for _, raw in streams]
+        assert requests == [scap_catalog._ARCHIVE_URL]
+        fix = await scap_catalog.prepare_scap_playbook(tmp_path, 9)
+        assert fix.read_bytes() == playbook
         assert requests == [scap_catalog._ARCHIVE_URL]
         paths[0].write_bytes(b"changed")
         restored = await scap_catalog.prepare_scap_preset(tmp_path, streams[0][0])
