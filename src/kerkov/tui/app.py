@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 from functools import partial
 from typing import TYPE_CHECKING, Awaitable, Callable, Iterable, Optional
 
+from textual import events
 from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import BindingsMap
 from textual.reactive import reactive
 from textual.screen import Screen
-from textual.widgets import ContentSwitcher, Input
+from textual.widgets import ContentSwitcher, Input, TextArea
 
 from kerkov.core.config_manager import save_user_setting
 from kerkov.core.logging.logger_factory import get_logger
@@ -65,6 +67,9 @@ LAUNCH_NOTICE = (
 
 # The first esc of a turn arms the interrupt; a second within this window fires.
 INTERRUPT_ARM_SECONDS = 2.0
+# How long quitting waits for an interrupted turn to record its partial reply.
+QUIT_SETTLE_SECONDS = 3.0
+QUIT_SETTLE_POLL_SECONDS = 0.05
 STATUS_POLL_SECONDS = 1.0
 YOLO_NOTICE = "YOLO mode: tool approvals are bypassed for this run."
 
@@ -77,10 +82,9 @@ class KerkovTui(App[int]):
 
     TITLE = "Kerkov"
 
+    # No `Screen` rule here: app CSS outranks every dialog's DEFAULT_CSS, and a
+    # type selector would also match each `ModalScreen`, making them opaque.
     CSS = """
-    Screen {
-        background: $background;
-    }
     #views {
         height: 1fr;
     }
@@ -145,6 +149,8 @@ class KerkovTui(App[int]):
         self._submit_handler = submit_handler or (host.submit if host else None)
         self._show_launch_notice = show_launch_notice
         self._splash = splash
+        # Set by the ctrl+c that interrupts a turn; another one then quits.
+        self._ctrl_c_interrupted = False
 
     # Layout ---------------------------------------------------------------
 
@@ -170,8 +176,9 @@ class KerkovTui(App[int]):
         self._apply_sidebar()
         self.active_prompt.focus_input()
 
-    def on_resize(self) -> None:
-        self._apply_sidebar()
+    def on_resize(self, event: events.Resize) -> None:
+        # `self.size` still holds the old size while this event is handled.
+        self._apply_sidebar(event.size.width)
 
     def splash_finished(self) -> None:
         """The loading screen closed: show what it would have covered."""
@@ -187,6 +194,8 @@ class KerkovTui(App[int]):
     def watch_status(self, old: StatusState, new: StatusState) -> None:
         if old.mode != new.mode:
             self.refresh_css()
+        if old.busy and not new.busy:
+            self._ctrl_c_interrupted = False
 
     @property
     def current_view(self) -> str:
@@ -225,6 +234,9 @@ class KerkovTui(App[int]):
             # Leaving the agent view detaches: review stops applying.
             detaching.agent_focus.focus_master()
         pending = self.active_prompt.text
+        if self.current_view == "home":
+            # The loading screen covers home only; a resume moves past it.
+            self.query_one(HomeView).dismiss_splash()
         self.query_one("#views", ContentSwitcher).current = name
         self.active_prompt.text = pending
         self.focus_input_area()
@@ -243,11 +255,13 @@ class KerkovTui(App[int]):
         else:
             self.active_prompt.focus_input()
 
-    def _apply_sidebar(self) -> None:
+    def _apply_sidebar(self, width: Optional[int] = None) -> None:
         if not self.is_mounted:
             return
         # At most one right-hand pane: an open panel takes the sidebar's place.
-        visible = sidebar_visible(self.sidebar_preference, self.size.width)
+        visible = sidebar_visible(
+            self.sidebar_preference, self.size.width if width is None else width
+        )
         self.session_view.show_sidebar(visible and not self.session_view.panel.is_open)
 
     def refresh_panes(self) -> None:
@@ -488,10 +502,14 @@ class KerkovTui(App[int]):
     def action_jump_to_latest(self) -> None:
         # `end` is a priority key, so give it back to whichever input has text.
         focused = self.focused
-        if isinstance(focused, Input) and (focused.value or len(self.screen_stack) > 1):
+        in_dialog = len(self.screen_stack) > 1
+        if isinstance(focused, Input) and (focused.value or in_dialog):
             focused.action_end()
             return
-        if len(self.screen_stack) > 1:
+        if isinstance(focused, TextArea) and (focused.text or in_dialog):
+            focused.action_cursor_line_end()
+            return
+        if in_dialog:
             return
         self.show_view("session")
         self.session_view.transcript.jump_to_latest()
@@ -509,7 +527,7 @@ class KerkovTui(App[int]):
         for command in self.commands.palette_commands(self):
             yield SystemCommand(
                 command.title,
-                command.help or command.group,
+                command.help,
                 partial(self.run_action, command.action),
             )
         if self.host is None:
@@ -558,7 +576,12 @@ class KerkovTui(App[int]):
         self.push_screen(HelpDialog(table))
 
     def action_toggle_sidebar(self) -> None:
-        visible = sidebar_visible(self.sidebar_preference, self.size.width)
+        session = self.session_view
+        if session.panel.is_open:
+            visible = sidebar_visible(self.sidebar_preference, self.size.width)
+        else:
+            # Flip what is on screen, whatever the preference computes to.
+            visible = bool(session.sidebar.display)
         self.sidebar_preference = "hide" if visible else "show"
         self._apply_sidebar()
         try:
@@ -567,13 +590,36 @@ class KerkovTui(App[int]):
             logger.warning(f"Could not save the sidebar preference: {exc}")
 
     async def action_clear_or_quit(self) -> None:
+        """ctrl+c: copy, close, clear, interrupt; quit only when idle or asked twice."""
+        if self.copy_selection():
+            return
         if self.dismiss_top_screen():
             return
         prompt = self.active_prompt
         if prompt.text:
             prompt.clear()
             return
+        host = self.host
+        if host is not None and host.running and not self._ctrl_c_interrupted:
+            # The reflex to stop a turn must not end the session.
+            self._ctrl_c_interrupted = True
+            host.request_interrupt()
+            self.notify("Interrupting the turn. Press ctrl+c again to quit.", timeout=4)
+            return
         await self.action_quit()
+
+    def copy_selection(self) -> bool:
+        """Copy selected transcript or prompt text; True when there was some."""
+        focused = self.focused
+        if isinstance(focused, TextArea) and focused.selected_text:
+            self._copy(focused.selected_text, "selection")
+            return True
+        selected = self.screen.get_selected_text()
+        if not selected:
+            return False
+        self._copy(selected, "selection")
+        self.screen.clear_selection()
+        return True
 
     def dismiss_top_screen(self) -> bool:
         """Close a dialog or the palette, if one is open; True when one was."""
@@ -588,8 +634,26 @@ class KerkovTui(App[int]):
 
     async def action_quit(self) -> None:
         if self.host is not None:
+            await self._settle_turn()
             try:
                 await self.host.shutdown()
             except Exception as exc:
                 logger.error(f"TUI shutdown failed: {exc}")
         self.exit(0)
+
+    async def _settle_turn(self) -> None:
+        """Interrupt a running turn and give it a moment to save what it has.
+
+        A turn left running into teardown would write to unmounted widgets,
+        and its interrupted reply would never reach the transcript file.
+        """
+        host = self.host
+        if host is None:
+            return
+        if host.running:
+            host.request_interrupt()
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + QUIT_SETTLE_SECONDS
+            while host.running and loop.time() < deadline:
+                await asyncio.sleep(QUIT_SETTLE_POLL_SECONDS)
+        self.workers.cancel_group(self, "turn")

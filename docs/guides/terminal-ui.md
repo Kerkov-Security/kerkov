@@ -26,9 +26,11 @@ and non-interactive terminals always use the CLI.
   and approval mode, then your recent conversations. `↓` from the prompt
   moves into that list and `enter` resumes the highlighted one (`↑` from the
   top goes back). The circuit line in the active mode's colour is lit; the
-  other two are dimmed. Below 100 columns or 30 rows the portrait is hidden,
-  and very short terminals also hide the recent list. Startup warnings, such
-  as a provider that could not be reached, show under the prompt.
+  other two are dimmed. Below 100 columns or 30 rows the portrait is hidden;
+  very short terminals also hide the recent list, and below 18 rows or 50
+  columns the logo goes too. Startup warnings, such as a provider that could
+  not be reached, show under the prompt. They stay on home and do not open
+  the new conversation's transcript.
 - **Session**: the transcript on the left and the sidebar on the right. The
   sidebar shows the engagement, context use and cost, a ledger summary,
   services and the workspace. It appears from 110 columns; `ctrl+x b`
@@ -50,8 +52,9 @@ included. `F1` lists every command with its keys and id.
 | --- | --- |
 | `ctrl+p` | Command palette |
 | `ctrl+x` | Leader key; the next key picks a command |
+| `enter` / `ctrl+j` | Send the prompt / start a new line in it |
 | `esc` `esc` | Interrupt the running turn (the first press arms it) |
-| `ctrl+c` | Clear the prompt; quit when it is empty |
+| `ctrl+c` | Copy selected text, else clear the prompt, else interrupt the running turn, else quit |
 | `shift+tab` | Cycle approval mode: strict → normal → permissive |
 | `ctrl+x n` / `ctrl+x r` | New conversation / resume picker |
 | `ctrl+x a` | Activity drawer: agents and processes |
@@ -59,6 +62,12 @@ included. `F1` lists every command with its keys and id.
 | `ctrl+x y` / `ctrl+x c` | Copy last response / copy tool output |
 | `ctrl+x t` | Theme |
 | `pageup` `pagedown` `end` | Scroll the transcript; jump to latest |
+
+The prompt takes several lines: pasting a request, log or stack trace keeps
+every line, and `ctrl+j` (or `shift+enter`, where the terminal sends it)
+starts a new one. `ctrl+z` brings back a draft that `ctrl+c` cleared. While
+a turn runs, the first `ctrl+c` on an empty prompt interrupts it and a second
+one quits; quitting mid-turn still saves the reply streamed so far.
 
 On a focused tool row, `enter` expands it, `o` opens its full output and `c`
 copies it. Typing `/` in the prompt opens command completion: `tab`
@@ -79,17 +88,20 @@ choices are:
 - deny;
 - deny with a message to the model.
 
-Rule tiers and approval modes work exactly as in the
-[approvals guide](approvals.md). Turning on yolo always asks for
-confirmation first.
+The call's arguments are listed one per line. Rule tiers and approval modes
+work exactly as in the [approvals guide](approvals.md). Turning on yolo
+always asks for confirmation first.
 
 ## Copying and the mouse
 
-The TUI captures the mouse for scrolling and clicks. To select text with the
-terminal's own mouse handling, hold `Shift` while dragging (Windows Terminal
-and most others), or set `TUI_MOUSE=false`. The copy commands use the
-terminal clipboard (OSC 52) and, on Windows, the system clipboard as well,
-so they also work in the classic console window.
+The TUI captures the mouse for scrolling and clicks. Dragging over the
+transcript selects text, and `ctrl+c` copies the selection. To use the
+terminal's own selection and right-click menu instead, hold `Shift` while
+dragging (Windows Terminal and most others), or set `TUI_MOUSE=false`.
+
+Copying uses the terminal clipboard (OSC 52) and, on Windows, the system
+clipboard as well, so it also works in the classic console window. There,
+`ctrl+v` in the prompt pastes from the system clipboard too.
 
 ## Windows
 

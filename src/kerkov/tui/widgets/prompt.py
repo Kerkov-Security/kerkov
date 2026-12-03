@@ -3,22 +3,107 @@
 from __future__ import annotations
 
 from rich.text import Text
+from textual import events
 from textual.actions import SkipAction
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
 from textual.message import Message
-from textual.widgets import Input, OptionList, Static
+from textual.widgets import OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
+from kerkov.tui.clipboard import paste_text
 from kerkov.tui.runtime.commands import SlashCommand, find_command, suggest
 from kerkov.tui.status import StatusState
 
 PROMPT_PLACEHOLDER = "ask, or / for commands"
+# Terminals differ in which of these reach the app; ctrl+j is the portable one.
+NEWLINE_KEYS = frozenset({"ctrl+j", "shift+enter", "alt+enter"})
 
 
-class PromptInput(Input):
-    """The text field; `enter` submits through the enclosing `PromptBox`."""
+class PromptInput(TextArea):
+    """The text field: `enter` submits through the enclosing `PromptBox`.
+
+    Multi-line, so a pasted request, log or stack trace arrives whole;
+    ctrl+j (or shift+enter where the terminal sends it) starts a new line.
+    Keys the field has no use for fall through to the prompt and the app:
+    up/down beyond the first and last line, and the page keys.
+    """
+
+    BINDINGS = [
+        Binding("pageup", "pass_key", show=False),
+        Binding("pagedown", "pass_key", show=False),
+    ]
+
+    class Submitted(Message):
+        """Enter was pressed; the box decides what that means."""
+
+    def __init__(self, **kwargs: object) -> None:
+        super().__init__(
+            soft_wrap=True,
+            compact=True,
+            highlight_cursor_line=False,
+            placeholder=PROMPT_PLACEHOLDER,
+            **kwargs,  # type: ignore[arg-type]
+        )
+
+    async def _on_key(self, event: events.Key) -> None:
+        # TextArea's own handler runs after this one unless prevented, and
+        # would insert a newline for enter.
+        if event.key == "enter":
+            event.stop()
+            event.prevent_default()
+            self.post_message(self.Submitted())
+        elif event.key in NEWLINE_KEYS:
+            event.stop()
+            event.prevent_default()
+            self.insert("\n")
+
+    async def _on_paste(self, event: events.Paste) -> None:
+        event.stop()
+        event.prevent_default()
+        self._insert_pasted(event.text)
+
+    def action_paste(self) -> None:
+        self._insert_pasted(paste_text(self.app))
+
+    def _insert_pasted(self, text: str) -> None:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        if self.read_only or not text:
+            return
+        if result := self._replace_via_keyboard(text, *self.selection):
+            self.move_cursor(result.end_location)
+            self.focus()
+
+    def action_cursor_up(self, select: bool = False) -> None:
+        if not select and self._on_first_line():
+            raise SkipAction()
+        super().action_cursor_up(select)
+
+    def action_cursor_down(self, select: bool = False) -> None:
+        if not select and self._on_last_line():
+            raise SkipAction()
+        super().action_cursor_down(select)
+
+    def action_pass_key(self) -> None:
+        raise SkipAction()
+
+    def _on_first_line(self) -> bool:
+        location = self.cursor_location
+        navigator = self.navigator
+        return navigator.is_first_document_line(
+            location
+        ) and navigator.is_first_wrapped_line(location)
+
+    def _on_last_line(self) -> bool:
+        location = self.cursor_location
+        navigator = self.navigator
+        return navigator.is_last_document_line(
+            location
+        ) and navigator.is_last_wrapped_line(location)
+
+    def move_to_end(self) -> None:
+        self.move_cursor(self.document.end)
 
 
 class CommandSuggestions(OptionList):
@@ -40,7 +125,10 @@ class CommandSuggestions(OptionList):
 
 
 class PromptBox(Vertical):
-    """Posts `PromptBox.Submitted` with the text and clears itself."""
+    """Posts `PromptBox.Submitted` with the text and clears itself.
+
+    `PromptBox.Changed` reports every edit, typed or set.
+    """
 
     BINDINGS = [
         Binding("tab", "complete", "Complete", show=False),
@@ -60,7 +148,8 @@ class PromptBox(Vertical):
         border: none;
         background: $surface;
         padding: 0;
-        height: 1;
+        height: auto;
+        max-height: 8;
     }
     PromptBox PromptInput:focus {
         border: none;
@@ -81,6 +170,16 @@ class PromptBox(Vertical):
         def control(self) -> "PromptBox":
             return self.prompt
 
+    class Changed(Message):
+        def __init__(self, prompt: "PromptBox", text: str) -> None:
+            super().__init__()
+            self.prompt = prompt
+            self.text = text
+
+        @property
+        def control(self) -> "PromptBox":
+            return self.prompt
+
     def __init__(self, **kwargs: object) -> None:
         super().__init__(**kwargs)  # type: ignore[arg-type]
         self._suggestions: list[SlashCommand] = []
@@ -90,7 +189,7 @@ class PromptBox(Vertical):
 
     def compose(self) -> ComposeResult:
         yield CommandSuggestions()
-        yield PromptInput(placeholder=PROMPT_PLACEHOLDER)
+        yield PromptInput()
         yield Static("", classes="prompt-meta", markup=False)
 
     def on_mount(self) -> None:
@@ -105,15 +204,16 @@ class PromptBox(Vertical):
 
     @property
     def text(self) -> str:
-        return self.input.value
+        return self.input.text
 
     @text.setter
     def text(self, value: str) -> None:
-        self.input.value = value
-        self.input.cursor_position = len(value)
+        self.input.text = value
+        self.input.move_to_end()
 
     def clear(self) -> None:
-        self.input.value = ""
+        # An edit rather than a reload, so ctrl+z brings a cleared draft back.
+        self.input.clear()
 
     def focus_input(self) -> None:
         self.input.focus()
@@ -128,13 +228,15 @@ class PromptBox(Vertical):
     def suggestion_names(self) -> list[str]:
         return [command.name for command in self._suggestions]
 
-    def on_input_changed(self, event: Input.Changed) -> None:
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
         event.stop()
-        if self._filled is not None and event.value == self._filled:
+        value = event.text_area.text
+        self.post_message(self.Changed(self, value))
+        if self._filled is not None and value == self._filled:
             self._filled = None
             return
         self._filled = None
-        self._show_suggestions(suggest(event.value))
+        self._show_suggestions(suggest(value))
 
     def _show_suggestions(self, commands: list[SlashCommand]) -> None:
         self._suggestions = commands
@@ -183,9 +285,9 @@ class PromptBox(Vertical):
 
     # Submit ---------------------------------------------------------------
 
-    def on_input_submitted(self, event: Input.Submitted) -> None:
+    def on_prompt_input_submitted(self, event: PromptInput.Submitted) -> None:
         event.stop()
-        text = event.value
+        text = self.text
         command = self._highlighted()
         if command is not None and find_command(text.strip()) is None:
             # Only an exact name or alias runs. Anything else, a typo included,

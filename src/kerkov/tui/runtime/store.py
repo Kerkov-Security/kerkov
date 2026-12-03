@@ -127,6 +127,8 @@ class ApprovalRequest:
     options: list[ApprovalOption]
     future: "asyncio.Future[ApprovalAnswer]"
     requester: Optional[str] = None
+    # The call's arguments, for a readable card; `call` is the fallback.
+    params: Optional[dict[str, Any]] = None
 
 
 @dataclass(frozen=True)
@@ -223,12 +225,19 @@ class TranscriptStore:
 
     def replace_rows(self, rows: list[Row]) -> None:
         """Swap in a rebuilt transcript (resume); listeners re-render it."""
-        self.clear()
-        self.rows = list(rows)
-        self._emit("transcript.cleared")
+        self._reset(list(rows))
 
     def clear(self) -> None:
-        self.rows = []
+        self._reset([])
+
+    def remove_rows(self, ids: set[int]) -> None:
+        """Drop rows by id between turns; listeners re-render the rest."""
+        kept = [row for row in self.rows if row.id not in ids]
+        if len(kept) != len(self.rows):
+            self._reset(kept)
+
+    def _reset(self, rows: list[Row]) -> None:
+        self.rows = rows
         self._stream_row = None
         self._streamed_row = None
         self.last_usage = None
@@ -249,6 +258,11 @@ class TranscriptStore:
             return
         row.text += text
         self._emit("assistant.stream.delta", row, text)
+
+    @property
+    def reply_unfinished(self) -> bool:
+        """A reply streamed in and its completed text has not arrived."""
+        return self._stream_row is not None or self._streamed_row is not None
 
     def end_stream(self) -> None:
         row = self._stream_row
