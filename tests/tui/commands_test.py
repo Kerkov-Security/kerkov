@@ -1,4 +1,4 @@
-"""Slash-command completion, palette entries and the unsupported list."""
+"""Slash-command completion and palette entries."""
 
 import asyncio
 import unittest
@@ -10,7 +10,6 @@ from kerkov.tui.runtime.commands import (
     find_command,
     slash_commands,
     suggest,
-    unsupported_reason,
 )
 from kerkov.tui.status import StatusState
 
@@ -35,10 +34,9 @@ class SuggestTest(unittest.TestCase):
         self.assertTrue(find_command("/mode").runs_bare)
         self.assertEqual(find_command("quit").name, "/q")
 
-    def test_editor_command_is_not_offered(self):
-        self.assertNotIn("/prompt", [c.name for c in slash_commands()])
-        self.assertIsNotNone(unsupported_reason("/prompt notes.md"))
-        self.assertIsNone(unsupported_reason("/help"))
+    def test_editor_command_is_offered_and_runs_bare(self):
+        self.assertIn("/prompt", [c.name for c in slash_commands()])
+        self.assertTrue(find_command("/prompt").runs_bare)
 
 
 class _RecordingApp(KerkovTui):

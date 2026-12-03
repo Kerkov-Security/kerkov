@@ -3,20 +3,23 @@
 `KerkovCLI` already owns everything a conversation needs: the engine and
 `LoopSession`, the agent supervisor, MCP, the knowledge base and ledger, the
 workspace, and the quit/switch cleanup paths. The host extends it and swaps in
-the TUI's console, output sink, input adapter and approval prompt, so slash
-command handlers written for the CLI keep working unchanged.
+the TUI's console, output sink, input adapter, approval prompt and editor
+handoff, so slash command handlers written for the CLI keep working unchanged.
 """
 
 from __future__ import annotations
 
+import subprocess
 from typing import TYPE_CHECKING, Optional
 
 from rich.console import RenderableType
 from rich.markup import escape
+from textual.app import SuspendNotSupported
 
 from kerkov.agents.agent_session import AgentSession
 from kerkov.agents.models import AgentRunReport
 from kerkov.cli.agent_transcript import show_agent_run_if_agent
+from kerkov.cli.external_prompt_delegate import EditorUnavailableError
 from kerkov.cli.input_parser import GeneralMessage, InputParser
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.agents_message import AgentReportWakeMessage
@@ -36,7 +39,6 @@ from kerkov.tui.runtime.approval import (
     enables_yolo,
     next_approval_mode,
 )
-from kerkov.tui.runtime.commands import unsupported_reason
 from kerkov.tui.runtime.console import TuiConsole
 from kerkov.tui.runtime.history import rows_from_history
 from kerkov.tui.runtime.input import TuiInputManager
@@ -102,6 +104,24 @@ class TuiHost(KerkovCLI):
         self, rules_engine: ApprovalRulesEngine
     ) -> TuiApprovalHelper:
         return TuiApprovalHelper(self.input_manager, self.store, rules_engine)
+
+    async def run_external_editor(self, command: list[str]) -> None:
+        if self.app is None:
+            await super().run_external_editor(command)
+            return
+        try:
+            with self.app.suspend():
+                # Blocking the loop on purpose: nothing may draw while the editor
+                # owns the terminal, so running agents pause until it exits.
+                subprocess.run(command, check=True)
+        except SuspendNotSupported:
+            raise EditorUnavailableError(
+                "This terminal cannot hand control to an editor; "
+                "use /prompt <path> instead."
+            ) from None
+
+    def show_composed_message(self, text: str) -> None:
+        self.store.add_user(text)
 
     # Lifecycle ------------------------------------------------------------
 
@@ -247,10 +267,6 @@ class TuiHost(KerkovCLI):
 
     async def submit(self, text: str) -> None:
         """Run one line of operator input: a chat message or a slash command."""
-        reason = unsupported_reason(text)
-        if reason is not None:
-            self.store.add_notice(f"[yellow]{escape(reason)}[/yellow]", level="warning")
-            return
         message = InputParser.parse_for_message_type(text)
         if isinstance(message, GeneralMessage):
             self.store.add_user(text)

@@ -88,6 +88,10 @@ The TUI targets PowerShell 5.1 and 7 in both Windows Terminal and the
 classic console window. Checking both hosts is part of leaving experimental
 status; report anything that renders or responds wrongly in either.
 
-## Not in the TUI
+## Composing long messages
 
-`/prompt`, which opens an external editor, is CLI-only.
+The prompt takes one line. For a multi-line message, `/prompt` opens
+`$VISUAL` or `$EDITOR` (vim, then nano, else `notepad` on Windows and `vi`
+elsewhere): the TUI hands the terminal over until you close the editor, then
+sends what you saved. Running agents pause while the editor is open.
+`/prompt <path>` sends a file's contents instead.
