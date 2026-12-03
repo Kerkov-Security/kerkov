@@ -166,6 +166,29 @@ def _read_events(path: Path) -> tuple[list[dict], bool]:
     return events, complete
 
 
+def last_context_tokens(store_dir: Path, engagement_id: str) -> Optional[int]:
+    """The conversation's size after its latest completion, as usage recorded it.
+
+    None when that is unknown: no completion recorded, usage unavailable for
+    the latest one, or a compaction or a gap in the record since, either of
+    which leaves the recorded size out of date.
+    """
+    events, _ = _read_events(store_dir / "usage" / f"{engagement_id}.jsonl")
+    for event in reversed(events):
+        if event.get("type") == "measurement_gap":
+            return None
+        if event.get("type") != "model_call":
+            continue
+        usage = event.get("usage")
+        if event.get("purpose") != "completion" or not isinstance(usage, dict):
+            return None
+        prompt, completion = usage.get("prompt_tokens"), usage.get("completion_tokens")
+        if not isinstance(prompt, int):
+            return None
+        return prompt + (completion if isinstance(completion, int) else 0)
+    return None
+
+
 def summarize_engagement(
     store_dir: Path, engagement_id: str, prices: Optional[dict] = None
 ) -> dict:

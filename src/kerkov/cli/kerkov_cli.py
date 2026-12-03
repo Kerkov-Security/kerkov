@@ -1021,8 +1021,12 @@ Type `/help` for commands · `/q` to exit
             workspace_path = self.workspace_manager.activate(engagement_id)
             self.tool_approval_helper.set_workspace(workspace_path)
             self._open_knowledge_base(engagement_id)
-            self.console.print(f"[dim]Workspace: {workspace_path}[/dim]")
+            self._announce_workspace(workspace_path)
             self._append_message_to_conversation(system_message)
+
+    def _announce_workspace(self, workspace_path: Path) -> None:
+        """Say where a new engagement's artifacts go."""
+        self.console.print(f"[dim]Workspace: {workspace_path}[/dim]")
 
     def engagement_workspace(self) -> Optional[Path]:
         """The run workspace, starting the engagement if this is its first turn."""

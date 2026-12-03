@@ -46,6 +46,9 @@ RECENT_TITLE_WIDTH = 30
 PORTRAIT_MIN_WIDTH = 100
 PORTRAIT_MIN_HEIGHT = 30
 SHORT_HEIGHT = 22
+# Smaller still, the logo goes too, leaving room for startup notices.
+TINY_HEIGHT = 18
+TINY_WIDTH = 50
 SPLASH_PORTRAIT_MIN_HEIGHT = 24
 
 SPLASH_MIN_SECONDS = 0.9
@@ -334,6 +337,12 @@ class HomeView(Vertical):
     HomeView.-short .home-tagline, HomeView.-short RecentEngagements {{
         display: none;
     }}
+    HomeView.-tiny .home-logo, HomeView.-tiny .home-tagline {{
+        display: none;
+    }}
+    HomeView.-tiny Briefing {{
+        margin-top: 0;
+    }}
     """
 
     def __init__(self, *, splash: bool = False, **kwargs: object) -> None:
@@ -360,7 +369,6 @@ class HomeView(Vertical):
         store = getattr(self.app, "store", None)
         if store is not None:
             self._unsubscribe = store.subscribe(self._on_store_event)
-        self.watch(self.prompt.input, "value", self._on_prompt_typed, init=False)
         self.load_recent()
 
     def on_unmount(self) -> None:
@@ -380,6 +388,7 @@ class HomeView(Vertical):
             width < PORTRAIT_MIN_WIDTH or height < PORTRAIT_MIN_HEIGHT, "-no-portrait"
         )
         self.set_class(height < SHORT_HEIGHT, "-short")
+        self.set_class(height < TINY_HEIGHT or width < TINY_WIDTH, "-tiny")
 
     @property
     def prompt(self) -> PromptBox:
@@ -403,13 +412,16 @@ class HomeView(Vertical):
         splash.finish()
         return True
 
-    def _on_prompt_typed(self, value: str) -> None:
-        if value:
+    def on_prompt_box_changed(self, event: PromptBox.Changed) -> None:
+        if event.text:
             self.dismiss_splash()
 
     def _splash_finished(self) -> None:
-        # A startup --resume may already have switched to the session view.
-        if self.display:
+        # A resume may already have left home; focus follows the active view.
+        focus = getattr(self.app, "focus_input_area", None)
+        if focus is not None:
+            focus()
+        else:
             self.prompt.focus_input()
         on_finished = getattr(self.app, "splash_finished", None)
         if on_finished is not None:

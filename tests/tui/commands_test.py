@@ -30,6 +30,13 @@ class SuggestTest(unittest.TestCase):
     def test_bare_slash_lists_commands(self):
         self.assertTrue(suggest("/"))
 
+    def test_a_name_no_command_resembles_suggests_nothing(self):
+        # Help text is not matched: it offered /skill and /mode for this.
+        self.assertEqual(suggest("/theme"), [])
+
+    def test_transposed_letters_still_find_the_command(self):
+        self.assertEqual([c.name for c in suggest("/mdoe")][:1], ["/mode"])
+
     def test_runs_bare_follows_the_syntax(self):
         self.assertTrue(find_command("/clear").runs_bare)
         self.assertTrue(find_command("/mode").runs_bare)

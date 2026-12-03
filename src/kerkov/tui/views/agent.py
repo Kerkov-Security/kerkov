@@ -13,7 +13,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
-from textual.widgets import Input, Log, Static
+from textual.widgets import Input, RichLog, Static
 
 from kerkov.agents.agent_session import AgentSession
 from kerkov.tui.runtime.agents import send_to_agent
@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     from kerkov.agents.agent_supervisor import AgentSupervisor
 
 REPLAY_LINES = 2000
+LIVE_HINT = "esc back to the main conversation · ctrl+r review its tool calls"
+FINISHED_HINT = "esc back to the main conversation · this agent has finished"
 
 
 def agent_header(session: AgentSession) -> Text:
@@ -62,9 +64,10 @@ class AgentView(Vertical):
         padding: 0 1;
         height: auto;
     }
-    AgentView Log {
+    AgentView RichLog {
         height: 1fr;
         background: transparent;
+        scrollbar-size-vertical: 1;
     }
     AgentView #agent-input {
         border: none;
@@ -91,17 +94,20 @@ class AgentView(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Static("", classes="agent-header")
-        yield Log(max_lines=REPLAY_LINES, auto_scroll=True)
+        # Wrapped: a tool call's arguments are often longer than a line.
+        yield RichLog(
+            max_lines=REPLAY_LINES,
+            auto_scroll=True,
+            wrap=True,
+            markup=False,
+            highlight=False,
+        )
         yield ApprovalPrompt(self._store)
         yield Input(
             placeholder="message this agent (read at its next loop boundary)",
             id="agent-input",
         )
-        yield Static(
-            "esc back to the main conversation · ctrl+r review its tool calls",
-            classes="agent-hint",
-            markup=False,
-        )
+        yield Static(LIVE_HINT, classes="agent-hint", markup=False)
 
     def on_mount(self) -> None:
         self._unsubscribe_store = self._store.subscribe(self._on_store_event)
@@ -129,8 +135,8 @@ class AgentView(Vertical):
         return self.query_one("#agent-input", Input)
 
     @property
-    def log_widget(self) -> Log:
-        return self.query_one(Log)
+    def log_widget(self) -> RichLog:
+        return self.query_one(RichLog)
 
     def show(self, agent_id: str) -> bool:
         """Point the view at one agent and replay its output; False if gone."""
@@ -160,8 +166,9 @@ class AgentView(Vertical):
             self._cursor = 0
         lines = buffer[self._cursor :]
         self._cursor = len(buffer)
-        if lines:
-            self.log_widget.write_lines(lines)
+        log = self.log_widget
+        for line in lines:
+            log.write(Text(line))
 
     def _on_agent_event(self, session: AgentSession, event: str) -> None:
         if session.id != self.agent_id:
@@ -175,6 +182,21 @@ class AgentView(Vertical):
         if session is None:
             return
         self.query_one(".agent-header", Static).update(agent_header(session))
+        self._sync_input()
+
+    @property
+    def accepts_messages(self) -> bool:
+        session = self.session
+        return session is not None and not session.is_finished
+
+    def _sync_input(self) -> None:
+        """A finished agent reads nothing more, so it is offered no input."""
+        accepts = self.accepts_messages
+        self.query_one(".agent-hint", Static).update(
+            LIVE_HINT if accepts else FINISHED_HINT
+        )
+        if self._store.pending_approval is None:
+            self.input.display = accepts
 
     # Approvals asked while attached (review) are answered here.
 
@@ -191,15 +213,17 @@ class AgentView(Vertical):
         else:
             had_focus = approval.has_focus_within
             approval.hide()
-            self.input.display = True
+            self._sync_input()
             if had_focus:
-                self.input.focus()
+                self.focus_input_area()
 
     def focus_input_area(self) -> None:
         if self._store.pending_approval is not None:
             self.query_one(ApprovalPrompt).options.focus()
-        else:
+        elif self.accepts_messages:
             self.input.focus()
+        else:
+            self.log_widget.focus()
 
     # Actions --------------------------------------------------------------
 

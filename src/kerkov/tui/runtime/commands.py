@@ -8,6 +8,7 @@ command, otherwise put it in the prompt for the operator to finish.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from difflib import get_close_matches
 from functools import lru_cache
 from typing import Optional
 
@@ -19,6 +20,8 @@ from kerkov.core.commands.registry import COMMAND_SPECS, CommandSpec
 UNSUPPORTED_COMMANDS = {"/prompt": "/prompt opens an external editor; use the CLI."}
 
 MAX_SUGGESTIONS = 8
+# How alike a typed name must be to a command's to suggest it (0 to 1).
+CLOSE_MATCH = 0.7
 
 
 @dataclass(frozen=True)
@@ -86,14 +89,29 @@ def suggest(text: str, limit: int = MAX_SUGGESTIONS) -> list[SlashCommand]:
         if any(name.startswith(query) for name in (command.name, *command.aliases))
     ]
     if len(query) > 1:
-        matcher = Matcher(query[1:])
+        # Names only: matching summaries too offers unrelated commands for a
+        # name that does not exist. Close matches catch transposed letters,
+        # which an in-order fuzzy match misses.
+        typed = query[1:]
+        names = {
+            name.removeprefix("/"): command
+            for command in slash_commands()
+            for name in (command.name, *command.aliases)
+        }
+        matcher = Matcher(typed)
         scored = sorted(
             (
-                (matcher.match(f"{command.name[1:]} {command.summary}"), index, command)
-                for index, command in enumerate(slash_commands())
-                if command not in prefix
+                (matcher.match(name), index, command)
+                for index, (name, command) in enumerate(names.items())
             ),
             key=lambda item: (-item[0], item[1]),
         )
-        prefix += [command for score, _, command in scored if score > 0]
+        found = [command for score, _, command in scored if score > 0]
+        found += [
+            names[name]
+            for name in get_close_matches(typed, names, n=limit, cutoff=CLOSE_MATCH)
+        ]
+        for command in found:
+            if command not in prefix:
+                prefix.append(command)
     return prefix[:limit]

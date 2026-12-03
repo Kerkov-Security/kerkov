@@ -254,6 +254,23 @@ def test_save_falls_back_to_session_when_keyring_unavailable() -> None:
     assert manager.get(GEMINI_API_KEY) == "secret-value"
 
 
+def test_keyring_backend_is_discovered_on_first_use(monkeypatch) -> None:
+    import keyring
+
+    discovered = []
+
+    def get_keyring():
+        discovered.append(True)
+        return UnavailableKeyringBackend()
+
+    monkeypatch.setattr(keyring, "get_keyring", get_keyring)
+    store = KeyringSecretStore()
+    assert discovered == []
+    assert store.is_available is False
+    assert store.is_available is False
+    assert discovered == [True]
+
+
 def test_headless_auto_store_persists_to_user_only_file(tmp_path: Path) -> None:
     credential_path = tmp_path / "kerkov" / "credentials.json"
     keyring_store = KeyringSecretStore(UnavailableKeyringBackend())

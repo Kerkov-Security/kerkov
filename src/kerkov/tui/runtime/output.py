@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 from typing import Any, Callable, ContextManager, Iterator, Optional
 
-from kerkov.core.conversation_engine import OutputSink
+from kerkov.core.conversation_engine import INTERRUPTED_NOTICE, OutputSink
 from kerkov.models.basic_models import TokenUsage
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tui.runtime.console import markup_text
@@ -77,6 +77,9 @@ class TuiOutputSink(OutputSink):
         return None
 
     def info(self, msg: str) -> None:
+        if msg == INTERRUPTED_NOTICE and self._store.reply_unfinished:
+            # The streamed reply's own row is marked interrupted.
+            return
         if msg.strip():
             self._store.add_notice(markup_text(msg, "dim"), level="info")
 
