@@ -10,6 +10,7 @@ import zipfile
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import aiofiles
 import httpx
@@ -81,6 +82,20 @@ _PRESETS = {
 
 def scap_preset(preset_id: str | None) -> ScapPreset | None:
     return _PRESETS.get(preset_id) if preset_id else None
+
+
+def scap_catalog() -> list[dict[str, Any]]:
+    return [
+        {
+            **preset.source(),
+            "id": preset.id,
+            "name": preset.name,
+            "platform": f"Red Hat Enterprise Linux {preset.major}",
+            "description": "Assess host settings mapped to PCI DSS v4.0.1.",
+            "openscap": preset.settings(),
+        }
+        for preset in _PRESETS.values()
+    ]
 
 
 async def _download_archive(path: Path) -> None:
