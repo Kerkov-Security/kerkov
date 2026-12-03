@@ -287,13 +287,17 @@ def test_openscap_html_and_json_exports_include_bounded_benchmark_guidance(tmp_p
         assert "Individual accounts preserve accountability." in exported["body"]
         assert "Set PermitRootLogin to no" in exported["body"]
         assert "raw-secret" not in exported["body"]
-    assert "Status: failed" in export_report(tmp_path, record, "html")["body"]
+    html = export_report(tmp_path, record, "html")["body"]
+    assert "Status: failed" in html
+    assert "<br>high</td>" in html
     page = browse_controls(tmp_path, record, ControlQuery(impact="unknown"))
     assert page["total"] == sum(
         control["xccdf_result"] != "notselected" for control in summary["controls"]
     )
     assert all(control["control_id"] != "ignored_rule" for control in page["controls"])
     assert all(control["impact"] is None for control in page["controls"])
+    high = browse_controls(tmp_path, record, ControlQuery(impact="high"))
+    assert high["controls"][0]["severity"] == "high"
 
 
 def test_waiver_details_survive_review_and_both_exports(tmp_path):

@@ -340,7 +340,14 @@ async def test_structured_workflow_uses_shared_engine_tools_and_history(tmp_path
         return ToolResult(
             success=True,
             output="{}",
-            metadata={"check": True, "bootstrap_python": params.bootstrap_python},
+            metadata={
+                "check": True,
+                "bootstrap_python": params.bootstrap_python,
+                "totals": {"changed": 1},
+                "changed_tasks": [
+                    {"host": "selected_asset", "task": "Set permissions"}
+                ],
+            },
         )
 
     try:
@@ -368,6 +375,9 @@ async def test_structured_workflow_uses_shared_engine_tools_and_history(tmp_path
             )
         record = WorkflowStore(session.workspace_path).list()[0]
         assert record["status"] == "previewed"
+        assert record["remediation"]["changed_tasks"] == [
+            {"host": "selected_asset", "task": "Set permissions"}
+        ]
         assert calls == ["scan", "preview"]
         assert any(
             m.role == "tool" and m.context_only for m in session.conversation_history

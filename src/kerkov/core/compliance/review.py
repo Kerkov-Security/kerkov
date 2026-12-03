@@ -241,6 +241,8 @@ def browse_controls(
         return control["after" if use_after else "before"]
 
     def impact_band(control: dict[str, Any]) -> str:
+        if control.get("severity"):
+            return control["severity"]
         impact = control.get("impact")
         if impact is None:
             return "unknown"
@@ -262,7 +264,12 @@ def browse_controls(
     ]
 
     def sort_key(control: dict[str, Any]) -> tuple[Any, ...]:
-        impact = control.get("impact")
+        severity = control.get("severity")
+        impact = (
+            {"info": 0, "low": 1, "medium": 2, "high": 3}.get(severity)
+            if severity
+            else control.get("impact")
+        )
         identity = (control["profile"].casefold(), control["control_id"].casefold())
         by_impact = (impact is None, -(impact or 0))
         if query.sort == "priority":
@@ -585,10 +592,15 @@ def export_report(
         rows = []
         for control in report["controls"]:
             rows.append(
-                '<tr><td data-label="Control / impact">'
+                '<tr><td data-label="Control / impact or severity">'
                 + "<br>".join(
                     escape("Unknown" if control.get(key) is None else str(control[key]))
-                    for key in ("profile", "control_id", "title", "impact")
+                    for key in (
+                        "profile",
+                        "control_id",
+                        "title",
+                        "severity" if control.get("severity") is not None else "impact",
+                    )
                 )
                 + "</td>"
                 + "".join(
@@ -621,7 +633,7 @@ def export_report(
             + "<details><summary>Full provenance and evidence references</summary>"
             f"<pre>{escape(json.dumps(metadata, indent=2, ensure_ascii=True))}</pre></details>"
             f'<h2>Control outcomes ({len(rows)})</h2><div class="controls"><table><thead><tr>'
-            "<th>Control / impact</th><th>Before</th><th>After</th><th>Remediation mapping</th>"
+            "<th>Control / impact or severity</th><th>Before</th><th>After</th><th>Remediation mapping</th>"
             "</tr></thead><tbody>"
             + "".join(rows)
             + "</tbody></table></div></body></html>"

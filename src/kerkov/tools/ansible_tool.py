@@ -364,10 +364,23 @@ class AnsibleTool(BaseTool):
                 and not summary["totals"]["unreachable"]
             )
             metadata.update(host_count=summary["host_count"], totals=summary["totals"])
+            for key in ("changed_tasks", "changed_tasks_truncated"):
+                if key in summary:
+                    metadata[key] = summary.pop(key)
             metadata["status"] = "completed" if success else "failed"
             return ToolResult(
                 success=success,
-                output=json.dumps({**summary, **metadata}, separators=(",", ":")),
+                output=json.dumps(
+                    {
+                        **summary,
+                        **{
+                            key: value
+                            for key, value in metadata.items()
+                            if key not in {"changed_tasks", "changed_tasks_truncated"}
+                        },
+                    },
+                    separators=(",", ":"),
+                ),
                 error=(
                     None
                     if success
