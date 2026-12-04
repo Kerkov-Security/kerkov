@@ -28,6 +28,7 @@ from kerkov.cli.agent_display import agent_prompt_label, agent_strip
 from kerkov.cli.agent_focus_manager import AgentFocusManager
 from kerkov.cli.agent_review import AttachedAgentReview
 from kerkov.cli.buffering_sink import BufferingSink
+from kerkov.cli.external_prompt_delegate import run_editor_in_thread
 from kerkov.cli.input_manager import (
     SWITCHER_SENTINEL,
     WAKE_SENTINEL,
@@ -262,6 +263,13 @@ class KerkovCLI(ProviderSetupExtension):
         self, rules_engine: ApprovalRulesEngine
     ) -> ToolApprovalCliHelper:
         return ToolApprovalCliHelper(self.input_manager, rules_engine)
+
+    async def run_external_editor(self, command: list[str]) -> None:
+        """Run `/prompt`'s editor; the terminal CLI is idle while it waits."""
+        await run_editor_in_thread(command)
+
+    def show_composed_message(self, text: str) -> None:
+        """Show a message sent from outside the prompt; the CLI does not echo it."""
 
     def _print_mcp_warning(self, text: str) -> None:
         self.console.print(f"[yellow]MCP: {escape(text)}[/yellow]")

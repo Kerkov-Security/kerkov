@@ -15,9 +15,6 @@ from textual.fuzzy import Matcher
 
 from kerkov.core.commands.registry import COMMAND_SPECS, CommandSpec
 
-# Commands that need the terminal itself, which the TUI owns.
-UNSUPPORTED_COMMANDS = {"/prompt": "/prompt opens an external editor; use the CLI."}
-
 MAX_SUGGESTIONS = 8
 
 
@@ -56,9 +53,7 @@ def _from_spec(spec: CommandSpec) -> SlashCommand:
 @lru_cache(maxsize=1)
 def slash_commands() -> tuple[SlashCommand, ...]:
     return tuple(
-        _from_spec(spec)
-        for spec in COMMAND_SPECS
-        if spec.name.startswith("/") and spec.name not in UNSUPPORTED_COMMANDS
+        _from_spec(spec) for spec in COMMAND_SPECS if spec.name.startswith("/")
     )
 
 
@@ -67,12 +62,6 @@ def find_command(name: str) -> Optional[SlashCommand]:
         if name == command.name or name in command.aliases:
             return command
     return None
-
-
-def unsupported_reason(text: str) -> Optional[str]:
-    """Why a typed command cannot run in the TUI, if it cannot."""
-    head = text.strip().split(maxsplit=1)[0] if text.strip() else ""
-    return UNSUPPORTED_COMMANDS.get(head)
 
 
 def suggest(text: str, limit: int = MAX_SUGGESTIONS) -> list[SlashCommand]:

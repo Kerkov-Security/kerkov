@@ -30,10 +30,12 @@ class PromptMessage(UserMessage):
             cli.console.print(f"[red]Extracted prompt from file was blank.[/red]")
             return
 
-        await cli.get_response(result.prompt)
+        await self._send(cli, result.prompt)
 
     async def _handle_compose_prompt(self, cli: "KerkovCLI"):
-        result = await self.external_prompt_delegate.compose_prompt()
+        result = await self.external_prompt_delegate.compose_prompt(
+            cli.run_external_editor
+        )
 
         if not result.success:
             cli.console.print(f"[red]{result.errorMessage}[/red]")
@@ -43,4 +45,9 @@ class PromptMessage(UserMessage):
             cli.console.print(f"[red]Prompt provided from temp file was blank.[/red]")
             return
 
-        await cli.get_response(result.prompt)
+        await self._send(cli, result.prompt)
+
+    @staticmethod
+    async def _send(cli: "KerkovCLI", prompt: str) -> None:
+        cli.show_composed_message(prompt)
+        await cli.get_response(prompt)

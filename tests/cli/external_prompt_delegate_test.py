@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from kerkov.cli.external_prompt_delegate import (
     MAX_PROMPT_BYTES,
+    EditorUnavailableError,
     ExternalPromptDelegate,
     _resolve_editor,
     _strip_comments,
@@ -225,6 +226,32 @@ class ComposePromptTest(unittest.TestCase):
 
         self.assertFalse(result.success)
         self.assertIn("Editor not found", result.errorMessage)
+
+    def test_front_end_runner_launches_the_editor(self):
+        launched: list[list[str]] = []
+
+        async def run_editor(command: list[str]) -> None:
+            launched.append(command)
+            Path(command[-1]).write_text("from the runner", encoding="utf-8")
+
+        with patch(
+            "kerkov.cli.external_prompt_delegate._resolve_editor",
+            return_value=["my-editor", "--wait"],
+        ):
+            result = _run(self.delegate.compose_prompt(run_editor))
+
+        self.assertTrue(result.success)
+        self.assertEqual(result.prompt, "from the runner")
+        self.assertEqual(launched[0][:2], ["my-editor", "--wait"])
+
+    def test_unavailable_editor_handoff_is_reported(self):
+        async def run_editor(command: list[str]) -> None:
+            raise EditorUnavailableError("no terminal handoff here")
+
+        result = _run(self.delegate.compose_prompt(run_editor))
+
+        self.assertFalse(result.success)
+        self.assertEqual(result.errorMessage, "no terminal handoff here")
 
     def test_editor_nonzero_exit(self):
         fake = [sys.executable, "-c", "import sys; sys.exit(2)"]
