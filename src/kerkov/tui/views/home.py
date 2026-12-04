@@ -408,7 +408,9 @@ class HomeView(Vertical):
             self.dismiss_splash()
 
     def _splash_finished(self) -> None:
-        self.prompt.focus_input()
+        # A startup --resume may already have switched to the session view.
+        if self.display:
+            self.prompt.focus_input()
         on_finished = getattr(self.app, "splash_finished", None)
         if on_finished is not None:
             on_finished()

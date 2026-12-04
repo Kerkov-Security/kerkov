@@ -270,6 +270,42 @@ class SplashTest(unittest.TestCase):
 
             asyncio.run(scenario())
 
+    def test_startup_resume_keeps_typing_in_the_session(self):
+        gate = asyncio.Event()
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+            store = EngagementStore()
+            engagement_id = store.start_engagement(
+                mode="purple", model="m", verbosity="standard", approval_mode="normal"
+            )
+            store.append_message(Message(role="user", content="earlier"))
+            host = _create_mock_host(Path(tmp), [])
+            host.startup_engagement_id = engagement_id
+
+            async def slow_start_mcp():
+                await gate.wait()
+
+            host.start_mcp = slow_start_mcp
+
+            async def scenario() -> None:
+                app = KerkovTui(
+                    host=host,
+                    save_setting=MagicMock(),
+                    show_launch_notice=False,
+                    splash=True,
+                )
+                async with app.run_test(size=(140, 40)) as pilot:
+                    await pilot.pause(0.3)
+                    self.assertEqual(app.current_view, "session")
+                    gate.set()
+                    await _wait_idle(app, pilot)
+                    await pilot.pause(1.5)
+                    self.assertFalse(app.query_one(HomeView).splash_visible)
+                    await pilot.press(*"next")
+                    self.assertEqual(app.session_view.prompt.text, "next")
+                    self.assertEqual(app.query_one(HomeView).prompt.text, "")
+
+            asyncio.run(scenario())
+
 
 class RecentEngagementsTest(unittest.TestCase):
     def _record(self, summary: str, mode: str = "red") -> str:
