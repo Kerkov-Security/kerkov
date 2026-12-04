@@ -100,6 +100,7 @@ class KerkovTui(App[int]):
         save_setting: SettingSaver = save_user_setting,
         submit_handler: Optional[SubmitHandler] = None,
         show_launch_notice: bool = True,
+        splash: bool = False,
         host: Optional["TuiHost"] = None,
     ) -> None:
         self.host = host
@@ -143,12 +144,13 @@ class KerkovTui(App[int]):
         self._save_setting = save_setting
         self._submit_handler = submit_handler or (host.submit if host else None)
         self._show_launch_notice = show_launch_notice
+        self._splash = splash
 
     # Layout ---------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
         with ContentSwitcher(initial="home", id="views"):
-            yield HomeView(id="home")
+            yield HomeView(splash=self._splash, id="home")
             yield SessionView(self.store, id="session")
             yield AgentView(self.store, id="agent")
 
@@ -161,7 +163,7 @@ class KerkovTui(App[int]):
             self.store.subscribe(self._on_store_event)
             if self.status.approval_mode == "yolo":
                 self.notify(YOLO_NOTICE, severity="error", timeout=10)
-        if self._show_launch_notice:
+        if self._show_launch_notice and not self._splash:
             self.notify(LAUNCH_NOTICE, title="Experimental", timeout=8)
         for error in self._key_override_errors:
             self.notify(error, title="Key bindings", severity="warning", timeout=10)
@@ -170,6 +172,11 @@ class KerkovTui(App[int]):
 
     def on_resize(self) -> None:
         self._apply_sidebar()
+
+    def splash_finished(self) -> None:
+        """The loading screen closed: show what it would have covered."""
+        if self._show_launch_notice:
+            self.notify(LAUNCH_NOTICE, title="Experimental", timeout=8)
 
     def get_css_variables(self) -> dict[str, str]:
         return {
@@ -421,6 +428,8 @@ class KerkovTui(App[int]):
     def action_interrupt(self) -> None:
         if self.dismiss_top_screen():
             return
+        if self.current_view == "home" and self.query_one(HomeView).dismiss_splash():
+            return
         if self.host is None or not self.status.busy:
             return
         if self.status.interrupt_armed:
@@ -435,16 +444,30 @@ class KerkovTui(App[int]):
             self.status = self.status.with_changes(interrupt_armed=False)
 
     def action_resume_picker(self) -> None:
+        self.resume_engagement(None)
+
+    def resume_engagement(self, engagement_id: Optional[str]) -> bool:
+        """Run `/resume` for one engagement, or open the picker for None."""
         if self.host is None:
-            return
+            return False
         if self.busy:
-            self.notify("Wait for the turn to finish first.", severity="warning")
-            return
+            self.notify(
+                (
+                    "Kerkov is still starting. Try again once it is ready."
+                    if self.starting
+                    else "Wait for the turn to finish first."
+                ),
+                severity="warning",
+            )
+            return False
         from kerkov.cli.messages.resume_message import ResumeMessage
 
         self.run_worker(
-            self.host.run_message(ResumeMessage()), group="turn", exit_on_error=False
+            self.host.run_message(ResumeMessage(engagement_id)),
+            group="turn",
+            exit_on_error=False,
         )
+        return True
 
     def action_new_conversation(self) -> None:
         if self.host is None:

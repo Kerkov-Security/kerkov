@@ -70,6 +70,8 @@ class TuiHost(KerkovCLI):
         # False until `start()` has connected the provider and registered MCP
         # tools; a turn sent earlier would run without them.
         self.ready = False
+        # What `start()` is doing, for the loading screen.
+        self.startup_phase = "starting"
         # Bumped by every summary read and every engagement switch, so a read
         # that finishes late cannot replace a newer engagement's summary.
         self._summary_generation = 0
@@ -121,6 +123,7 @@ class TuiHost(KerkovCLI):
     async def _start(self) -> None:
         try:
             if self.provder_manager.provider is None:
+                self.startup_phase = "connecting the provider"
                 await self._initialize_provider()
         except SystemExit:
             # The CLI exits on an unrecoverable provider error; so does the TUI.
@@ -128,10 +131,14 @@ class TuiHost(KerkovCLI):
                 self.app.exit(1)
             return
         if self.startup_engagement_id is not None:
+            self.startup_phase = "restoring the engagement"
             await self.resume_at_start(self.startup_engagement_id)
+        self.startup_phase = "starting MCP servers"
         await self.start_mcp()
         if self.provder_manager.provider is None:
+            self.startup_phase = "setting up a provider"
             await self._offer_provider_setup()
+        self.startup_phase = "reading the engagement summary"
         await self.refresh_summary()
 
     async def _offer_provider_setup(self) -> None:
