@@ -1,6 +1,7 @@
 """Home: the portrait, the briefing, recent engagements and the loading screen."""
 
 import asyncio
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Any, Callable, Coroutine, Optional
 from unittest.mock import MagicMock
 
 from rich.color import Color
+from textual.widgets import ContentSwitcher
 
 from kerkov.core.engagement.engagement_store import EngagementInfo, EngagementStore
 from kerkov.core.session.modes import ModeType
@@ -190,6 +192,28 @@ class HomeLayoutTest(unittest.TestCase):
 
         _run_app(body, size=(60, 16))
 
+    def test_tiny_terminals_drop_the_logo_too(self):
+        async def body(app, pilot):
+            home = app.query_one(HomeView)
+            self.assertTrue(home.has_class("-tiny"))
+            self.assertFalse(home.query_one(".home-logo").display)
+            prompt = app.active_prompt.input
+            self.assertLessEqual(prompt.region.bottom, app.size.height)
+
+        _run_app(body, size=(40, 12))
+
+    def test_a_stalled_event_loop_does_not_stop_the_reveal(self):
+        async def body(app, pilot):
+            portrait = app.query_one("#home-portrait", Portrait)
+            portrait.reveal()
+            await pilot.pause(0.07)
+            # Startup shares the loop; a blocking step skips timer ticks.
+            time.sleep(0.25)
+            await pilot.pause(1.0)
+            self.assertFalse(portrait.revealing)
+
+        _run_app(body)
+
     def test_mode_changes_redraw_the_portrait(self):
         async def body(app, pilot):
             portrait = app.query_one("#home-portrait", Portrait)
@@ -226,6 +250,28 @@ class SplashTest(unittest.TestCase):
             await pilot.press("escape")
             await pilot.pause()
             self.assertFalse(app.query_one(HomeView).splash_visible)
+
+        _run_app(body, splash=True)
+
+    def test_a_resume_behind_it_closes_it_and_focuses_the_session(self):
+        async def body(app, pilot):
+            home = app.query_one(HomeView)
+            app.show_view("session")
+            await pilot.pause()
+            self.assertFalse(home.splash_visible)
+            self.assertIs(app.focused, app.session_view.prompt.input)
+            await pilot.press(*"abc")
+            self.assertEqual(app.session_view.prompt.text, "abc")
+            self.assertEqual(home.prompt.text, "")
+
+        _run_app(body, splash=True)
+
+    def test_closing_while_another_view_shows_leaves_focus_there(self):
+        async def body(app, pilot):
+            app.query_one("#views", ContentSwitcher).current = "session"
+            app.query_one(HomeView).dismiss_splash()
+            await pilot.pause()
+            self.assertIs(app.focused, app.session_view.prompt.input)
 
         _run_app(body, splash=True)
 

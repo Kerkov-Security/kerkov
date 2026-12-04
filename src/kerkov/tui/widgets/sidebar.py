@@ -8,6 +8,8 @@ from textual.containers import VerticalScroll
 from kerkov.tui.slots import SIDEBAR_FOOTER, SIDEBAR_SECTIONS, Slot
 
 SIDEBAR_WIDTH = 40
+SIDEBAR_PADDING_X = 2
+SIDEBAR_CONTENT_WIDTH = SIDEBAR_WIDTH - 2 * SIDEBAR_PADDING_X
 # The sidebar shows automatically when the terminal leaves a comfortable
 # reading width beside it.
 SIDEBAR_AUTO_MIN_WIDTH = 110
@@ -18,7 +20,7 @@ class Sidebar(VerticalScroll):
     Sidebar {{
         width: {SIDEBAR_WIDTH};
         height: 1fr;
-        padding: 1 2;
+        padding: 1 {SIDEBAR_PADDING_X};
         background: $panel;
     }}
     Sidebar > Slot > * {{

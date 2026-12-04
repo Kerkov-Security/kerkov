@@ -14,6 +14,7 @@ from kerkov.tui.features.sidebar import (
     context_section,
     engagement_section,
     ledger_section,
+    path_lines,
     services_section,
     workspace_footer,
 )
@@ -147,6 +148,12 @@ class SectionTest(unittest.TestCase):
             "zap: managed", _plain(services_section(StatusState(summary=summary)))
         )
         self.assertIn("first message", workspace_footer(StatusState()).plain)
+
+    def test_a_long_path_breaks_after_separators(self):
+        path = "~\\.kerkov\\workspaces\\2026-12-03-d8c8c1a0"
+        lines = path_lines(path, 24).split("\n")
+        self.assertEqual(lines, ["~\\.kerkov\\workspaces\\", "2026-12-03-d8c8c1a0"])
+        self.assertEqual(path_lines("/a/b", 24), "/a/b")
 
     def test_sections_mount_in_the_sidebar(self):
         async def scenario():

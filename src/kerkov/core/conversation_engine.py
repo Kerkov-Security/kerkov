@@ -79,6 +79,7 @@ _T = TypeVar("_T")
 
 logger = get_logger("ConversationEngine")
 
+INTERRUPTED_NOTICE = "Interrupted by user"
 KB_INGEST_SKIP_TOOLS = frozenset({"recall"})
 KB_CLIP_EXEMPT_TOOLS = frozenset({"read_url"})
 CONNECTION_OBSERVATION_TOOLS = frozenset(
@@ -832,7 +833,7 @@ class ConversationEngine:
                             session,
                             Message(role="assistant", content=partial, partial=True),
                         )
-                    session.output.info("Interrupted by user")
+                    session.output.info(INTERRUPTED_NOTICE)
                     if session.interrupt_ends_turn:
                         # Leave the handle set: the caller reads it to tell a
                         # cancelled run from one that simply finished.
