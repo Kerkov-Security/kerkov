@@ -109,16 +109,24 @@ class TuiHost(KerkovCLI):
         if self.app is None:
             await super().run_external_editor(command)
             return
+        failure: Optional[Exception] = None
         try:
             with self.app.suspend():
                 # Blocking the loop on purpose: nothing may draw while the editor
                 # owns the terminal, so running agents pause until it exits.
-                subprocess.run(command, check=True)
+                try:
+                    subprocess.run(command, check=True)
+                except Exception as exc:
+                    # Textual resumes the driver only when the suspend body exits
+                    # normally; raising here would leave the TUI without input.
+                    failure = exc
         except SuspendNotSupported:
             raise EditorUnavailableError(
                 "This terminal cannot hand control to an editor; "
                 "use /prompt <path> instead."
             ) from None
+        if failure is not None:
+            raise failure
 
     def show_composed_message(self, text: str) -> None:
         self.store.add_user(text)
