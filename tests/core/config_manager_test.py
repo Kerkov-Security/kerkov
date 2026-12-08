@@ -826,3 +826,13 @@ def test_the_kerkov_checkout_dotenv_may_choose_mcp_servers(tmp_path) -> None:
 
     assert config.mcp_config_path == "mcp.json"
     assert config.untrusted_env_names == frozenset()
+
+
+def test_structured_user_setting_loads_as_json(tmp_path, monkeypatch) -> None:
+    settings_path = tmp_path / "settings.json"
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(settings_path))
+    settings_path.write_text(
+        json.dumps({"TUI_KEYBINDINGS": {"help.show": "f2"}}), encoding="utf-8"
+    )
+
+    assert json.loads(load_user_setting("TUI_KEYBINDINGS")) == {"help.show": "f2"}

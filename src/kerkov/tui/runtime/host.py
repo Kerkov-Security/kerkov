@@ -1,0 +1,407 @@
+"""TuiHost: the CLI's session, engine and cleanup, presented by the TUI.
+
+`KerkovCLI` already owns everything a conversation needs: the engine and
+`LoopSession`, the agent supervisor, MCP, the knowledge base and ledger, the
+workspace, and the quit/switch cleanup paths. The host extends it and swaps in
+the TUI's console, output sink, input adapter and approval prompt, so slash
+command handlers written for the CLI keep working unchanged.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Optional
+
+from rich.console import RenderableType
+from rich.markup import escape
+
+from kerkov.agents.agent_session import AgentSession
+from kerkov.agents.models import AgentRunReport
+from kerkov.cli.agent_transcript import show_agent_run_if_agent
+from kerkov.cli.input_parser import GeneralMessage, InputParser
+from kerkov.cli.kerkov_cli import KerkovCLI
+from kerkov.cli.messages.agents_message import AgentReportWakeMessage
+from kerkov.cli.messages.user_message import UserMessage
+from kerkov.core.engagement.engagement_restore import EngagementRestoreError
+from kerkov.core.engagement.engagement_store import Engangement
+from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.process.session_registry import get_session_registry
+from kerkov.core.run_workspace import get_current_workspace
+from kerkov.core.session.approval_mode_manager import ApprovalMode
+from kerkov.core.session.approval_rules import ApprovalRulesEngine
+from kerkov.core.session.modes import ModeType
+from kerkov.tui.dialogs.info import WaitDialog
+from kerkov.tui.runtime.agents import TuiAgentAttach
+from kerkov.tui.runtime.approval import (
+    TuiApprovalHelper,
+    enables_yolo,
+    next_approval_mode,
+)
+from kerkov.tui.runtime.commands import unsupported_reason
+from kerkov.tui.runtime.console import TuiConsole
+from kerkov.tui.runtime.history import rows_from_history
+from kerkov.tui.runtime.input import TuiInputManager
+from kerkov.tui.runtime.native import run_native
+from kerkov.tui.runtime.output import TuiOutputSink
+from kerkov.tui.runtime.store import NoticeRow, StoreEvent, TranscriptStore
+from kerkov.tui.runtime.summary import (
+    EngagementSummary,
+    engagement_cost,
+    ledger_counts,
+    service_states,
+)
+from kerkov.tui.status import StatusState
+
+if TYPE_CHECKING:
+    from kerkov.tui.app import KerkovTui
+
+logger = get_logger("TuiHost")
+
+
+class TuiHost(KerkovCLI):
+    input_manager: TuiInputManager  # type: ignore[assignment]
+
+    AGENTS_VIEW_HINT = "ctrl+x a to view"
+
+    def __init__(self, mode: Optional[ModeType] = None) -> None:
+        self.store = TranscriptStore()
+        super().__init__(mode=mode)
+        self.app: Optional["KerkovTui"] = None
+        self.running = False
+        # False until `start()` has connected the provider and registered MCP
+        # tools; a turn sent earlier would run without them.
+        self.ready = False
+        # Bumped by every summary read and every engagement switch, so a read
+        # that finishes late cannot replace a newer engagement's summary.
+        self._summary_generation = 0
+        self._closed = False
+        self._exit_notices_from: Optional[int] = None
+        self._message_start: Optional[int] = None
+        # Set by the launcher for --resume / --continue; restored in start().
+        self.startup_engagement_id: Optional[str] = None
+        self.store.subscribe(self._on_store_event)
+        self.agent_attach = TuiAgentAttach(  # type: ignore[assignment]
+            self.agent_focus, lambda: self.app
+        )
+
+    # Front-end hooks ------------------------------------------------------
+
+    def _create_console(self) -> TuiConsole:
+        return TuiConsole(self.store)
+
+    def _create_output_sink(self) -> TuiOutputSink:
+        return TuiOutputSink(
+            self.store,
+            stream=self.config.stream_output,
+            model_getter=self.model_identity,
+        )
+
+    def _create_input_manager(self) -> TuiInputManager:  # type: ignore[override]
+        return TuiInputManager()
+
+    def _create_approval_helper(  # type: ignore[override]
+        self, rules_engine: ApprovalRulesEngine
+    ) -> TuiApprovalHelper:
+        return TuiApprovalHelper(self.input_manager, self.store, rules_engine)
+
+    # Lifecycle ------------------------------------------------------------
+
+    def attach(self, app: "KerkovTui") -> None:
+        self.app = app
+        self.input_manager.attach(app, wake=self._wake_for_reports)
+        self.refresh_status()
+
+    async def start(self) -> None:
+        """Connect the provider and MCP servers once the app is on screen."""
+        try:
+            await self._start()
+        finally:
+            self.ready = True
+            self.refresh_status()
+
+    async def _start(self) -> None:
+        try:
+            if self.provder_manager.provider is None:
+                await self._initialize_provider()
+        except SystemExit:
+            # The CLI exits on an unrecoverable provider error; so does the TUI.
+            if self.app is not None:
+                self.app.exit(1)
+            return
+        if self.startup_engagement_id is not None:
+            await self.resume_at_start(self.startup_engagement_id)
+        await self.start_mcp()
+        if self.provder_manager.provider is None:
+            await self._offer_provider_setup()
+        await self.refresh_summary()
+
+    async def _offer_provider_setup(self) -> None:
+        try:
+            selected = await self._select_startup_provider()
+            activated = (
+                await self.activate_provider_interactive(
+                    selected, validate_existing=True
+                )
+                if selected is not None
+                else False
+            )
+        except (KeyboardInterrupt, EOFError):
+            activated = False
+        if not activated:
+            self._display_provider_setup_guidance()
+
+    async def shutdown(self) -> None:
+        """Cancel agents and close MCP; safe to call more than once."""
+        if self._closed:
+            return
+        self._closed = True
+        self._exit_notices_from = len(self.store.rows)
+        await self.shutdown_agents()
+        await self.shutdown_mcp()
+
+    def exit_notices(self) -> list[RenderableType]:
+        """What shutdown printed, to repeat on the terminal after the app exits."""
+        if self._exit_notices_from is None:
+            return []
+        return [
+            row.body
+            for row in self.store.rows[self._exit_notices_from :]
+            if isinstance(row, NoticeRow)
+        ]
+
+    def quit(self) -> None:
+        # `/q` must leave through the app so cleanup runs on its loop.
+        if self.app is not None:
+            self.app.call_later(self.app.action_quit)
+
+    def print_resume_command(self) -> None:
+        # Printed on the real terminal once the app has exited (see launch.py).
+        return None
+
+    def _announce_report(
+        self, session: AgentSession, report: AgentRunReport, content: str
+    ) -> None:
+        self.store.add_report(session.label(), report.status, content)
+
+    def clear_history(self) -> None:
+        super().clear_history()
+        self._summary_generation += 1
+        kept = self._running_message_notices()
+        self.store.clear()
+        for notice in kept:
+            self.store.add_notice(notice.body, notice.level)
+        if self.app is not None:
+            self.app.close_panel()
+            self.app.show_view("home")
+            self.app.notify("New conversation.", timeout=3)
+
+    def _running_message_notices(self) -> list[NoticeRow]:
+        """What the running command printed, such as `/mode`'s confirmation."""
+        if self._message_start is None:
+            return []
+        return [
+            row
+            for row in self.store.rows[self._message_start :]
+            if isinstance(row, NoticeRow)
+        ]
+
+    def restore_engagement(
+        self, engagement_id: str, *, clear_session_rules: bool = False
+    ) -> Optional[Engangement]:
+        engagement = super().restore_engagement(
+            engagement_id, clear_session_rules=clear_session_rules
+        )
+        if engagement is not None:
+            self._summary_generation += 1
+            self.store.replace_rows(
+                rows_from_history(self.store, self.conversation_history)
+            )
+            if self.app is not None:
+                self.app.close_panel()
+                self.app.show_view("session")
+            self.refresh_status()
+        return engagement
+
+    async def resume_at_start(self, engagement_id: str) -> bool:
+        """Restore `--resume`/`--continue` once the app is up; False on failure."""
+        if show_agent_run_if_agent(self.console, self.engagement_store, engagement_id):
+            if self.app is not None:
+                self.app.show_view("session")
+            return False
+        try:
+            engagement = self.restore_engagement(engagement_id)
+        except EngagementRestoreError as exc:
+            self.console.print(f"[red]Could not resume:[/red] {escape(str(exc))}")
+            return False
+        if engagement is None:
+            self.console.print(
+                f"[red]Engagement '{escape(engagement_id)}' not found.[/red]"
+            )
+            return False
+        self.console.print(
+            f"[green]✓[/green] Resumed engagement [cyan]{escape(engagement_id)}[/cyan] "
+            f"({len(engagement.messages)} messages)"
+        )
+        return True
+
+    # Input ----------------------------------------------------------------
+
+    async def submit(self, text: str) -> None:
+        """Run one line of operator input: a chat message or a slash command."""
+        reason = unsupported_reason(text)
+        if reason is not None:
+            self.store.add_notice(f"[yellow]{escape(reason)}[/yellow]", level="warning")
+            return
+        message = InputParser.parse_for_message_type(text)
+        if isinstance(message, GeneralMessage):
+            self.store.add_user(text)
+        elif self.app is not None and enables_yolo(
+            message, self.approval_mode_manager.current
+        ):
+            if not await self.app.confirm_yolo():
+                self.store.add_notice(
+                    "[dim]YOLO not enabled; approvals unchanged.[/dim]", level="info"
+                )
+                return
+        await self.run_message(message)
+
+    def cycle_approval_mode(self) -> ApprovalMode:
+        """strict → normal → permissive; yolo is never a keypress away."""
+        mode = self.approval_mode_manager.set(
+            next_approval_mode(self.approval_mode_manager.current)
+        )
+        self.engagement_store.update_approval_mode(mode.value)
+        self.refresh_status()
+        return mode
+
+    async def run_message(self, message: UserMessage) -> None:
+        self.running = True
+        self._message_start = len(self.store.rows)
+        self.refresh_status()
+        try:
+            if not await self._run_native_safely(message):
+                await self._execute_user_message_safely(message)
+        except (KeyboardInterrupt, EOFError):
+            self.store.add_notice("[dim]Cancelled.[/dim]", level="info")
+        finally:
+            self.running = False
+            self._message_start = None
+            self.input_manager.reset_interrupt()
+            self.refresh_status()
+        await self.refresh_summary()
+        self.deliver_waiting_reports()
+
+    async def _run_native_safely(self, message: UserMessage) -> bool:
+        """A TUI-native command; a failure is reported like a handler's."""
+        try:
+            return await run_native(self, message)
+        except Exception as exc:
+            logger.error(f"TUI command failed: {type(exc).__name__}: {exc}")
+            self.store.add_notice(
+                f"[bold red]Command failed ({type(exc).__name__}).[/bold red]",
+                level="error",
+            )
+            return True
+
+    async def prompt_for_codex_login(self) -> bool:
+        """Browser sign-in, with a wait dialog over the app while it runs."""
+        app = self.app
+        dialog: Optional[WaitDialog] = None
+        if app is not None:
+            dialog = WaitDialog(
+                "Sign in to Codex",
+                "Complete sign-in in the browser window Kerkov opened, then "
+                "return here. Codex activates automatically.",
+            )
+            await app.push_screen(dialog)
+        try:
+            return await super().prompt_for_codex_login()
+        finally:
+            if dialog is not None:
+                # Help may be open above it; then it closes when uncovered.
+                dialog.finish()
+
+    def deliver_waiting_reports(self) -> None:
+        """Wake the idle master if a finished agent's report is still undelivered."""
+        if self.agent_supervisor.has_undelivered_reports():
+            self._wake_for_reports()
+
+    def _wake_for_reports(self) -> None:
+        """Deliver a finished agent's report now if the master is idle."""
+        if self.app is None or self.running or self._closed:
+            return
+        self.app.run_host_message(AgentReportWakeMessage())
+
+    def request_interrupt(self) -> None:
+        self.input_manager.request_interrupt()
+
+    # Status ---------------------------------------------------------------
+
+    def model_identity(self) -> tuple[Optional[str], Optional[str]]:
+        provider = self.provder_manager.provider
+        if provider is None:
+            return None, None
+        return self.current_provider_name(), str(provider.model)
+
+    def status_snapshot(self, previous: StatusState) -> StatusState:
+        provider, model = self.model_identity()
+        workspace = get_current_workspace()
+        compactor = self.compactor
+        try:
+            processes = len(get_session_registry().list_running_sessions())
+        except Exception:
+            processes = 0
+        return previous.with_changes(
+            mode=self.mode_manager.current_mode_type,
+            approval_mode=self.approval_mode_manager.current.value,
+            provider=provider,
+            model=model,
+            engagement_id=self.engagement_store.engagement_id,
+            workspace=str(workspace) if workspace else None,
+            busy=self.running or self.store.busy,
+            context_tokens=self.token_tracker.total_tokens,
+            context_limit=compactor.max_tokens if compactor is not None else None,
+            agents_running=len(self.agent_supervisor.active()),
+            processes_running=processes,
+        )
+
+    async def refresh_summary(self) -> None:
+        """Recompute the sidebar's ledger counts, cost and services."""
+        self._summary_generation += 1
+        generation = self._summary_generation
+        engagement_id = self.engagement_store.engagement_id
+        available, counts, severities = await ledger_counts(self._findings_ledger)
+        cost = await engagement_cost(
+            self.config, self.engagement_store.store_dir, engagement_id
+        )
+        if (
+            generation != self._summary_generation
+            or engagement_id != self.engagement_store.engagement_id
+        ):
+            return
+        summary = EngagementSummary(
+            ledger_available=available,
+            ledger_counts=counts,
+            finding_severities=severities,
+            cost=cost,
+            services=service_states(self.config, self.mcp),
+        )
+        if self.app is not None:
+            self.app.status = self.app.status.with_changes(summary=summary)
+
+    def _on_store_event(self, event: StoreEvent) -> None:
+        # Deltas change nothing the status shows; skip the per-token work.
+        if event.name != "assistant.stream.delta":
+            self.refresh_status()
+
+    def refresh_status(self) -> None:
+        app = self.app
+        if app is None:
+            return
+        try:
+            snapshot = self.status_snapshot(app.status)
+        except Exception as exc:
+            logger.warning(f"TUI status refresh failed: {exc}")
+            return
+        if not snapshot.busy and snapshot.interrupt_armed:
+            snapshot = snapshot.with_changes(interrupt_armed=False)
+        app.status = snapshot

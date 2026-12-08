@@ -50,8 +50,17 @@ class CodexModelNotAvailableError(ValueError):
         super().__init__(message)
 
 
+def _leading_system_count(messages: List[Message]) -> int:
+    count = 0
+    while count < len(messages) and messages[count].role == "system":
+        count += 1
+    return count
+
+
 class CodexProvider(BaseLLMProvider):
     """Codex provider using ChatGPT backend responses endpoint."""
+
+    caches_prompt_prefix = True
 
     def __init__(
         self,
@@ -415,17 +424,34 @@ class CodexProvider(BaseLLMProvider):
         return headers
 
     def _extract_instructions(self, messages: List[Message]) -> str:
-        system_messages = [
-            m.content for m in messages if m.role == "system" and m.content
-        ]
-        return "\n\n".join(system_messages).strip()
+        """Join the leading system messages; later ones stay in `input`.
+
+        `instructions` render ahead of the whole conversation, so the ledger and
+        per-turn prompts that follow the history would invalidate the cached
+        prefix on every change if they were folded in here.
+        """
+        leading = messages[: _leading_system_count(messages)]
+        return "\n\n".join(m.content for m in leading if m.content).strip()
 
     def _convert_messages_to_responses_input(
         self, messages: List[Message]
     ) -> List[Dict[str, Any]]:
         items: List[Dict[str, Any]] = []
-        for message in messages:
+        for message in messages[_leading_system_count(messages) :]:
             if message.role == "system":
+                # Application text (workflow overlays, transient prompts, the
+                # ledger) keeps the priority it had in `instructions`, above the
+                # operator's `user` turns.
+                if message.content:
+                    items.append(
+                        {
+                            "type": "message",
+                            "role": "developer",
+                            "content": [
+                                {"type": "input_text", "text": message.content}
+                            ],
+                        }
+                    )
                 continue
             if message.role == "tool":
                 if message.call_id:
@@ -654,11 +680,15 @@ class CodexProvider(BaseLLMProvider):
         input_tokens = int(usage.get("input_tokens", 0) or 0)
         output_tokens = int(usage.get("output_tokens", 0) or 0)
         total_tokens = int(usage.get("total_tokens", input_tokens + output_tokens) or 0)
+        details = usage.get("input_tokens_details")
+        cached = details.get("cached_tokens") if isinstance(details, dict) else None
 
         return TokenUsage(
             prompt_tokens=input_tokens,
             completion_tokens=output_tokens,
             total_tokens=total_tokens,
+            cache_read_tokens=int(cached or 0),
+            cache_reported=cached is not None,
         )
 
     @staticmethod

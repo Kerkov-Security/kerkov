@@ -32,7 +32,7 @@ model, mode, autonomy, and approvals can all be changed at runtime with
 | `--verbosity` | `guided`, `standard`, `aggressive`, `silent` | preset | Pin narration verbosity, overriding `VERBOSITY` and the autonomy preset. |
 | `--approval` | `strict`, `normal`, `permissive`, `yolo` | preset | Pin approval gating, overriding `APPROVAL_MODE` and the autonomy preset. |
 | `--yolo` | — | — | Skip all tool-approval prompts for this run. Sugar for `--approval yolo`. |
-| `--interface` | `cli`, `web` | saved / prompt | Start the terminal CLI or launch the web console. Overrides the saved `INTERFACE` preference; `web` requires the `web` extra. The web console honors `--approval`, `--verbosity`, and `--yolo` for that server run. |
+| `--interface` | `cli`, `tui`, `web` | saved / prompt | Start the terminal CLI, the experimental full-screen TUI, or the web console. Overrides the saved `INTERFACE` preference; `web` requires the `web` extra. `tui` falls back to the CLI for one-shot and non-TTY runs. The web console honors `--approval`, `--verbosity`, and `--yolo` for that server run. |
 | `--version` | — | — | Print the installed version and exit. |
 
 There is deliberately no `--autonomy` flag: autonomy is a preset over the two

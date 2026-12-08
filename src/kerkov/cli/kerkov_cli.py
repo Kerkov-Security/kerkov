@@ -16,10 +16,12 @@ from rich.markdown import Markdown
 from rich.markup import escape
 from rich.panel import Panel
 
+from kerkov.agents.agent_approval import AgentDenyRules
 from kerkov.agents.agent_session import AgentSession
 from kerkov.agents.agent_supervisor import AgentSupervisor
 from kerkov.agents.agent_tool import SpawnAgentTool
 from kerkov.agents.agent_wait_tool import AgentWaitTool
+from kerkov.agents.models import AgentRunReport
 from kerkov.agents.report_format import format_report_for_injection
 from kerkov.cli.agent_attach import AgentAttachView
 from kerkov.cli.agent_display import agent_prompt_label, agent_strip
@@ -106,16 +108,14 @@ NON-INTERACTIVE EXECUTION MODE:
 """.strip()
 
 
-def _print_mcp_warning(text: str) -> None:
-    console.print(f"[yellow]MCP: {escape(text)}[/yellow]")
-
-
 class KerkovCLI(ProviderSetupExtension):
     """Interactive CLI for Kerkov."""
 
     # A `--message` one-shot has no follow-up turn, so a plan-only answer gets
     # one nudge to act; workflow turns also carry transient prompts but don't.
     _non_interactive: bool = False
+    # How the operator opens the agent list; front ends name their own key.
+    AGENTS_VIEW_HINT = "Ctrl-O to view"
 
     def __init__(self, mode: Optional[ModeType] = None):
         """
@@ -138,11 +138,9 @@ class KerkovCLI(ProviderSetupExtension):
         self.verbosity_manager = self.state.verbosity_manager
         self.approval_mode_manager = self.state.approval_mode_manager
         self.autonomy_manager = self.state.autonomy_manager
-        self.console = console
-        self.output_sink = BufferingSink(
-            ConsoleSink(console, stream=self.config.stream_output)
-        )
-        self.input_manager = InputManager(console)
+        self.console = self._create_console()
+        self.output_sink = self._create_output_sink()
+        self.input_manager = self._create_input_manager()
         user_approvals_path = Path(self.config.user_approvals_path).expanduser()
         project_approvals_source = default_approvals_source(
             start_dir=Path(__file__).resolve().parent
@@ -150,9 +148,7 @@ class KerkovCLI(ProviderSetupExtension):
         rules_engine = ApprovalRulesEngine.from_files(
             user_approvals_path, project_approvals_source
         )
-        self.tool_approval_helper = ToolApprovalCliHelper(
-            self.input_manager, rules_engine
-        )
+        self.tool_approval_helper = self._create_approval_helper(rules_engine)
         self.workspace_manager = self.state.workspace_manager
         self.skill_manager = self.state.skill_manager
         self.agent_manager = self.state.agent_manager
@@ -186,11 +182,12 @@ class KerkovCLI(ProviderSetupExtension):
                     engagement_id_getter=lambda: self.engagement_store.engagement_id,
                 )
             )
-        # Shared master tool pool — agents draw their tool set from here. The
-        # spawn tool itself is appended afterward and intentionally not in
-        # the pool; agents receive a SpawnAgentTool reconstructed at their
-        # depth (see `agent_tool.py`). Keep this list so reloads also update
-        # the tools available to future agents, including nested delegates.
+        # Shared master tool pool — top-level agents draw their tool set from
+        # here, and nested agents from their parent's share of it. The spawn
+        # tool itself is appended afterward and intentionally not in the pool;
+        # agents receive a SpawnAgentTool reconstructed at their depth (see
+        # `agent_tool.py`). Keep this list so reloads also update the tools
+        # available to future agents.
         self._master_tools = list(self.tools)
         self.agent_focus = AgentFocusManager()
         self.agent_review = AttachedAgentReview(
@@ -222,6 +219,7 @@ class KerkovCLI(ProviderSetupExtension):
                 temperature=self.config.agent_temperature,
                 max_response_tokens=self.config.max_response_tokens,
                 review_gate=self.agent_review,
+                deny_rules=AgentDenyRules(rules_engine, self.approval_mode_manager),
             )
         )
         self.tools.append(AgentWaitTool(self.agent_supervisor))
@@ -231,11 +229,11 @@ class KerkovCLI(ProviderSetupExtension):
                 resolve_config_path(self.config.mcp_config_path),
                 credentials=self.credentials,
                 untrusted_names=self.config.untrusted_env_names,
-                on_warning=_print_mcp_warning,
+                on_warning=self._print_mcp_warning,
             )
         self._mcp_elicitor = CliElicitor(self)
         self.agent_attach = AgentAttachView(
-            console, self.agent_supervisor, self.agent_focus, self.output_sink
+            self.console, self.agent_supervisor, self.agent_focus, self.output_sink
         )
         self.input_manager.set_status_provider(self._agent_status_strip)
         self.agent_supervisor.subscribe(self._wake_on_finished_report)
@@ -246,6 +244,27 @@ class KerkovCLI(ProviderSetupExtension):
         self._switcher_task: Optional["asyncio.Task[None]"] = None
         self._switcher_handoff: Optional["asyncio.Task[None]"] = None
         self.engine = ConversationEngine()
+
+    # Front-end hooks: the terminal CLI's defaults; the TUI host overrides them.
+
+    def _create_console(self) -> Console:
+        return console
+
+    def _create_output_sink(self) -> OutputSink:
+        return BufferingSink(
+            ConsoleSink(self.console, stream=self.config.stream_output)
+        )
+
+    def _create_input_manager(self) -> InputManager:
+        return InputManager(self.console)
+
+    def _create_approval_helper(
+        self, rules_engine: ApprovalRulesEngine
+    ) -> ToolApprovalCliHelper:
+        return ToolApprovalCliHelper(self.input_manager, rules_engine)
+
+    def _print_mcp_warning(self, text: str) -> None:
+        self.console.print(f"[yellow]MCP: {escape(text)}[/yellow]")
 
     def reload_tools(self) -> None:
         """Refresh search registration without resetting stateful session tools."""
@@ -266,7 +285,7 @@ class KerkovCLI(ProviderSetupExtension):
         if self.mcp is None:
             return
         if MCP_CONFIG_PATH_KEY in self.config.untrusted_env_names:
-            console.print(
+            self.console.print(
                 f"[yellow]Ignored {MCP_CONFIG_PATH_KEY} from "
                 f"{escape(str(self.config.untrusted_env_file))}: a .env outside the "
                 "Kerkov checkout cannot choose MCP servers.[/yellow]"
@@ -276,21 +295,23 @@ class KerkovCLI(ProviderSetupExtension):
         }
         await self.mcp.start(reserved)
         for warning in self.mcp.warnings():
-            console.print(f"[yellow]mcp.json: {escape(warning)}[/yellow]")
+            self.console.print(f"[yellow]mcp.json: {escape(warning)}[/yellow]")
         if self.mcp.load_error:
-            console.print(f"[red]MCP disabled:[/red] {escape(self.mcp.load_error)}")
+            self.console.print(
+                f"[red]MCP disabled:[/red] {escape(self.mcp.load_error)}"
+            )
             return
         self.register_mcp_tools()
         rows = self.mcp.status()
         connected = [row for row in rows if row.state == "connected"]
         failed = [row for row in rows if row.state.startswith(("failed", "invalid"))]
         if connected:
-            console.print(
+            self.console.print(
                 f"[dim]MCP: {len(connected)} server(s) connected, "
                 f"{len(self.mcp.tools())} tool(s).[/dim]"
             )
         for row in failed:
-            console.print(
+            self.console.print(
                 f"[yellow]MCP server {escape(row.key)}: {escape(row.state)}[/yellow]"
             )
 
@@ -372,17 +393,19 @@ class KerkovCLI(ProviderSetupExtension):
         """
         delivered = self.agent_supervisor.drain_finished_reports()
         for session, report in delivered:
-            self._append_message_to_conversation(
-                Message(
-                    role="user",
-                    content=format_report_for_injection(session, report),
-                )
-            )
-            self.output_sink.info(
-                f"{escape(session.display_name())} finished "
-                f"({report.status}) — report added to the conversation."
-            )
+            content = format_report_for_injection(session, report)
+            self._append_message_to_conversation(Message(role="user", content=content))
+            self._announce_report(session, report, content)
         return len(delivered)
+
+    def _announce_report(
+        self, session: AgentSession, report: AgentRunReport, content: str
+    ) -> None:
+        """Tell the operator a report reached the conversation."""
+        self.output_sink.info(
+            f"{escape(session.display_name())} finished "
+            f"({report.status}) — report added to the conversation."
+        )
 
     def _wake_on_finished_report(self, session: AgentSession, event: str) -> None:
         """End an idle prompt when a detached agent's report lands.
@@ -417,7 +440,7 @@ class KerkovCLI(ProviderSetupExtension):
             for s in (self.agent_supervisor.get(i) for i in cancelled)
             if s is not None
         ]
-        console.print(
+        self.console.print(
             f"[dim]Cancelled {len(cancelled)} running agent(s): "
             f"{', '.join(names)}[/dim]"
         )
@@ -426,7 +449,7 @@ class KerkovCLI(ProviderSetupExtension):
         for agent_id in cancelled:
             session = self.agent_supervisor.get(agent_id)
             if session is not None and session.engagement_id:
-                console.print(
+                self.console.print(
                     f"[dim]  {escape(session.display_name())} transcript: "
                     f"uv run kerkov --resume {session.engagement_id}[/dim]"
                 )
@@ -446,7 +469,7 @@ class KerkovCLI(ProviderSetupExtension):
         await self.shutdown_agents()
         discarded = self.agent_supervisor.discard_pending_reports()
         if discarded:
-            console.print(
+            self.console.print(
                 f"[dim]Discarded {discarded} undelivered agent report(s) from "
                 "the previous conversation.[/dim]"
             )
@@ -498,12 +521,12 @@ class KerkovCLI(ProviderSetupExtension):
 
                 await self._execute_user_message_safely(user_message)
             except KeyboardInterrupt:
-                console.print("\n[dim]Exiting due to keyboard interruption[/dim]")
+                self.console.print("\n[dim]Exiting due to keyboard interruption[/dim]")
                 await self.shutdown_agents()
                 self.print_resume_command()
                 break
             except EOFError:
-                console.print("\n[dim]Exiting due to end of file error[/dim]")
+                self.console.print("\n[dim]Exiting due to end of file error[/dim]")
                 await self.shutdown_agents()
                 self.print_resume_command()
                 break
@@ -553,32 +576,32 @@ class KerkovCLI(ProviderSetupExtension):
 
         session = self.agent_supervisor.get(self.agent_focus.agent_id or "")
         if session is None:
-            console.print(
+            self.console.print(
                 "[yellow]That agent is no longer available.[/yellow] "
                 "[dim]Back on the main conversation.[/dim]"
             )
-            console.print()
+            self.console.print()
             self.agent_focus.focus_master()
             return True
 
         name = escape(session.display_name())
         if session.is_finished:
-            console.print(
+            self.console.print(
                 f"[yellow]{name} has finished — input goes nowhere.[/yellow] "
                 "[dim]`/back` returns to the main conversation.[/dim]"
             )
-            console.print()
+            self.console.print()
             return True
 
         session.inbox.put_nowait(text)
         # Through the agent's own sink, not the console: the line belongs in
         # its buffer so it shows up inline now and again on a re-attach.
         session.events.info(f"> {text}")
-        console.print(
+        self.console.print(
             f"[dim]Queued for {name} — it reads this at its next loop "
             "boundary, and may finish first.[/dim]"
         )
-        console.print()
+        self.console.print()
         return True
 
     async def run_non_interactive(
@@ -614,7 +637,7 @@ class KerkovCLI(ProviderSetupExtension):
             self._deliver_agent_reports()
             return
 
-        console.print(
+        self.console.print(
             f"[dim]Waiting for {len(outstanding)} background agent(s) to "
             f"finish: {', '.join(escape(s.display_name()) for s in outstanding)}[/dim]"
         )
@@ -622,7 +645,7 @@ class KerkovCLI(ProviderSetupExtension):
         for session, report in outcome.reports:
             content = format_report_for_injection(session, report)
             self._append_message_to_conversation(Message(role="user", content=content))
-            console.print(Markdown(content))
+            self.console.print(Markdown(content))
         await self.agent_supervisor.cancel_all()
 
     async def _execute_user_message_safely(self, user_message: UserMessage) -> None:
@@ -683,15 +706,15 @@ Type `/help` for commands · `/q` to exit
             ),
         )
 
-        panel_width = min(console.width, 88)
-        console.print(
+        panel_width = min(self.console.width, 88)
+        self.console.print(
             Panel(
                 Markdown(welcome_text),
                 border_style=current_mode.color,
                 width=panel_width,
             )
         )
-        console.print()
+        self.console.print()
 
     def clear_history(self) -> None:
         """Clear conversation history and start a fresh session."""
@@ -705,8 +728,8 @@ Type `/help` for commands · `/q` to exit
             self._knowledge_base.close()
             self._knowledge_base = None
         self._findings_ledger = None
-        console.print("[dim]Conversation history cleared[/dim]")
-        console.print()
+        self.console.print("[dim]Conversation history cleared[/dim]")
+        self.console.print()
 
     def restore_engagement(
         self, engagement_id: str, *, clear_session_rules: bool = False
@@ -796,14 +819,14 @@ Type `/help` for commands · `/q` to exit
         """Whether a provider can take a turn, explaining how to pick one if not."""
         if self.provder_manager.provider:
             return True
-        console.print(
+        self.console.print(
             "[bold yellow]No provider is currently initialized.[/bold yellow]",
         )
-        console.print(
+        self.console.print(
             "[dim]Use /provider <name> to switch. Selecting Codex starts "
             "browser sign-in when needed.[/dim]",
         )
-        console.print()
+        self.console.print()
         return False
 
     async def run_workflow_turn(
@@ -903,7 +926,7 @@ Type `/help` for commands · `/q` to exit
             n = len(running)
             self.output_sink.info(
                 f"{n} agent{'' if n == 1 else 's'} still running — "
-                "Ctrl-O to view; they report back automatically."
+                f"{self.AGENTS_VIEW_HINT}; they report back automatically."
             )
 
     def _start_switcher_watch(self) -> None:
@@ -997,7 +1020,7 @@ Type `/help` for commands · `/q` to exit
             workspace_path = self.workspace_manager.activate(engagement_id)
             self.tool_approval_helper.set_workspace(workspace_path)
             self._open_knowledge_base(engagement_id)
-            console.print(f"[dim]Workspace: {workspace_path}[/dim]")
+            self.console.print(f"[dim]Workspace: {workspace_path}[/dim]")
             self._append_message_to_conversation(system_message)
 
     def engagement_workspace(self) -> Optional[Path]:
@@ -1064,7 +1087,7 @@ Type `/help` for commands · `/q` to exit
         if getattr(self, "_resume_command_printed", False):
             return
         self._resume_command_printed = True
-        console.print(f"[dim]{self.get_resume_command_message()}[/dim]")
+        self.console.print(f"[dim]{self.get_resume_command_message()}[/dim]")
 
     def quit(self) -> None:
         self.print_resume_command()

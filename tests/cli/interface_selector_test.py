@@ -8,6 +8,7 @@ from kerkov.cli.interface_selector import (
     launch_web_console,
     prompt_for_interface,
     resolve_interface,
+    tui_unavailable_reason,
     web_startup_environment,
 )
 
@@ -39,6 +40,39 @@ class ResolveInterfaceTest(unittest.TestCase):
     def test_garbage_saved_value_is_ignored(self):
         self.assertIsNone(
             resolve_interface(None, saved="nonsense", wants_cli_session=False)
+        )
+
+
+class TuiUnavailableReasonTest(unittest.TestCase):
+    """The experimental TUI only takes interactive, fresh sessions."""
+
+    def _reason(self, **overrides):
+        kwargs = dict(one_shot=False, interactive_terminal=True)
+        kwargs.update(overrides)
+        return tui_unavailable_reason(**kwargs)
+
+    def test_interactive_fresh_session_may_use_the_tui(self):
+        self.assertIsNone(self._reason())
+
+    def test_one_shot_and_non_tty_fall_back(self):
+        for overrides in (
+            {"one_shot": True},
+            {"interactive_terminal": False},
+        ):
+            with self.subTest(**overrides):
+                self.assertIsNotNone(self._reason(**overrides))
+
+    def test_explicit_tui_wins_like_any_explicit_flag(self):
+        self.assertEqual(
+            resolve_interface("tui", saved="web", wants_cli_session=True), "tui"
+        )
+
+    def test_saved_tui_gives_way_to_a_cli_session(self):
+        self.assertEqual(
+            resolve_interface(None, saved="tui", wants_cli_session=True), "cli"
+        )
+        self.assertEqual(
+            resolve_interface(None, saved="tui", wants_cli_session=False), "tui"
         )
 
 

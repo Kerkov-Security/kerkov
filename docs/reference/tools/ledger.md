@@ -42,7 +42,7 @@ Ten sections. Each has identity fields (marked `*`) that an `add` must supply.
 | `hosts` | Machines in scope | `ip*`, `hostname*` (at least one), `os`, `technologies`, `note` |
 | `services` | Listening services | `host*` (or `ip*`), `port*`, `protocol`, `service`, `version`, `technologies`, `note` |
 | `credentials` | Recovered credentials | `username*`, `host*` or `source*`, `secret`, `kind`, `validated` |
-| `findings` | Confirmed weaknesses | `title*`, `severity`, `host`, `description`, `status`, `remediation`, `note` |
+| `findings` | Confirmed weaknesses | `title*`, `check_id`, `severity`, `host`, `description`, `status`, `remediation`, `note` |
 | `flags` | Captured flags | `value*`, `label`, `host` |
 | `next_steps` | Planned work | `step*` |
 
@@ -159,6 +159,25 @@ credential was recorded against before it was tied to a `host`, the credential
 recorded before its `kind` was known. A lookup checks key *or* alias, folds
 duplicates into the oldest row, and promotes that row to the canonical key — so
 learning more about a fact never forks it.
+
+Hosts, services and findings also match across a machine's names. A host recorded
+with both `ip` and `hostname` is found by either, and services and findings
+recorded by hostname and by IP merge once a hosts entry records that hostname with
+exactly one IP — including rows already recorded before that host entry. The
+merged row keeps the hostname in `host` and the address in `ip`, so profiles for
+either name still include it; rows that would lose a name (two hostnames on one
+IP) stay separate. A hostname recorded against several IPs links none of them,
+and nothing is inferred from DNS or similar names. IP addresses compare in
+canonical form (`2001:0db8::1` matches `2001:db8::1`) while entries keep the spelling
+they were written with. Hostnames ignore case; IPv6 scopes and the paths of URL or
+repository hosts do not.
+
+A finding with a `check_id` (a CVE or scanner check/template id) is identified by
+that check and its host (or its `ip` when `host` is absent), so a reworded title
+still merges; the same finding
+recorded earlier by title alone folds in too. Same-titled findings with different
+`check_id`s stay separate, and without a `check_id` different titles are
+different findings.
 
 For the fact sections, ownership and evidence merge as follows:
 

@@ -142,6 +142,8 @@ tool-execution loop with operator approval.
   Preparation requires the reviewed commit, downloads through GitHub, and runs
   Cinc offline. The global `COMPLIANCE_PROJECTS_DIR` cache lives outside the root
   workspace. Refresh publishes atomically and prunes old generations under lock.
+- `COMPLIANCE_PROJECTS_DIR/scap/` caches pinned SCAP content and `custom/`
+  holds operator-authored checks. Preserve `custom/` when clearing downloads.
 - `compliance_report` imports Cinc/InSpec JSON or OpenSCAP XML offline. Keep
   execution status separate from control outcomes. Skipped, errored, empty and
   waived checks do not pass. Preserve raw evidence and bounded summaries.
@@ -170,9 +172,9 @@ tool-execution loop with operator approval.
   both ephemeral breakpoints (stable prelude and last block of the recent turn).
   Run `tests/providers/anthropic_caching_test.py` after prompt/schema changes.
 - Mutable ledger state follows stable history for
-  `BaseLLMProvider.caches_prompt_prefix` providers (Anthropic and DeepSeek), after
-  Anthropic's last breakpoint; others keep it at the front. Preserve this ordering
-  in `ConversationEngine._messages_for_provider`.
+  `BaseLLMProvider.caches_prompt_prefix` providers (all but Ollama and Gemini),
+  after Anthropic's last breakpoint; others keep it at the front. Preserve this
+  ordering in `ConversationEngine._messages_for_provider`.
 - Anthropic prompt totals include uncached input plus cache reads and creations;
   DeepSeek prompt totals already include cache hits. Do not double-count or
   substitute local token estimates for authoritative `response.usage`.
@@ -205,10 +207,16 @@ tool-execution loop with operator approval.
   validation, so no profile lists it), but `report` alone fails: it leaves no
   usable tools.
 - Nested delegation is an exception to the whitelist: `_build_runner()` adds
-  `delegate` when depth permits regardless of the profile's allowlist, and
-  supplies the master's tool pool. Agents use `WhitelistAutoApproval`, so a
-  restricted parent can spawn a more capable child without another approval.
-  **Profile allowlists are not permission limits across descendants.**
+  `delegate` when depth permits regardless of the profile's allowlist. Its pool
+  is the **parent agent's own tools**, never the master's, so a child gets its
+  profile intersected with what its parent holds and a profile allowlist caps
+  the whole subtree. Agents use `SupervisedAgentApproval`, so a wider pool
+  reaching a child would bypass approval; nested validation rejects requests
+  naming tools the parent lacks or profiles sharing none of its tools.
+- Agents honour the operator's **deny rules** (`AgentDenyRules`: the front
+  end's live rules engine and approval mode, skipped only in `yolo`) before
+  whitelist auto-approval; allow rules and unmatched calls do not affect them.
+  Both front ends must pass `deny_rules=` to the master `SpawnAgentTool`.
 - Agents get their own `TokenTracker` + `ContextCompactor` targeting their own
   window; otherwise a long run hits a provider context-limit error, which the
   master sees as `stuck` rather than partial findings. Agent spend is **not**
@@ -287,17 +295,24 @@ tool-execution loop with operator approval.
   `user.message.stop`. A racing completion is discarded with its usage recorded
   as side spend, except one carrying a stop-exempt `report`, whose findings still
   win. `/clear`, `clear` and `/mode` are not stoppable.
-- `core/workflows/`: both front ends read `WORKFLOW_DEFINITIONS` (role, static
+- `core/workflows/`: both front ends read `WORKFLOW_DEFINITIONS` (supported roles, static
   overlay sent as a transient prompt); CTF's active state is
   `EngagementStore.workflow`, never front-end state. `ComplianceRun` gates plan
   calls before shared approvals via a `WorkflowContext` of live getters; never
-  snapshot them.
+  snapshot them. Compliance supports Blue and Purple.
   Denial, changed files or storage failure block runs; records live in
   `automation/compliance-runs/`. Web `compliance.run` shares admission, turn lock
   and Stop; CLI `/workflow` refuses `--message`. Keep one approval path.
 - Web `compliance.project.prepare` shares admission, turn lock, Stop and tool
   approval. It executes one `compliance_profile` call with the reviewed commit
   and routes output through `compliance.event` outside the transcript and KB.
+- Community fix imports share project preparation admission, Stop and tool
+  approval and respect the execution setting. Imports cache pinned source under
+  `COMPLIANCE_PROJECTS_DIR` for review and do not execute playbooks. Saved
+  interactive grants are disabled.
+- Recommendation uses the same admission, Stop, and tool approval for a
+  read-only SSH release probe. It emits tool activity through
+  `compliance.event` and does not create a saved assessment.
 
 ## Persistence, knowledge base and ledger
 
@@ -360,7 +375,7 @@ tool-execution loop with operator approval.
 - Ledger identity is required, not guessed: `identity_error()` rejects an `add`
   that cannot be identified, because a hash-fallback row never merges with its
   own later enrichment and host-less services would all collapse onto one port.
-  Identity firms up over time, so `_identity()` also returns alias keys and
+  Identity firms up over time, so `ledger_identity()` also returns alias keys and
   `add_ledger_entry` folds duplicates into the oldest row, whose `engagement_id`
   records the first contributor. Deleting an agent sub-run never removes ledger
   rows: the master may have enriched or acted on what the agent recorded. DNS
@@ -411,7 +426,9 @@ tool-execution loop with operator approval.
   `EngagementStore` write paths, because `_check_compaction` rewrites the JSONL
   with the compacted history — an in-memory mark would be lost on `/resume`, and
   the next compaction would re-summarize summaries.
-- `context_only` hides workflow messages from web chat, never from the model.
+- `context_only` keeps workflow messages available to the model and hides them
+  from the restored web transcript. Conversation workflows can show replies and
+  tool activity live.
   Summarization and both rollup levels keep visible and hidden messages in
   separate groups (at most two outputs per pass), with separate artifact indexes.
   A workflow must neither hide visible chat nor leak into its visible summary.

@@ -66,13 +66,25 @@ Allowing the batch, by prompt, rule, or mode, grants that autonomy for those
 tasks. It is also why `sast_scan` is in no built-in profile — a whitelisted call
 bypasses the prompt, and that scan is worth seeing.
 
-That autonomy reaches further than the batch you approved. Below
+Your **deny rules still apply** to every agent, in every mode except `yolo`, and
+are read live: a deny saved or a mode switched mid-run reaches agents already
+running. The packaged `rm -rf`, `sudo`, `mkfs` and `shred` denies therefore
+block an agent's `exec` as they block yours in an interactive session. Allow
+rules and unmatched calls do not change what an agent does: it approves those
+itself.
+
+A [`--message` one-shot](../../guides/non-interactive.md#approvals-in-non-interactive-runs)
+is the exception on the master's side: it auto-approves the master's own calls,
+deny-matched ones included, while its agents still check your deny rules.
+
+That autonomy reaches further than the batch you approved, but no wider. Below
 [`AGENT_MAX_DEPTH`](../configuration.md#agents) every spawned agent receives a
 nested `delegate` of its own — outside its whitelist, since the runner appends it
-after `allowed_tools` is applied — and its nested tasks may name any profile,
-wider ones included. Approving a `delegate` therefore approves fan-out to the depth
-cap, not one level of it; see [the ceiling is per agent, not per
-subtree](../agent-profiles.md#the-ceiling-is-per-agent-not-per-subtree).
+after `allowed_tools` is applied. Its nested tasks may name any profile, but each
+child gets only the tools its parent holds. Approving a `delegate` therefore
+approves fan-out to the depth cap, bounded by the tools of the tasks you approved;
+see [the ceiling covers the whole
+subtree](../agent-profiles.md#the-ceiling-covers-the-whole-subtree).
 
 ### Returns
 

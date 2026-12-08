@@ -1,0 +1,130 @@
+"""Session: the transcript on the left, the sidebar on the right."""
+
+from __future__ import annotations
+
+from textual.app import ComposeResult
+from textual.containers import Horizontal, Vertical
+from textual.widgets import Static
+
+from kerkov.tui.runtime.store import StoreEvent, TranscriptStore
+from kerkov.tui.slots import PROMPT_ABOVE, PROMPT_STATUS, Slot
+from kerkov.tui.widgets.approval import ApprovalPrompt
+from kerkov.tui.widgets.drawer import ActivityDrawer
+from kerkov.tui.widgets.panels import RightPanel
+from kerkov.tui.widgets.prompt import PromptBox
+from kerkov.tui.widgets.sidebar import Sidebar
+from kerkov.tui.widgets.transcript import Transcript
+
+
+class JumpToLatest(Static):
+    """Shown while the reader is scrolled up; `end` or a click jumps back."""
+
+    DEFAULT_CSS = """
+    JumpToLatest {
+        dock: bottom;
+        width: auto;
+        height: 1;
+        offset-x: 100%;
+        margin-right: 2;
+        color: $text-muted;
+        display: none;
+    }
+    """
+
+    async def on_click(self) -> None:
+        await self.app.run_action("jump_to_latest")
+
+
+class SessionView(Horizontal):
+    DEFAULT_CSS = """
+    SessionView {
+        height: 1fr;
+    }
+    SessionView #session-main {
+        width: 1fr;
+        height: 1fr;
+        padding: 0 1;
+    }
+    SessionView.narrow #session-main {
+        padding: 0;
+    }
+    SessionView #transcript-pane {
+        height: 1fr;
+    }
+    """
+
+    def __init__(self, store: TranscriptStore, **kwargs: object) -> None:
+        super().__init__(**kwargs)  # type: ignore[arg-type]
+        self._store = store
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="session-main"):
+            with Vertical(id="transcript-pane"):
+                yield Transcript(self._store, id="transcript")
+                yield JumpToLatest("Jump to latest ↓", markup=False)
+            yield ActivityDrawer()
+            yield Slot(PROMPT_ABOVE)
+            yield ApprovalPrompt(self._store)
+            yield PromptBox(id="session-prompt")
+            yield Slot(PROMPT_STATUS)
+        yield Sidebar()
+        yield RightPanel()
+
+    def on_mount(self) -> None:
+        self.watch(self.transcript, "scroll_y", self._update_jump_hint)
+        self._unsubscribe = self._store.subscribe(self._on_store_event)
+        self._sync_approval()
+
+    def on_unmount(self) -> None:
+        self._unsubscribe()
+
+    def _on_store_event(self, event: StoreEvent) -> None:
+        if event.name in ("approval.requested", "approval.resolved"):
+            self._sync_approval()
+
+    def _sync_approval(self) -> None:
+        """While a call waits, the approval prompt stands in for the input."""
+        request = self._store.pending_approval
+        approval = self.query_one(ApprovalPrompt)
+        prompt = self.prompt
+        if request is not None:
+            approval.show(request)
+            prompt.display = False
+        else:
+            had_focus = approval.has_focus_within
+            approval.hide()
+            prompt.display = True
+            if had_focus:
+                prompt.focus_input()
+
+    @property
+    def panel(self) -> RightPanel:
+        return self.query_one(RightPanel)
+
+    @property
+    def drawer(self) -> ActivityDrawer:
+        return self.query_one(ActivityDrawer)
+
+    @property
+    def approval(self) -> ApprovalPrompt:
+        return self.query_one(ApprovalPrompt)
+
+    def _update_jump_hint(self) -> None:
+        transcript = self.transcript
+        self.query_one(JumpToLatest).display = not transcript.is_following
+
+    @property
+    def prompt(self) -> PromptBox:
+        return self.query_one(PromptBox)
+
+    @property
+    def transcript(self) -> Transcript:
+        return self.query_one(Transcript)
+
+    @property
+    def sidebar(self) -> Sidebar:
+        return self.query_one(Sidebar)
+
+    def show_sidebar(self, visible: bool) -> None:
+        self.sidebar.display = visible
+        self.set_class(not visible, "narrow")

@@ -1,0 +1,203 @@
+"""The windowed transcript, tool renderers and the prompt status line."""
+
+import asyncio
+import unittest
+
+from textual.app import App, ComposeResult
+
+from kerkov.tools.base_tool import ToolResult
+from kerkov.tui.features.prompt_status import short_path, status_left, status_right
+from kerkov.tui.runtime.input import plain_text
+from kerkov.tui.runtime.output import TuiOutputSink
+from kerkov.tui.runtime.store import ToolRow, ToolState, TranscriptStore
+from kerkov.tui.status import StatusState
+from kerkov.tui.themes import DEFAULT_THEME, KERKOV_THEMES
+from kerkov.tui.widgets.tools.exec import ExecToolCard
+from kerkov.tui.widgets.tools.generic import GenericToolCard
+from kerkov.tui.widgets.tools.line import ToolLine, call_summary
+from kerkov.tui.widgets.tools.registry import default_tool_renderers
+from kerkov.tui.widgets.transcript import Transcript
+
+
+class _TranscriptApp(App[None]):
+    def __init__(self, store: TranscriptStore, window: int = 300) -> None:
+        super().__init__()
+        self.store = store
+        self.window = window
+
+    def compose(self) -> ComposeResult:
+        yield Transcript(self.store, window=self.window)
+
+    def on_mount(self) -> None:
+        for theme in KERKOV_THEMES:
+            self.register_theme(theme)
+        self.theme = DEFAULT_THEME
+
+    def get_css_variables(self) -> dict[str, str]:
+        return {**super().get_css_variables(), "mode-accent": "#a875e6"}
+
+
+def _run(app: _TranscriptApp, body) -> None:
+    async def scenario() -> None:
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            await body(app, pilot)
+
+    asyncio.run(scenario())
+
+
+class WindowTest(unittest.TestCase):
+    def test_only_the_newest_rows_mount_and_older_load_on_demand(self):
+        store = TranscriptStore()
+        for index in range(25):
+            store.add_user(f"message {index}")
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            self.assertEqual(transcript.mounted_rows, 10)
+            self.assertEqual(transcript.first_index, 15)
+            loaded = transcript.load_older()
+            await pilot.pause()
+            self.assertEqual(loaded, 15)
+            self.assertEqual(transcript.first_index, 0)
+            self.assertEqual(transcript.mounted_rows, 25)
+            self.assertEqual(str(transcript.children[0].render()), "message 0")
+
+        _run(_TranscriptApp(store, window=10), body)
+
+    def test_following_drops_the_oldest_as_rows_arrive(self):
+        store = TranscriptStore()
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            for index in range(15):
+                store.add_user(f"m{index}")
+                await pilot.pause()
+            self.assertEqual(transcript.mounted_rows, 10)
+            self.assertEqual(transcript.first_index, 5)
+
+        _run(_TranscriptApp(store, window=10), body)
+
+    def test_updates_reach_mounted_tool_widgets(self):
+        store = TranscriptStore()
+        sink = TuiOutputSink(store)
+
+        async def body(app, pilot):
+            sink.tool_start("exec", {"command": "id"})
+            await pilot.pause()
+            row = store.current_tool()
+            widget = app.query_one(Transcript).widget_for_row(row.id)
+            self.assertIsInstance(widget, ExecToolCard)
+            sink.tool_succeeded(
+                "exec", ToolResult(success=True, output="uid=0", metadata={})
+            )
+            await pilot.pause()
+            self.assertIn("state-succeeded", widget.classes)
+            self.assertIn("uid=0", str(widget.query_one(".tool-body").render()))
+
+        _run(_TranscriptApp(store), body)
+
+    def test_clear_removes_every_widget(self):
+        store = TranscriptStore()
+        store.add_user("a")
+
+        async def body(app, pilot):
+            store.clear()
+            await pilot.pause()
+            self.assertEqual(app.query_one(Transcript).mounted_rows, 0)
+
+        _run(_TranscriptApp(store), body)
+
+
+class RendererTest(unittest.TestCase):
+    def test_registry_picks_lines_cards_and_the_fallback(self):
+        registry = default_tool_renderers()
+        self.assertIsInstance(registry.create(ToolRow(1, name="recall")), ToolLine)
+        self.assertIsInstance(registry.create(ToolRow(2, name="exec")), ExecToolCard)
+        self.assertIsInstance(
+            registry.create(ToolRow(3, name="mcp__srv__tool")), GenericToolCard
+        )
+
+    def test_exec_header_shows_the_command_and_a_nonzero_exit(self):
+        row = ToolRow(
+            1,
+            name="exec",
+            params={"command": "nmap  -sV\n10.0.0.5"},
+            metadata={"exit_code": 2},
+        )
+        card = ExecToolCard(row)
+        self.assertEqual(card.main_argument(), "nmap -sV 10.0.0.5")
+        self.assertEqual(card.footer_note(), "exit 2")
+        row.metadata = {"exit_code": 0}
+        self.assertIsNone(card.footer_note())
+
+    def test_line_summary_drops_the_tool_name(self):
+        row = ToolRow(1, name="recall", params={"source": "nmap"})
+        self.assertEqual(call_summary(row), "source='nmap'")
+
+    def test_failed_line_expands_its_error_on_enter(self):
+        store = TranscriptStore()
+        sink = TuiOutputSink(store)
+
+        async def body(app, pilot):
+            sink.tool_start("recall", {"query": "x"})
+            sink.tool_failed(
+                "recall", ToolResult(success=False, output="", error="db locked")
+            )
+            await pilot.pause()
+            row = next(r for r in store.rows if isinstance(r, ToolRow))
+            widget = app.query_one(Transcript).widget_for_row(row.id)
+            error = widget.query_one(".tool-error")
+            self.assertFalse(error.display)
+            widget.focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertTrue(error.display)
+            self.assertIn("db locked", str(error.render()))
+
+        _run(_TranscriptApp(store), body)
+
+    def test_unknown_result_reads_as_unknown_not_failed(self):
+        row = ToolRow(1, name="recall", state=ToolState.UNKNOWN)
+        line = ToolLine(row)
+        self.assertEqual(line.glyph(), "?")
+        self.assertIn("result unknown", line.status_suffix().plain)
+
+
+class StatusLineTest(unittest.TestCase):
+    def test_left_side_tracks_the_turn(self):
+        idle = StatusState(workspace=None, engagement_id=None)
+        self.assertEqual(status_left(idle), "new conversation")
+        busy = StatusState(busy=True)
+        self.assertIn("esc interrupt", status_left(busy))
+        armed = busy.with_changes(interrupt_armed=True)
+        self.assertIn("esc again", status_left(armed))
+
+    def test_right_side_counts_and_context(self):
+        status = StatusState(
+            agents_running=1,
+            processes_running=2,
+            context_tokens=24_000,
+            context_limit=100_000,
+        )
+        self.assertEqual(
+            status_right(status),
+            "1 agent · 2 processes · 24% context · ctrl+p commands",
+        )
+        self.assertEqual(status_right(StatusState()), "ctrl+p commands")
+
+    def test_home_is_shortened(self):
+        from pathlib import Path
+
+        path = str(Path.home() / "x")
+        self.assertTrue(short_path(path).startswith("~"))
+
+
+class InputAdapterTest(unittest.TestCase):
+    def test_plain_text_flattens_prompt_toolkit_html(self):
+        self.assertEqual(plain_text("<b>API key:</b> "), "API key: ")
+        self.assertEqual(plain_text("a < b"), "a < b")
+
+
+if __name__ == "__main__":
+    unittest.main()

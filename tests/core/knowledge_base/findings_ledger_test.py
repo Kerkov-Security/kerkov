@@ -14,6 +14,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
     kb_path_for,
 )
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
+from kerkov.core.knowledge_base.ledger_identity import ledger_identity
 from kerkov.core.knowledge_base.models import LedgerSection
 from kerkov.core.knowledge_base.ssh_access import project_ssh_access
 
@@ -200,6 +201,586 @@ class DedupMergeTest(_LedgerTestCase):
 
         entries = _run(self.ledger.list(LedgerSection.NEXT_STEPS))
         self.assertEqual(len(entries), 2)
+
+
+class HostIdentityTest(_LedgerTestCase):
+    """Rows naming one machine by IP and by hostname are the same fact."""
+
+    def _entries(self, section):
+        return _run(self.ledger.list(section))
+
+    def _link_dc01(self):
+        return self._add(LedgerSection.HOSTS, {"ip": "10.0.0.5", "hostname": "dc01"})
+
+    def test_hostname_only_write_enriches_the_host_its_ip_identifies(self):
+        host_id = self._link_dc01()
+        self._add(LedgerSection.HOSTS, {"hostname": "DC01", "os": "Windows"})
+        self._add(LedgerSection.HOSTS, {"ip": "10.0.0.5", "note": "domain controller"})
+
+        entries = self._entries(LedgerSection.HOSTS)
+        self.assertEqual([e.id for e in entries], [host_id])
+        self.assertEqual(entries[0].entry["os"], "Windows")
+        self.assertEqual(entries[0].entry["note"], "domain controller")
+
+    def test_service_resolves_through_a_known_host(self):
+        self._link_dc01()
+        service_id = self._add(
+            LedgerSection.SERVICES, {"host": "dc01", "port": "445", "service": "smb"}
+        )
+        self._add(
+            LedgerSection.SERVICES,
+            {"host": "10.0.0.5", "port": "445", "version": "SMB 3.1.1"},
+        )
+
+        entries = self._entries(LedgerSection.SERVICES)
+        self.assertEqual([e.id for e in entries], [service_id])
+        self.assertEqual(entries[0].entry["service"], "smb")
+        self.assertEqual(entries[0].entry["version"], "SMB 3.1.1")
+
+    def test_finding_resolves_through_a_known_host(self):
+        self._link_dc01()
+        self._add(
+            LedgerSection.FINDINGS,
+            {"title": "SMB signing disabled", "host": "10.0.0.5"},
+            artifact_ref=7,
+        )
+        self._add(
+            LedgerSection.FINDINGS,
+            {"title": "SMB signing disabled", "host": "dc01", "severity": "medium"},
+        )
+
+        entries = self._entries(LedgerSection.FINDINGS)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].entry["severity"], "medium")
+        self.assertEqual(entries[0].artifact_ref, 7)
+
+    def test_linking_a_host_folds_rows_already_split_across_its_names(self):
+        by_name = self._add(
+            LedgerSection.SERVICES,
+            {"host": "dc01", "port": "445", "service": "smb"},
+            artifact_ref=3,
+        )
+        self._add(LedgerSection.SERVICES, {"host": "10.0.0.5", "port": "445"})
+        self._add(LedgerSection.SERVICES, {"host": "10.0.0.5", "port": "88"})
+        finding = self._add(
+            LedgerSection.FINDINGS, {"title": "SMB signing disabled", "host": "dc01"}
+        )
+        self._add(
+            LedgerSection.FINDINGS,
+            {"title": "smb signing disabled", "host": "10.0.0.5", "severity": "low"},
+        )
+
+        self._link_dc01()
+
+        services = self._entries(LedgerSection.SERVICES)
+        self.assertEqual(len(services), 2)
+        smb = next(e for e in services if e.entry["port"] == "445")
+        self.assertEqual(smb.id, by_name)
+        self.assertEqual(smb.artifact_ref, 3)
+        self.assertEqual(smb.entry["service"], "smb")
+        findings = self._entries(LedgerSection.FINDINGS)
+        self.assertEqual([e.id for e in findings], [finding])
+        self.assertEqual(findings[0].entry["severity"], "low")
+
+    def test_service_recording_both_names_absorbs_a_later_single_name_write(self):
+        service_id = self._add(
+            LedgerSection.SERVICES, {"host": "dc01", "ip": "10.0.0.5", "port": "22"}
+        )
+        self._add(LedgerSection.SERVICES, {"ip": "10.0.0.5", "port": "22", "v": "9"})
+
+        entries = self._entries(LedgerSection.SERVICES)
+        self.assertEqual([e.id for e in entries], [service_id])
+        self.assertEqual(entries[0].entry["host"], "dc01")
+
+    def test_ipv6_spellings_of_one_address_are_one_machine(self):
+        host_id = self._add(
+            LedgerSection.HOSTS, {"ip": "2001:db8::1", "hostname": "web01"}
+        )
+        self._add(
+            LedgerSection.HOSTS,
+            {"ip": "2001:0DB8:0:0:0:0:0:1", "hostname": "web01", "os": "Linux"},
+        )
+        service_id = self._add(
+            LedgerSection.SERVICES, {"host": "web01", "port": "443", "service": "https"}
+        )
+        self._add(
+            LedgerSection.SERVICES,
+            {"host": "2001:0db8::0001", "port": "443", "version": "nginx"},
+        )
+
+        hosts = self._entries(LedgerSection.HOSTS)
+        self.assertEqual([e.id for e in hosts], [host_id])
+        self.assertEqual(hosts[0].entry["os"], "Linux")
+        services = self._entries(LedgerSection.SERVICES)
+        self.assertEqual([e.id for e in services], [service_id])
+        self.assertEqual(services[0].entry["host"], "web01")
+        self.assertEqual(services[0].entry["ip"], "2001:0db8::0001")
+        self.assertEqual(services[0].entry["version"], "nginx")
+
+    def test_ipv6_scope_keeps_its_case(self):
+        first = self._add(
+            LedgerSection.HOSTS,
+            {"ip": "fe80:0000:0000:0000:0000:0000:0000:1%LinkA", "hostname": "a"},
+        )
+        second = self._add(
+            LedgerSection.HOSTS, {"ip": "fe80::1%linka", "hostname": "b"}
+        )
+        self._add(LedgerSection.HOSTS, {"ip": "FE80::1%LinkA", "os": "Linux"})
+        self._add(LedgerSection.SERVICES, {"host": "fe80::1%LinkA", "port": "22"})
+        self._add(LedgerSection.SERVICES, {"host": "fe80::1%linka", "port": "22"})
+
+        hosts = {e.id: e.entry for e in self._entries(LedgerSection.HOSTS)}
+        self.assertEqual(sorted(hosts), sorted([first, second]))
+        self.assertEqual(hosts[first]["hostname"], "a")
+        self.assertEqual(hosts[first]["os"], "Linux")
+        self.assertEqual(hosts[second]["hostname"], "b")
+        self.assertEqual(len(self._entries(LedgerSection.SERVICES)), 2)
+        self.assertEqual(
+            ledger_identity(
+                LedgerSection.SERVICES, {"host": "FE80::1%LinkA", "port": "22"}
+            ),
+            ("fe80::1%LinkA:22", []),
+        )
+
+    def test_row_keyed_on_an_uncanonical_address_is_found_and_rekeyed(self):
+        spelled = "2001:0db8:0:0:0:0:0:1"
+        stored_id = _run(
+            self.kb.add_ledger_entry(
+                engagement_id="root-1",
+                section=LedgerSection.SERVICES,
+                entry={"host": spelled, "port": "443", "service": "https"},
+                dedup_key=f"{spelled}:443",
+            )
+        )
+        self._add(
+            LedgerSection.SERVICES, {"host": "2001:db8::1", "port": "443", "v": "2"}
+        )
+
+        services = self._entries(LedgerSection.SERVICES)
+        self.assertEqual([e.id for e in services], [stored_id])
+        self.assertEqual(services[0].entry["service"], "https")
+        conn = sqlite3.connect(str(kb_path_for(self.tmpdir, "root-1")))
+        self.addCleanup(conn.close)
+        (key,) = conn.execute(
+            "SELECT dedup_key FROM ledger_entries WHERE id = ?", (stored_id,)
+        ).fetchone()
+        self.assertEqual(key, "2001:db8::1:443")
+
+    def test_hostname_on_two_addresses_joins_neither(self):
+        self._add(LedgerSection.HOSTS, {"ip": "10.0.0.5", "hostname": "www"})
+        self._add(LedgerSection.HOSTS, {"ip": "10.0.0.6", "hostname": "www"})
+        self._add(LedgerSection.SERVICES, {"host": "10.0.0.5", "port": "443"})
+        self._add(LedgerSection.SERVICES, {"host": "10.0.0.6", "port": "443"})
+        self._add(LedgerSection.SERVICES, {"host": "www", "port": "443"})
+        self._add(LedgerSection.HOSTS, {"hostname": "www", "note": "behind a LB"})
+
+        self.assertEqual(len(self._entries(LedgerSection.HOSTS)), 3)
+        self.assertEqual(len(self._entries(LedgerSection.SERVICES)), 3)
+
+    def test_hostname_moving_to_a_new_address_does_not_join_the_two(self):
+        self._link_dc01()
+        self._add(LedgerSection.HOSTS, {"ip": "10.0.0.9", "hostname": "dc01"})
+
+        hosts = self._entries(LedgerSection.HOSTS)
+        self.assertEqual(sorted(e.entry["ip"] for e in hosts), ["10.0.0.5", "10.0.0.9"])
+
+    def test_refold_leaves_rows_that_name_another_address(self):
+        self._add(
+            LedgerSection.SERVICES, {"host": "dc01", "ip": "10.0.0.7", "port": "445"}
+        )
+        self._add(LedgerSection.SERVICES, {"host": "10.0.0.5", "port": "445"})
+
+        self._link_dc01()
+
+        self.assertEqual(len(self._entries(LedgerSection.SERVICES)), 2)
+
+    def test_reworded_findings_and_other_ports_stay_distinct(self):
+        self._link_dc01()
+        self._add(
+            LedgerSection.FINDINGS, {"title": "SMB signing disabled", "host": "dc01"}
+        )
+        self._add(
+            LedgerSection.FINDINGS,
+            {"title": "SMB signing not required", "host": "10.0.0.5"},
+        )
+        self._add(LedgerSection.SERVICES, {"host": "dc01", "port": "445"})
+        self._add(LedgerSection.SERVICES, {"host": "10.0.0.5", "port": "139"})
+
+        self.assertEqual(len(self._entries(LedgerSection.FINDINGS)), 2)
+        self.assertEqual(len(self._entries(LedgerSection.SERVICES)), 2)
+
+
+class FindingCheckIdTest(_LedgerTestCase):
+    """A finding's `check_id` identifies it ahead of its free-text title."""
+
+    def _findings(self):
+        return _run(self.ledger.list(LedgerSection.FINDINGS))
+
+    def test_reworded_title_with_the_same_check_merges(self):
+        first = self._add(
+            LedgerSection.FINDINGS,
+            {
+                "title": "SMB signing disabled",
+                "check_id": "smb-signing",
+                "host": "10.0.0.5",
+            },
+        )
+        self._add(
+            LedgerSection.FINDINGS,
+            {
+                "title": "SMB signing not required",
+                "check_id": "SMB-Signing",
+                "host": "10.0.0.5",
+                "severity": "medium",
+            },
+        )
+
+        findings = self._findings()
+        self.assertEqual([f.id for f in findings], [first])
+        self.assertEqual(findings[0].entry["title"], "SMB signing not required")
+        self.assertEqual(findings[0].entry["severity"], "medium")
+
+    def test_check_keeps_case_sensitive_selectors_apart(self):
+        selectors = (
+            "https://example.test/Admin",
+            "https://example.test/admin",
+            "/srv/Project",
+            "/srv/project",
+        )
+        for number, host in enumerate(selectors):
+            self._add(
+                LedgerSection.FINDINGS,
+                {"title": f"Exposed panel {number}", "check_id": "panel", "host": host},
+            )
+        self._add(
+            LedgerSection.FINDINGS,
+            {
+                "title": "Exposed panel",
+                "check_id": "panel",
+                "host": "HTTPS://Example.TEST/Admin",
+            },
+        )
+
+        # The second /Admin spelling folds in; an entry keeps its newest spelling.
+        hosts = sorted(f.entry["host"] for f in self._findings())
+        merged = ["HTTPS://Example.TEST/Admin", *selectors[1:]]
+        self.assertEqual(hosts, sorted(merged))
+
+    def test_check_and_selector_containing_at_signs_stay_apart(self):
+        first = self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Hardcoded secret", "check_id": "rule@/srv", "host": "/Db"},
+        )
+        second = self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Debug endpoint", "check_id": "rule", "host": "/srv@/Db"},
+        )
+
+        self.assertNotEqual(first, second)
+        self.assertEqual(
+            sorted((f.entry["check_id"], f.entry["host"]) for f in self._findings()),
+            [("rule", "/srv@/Db"), ("rule@/srv", "/Db")],
+        )
+
+    def test_check_on_an_ip_only_finding_is_keyed_on_that_ip(self):
+        for number, ip in enumerate(("192.0.2.1", "192.0.2.2")):
+            self._add(
+                LedgerSection.FINDINGS,
+                {"title": f"Weak TLS {number}", "check_id": "weak-tls", "ip": ip},
+            )
+        self._add(LedgerSection.FINDINGS, {"title": "Open SMB", "ip": "192.0.2.1"})
+        self._add(LedgerSection.FINDINGS, {"title": "Open SMB", "ip": "192.0.2.2"})
+        self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Weak TLS 1", "check_id": "weak-tls", "ip": "192.0.2.2", "v": 2},
+        )
+
+        findings = self._findings()
+        self.assertEqual(
+            sorted((f.entry["title"], f.entry["ip"]) for f in findings),
+            [
+                ("Open SMB", "192.0.2.1"),
+                ("Open SMB", "192.0.2.2"),
+                ("Weak TLS 0", "192.0.2.1"),
+                ("Weak TLS 1", "192.0.2.2"),
+            ],
+        )
+
+    def test_check_learned_later_folds_into_the_titled_finding(self):
+        first = self._add(
+            LedgerSection.FINDINGS, {"title": "Log4Shell", "host": "app01"}
+        )
+        self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Log4Shell", "check_id": "CVE-2021-44228", "host": "app01"},
+        )
+        self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Log4j JNDI RCE", "check_id": "CVE-2021-44228", "host": "app01"},
+        )
+        self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Log4j JNDI RCE", "host": "app01", "status": "exploited"},
+        )
+
+        findings = self._findings()
+        self.assertEqual([f.id for f in findings], [first])
+        self.assertEqual(findings[0].entry["check_id"], "CVE-2021-44228")
+        self.assertEqual(findings[0].entry["status"], "exploited")
+
+    def test_same_title_with_different_checks_stays_distinct(self):
+        for check_id in ("CVE-2023-0286", "CVE-2022-3602"):
+            self._add(
+                LedgerSection.FINDINGS,
+                {"title": "Outdated OpenSSL", "check_id": check_id, "host": "web"},
+            )
+        self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Outdated OpenSSL", "host": "web", "note": "which one?"},
+        )
+
+        findings = self._findings()
+        self.assertEqual(len(findings), 3)
+        checked = [f for f in findings if f.entry.get("check_id")]
+        self.assertTrue(all("note" not in f.entry for f in checked))
+
+    def test_repeat_check_write_leaves_a_title_naming_two_checks(self):
+        for check_id in ("CVE-2023-0286", "CVE-2022-3602"):
+            self._add(
+                LedgerSection.FINDINGS,
+                {"title": "Outdated OpenSSL", "check_id": check_id, "host": "web"},
+            )
+        note = self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Outdated OpenSSL", "host": "web", "note": "which one?"},
+        )
+
+        self._add(
+            LedgerSection.FINDINGS,
+            {
+                "title": "Outdated OpenSSL",
+                "check_id": "CVE-2023-0286",
+                "host": "web",
+                "severity": "high",
+            },
+        )
+
+        findings = self._findings()
+        self.assertEqual(len(findings), 3)
+        self.assertIn(note, [f.id for f in findings])
+        checked = [f for f in findings if f.entry.get("check_id")]
+        self.assertTrue(all("note" not in f.entry for f in checked))
+
+    def test_check_key_never_matches_a_title_spelling_it(self):
+        legacy = self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Check:backup", "host": "db", "note": "legacy"},
+        )
+        checked = self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Nightly backup missing", "check_id": "backup", "host": "db"},
+        )
+
+        findings = {f.id: f.entry for f in self._findings()}
+        self.assertNotEqual(legacy, checked)
+        self.assertEqual(findings[legacy]["title"], "Check:backup")
+        self.assertNotIn("check_id", findings[legacy])
+        self.assertNotIn("note", findings[checked])
+
+    def test_check_matches_across_a_linked_hosts_names(self):
+        first = self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Anonymous FTP", "check_id": "ftp-anon", "host": "files"},
+        )
+        self._add(
+            LedgerSection.FINDINGS,
+            {
+                "title": "FTP allows anonymous login",
+                "check_id": "ftp-anon",
+                "host": "10.0.0.8",
+            },
+        )
+        self.assertEqual(len(self._findings()), 2)
+
+        self._add(LedgerSection.HOSTS, {"ip": "10.0.0.8", "hostname": "files"})
+        self.assertEqual([f.id for f in self._findings()], [first])
+
+        self._add(
+            LedgerSection.FINDINGS,
+            {
+                "title": "FTP anon",
+                "check_id": "ftp-anon",
+                "host": "files",
+                "severity": "high",
+            },
+        )
+        findings = self._findings()
+        self.assertEqual([f.id for f in findings], [first])
+        self.assertEqual(findings[0].entry["severity"], "high")
+
+    def test_linking_hosts_folds_a_title_only_finding_into_its_check(self):
+        first = self._add(
+            LedgerSection.FINDINGS, {"title": "Anonymous FTP", "host": "files"}
+        )
+        self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Anonymous FTP", "check_id": "ftp-anon", "host": "10.0.0.8"},
+        )
+        self.assertEqual(len(self._findings()), 2)
+
+        self._add(LedgerSection.HOSTS, {"ip": "10.0.0.8", "hostname": "files"})
+
+        findings = self._findings()
+        self.assertEqual([f.id for f in findings], [first])
+        self.assertEqual(findings[0].entry["check_id"], "ftp-anon")
+
+    def test_check_answers_to_a_stored_address(self):
+        first = self._add(
+            LedgerSection.FINDINGS,
+            {
+                "title": "Anonymous FTP",
+                "check_id": "ftp-anon",
+                "host": "files",
+                "ip": "10.0.0.8",
+            },
+        )
+
+        self._add(
+            LedgerSection.FINDINGS,
+            {
+                "title": "FTP allows anonymous login",
+                "check_id": "ftp-anon",
+                "host": "10.0.0.8",
+                "severity": "high",
+            },
+        )
+
+        findings = self._findings()
+        self.assertEqual([f.id for f in findings], [first])
+        self.assertEqual(findings[0].entry["severity"], "high")
+
+    def test_linking_hosts_leaves_a_title_naming_two_checks(self):
+        self._add(
+            LedgerSection.FINDINGS,
+            {"title": "Outdated OpenSSL", "host": "web", "note": "which one?"},
+        )
+        for check_id in ("CVE-2023-0286", "CVE-2022-3602"):
+            self._add(
+                LedgerSection.FINDINGS,
+                {
+                    "title": "Outdated OpenSSL",
+                    "check_id": check_id,
+                    "host": "10.0.0.9",
+                },
+            )
+
+        self._add(LedgerSection.HOSTS, {"ip": "10.0.0.9", "hostname": "web"})
+        self.assertEqual(len(self._findings()), 3)
+
+        self._add(
+            LedgerSection.FINDINGS,
+            {
+                "title": "Outdated OpenSSL",
+                "check_id": "CVE-2022-3602",
+                "host": "10.0.0.9",
+                "severity": "high",
+            },
+        )
+
+        findings = self._findings()
+        self.assertEqual(len(findings), 3)
+        checked = [f for f in findings if f.entry.get("check_id")]
+        self.assertTrue(all("note" not in f.entry for f in checked))
+
+    def test_check_renders_in_the_injected_block(self):
+        self._add(
+            LedgerSection.FINDINGS,
+            {
+                "title": "Log4Shell",
+                "check_id": "CVE-2021-44228",
+                "host": "app01",
+                "severity": "critical",
+            },
+        )
+
+        block = _run(self.ledger.serialize())
+        self.assertIn("[critical] Log4Shell (CVE-2021-44228) @app01", block)
+        self.assertNotIn("check_id=", block)
+
+
+class HostIdentityProfileTest(_LedgerTestCase):
+    """A fold across a machine's names keeps every name its rows were selected by."""
+
+    def _target(self, kind, value):
+        return self._add(LedgerSection.TARGETS, {"kind": kind, "value": value})
+
+    def _profile_counts(self, entry_id):
+        profile = _run(self.ledger.profile(entry_id))
+        return profile["counts"]["services"], profile["counts"]["findings"]
+
+    def test_linking_a_host_keeps_both_names_in_profiles(self):
+        ip_target = self._target("ip", "192.0.2.8")
+        domain_target = self._target("domain", "files.example")
+        for host in ("192.0.2.8", "files.example"):
+            self._add(LedgerSection.SERVICES, {"host": host, "port": "21"})
+            self._add(LedgerSection.FINDINGS, {"title": "Anonymous FTP", "host": host})
+
+        self._add(LedgerSection.HOSTS, {"ip": "192.0.2.8", "hostname": "files.example"})
+
+        self.assertEqual(len(_run(self.ledger.list(LedgerSection.SERVICES))), 1)
+        self.assertEqual(len(_run(self.ledger.list(LedgerSection.FINDINGS))), 1)
+        self.assertEqual(self._profile_counts(ip_target), (1, 1))
+        self.assertEqual(self._profile_counts(domain_target), (1, 1))
+
+    def test_finding_matched_through_a_known_host_keeps_both_names(self):
+        ip_target = self._target("ip", "192.0.2.8")
+        domain_target = self._target("domain", "files.example")
+        self._add(LedgerSection.HOSTS, {"ip": "192.0.2.8", "hostname": "files.example"})
+        self._add(
+            LedgerSection.FINDINGS, {"title": "Anonymous FTP", "host": "192.0.2.8"}
+        )
+        self._add(
+            LedgerSection.FINDINGS, {"title": "Anonymous FTP", "host": "files.example"}
+        )
+        self._add(
+            LedgerSection.FINDINGS, {"title": "Anonymous FTP", "host": "192.0.2.8"}
+        )
+
+        self.assertEqual(len(_run(self.ledger.list(LedgerSection.FINDINGS))), 1)
+        self.assertEqual(self._profile_counts(ip_target), (0, 1))
+        self.assertEqual(self._profile_counts(domain_target), (0, 1))
+
+    def test_single_name_write_keeps_the_hostname_a_service_recorded(self):
+        ip_target = self._target("ip", "192.0.2.8")
+        domain_target = self._target("domain", "files.example")
+        self._add(
+            LedgerSection.SERVICES,
+            {"host": "files.example", "ip": "192.0.2.8", "port": "21"},
+        )
+        self._add(
+            LedgerSection.SERVICES, {"host": "192.0.2.8", "port": "21", "v": "3.0"}
+        )
+
+        services = _run(self.ledger.list(LedgerSection.SERVICES))
+        self.assertEqual(len(services), 1)
+        self.assertEqual(services[0].entry["v"], "3.0")
+        self.assertEqual(self._profile_counts(ip_target), (1, 0))
+        self.assertEqual(self._profile_counts(domain_target), (1, 0))
+
+    def test_two_hostnames_on_one_address_are_not_folded_into_one(self):
+        first = self._target("domain", "files.example")
+        second = self._target("domain", "ftp.example")
+        self._add(
+            LedgerSection.SERVICES,
+            {"host": "files.example", "ip": "192.0.2.8", "port": "21"},
+        )
+        self._add(
+            LedgerSection.SERVICES,
+            {"host": "ftp.example", "ip": "192.0.2.8", "port": "21"},
+        )
+
+        self.assertEqual(self._profile_counts(first), (1, 0))
+        self.assertEqual(self._profile_counts(second), (1, 0))
 
 
 class SerializationTest(_LedgerTestCase):

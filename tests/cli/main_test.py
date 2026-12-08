@@ -245,6 +245,85 @@ class WebInterfaceStartupTest(unittest.TestCase):
         )
 
 
+class TuiInterfaceStartupTest(unittest.TestCase):
+    """The experimental TUI starts only for interactive, fresh sessions."""
+
+    def _run_main(
+        self,
+        argv: list[str],
+        saved_interface: Optional[str] = None,
+        tty: bool = True,
+        stdin_lines: str = "",
+    ) -> tuple[Optional[int], MagicMock, MagicMock]:
+        exit_code: Optional[int] = None
+        with (
+            patch.object(main, "parse_args", return_value=main.parse_args(argv)),
+            patch.object(main.sys.stdin, "isatty", return_value=tty),
+            patch.object(main.sys.stdin, "read", return_value=stdin_lines),
+            patch.object(main.sys.stdout, "isatty", return_value=tty),
+            patch.object(main, "console"),
+            patch(
+                "kerkov.core.config_manager.load_user_setting",
+                return_value=saved_interface,
+            ),
+            patch("kerkov.tui.launch.run_tui", return_value=0) as run_tui,
+            patch("kerkov.cli.kerkov_cli.KerkovCLI") as cli_cls,
+            patch("kerkov.cli.main.asyncio.run"),
+            patch("kerkov.cli.main._run_cli", new_callable=MagicMock),
+        ):
+            try:
+                main.main()
+            except SystemExit as exc:
+                exit_code = exc.code if isinstance(exc.code, int) else 1
+        return exit_code, run_tui, cli_cls
+
+    def test_explicit_tui_carries_mode_and_approval(self):
+        code, run_tui, cli_cls = self._run_main(
+            ["--interface", "tui", "--mode", "red", "--yolo"]
+        )
+
+        self.assertEqual(code, 0)
+        options = run_tui.call_args.args[0]
+        self.assertEqual(options.mode, ModeType.RED)
+        self.assertEqual(options.approval_mode, "yolo")
+        cli_cls.assert_not_called()
+
+    def test_saved_tui_preference_starts_the_tui(self):
+        code, run_tui, _ = self._run_main([], saved_interface="tui")
+
+        self.assertEqual(code, 0)
+        run_tui.assert_called_once()
+
+    def test_one_shot_falls_back_to_the_cli(self):
+        code, run_tui, cli_cls = self._run_main(
+            ["--interface", "tui", "--message", "hi"]
+        )
+
+        self.assertIsNone(code)
+        run_tui.assert_not_called()
+        cli_cls.assert_called_once()
+
+    def test_non_tty_falls_back_to_the_cli(self):
+        code, run_tui, cli_cls = self._run_main(
+            ["--interface", "tui"], tty=False, stdin_lines=""
+        )
+
+        self.assertIsNone(code)
+        run_tui.assert_not_called()
+        cli_cls.assert_called_once()
+
+    def test_resume_and_continue_reach_the_tui(self):
+        code, run_tui, cli_cls = self._run_main(
+            ["--interface", "tui", "--resume", "abc"]
+        )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(run_tui.call_args.args[0].resume, "abc")
+        cli_cls.assert_not_called()
+        _, run_tui, _ = self._run_main(["--interface", "tui", "--continue"])
+        self.assertTrue(run_tui.call_args.args[0].continue_latest)
+
+
 class ResumeEntryPointTest(unittest.TestCase):
     """`--resume`/`--continue` share the guards the `/resume` handler has."""
 

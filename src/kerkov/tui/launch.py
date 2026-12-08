@@ -1,0 +1,69 @@
+"""Start the experimental TUI from the `kerkov` entry point."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Optional
+
+from rich.console import Console
+
+from kerkov.core.config_manager import get_config, load_user_setting
+from kerkov.core.session.modes import ModeType
+from kerkov.tui.keymap import KEYBINDINGS_SETTING
+
+if TYPE_CHECKING:
+    from kerkov.tui.runtime.host import TuiHost
+
+
+@dataclass(frozen=True)
+class TuiLaunchOptions:
+    mode: ModeType = ModeType.PURPLE
+    approval_mode: Optional[str] = None
+    verbosity: Optional[str] = None
+    resume: Optional[str] = None
+    continue_latest: bool = False
+
+
+def build_host(options: TuiLaunchOptions) -> "TuiHost":
+    """The session host, with the startup overrides the CLI would apply."""
+    from kerkov.core.session.approval_mode_manager import ApprovalMode
+    from kerkov.core.session.verbosity_manager import Verbosity
+    from kerkov.tui.runtime.host import TuiHost
+
+    host = TuiHost(mode=options.mode)
+    if options.verbosity:
+        host.verbosity_manager.set(Verbosity(options.verbosity))
+    if options.approval_mode:
+        host.approval_mode_manager.set(ApprovalMode(options.approval_mode))
+    if options.continue_latest:
+        host.startup_engagement_id = host.engagement_store.get_latest_engagement_id()
+        if host.startup_engagement_id is None:
+            host.console.print("[yellow]No previous engagements found.[/yellow]")
+    elif options.resume:
+        host.startup_engagement_id = options.resume
+    return host
+
+
+def run_tui(options: TuiLaunchOptions, console: Optional[Console] = None) -> int:
+    """Run the app until it exits; returns the process exit code."""
+    from kerkov.tui.app import SIDEBAR_SETTING, KerkovTui
+    from kerkov.tui.themes import THEME_SETTING
+
+    console = console or Console()
+    try:
+        host = build_host(options)
+    except ValueError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        return 1
+    config = get_config()
+    app = KerkovTui(
+        key_overrides=load_user_setting(KEYBINDINGS_SETTING),
+        sidebar_preference=load_user_setting(SIDEBAR_SETTING),
+        theme=load_user_setting(THEME_SETTING),
+        host=host,
+    )
+    result = app.run(mouse=config.tui_mouse)
+    for notice in host.exit_notices():
+        console.print(notice)
+    console.print(f"[dim]{host.get_resume_command_message()}[/dim]")
+    return result or 0

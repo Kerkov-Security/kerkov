@@ -1,0 +1,120 @@
+"""Rebuilding transcript rows from saved conversation messages."""
+
+import unittest
+
+from kerkov.core.conversation_engine import format_tool_result
+from kerkov.models.basic_models import Message
+from kerkov.providers.replay import restore_missing_tool_results
+from kerkov.tools.base_tool import ToolResult
+from kerkov.tui.runtime.history import rows_from_history
+from kerkov.tui.runtime.store import (
+    AssistantRow,
+    NoticeRow,
+    ToolRow,
+    ToolState,
+    TranscriptStore,
+    UserRow,
+)
+
+
+def _calls(*calls: tuple[str, str, str]) -> list[dict]:
+    return [
+        {"type": "function_call", "call_id": call_id, "name": name, "arguments": args}
+        for call_id, name, args in calls
+    ]
+
+
+def _assistant(content: str, *calls: tuple[str, str, str], **kwargs) -> Message:
+    return Message(
+        role="assistant", content=content, raw_blocks=_calls(*calls) or None, **kwargs
+    )
+
+
+def _result(call_id: str, name: str, result: ToolResult) -> Message:
+    return Message(
+        role="tool", call_id=call_id, content=format_tool_result(name, result)
+    )
+
+
+def _rows(messages: list[Message]):
+    return rows_from_history(TranscriptStore(), messages)
+
+
+class RowsFromHistoryTest(unittest.TestCase):
+    def test_messages_become_rows_and_hidden_ones_are_skipped(self):
+        rows = _rows(
+            [
+                Message(role="system", content="prompt"),
+                Message(role="user", content="scan it"),
+                Message(role="user", content="workflow plan", context_only=True),
+                _assistant("On it."),
+                _assistant("Half", partial=True),
+            ]
+        )
+        self.assertEqual([type(r) for r in rows], [UserRow, AssistantRow, AssistantRow])
+        self.assertEqual(rows[0].text, "scan it")
+        self.assertFalse(rows[1].partial)
+        self.assertTrue(rows[2].partial)
+
+    def test_tool_results_attach_to_their_calls(self):
+        rows = _rows(
+            [
+                _assistant(
+                    "",
+                    ("c1", "exec", '{"command": "id"}'),
+                    ("c2", "http", '{"url": "http://x"}'),
+                ),
+                _result("c1", "exec", ToolResult(success=True, output="uid=0")),
+                _result(
+                    "c2", "http", ToolResult(success=False, output="", error="timeout")
+                ),
+            ]
+        )
+        tools = [r for r in rows if isinstance(r, ToolRow)]
+        self.assertEqual([t.name for t in tools], ["exec", "http"])
+        self.assertEqual(tools[0].params, {"command": "id"})
+        self.assertEqual(
+            (tools[0].state, tools[0].output), (ToolState.SUCCEEDED, "uid=0")
+        )
+        self.assertEqual(
+            (tools[1].state, tools[1].error), (ToolState.FAILED, "timeout")
+        )
+
+    def test_a_call_with_no_saved_result_is_unknown_never_failed(self):
+        messages = restore_missing_tool_results(
+            [_assistant("", ("c1", "exec", '{"command": "rm x"}'))]
+        )
+        rows = _rows(messages)
+        tool = next(r for r in rows if isinstance(r, ToolRow))
+        self.assertEqual(tool.state, ToolState.UNKNOWN)
+        self.assertIsNone(tool.error)
+
+    def test_denied_and_interrupted_notices(self):
+        rows = _rows(
+            [
+                _assistant("", ("c1", "exec", "{}"), ("c2", "exec", "{}")),
+                Message(
+                    role="tool", call_id="c1", content="User denied the tool call."
+                ),
+                Message(
+                    role="tool",
+                    call_id="c2",
+                    content="Tool execution interrupted by user.",
+                ),
+            ]
+        )
+        states = [r.state for r in rows if isinstance(r, ToolRow)]
+        self.assertEqual(states, [ToolState.DENIED, ToolState.INTERRUPTED])
+
+    def test_summaries_show_as_a_notice(self):
+        rows = _rows([Message(role="user", content="old turns", summary_level=1)])
+        self.assertIsInstance(rows[0], NoticeRow)
+
+    def test_ids_are_unique_and_increasing(self):
+        rows = _rows([Message(role="user", content=str(i)) for i in range(5)])
+        ids = [r.id for r in rows]
+        self.assertEqual(ids, sorted(set(ids)))
+
+
+if __name__ == "__main__":
+    unittest.main()

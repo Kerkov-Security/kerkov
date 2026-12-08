@@ -35,7 +35,6 @@ from typing import (
 
 from rich.console import Console, Group
 from rich.markdown import Markdown
-from rich.markup import escape
 from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.text import Text
@@ -59,6 +58,7 @@ from kerkov.core.session.approval_rules import (
     render_call_string,
     split_write_content_lines,
 )
+from kerkov.core.tool_call_display import summarize_call, summarize_output
 from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
     METADATA_VALUE_MAX_CHARS,
     TOOL_OUTPUT_HEAD_CHARS,
@@ -105,6 +105,9 @@ _TOOL_ARTIFACT_KINDS = {
     "http": ArtifactKind.HTTP_RESPONSE,
 }
 WRITE_PREVIEW_MAX_LINES = 30
+_CALL_PREFIX = "→ "
+_OUTCOME_INDENT = "  "
+_PREVIEW_INDENT = "    "
 
 
 def _recalled_artifact_ref(tool_result: ToolResult) -> Optional[int]:
@@ -326,6 +329,22 @@ def looks_like_deferred_execution(content: str) -> bool:
     return any(marker in lowered for marker in markers)
 
 
+def format_cache_share(usage: TokenUsage) -> str:
+    """Render the cached part of a prompt, e.g. ` (9600 cached, 96%)`."""
+    if not usage.cache_reported:
+        return ""
+    share = usage.cache_read_tokens * 100 // max(usage.prompt_tokens, 1)
+    return f" ({usage.cache_read_tokens} cached, {share}%)"
+
+
+def cache_miss_message(dropped_tokens: int) -> str:
+    return (
+        f"Cache read dropped: {dropped_tokens} fewer prompt tokens came from the "
+        "provider's cache than on the previous call. Possible causes include an "
+        "expired cache entry or a change early in the prompt."
+    )
+
+
 class OutputSink(ABC):
     """Where the loop's narration is delivered."""
 
@@ -397,6 +416,9 @@ class OutputSink(ABC):
     def token_usage(self, usage: Optional[TokenUsage]) -> None:
         """Report per-turn token usage."""
         pass
+
+    def cache_miss(self, dropped_tokens: int) -> None:
+        """A call read `dropped_tokens` fewer cached tokens than the call before."""
 
     def iteration_start(self, n: int) -> None:
         """A new loop iteration is beginning (1-based)."""
@@ -573,20 +595,15 @@ class ConsoleSink(OutputSink):
         self._console.print()
 
     def tool_start(self, tool_name: str, params: dict) -> None:
+        width = self._console.width - len(_CALL_PREFIX)
+        self._print_line(_CALL_PREFIX + summarize_call(tool_name, params, width))
         if tool_name == "write":
-            self._render_write_start(params)
-            return
+            self._render_write_preview(params)
 
-        call = escape(f"{tool_name}({params})")
-        self._console.print(f"[dim]→ Executing: {call}[/dim]")
-
-    def _render_write_start(self, params: dict) -> None:
+    def _render_write_preview(self, params: dict) -> None:
         file_path = str(params.get("file_path", "<unknown>"))
         content = str(params.get("content", ""))
         lines = split_write_content_lines(content)
-
-        call = escape(render_call_string("write", params))
-        self._console.print(f"[dim]→ Executing: {call}[/dim]")
         if not lines:
             return
 
@@ -614,22 +631,36 @@ class ConsoleSink(OutputSink):
         )
 
     def tool_succeeded(self, tool_name: str, result: ToolResult) -> None:
-        self._console.print("[dim green]✓ Command executed[/dim green]")
-        if result.output:
-            trimmed = escape(result.output[:1000])
-            suffix = "..." if len(result.output) > 1000 else ""
-            self._console.print(f"[dim]{trimmed}{suffix}[/dim]")
+        output = result.output or ""
+        status = "✓ done"
+        if output:
+            status += f" · {format_bytes(len(output.encode('utf-8')))}"
+        self._print_outcome(status, "dim green", output)
 
     def tool_failed(self, tool_name: str, result: ToolResult) -> None:
-        self._console.print(f"[dim red]✗ Error: {escape(str(result.error))}[/dim red]")
+        self._print_outcome("✗ failed", "dim red", str(result.error or ""))
+
+    def _print_outcome(self, status: str, style: str, body: str) -> None:
+        self._print_line(_OUTCOME_INDENT + status, style)
+        width = self._console.width - len(_PREVIEW_INDENT)
+        for line in summarize_output(body, width):
+            self._print_line(_PREVIEW_INDENT + line)
+
+    def _print_line(self, line: str, style: str = "dim") -> None:
+        # A Text renderable is neither parsed as markup nor auto-highlighted,
+        # and cropping by cells keeps wide characters from wrapping the line.
+        self._console.print(Text(line, style=style), no_wrap=True, overflow="ellipsis")
 
     def token_usage(self, usage: Optional[TokenUsage]) -> None:
         if usage:
             self._console.print(
-                f"[dim]Tokens: {usage.prompt_tokens} in, "
+                f"[dim]Tokens: {usage.prompt_tokens} in{format_cache_share(usage)}, "
                 f"{usage.completion_tokens} out, "
                 f"{usage.total_tokens} total[/dim]"
             )
+
+    def cache_miss(self, dropped_tokens: int) -> None:
+        self._console.print(f"[yellow]{cache_miss_message(dropped_tokens)}[/yellow]")
 
 
 class QuietSink(OutputSink):
@@ -1036,10 +1067,6 @@ class ConversationEngine:
             session.output.assistant_text(response.content)
 
         assert response.tool_calls is not None
-        tool_names = [tc.tool_name for tc in response.tool_calls]
-        session.output.info(
-            f"→ Executing {len(response.tool_calls)} tool(s): {', '.join(tool_names)}"
-        )
 
         self._append(
             session,
@@ -1398,15 +1425,16 @@ class ConversationEngine:
         """Build the message list sent to the provider.
 
         Placement of the mutable ledger block depends on the provider. Providers
-        that cache a stable prompt prefix (`caches_prompt_prefix`, currently only
-        Anthropic) get the ledger at the *tail*, after the conversation, so it
-        stays out of the cached prefix and only the small ledger tail is re-sent
-        uncached each turn. This trades the ledger's head-position salience for
-        recency-position salience — a deliberate change from the historical
-        "high-priority working state before the history" placement, made to keep
-        the cache prefix stable. Every other provider keeps the ledger high (just
-        under the base system prompt), where it is most salient and where a
-        trailing system block would risk a consecutive same-role turn.
+        that cache a stable prompt prefix (`caches_prompt_prefix`: every hosted
+        provider except Gemini) get the ledger at the *tail*, after the
+        conversation, so it stays out of the cached prefix and only the small
+        ledger tail is re-sent uncached each turn. This trades the ledger's
+        head-position salience for recency-position salience — a deliberate
+        change from the historical "high-priority working state before the
+        history" placement, made to keep the cache prefix stable. Ollama and
+        Gemini keep the ledger high (just under the base system prompt), where it
+        is most salient and where a trailing system block would risk a
+        consecutive same-role turn.
 
         Transient prompts (non-interactive nudge, verbosity) always append at the
         end. Neither the ledger nor transient prompts are written into `history`.
@@ -1467,6 +1495,15 @@ class ConversationEngine:
             session.token_tracker.record_usage(
                 usage.prompt_tokens, usage.completion_tokens
             )
+            if usage.cache_reported:
+                model_key = (
+                    f"{provider_name(session.provider)}/{session.provider.model}"
+                )
+                dropped = session.token_tracker.record_cache_read(
+                    model_key, usage.cache_read_tokens
+                )
+                if dropped:
+                    session.output.cache_miss(dropped)
 
     def _update_engagement_summary(self, session: LoopSession) -> None:
         """Set the engagement summary to the first user message (truncated)."""
@@ -1512,6 +1549,10 @@ class ConversationEngine:
         session.history[:] = updated_history
         session.compaction_warning_shown = False
         session.compaction_stalled_warning_shown = False
+        if session.token_tracker is not None:
+            # The rewritten history cannot match the cached prefix, so the next
+            # call's smaller cache read is expected, not a miss worth reporting.
+            session.token_tracker.forget_cache_read()
         tokens = (
             session.token_tracker.total_tokens
             if session.token_tracker is not None

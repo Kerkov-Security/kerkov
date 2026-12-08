@@ -16,7 +16,11 @@ from kerkov.core.cancellable_task import EventInterrupt
 from kerkov.core.compliance.review import ReviewEvidence
 from kerkov.core.process.subprocess_support import ensure_subprocess_support
 from kerkov.web.runtime.agents import AGENT_REQUESTS
-from kerkov.web.runtime.compliance import list_runs, read_evidence, review_saved_run
+from kerkov.web.runtime.compliance import (
+    list_runs,
+    read_compliance_details,
+    read_evidence,
+)
 from kerkov.web.runtime.engagements import ENGAGEMENT_REQUESTS
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.htb import handle_htb_message
@@ -70,6 +74,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         self._browser_task: Optional[asyncio.Task[None]] = None
         self._project_tasks: set[asyncio.Task[None]] = set()
         self._compliance_review_task: Optional[asyncio.Task[None]] = None
+        self._pending_compliance_reviews: dict[str, dict[str, Any]] = {}
         self._review_evidence = ReviewEvidence()
 
         if not self._has_valid_access_token():
@@ -82,6 +87,14 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         self.session = await asyncio.to_thread(WebKerkovSession, self.bus)
         self._drain_task = asyncio.create_task(self._drain_events())
         await self.session.initialize()
+
+    async def _run_compliance_reviews(self, content: dict[str, Any]) -> None:
+        assert self.session is not None
+        await read_compliance_details(self.session, content, self._review_evidence)
+        while self._pending_compliance_reviews:
+            event_type = next(iter(self._pending_compliance_reviews))
+            pending = self._pending_compliance_reviews.pop(event_type)
+            await read_compliance_details(self.session, pending, self._review_evidence)
 
     async def disconnect(self, close_code: int) -> None:
         project_tasks = tuple(self._project_tasks)
@@ -300,7 +313,24 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             "compliance.projects",
             "compliance.project.validate",
             "compliance.project.cached",
+            "compliance.custom.save",
+            "compliance.fixes",
+            "compliance.fix.review",
         }:
+            if event_type == "compliance.custom.save" and (
+                self._engagement_mutation_pending()
+                or self._provider_mutation_pending()
+                or (self._message_task is not None and not self._message_task.done())
+            ):
+                self.bus.emit(
+                    event_type,
+                    {
+                        "context_id": content.get("context_id"),
+                        "request_id": content.get("request_id"),
+                        "detail": "Wait for current work to finish and try again.",
+                    },
+                )
+                return
             if len(self._project_tasks) >= 2:
                 self.bus.emit(
                     event_type,
@@ -324,7 +354,14 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             await read_evidence(self.session, content)
             return
 
-        if event_type in ("compliance.control", "compliance.export"):
+        if event_type in (
+            "compliance.ansible.check",
+            "compliance.control",
+            "compliance.controls",
+            "compliance.datastream.inspect",
+            "compliance.fix.plan",
+            "compliance.export",
+        ):
             request_id = content.get("request_id")
             if (
                 not isinstance(request_id, str)
@@ -336,18 +373,10 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                 self._compliance_review_task is not None
                 and not self._compliance_review_task.done()
             ):
-                self.bus.emit(
-                    event_type,
-                    {
-                        "context_id": content["context_id"],
-                        "run_id": content.get("run_id"),
-                        "request_id": request_id,
-                        "detail": "A compliance review is still running. Wait and retry.",
-                    },
-                )
+                self._pending_compliance_reviews[event_type] = content
             else:
                 self._compliance_review_task = asyncio.create_task(
-                    review_saved_run(self.session, content, self._review_evidence)
+                    self._run_compliance_reviews(content)
                 )
             return
 
