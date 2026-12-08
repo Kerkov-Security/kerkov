@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import signal
 import subprocess
 import unittest
 from pathlib import Path
@@ -615,6 +616,50 @@ class ResumeTest(unittest.TestCase):
                     )
 
                 _run([], body)
+
+    def test_ctrl_c_in_the_editor_leaves_kerkov_running(self):
+        outer_interrupts: list[int] = []
+
+        def outer_handler(signum, frame):
+            outer_interrupts.append(signum)
+
+        def interrupted_editor(*args, **kwargs):
+            signal.raise_signal(signal.SIGINT)
+            raise subprocess.CalledProcessError(-signal.SIGINT, ["editor"])
+
+        async def body(app, host, pilot):
+            driver = app._driver
+            previous = signal.signal(signal.SIGINT, outer_handler)
+            try:
+                with (
+                    patch.object(
+                        type(driver),
+                        "can_suspend",
+                        new_callable=PropertyMock,
+                        return_value=True,
+                    ),
+                    patch.object(driver, "suspend_application_mode"),
+                    patch.object(driver, "resume_application_mode") as resume,
+                    patch(
+                        "kerkov.cli.external_prompt_delegate._resolve_editor",
+                        return_value=["editor"],
+                    ),
+                    patch(
+                        "kerkov.tui.runtime.host.subprocess.run",
+                        side_effect=interrupted_editor,
+                    ),
+                ):
+                    await host.submit("/prompt")
+                    await _wait_idle(app, pilot)
+                    resume.assert_called_once_with()
+                self.assertEqual([], outer_interrupts)
+                self.assertIs(outer_handler, signal.getsignal(signal.SIGINT))
+            finally:
+                signal.signal(signal.SIGINT, previous)
+            self.assertTrue(any("Editor" in text for text in _notice_texts(app)))
+            self.assertTrue(app.is_running)
+
+        _run([], body)
 
     def test_editor_without_terminal_handoff_reports_and_sends_nothing(self):
         async def body(app, host, pilot):

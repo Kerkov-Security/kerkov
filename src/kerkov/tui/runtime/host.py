@@ -9,8 +9,12 @@ handoff, so slash command handlers written for the CLI keep working unchanged.
 
 from __future__ import annotations
 
+import signal
 import subprocess
-from typing import TYPE_CHECKING, Optional
+import threading
+from contextlib import contextmanager
+from types import FrameType
+from typing import TYPE_CHECKING, Iterator, Optional
 
 from rich.console import RenderableType
 from rich.markup import escape
@@ -57,6 +61,29 @@ if TYPE_CHECKING:
     from kerkov.tui.app import KerkovTui
 
 logger = get_logger("TuiHost")
+
+
+def _ignore_sigint(signum: int, frame: Optional[FrameType]) -> None:
+    """Swallow a Ctrl+C meant for the editor."""
+
+
+@contextmanager
+def _sigint_left_to_the_editor() -> Iterator[None]:
+    """Keep Kerkov running when Ctrl+C interrupts the editor it handed off to.
+
+    The suspended terminal delivers SIGINT to the whole foreground process
+    group, Kerkov included. A Python handler, unlike `SIG_IGN`, is reset to the
+    default when the editor starts, so the editor itself stays interruptible.
+    """
+    previous = signal.getsignal(signal.SIGINT)
+    if threading.current_thread() is not threading.main_thread() or previous is None:
+        yield
+        return
+    signal.signal(signal.SIGINT, _ignore_sigint)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
 
 class TuiHost(KerkovCLI):
@@ -111,7 +138,7 @@ class TuiHost(KerkovCLI):
             return
         failure: Optional[Exception] = None
         try:
-            with self.app.suspend():
+            with self.app.suspend(), _sigint_left_to_the_editor():
                 # Blocking the loop on purpose: nothing may draw while the editor
                 # owns the terminal, so running agents pause until it exits.
                 try:
