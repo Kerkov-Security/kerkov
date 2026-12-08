@@ -2,7 +2,8 @@
 
 Opening this view is what attaching means in the TUI: focus moves to the
 agent, so its tool calls can be reviewed (`ctrl+r`) and typed text is queued
-for it. `esc` returns to the main conversation, detaching.
+for it; slash commands still run as commands. `esc` returns to the main
+conversation, detaching.
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ from textual.containers import Vertical
 from textual.widgets import Input, Log, Static
 
 from kerkov.agents.agent_session import AgentSession
+from kerkov.core.commands.intents import Intent
+from kerkov.core.commands.parser import parse
 from kerkov.tui.runtime.agents import send_to_agent
 from kerkov.tui.runtime.store import StoreEvent, TranscriptStore
 from kerkov.tui.widgets.approval import ApprovalPrompt
@@ -207,6 +210,12 @@ class AgentView(Vertical):
         if event.input.id != "agent-input":
             return
         event.stop()
+        if parse(event.value).intent is not Intent.CHAT:
+            # Commands run as at the main prompt, so `/back` keeps working while
+            # attached; they change the view themselves when they need to.
+            if self.app.submit_text(event.value, show_session=False):
+                event.input.value = ""
+            return
         session = self.session
         if session is None:
             return
