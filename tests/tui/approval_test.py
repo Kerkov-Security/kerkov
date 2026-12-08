@@ -130,6 +130,18 @@ class CallTextTest(unittest.TestCase):
         text = call_text(_create_mock_request("exec", {"command": "ls\nrm -rf /"}))
         self.assertIn("ls\\nrm -rf /", text.plain)
 
+    def test_a_literal_backslash_n_reads_differently_from_a_newline(self):
+        newline = call_text(_create_mock_request("exec", {"command": "a\nb"})).plain
+        literal = call_text(_create_mock_request("exec", {"command": "a\\nb"})).plain
+        self.assertNotEqual(newline, literal)
+        self.assertEqual(newline, "exec\ncommand  a\\nb")
+        self.assertEqual(literal, "exec\ncommand  a\\\\nb")
+
+    def test_nested_strings_keep_newlines_and_backslashes_apart(self):
+        newline = call_text(_create_mock_request("http", {"headers": {"X": "a\nb"}}))
+        literal = call_text(_create_mock_request("http", {"headers": {"X": "a\\nb"}}))
+        self.assertNotEqual(newline.plain, literal.plain)
+
     def test_write_keeps_its_summary_without_the_payload(self):
         params = {"file_path": "notes.md", "content": "secret body"}
         text = call_text(_create_mock_request("write", params)).plain

@@ -56,6 +56,18 @@ class MultiLineTest(unittest.TestCase):
         _run(_create_mock_app(submit_handler=submit), body)
         self.assertEqual(sent, ["first\nsecond"])
 
+    def test_a_new_line_replaces_the_selection(self):
+        async def body(app, pilot):
+            await pilot.press(*"draft", "shift+left", "shift+left")
+            field = app.active_prompt.input
+            self.assertEqual(field.selected_text, "ft")
+            await pilot.press("ctrl+j")
+            self.assertEqual(app.active_prompt.text, "dra\n")
+            self.assertEqual(field.selected_text, "")
+            self.assertEqual(field.cursor_location, (1, 0))
+
+        _run(_create_mock_app(), body)
+
     def test_ctrl_v_pastes_the_system_clipboard(self):
         async def body(app, pilot):
             await pilot.press("ctrl+v")

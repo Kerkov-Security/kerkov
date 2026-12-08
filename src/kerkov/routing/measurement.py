@@ -139,25 +139,30 @@ def _add_totals(target: dict, source: dict) -> None:
         target["call_outcomes"][status] = target["call_outcomes"].get(status, 0) + count
 
 
-def _read_events(path: Path) -> tuple[list[dict], bool]:
+def _read_records(path: Path) -> list[Optional[dict]]:
+    """Every non-blank line in order, with None for each one that cannot be read."""
     if not path.exists():
-        return [], False
-    events = []
-    complete = True
+        return []
+    records: list[Optional[dict]] = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
-            complete = False
-            continue
+            event = None
         if not isinstance(event, dict) or event.get("version") != 1:
-            complete = False
-            continue
-        if event.get("type") == "measurement_gap":
-            complete = False
-        events.append(event)
+            event = None
+        records.append(event)
+    return records
+
+
+def _read_events(path: Path) -> tuple[list[dict], bool]:
+    records = _read_records(path)
+    events = [event for event in records if event is not None]
+    complete = len(events) == len(records) and not any(
+        event.get("type") == "measurement_gap" for event in events
+    )
     complete &= bool(
         events
         and events[0].get("type") == "measurement_start"
@@ -170,12 +175,12 @@ def last_context_tokens(store_dir: Path, engagement_id: str) -> Optional[int]:
     """The conversation's size after its latest completion, as usage recorded it.
 
     None when that is unknown: no completion recorded, usage unavailable for
-    the latest one, or a compaction or a gap in the record since, either of
-    which leaves the recorded size out of date.
+    the latest one, or an unreadable record, a compaction or a gap in the
+    record since, any of which leaves the recorded size out of date.
     """
-    events, _ = _read_events(store_dir / "usage" / f"{engagement_id}.jsonl")
-    for event in reversed(events):
-        if event.get("type") == "measurement_gap":
+    records = _read_records(store_dir / "usage" / f"{engagement_id}.jsonl")
+    for event in reversed(records):
+        if event is None or event.get("type") == "measurement_gap":
             return None
         if event.get("type") != "model_call":
             continue

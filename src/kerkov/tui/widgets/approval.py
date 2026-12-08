@@ -226,11 +226,12 @@ def _value_lines(value: Any) -> list[str]:
     """Display lines for one argument, every control character escaped.
 
     Strings stay on one line, so a newline in a command shows as `\\n` rather
-    than pushing the rest of it out of view. Nested values are indented JSON,
+    than pushing the rest of it out of view, and backslashes are doubled so a
+    literal `\\n` still reads differently. Nested values are indented JSON,
     whose own escaping keeps their strings on one line too.
     """
     if isinstance(value, str):
-        return [escape_display_controls(value)]
+        return [escape_display_controls(value.replace("\\", "\\\\"))]
     indent = 2 if isinstance(value, (dict, list)) else None
     rendered = json.dumps(value, ensure_ascii=False, indent=indent, default=str)
     return [escape_display_controls(line) for line in rendered.split("\n")]

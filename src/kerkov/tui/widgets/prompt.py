@@ -57,7 +57,7 @@ class PromptInput(TextArea):
         elif event.key in NEWLINE_KEYS:
             event.stop()
             event.prevent_default()
-            self.insert("\n")
+            self._replace_selection("\n")
 
     async def _on_paste(self, event: events.Paste) -> None:
         event.stop()
@@ -68,7 +68,10 @@ class PromptInput(TextArea):
         self._insert_pasted(paste_text(self.app))
 
     def _insert_pasted(self, text: str) -> None:
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        self._replace_selection(text.replace("\r\n", "\n").replace("\r", "\n"))
+
+    def _replace_selection(self, text: str) -> None:
+        """Put `text` in place of the selection, as typing does."""
         if self.read_only or not text:
             return
         if result := self._replace_via_keyboard(text, *self.selection):

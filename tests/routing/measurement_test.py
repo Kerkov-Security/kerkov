@@ -80,6 +80,18 @@ def test_last_context_is_unknown_after_a_compaction_or_without_usage(tmp_path):
     assert last_context_tokens(tmp_path, "never-recorded") is None
 
 
+def test_last_context_is_unknown_after_a_truncated_record(tmp_path):
+    store = _store(tmp_path)
+    _call(store, _usage(300, 40))
+    sidecar = tmp_path / "usage" / f"{store.engagement_id}.jsonl"
+    with sidecar.open("a", encoding="utf-8") as handle:
+        handle.write('{"version": 1, "type": "model_call", "usage": {"prompt_\n')
+    assert last_context_tokens(tmp_path, store.engagement_id) is None
+
+    _call(store, _usage(500, 60))
+    assert last_context_tokens(tmp_path, store.engagement_id) == 560
+
+
 def test_cumulative_tree_includes_main_and_nested_agents_once(tmp_path):
     root = _store(tmp_path)
     child = _store(tmp_path, root.engagement_id, "SMALL")
