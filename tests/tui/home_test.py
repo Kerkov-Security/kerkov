@@ -190,6 +190,20 @@ class HomeLayoutTest(unittest.TestCase):
 
         _run_app(body, size=(60, 16))
 
+    def test_tiny_terminals_drop_the_logo_too(self):
+        for size in ((80, 10), (40, 12)):
+            with self.subTest(size=size):
+
+                async def body(app, pilot):
+                    home = app.query_one(HomeView)
+                    self.assertTrue(home.has_class("-tiny"))
+                    self.assertFalse(home.query_one(".home-logo").display)
+                    prompt = app.active_prompt.input
+                    self.assertTrue(prompt.region.height > 0)
+                    self.assertLessEqual(prompt.region.bottom, app.size.height)
+
+                _run_app(body, size=size)
+
     def test_mode_changes_redraw_the_portrait(self):
         async def body(app, pilot):
             portrait = app.query_one("#home-portrait", Portrait)

@@ -46,6 +46,9 @@ RECENT_TITLE_WIDTH = 30
 PORTRAIT_MIN_WIDTH = 100
 PORTRAIT_MIN_HEIGHT = 30
 SHORT_HEIGHT = 22
+# Smaller still, the logo goes too, leaving room for startup notices.
+TINY_HEIGHT = 18
+TINY_WIDTH = 50
 SPLASH_PORTRAIT_MIN_HEIGHT = 24
 
 SPLASH_MIN_SECONDS = 0.9
@@ -334,6 +337,12 @@ class HomeView(Vertical):
     HomeView.-short .home-tagline, HomeView.-short RecentEngagements {{
         display: none;
     }}
+    HomeView.-tiny .home-logo, HomeView.-tiny .home-tagline {{
+        display: none;
+    }}
+    HomeView.-tiny Briefing {{
+        margin-top: 0;
+    }}
     """
 
     def __init__(self, *, splash: bool = False, **kwargs: object) -> None:
@@ -380,6 +389,7 @@ class HomeView(Vertical):
             width < PORTRAIT_MIN_WIDTH or height < PORTRAIT_MIN_HEIGHT, "-no-portrait"
         )
         self.set_class(height < SHORT_HEIGHT, "-short")
+        self.set_class(height < TINY_HEIGHT or width < TINY_WIDTH, "-tiny")
 
     @property
     def prompt(self) -> PromptBox:
