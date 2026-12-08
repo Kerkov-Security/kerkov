@@ -35,6 +35,7 @@ def _emit_every_buffered_call(sink: BufferingSink) -> list:
     sink.tool_succeeded("exec", result)
     sink.tool_failed("exec", failure)
     sink.token_usage(usage)
+    sink.cache_miss(4096)
     sink.final("done")
     sink.end_turn()
     return [
@@ -48,6 +49,7 @@ def _emit_every_buffered_call(sink: BufferingSink) -> list:
         ("tool_succeeded", ("exec", result)),
         ("tool_failed", ("exec", failure)),
         ("token_usage", (usage,)),
+        ("cache_miss", (4096,)),
         ("final", ("done",)),
         ("end_turn", ()),
     ]

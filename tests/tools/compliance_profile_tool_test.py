@@ -80,3 +80,20 @@ def test_shared_tool_can_prepare_and_refresh_selected_project(tmp_path):
         assert result.metadata["profile"] == "/cache/project"
     finally:
         reset_current_workspace(token)
+
+
+def test_listing_exposes_pinned_fix_ids_without_fetching(tmp_path):
+    projects = _create_mock_projects()
+    tool = ComplianceProfileTool(
+        config=ConfigManager(
+            execution_enabled=False, compliance_projects_dir=str(tmp_path)
+        ),
+        projects=projects,
+    )
+    result = asyncio.run(tool.execute({"action": "list"}))
+    assert result.success
+    ids = {item["id"] for item in result.metadata["community_fix_catalog"]}
+    assert {"os_hardening", "pci-dss-rhel9"} <= ids
+    projects.remote.validate.assert_not_called()
+    projects.prepare.assert_not_called()
+    assert not tool.approval_scope({"action": "import_fix"}).saveable

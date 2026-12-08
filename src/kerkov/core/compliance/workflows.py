@@ -10,11 +10,12 @@ import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from kerkov.core.automation.profiles import confined_path
+from kerkov.core.compliance.custom_profiles import CustomProfileRef
 from kerkov.core.private_files import prepare_private_parent
 from kerkov.tools.ansible_tool import AnsibleParams
 from kerkov.tools.compliance_scan_tool import ComplianceScanParams
@@ -30,11 +31,17 @@ class WorkflowRequest(BaseModel):
     action: Literal["assess", "preview", "apply"]
     resource_id: int = Field(gt=0, strict=True)
     baseline_id: str | None = Field(default=None, max_length=64)
+    scap_preset_id: str | None = Field(default=None, max_length=64)
+    custom_profile: CustomProfileRef | None = None
     scan: ComplianceScanParams
     remediation: AnsibleParams | None = None
     bootstrap_python: bool = False
     preview_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     assessment_of: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    scap_fixes_of: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    scap_rule_ids: (
+        list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_.:-]{1,512}$")]] | None
+    ) = Field(default=None, min_length=1, max_length=2048)
 
     def scan_settings(self) -> dict[str, Any]:
         settings = self.scan.model_dump(exclude={"timeout_seconds", "max_controls"})
@@ -44,6 +51,14 @@ class WorkflowRequest(BaseModel):
 
     def signature(self) -> str:
         data = self.model_dump(exclude={"action", "preview_id", "assessment_of"})
+        for key in (
+            "scap_preset_id",
+            "custom_profile",
+            "scap_fixes_of",
+            "scap_rule_ids",
+        ):
+            if data[key] is None:
+                data.pop(key)
         data["scan"] = self.scan_settings()
         if data["remediation"]:
             data["remediation"].pop("check", None)
@@ -159,6 +174,11 @@ def control_comparison(record: dict[str, Any]) -> list[dict[str, Any]]:
             **after.get(key, before.get(key, {})),
             "before": before.get(key, {}).get("status", "unassessed"),
             "after": after.get(key, {}).get("status", "unassessed"),
+            **{
+                f"{phase}_xccdf_result": control["xccdf_result"]
+                for phase, rows in (("before", before), ("after", after))
+                if (control := rows.get(key)) and "xccdf_result" in control
+            },
         }
         for key in dict.fromkeys([*before, *after])
     ]

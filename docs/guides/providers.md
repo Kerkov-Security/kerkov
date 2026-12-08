@@ -72,8 +72,22 @@ Use a browser on the same computer as Kerkov to receive the local callback.
 - **NVIDIA NIM**, **OpenRouter**, and **DeepSeek** each have a `*_BASE_URL`
   override for self-hosted or proxied endpoints. OpenRouter also accepts
   `OPENROUTER_HTTP_REFERER` and `OPENROUTER_APP_TITLE` for app attribution.
+  Claude (`anthropic/…`) and the Qwen models OpenRouter lists for explicit
+  caching (`qwen/qwen3-max`, `qwen/qwen-plus`, `qwen/qwen3.6-plus`,
+  `qwen/qwen3-coder-plus`, `qwen/qwen3-coder-flash`) cache only behind
+  explicit breakpoints, so Kerkov marks the system prompt and the end of the
+  conversation; for Claude it sends the findings ledger as user text after
+  them, while workflow instructions keep the system role. Other OpenRouter models, including dated Qwen snapshots, are sent
+  unchanged, and so is every request to a custom `OPENROUTER_BASE_URL`.
 - **Codex** uses OAuth rather than a key; static client configuration lives in
   `config/codex.json` (copy from `config/codex.example.json`).
+- **Anthropic**: Claude Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5 and
+  the Fable and Mythos models reject a temperature, so Kerkov omits it for them,
+  including on compaction calls. Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable and
+  Mythos 5.1 and later tie each thinking block to the conversation before it.
+  Kerkov moves its per-turn ledger and prompts forward each request, so when the
+  API rejects the replayed blocks Kerkov retries once with mismatched blocks
+  dropped and keeps dropping them for that model for the rest of the session.
 
 ## Context budget
 
@@ -82,3 +96,25 @@ per-response output by `MAX_RESPONSE_TOKENS`; compaction runs at
 `COMPACTION_THRESHOLD_PCT` (65%) of the budget. Raise these for longer
 conversations, within the selected model's limits and your cost budget. What
 survives compaction is covered under [Memory](memory.md).
+
+## Prompt caching
+
+Every call re-sends the whole conversation. Providers that cache prompts read
+an unchanged start of the prompt from their cache, which bills those tokens at
+a fraction of the input price and returns the first token sooner. It changes
+cost and speed, not what the model sees or how large the context is.
+
+Each turn's token line shows the cached share when the provider reports it,
+for example `Tokens: 98412 in (96100 cached, 97%), 640 out, 99052 total`; the
+web console shows it as **Cached** under **Session context**. Providers that
+do not report cache reads (Ollama, and OpenAI-compatible servers that omit
+`prompt_tokens_details.cached_tokens`) show the plain line or **Not reported**,
+never zero. `/usage` totals cache reads and writes for an engagement.
+
+When a call reads markedly fewer tokens from the cache than the previous call
+to the same model, Kerkov reports that the **cache read dropped** and by how
+many tokens. The report states the observed drop, not its cause or its cost:
+a change early in the prompt or an expired cache entry (providers keep cached
+prefixes only for a few minutes without use) can produce it, and the call's
+token line shows how much of the prompt was still cached. The call after a compaction is not reported, since compaction
+rewrites history by design.

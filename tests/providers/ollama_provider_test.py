@@ -202,3 +202,9 @@ def test_model_catalog_failure_hides_endpoint_userinfo_path_and_query(monkeypatc
         "Couldn't reach Ollama at https://ollama.internal:8443 (connection refused)."
     )
     assert caught.value.__cause__ is None
+
+
+def test_ledger_stays_high_without_a_verified_prefix_cache():
+    provider = OllamaProvider("http://localhost:11434", "selected-model")
+
+    assert provider.caches_prompt_prefix is False

@@ -150,7 +150,7 @@ class AnsibleToolTest(unittest.TestCase):
             self.assertFalse(result.success)
         self.assertEqual(len(self.executor.calls), 1)
 
-    def test_failed_and_unreachable_hosts_remain_visible(self):
+    def test_unreachable_host_remains_visible(self):
         self.executor.summary["hosts"] = {
             "first": _recap(),
             "second": _recap(unreachable=1),
@@ -162,6 +162,18 @@ class AnsibleToolTest(unittest.TestCase):
         self.assertEqual(payload["hosts"][0]["host"], "second")
         self.assertEqual(payload["totals"]["unreachable"], 1)
         self.assertEqual(payload["exit_code"], 4)
+        self.assertEqual(
+            result.error, "Ansible reported 1 unreachable result. See the saved log."
+        )
+
+    def test_failed_task_error_reports_the_failure_count(self):
+        self.executor.summary["hosts"] = {"first": _recap(failures=1)}
+        self.executor.result = CommandResult(2)
+        result = asyncio.run(self.tool.execute(self.params))
+        self.assertFalse(result.success)
+        self.assertEqual(
+            result.error, "Ansible reported 1 failed task. See the saved log."
+        )
 
     def test_default_recap_fits_engine_output_limit(self):
         self.executor.summary["hosts"] = {
@@ -424,7 +436,7 @@ class AnsibleToolTest(unittest.TestCase):
 
 
 class AnsibleBinarySmokeTest(unittest.TestCase):
-    def test_real_playbook_returns_two_local_host_recaps_and_hides_no_log(self):
+    def test_real_playbook_reports_changes_and_hides_no_log(self):
         binary = ansible_binary()
         if binary is None:
             self.skipTest("ansible-playbook is not installed")
@@ -447,6 +459,17 @@ class AnsibleBinarySmokeTest(unittest.TestCase):
   tasks:
     - name: Verify local execution
       ansible.builtin.ping:
+    - name: Preview named task
+      ansible.builtin.debug:
+        msg: private-module-output
+      changed_when: true
+      when: inventory_hostname == 'first'
+    - name: sensitive changed task name
+      no_log: true
+      ansible.builtin.debug:
+        msg: hidden-module-output
+      changed_when: true
+      when: inventory_hostname == 'second'
     - name: sensitive task name
       no_log: true
       ansible.builtin.fail:
@@ -460,6 +483,7 @@ class AnsibleBinarySmokeTest(unittest.TestCase):
                         {
                             "playbook": "tasks.yml",
                             "inventory": "hosts.json",
+                            "check": True,
                             "timeout_seconds": 30,
                         }
                     )
@@ -471,4 +495,19 @@ class AnsibleBinarySmokeTest(unittest.TestCase):
             self.assertEqual(payload["host_count"], 2, result.error)
             self.assertEqual(payload["totals"]["failures"], 1)
             self.assertEqual(payload["failed_tasks"][0]["task"], "[no_log]")
-            self.assertNotIn("secret-value-must-not-escape", result.output)
+            self.assertEqual(payload["totals"]["changed"], 2)
+            self.assertNotIn("changed_tasks", payload)
+            self.assertCountEqual(
+                result.metadata["changed_tasks"],
+                [
+                    {"host": "first", "task": "Preview named task"},
+                    {"host": "second", "task": "[no_log]"},
+                ],
+            )
+            for secret in (
+                "secret-value-must-not-escape",
+                "private-module-output",
+                "sensitive changed task name",
+                "hidden-module-output",
+            ):
+                self.assertNotIn(secret, result.output)

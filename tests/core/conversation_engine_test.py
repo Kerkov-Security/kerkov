@@ -41,6 +41,7 @@ from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
 from kerkov.core.knowledge_base.models import ArtifactKind, LedgerSection
 from kerkov.core.tool_output import split_tool_output
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
+from kerkov.providers.base_provider import provider_name
 from kerkov.tools.base_tool import (
     BaseTool,
     ToolParams,
@@ -63,6 +64,10 @@ class _RecordingSink(QuietSink):
         self.tool_failed_calls: List[str] = []
         self.final_calls: List[str] = []
         self.warning_calls: List[str] = []
+        self.cache_miss_calls: List[int] = []
+
+    def cache_miss(self, dropped_tokens: int) -> None:
+        self.cache_miss_calls.append(dropped_tokens)
 
     def tool_succeeded(self, tool_name: str, result: ToolResult) -> None:
         super().tool_succeeded(tool_name, result)
@@ -509,6 +514,40 @@ class CompactionTest(unittest.TestCase):
             )
         )
 
+    def test_compaction_forgets_the_cache_baseline(self):
+        tracker = TokenTracker()
+        tracker.total_tokens = 800
+        compactor = ContextCompactor(
+            token_tracker=tracker,
+            max_context_tokens=1000,
+            threshold_pct=0.65,
+            summary_reserve_tokens=200,
+        )
+        history = [Message(role="system", content="sys")] + [
+            Message(role="user" if i % 2 else "assistant", content=f"m{i}")
+            for i in range(1, 14)
+        ]
+        history.append(Message(role="user", content="latest"))
+        provider = _make_provider(
+            [
+                LLMResponse(
+                    content="final reply",
+                    model="test",
+                    usage=_cached_usage(prompt=800, read=700),
+                ),
+                LLMResponse(content="SUMMARY-TEXT", model="test"),
+            ]
+        )
+        session = _make_session(
+            provider, history=history, compactor=compactor, token_tracker=tracker
+        )
+
+        _run(ConversationEngine().run_loop(session))
+
+        # The post-compaction call reads far less cache by design: no miss.
+        model_key = f"{provider_name(provider)}/{provider.model}"
+        self.assertEqual(tracker.record_cache_read(model_key, 0), 0)
+
     def test_warns_once_when_over_threshold_but_nothing_compactable(self):
         tracker = TokenTracker()
         tracker.total_tokens = 800
@@ -615,6 +654,52 @@ class RecordUsageTest(unittest.TestCase):
 
         self.assertEqual(tracker.total_tokens, 50)
 
+    def _run_two_calls(self, first: TokenUsage, second: TokenUsage) -> _RecordingSink:
+        tool_turn = _tool_response("echo", {"text": "x"})
+        tool_turn.usage = first
+        provider = _make_provider(
+            [tool_turn, LLMResponse(content="done", model="test", usage=second)]
+        )
+        sink = _RecordingSink()
+        session = _make_session(
+            provider, tools=[_EchoTool()], token_tracker=TokenTracker(), output=sink
+        )
+        _run(ConversationEngine().run_loop(session))
+        return sink
+
+    def test_reports_a_cache_read_that_fell_between_calls(self):
+        sink = self._run_two_calls(
+            _cached_usage(prompt=60_000, read=50_000),
+            _cached_usage(prompt=61_000, read=1_000),
+        )
+
+        self.assertEqual(sink.cache_miss_calls, [49_000])
+
+    def test_growing_cache_reads_are_not_reported(self):
+        sink = self._run_two_calls(
+            _cached_usage(prompt=60_000, read=50_000),
+            _cached_usage(prompt=61_000, read=59_000),
+        )
+
+        self.assertEqual(sink.cache_miss_calls, [])
+
+    def test_unreported_cache_usage_is_never_a_miss(self):
+        sink = self._run_two_calls(
+            _cached_usage(prompt=60_000, read=50_000),
+            TokenUsage(prompt_tokens=61_000, total_tokens=61_000),
+        )
+
+        self.assertEqual(sink.cache_miss_calls, [])
+
+
+def _cached_usage(*, prompt: int, read: int) -> TokenUsage:
+    return TokenUsage(
+        prompt_tokens=prompt,
+        total_tokens=prompt,
+        cache_read_tokens=read,
+        cache_reported=True,
+    )
+
 
 class MaxResponseTokensTest(unittest.TestCase):
     def test_uses_configured_value_when_set(self):
@@ -676,6 +761,52 @@ class ConsoleSinkStatusTest(unittest.TestCase):
                 status.start.assert_called_once_with()
 
         self.assertIsNone(sink._active_status)
+
+
+class ConsoleSinkTokenUsageTest(unittest.TestCase):
+    def _render(self, call) -> str:
+        console = Console(file=io.StringIO(), width=200, color_system=None)
+        call(ConsoleSink(console))
+        return console.file.getvalue()
+
+    def test_reported_cache_reads_show_count_and_share(self):
+        usage = TokenUsage(
+            prompt_tokens=10_000,
+            completion_tokens=200,
+            total_tokens=10_200,
+            cache_read_tokens=9_600,
+            cache_reported=True,
+        )
+
+        output = self._render(lambda sink: sink.token_usage(usage))
+
+        self.assertIn("Tokens: 10000 in (9600 cached, 96%), 200 out", output)
+
+    def test_unreported_cache_keeps_the_plain_line(self):
+        usage = TokenUsage(prompt_tokens=10_000, total_tokens=10_000)
+
+        output = self._render(lambda sink: sink.token_usage(usage))
+
+        self.assertIn("Tokens: 10000 in, 0 out, 10000 total", output)
+        self.assertNotIn("cached", output)
+
+    def test_cache_miss_names_the_dropped_tokens(self):
+        output = " ".join(self._render(lambda sink: sink.cache_miss(49_000)).split())
+
+        self.assertIn("Cache read dropped: 49000 fewer prompt tokens", output)
+
+    def test_cache_miss_names_expiry_as_well_as_a_prompt_change(self):
+        output = " ".join(self._render(lambda sink: sink.cache_miss(49_000)).split())
+
+        self.assertIn("expired cache entry", output)
+        self.assertIn("change early in the prompt", output)
+        self.assertNotIn("Likely", output)
+
+    def test_cache_miss_states_the_drop_without_a_billing_claim(self):
+        output = " ".join(self._render(lambda sink: sink.cache_miss(4_000)).split())
+
+        self.assertNotIn("billed", output)
+        self.assertNotIn("full input rate", output)
 
 
 class ConsoleSinkMarkupTest(unittest.TestCase):

@@ -13,6 +13,34 @@ if TYPE_CHECKING:
 
 _ASSISTANT_BLOCK_TYPES = {"text", "thinking", "redacted_thinking", "tool_use"}
 
+# These models return a 400 for any non-default temperature, top_p or top_k.
+_MODELS_WITHOUT_SAMPLING_PARAMS = (
+    "claude-opus-4-7",
+    "claude-opus-4-8",
+    "claude-opus-5",
+    "claude-sonnet-5",
+    "claude-haiku-5",
+    "claude-fable",
+    "claude-mythos",
+)
+
+THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
+
+# The tail Kerkov appends to the last user turn (ledger, transient prompts) is
+# gone from that turn on the next request. Models that bind thinking blocks to
+# the exact conversation before them reject the replayed blocks with this text.
+_THINKING_BINDING_MISMATCH = "bound to a different conversation"
+
+
+def accepts_sampling_params(model: str) -> bool:
+    return not model.startswith(_MODELS_WITHOUT_SAMPLING_PARAMS)
+
+
+def _is_thinking_binding_mismatch(error: Exception) -> bool:
+    return isinstance(
+        error, anthropic.BadRequestError
+    ) and _THINKING_BINDING_MISMATCH in str(error)
+
 
 class AnthropicProvider(BaseLLMProvider):
 
@@ -28,6 +56,9 @@ class AnthropicProvider(BaseLLMProvider):
         self.client = anthropic.AsyncAnthropic(api_key=self.api_key)
         self._context_window_cache: Dict[str, Optional[int]] = {}
         self._max_output_cache: Dict[str, Optional[int]] = {}
+        # The model that rejected replayed thinking; requests to it drop
+        # mismatched blocks instead. A model switch leaves it behind.
+        self._drops_mismatched_thinking_for: Optional[str] = None
         self.logger.info(f"Initialized AnthropicProvider with model '{model}'")
 
     @property
@@ -49,19 +80,22 @@ class AnthropicProvider(BaseLLMProvider):
         )
 
         request = self._build_request(messages, temperature, max_tokens, tools)
-
         try:
-            async with self.client.messages.stream(**request) as stream:
-                if on_delta is not None:
-                    async for text in stream.text_stream:
-                        on_delta(text)
-                message = await stream.get_final_message()
-        except asyncio.CancelledError:
-            self.logger.info("Anthropic stream cancelled by user")
-            raise
-        except Exception as e:
-            self.logger.error(f"Anthropic API call failed: {e}")
-            raise
+            message = await self._stream_message(request, on_delta)
+        except anthropic.BadRequestError as e:
+            if self._drops_mismatched_thinking() or not _is_thinking_binding_mismatch(
+                e
+            ):
+                raise
+            # The 400 arrives before any text streams, so retrying cannot
+            # repeat output. Keep dropping for this model, as the API requires.
+            self.logger.warning(
+                f"{self.model} rejected replayed thinking blocks; dropping "
+                "mismatched blocks for the rest of this session"
+            )
+            self._drops_mismatched_thinking_for = self.model
+            request = self._build_request(messages, temperature, max_tokens, tools)
+            message = await self._stream_message(request, on_delta)
 
         content = ""
         tool_calls = []
@@ -91,6 +125,25 @@ class AnthropicProvider(BaseLLMProvider):
             tool_calls=tool_calls if tool_calls else None,
             raw_response=message,
         )
+
+    async def _stream_message(
+        self, request: Dict[str, Any], on_delta: Optional[Callable[[str], None]]
+    ) -> Any:
+        try:
+            async with self.client.messages.stream(**request) as stream:
+                if on_delta is not None:
+                    async for text in stream.text_stream:
+                        on_delta(text)
+                return await stream.get_final_message()
+        except asyncio.CancelledError:
+            self.logger.info("Anthropic stream cancelled by user")
+            raise
+        except Exception as e:
+            self.logger.error(f"Anthropic API call failed: {e}")
+            raise
+
+    def _drops_mismatched_thinking(self) -> bool:
+        return self._drops_mismatched_thinking_for == self.model
 
     def _build_request(
         self,
@@ -137,8 +190,14 @@ class AnthropicProvider(BaseLLMProvider):
             "system": system,
             "messages": anthropic_messages,
         }
-        if temperature is not None:
+        if temperature is not None and accepts_sampling_params(self.model):
             request["temperature"] = temperature
+        if self._drops_mismatched_thinking():
+            request["thinking"] = {
+                "type": "adaptive",
+                "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+            }
+            request["extra_headers"] = {"anthropic-beta": THINKING_BINDING_BETA}
         return request
 
     def _system_with_cache(
@@ -211,7 +270,8 @@ class AnthropicProvider(BaseLLMProvider):
         if not message.usage:
             return None
         input_tokens = message.usage.input_tokens or 0
-        cache_read = getattr(message.usage, "cache_read_input_tokens", 0) or 0
+        reported_read = getattr(message.usage, "cache_read_input_tokens", None)
+        cache_read = reported_read or 0
         cache_creation = getattr(message.usage, "cache_creation_input_tokens", 0) or 0
         prompt_tokens = input_tokens + cache_read + cache_creation
         completion_tokens = message.usage.output_tokens or 0
@@ -221,6 +281,7 @@ class AnthropicProvider(BaseLLMProvider):
             total_tokens=prompt_tokens + completion_tokens,
             cache_read_tokens=cache_read,
             cache_creation_tokens=cache_creation,
+            cache_reported=reported_read is not None,
         )
 
     def _convert_messages(self, messages: List[Message]) -> List[Dict[str, Any]]:

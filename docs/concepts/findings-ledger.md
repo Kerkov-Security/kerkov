@@ -281,11 +281,12 @@ re-serializes it at the top of each iteration into `LoopSession.ledger_block`, a
 
 *Where* it is inserted depends on `provider.caches_prompt_prefix`:
 
-- **Anthropic and DeepSeek** cache a stable prefix, so the ledger goes at the
+- **Anthropic, Codex, DeepSeek, NVIDIA and OpenRouter** cache a stable prefix,
+  so the ledger goes at the
   **tail** — after the history and any cache breakpoint — so a ledger update never
   invalidates the cached system + tools + history prefix. This trades head-position
   salience for recency salience, to keep the cache warm.
-- **Every other provider** gets it **high**, right after the base prompt, where it
+- **Ollama and Gemini** get it **high**, right after the base prompt, where it
   is most salient.
 
 Serialization is memoized on `ledger_revision()` and byte-stable across calls with

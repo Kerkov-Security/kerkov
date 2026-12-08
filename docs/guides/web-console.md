@@ -393,29 +393,108 @@ profile screen is needed.
 
 **Compliance** is under **Workflows** in the sidebar. The welcome screen's
 **Assess compliance** button opens the same workspace, and host resource profiles
-have a **Make compliant** shortcut. Select an asset or target host. Kerkov retrieves
-recorded SSH access automatically; **Find assessment details** searches the existing
-engagement and conversation when those references are missing. When details are
-available, choose **Scan host**. Discovery does not start a scan or apply fixes.
+have a **Make compliant** shortcut. Use the **Host** picker above setup and
+results to switch to another host. Switching opens setup for that host and
+retrieves its recorded SSH access. The selected benchmark carries over.
+**Add host** opens the inventory form and
+returns to Compliance with the saved host selected. **Scan host** opens
+Conversation with the assessment. Kerkov uses the sole recorded host when
+available. If there are multiple hosts or SSH endpoints, choose one in
+Conversation. If the engagement has no host, enter its hostname or IP address
+there and Kerkov records it for you. SSH access lookup, scan approvals,
+progress and Stop stay in Conversation. If a community profile needs preparation,
+Kerkov opens **Customize** so you can review and approve the download there.
+Choose **View assessment results**
+there when the assessment ends to open the saved report in Compliance.
 The workspace lists each normalized
 IP/domain host once, preferring its asset record when both roles exist.
 The terminal runs the same workflow and reads the same saved runs through
 [`/workflow compliance`](../reference/tools/compliance.md#terminal-workflow).
 
 Setup runs from **Host** to **Profiles** to **Assessment**, with actions after the
-profile choices. Profiles appear as selectable panels on the main page. **Customize** opens a
-detailed section for SSH key-file references, profile settings and remediation
-options; **Done** closes it while preserving your edits. **Profile search & imports**
-contains local profiles, search filters and GitHub imports. Filtering keeps the
-selected profile and connection details. **Complete missing settings** opens and focuses
-the first missing field. Multiple recorded endpoints require an explicit choice.
+profile choices. Use **Search profiles** to find a benchmark by platform,
+version, or service. The source filter shows built-in, community, or local
+profiles and keeps your current selection and connection details.
+**Customize** opens the SSH key-file references, profile settings, remediation
+options, and **Profile imports** for GitHub URLs. **Done** closes it while
+preserving your edits. **Complete missing settings** opens and focuses the first
+missing field. When hosts share an address, choose the intended port
+from **SSH endpoint** beside **Host** before scanning. Saved results show the
+port they assessed.
 Available settings do not confirm access: the workflow checks the connection when
 it runs.
 
-For a reviewed SCAP benchmark, select **SCAP datastream** and enter its local
-path, SHA-256, XCCDF profile ID and target platform. The panel uses OpenSCAP
-on the target and offers assessment only. If the scanner is missing, request
-its installation separately in chat. See the
+#### Import community fixes
+
+Open **Community fixes** from the profile picker. Search by platform,
+benchmark, or publisher, and filter by benchmark family or local availability.
+**Import** caches the pinned source and immediately shows its entry
+point, hashes, and source preview. Imported items can be reopened with
+**Review playbook**.
+
+For assessments with failed checks and no configured remediation, **Review fixes**
+opens Conversation directly with the failed checks ranked by impact, assessment
+errors, and any available publisher guidance. If the assessment has a related
+community playbook, choose **Import pinned playbook** or **Review playbook** on
+the card. Imports require Linux, macOS or WSL and execution to be enabled. They use
+the current tool approval mode. Community imports are whole roles
+or profile-wide playbooks. Review the benchmark revision, role variables, and
+required collections before considering a separately approved Ansible run.
+
+The catalog PCI DSS profiles for RHEL 8, 9, and 10 also offer **Preview fixes**
+directly on a saved assessment with root or sudo access. The first preview
+lists eligible failed checks. Select checks under **Choose fixes**, then choose
+**Preview selected fixes**. Kerkov generates a per-run playbook that keeps the
+publisher's package and service fact-gathering tasks in their original order.
+Conversation shows
+the planned tasks and checks that need manual review. The plan lists pinned
+Ansible modules when selected fixes use them. Kerkov downloads and verifies
+those modules on the controller the first time it needs them. Preview reads the
+saved evidence without running tasks on the host.
+
+Choose **Apply fixes** on the preview card to start the reviewed workflow.
+Kerkov rechecks the same SSH endpoint and confirms the selected checks still
+fail before Ansible runs under the current approval mode. It then reassesses
+with the same datastream. Fixes that disable the active root SSH login,
+require a sudo password for a sudo-based connection, or can expire the SSH
+account stay in manual review. Fixes that require unreviewed modules or lack
+a matching rule also stay in manual review.
+
+#### Build your own profile
+
+Select **New profile**, name it, and add the checks you want to run. The builder
+supports file existence, ownership and permissions, package presence or absence,
+and whether a service is enabled or disabled. Enter an absolute Linux file path
+or the package or service name. For a permissions check, use a four-digit octal
+mode such as 0644. Save the profile to add it to **My profiles**. You can edit it
+there and scan it using **Scan host**. Custom profiles collect evidence, and
+saved scans retain the checks from the revision they assessed.
+
+#### Choose a profile automatically
+
+Select **Auto assessment** and choose an **Assessment goal** if you need a
+specific benchmark such as DISA STIG, CIS Linux, or PCI DSS. The default is
+general Linux hardening. **Scan host** uses the selected SSH endpoint and its
+recorded access to read the host's Linux release under the current approval
+mode. Conversation shows the detected platform and recommended profile. Select
+**Scan with recommended profile** to start the assessment. If the catalog lacks
+a matching profile for the chosen goal, the card explains which platform was
+detected so you can choose a profile manually.
+
+For **PCI DSS v4.0.1**, choose the matching **RHEL 8**, **RHEL 9**, or **RHEL
+10** community profile, then select **Scan host**. The controller downloads and
+verifies the pinned SCAP Security Guide release on first use (about 175 MB). It
+reuses the verified datastreams for subsequent scans. The approved assessment
+checks the target's RHEL major release and uses its installed OpenSCAP scanner.
+The report records host configuration evidence for your PCI DSS assessment.
+See [PCI DSS community profiles](../reference/tools/compliance.md#pci-dss-community-profiles).
+
+For a reviewed SCAP benchmark, select **SCAP datastream**, enter its local path,
+and choose **Inspect datastream**. The controller computes the SHA-256, lists
+profiles from the default checklist, and checks whether Ansible is available.
+Select a profile and enter the target distribution and version. The approved
+assessment checks SSH access, target prerequisites and OpenSCAP. If the scanner
+is missing, request its installation separately in chat. See the
 [OpenSCAP workflow](../reference/tools/compliance.md#assess-with-openscap).
 
 After a saved assessment loads, setup collapses into a host/profile summary.
@@ -425,8 +504,10 @@ separately. Failed checks appear first with readable names and a single **Result
 column for assessment-only runs. Select a check for its full ID and saved evidence.
 Preview/apply workflows retain their before/after comparison.
 Select the passed, failed, or error count to filter loaded checks by that outcome.
-**Clear check filters** restores all loaded checks. Counts describe the saved
-report; the check list can be limited to 200 entries.
+**Clear check filters** restores the full list. Search, filter, or page through
+the verified evidence. **Outside profile** shows OpenSCAP rules the selected
+profile did not run. Older runs without original evidence references show
+their saved summary.
 
 **Run details** contains preflight readiness, plan hashes, evidence paths and logs;
 preflight messages describe checks performed before execution. **Previous
@@ -492,25 +573,29 @@ container names, DNS/deployment relationships, or published-port mappings. Raw
 keys stay in their existing files; normal approvals still govern execution.
 
 - **Scan host** checks the selected baseline without requesting remediation.
-  **Community profiles** offers MITRE's Ubuntu STIG profile and DevSec's Linux
-  baseline. Choose one or paste a public GitHub URL, validate it, and review
-  its revision and pinned dependency sources before selecting **Download & prepare**.
-  To update a ready copy, choose **Check for updates**, review the installed and
-  upstream sources, then choose **Update to …**. A failed refresh keeps the previous copy. Profile
-  preparation is separate from assessing a target. See the [catalog and URL workflow](../reference/tools/compliance.md#catalog-and-url-downloads).
+  Under **Community profiles**, choose a profile and select **Scan host**. The
+  first scan checks the repository. Match the profile to the host, then review
+  the commit and dependencies in **Customize**. Choose **Download & prepare**,
+  then return to **Scan host**. Both steps use the current tool approvals.
+  Later scans use the prepared copy. Use **Customize → Profile imports** to
+  validate your own public GitHub URL
+  or explicitly update a prepared profile. A failed update keeps the previous
+  copy. See [catalog and URL downloads](../reference/tools/compliance.md#catalog-and-url-downloads).
   **Existing InSpec project** accepts downloaded or local projects, including
   prepared offline dependencies. Enter the project directory and any inputs
   file; Ansible settings are optional for assessment. See
   [reusing an existing project](../reference/tools/compliance.md#reuse-an-existing-profile-project).
-- After a scan finds failed checks, **Preview fixes** checks it and requests Ansible
-  check mode. Fix actions remain hidden before that scan and when all checks pass.
-  Check mode can
-  still make changes; inspect the actual tool calls and results.
-- **Review fixes** restores a completed preview for review.
-  **Apply fixes** requires its matching settings and file hashes, runs
-  an initial assessment, requests the paired playbook when needed, then reassesses
-  against the initial profile snapshot with the same SHA-256. A successful
-  playbook recap alone is not verification.
+- After a scan finds failed checks with paired remediation, **Preview fixes**
+  opens Conversation and requests Ansible check mode. The preview card identifies
+  the SSH endpoint, shows tasks that Ansible predicts will change, and lists the
+  proposed settings for failed built-in checks. Check mode can still make
+  changes. **View preview evidence** opens the saved run, where you can open the
+  Ansible log.
+- **Review fixes** reopens a saved preview from Compliance. Select **Apply fixes**
+  on its conversation card. The workflow validates the same endpoint, settings
+  and file hashes, assesses before applying the paired playbook, then verifies
+  against the same profile snapshot. The remediation card shows tasks Ansible
+  reported changing and the follow-up assessment outcome when available.
 
 **Allow installing missing Python 3 during apply** is unchecked by default.
 When enabled, remediation checks for a compatible interpreter over raw SSH before
@@ -543,22 +628,21 @@ Selecting a saved preview restores its original profile source path. The reviewe
 snapshot remains evidence; substituting that snapshot path would change the plan
 signature and prevent applying the preview.
 
-Actions run in **Compliance**, with progress, approvals, Stop and evidence in the
-panel. They reuse the shared execution loop and current approval mode. Workflow
-instructions and results are saved as context in the same engagement, so a later
-chat message can ask about the outcome without repeating the host or evidence.
-They do not appear as chat bubbles, including after resume. One run executes at a
-time; the conversation composer becomes available again when the workflow ends.
+Workflows reuse the shared execution loop and current approval mode. When a
+workflow opens in Conversation, tool activity and assistant replies are visible
+during the run. Its internal prompts and replies are saved as context for the
+model and are hidden in the restored transcript. Open **Run details** or saved
+assessment history to review the durable evidence. The conversation composer
+becomes available again when the workflow ends.
 The status line under the actions reports the saved outcome when a run ends, for
 example **Assessment failed:** with the reason, rather than a generic finish.
 
 **Before you run**, above the form, lists conditions that are known before any
 connection details are entered. With `EXECUTION_ENABLED` off, or on a Windows
-controller (use Linux, macOS or WSL), the run buttons are disabled. Outside Blue
-mode it notes that compliance targets Blue and that `/mode blue` starts a new
-engagement; runs remain available. The list updates when the mode changes or a
-saved engagement is resumed, and the server still checks every condition when
-a run starts.
+controller (use Linux, macOS or WSL), the run buttons are disabled. Compliance
+works in both Blue and Purple with the current engagement. Red shows a mode
+advisory and still allows runs. The list updates when the mode changes or a saved
+engagement is resumed, and the server checks every prerequisite when a run starts.
 Execution requires `EXECUTION_ENABLED`, Docker/Cinc and Ansible prerequisites;
 see [assessment](../reference/tools/compliance.md) and
 [automation](../reference/tools/ansible.md). For built-in remediation, the
@@ -571,9 +655,14 @@ It retains the specified trusted known-hosts reference and strict checking.
 Saved assessments and reviewed plans survive engagement resume. Select a history
 entry to inspect its stages, readiness checks, evidence and control outcomes.
 Select a control ID to open its before/after assertion details and remediation
-mapping. Search controls or filter by the latest assessed outcome; unresolved
-includes failed, errored, skipped, waived and empty checks. The loaded table is
-bounded, while **Download HTML report** and **Download JSON report** include every
+mapping. Search all checks in verified evidence and filter by latest outcome,
+Cinc impact or OpenSCAP severity. Sort by priority, impact or severity, title,
+or ID, and choose 25, 50, or 100 rows per page. After verification, checks
+missing from it appear as **Unassessed**. **Unresolved** includes failed, errored,
+skipped, waived, empty, and unassessed checks. Select **Outside profile** to see
+OpenSCAP rules the assessment did not select. If the evidence is unavailable,
+the table can show the bounded saved summary. **Download HTML report** and
+**Download JSON report** include every
 control from the saved evidence regardless of table filters. HTML reports are
 self-contained and printable. Assertion messages can contain sensitive target
 configuration; these local details and downloads are not sent to the model.
