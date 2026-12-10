@@ -259,6 +259,16 @@ def _merge_entry(stored_json: str, incoming: Dict[str, Any]) -> Dict[str, Any]:
     return _merge_dicts(_decode_entry(stored_json), incoming)
 
 
+def _source_filter(source: str) -> Tuple[str, List[Any]]:
+    """SQL clause matching `source` literally inside the tool name or title."""
+    escaped = source.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
+    return (
+        "AND (a.source LIKE ? ESCAPE '\\' OR a.title LIKE ? ESCAPE '\\')",
+        [pattern, pattern],
+    )
+
+
 def build_match_query(raw: str, operator: str = "AND") -> Optional[str]:
     """Turn a free-text query into a safe FTS5 MATCH expression.
 
@@ -616,8 +626,9 @@ class EngagementKnowledgeBase:
             sql.append("AND a.kind = ?")
             params.append(kind.value)
         if source:
-            sql.append("AND (a.source LIKE ? OR a.title LIKE ?)")
-            params.extend([f"%{source}%", f"%{source}%"])
+            clause, source_params = _source_filter(source)
+            sql.append(clause)
+            params.extend(source_params)
         sql.append("ORDER BY rank LIMIT ?")
         params.append(limit)
 
@@ -669,8 +680,9 @@ class EngagementKnowledgeBase:
                     sql.append("AND a.kind = ?")
                     params.append(kind.value)
                 if source:
-                    sql.append("AND (a.source LIKE ? OR a.title LIKE ?)")
-                    params.extend([f"%{source}%", f"%{source}%"])
+                    clause, source_params = _source_filter(source)
+                    sql.append(clause)
+                    params.extend(source_params)
                 # The cap must cut the oldest chunks; unordered, SQLite walks
                 # the primary key and never reaches newer artifacts.
                 sql.append("ORDER BY e.artifact_id DESC, e.chunk_index LIMIT ?")
