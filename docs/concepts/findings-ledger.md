@@ -296,8 +296,9 @@ no intervening write, so re-injecting each turn is cheap.
 ## Trimming: bounded, but nothing is deleted
 
 Because the block sits outside compaction, it cannot be reclaimed once it grows — so
-`serialize()` trims the *injected copy* to `DEFAULT_MAX_INJECTED_BYTES` (16000,
-≈4k tokens). Trimming works on **individual entries**, not whole sections. Entries
+`serialize()` trims the *injected copy* to `DEFAULT_MAX_INJECTED_BYTES` (16000
+UTF-8 bytes, ≈4k tokens). The budget counts encoded bytes, not characters, so
+non-ASCII hostnames, banners or notes cannot overshoot it. Trimming works on **individual entries**, not whole sections. Entries
 are sorted by `_SECTION_PRIORITY`, then most-recently-touched first within a
 section, so the oldest rows of the lowest-priority section are the first to go:
 
