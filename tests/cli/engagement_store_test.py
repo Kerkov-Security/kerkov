@@ -131,29 +131,62 @@ class EngagementLifecycleTest(unittest.TestCase):
         for i, msg in enumerate(messages):
             assert msg["content"] == f"msg-{i}"
 
+    def _saved(self):
+        """Load the engagement through a separate store, as `/resume` would."""
+        return EngagementStore(store_dir=self.store_dir).load_engagement(self.eid)
+
     def test_update_summary(self):
         self.store.update_summary("Discussed nmap scanning")
-        records = _read_jsonl(self.store_dir / f"{self.eid}.jsonl")
-        assert records[0]["summary"] == "Discussed nmap scanning"
+        assert self._saved().metadata.summary == "Discussed nmap scanning"
 
     def test_update_summary_preserves_messages(self):
         self.store.append_message(_create_message(content="hi"))
         self.store.update_summary("Test summary")
-        records = _read_jsonl(self.store_dir / f"{self.eid}.jsonl")
-        assert len(records) == 2
-        assert records[0]["summary"] == "Test summary"
-        assert records[1]["content"] == "hi"
+        saved = self._saved()
+        assert saved.metadata.summary == "Test summary"
+        assert [m.content for m in saved.messages] == ["hi"]
+
+    def test_appends_and_updates_never_rewrite_earlier_lines(self):
+        path = self.store_dir / f"{self.eid}.jsonl"
+        self.store.append_message(_create_message(content="hi"))
+        written = path.read_bytes()
+        self.store.update_summary("Test summary")
+        self.store.update_approval_mode("strict")
+        self.store.append_message(_create_message(content="again"))
+        assert path.read_bytes().startswith(written)
+        records = _read_jsonl(path)
+        assert [r["type"] for r in records] == [
+            "metadata",
+            "message",
+            "metadata_update",
+            "metadata_update",
+            "message",
+        ]
+        assert records[0]["summary"] == ""
+        assert records[2]["summary"] == "Test summary"
+        assert records[3]["approval_mode"] == "strict"
 
     def test_update_workflow_persists_and_clears(self):
         self.store.append_message(_create_message(content="hi"))
         self.store.update_workflow("ctf")
-        records = _read_jsonl(self.store_dir / f"{self.eid}.jsonl")
-        assert records[0]["workflow"] == "ctf"
-        assert records[1]["content"] == "hi"
+        assert self._saved().metadata.workflow == "ctf"
+        assert [m.content for m in self._saved().messages] == ["hi"]
         assert self.store.workflow == "ctf"
         self.store.update_workflow(None)
-        assert _read_jsonl(self.store_dir / f"{self.eid}.jsonl")[0]["workflow"] is None
+        assert self._saved().metadata.workflow is None
         assert self.store.workflow is None
+
+    def test_update_workflow_needs_the_transcript(self):
+        (self.store_dir / f"{self.eid}.jsonl").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.store.update_workflow("ctf")
+        assert not (self.store_dir / f"{self.eid}.jsonl").exists()
+
+    def test_append_does_not_recreate_a_deleted_transcript(self):
+        (self.store_dir / f"{self.eid}.jsonl").unlink()
+        self.store.append_message(_create_message(content="hi"))
+        self.store.update_summary("lost")
+        assert not (self.store_dir / f"{self.eid}.jsonl").exists()
 
     def test_workflow_follows_the_selected_engagement(self):
         self.store.update_workflow("ctf")
@@ -184,21 +217,28 @@ class EngagementLifecycleTest(unittest.TestCase):
 
     def test_update_verbosity(self):
         self.store.update_verbosity("silent")
-        records = _read_jsonl(self.store_dir / f"{self.eid}.jsonl")
-        assert records[0]["verbosity"] == "silent"
+        assert self._saved().metadata.verbosity == "silent"
 
     def test_update_approval_mode(self):
         self.store.update_approval_mode("permissive")
-        records = _read_jsonl(self.store_dir / f"{self.eid}.jsonl")
-        assert records[0]["approval_mode"] == "permissive"
+        assert self._saved().metadata.approval_mode == "permissive"
 
     def test_update_verbosity_preserves_messages(self):
         self.store.append_message(_create_message(content="hi"))
         self.store.update_verbosity("aggressive")
-        records = _read_jsonl(self.store_dir / f"{self.eid}.jsonl")
-        assert len(records) == 2
-        assert records[0]["verbosity"] == "aggressive"
-        assert records[1]["content"] == "hi"
+        saved = self._saved()
+        assert saved.metadata.verbosity == "aggressive"
+        assert [m.content for m in saved.messages] == ["hi"]
+
+    def test_later_updates_win_in_load_and_listing(self):
+        self.store.update_approval_mode("strict")
+        self.store.update_approval_mode("permissive")
+        self.store.update_summary("Second title")
+        assert self._saved().metadata.approval_mode == "permissive"
+        [info] = self.store.list_engagements(limit=5)
+        assert info.approval_mode == "permissive"
+        assert info.summary == "Second title"
+        assert info.message_count == 0
 
     def test_start_engagement_writes_axes(self):
         records = _read_jsonl(self.store_dir / f"{self.eid}.jsonl")
@@ -279,6 +319,120 @@ class LoadEngagementTest(unittest.TestCase):
         engagement = store2.load_engagement(eid)
         assert engagement.messages[0].call_id == "call_abc"
         assert engagement.messages[0].raw_blocks == [{"type": "text", "text": "ok"}]
+
+
+class TornTranscriptTest(unittest.TestCase):
+    """A crash mid-append must cost at most the line being written."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store_dir = Path(self._tmp.name)
+        self.store = EngagementStore(store_dir=self.store_dir)
+        self.eid = self.store.start_engagement(
+            mode="red", model="claude", verbosity="standard", approval_mode="normal"
+        )
+        self.store.append_message(_create_message(role="user", content="hello"))
+        self.store.append_message(_create_message(role="assistant", content="hi"))
+        self.path = self.store_dir / f"{self.eid}.jsonl"
+        with open(self.path, "ab") as stream:
+            stream.write(b'{"type": "message", "role": "user", "content": "tor')
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_torn_tail_line_is_skipped_on_load(self):
+        with self.assertLogs("EngagementStore", level="WARNING") as logs:
+            engagement = EngagementStore(store_dir=self.store_dir).load_engagement(
+                self.eid
+            )
+        assert [m.content for m in engagement.messages] == ["hello", "hi"]
+        assert any("line 4" in line for line in logs.output)
+
+    def test_torn_tail_line_is_not_counted_in_the_listing(self):
+        [info] = self.store.list_engagements(limit=5)
+        assert info.id == self.eid
+        assert info.message_count == 2
+
+    def test_next_append_starts_on_a_fresh_line(self):
+        self.store.append_message(_create_message(role="user", content="after"))
+        self.store.update_summary("Still readable")
+        engagement = EngagementStore(store_dir=self.store_dir).load_engagement(self.eid)
+        assert [m.content for m in engagement.messages] == ["hello", "hi", "after"]
+        assert engagement.metadata.summary == "Still readable"
+
+    def test_compaction_drops_the_torn_line(self):
+        self.store.override_engagement_messages(
+            [_create_message(role="user", content="compacted")]
+        )
+        records = _read_jsonl(self.path)
+        assert [r.get("content") for r in records[1:]] == ["compacted"]
+
+    def test_torn_header_still_fails_loudly(self):
+        self.path.write_bytes(b'{"type": "metadata", "id": "x')
+        with self.assertRaises(ValueError):
+            EngagementStore(store_dir=self.store_dir).load_engagement(self.eid)
+        assert self.store.list_engagements(limit=5) == []
+
+
+class LegacyTranscriptTest(unittest.TestCase):
+    """Transcripts written before append-only metadata keep loading unchanged."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store_dir = Path(self._tmp.name)
+        self.eid = "2026-01-02-abcdef12"
+        header = {
+            "type": "metadata",
+            "id": self.eid,
+            "created_at": "2026-01-02T10:00:00+00:00",
+            "updated_at": "2026-01-02T11:00:00+00:00",
+            "mode": "purple",
+            "model": "claude",
+            "verbosity": "guided",
+            "approval_mode": "strict",
+            "summary": "Old title",
+            "workflow": "ctf",
+        }
+        message = {
+            "type": "message",
+            "role": "user",
+            "content": "legacy hello",
+            "call_id": None,
+            "raw_blocks": None,
+            "timestamp": "2026-01-02T10:30:00+00:00",
+        }
+        self.path = self.store_dir / f"{self.eid}.jsonl"
+        # Older Windows builds appended in text mode, so lines end in CRLF.
+        self.path.write_bytes(
+            (json.dumps(header) + "\r\n" + json.dumps(message) + "\r\n").encode()
+        )
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_old_format_file_loads_and_lists(self):
+        store = EngagementStore(store_dir=self.store_dir)
+        engagement = store.load_engagement(self.eid)
+        assert engagement.metadata.summary == "Old title"
+        assert engagement.metadata.approval_mode == "strict"
+        assert engagement.metadata.updated_at == "2026-01-02T11:00:00+00:00"
+        assert store.workflow == "ctf"
+        assert [m.content for m in engagement.messages] == ["legacy hello"]
+        [info] = store.list_engagements(limit=5)
+        assert (info.summary, info.message_count) == ("Old title", 1)
+        assert info.updated_at == "2026-01-02T11:00:00+00:00"
+
+    def test_resumed_old_file_takes_appends_without_a_rewrite(self):
+        original = self.path.read_bytes()
+        store = EngagementStore(store_dir=self.store_dir)
+        store.load_engagement(self.eid)
+        store.append_message(_create_message(role="assistant", content="new"))
+        store.update_approval_mode("normal")
+        assert self.path.read_bytes().startswith(original)
+        engagement = EngagementStore(store_dir=self.store_dir).load_engagement(self.eid)
+        assert [m.content for m in engagement.messages] == ["legacy hello", "new"]
+        assert engagement.metadata.approval_mode == "normal"
+        assert engagement.metadata.updated_at > "2026-01-02T11:00:00+00:00"
 
 
 class CompactionProvenanceTest(unittest.TestCase):
@@ -641,6 +795,21 @@ class OverrideEngagementMessagesTest(unittest.TestCase):
         assert meta["verbosity"] == "standard"
         assert meta["approval_mode"] == "normal"
         assert meta["summary"] == "original summary"
+
+    def test_folds_appended_updates_and_keeps_usage(self):
+        self.store.update_approval_mode("strict")
+        self.store.update_workflow("ctf")
+        self.store.append_message(_create_message(content="old"))
+        usage = self.store_dir / "usage" / f"{self.eid}.jsonl"
+        measured = usage.read_bytes()
+
+        self.store.override_engagement_messages([_create_message(content="new")])
+
+        records = _read_jsonl(self.store_dir / f"{self.eid}.jsonl")
+        assert [r["type"] for r in records] == ["metadata", "message"]
+        assert records[0]["approval_mode"] == "strict"
+        assert records[0]["workflow"] == "ctf"
+        assert usage.read_bytes() == measured
 
     def test_override_with_empty_list_removes_all_messages(self):
         self.store.append_message(_create_message(content="old-1"))
