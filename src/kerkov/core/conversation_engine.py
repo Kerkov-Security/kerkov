@@ -796,6 +796,7 @@ class LoopSession:
     retry_deferred_execution: bool = False
     compaction_warning_shown: bool = False
     compaction_stalled_warning_shown: bool = False
+    compaction_failed_warning_shown: bool = False
     terminate_after_tool: Optional[TerminateAfterToolFn] = None
     # `ledger` is the source of truth; `ledger_block` is its serialized string,
     # refreshed each iteration so `_messages_for_provider` never renders a stale
@@ -1528,16 +1529,22 @@ class ConversationEngine:
         compaction = session.compactor.compact(
             session.history, summarize_fn=self._make_summarize_fn(session)
         )
-        if session.interrupt_ends_turn:
-            try:
+        try:
+            if session.interrupt_ends_turn:
                 updated_history = await self._await_interruptible(session, compaction)
-            except InterruptedByUser:
-                session.output.info(
-                    "Stopped context compaction at the operator's request"
-                )
-                return
-        else:
-            updated_history = await compaction
+            else:
+                updated_history = await compaction
+        except InterruptedByUser:
+            if not session.interrupt_ends_turn:
+                raise
+            session.output.info("Stopped context compaction at the operator's request")
+            return
+        except Exception as exc:
+            # The turn's answer is already shown and persisted; failing it here
+            # would repeat every turn while history never shrinks.
+            logger.exception("Context compaction failed")
+            self._warn_compaction_failed(session, exc)
+            return
         if self._stop_requested(session):
             return
         if updated_history is None:
@@ -1549,6 +1556,7 @@ class ConversationEngine:
         session.history[:] = updated_history
         session.compaction_warning_shown = False
         session.compaction_stalled_warning_shown = False
+        session.compaction_failed_warning_shown = False
         if session.token_tracker is not None:
             # The rewritten history cannot match the cached prefix, so the next
             # call's smaller cache read is expected, not a miss worth reporting.
@@ -1575,6 +1583,18 @@ class ConversationEngine:
         session.output.warning(
             "Context is over the compaction threshold but nothing could be "
             "compacted — recent messages are filling the window"
+        )
+
+    def _warn_compaction_failed(self, session: LoopSession, error: Exception) -> None:
+        """Surface a summarizer failure once, until a compaction succeeds."""
+        if session.compaction_failed_warning_shown:
+            return
+
+        session.compaction_failed_warning_shown = True
+        session.output.warning(
+            f"Context compaction failed ({str(error) or type(error).__name__}). "
+            "History was kept as is; compaction will be retried after the next "
+            "response"
         )
 
     def _make_summarize_fn(
