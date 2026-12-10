@@ -22,6 +22,14 @@ provider's accounting would either compact too early (wasting the window) or too
 late (a hard context error), so the check waits for the authoritative number and
 corrects on the next turn.
 
+The one byte estimate, in `context/history_fit.py`, never triggers compaction.
+It vets a history before it is installed: resume refuses a saved conversation
+that does not fit the current model's window less its output reserve, because a
+resumed tracker has no usage yet and compaction could never start. A CLI or TUI
+`/model` or `/provider` switch warns when the history overflows the new
+window. The web console's switch uses the same estimate to compact with the old
+provider before the new one is activated.
+
 `_check_compaction` runs straight after a completion, which is why the compactor
 does not re-estimate the total itself: the next `response.usage` will correct it
 before the next check.

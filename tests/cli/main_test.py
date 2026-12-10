@@ -20,6 +20,7 @@ def _create_mock_cli() -> MagicMock:
     cli.start_mcp = AsyncMock()
     cli.shutdown_mcp = AsyncMock()
     cli.run = AsyncMock()
+    cli.restore_engagement = AsyncMock()
     return cli
 
 
