@@ -2,11 +2,13 @@
 
 import asyncio
 import contextlib
+import signal
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Callable, Coroutine, Iterator, Optional
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 from pydantic import Field
 
@@ -536,11 +538,139 @@ class ResumeTest(unittest.TestCase):
 
             asyncio.run(scenario())
 
-    def test_editor_command_is_refused_with_a_notice(self):
+    def test_prompt_from_a_file_is_sent_and_shown(self):
+        with TemporaryDirectory() as tmp:
+            brief = Path(tmp) / "brief.md"
+            brief.write_text("line one\nline two", encoding="utf-8")
+
+            async def body(app, host, pilot):
+                await host.submit(f"/prompt {brief}")
+                await _wait_idle(app, pilot)
+                users = [r.text for r in app.store.rows if isinstance(r, UserRow)]
+                self.assertEqual(users, ["line one\nline two"])
+                self.assertEqual(host.conversation_history[-1].content, "Read it.")
+
+            _run([LLMResponse(content="Read it.", model="m")], body)
+
+    def test_editor_runs_with_the_app_suspended(self):
+        def fake_editor(command: list[str], check: bool) -> None:
+            Path(command[-1]).write_text("composed\nin the editor", encoding="utf-8")
+
         async def body(app, host, pilot):
-            await pilot.press(*"/prompt x.md", "enter")
-            await _wait_idle(app, pilot)
-            self.assertEqual(app.store.rows[-1].level, "warning")
+            with (
+                patch.object(app, "suspend", side_effect=contextlib.nullcontext),
+                patch(
+                    "kerkov.cli.external_prompt_delegate._resolve_editor",
+                    return_value=["editor"],
+                ),
+                patch(
+                    "kerkov.tui.runtime.host.subprocess.run", side_effect=fake_editor
+                ) as run,
+            ):
+                await host.submit("/prompt")
+                await _wait_idle(app, pilot)
+                app.suspend.assert_called_once_with()
+            self.assertEqual(run.call_args.args[0][0], "editor")
+            users = [r.text for r in app.store.rows if isinstance(r, UserRow)]
+            self.assertEqual(users, ["composed\nin the editor"])
+
+        _run([LLMResponse(content="Got it.", model="m")], body)
+
+    def test_failed_editor_launch_resumes_the_terminal(self):
+        failures = {
+            "missing": FileNotFoundError("editor"),
+            "nonzero exit": subprocess.CalledProcessError(1, ["editor"]),
+        }
+        for label, failure in failures.items():
+            with self.subTest(label):
+
+                async def body(app, host, pilot, failure=failure):
+                    driver = app._driver
+                    with (
+                        patch.object(
+                            type(driver),
+                            "can_suspend",
+                            new_callable=PropertyMock,
+                            return_value=True,
+                        ),
+                        patch.object(driver, "suspend_application_mode") as suspend,
+                        patch.object(driver, "resume_application_mode") as resume,
+                        patch(
+                            "kerkov.cli.external_prompt_delegate._resolve_editor",
+                            return_value=["editor"],
+                        ),
+                        patch(
+                            "kerkov.tui.runtime.host.subprocess.run",
+                            side_effect=failure,
+                        ),
+                    ):
+                        await host.submit("/prompt")
+                        await _wait_idle(app, pilot)
+                        suspend.assert_called_once_with()
+                        resume.assert_called_once_with()
+                    self.assertTrue(
+                        any("Editor" in text for text in _notice_texts(app))
+                    )
+                    self.assertFalse(
+                        any(isinstance(r, UserRow) for r in app.store.rows)
+                    )
+
+                _run([], body)
+
+    def test_ctrl_c_in_the_editor_leaves_kerkov_running(self):
+        outer_interrupts: list[int] = []
+
+        def outer_handler(signum, frame):
+            outer_interrupts.append(signum)
+
+        def interrupted_editor(*args, **kwargs):
+            signal.raise_signal(signal.SIGINT)
+            raise subprocess.CalledProcessError(-signal.SIGINT, ["editor"])
+
+        async def body(app, host, pilot):
+            driver = app._driver
+            previous = signal.signal(signal.SIGINT, outer_handler)
+            try:
+                with (
+                    patch.object(
+                        type(driver),
+                        "can_suspend",
+                        new_callable=PropertyMock,
+                        return_value=True,
+                    ),
+                    patch.object(driver, "suspend_application_mode"),
+                    patch.object(driver, "resume_application_mode") as resume,
+                    patch(
+                        "kerkov.cli.external_prompt_delegate._resolve_editor",
+                        return_value=["editor"],
+                    ),
+                    patch(
+                        "kerkov.tui.runtime.host.subprocess.run",
+                        side_effect=interrupted_editor,
+                    ),
+                ):
+                    await host.submit("/prompt")
+                    await _wait_idle(app, pilot)
+                    resume.assert_called_once_with()
+                self.assertEqual([], outer_interrupts)
+                self.assertIs(outer_handler, signal.getsignal(signal.SIGINT))
+            finally:
+                signal.signal(signal.SIGINT, previous)
+            self.assertTrue(any("Editor" in text for text in _notice_texts(app)))
+            self.assertTrue(app.is_running)
+
+        _run([], body)
+
+    def test_editor_without_terminal_handoff_reports_and_sends_nothing(self):
+        async def body(app, host, pilot):
+            with patch("kerkov.tui.runtime.host.subprocess.run") as run:
+                await host.submit("/prompt")
+                await _wait_idle(app, pilot)
+            run.assert_not_called()
+            self.assertTrue(
+                any("/prompt <path>" in text for text in _notice_texts(app))
+            )
+            self.assertFalse(any(isinstance(r, UserRow) for r in app.store.rows))
 
         _run([], body)
 

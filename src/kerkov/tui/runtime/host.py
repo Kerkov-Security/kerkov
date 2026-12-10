@@ -3,20 +3,27 @@
 `KerkovCLI` already owns everything a conversation needs: the engine and
 `LoopSession`, the agent supervisor, MCP, the knowledge base and ledger, the
 workspace, and the quit/switch cleanup paths. The host extends it and swaps in
-the TUI's console, output sink, input adapter and approval prompt, so slash
-command handlers written for the CLI keep working unchanged.
+the TUI's console, output sink, input adapter, approval prompt and editor
+handoff, so slash command handlers written for the CLI keep working unchanged.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional
+import signal
+import subprocess
+import threading
+from contextlib import contextmanager
+from types import FrameType
+from typing import TYPE_CHECKING, Iterator, Optional
 
 from rich.console import RenderableType
 from rich.markup import escape
+from textual.app import SuspendNotSupported
 
 from kerkov.agents.agent_session import AgentSession
 from kerkov.agents.models import AgentRunReport
 from kerkov.cli.agent_transcript import show_agent_run_if_agent
+from kerkov.cli.external_prompt_delegate import EditorUnavailableError
 from kerkov.cli.input_parser import GeneralMessage, InputParser
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.agents_message import AgentReportWakeMessage
@@ -36,7 +43,6 @@ from kerkov.tui.runtime.approval import (
     enables_yolo,
     next_approval_mode,
 )
-from kerkov.tui.runtime.commands import unsupported_reason
 from kerkov.tui.runtime.console import TuiConsole
 from kerkov.tui.runtime.history import rows_from_history
 from kerkov.tui.runtime.input import TuiInputManager
@@ -55,6 +61,29 @@ if TYPE_CHECKING:
     from kerkov.tui.app import KerkovTui
 
 logger = get_logger("TuiHost")
+
+
+def _ignore_sigint(signum: int, frame: Optional[FrameType]) -> None:
+    """Swallow a Ctrl+C meant for the editor."""
+
+
+@contextmanager
+def _sigint_left_to_the_editor() -> Iterator[None]:
+    """Keep Kerkov running when Ctrl+C interrupts the editor it handed off to.
+
+    The suspended terminal delivers SIGINT to the whole foreground process
+    group, Kerkov included. A Python handler, unlike `SIG_IGN`, is reset to the
+    default when the editor starts, so the editor itself stays interruptible.
+    """
+    previous = signal.getsignal(signal.SIGINT)
+    if threading.current_thread() is not threading.main_thread() or previous is None:
+        yield
+        return
+    signal.signal(signal.SIGINT, _ignore_sigint)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
 
 class TuiHost(KerkovCLI):
@@ -102,6 +131,32 @@ class TuiHost(KerkovCLI):
         self, rules_engine: ApprovalRulesEngine
     ) -> TuiApprovalHelper:
         return TuiApprovalHelper(self.input_manager, self.store, rules_engine)
+
+    async def run_external_editor(self, command: list[str]) -> None:
+        if self.app is None:
+            await super().run_external_editor(command)
+            return
+        failure: Optional[Exception] = None
+        try:
+            with self.app.suspend(), _sigint_left_to_the_editor():
+                # Blocking the loop on purpose: nothing may draw while the editor
+                # owns the terminal, so running agents pause until it exits.
+                try:
+                    subprocess.run(command, check=True)
+                except Exception as exc:
+                    # Textual resumes the driver only when the suspend body exits
+                    # normally; raising here would leave the TUI without input.
+                    failure = exc
+        except SuspendNotSupported:
+            raise EditorUnavailableError(
+                "This terminal cannot hand control to an editor; "
+                "use /prompt <path> instead."
+            ) from None
+        if failure is not None:
+            raise failure
+
+    def show_composed_message(self, text: str) -> None:
+        self.store.add_user(text)
 
     # Lifecycle ------------------------------------------------------------
 
@@ -247,10 +302,6 @@ class TuiHost(KerkovCLI):
 
     async def submit(self, text: str) -> None:
         """Run one line of operator input: a chat message or a slash command."""
-        reason = unsupported_reason(text)
-        if reason is not None:
-            self.store.add_notice(f"[yellow]{escape(reason)}[/yellow]", level="warning")
-            return
         message = InputParser.parse_for_message_type(text)
         if isinstance(message, GeneralMessage):
             self.store.add_user(text)
