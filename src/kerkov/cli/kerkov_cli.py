@@ -72,6 +72,7 @@ from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.mcp.config import resolve_config_path
 from kerkov.core.mcp.elicitation import answered_by
 from kerkov.core.mcp.manager import McpManager
+from kerkov.core.process.supervisor import get_process_supervisor
 from kerkov.core.run_workspace import get_current_workspace
 from kerkov.core.session import SessionKernel, build_session_state
 from kerkov.core.session.approval_mode_manager import ApprovalMode
@@ -351,6 +352,18 @@ class KerkovCLI(ProviderSetupExtension):
         """Close every MCP connection so no server process outlives Kerkov."""
         if self.mcp is not None:
             await self.mcp.close()
+
+    async def shutdown_processes(self) -> None:
+        """Stop every `exec` run, sessions and daemons included, before exiting.
+
+        Their children run in their own process group, so a VPN, tunnel or
+        listener would otherwise keep running after Kerkov is gone.
+        """
+        stopped = await get_process_supervisor().shutdown()
+        if stopped:
+            self.console.print(
+                f"[dim]Stopped {len(stopped)} running process(es).[/dim]"
+            )
 
     async def _reconfigure_context_for_provider(self) -> None:
         """Re-sync the context window to the active provider/model.

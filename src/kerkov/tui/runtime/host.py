@@ -212,13 +212,16 @@ class TuiHost(KerkovCLI):
             self._display_provider_setup_guidance()
 
     async def shutdown(self) -> None:
-        """Cancel agents and close MCP; safe to call more than once."""
+        """Cancel agents, stop processes and close MCP; safe to call more than once."""
         if self._closed:
             return
         self._closed = True
         self._exit_notices_from = len(self.store.rows)
         await self.shutdown_agents()
-        await self.shutdown_mcp()
+        try:
+            await self.shutdown_processes()
+        finally:
+            await self.shutdown_mcp()
 
     def exit_notices(self) -> list[RenderableType]:
         """What shutdown printed, to repeat on the terminal after the app exits."""

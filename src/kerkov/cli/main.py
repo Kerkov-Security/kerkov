@@ -202,7 +202,12 @@ async def _run_cli(
     try:
         await _run_session(cli, engagement_id, non_interactive_inputs, show_welcome)
     finally:
-        await cli.shutdown_mcp()
+        # Every exit funnels through here: /q (SystemExit), Ctrl-C, EOF and the
+        # end of a --message run. Agents are cancelled on each path first.
+        try:
+            await cli.shutdown_processes()
+        finally:
+            await cli.shutdown_mcp()
 
 
 async def _run_session(

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Callable, Coroutine, Iterator, Optional
-from unittest.mock import MagicMock, PropertyMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 from pydantic import Field
 
@@ -414,6 +414,17 @@ class ConversationTurnTest(unittest.TestCase):
 
         host = _run([], body)
         self.assertTrue(host._closed)
+
+    def test_quit_stops_running_processes(self):
+        async def body(app, host, pilot):
+            await pilot.press("ctrl+c")
+            await pilot.pause()
+
+        def prepare(host):
+            host.shutdown_processes = AsyncMock()
+
+        host = _run([], body, prepare)
+        host.shutdown_processes.assert_awaited_once_with()
 
 
 if __name__ == "__main__":

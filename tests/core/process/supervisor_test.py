@@ -444,6 +444,57 @@ class TestSupervisorWaitLifecycle(unittest.TestCase):
         assert supervisor.get_active("cancelled-wait") is None
 
 
+class TestSupervisorShutdown(unittest.TestCase):
+
+    @patch("kerkov.core.process.supervisor.ChildAdapter")
+    def test_shutdown_kills_live_runs_and_waits_for_them_to_settle(
+        self, mock_child_cls
+    ):
+        adapter = _create_mock_adapter()
+        mock_child_cls.create = AsyncMock(return_value=adapter)
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            exited = asyncio.Event()
+            adapter.kill.side_effect = lambda mode: exited.set()
+
+            async def wait_until_killed():
+                await exited.wait()
+                return WaitResult(code=None, signal=9)
+
+            adapter.wait = wait_until_killed
+            run = await supervisor.spawn(command="openvpn", mode="child", run_id="d1")
+            # What `exec` does for a daemon: something awaits the exit.
+            watcher = asyncio.create_task(run.wait())
+            await asyncio.sleep(0)
+            stopped = await supervisor.shutdown(timeout_s=2)
+            return stopped, watcher.done(), await watcher
+
+        stopped, settled, run_exit = asyncio.run(run_test())
+
+        assert stopped == ["d1"]
+        assert settled is True
+        assert run_exit.reason == TerminationReason.MANUAL_CANCEL
+        adapter.kill.assert_called_once_with(KillMode.FORCE)
+        assert supervisor.get_active("d1") is None
+
+    @patch("kerkov.core.process.supervisor.ChildAdapter")
+    def test_shutdown_gives_up_after_the_grace_window(self, mock_child_cls):
+        adapter = _create_mock_adapter()
+        mock_child_cls.create = AsyncMock(return_value=adapter)
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            await supervisor.spawn(command="stubborn", mode="child", run_id="d2")
+            return await supervisor.shutdown(timeout_s=0.01)
+
+        assert asyncio.run(run_test()) == ["d2"]
+        adapter.kill.assert_called_once_with(KillMode.FORCE)
+
+    def test_shutdown_without_runs_is_a_no_op(self):
+        assert asyncio.run(ProcessSupervisor().shutdown()) == []
+
+
 class TestSupervisorCancel(unittest.TestCase):
 
     @patch("kerkov.core.process.supervisor.PtyAdapter")

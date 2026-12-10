@@ -39,6 +39,10 @@ from kerkov.core.process.session_registry import (
 
 logger = get_logger("ProcessSupervisor")
 
+# How long `shutdown()` waits for cancelled runs to be reaped before returning.
+# Shared across every run, so quitting never scales with how many are live.
+SHUTDOWN_GRACE_SECONDS = 2.0
+
 # Cursor position (DSR) and primary device attributes (DA1) queries. Nothing
 # downstream is a terminal, and an unanswered query stalls the child: ConPTY
 # sends DA1 at startup and holds the command ~3s waiting for the reply.
@@ -138,6 +142,7 @@ class ProcessSupervisor:
 
     def __init__(self):
         self._active: dict[str, ManagedRun] = {}
+        self._settled: dict[str, asyncio.Future[None]] = {}
 
     async def spawn(
         self,
@@ -325,14 +330,14 @@ class ProcessSupervisor:
                 settled[0] = True
                 clear_timers()
                 adapter.dispose()
-                self._active.pop(run_id, None)
+                self._release(run_id)
                 raise
             except Exception:
                 if not settled[0]:
                     settled[0] = True
                     clear_timers()
                     adapter.dispose()
-                    self._active.pop(run_id, None)
+                    self._release(run_id)
                 raise
 
             if settled[0]:
@@ -352,7 +357,7 @@ class ProcessSupervisor:
             settled[0] = True
             clear_timers()
             adapter.dispose()
-            self._active.pop(run_id, None)
+            self._release(run_id)
 
             if forced_reason[0] is not None:
                 reason = forced_reason[0]
@@ -388,6 +393,7 @@ class ProcessSupervisor:
             cancel=cancel_run,
         )
         self._active[run_id] = managed_run
+        self._settled[run_id] = loop.create_future()
 
         logger.info(
             f"Process spawned: run_id={run_id}, pid={adapter.pid}, "
@@ -417,6 +423,37 @@ class ProcessSupervisor:
 
         for run_id in list(self._active):
             self.cancel(run_id, reason)
+
+    async def shutdown(self, timeout_s: float = SHUTDOWN_GRACE_SECONDS) -> list[str]:
+        """Cancel every run and wait, bounded, for each to be reaped.
+
+        For quitting: a `daemon` or `session` child runs in its own process
+        group, so nothing else takes it down when Kerkov exits. Returns the ids
+        that were still live when asked to stop.
+        """
+        run_ids = list(self._active)
+        if not run_ids:
+            return []
+        logger.info(f"Shutting down {len(run_ids)} process run(s)")
+        self.cancel_all()
+        loop = asyncio.get_running_loop()
+        # The singleton can outlive an event loop; a run spawned on another
+        # one cannot be awaited here, but it was still asked to stop.
+        pending = [
+            settled
+            for settled in (self._settled.get(run_id) for run_id in run_ids)
+            if settled is not None and settled.get_loop() is loop
+        ]
+        if pending and timeout_s > 0:
+            await asyncio.wait(pending, timeout=timeout_s)
+        return run_ids
+
+    def _release(self, run_id: str) -> None:
+        """Forget a settled run and wake anything waiting on its exit."""
+        self._active.pop(run_id, None)
+        settled = self._settled.pop(run_id, None)
+        if settled is not None and not settled.done():
+            settled.set_result(None)
 
     def get_active(self, run_id: str) -> Optional[ManagedRun]:
         return self._active.get(run_id)
