@@ -117,7 +117,20 @@ class CallTextTest(unittest.TestCase):
         text = call_text(
             _create_mock_request("exec", {"command": "whoami", "mode": "one_shot"})
         ).plain
-        self.assertEqual(text, "exec\ncommand  whoami\nmode     one_shot")
+        self.assertEqual(text, 'exec\ncommand  "whoami"\nmode     "one_shot"')
+
+    def test_strings_are_quoted_so_their_type_shows(self):
+        params = {"flag": "true", "count": "3", "empty": "null"}
+        quoted = call_text(_create_mock_request("mcp__srv__tool", params)).plain
+        typed = call_text(
+            _create_mock_request(
+                "mcp__srv__tool", {"flag": True, "count": 3, "empty": None}
+            )
+        ).plain
+        self.assertEqual(
+            quoted, 'mcp__srv__tool\ncount  "3"\nempty  "null"\nflag   "true"'
+        )
+        self.assertEqual(typed, "mcp__srv__tool\ncount  3\nempty  null\nflag   true")
 
     def test_nested_arguments_are_indented_json(self):
         text = call_text(
@@ -134,8 +147,8 @@ class CallTextTest(unittest.TestCase):
         newline = call_text(_create_mock_request("exec", {"command": "a\nb"})).plain
         literal = call_text(_create_mock_request("exec", {"command": "a\\nb"})).plain
         self.assertNotEqual(newline, literal)
-        self.assertEqual(newline, "exec\ncommand  a\\nb")
-        self.assertEqual(literal, "exec\ncommand  a\\\\nb")
+        self.assertEqual(newline, 'exec\ncommand  "a\\nb"')
+        self.assertEqual(literal, 'exec\ncommand  "a\\\\nb"')
 
     def test_nested_strings_keep_newlines_and_backslashes_apart(self):
         newline = call_text(_create_mock_request("http", {"headers": {"X": "a\nb"}}))

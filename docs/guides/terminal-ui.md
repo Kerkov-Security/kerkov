@@ -88,7 +88,9 @@ choices are:
 - deny;
 - deny with a message to the model.
 
-The call's arguments are listed one per line. Rule tiers and approval modes
+The call's arguments are listed one per line as JSON, so strings are quoted
+(`"true"` is a string, `true` a boolean) and newlines and backslashes appear
+escaped, exactly as they will be sent. Rule tiers and approval modes
 work exactly as in the [approvals guide](approvals.md). Turning on yolo
 always asks for confirmation first.
 

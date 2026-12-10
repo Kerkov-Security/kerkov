@@ -223,15 +223,13 @@ def call_text(request: ApprovalRequest) -> Text:
 
 
 def _value_lines(value: Any) -> list[str]:
-    """Display lines for one argument, every control character escaped.
+    """Display lines for one argument: its JSON, every control character escaped.
 
-    Strings stay on one line, so a newline in a command shows as `\\n` rather
-    than pushing the rest of it out of view, and backslashes are doubled so a
-    literal `\\n` still reads differently. Nested values are indented JSON,
-    whose own escaping keeps their strings on one line too.
+    Strings are quoted so `"true"` reads differently from `true`, and JSON's
+    own escaping keeps them on one line with backslashes doubled, so a newline
+    in a command shows as `\\n` and a literal `\\n` as `\\\\n`. Nested values
+    are indented.
     """
-    if isinstance(value, str):
-        return [escape_display_controls(value.replace("\\", "\\\\"))]
     indent = 2 if isinstance(value, (dict, list)) else None
     rendered = json.dumps(value, ensure_ascii=False, indent=indent, default=str)
     return [escape_display_controls(line) for line in rendered.split("\n")]
