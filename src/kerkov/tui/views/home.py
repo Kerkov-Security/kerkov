@@ -1,13 +1,32 @@
-"""Home: the logo and the prompt, centred, with a one-line status footer."""
+"""Home: the portrait beside a briefing, the prompt, and the loading screen."""
 
 from __future__ import annotations
 
-from textual.app import ComposeResult
-from textual.containers import Center, Vertical
-from textual.widgets import Static
+import asyncio
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Callable, Optional
 
+from rich.text import Text
+from textual import events
+from textual.app import ComposeResult
+from textual.binding import Binding
+from textual.containers import Center, Horizontal, Vertical
+from textual.widgets import OptionList, Static
+from textual.widgets.option_list import Option
+
+from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.session.modes import ModeType
+from kerkov.tui.runtime.store import StoreEvent
 from kerkov.tui.slots import HOME_FOOTER, Slot
-from kerkov.tui.widgets.prompt import PromptBox
+from kerkov.tui.status import StatusState
+from kerkov.tui.themes import mode_accent
+from kerkov.tui.widgets.portrait import PORTRAIT_HEIGHT, PORTRAIT_WIDTH, Portrait
+from kerkov.tui.widgets.prompt import APPROVAL_CHIP_STYLES, PromptBox
+
+if TYPE_CHECKING:
+    from kerkov.core.engagement.engagement_store import EngagementInfo
+
+logger = get_logger("TuiHome")
 
 LOGO = r"""
  _  __         _
@@ -17,46 +36,435 @@ LOGO = r"""
 |_|\_\___|_|  |_|\_\___/ \_/
 """.strip("\n")
 
-EXPERIMENTAL_NOTE = (
-    "experimental terminal interface · --interface cli for the classic CLI"
-)
+WORDMARK = "K E R K O V"
+TAGLINE = "AI for penetration testing, security research and CTFs"
+RECENT_LIMIT = 5
+RECENT_TITLE_WIDTH = 30
+
+# Below these sizes the portrait gives way to the briefing, then the briefing
+# trims to what the prompt needs; the prompt itself is always shown.
+PORTRAIT_MIN_WIDTH = 100
+PORTRAIT_MIN_HEIGHT = 30
+SHORT_HEIGHT = 22
+# Smaller still, the logo goes too, leaving room for startup notices.
+TINY_HEIGHT = 18
+TINY_WIDTH = 50
+SPLASH_PORTRAIT_MIN_HEIGHT = 24
+
+SPLASH_MIN_SECONDS = 0.9
+SPLASH_POLL_SECONDS = 0.1
+SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
-class HomeView(Vertical):
+def time_ago(iso_timestamp: str, now: Optional[datetime] = None) -> str:
+    """A short relative time for an ISO 8601 UTC timestamp."""
+    try:
+        then = datetime.fromisoformat(iso_timestamp.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
+    seconds = ((now or datetime.now(timezone.utc)) - then).total_seconds()
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)}m ago"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)}h ago"
+    if seconds < 2 * 86400:
+        return "yesterday"
+    if seconds < 30 * 86400:
+        return f"{int(seconds // 86400)}d ago"
+    return then.strftime("%Y-%m-%d")
+
+
+def briefing_text(status: StatusState) -> Text:
+    """Mode, provider and approvals, one labelled line each."""
+    text = Text(no_wrap=True, overflow="ellipsis")
+    text.append("mode       ", style="dim")
+    text.append("● ", style=mode_accent(status.mode))
+    text.append(status.mode_label, style="bold")
+    text.append("   /mode to switch\n", style="dim")
+    text.append("provider   ", style="dim")
+    provider = status.provider or "not set up"
+    text.append(f"{provider} · {status.model}" if status.model else provider)
+    text.append("\napprovals  ", style="dim")
+    text.append(
+        status.approval_mode,
+        style=APPROVAL_CHIP_STYLES.get(status.approval_mode, ""),
+    )
+    text.append("   shift+tab to cycle", style="dim")
+    return text
+
+
+def recent_label(info: "EngagementInfo", now: Optional[datetime] = None) -> Text:
+    """One recent engagement: its first request, mode and age."""
+    title = " ".join(info.summary.split()) or "(no messages)"
+    if len(title) > RECENT_TITLE_WIDTH:
+        title = title[: RECENT_TITLE_WIDTH - 1] + "…"
+    label = Text(no_wrap=True, overflow="ellipsis")
+    label.append(f"{title:<{RECENT_TITLE_WIDTH}}  ")
+    try:
+        mode = ModeType[info.mode.upper()]
+        label.append(f"{mode.name.lower():<7}", style=mode_accent(mode))
+    except KeyError:
+        label.append(f"{info.mode[:7]:<7}", style="dim")
+    label.append(f"{time_ago(info.updated_at, now):>11}", style="dim")
+    return label
+
+
+class Briefing(Static):
     DEFAULT_CSS = """
-    HomeView {
-        align: center middle;
-        height: 1fr;
-    }
-    HomeView .home-logo {
-        color: $mode-accent;
-        width: auto;
-        text-style: bold;
-    }
-    HomeView .home-note {
-        color: $text-muted;
-        width: auto;
-        margin: 1 0 2 0;
-    }
-    HomeView #home-column {
-        width: 76;
-        max-width: 100%;
-        height: auto;
-    }
-    HomeView Slot {
+    Briefing {
+        height: 3;
         margin-top: 1;
     }
     """
 
+    def on_mount(self) -> None:
+        self.watch(self.app, "status", self._show, init=True)
+
+    def _show(self, status: StatusState) -> None:
+        self.update(briefing_text(status))
+
+
+class RecentList(OptionList):
+    """Saved conversations; enter resumes one, up from the top returns."""
+
+    BINDINGS = [
+        Binding("up", "up_or_leave", show=False),
+        Binding("escape", "leave", show=False),
+    ]
+
+    DEFAULT_CSS = """
+    RecentList {
+        height: auto;
+        max-height: 5;
+        border: none;
+        padding: 0;
+        background: transparent;
+    }
+    RecentList:focus {
+        border: none;
+        background-tint: transparent;
+    }
+    """
+
+    def on_focus(self) -> None:
+        if self.option_count:
+            self.highlighted = 0
+
+    def on_blur(self) -> None:
+        self.highlighted = None
+
+    def action_up_or_leave(self) -> None:
+        if not self.highlighted:
+            self.action_leave()
+        else:
+            self.action_cursor_up()
+
+    def action_leave(self) -> None:
+        home = next((a for a in self.ancestors if isinstance(a, HomeView)), None)
+        if home is not None:
+            home.prompt.focus_input()
+
+
+class RecentEngagements(Vertical):
+    DEFAULT_CSS = """
+    RecentEngagements {
+        height: auto;
+        margin-top: 1;
+        display: none;
+    }
+    RecentEngagements.-loaded {
+        display: block;
+    }
+    RecentEngagements .recent-title {
+        color: $text-muted;
+        height: 1;
+    }
+    """
+
+    def compose(self) -> ComposeResult:
+        title = Text("recent engagements", style="bold")
+        title.append("   ↓ to pick, enter to resume", style="dim")
+        yield Static(title, classes="recent-title")
+        yield RecentList()
+
+    @property
+    def options(self) -> RecentList:
+        return self.query_one(RecentList)
+
+    def show(self, engagements: list["EngagementInfo"]) -> None:
+        now = datetime.now(timezone.utc)
+        options = self.options
+        options.clear_options()
+        options.add_options(
+            [Option(recent_label(info, now), id=info.id) for info in engagements]
+        )
+        options.highlighted = None
+        self.set_class(bool(engagements), "-loaded")
+
+
+class Splash(Vertical):
+    """Covers home while Kerkov starts; typing, esc or a click skips it."""
+
+    DEFAULT_CSS = """
+    Splash {
+        layer: splash;
+        dock: top;
+        width: 100%;
+        height: 100%;
+        align: center middle;
+        background: $background;
+    }
+    Splash .splash-wordmark {
+        color: $mode-accent;
+        text-style: bold;
+        width: auto;
+        margin-top: 1;
+    }
+    Splash .splash-tagline, Splash .splash-phase {
+        color: $text-muted;
+        width: auto;
+    }
+    Splash .splash-phase {
+        margin-top: 1;
+    }
+    """
+
+    def __init__(self, on_done: Callable[[], None], **kwargs: object) -> None:
+        super().__init__(**kwargs)  # type: ignore[arg-type]
+        self._on_done = on_done
+        self._ticks = 0
+        self._done = False
+
+    def compose(self) -> ComposeResult:
+        with Center():
+            yield Portrait(id="splash-portrait")
+        with Center():
+            yield Static(WORDMARK, classes="splash-wordmark", markup=False)
+        with Center():
+            yield Static(TAGLINE, classes="splash-tagline", markup=False)
+        with Center():
+            yield Static("", classes="splash-phase", markup=False)
+
+    def on_mount(self) -> None:
+        portrait = self.query_one(Portrait)
+        portrait.display = self.app.size.height >= SPLASH_PORTRAIT_MIN_HEIGHT
+        portrait.reveal()
+        self._tick()
+        self.set_interval(SPLASH_POLL_SECONDS, self._tick)
+
+    def _tick(self) -> None:
+        if self._done:
+            return
+        self._ticks += 1
+        starting = getattr(self.app, "starting", False)
+        elapsed = self._ticks * SPLASH_POLL_SECONDS
+        if not starting and elapsed >= SPLASH_MIN_SECONDS:
+            self.finish()
+            return
+        host = getattr(self.app, "host", None)
+        if starting:
+            spinner = SPINNER[self._ticks % len(SPINNER)]
+            line = f"{spinner} {getattr(host, 'startup_phase', 'starting')}…"
+        else:
+            line = "ready"
+        self.query_one(".splash-phase", Static).update(line)
+
+    def on_click(self, event: events.Click) -> None:
+        event.stop()
+        self.finish()
+
+    def finish(self) -> None:
+        if self._done:
+            return
+        self._done = True
+        self.remove()
+        self._on_done()
+
+
+class HomeView(Vertical):
+    BINDINGS = [Binding("down", "pick_recent", show=False)]
+
+    DEFAULT_CSS = f"""
+    HomeView {{
+        align: center middle;
+        height: 1fr;
+        layers: base splash;
+    }}
+    HomeView #home-column {{
+        width: {PORTRAIT_WIDTH + 4 + 60};
+        max-width: 100%;
+        height: auto;
+    }}
+    HomeView #home-hero {{
+        height: auto;
+        margin-bottom: 1;
+    }}
+    HomeView #home-portrait {{
+        margin-right: 4;
+    }}
+    HomeView #home-info {{
+        width: 1fr;
+        height: auto;
+        min-height: {PORTRAIT_HEIGHT};
+    }}
+    HomeView .home-logo {{
+        color: $mode-accent;
+        text-style: bold;
+        width: auto;
+    }}
+    HomeView .home-tagline {{
+        color: $text-muted;
+    }}
+    HomeView Slot {{
+        margin-top: 1;
+    }}
+    HomeView #home-prompt .prompt-meta {{
+        display: none;
+    }}
+    HomeView.-no-portrait #home-column {{
+        width: 76;
+    }}
+    HomeView.-no-portrait #home-portrait {{
+        display: none;
+    }}
+    HomeView.-no-portrait #home-info {{
+        min-height: 0;
+    }}
+    HomeView.-short .home-tagline, HomeView.-short RecentEngagements {{
+        display: none;
+    }}
+    HomeView.-tiny .home-logo, HomeView.-tiny .home-tagline {{
+        display: none;
+    }}
+    HomeView.-tiny Briefing {{
+        margin-top: 0;
+    }}
+    """
+
+    def __init__(self, *, splash: bool = False, **kwargs: object) -> None:
+        super().__init__(**kwargs)  # type: ignore[arg-type]
+        self._splash = splash
+        self._unsubscribe: Optional[Callable[[], None]] = None
+
     def compose(self) -> ComposeResult:
         with Vertical(id="home-column"):
-            with Center():
-                yield Static(LOGO, classes="home-logo", markup=False)
-            with Center():
-                yield Static(EXPERIMENTAL_NOTE, classes="home-note", markup=False)
+            with Horizontal(id="home-hero"):
+                yield Portrait(id="home-portrait")
+                with Vertical(id="home-info"):
+                    yield Static(LOGO, classes="home-logo", markup=False)
+                    yield Static(TAGLINE, classes="home-tagline", markup=False)
+                    yield Briefing()
+                    yield RecentEngagements()
             yield PromptBox(id="home-prompt")
             yield Slot(HOME_FOOTER)
+        if self._splash:
+            yield Splash(self._splash_finished)
+
+    def on_mount(self) -> None:
+        self._fit(self.app.size)
+        store = getattr(self.app, "store", None)
+        if store is not None:
+            self._unsubscribe = store.subscribe(self._on_store_event)
+        self.watch(self.prompt.input, "value", self._on_prompt_typed, init=False)
+        self.load_recent()
+
+    def on_unmount(self) -> None:
+        if self._unsubscribe is not None:
+            self._unsubscribe()
+
+    def on_resize(self, event: events.Resize) -> None:
+        self._fit(self.app.size)
+
+    def on_show(self) -> None:
+        self.load_recent()
+
+    def _fit(self, size: object) -> None:
+        width = getattr(size, "width", 0)
+        height = getattr(size, "height", 0)
+        self.set_class(
+            width < PORTRAIT_MIN_WIDTH or height < PORTRAIT_MIN_HEIGHT, "-no-portrait"
+        )
+        self.set_class(height < SHORT_HEIGHT, "-short")
+        self.set_class(height < TINY_HEIGHT or width < TINY_WIDTH, "-tiny")
 
     @property
     def prompt(self) -> PromptBox:
         return self.query_one(PromptBox)
+
+    @property
+    def recent(self) -> RecentEngagements:
+        return self.query_one(RecentEngagements)
+
+    # Loading screen -------------------------------------------------------
+
+    @property
+    def splash_visible(self) -> bool:
+        return bool(self.query(Splash))
+
+    def dismiss_splash(self) -> bool:
+        """Skip the loading screen; True if it was showing."""
+        splash = next(iter(self.query(Splash)), None)
+        if splash is None:
+            return False
+        splash.finish()
+        return True
+
+    def _on_prompt_typed(self, value: str) -> None:
+        if value:
+            self.dismiss_splash()
+
+    def _splash_finished(self) -> None:
+        # A startup --resume may already have switched to the session view.
+        if self.display:
+            self.prompt.focus_input()
+        on_finished = getattr(self.app, "splash_finished", None)
+        if on_finished is not None:
+            on_finished()
+
+    # Recent engagements ---------------------------------------------------
+
+    def _on_store_event(self, event: StoreEvent) -> None:
+        if event.name == "transcript.cleared":
+            self.load_recent()
+
+    def load_recent(self) -> None:
+        host = getattr(self.app, "host", None)
+        if host is None:
+            return
+        self.run_worker(self._load_recent(host), group="home-recent", exclusive=True)
+
+    async def _load_recent(self, host: object) -> None:
+        store = getattr(host, "engagement_store", None)
+        if store is None:
+            return
+        try:
+            engagements = await asyncio.to_thread(
+                store.list_engagements, RECENT_LIMIT + 1, "conversation"
+            )
+        except Exception as exc:
+            logger.warning(f"Could not list recent engagements: {exc}")
+            return
+        current = store.engagement_id
+        shown = [info for info in engagements if info.id != current]
+        self.recent.show(shown[:RECENT_LIMIT])
+
+    def action_pick_recent(self) -> None:
+        options = self.recent.options
+        if not self.recent.has_class("-loaded") or not self.recent.display:
+            return
+        options.focus()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if not isinstance(event.option_list, RecentList):
+            return
+        event.stop()
+        engagement_id = event.option.id
+        if engagement_id is None:
+            return
+        resume = getattr(self.app, "resume_engagement", None)
+        if resume is not None:
+            resume(engagement_id)
