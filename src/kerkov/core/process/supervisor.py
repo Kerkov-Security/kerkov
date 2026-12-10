@@ -32,6 +32,10 @@ from kerkov.core.process.adapter_interface import (
 )
 from kerkov.core.process.child_adapter import ChildAdapter
 from kerkov.core.process.pty_adapter import PtyAdapter
+from kerkov.core.process.session_registry import (
+    DEFAULT_MAX_OUTPUT_CHARS,
+    _cap_pending_buffer,
+)
 
 logger = get_logger("ProcessSupervisor")
 
@@ -53,6 +57,35 @@ def answer_terminal_queries(text: str) -> tuple[str, list[str]]:
     if not replies:
         return text, []
     return TERMINAL_QUERY_PATTERN.sub("", text), replies
+
+
+class _OutputTail:
+    """The newest `max_chars` of one stream, for `RunExit`.
+
+    A daemon or session can run for hours; keeping everything it printed until
+    `wait()` returns would grow with total output. Callers that need the full
+    stream read it from their `on_stdout`/`on_stderr` callbacks.
+    """
+
+    def __init__(self, max_chars: int):
+        self._max_chars = max_chars
+        self._chunks: list[str] = []
+        self._chars = 0
+        self.truncated = False
+
+    def append(self, chunk: str) -> None:
+        if not chunk:
+            return
+        self._chunks.append(chunk)
+        self._chars += len(chunk)
+        if self._chars > self._max_chars:
+            self.truncated = True
+            self._chars = _cap_pending_buffer(
+                self._chunks, self._chars, self._max_chars
+            )
+
+    def text(self) -> str:
+        return "".join(self._chunks)
 
 
 def _is_timeout_reason(reason: TerminationReason) -> bool:
@@ -118,6 +151,7 @@ class ProcessSupervisor:
         no_output_timeout_ms: Optional[int] = None,
         on_stdout: Optional[Callable[[str], None]] = None,
         on_stderr: Optional[Callable[[str], None]] = None,
+        max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
     ) -> ManagedRun:
         """
         Spawn a process via the selected adapter.
@@ -134,6 +168,8 @@ class ProcessSupervisor:
                 after startup and interactive sessions awaiting input).
             on_stdout: Callback for stdout data.
             on_stderr: Callback for stderr data.
+            max_output_chars: Per-stream cap on the output kept for
+                `RunExit`; older output is dropped and `output_truncated` set.
 
         Returns:
             ManagedRun handle with stdin, wait(), and cancel().
@@ -152,8 +188,8 @@ class ProcessSupervisor:
         # Mutable state shared by closures
         forced_reason: list[Optional[TerminationReason]] = [None]
         settled = [False]
-        stdout_buf = []
-        stderr_buf = []
+        stdout_buf = _OutputTail(max_output_chars)
+        stderr_buf = _OutputTail(max_output_chars)
 
         loop = asyncio.get_running_loop()
         timeout_handle: list[Optional[asyncio.TimerHandle]] = [None]
@@ -306,8 +342,9 @@ class ProcessSupervisor:
                     exit_code=result.code,
                     exit_signal=result.signal,
                     duration_ms=time.time() * 1000 - started_at_ms,
-                    stdout="".join(stdout_buf),
-                    stderr="".join(stderr_buf),
+                    stdout=stdout_buf.text(),
+                    stderr=stderr_buf.text(),
+                    output_truncated=stdout_buf.truncated or stderr_buf.truncated,
                     timed_out=_is_timeout_reason(reason),
                     no_output_timed_out=reason == TerminationReason.NO_OUTPUT_TIMEOUT,
                 )
@@ -329,8 +366,9 @@ class ProcessSupervisor:
                 exit_code=result.code,
                 exit_signal=result.signal,
                 duration_ms=time.time() * 1000 - started_at_ms,
-                stdout="".join(stdout_buf),
-                stderr="".join(stderr_buf),
+                stdout=stdout_buf.text(),
+                stderr=stderr_buf.text(),
+                output_truncated=stdout_buf.truncated or stderr_buf.truncated,
                 timed_out=_is_timeout_reason(reason),
                 no_output_timed_out=reason == TerminationReason.NO_OUTPUT_TIMEOUT,
             )
