@@ -421,6 +421,25 @@ class WaitTest(unittest.TestCase):
         # Explicitly named agents are re-served: the model asked for that one.
         self.assertEqual(len(named.reports), 1)
 
+    def test_default_wait_leaves_nested_children_to_their_parent(self):
+        async def scenario():
+            child_gate = asyncio.Event()
+            gate = asyncio.Event()
+            gate.set()
+            supervisor = _supervisor()
+            supervisor.spawn([_spec(gate=gate)], parent_depth=0)
+            child = supervisor.spawn([_spec(gate=child_gate)], parent_depth=1)[0]
+            # Must return without blocking on the still-running grandchild.
+            master = await asyncio.wait_for(supervisor.wait(), timeout=2)
+            child_gate.set()
+            parent = await supervisor.wait(ids=[child.id])
+            return master, parent, child
+
+        master, parent, child = _run(scenario())
+        self.assertEqual([s.id for s, _ in master.reports], ["a1"])
+        self.assertEqual(master.pending, [])
+        self.assertEqual([s.id for s, _ in parent.reports], [child.id])
+
 
 class DrainTest(unittest.TestCase):
     def test_finished_reports_drain_exactly_once(self):
@@ -493,6 +512,28 @@ class DrainTest(unittest.TestCase):
         top_level, nested_level = _run(scenario())
         self.assertTrue(top_level)
         self.assertFalse(nested_level)
+
+    def test_nested_reports_never_reach_the_master_at_a_turn_boundary(self):
+        async def scenario():
+            gate = asyncio.Event()
+            supervisor = _supervisor()
+            child = supervisor.spawn([_spec(gate=gate)], parent_depth=1)[0]
+            await asyncio.sleep(0)
+            # A cancelled parent tears its children down; their stubs stay
+            # with the parent, whose own report already says it stopped.
+            supervisor.request_cancel(child.id)
+            await asyncio.gather(child.task_handle, return_exceptions=True)
+            return (
+                child,
+                supervisor.has_undelivered_reports(),
+                supervisor.drain_finished_reports(),
+            )
+
+        child, undelivered, drained = _run(scenario())
+        self.assertIsNotNone(child.report)
+        self.assertFalse(undelivered)
+        self.assertEqual(drained, [])
+        self.assertFalse(child.report_delivered)
 
     def test_a_crashed_agent_still_reports_as_stuck(self):
         async def scenario():

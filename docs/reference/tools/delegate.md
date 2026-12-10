@@ -125,7 +125,7 @@ Blocks on delegated agents and returns their reports.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `ids` | array[string] | — | Agent ids to wait for, e.g. `["a1", "a2"]`. Omit to collect every report not yet seen. |
+| `ids` | array[string] | — | Agent ids to wait for, e.g. `["a1", "a2"]`. Omit to collect every report not yet seen from agents the master spawned directly (nested agents report to their parent). |
 | `timeout_s` | number | — | Give up after this many seconds and return what is ready. Omit to wait for all. |
 
 ### You do not have to call it

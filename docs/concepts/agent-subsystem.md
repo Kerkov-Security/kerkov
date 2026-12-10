@@ -115,11 +115,15 @@ the master's conversation, attributed to an agent the master never spawned.
    (`AgentSession.report_delivered` is the bookkeeping):
    - **`agent_wait(ids=…, timeout_s=…)`** — the model asks. A timeout returns
      the reports that are ready plus a `Still running: a3` line rather than
-     raising, which would strand finished agents' work.
+     raising, which would strand finished agents' work. Omitting `ids` waits
+     on the master's own (`top_level`) agents only: a nested child reports to
+     the parent agent blocked on it.
    - **Turn-boundary delivery** — at the top of each master turn the front end
      calls `supervisor.drain_finished_reports()` and appends each undelivered
      report as a `user` message. This is the anti-fire-and-forget mechanism:
-     a mechanism, not a prompt instruction.
+     a mechanism, not a prompt instruction. It drains `top_level` sessions
+     only, so a nested child's report — including the stub of a child whose
+     parent was cancelled — never bypasses its parent into the master.
    A turn boundary needs a turn, so the CLI also *makes* one: a report landing
    while the prompt sits idle ends that prompt (`InputManager.wake_chat_prompt`
    → `WAKE_SENTINEL` → `AgentReportWakeMessage`), and the master takes a turn
