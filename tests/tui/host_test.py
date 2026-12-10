@@ -1045,6 +1045,28 @@ class TurnContextTest(unittest.TestCase):
             prepare=startup_notice,
         )
 
+    def test_a_first_message_from_prompt_leaves_startup_notices_on_home(self):
+        def startup_notice(host):
+            host.store.add_notice("[dim]Connected to the provider[/dim]")
+
+        with TemporaryDirectory() as tmp:
+            brief = Path(tmp) / "brief.md"
+            brief.write_text("hello", encoding="utf-8")
+
+            async def body(app, host, pilot):
+                await _wait_idle(app, pilot)
+                self.assertTrue(_notice_texts(app))
+                await host.submit(f"/prompt {brief}")
+                await _wait_idle(app, pilot)
+                notices = " ".join(_notice_texts(app))
+                self.assertNotIn("Connected to the provider", notices)
+
+            _run(
+                [LLMResponse(content="hi", model="m", usage=_usage(1))],
+                body,
+                prepare=startup_notice,
+            )
+
     def test_typing_during_an_approval_says_why_once(self):
         async def body(app, host, pilot):
             notify = MagicMock()

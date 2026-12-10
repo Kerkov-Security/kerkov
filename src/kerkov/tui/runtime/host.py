@@ -165,6 +165,7 @@ class TuiHost(KerkovCLI):
             raise failure
 
     def show_composed_message(self, text: str) -> None:
+        self._drop_startup_notices()
         self.store.add_user(text)
 
     # Lifecycle ------------------------------------------------------------
