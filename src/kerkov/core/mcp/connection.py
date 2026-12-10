@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import Enum
@@ -31,7 +30,11 @@ from typing import (
     Tuple,
 )
 
-from kerkov.core.logging.logger_factory import DEFAULT_LOGGING_DIR, get_logger
+from kerkov.core.logging.logger_factory import (
+    get_logger,
+    logging_dir,
+    prepare_logging_dir,
+)
 from kerkov.core.mcp.config import SSE, STDIO, ResolvedServer, redact_urls
 from kerkov.core.mcp.elicitation import (
     NOBODY_TO_ASK,
@@ -121,8 +124,7 @@ def require_sdk() -> None:
 
 def server_log_path(server_key: str) -> Path:
     """Where a stdio server's stderr goes, so it never draws over the prompt."""
-    root = Path(os.environ.get("KERKOV_LOGGING_DIR", DEFAULT_LOGGING_DIR))
-    return root / "mcp" / f"{server_key}.log"
+    return logging_dir() / "mcp" / f"{server_key}.log"
 
 
 class McpConnection:
@@ -375,7 +377,7 @@ class McpConnection:
             env=dict(self.server.env),
         )
         log_path = server_log_path(self.key)
-        log_path.parent.mkdir(parents=True, exist_ok=True)
+        prepare_logging_dir("mcp")
         self._errlog = log_path.open("a", encoding="utf-8")
         return Client(
             stdio_client(params, errlog=self._errlog), **self._client_options()

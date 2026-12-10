@@ -663,8 +663,31 @@ class ConsoleSink(OutputSink):
         self._console.print(f"[yellow]{cache_miss_message(dropped_tokens)}[/yellow]")
 
 
+def describe_response(response: LLMResponse) -> str:
+    """Log line for a completion: its shape, never its text or tool arguments."""
+    calls = ", ".join(
+        f"{call.tool_name}#{call.call_id}" for call in response.tool_calls or ()
+    )
+    usage = response.usage
+    tokens = (
+        f"{usage.prompt_tokens}/{usage.completion_tokens}/{usage.total_tokens}"
+        if usage
+        else "unknown"
+    )
+    return (
+        f"LLM response: model={response.model}, "
+        f"content_chars={len(response.content or '')}, "
+        f"tool_calls=[{calls}], tokens(prompt/completion/total)={tokens}"
+    )
+
+
 class QuietSink(OutputSink):
-    """`OutputSink` for agent runs: logs + buffers, no console contention."""
+    """`OutputSink` for agent runs: logs + buffers, no console contention.
+
+    The buffer feeds the operator's attached view, so it keeps everything; the
+    log gets tool names and text lengths, as arguments, errors and model text
+    can carry secrets.
+    """
 
     def __init__(self, agent_logger: Optional[Any] = None):
         self._logger = agent_logger or logger
@@ -677,9 +700,9 @@ class QuietSink(OutputSink):
     def end_turn(self) -> None:
         self._record(f"turn elapsed: {self._timer.formatted()}")
 
-    def _record(self, msg: str) -> None:
+    def _record(self, msg: str, *, log_line: Optional[str] = None) -> None:
         self.buffer.append(msg)
-        self._logger.info(msg)
+        self._logger.info(msg if log_line is None else log_line)
 
     def status(self, label: str) -> ContextManager[Any]:
         return contextlib.nullcontext()
@@ -694,10 +717,10 @@ class QuietSink(OutputSink):
         self._record(f"ERROR: {msg}")
 
     def assistant_text(self, content: str) -> None:
-        self._record(content)
+        self._record(content, log_line=f"assistant text ({len(content)} chars)")
 
     def final(self, content: str) -> None:
-        self._record(content)
+        self._record(content, log_line=f"final text ({len(content)} chars)")
 
     def tool_start(self, tool_name: str, params: dict) -> None:
         call = (
@@ -705,13 +728,13 @@ class QuietSink(OutputSink):
             if tool_name == "write"
             else f"{tool_name}({params})"
         )
-        self._record(f"→ {call}")
+        self._record(f"→ {call}", log_line=f"→ {tool_name}")
 
     def tool_succeeded(self, tool_name: str, result: ToolResult) -> None:
         self._record(f"✓ {tool_name}")
 
     def tool_failed(self, tool_name: str, result: ToolResult) -> None:
-        self._record(f"✗ {tool_name}: {result.error}")
+        self._record(f"✗ {tool_name}: {result.error}", log_line=f"✗ {tool_name}")
 
     def token_usage(self, usage: Optional[TokenUsage]) -> None:
         if usage:
@@ -864,7 +887,7 @@ class ConversationEngine:
                     return None
 
                 last_response = response
-                logger.info(f"Raw LLM response: {response}")
+                logger.info(describe_response(response))
 
                 if response.tool_calls:
                     should_terminate = await self._handle_tool_calls(session, response)

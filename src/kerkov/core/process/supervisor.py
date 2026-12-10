@@ -143,7 +143,7 @@ class ProcessSupervisor:
 
         logger.info(
             f"Spawning process: run_id={run_id}, requested_mode={mode}, "
-            f"command='{command[:100]}', timeout_ms={timeout_ms}, "
+            f"command_chars={len(command)}, timeout_ms={timeout_ms}, "
             f"no_output_timeout_ms={no_output_timeout_ms}"
         )
 

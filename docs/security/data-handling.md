@@ -17,7 +17,8 @@ All paths are defaults; the environment variables in parentheses override them.
 | Credentials | OS keyring, or `~/.kerkov/credentials.json` mode `0600`, or in-memory (`KERKOV_CREDENTIAL_STORE`, `KERKOV_CREDENTIAL_FILE`) |
 | User settings (ZAP URL, search provider) | `~/.kerkov/settings.json` |
 | Codex OAuth tokens | `data/providers/codex/auth.json` |
-| Audit log | `data/logs/audit.log` (`AUDIT_LOG_PATH`) |
+| Session logs | `~/.kerkov/logs/kerkov_<timestamp>.log`, newest 20 kept (`KERKOV_LOGGING_DIR`) |
+| MCP server stderr | `~/.kerkov/logs/mcp/<server>.log` (`KERKOV_LOGGING_DIR`) |
 | CVE cache | `~/.kerkov/cache/intel` (`INTEL_CACHE_DIR`) |
 | Approval overrides | `~/.kerkov/approvals.yaml` (`USER_APPROVALS_PATH`) |
 | OpenGrep binary | `~/.kerkov/tools/opengrep/` |
@@ -34,6 +35,12 @@ file backend is written `0600` and refuses to load if its permissions are
 broader. The engagement data around it is not encrypted; protect it with
 filesystem permissions and disk encryption, and delete engagements you no longer
 need.
+
+Session logs record what happened rather than what was said: tool names, call
+IDs, argument names, token counts and outcomes. Kerkov does not log tool
+argument values, model text, HTTP header or query values, command lines or
+provider payloads. Error messages and MCP server stderr can still contain
+anything, so treat the log directory as private too.
 
 ## The precision trap: "local" is only the storage
 

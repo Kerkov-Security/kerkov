@@ -402,7 +402,7 @@ Servers connect when the CLI starts and close on `/q`, Ctrl-C, end of input and
 at the end of a `--message` run; an HTTP connection closes its client. `/clear`, `/mode` and `/resume` cancel calls
 still running but keep connections, so a stateful server keeps its state across
 engagements; `/mcp disconnect` and `/mcp connect` reset it. A stdio server's
-stderr is written to `logs/mcp/<server>.log` rather than the terminal. See
+stderr is written to `~/.kerkov/logs/mcp/<server>.log` rather than the terminal. See
 [MCP client](../../concepts/mcp-client.md) for the mechanism.
 
 The [web console](../../guides/web-console.md#mcp-servers) connects its own
