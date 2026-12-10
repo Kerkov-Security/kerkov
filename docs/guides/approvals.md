@@ -98,6 +98,11 @@ script can still delete files. A file deny is refused without a prompt, so to
 allow a command it catches, add an `allow` for it to `~/.kerkov/approvals.yaml`.
 User rules are checked before the packaged defaults.
 
+A call refused by a deny rule shows as `denied by rule` in the CLI, the TUI and
+the web console. The model is told that an approval rule blocked it and that you
+were not asked. Unlike a denial at the prompt, it does not skip the other calls
+in the same response: each still goes through approval.
+
 `read` is auto-approved for any host path the process can open, not only the
 workspace. The exception is Kerkov's own secrets at their default locations
 (`~/.kerkov/credentials.json`, `~/.kerkov/settings.json` and the Codex OAuth

@@ -17,6 +17,7 @@ from rich.console import Console
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.token_tracker import TokenTracker
 from kerkov.core.approval_scope import ApprovalScope
+from kerkov.core.approval_types import RULE_DENIAL_MESSAGE, ToolApprovalResult
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.conversation_engine import (
     ConsoleSink,
@@ -387,6 +388,40 @@ class ApprovalTest(unittest.TestCase):
         self.assertEqual(len(tool_msgs), 2)
         self.assertIn("User denied", tool_msgs[0].content)
         self.assertIn("Skipped due to prior tool denial", tool_msgs[1].content)
+
+    def test_rule_denial_is_not_reported_as_the_operator_and_skips_nothing(self):
+        class _DenyFirstByRule(WhitelistAutoApproval):
+            async def approve(self, tool, params):
+                return ToolApprovalResult(
+                    approved=params["text"] != "a", denied_by_rule=params["text"] == "a"
+                )
+
+        provider = _make_provider(
+            [
+                LLMResponse(
+                    content="",
+                    model="test",
+                    tool_calls=[
+                        ToolCall(
+                            tool_name="echo", parameters={"text": "a"}, call_id="c1"
+                        ),
+                        ToolCall(
+                            tool_name="echo", parameters={"text": "b"}, call_id="c2"
+                        ),
+                    ],
+                ),
+                LLMResponse(content="done", model="test"),
+            ]
+        )
+        session = _make_session(provider, tools=[_EchoTool()])
+        session.approval = _DenyFirstByRule()
+
+        _run(ConversationEngine().run_loop(session))
+
+        tool_msgs = [m for m in session.history if m.role == "tool"]
+        self.assertEqual(tool_msgs[0].content, RULE_DENIAL_MESSAGE)
+        self.assertNotIn("User denied", tool_msgs[0].content)
+        self.assertIn("echo:b", tool_msgs[1].content)
 
 
 class MaxIterationsTest(unittest.TestCase):

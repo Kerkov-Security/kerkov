@@ -5,12 +5,14 @@ from __future__ import annotations
 import re
 from typing import Iterable, Optional
 
+from kerkov.core.approval_types import RULE_DENIAL_MESSAGE
 from kerkov.core.conversation_engine import formatted_tool_result_success
 from kerkov.core.tool_output import split_tool_output
 from kerkov.models.basic_models import Message
 from kerkov.providers.replay import is_missing_tool_result, replay_tool_calls
 from kerkov.tui.runtime.console import markup_text
 from kerkov.tui.runtime.store import (
+    RULE_DENIAL_LABEL,
     AssistantRow,
     NoticeRow,
     ReportRow,
@@ -113,6 +115,9 @@ def _apply_result(row: ToolRow, content: str) -> None:
         # Denied, skipped, interrupted, unknown-tool and bad-argument notices.
         if content.startswith(DENIED_PREFIX):
             row.state = ToolState.DENIED
+        elif content.startswith(RULE_DENIAL_MESSAGE):
+            row.state = ToolState.DENIED
+            row.error = RULE_DENIAL_LABEL
         elif "interrupted" in content.lower() or "skipped" in content.lower():
             row.state = ToolState.INTERRUPTED
         else:

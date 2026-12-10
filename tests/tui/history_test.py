@@ -2,12 +2,14 @@
 
 import unittest
 
+from kerkov.core.approval_types import RULE_DENIAL_MESSAGE
 from kerkov.core.conversation_engine import format_tool_result
 from kerkov.models.basic_models import Message
 from kerkov.providers.replay import restore_missing_tool_results
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tui.runtime.history import rows_from_history
 from kerkov.tui.runtime.store import (
+    RULE_DENIAL_LABEL,
     AssistantRow,
     NoticeRow,
     ToolRow,
@@ -105,6 +107,17 @@ class RowsFromHistoryTest(unittest.TestCase):
         )
         states = [r.state for r in rows if isinstance(r, ToolRow)]
         self.assertEqual(states, [ToolState.DENIED, ToolState.INTERRUPTED])
+
+    def test_rule_denial_notice_is_denied_by_rule(self):
+        rows = _rows(
+            [
+                _assistant("", ("c1", "exec", "{}")),
+                Message(role="tool", call_id="c1", content=RULE_DENIAL_MESSAGE),
+            ]
+        )
+        (tool,) = [r for r in rows if isinstance(r, ToolRow)]
+        self.assertEqual(tool.state, ToolState.DENIED)
+        self.assertEqual(tool.error, RULE_DENIAL_LABEL)
 
     def test_summaries_show_as_a_notice(self):
         rows = _rows([Message(role="user", content="old turns", summary_level=1)])

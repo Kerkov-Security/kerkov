@@ -18,6 +18,9 @@ from rich.console import RenderableType
 
 from kerkov.models.basic_models import TokenUsage
 
+# A DENIED row's `error` when a deny rule, not the operator, refused the call.
+RULE_DENIAL_LABEL = "denied by rule"
+
 
 class ToolState(str, Enum):
     STARTING = "starting"

@@ -143,6 +143,7 @@ class AgentDenyRulesTest(unittest.TestCase):
         result = _run(strategy.approve(_create_mock_tool(), {"command": "sudo id"}))
 
         self.assertFalse(result.approved)
+        self.assertTrue(result.denied_by_rule)
         self.assertIn("denied by rule: exec", session.events.buffer)
 
     def test_a_deny_rule_wins_before_the_operator_is_asked(self):
