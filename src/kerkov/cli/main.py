@@ -11,6 +11,7 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING, Optional
 
 from rich.console import Console
+from rich.markup import escape
 
 if TYPE_CHECKING:
     from kerkov.cli.kerkov_cli import KerkovCLI
@@ -222,7 +223,7 @@ async def _run_session(
         try:
             engagement = cli.restore_engagement(engagement_id)
         except EngagementRestoreError as e:
-            console.print(f"[red]Could not resume:[/red] {e}")
+            console.print(f"[red]Could not resume:[/red] {escape(str(e))}")
             sys.exit(1)
         if engagement is None:
             console.print(f"[red]Engagement '{engagement_id}' not found.[/red]")

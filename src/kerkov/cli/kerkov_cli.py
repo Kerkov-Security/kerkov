@@ -57,10 +57,12 @@ from kerkov.core.conversation_engine import (
 )
 from kerkov.core.credentials import CredentialManager, get_credential_manager
 from kerkov.core.engagement.engagement_restore import (
+    EngagementRestoreError,
+    load_saved_engagement,
     restored_setting,
     restored_workflow,
 )
-from kerkov.core.engagement.engagement_store import Engangement
+from kerkov.core.engagement.engagement_store import EngagementStore, Engangement
 from kerkov.core.knowledge_base.embeddings import resolve_embedding_backend
 from kerkov.core.knowledge_base.engagement_kb import (
     EngagementKnowledgeBase,
@@ -748,11 +750,14 @@ Type `/help` for commands · `/q` to exit
         Pure state restoration — callers handle any console output. Returns the
         loaded engagement (so callers can inspect metadata), or None if the
         engagement does not exist. Raises `EngagementRestoreError` when the
-        saved metadata names a mode, verbosity, approval mode or workflow this
-        build no longer has. Set clear_session_rules=True for mid-session resumes
-        (e.g. /resume) to drop approval rules from the prior session.
+        transcript cannot be read or its metadata names a mode, verbosity,
+        approval mode or workflow this build no longer has; the current
+        conversation, including the store it writes to, is then unchanged. Set
+        clear_session_rules=True for mid-session resumes (e.g. /resume) to drop
+        approval rules from the prior session.
         """
-        engagement = self.engagement_store.load_engagement(engagement_id)
+        reader = EngagementStore(store_dir=self.engagement_store.store_dir)
+        engagement = load_saved_engagement(reader, engagement_id)
         if engagement is None:
             return None
 
@@ -773,7 +778,12 @@ Type `/help` for commands · `/q` to exit
         restored_workflow(metadata.workflow, engagement_id)
 
         # Validated before anything is mutated, so a bad value cannot leave the
-        # CLI half-restored.
+        # CLI half-restored. Adopting the engagement on the live store is the
+        # first mutation: until then new turns still go to the current file.
+        if load_saved_engagement(self.engagement_store, engagement_id) is None:
+            raise EngagementRestoreError(
+                f"Engagement '{engagement_id}' was removed while resuming."
+            )
         if clear_session_rules:
             self.tool_approval_helper.clear_session_rules()
 

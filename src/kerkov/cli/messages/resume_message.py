@@ -1,5 +1,6 @@
 from typing import Optional
 
+from rich.markup import escape
 from rich.table import Table
 
 from kerkov.cli.agent_transcript import show_agent_run_if_agent
@@ -80,7 +81,7 @@ class ResumeMessage(UserMessage):
         try:
             engagement = cli.restore_engagement(engagement_id, clear_session_rules=True)
         except EngagementRestoreError as e:
-            cli.console.print(f"[red]Could not resume:[/red] {e}")
+            cli.console.print(f"[red]Could not resume:[/red] {escape(str(e))}")
             cli.console.print()
             return
 
