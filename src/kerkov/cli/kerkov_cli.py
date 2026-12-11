@@ -537,7 +537,7 @@ class KerkovCLI(ProviderSetupExtension):
 
                 logger.info(f"User message parsed: type:{type(user_message)}")
                 if isinstance(user_message, GeneralMessage):
-                    logger.info(f"User typed: {user_message.user_input}")
+                    logger.info(f"User typed {len(user_message.user_input)} chars")
                     if self._route_input_to_focused_agent(user_message):
                         continue
 

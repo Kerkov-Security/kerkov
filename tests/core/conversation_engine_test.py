@@ -1209,7 +1209,7 @@ class QuietSinkWriteSummaryTest(unittest.TestCase):
         )
 
         self.assertEqual(sink.buffer, ["→ append → script.py (py, 1 line)"])
-        agent_logger.info.assert_called_once_with(sink.buffer[0])
+        agent_logger.info.assert_called_once_with("→ write")
 
 
 class TurnLifecycleTest(unittest.TestCase):
