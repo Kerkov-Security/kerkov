@@ -435,17 +435,9 @@ class WebKerkovSession:
             )
             return
         self.register_mcp_tools()
-        rows = self.mcp.status()
-        connected = [row for row in rows if row.state == "connected"]
-        if connected:
-            self.bus.emit(
-                "log.info",
-                {
-                    "message": f"MCP: {len(connected)} server(s) connected, "
-                    f"{len(self.mcp.tools())} tool(s)."
-                },
-            )
-        for row in rows:
+        # Connected servers are not announced: the browser shows them in Session
+        # context from the `mcp.status` it requests once the session is ready.
+        for row in self.mcp.status():
             if row.state.startswith(("failed", "invalid")):
                 self.bus.emit(
                     "log.warning", {"message": f"MCP server {row.key}: {row.state}"}

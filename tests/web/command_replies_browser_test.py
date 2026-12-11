@@ -10,6 +10,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
 from .agent_panel_browser_test import emit
+from .browser_support import start_conversation
 from .stop_controls_browser_test import submit
 
 
@@ -95,6 +96,7 @@ def test_settings_reply_is_a_card_after_the_command(dashboard: Page) -> None:
 
 def test_a_picker_change_stays_in_the_activity_feed(dashboard: Page) -> None:
     page = dashboard
+    start_conversation(page)
     page.locator('[data-approval-mode="strict"]').click()
     emit(
         page,

@@ -79,7 +79,7 @@ def time_ago(iso_timestamp: str, now: Optional[datetime] = None) -> str:
 
 
 def briefing_text(status: StatusState) -> Text:
-    """Mode, provider and approvals, one labelled line each."""
+    """Mode, provider, approvals and any MCP servers, one labelled line each."""
     text = Text(no_wrap=True, overflow="ellipsis")
     text.append("mode       ", style="dim")
     text.append("● ", style=mode_accent(status.mode))
@@ -94,6 +94,10 @@ def briefing_text(status: StatusState) -> Text:
         style=APPROVAL_CHIP_STYLES.get(status.approval_mode, ""),
     )
     text.append("   shift+tab to cycle", style="dim")
+    mcp = dict(status.summary.services).get("mcp")
+    if mcp is not None:
+        text.append("\nmcp        ", style="dim")
+        text.append(mcp)
     return text
 
 
@@ -116,7 +120,7 @@ def recent_label(info: "EngagementInfo", now: Optional[datetime] = None) -> Text
 class Briefing(Static):
     DEFAULT_CSS = """
     Briefing {
-        height: 3;
+        height: auto;
         margin-top: 1;
     }
     """
@@ -342,6 +346,9 @@ class HomeView(Vertical):
     }}
     HomeView.-tiny Briefing {{
         margin-top: 0;
+    }}
+    HomeView.-short Briefing {{
+        height: 3;
     }}
     """
 

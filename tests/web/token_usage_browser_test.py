@@ -14,7 +14,7 @@ from playwright.sync_api import Page, expect  # noqa: E402
 
 django.setup()
 
-from tests.web.browser_support import emit  # noqa: E402
+from tests.web.browser_support import emit, start_conversation  # noqa: E402
 
 
 def test_cached_tokens_show_count_and_share(dashboard: Page):
@@ -63,6 +63,7 @@ def test_clearing_the_session_resets_the_cache_figure(dashboard: Page):
 
 def test_cache_miss_appears_in_the_activity_stream(dashboard: Page):
     page = dashboard
+    start_conversation(page)
 
     emit(
         page,

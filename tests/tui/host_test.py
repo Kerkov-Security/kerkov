@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Callable, Coroutine, Iterator, Optional
-from unittest.mock import MagicMock, PropertyMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 from pydantic import Field
 
@@ -846,6 +846,36 @@ class ApprovalModeTest(unittest.TestCase):
             self.assertEqual(app.status.approval_mode, "yolo")
 
         _run([], body)
+
+
+def _create_mock_mcp(*states: str) -> MagicMock:
+    mcp = MagicMock()
+    mcp.start = AsyncMock()
+    mcp.warnings.return_value = []
+    mcp.load_error = None
+    mcp.tools.return_value = []
+    mcp.status.return_value = [
+        MagicMock(key=f"s{index}", state=state) for index, state in enumerate(states)
+    ]
+    return mcp
+
+
+class McpStartupNoticeTest(unittest.TestCase):
+    def _notices_after_start(self, mcp: MagicMock) -> list[str]:
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+            host = _create_mock_host(Path(tmp), [])
+            host.mcp = mcp
+            asyncio.run(host.start_mcp())
+            return [str(r.body) for r in host.store.rows if isinstance(r, NoticeRow)]
+
+    def test_connected_servers_leave_the_home_view_alone(self):
+        self.assertEqual(self._notices_after_start(_create_mock_mcp("connected")), [])
+
+    def test_a_failed_server_still_warns(self):
+        notices = self._notices_after_start(
+            _create_mock_mcp("connected", "failed: boom")
+        )
+        self.assertEqual(notices, ["MCP server s1: failed: boom"])
 
 
 class SidebarSummaryTest(unittest.TestCase):

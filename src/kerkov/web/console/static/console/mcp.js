@@ -10,6 +10,8 @@ class McpPanel {
     this.list = document.getElementById("mcp-servers");
     this.refreshButton = document.getElementById("mcp-refresh");
     this.refreshButton.addEventListener("click", () => this.refresh());
+    this.context = document.getElementById("mcp-context");
+    this.contextState = document.getElementById("mcp-context-state");
   }
 
   setConnected(connected) {
@@ -65,6 +67,33 @@ class McpPanel {
     this.config.hidden = !payload.config_path;
     this.list.replaceChildren(...this.serverRows(payload));
     this.status.textContent = this.summary(payload);
+    this.showContext(payload);
+  }
+
+  // Session context carries connection status, so it never needs an activity row.
+  showContext(payload) {
+    if (!this.context) return;
+    const label = this.contextLabel(payload);
+    this.context.hidden = label === null;
+    if (label === null) return;
+    this.contextState.textContent = label.text;
+    this.contextState.dataset.degraded = String(label.degraded);
+    this.contextState.title = this.summary(payload);
+  }
+
+  contextLabel(payload) {
+    const servers = this.servers(payload);
+    if (!payload.enabled) return null;
+    if (payload.load_error) return { text: "Config error", degraded: true };
+    if (!servers.length) return null;
+    const connected = servers.filter((server) => server.state === "connected").length;
+    const tools = servers.reduce((total, server) => total + (server.tools?.length || 0), 0);
+    const toolText = `${tools} tool${tools === 1 ? "" : "s"}`;
+    const plural = servers.length === 1 ? "" : "s";
+    const serverText = connected === servers.length
+      ? `${connected} server${plural}`
+      : `${connected} of ${servers.length} server${plural}`;
+    return { text: `${serverText} · ${toolText}`, degraded: connected < servers.length };
   }
 
   // `/mcp` and `/mcp list` draw the status they carry with the panel's rows.
