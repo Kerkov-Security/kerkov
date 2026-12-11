@@ -606,7 +606,8 @@ def on_supervisor_stdout(chunk: str):
 A read can end partway through a query. `TerminalQueryAnswerer` holds back a
 trailing fragment that could still become a query and joins it to the next
 read, so a split query is answered too; a fragment still held when the process
-exits is released as ordinary output.
+exits is released as ordinary output. ConPTY's reader thread can deliver a read
+after the exit, so once flushed the answerer passes reads through whole.
 
 The model never sees the raw queries, and programs that wait on them do not
 hang.

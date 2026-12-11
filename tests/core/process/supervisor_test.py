@@ -97,6 +97,12 @@ class TestTerminalQueryAnswerer(unittest.TestCase):
         assert answerer.flush() == "\x1b"
         assert answerer.flush() == ""
 
+    def test_a_read_after_flush_is_not_held_back(self):
+        answerer = TerminalQueryAnswerer()
+        answerer.flush()
+        assert answerer.feed("late\x1b[") == ("late\x1b[", [])
+        assert answerer.flush() == ""
+
 
 class TestSupervisorSpawnBasics(unittest.TestCase):
 
@@ -309,6 +315,29 @@ class TestSupervisorOutputCallbacks(unittest.TestCase):
         # The trailing fragment never completed; it is released at exit.
         assert "".join(received) == "startready\x1b"
         assert result.stdout == "startready\x1b"
+
+    @patch("kerkov.core.process.supervisor.PtyAdapter")
+    def test_pty_read_that_lands_after_exit_keeps_its_trailing_fragment(
+        self, mock_pty_cls
+    ):
+        # ConPTY's reader thread is not joined before wait() returns.
+        adapter = _create_mock_adapter(wait_result=WaitResult(code=0))
+        mock_pty_cls.create = AsyncMock(return_value=adapter)
+
+        received = []
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            run = await supervisor.spawn(
+                command="cmd", mode="pty", run_id="late-read", on_stdout=received.append
+            )
+            stdout_cb = adapter.on_stdout.call_args[0][0]
+            await run.wait()
+            stdout_cb("tail\x1b[")
+
+        asyncio.run(run_test())
+
+        assert "".join(received) == "tail\x1b["
 
     @patch("kerkov.core.process.supervisor.PtyAdapter")
     def test_pty_answers_queries_emitted_before_spawn_returns(self, mock_pty_cls):

@@ -79,26 +79,38 @@ class TerminalQueryAnswerer:
 
     A read that ends partway through a query holds that fragment back and
     joins it to the next read, so a query cut in two is still answered (and
-    stripped) instead of stalling the child.
+    stripped) instead of stalling the child. `feed` runs on the PTY reader
+    thread and `flush` on the event loop, which on Windows is not ordered
+    after the last read, so a flushed answerer holds nothing back.
     """
 
     def __init__(self) -> None:
         self._held = ""
+        self._flushed = False
+        self._lock = threading.Lock()
 
     def feed(self, chunk: str) -> tuple[str, list[str]]:
-        text = self._held + chunk
-        self._held = ""
-        for length in range(min(_LONGEST_PARTIAL, len(text)), 0, -1):
-            if text[-length:] in _PARTIAL_QUERIES:
-                self._held = text[-length:]
-                text = text[:-length]
-                break
+        with self._lock:
+            text = self._held + chunk
+            self._held = ""
+            if not self._flushed:
+                text, self._held = _split_partial_query(text)
         return answer_terminal_queries(text)
 
     def flush(self) -> str:
-        """Release a held fragment; the stream ended before it completed."""
-        held, self._held = self._held, ""
+        """Release a held fragment and stop holding: the process has exited."""
+        with self._lock:
+            self._flushed = True
+            held, self._held = self._held, ""
         return held
+
+
+def _split_partial_query(text: str) -> tuple[str, str]:
+    """Split off a trailing fragment that could still become a query."""
+    for length in range(min(_LONGEST_PARTIAL, len(text)), 0, -1):
+        if text[-length:] in _PARTIAL_QUERIES:
+            return text[:-length], text[-length:]
+    return text, ""
 
 
 class _OutputTail:
