@@ -127,6 +127,11 @@ TRUSTED_SOURCE_SETTINGS = frozenset({MCP_CONFIG_PATH_KEY, SKILLS_EXTRA_DIRS_KEY}
 # Remember what an untrusted `.env` injected, for as long as the value is live.
 _DOTENV_INJECTED: Dict[str, Tuple[str, str]] = {}
 
+# Trusted-source settings an untrusted `.env` tried to set, by source file. They
+# never reach `os.environ`: a child process (Django's autoreloader) inherits the
+# environment but not `_DOTENV_INJECTED`, so it would take them as the operator's.
+_DOTENV_WITHHELD: Dict[str, str] = {}
+
 
 class ConfigManager(BaseModel):
     """Configuration manager for Kerkov."""
@@ -670,7 +675,11 @@ def load_env_file(env_file: str, trusted: bool = False) -> None:
             name for name in dotenv_values(env_file) if name not in os.environ
         )
     load_dotenv(env_file)
-    _record_dotenv_injection(env_file, candidates)
+    withheld = TRUSTED_SOURCE_SETTINGS & candidates
+    for name in withheld:
+        os.environ.pop(name, None)
+        _DOTENV_WITHHELD[name] = env_file
+    _record_dotenv_injection(env_file, candidates - withheld)
 
 
 def _forget_stale_dotenv_injections() -> None:
@@ -682,6 +691,9 @@ def _forget_stale_dotenv_injections() -> None:
     for name, (value, _) in list(_DOTENV_INJECTED.items()):
         if os.environ.get(name) != value:
             del _DOTENV_INJECTED[name]
+    for name in list(_DOTENV_WITHHELD):
+        if name in os.environ:
+            del _DOTENV_WITHHELD[name]
 
 
 def _record_dotenv_injection(env_file: str, names: AbstractSet[str]) -> None:
@@ -693,8 +705,11 @@ def _record_dotenv_injection(env_file: str, names: AbstractSet[str]) -> None:
 
 
 def _untrusted_dotenv_sources() -> Dict[str, str]:
-    """Names an untrusted `.env` put into this process, by source file."""
-    return {name: source for name, (_, source) in _DOTENV_INJECTED.items()}
+    """Names an untrusted `.env` set or tried to set, by source file."""
+    _forget_stale_dotenv_injections()
+    sources = dict(_DOTENV_WITHHELD)
+    sources.update((name, source) for name, (_, source) in _DOTENV_INJECTED.items())
+    return sources
 
 
 def _is_kerkov_env_file(path: Path) -> bool:

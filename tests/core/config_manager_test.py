@@ -715,6 +715,7 @@ def _loading_from(directory, *, kerkov_env=None):
     with (
         patch.dict(os.environ, {}, clear=False),
         patch.dict(config_manager._DOTENV_INJECTED, clear=True),
+        patch.dict(config_manager._DOTENV_WITHHELD, clear=True),
         patch.object(config_manager, "_load_user_settings", return_value={}),
         patch.object(config_manager, "_load_codex_static_config", return_value={}),
         patch.object(config_manager, "load_json_file", return_value={}),

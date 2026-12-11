@@ -53,6 +53,13 @@ recorded value leaves the environment; stale records are dropped before
 `kerkov-web`'s, which runs before Django and so before `load_config()` — because
 a value a bare `load_dotenv` published would pass for the operator's own.
 
+The `TRUSTED_SOURCE_SETTINGS` an untrusted `.env` names never reach
+`os.environ` at all: `load_env_file()` removes them again and records them in
+`_DOTENV_WITHHELD` for the warning. A child process copies the environment but
+not that in-memory record — `runserver`'s autoreloader restarts `kerkov-web`
+that way — so a value left in the environment would pass for the operator's in
+the child.
+
 `resolve_config_path` resolves a relative `MCP_CONFIG_PATH` through
 `resolve_project_dir` — the Kerkov checkout, then `~/.kerkov` — because an
 `MCP_CONFIG_PATH=./mcp.json` inherited from the shell would otherwise select the
