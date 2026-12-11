@@ -32,7 +32,11 @@ Settings are read in this order of precedence:
 
 1. **The process environment** — anything already exported in your shell.
 2. **A `.env` file** — searched for in the working directory and up to three
-   parent directories.
+   parent directories. Unless it is the Kerkov checkout's own `.env`, it may set
+   only limits, model choices and display settings; Kerkov ignores the rest
+   (keys, endpoints, approval settings, paths) with a warning, because the file
+   may belong to the target. See the
+   [configuration reference](../reference/configuration.md#env-files-outside-the-kerkov-checkout).
 3. **Per-user settings** — supported interactive preferences saved in
    `~/.kerkov/settings.json` (`KERKOV_SETTINGS_FILE` overrides its location).
 4. **Built-in defaults.**

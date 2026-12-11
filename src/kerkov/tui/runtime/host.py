@@ -176,6 +176,7 @@ class TuiHost(KerkovCLI):
             self.refresh_status()
 
     async def _start(self) -> None:
+        self.warn_ignored_env_settings()
         try:
             if self.provder_manager.provider is None:
                 self.startup_phase = "connecting the provider"

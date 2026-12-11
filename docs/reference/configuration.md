@@ -6,7 +6,8 @@ Settings come from these places, in order of precedence:
 1. **The process environment** — any variable already exported in your shell.
 2. **A `.env` file** — searched for in the working directory and up to three
    parent directories. Values here do **not** override variables already set in
-   the environment.
+   the environment. Only the `.env` at the root of the Kerkov checkout is
+   trusted; see [`.env` files outside the Kerkov checkout](#env-files-outside-the-kerkov-checkout).
 3. **Saved user preferences** in `~/.kerkov/settings.json` (or
    `KERKOV_SETTINGS_FILE`) for supported settings, including the startup
    provider/model and Ollama endpoint. The web console's **Save as default**
@@ -27,6 +28,35 @@ defaults below.
     A working setup is one provider key and, optionally, `LLM_PROVIDER`.
     Everything else has a default. The tables below are the exhaustive
     reference, not a required checklist.
+
+## `.env` files outside the Kerkov checkout
+
+Operators often start Kerkov inside a checkout of the code under test, and a
+`.env` found there or in its parents may belong to the target. Kerkov therefore
+applies such a file only partly:
+
+- It may set limits, model choices and display settings: `LLM_PROVIDER`, the
+  `DEFAULT_*_MODEL` and `AGENT_ROUTING_*` settings, `OPENROUTER_HTTP_REFERER`,
+  `OPENROUTER_APP_TITLE`, `MAX_CONTEXT_TOKENS`, `MAX_RESPONSE_TOKENS`,
+  `COMPACTION_THRESHOLD_PCT`, `SUMMARY_RESERVE_TOKENS`, `MAX_TIMEOUT_SECONDS`,
+  `SEARCH_PROVIDER`, `SEARCH_MAX_RESULTS`, the `*_TIMEOUT_SECONDS` settings,
+  `READ_MAX_CHARS`, `CVE_CACHE_TTL_HOURS`, `KB_ENABLED`,
+  `KB_CLIP_THRESHOLD_BYTES`, `MCP_ENABLED`, the `TOOL_OUTPUT_*` settings,
+  `AGENT_TEMPERATURE`, the `AGENT_MAX_*` caps, `EXECUTION_ENABLED`,
+  `WRITE_TOOL_ENABLED`, `STREAM_OUTPUT`, `MAX_RATE_LIMIT`, `VERBOSITY`,
+  `LOG_LEVEL` and `AUTO_SAVE_INTERVAL`. Values are taken literally, without
+  `${VAR}` expansion.
+- Everything else in it is ignored and never enters the process environment:
+  approval settings (`APPROVAL_MODE`, `AUTONOMY_LEVEL`, `USER_APPROVALS_PATH`),
+  API keys, provider, search, ZAP and Codex endpoints, file and directory
+  locations, Docker images, `MCP_CONFIG_PATH`, the `KERKOV_*` settings below,
+  and any other variable a tool or subprocess could read.
+
+The CLI, TUI and web console warn at startup, naming each ignored setting and
+the file. The process environment, `~/.kerkov/settings.json` and the defaults
+still apply. To set an ignored value, export it in the shell or put it in the
+Kerkov checkout's own `.env`; an installed (non-checkout) Kerkov has no such
+file, so use the environment there.
 
 ## Provider credentials and endpoints
 
