@@ -83,6 +83,12 @@ in the arguments (a directory, a host, an HTTP method). Values that vary per
 call or would leak secrets into the rules file (a request body, headers, a
 timeout) are never written into a saved rule.
 
+"This exact call" also records the default of every parameter the call left
+out, so it matches only a call that would run the same way. For example, an
+`exec` approved with no `workdir` does not also allow the same command in
+another directory. MCP tools are the exception: their defaults belong to the
+server, so only the arguments sent are recorded.
+
 ## What's approved by default
 
 The packaged defaults deny obviously destructive `exec` patterns (`rm` with a

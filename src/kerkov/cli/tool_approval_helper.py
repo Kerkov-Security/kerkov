@@ -84,7 +84,7 @@ class ToolApprovalCliHelper:
             logger.info(f"Tool '{tool.name}' auto-approved (yolo mode)")
             return ToolApprovalResult(approved=True)
 
-        rule_result = self._rules_engine.evaluate(tool.name, parameters)
+        rule_result = self._rules_engine.evaluate_call(tool, parameters)
 
         # Deny rules apply in all non-YOLO modes
         if rule_result == "deny":

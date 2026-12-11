@@ -61,10 +61,10 @@ class AgentDenyRules:
         self._rules_engine = rules_engine
         self._mode_manager = mode_manager
 
-    def denies(self, tool_name: str, params: Dict[str, Any]) -> bool:
+    def denies(self, tool: BaseTool, params: Dict[str, Any]) -> bool:
         if self._mode_manager.current == ApprovalMode.YOLO:
             return False
-        return self._rules_engine.evaluate(tool_name, params) == "deny"
+        return self._rules_engine.evaluate_call(tool, params) == "deny"
 
 
 class SupervisedAgentApproval(ApprovalStrategy):
@@ -81,7 +81,7 @@ class SupervisedAgentApproval(ApprovalStrategy):
         self._deny_rules = deny_rules
 
     async def approve(self, tool: BaseTool, params: dict) -> ToolApprovalResult:
-        if self._deny_rules is not None and self._deny_rules.denies(tool.name, params):
+        if self._deny_rules is not None and self._deny_rules.denies(tool, params):
             self._session.events.info(f"denied by rule: {tool.name}")
             logger.info(f"Agent {self._session.id} tool '{tool.name}' denied by rule")
             return ToolApprovalResult(approved=False, denied_by_rule=True)

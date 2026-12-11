@@ -19,6 +19,8 @@ from kerkov.core.config_manager import ConfigManager
 from kerkov.core.session.approval_rules import parse_rules
 from kerkov.models.basic_models import Message
 from kerkov.tools.base_tool import ToolResult
+from kerkov.tools.exec_tool import ExecTool
+from kerkov.tools.http_tool import HTTPTool
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.session import WebKerkovSession
 
@@ -100,11 +102,11 @@ async def test_agents_obey_the_consoles_own_deny_rules_across_a_reset(
         assert deny_rules is not None
         # The packaged denies reach agents; a rule the operator saves in the
         # browser does too, because the engine is the console's own.
-        assert deny_rules.denies("exec", {"command": "sudo id"})
+        assert deny_rules.denies(ExecTool(), {"command": "sudo id"})
         web.approval_strategy._rules_engine.add_session_rule(
             parse_rules([{"deny": "http({'url': 'http://10.0.0.9*'})"}])[0]
         )
-        assert deny_rules.denies("http", {"url": "http://10.0.0.9/"})
+        assert deny_rules.denies(HTTPTool(), {"url": "http://10.0.0.9/"})
     finally:
         await web.aclose()
 

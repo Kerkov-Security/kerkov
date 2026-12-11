@@ -497,7 +497,9 @@ class AllowRuleChoicesTest(unittest.TestCase):
         rule = exact_allow_rule(
             HTTPTool(), {"method": "GET", "url": "https://example.net/a", "timeout": 30}
         )
-        self.assertEqual(rule.params, {"method": "GET", "url": "https://example.net/a"})
+        self.assertNotIn("timeout", rule.params)
+        self.assertEqual(rule.params["method"], "GET")
+        self.assertEqual(rule.params["url"], "https://example.net/a")
 
     def test_write_content_never_reaches_a_rule(self):
         params = {"file_path": "/tmp/a.env", "content": "TOKEN=hunter2\n"}
@@ -519,10 +521,7 @@ class AllowRuleChoicesTest(unittest.TestCase):
         engine = ApprovalRulesEngine()
         params = {"method": "GET", "url": "https://user:pw@example.org/admin"}
         engine.add_workspace_rule(exact_allow_rule(HTTPTool(), params))
-        self.assertEqual(
-            engine.evaluate("http", params),
-            "allow",
-        )
+        self.assertEqual(engine.evaluate_call(HTTPTool(), params), "allow")
 
     def test_request_bodies_never_reach_a_rule(self):
         params = {
@@ -683,19 +682,23 @@ class SavedRuleBoundaryTest(unittest.TestCase):
                         append_rule_to_file(path, choice.rule)
                         self.assertNotIn("user:pw", path.read_text())
                         engine = ApprovalRulesEngine.from_file(path)
-                        self.assertEqual(engine.evaluate("http", params), "allow")
-                        self.assertIsNone(
-                            engine.evaluate("http", {**params, "method": "GET"})
+                        self.assertEqual(
+                            engine.evaluate_call(HTTPTool(), params), "allow"
                         )
                         self.assertIsNone(
-                            engine.evaluate(
-                                "http",
+                            engine.evaluate_call(
+                                HTTPTool(), {**params, "method": "GET"}
+                            )
+                        )
+                        self.assertIsNone(
+                            engine.evaluate_call(
+                                HTTPTool(),
                                 {**params, "url": "https://elsewhere.example/a?x=1"},
                             )
                         )
                         sibling = {**params, "url": f"https://user:pw@{host}/b"}
                         self.assertEqual(
-                            engine.evaluate("http", sibling),
+                            engine.evaluate_call(HTTPTool(), sibling),
                             "allow" if index == 0 else None,
                         )
 
@@ -860,3 +863,51 @@ class ShippedReadRulesTest(unittest.TestCase):
                     self.assertEqual(
                         engine.evaluate("read", {"file_path": str(path)}), "allow"
                     )
+
+
+class ExactRuleDefaultsTest(unittest.TestCase):
+    """An exact rule pins omitted params to the defaults the call ran with."""
+
+    def setUp(self):
+        self.call = {"command": "python run.py", "mode": "one_shot"}
+        rule = exact_allow_rule(ExecTool(), self.call)
+        assert rule is not None
+        self.rule = rule
+        self.engine = ApprovalRulesEngine()
+        self.engine.add_session_rule(rule)
+
+    def _evaluate(self, **changes):
+        return self.engine.evaluate_call(ExecTool(), {**self.call, **changes})
+
+    def test_rule_records_defaults_but_not_volatile_params(self):
+        self.assertEqual(self.rule.params["workdir"], "None")
+        self.assertEqual(self.rule.params["stdio"], "auto")
+        self.assertNotIn("timeout", self.rule.params)
+        self.assertNotIn("no_output_timeout", self.rule.params)
+
+    def test_the_same_call_is_allowed(self):
+        self.assertEqual(self._evaluate(), "allow")
+        self.assertEqual(self._evaluate(workdir=None, stdio="auto"), "allow")
+        self.assertEqual(self._evaluate(timeout=900), "allow")
+
+    def test_another_workdir_or_stdio_prompts(self):
+        self.assertIsNone(self._evaluate(workdir="/tmp/other"))
+        self.assertIsNone(self._evaluate(stdio="pty"))
+
+    def test_rule_survives_the_rules_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "approvals.yaml"
+            append_rule_to_file(path, self.rule)
+            engine = ApprovalRulesEngine.from_file(path)
+        self.assertEqual(engine.evaluate_call(ExecTool(), self.call), "allow")
+        self.assertIsNone(
+            engine.evaluate_call(ExecTool(), {**self.call, "workdir": "/tmp/other"})
+        )
+
+    def test_rules_naming_only_some_fields_still_match_partially(self):
+        engine = ApprovalRulesEngine(
+            file_rules=parse_rules([{"allow": "exec({'command': 'python *'})"}])
+        )
+        self.assertEqual(
+            engine.evaluate_call(ExecTool(), {**self.call, "workdir": "/x"}), "allow"
+        )
