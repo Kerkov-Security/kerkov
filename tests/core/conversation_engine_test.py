@@ -633,6 +633,60 @@ class CompactionTest(unittest.TestCase):
         # Size is untouched by the summarizer's prompt.
         self.assertEqual(tracker.total_tokens, 810)
 
+    def test_summarizer_failure_keeps_the_answer_and_warns_once(self):
+        tracker = TokenTracker()
+        tracker.total_tokens = 800
+        compactor = ContextCompactor(
+            token_tracker=tracker,
+            max_context_tokens=1000,
+            threshold_pct=0.65,
+            summary_reserve_tokens=200,
+        )
+        history = [Message(role="system", content="sys")] + [
+            Message(role="user" if i % 2 else "assistant", content=f"m{i}")
+            for i in range(1, 14)
+        ]
+        history.append(Message(role="user", content="latest"))
+        usage = TokenUsage(prompt_tokens=800, completion_tokens=10, total_tokens=810)
+        provider = _make_provider(
+            [
+                LLMResponse(
+                    content="",
+                    model="test",
+                    tool_calls=[
+                        ToolCall(tool_name="echo", parameters={}, call_id="c1")
+                    ],
+                    usage=usage,
+                ),
+                RuntimeError("request too large"),
+                LLMResponse(content="final reply", model="test", usage=usage),
+                RuntimeError("request too large"),
+            ]
+        )
+        sink = _RecordingSink()
+        session = _make_session(
+            provider,
+            tools=[_EchoTool()],
+            history=history,
+            compactor=compactor,
+            token_tracker=tracker,
+            output=sink,
+        )
+
+        result = _run(ConversationEngine().run_loop(session))
+
+        self.assertEqual(result.content, "final reply")
+        self.assertEqual(sink.final_calls, ["final reply"])
+        self.assertEqual(session.history[-1].content, "final reply")
+        self.assertFalse(any(m.summary_level for m in session.history))
+        self.assertEqual(
+            [w for w in sink.warning_calls if "compaction failed" in w],
+            [
+                "Context compaction failed (request too large). History was "
+                "kept as is; compaction will be retried after the next response"
+            ],
+        )
+
 
 class RecordUsageTest(unittest.TestCase):
     def test_token_tracker_updated_from_response_usage(self):
