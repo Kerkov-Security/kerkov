@@ -643,8 +643,8 @@ two more methods over it:
 session ending, the CLI quitting. The CLI and TUI quit through
 `KerkovCLI.shutdown_processes()`, which awaits `shutdown()`: `_run_cli`'s
 `finally` covers `/q`, `Ctrl-C`, EOF and the end of a `--message` run, and
-`TuiHost.shutdown()` covers the TUI, with a synchronous `cancel_all()` after the
-app exits as a fallback. Pipe children start in their own process group, so
+`TuiHost.shutdown()` covers the TUI, with another bounded `shutdown()` on a fresh
+event loop after the app exits as a fallback. Pipe children start in their own process group, so
 without this a daemon would outlive Kerkov. Each `WebKerkovSession` owns its own
 `ProcessSupervisor`, so "every run this supervisor owns" is exactly that
 socket's processes and no one else's. `cancel()` on an unknown `run_id` logs a

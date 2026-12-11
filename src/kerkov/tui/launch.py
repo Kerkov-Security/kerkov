@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
@@ -68,8 +69,8 @@ def run_tui(options: TuiLaunchOptions, console: Optional[Console] = None) -> int
         result = app.run(mouse=config.tui_mouse)
     finally:
         # Quitting stops processes on the app's loop (`TuiHost.shutdown`); this
-        # catches an exit that skipped it. Killing is synchronous.
-        get_process_supervisor().cancel_all()
+        # catches an exit that skipped it, including the delayed force-kill.
+        asyncio.run(get_process_supervisor().shutdown())
     for notice in host.exit_notices():
         console.print(notice)
     console.print(f"[dim]{host.get_resume_command_message()}[/dim]")
