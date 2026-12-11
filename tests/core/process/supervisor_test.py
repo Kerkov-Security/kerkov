@@ -1,5 +1,7 @@
 import asyncio
 import importlib
+import os
+import sys
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -446,6 +448,15 @@ class TestSupervisorWaitLifecycle(unittest.TestCase):
 
 class TestSupervisorShutdown(unittest.TestCase):
 
+    def setUp(self):
+        self.tree_alive = self._patch("process_tree_alive", return_value=False)
+        self.force_kill = self._patch("force_kill_process_tree")
+
+    def _patch(self, name, **kwargs):
+        patcher = patch(f"kerkov.core.process.supervisor.{name}", **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
     @patch("kerkov.core.process.supervisor.ChildAdapter")
     def test_shutdown_kills_live_runs_and_waits_for_them_to_settle(
         self, mock_child_cls
@@ -493,6 +504,69 @@ class TestSupervisorShutdown(unittest.TestCase):
 
     def test_shutdown_without_runs_is_a_no_op(self):
         assert asyncio.run(ProcessSupervisor().shutdown()) == []
+
+    @patch("kerkov.core.process.supervisor.ChildAdapter")
+    def test_shutdown_force_kills_a_tree_that_outlives_its_reaped_parent(
+        self, mock_child_cls
+    ):
+        mock_child_cls.create = AsyncMock(return_value=_create_mock_adapter(pid=4242))
+        killed = []
+        self.tree_alive.side_effect = lambda pid: pid not in killed
+        self.force_kill.side_effect = killed.append
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            await supervisor.spawn(command="vpn", mode="child", run_id="d3")
+            return await supervisor.shutdown(timeout_s=0.05)
+
+        assert asyncio.run(run_test()) == ["d3"]
+        self.force_kill.assert_called_once_with(4242)
+
+    @patch("kerkov.core.process.supervisor.ChildAdapter")
+    def test_shutdown_leaves_a_tree_that_exits_in_the_grace_window(
+        self, mock_child_cls
+    ):
+        mock_child_cls.create = AsyncMock(return_value=_create_mock_adapter(pid=4243))
+        polls = []
+        self.tree_alive.side_effect = lambda pid: polls.append(pid) or len(polls) < 3
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            run = await supervisor.spawn(command="vpn", mode="child", run_id="d4")
+            watcher = asyncio.create_task(run.wait())
+            stopped = await supervisor.shutdown(timeout_s=1)
+            await watcher
+            return stopped
+
+        assert asyncio.run(run_test()) == ["d4"]
+        self.force_kill.assert_not_called()
+
+
+@unittest.skipIf(sys.platform == "win32", "POSIX process groups")
+class TestSupervisorShutdownProcessTree(unittest.TestCase):
+
+    def test_shutdown_kills_a_descendant_that_ignores_sigterm(self):
+        supervisor = ProcessSupervisor()
+        # The subshell ignores SIGTERM and passes that on to sleep; the parent
+        # shell exits on SIGTERM, so only the force kill can stop sleep.
+        command = "(trap '' TERM; echo started; exec sleep 30) & wait"
+
+        async def run_test():
+            started = asyncio.Event()
+            loop = asyncio.get_running_loop()
+            run = await supervisor.spawn(
+                command=command,
+                mode="child",
+                run_id="tree",
+                on_stdout=lambda text: loop.call_soon_threadsafe(started.set),
+            )
+            await asyncio.wait_for(started.wait(), timeout=10)
+            await supervisor.shutdown(timeout_s=0.5)
+            return run.pid
+
+        pgid = asyncio.run(run_test())
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(pgid, 0)
 
 
 class TestSupervisorCancel(unittest.TestCase):

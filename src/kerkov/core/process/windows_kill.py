@@ -57,6 +57,20 @@ def _graceful_kill(pid: int) -> None:
     _taskkill(pid, force=False)
 
 
+def force_kill(pid: int) -> None:
+    """Tear the process tree down now, without a graceful step."""
+    _force_kill(pid)
+
+
+def tree_alive(pid: int) -> bool:
+    """Whether the root process still exists.
+
+    Windows has no process group to probe, so descendants that outlived the
+    root are not seen here.
+    """
+    return _is_process_alive(pid)
+
+
 def _force_kill(pid: int) -> None:
     """Forcibly tear down the process tree."""
     if not _is_process_alive(pid):
