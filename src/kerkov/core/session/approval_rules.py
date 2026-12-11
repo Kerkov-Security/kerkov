@@ -221,11 +221,32 @@ class AllowRuleChoice(BaseModel):
         return _format_rule_string(self.rule.tool, self.rule.params)
 
 
+def with_param_defaults(tool: "BaseTool", params: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the call's params plus the default of every field it omitted.
+
+    Sent values are kept as sent. Filling the rest makes an omitted field
+    match a rule by the value the tool will actually run with, so an exact
+    rule can pin it: `python run.py` approved with no `workdir` must not also
+    match the same command in another directory. A call that fails validation
+    is returned unchanged; it will not run.
+    """
+    try:
+        validated = tool.get_params_class().model_validate(params)
+        dumped = validated.model_dump(mode="json")
+    except (ValidationError, TypeError, ValueError):
+        return dict(params)
+    if not isinstance(dumped, dict):
+        return dict(params)
+    defaults = {k: v for k, v in dumped.items() if k not in params}
+    return {**defaults, **params}
+
+
 def exact_allow_rule(
     tool: "BaseTool", params: Dict[str, Any]
 ) -> Optional[ApprovalRule]:
     """Build an allow rule matching only this call, minus its volatile params.
 
+    Omitted params are pinned to their defaults (see `with_param_defaults`).
     A tool may also substitute a value via ``exact_overrides`` — used for a
     parameter that identifies the call but carries a secret inside it.
     """
@@ -237,7 +258,7 @@ def exact_allow_rule(
         tool=tool.name,
         params={
             k: scope.exact_overrides.get(k, escape_glob_literal(v))
-            for k, v in params.items()
+            for k, v in with_param_defaults(tool, params).items()
             if k not in scope.volatile_params
         },
     )
@@ -269,7 +290,10 @@ def allow_rule_choices(
         return choices
 
     broad = broad_allow_rule(tool, params)
-    if broad is not None and broad.params != exact.params:
+    # Compare what the call sent: a broad rule that differs from the exact one
+    # only by the defaults the exact one pins would read as the same grant.
+    sent = {k: v for k, v in exact.params.items() if k in params}
+    if broad is not None and broad.params != sent:
         choices.append(
             AllowRuleChoice(
                 label=(
@@ -358,6 +382,12 @@ class ApprovalRulesEngine:
     def add_workspace_rule(self, rule: ApprovalRule) -> None:
         """Prepend a rule to the workspace tier (also used for interactive approvals when a workspace is active)."""
         self._workspace_rules.insert(0, rule)
+
+    def evaluate_call(
+        self, tool: "BaseTool", params: Dict[str, Any]
+    ) -> Optional[RuleAction]:
+        """Evaluate a call with omitted params filled in by their defaults."""
+        return self.evaluate(tool.name, with_param_defaults(tool, params))
 
     def evaluate(self, tool_name: str, params: Dict[str, Any]) -> Optional[RuleAction]:
         """Return ``'allow'``, ``'deny'``, or ``None`` (no match — caller should prompt).
