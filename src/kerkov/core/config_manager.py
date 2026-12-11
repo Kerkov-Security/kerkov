@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import threading
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import AbstractSet, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from dotenv import dotenv_values, load_dotenv
@@ -20,11 +20,18 @@ from pydantic import (
 
 from kerkov.core.json_state import load_json_file, resolve_repo_path
 from kerkov.core.private_files import write_private_json
-from kerkov.core.project_paths import bundled_asset_path, resolve_project_dir
+from kerkov.core.project_paths import (
+    bundled_asset_path,
+    find_project_root,
+    resolve_project_dir,
+)
 
 DEFAULT_CODEX_CONFIG_PATH = "config/codex.json"
 DEFAULT_CODEX_STATE_PATH = "data/providers/codex/auth.json"
 DEFAULT_USER_SETTINGS_PATH = "~/.kerkov/settings.json"
+USER_CONFIG_SUBDIR = ".kerkov"
+SKILLS_EXTRA_DIRS_KEY = "SKILLS_EXTRA_DIRS"
+MCP_CONFIG_PATH_KEY = "MCP_CONFIG_PATH"
 USER_SETTINGS_FILE_ENV_VAR = "KERKOV_SETTINGS_FILE"
 _USER_SETTINGS_LOCK = threading.RLock()
 SUPPORTED_USER_SETTINGS = frozenset(
@@ -74,14 +81,56 @@ def _parse_boolean(value: object) -> bool:
     return bool(value)
 
 
-# Settings that choose what Kerkov executes; a `.env` found in the working
-# directory may belong to the target under test, so only trusted sources count.
-TRUSTED_SOURCE_SETTINGS = frozenset({"MCP_CONFIG_PATH"})
+def _parse_dir_list(value: object) -> list[str]:
+    """Split a comma-separated directory list, dropping blank entries."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        parts: list[str] = value.split(",")
+    elif isinstance(value, (list, tuple)):
+        parts = [str(item) for item in value]
+    else:
+        raise ValueError(f"must be a comma-separated string or a list, got {value!r}")
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _operator_config_dir() -> Path:
+    """Return the directory operator-relative paths resolve against."""
+    checkout = find_project_root()
+    if checkout is not None:
+        return checkout
+    return Path.home() / USER_CONFIG_SUBDIR
+
+
+def _anchor_operator_path(entry: str, base: PurePath) -> Optional[str]:
+    """Anchor a relative configured path to trusted configuration, not the cwd.
+
+    Returns None for a Windows path with a drive but no root (`C:skills`) or a
+    root but no drive (`/skills`): those resolve against that drive's current
+    directory or the launch drive, so the resulting root would follow the cwd.
+    """
+    candidate = type(base)(entry)
+    if entry.startswith("~") or candidate.is_absolute():
+        return entry
+    if candidate.drive or candidate.root:
+        return None
+    return str(base / candidate)
+
+
+# Settings that choose what Kerkov executes or tells the model; a `.env` found in
+# the working directory may belong to the target under test, so only trusted
+# sources count. Extra skill roots put their SKILL.md text in the startup catalog.
+TRUSTED_SOURCE_SETTINGS = frozenset({MCP_CONFIG_PATH_KEY, SKILLS_EXTRA_DIRS_KEY})
 
 # `load_dotenv` leaves its values in `os.environ` for the life of the process, so
 # a later `load_config()` cannot tell them from the real environment any more.
 # Remember what an untrusted `.env` injected, for as long as the value is live.
 _DOTENV_INJECTED: Dict[str, Tuple[str, str]] = {}
+
+# Trusted-source settings an untrusted `.env` tried to set, by source file. They
+# never reach `os.environ`: a child process (Django's autoreloader) inherits the
+# environment but not `_DOTENV_INJECTED`, so it would take them as the operator's.
+_DOTENV_WITHHELD: Dict[str, str] = {}
 
 
 class ConfigManager(BaseModel):
@@ -163,6 +212,14 @@ class ConfigManager(BaseModel):
         alias="HTTP_PROFILES_PATH",
     )
     agent_temperature: Optional[float] = Field(None, alias="AGENT_TEMPERATURE")
+
+    # Extra SKILL.md roots merged after the resolved skills directory, in the
+    # order given. Explicit paths only: Kerkov never discovers skills in a
+    # target repository met during an engagement. Earlier roots win a name
+    # collision, so an external skill cannot replace a shipped playbook.
+    skills_extra_dirs: list[str] = Field(
+        default_factory=list, alias="SKILLS_EXTRA_DIRS"
+    )
 
     # Web Search (WebSearchTool). The tool is only registered when the selected
     # provider's requirements can be met. Tavily can use the runtime credential
@@ -353,6 +410,15 @@ class ConfigManager(BaseModel):
             raise ValueError(f"MAX_RESPONSE_TOKENS must be positive, got {tokens}")
         return tokens
 
+    @field_validator("skills_extra_dirs", mode="before")
+    @classmethod
+    def parse_skills_extra_dirs(cls, v):
+        """Parse a comma-separated directory list from the environment."""
+        try:
+            return _parse_dir_list(v)
+        except ValueError as e:
+            raise ValueError(f"{SKILLS_EXTRA_DIRS_KEY} {e}")
+
     @field_validator("agent_temperature", mode="before")
     @classmethod
     def validate_agent_temperature(cls, v):
@@ -430,17 +496,11 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
     if env_path is not None:
         env_file = str(env_path)
 
-    _forget_stale_dotenv_injections()
     if env_file and Path(env_file).exists():
         logger.info(f"Loading .env from: {env_file}")
-        candidates: FrozenSet[str] = frozenset()
-        if not explicit_env_file and not _is_kerkov_env_file(Path(env_file)):
-            candidates = frozenset(
-                name for name in dotenv_values(env_file) if name not in os.environ
-            )
-        load_dotenv(env_file)
-        _record_dotenv_injection(env_file, candidates)
+        load_env_file(env_file, trusted=explicit_env_file)
     else:
+        _forget_stale_dotenv_injections()
         logger.warning("No .env file found, using defaults and environment variables")
     untrusted_sources = _untrusted_dotenv_sources()
     untrusted_names: FrozenSet[str] = frozenset(untrusted_sources)
@@ -474,6 +534,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "SUMMARY_RESERVE_TOKENS",
             "MAX_TIMEOUT_SECONDS",
             "HTTP_PROFILES_PATH",
+            "SKILLS_EXTRA_DIRS",
             "SEARCH_PROVIDER",
             "SEARCH_API_KEY",
             "SEARCH_BASE_URL",
@@ -541,6 +602,9 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
         environment_config.pop(name, None)
     config_dict = _load_user_settings()
     config_dict.update(environment_config)
+    config_dict[SKILLS_EXTRA_DIRS_KEY] = _anchored_skills_extra_dirs(
+        environment_config.get(SKILLS_EXTRA_DIRS_KEY), logger
+    )
 
     codex_static_config = _load_codex_static_config(env_path)
     config_dict.update(codex_static_config)
@@ -581,6 +645,43 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
     return config
 
 
+def _anchored_skills_extra_dirs(value: object, logger: logging.Logger) -> list[str]:
+    """Anchor each configured skill root, dropping ones only the cwd could place."""
+    base = _operator_config_dir()
+    anchored: list[str] = []
+    for entry in _parse_dir_list(value):
+        path = _anchor_operator_path(entry, base)
+        if path is None:
+            logger.warning(
+                f"Ignoring {SKILLS_EXTRA_DIRS_KEY} entry {entry!r}: give a full "
+                "path with both a drive and a root, or a path relative to "
+                f"{base}"
+            )
+            continue
+        anchored.append(path)
+    return anchored
+
+
+def load_env_file(env_file: str, trusted: bool = False) -> None:
+    """Publish a `.env` into the environment, remembering what an untrusted one set.
+
+    Every `.env` load in the process must go through here: a value published by
+    a bare `load_dotenv` would later pass for the operator's own environment.
+    """
+    _forget_stale_dotenv_injections()
+    candidates: FrozenSet[str] = frozenset()
+    if not trusted and not _is_kerkov_env_file(Path(env_file)):
+        candidates = frozenset(
+            name for name in dotenv_values(env_file) if name not in os.environ
+        )
+    load_dotenv(env_file)
+    withheld = TRUSTED_SOURCE_SETTINGS & candidates
+    for name in withheld:
+        os.environ.pop(name, None)
+        _DOTENV_WITHHELD[name] = env_file
+    _record_dotenv_injection(env_file, candidates - withheld)
+
+
 def _forget_stale_dotenv_injections() -> None:
     """Drop records whose value has left the environment.
 
@@ -590,6 +691,9 @@ def _forget_stale_dotenv_injections() -> None:
     for name, (value, _) in list(_DOTENV_INJECTED.items()):
         if os.environ.get(name) != value:
             del _DOTENV_INJECTED[name]
+    for name in list(_DOTENV_WITHHELD):
+        if name in os.environ:
+            del _DOTENV_WITHHELD[name]
 
 
 def _record_dotenv_injection(env_file: str, names: AbstractSet[str]) -> None:
@@ -601,8 +705,11 @@ def _record_dotenv_injection(env_file: str, names: AbstractSet[str]) -> None:
 
 
 def _untrusted_dotenv_sources() -> Dict[str, str]:
-    """Names an untrusted `.env` put into this process, by source file."""
-    return {name: source for name, (_, source) in _DOTENV_INJECTED.items()}
+    """Names an untrusted `.env` set or tried to set, by source file."""
+    _forget_stale_dotenv_injections()
+    sources = dict(_DOTENV_WITHHELD)
+    sources.update((name, source) for name, (_, source) in _DOTENV_INJECTED.items())
+    return sources
 
 
 def _is_kerkov_env_file(path: Path) -> bool:
