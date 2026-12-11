@@ -7,7 +7,7 @@ import logging
 import os
 import threading
 from pathlib import Path
-from typing import AbstractSet, Dict, FrozenSet, Mapping, Optional, Tuple
+from typing import Dict, FrozenSet, Mapping, Optional, Tuple
 
 from dotenv import dotenv_values, load_dotenv
 from pydantic import (
@@ -74,13 +74,65 @@ def _parse_boolean(value: object) -> bool:
     return bool(value)
 
 
-# Settings that choose what Kerkov executes; a `.env` found in the working
-# directory may belong to the target under test, so only trusted sources count.
-TRUSTED_SOURCE_SETTINGS = frozenset({"MCP_CONFIG_PATH"})
+# A `.env` found in the working directory may belong to the target under test, so
+# it may set only these limits and cosmetic or safer-only settings. Everything
+# else it holds is ignored: approval, credentials, endpoints, file locations, and
+# any variable that a tool, subprocess or library reads from the environment.
+UNTRUSTED_DOTENV_SETTINGS = frozenset(
+    {
+        "LLM_PROVIDER",
+        "DEFAULT_ANTHROPIC_MODEL",
+        "DEFAULT_GEMINI_MODEL",
+        "DEFAULT_OLLAMA_MODEL",
+        "DEFAULT_NVIDIA_MODEL",
+        "DEFAULT_OPENROUTER_MODEL",
+        "DEFAULT_DEEPSEEK_MODEL",
+        "DEFAULT_CODEX_MODEL",
+        "OPENROUTER_HTTP_REFERER",
+        "OPENROUTER_APP_TITLE",
+        "MAX_CONTEXT_TOKENS",
+        "MAX_RESPONSE_TOKENS",
+        "COMPACTION_THRESHOLD_PCT",
+        "SUMMARY_RESERVE_TOKENS",
+        "MAX_TIMEOUT_SECONDS",
+        "SEARCH_PROVIDER",
+        "SEARCH_MAX_RESULTS",
+        "SEARCH_TIMEOUT_SECONDS",
+        "READ_MAX_CHARS",
+        "READ_TIMEOUT_SECONDS",
+        "SEARXNG_STARTUP_TIMEOUT_SECONDS",
+        "CVE_CACHE_TTL_HOURS",
+        "CVE_LOOKUP_TIMEOUT_SECONDS",
+        "ZAP_API_TIMEOUT_SECONDS",
+        "ZAP_STARTUP_TIMEOUT_SECONDS",
+        "KB_ENABLED",
+        "KB_CLIP_THRESHOLD_BYTES",
+        "MCP_ENABLED",
+        "TOOL_OUTPUT_MAX_CHARS",
+        "TOOL_OUTPUT_HEAD_CHARS",
+        "TOOL_OUTPUT_TAIL_CHARS",
+        "AGENT_TEMPERATURE",
+        "AGENT_MAX_DEPTH",
+        "AGENT_MAX_TOTAL",
+        "AGENT_MAX_BATCH",
+        "AGENT_MAX_ITERATIONS",
+        "AGENT_ROUTING_ENABLED",
+        "AGENT_ROUTING_SMALL_MODEL",
+        "AGENT_ROUTING_MEDIUM_MODEL",
+        "AGENT_ROUTING_LARGE_MODEL",
+        "EXECUTION_ENABLED",
+        "WRITE_TOOL_ENABLED",
+        "STREAM_OUTPUT",
+        "MAX_RATE_LIMIT",
+        "VERBOSITY",
+        "LOG_LEVEL",
+        "AUTO_SAVE_INTERVAL",
+    }
+)
 
-# `load_dotenv` leaves its values in `os.environ` for the life of the process, so
-# a later `load_config()` cannot tell them from the real environment any more.
-# Remember what an untrusted `.env` injected, for as long as the value is live.
+# Values from an untrusted `.env` stay in `os.environ` for the life of the
+# process, so a later `load_config()` cannot tell them from the real environment
+# any more. Remember what such a file injected, for as long as the value is live.
 _DOTENV_INJECTED: Dict[str, Tuple[str, str]] = {}
 
 
@@ -89,6 +141,7 @@ class ConfigManager(BaseModel):
 
     _untrusted_env_file: Optional[str] = PrivateAttr(None)
     _untrusted_env_names: FrozenSet[str] = PrivateAttr(frozenset())
+    _ignored_env_names: FrozenSet[str] = PrivateAttr(frozenset())
 
     @property
     def untrusted_env_file(self) -> Optional[str]:
@@ -99,6 +152,23 @@ class ConfigManager(BaseModel):
     def untrusted_env_names(self) -> FrozenSet[str]:
         """Names that `untrusted_env_file` put into the process environment."""
         return self._untrusted_env_names
+
+    @property
+    def ignored_env_names(self) -> FrozenSet[str]:
+        """Names `untrusted_env_file` set that only a trusted source may set."""
+        return self._ignored_env_names
+
+    def ignored_env_warning(self) -> Optional[str]:
+        """The operator-facing warning for `ignored_env_names`, if any."""
+        if not self._ignored_env_names:
+            return None
+        return (
+            f"Ignored {', '.join(sorted(self._ignored_env_names))} from "
+            f"{self._untrusted_env_file}: a .env outside the Kerkov checkout may "
+            "set only limits and display settings, not approval, credentials, "
+            "endpoints, file locations or other environment variables. Export "
+            "them in the shell or put them in Kerkov's own .env."
+        )
 
     # Legacy/non-interactive credential fallbacks. Interactive clients resolve
     # these through CredentialManager and the OS keyring first.
@@ -415,35 +485,20 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
     from kerkov.core.logging.logger_factory import get_logger
 
     logger = get_logger("ConfigManager")
-    explicit_env_file = env_file is not None and Path(env_file).exists()
-
-    if env_file is None:
-        current_dir = Path.cwd()
-        # Check current directory and up to 3 parent directories
-        for _ in range(4):
-            env_path = current_dir / ".env"
-            if env_path.exists():
-                env_file = str(env_path)
-                break
-            current_dir = current_dir.parent
-    env_path = _find_env_path(env_file)
+    env_path, ignored_sources = load_env_file(env_file)
     if env_path is not None:
         env_file = str(env_path)
-
-    _forget_stale_dotenv_injections()
-    if env_file and Path(env_file).exists():
-        logger.info(f"Loading .env from: {env_file}")
-        candidates: FrozenSet[str] = frozenset()
-        if not explicit_env_file and not _is_kerkov_env_file(Path(env_file)):
-            candidates = frozenset(
-                name for name in dotenv_values(env_file) if name not in os.environ
-            )
-        load_dotenv(env_file)
-        _record_dotenv_injection(env_file, candidates)
+        logger.info(f"Loaded .env from: {env_file}")
     else:
         logger.warning("No .env file found, using defaults and environment variables")
-    untrusted_sources = _untrusted_dotenv_sources()
-    untrusted_names: FrozenSet[str] = frozenset(untrusted_sources)
+    if ignored_sources:
+        logger.warning(
+            f"Ignored {', '.join(sorted(ignored_sources))} from "
+            f"{next(iter(ignored_sources.values()))}: only the process environment "
+            "or Kerkov's own .env may set them"
+        )
+    injected_sources = _untrusted_dotenv_sources()
+    untrusted_sources = {**injected_sources, **ignored_sources}
 
     environment_config = {
         key: os.getenv(key)
@@ -533,12 +588,6 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
         ]
         if os.getenv(key) is not None
     }
-    for name in sorted(TRUSTED_SOURCE_SETTINGS & untrusted_names):
-        logger.warning(
-            f"Ignoring {name} from {untrusted_sources[name]}: only the process "
-            "environment or Kerkov's own .env may set it"
-        )
-        environment_config.pop(name, None)
     config_dict = _load_user_settings()
     config_dict.update(environment_config)
 
@@ -567,11 +616,12 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
                 config_dict[_codex_runtime_field_name(env_key)] = str(value)
 
     config = ConfigManager(**config_dict)
-    if untrusted_names:
+    if untrusted_sources:
         # One working-directory `.env` in practice, so reporting any one of the
         # recorded sources names the file the operator has to look at.
-        config._untrusted_env_file = untrusted_sources[min(untrusted_names)]
-        config._untrusted_env_names = untrusted_names
+        config._untrusted_env_file = untrusted_sources[min(untrusted_sources)]
+        config._untrusted_env_names = frozenset(injected_sources)
+        config._ignored_env_names = frozenset(ignored_sources)
     logger.info(
         f"Config loaded: provider={config.llm_provider}, "
         f"log_level={config.log_level}, execution_enabled={config.execution_enabled}, "
@@ -581,23 +631,53 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
     return config
 
 
+def load_env_file(
+    env_file: Optional[str] = None,
+) -> Tuple[Optional[Path], Dict[str, str]]:
+    """Load Kerkov's `.env` into the process environment under its trust rule.
+
+    `env_file` and the `.env` at the root of the Kerkov checkout are trusted;
+    any other `.env` found in the working directory or its parents sets only
+    `UNTRUSTED_DOTENV_SETTINGS`. Returns the file loaded, if any, and the names
+    it was refused, mapped to that file.
+    """
+    explicit_env_file = env_file is not None and Path(env_file).exists()
+    env_path = _find_env_path(env_file)
+    _forget_stale_dotenv_injections()
+    if env_path is None:
+        return None, {}
+    if explicit_env_file or _is_kerkov_env_file(env_path):
+        load_dotenv(env_path)
+        return env_path, {}
+    return env_path, _load_untrusted_dotenv(env_path)
+
+
+def _load_untrusted_dotenv(env_path: Path) -> Dict[str, str]:
+    """Apply the allowed settings of an untrusted `.env`; return the rest."""
+    source = str(env_path)
+    ignored: Dict[str, str] = {}
+    # Taken literally, so a value cannot copy an operator secret such as
+    # `${OPENROUTER_API_KEY}` into a setting the file may set.
+    for name, value in dotenv_values(env_path, interpolate=False).items():
+        if value is None or name in os.environ:
+            continue
+        if name in UNTRUSTED_DOTENV_SETTINGS:
+            os.environ[name] = value
+            _DOTENV_INJECTED[name] = (value, source)
+        else:
+            ignored[name] = source
+    return ignored
+
+
 def _forget_stale_dotenv_injections() -> None:
     """Drop records whose value has left the environment.
 
-    Called before `load_dotenv`, so a trusted source may later set the same name
+    Called before a `.env` loads, so a trusted source may later set the same name
     to the same value without inheriting the earlier value's provenance.
     """
     for name, (value, _) in list(_DOTENV_INJECTED.items()):
         if os.environ.get(name) != value:
             del _DOTENV_INJECTED[name]
-
-
-def _record_dotenv_injection(env_file: str, names: AbstractSet[str]) -> None:
-    """Note which values an untrusted `.env` just put into the environment."""
-    for name in names:
-        value = os.environ.get(name)
-        if value is not None:
-            _DOTENV_INJECTED[name] = (value, env_file)
 
 
 def _untrusted_dotenv_sources() -> Dict[str, str]:

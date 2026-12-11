@@ -463,6 +463,32 @@ async def test_web_session_close_closes_the_knowledge_base(tmp_path: Path) -> No
 
 
 @pytest.mark.asyncio
+async def test_web_session_warns_about_settings_a_target_dotenv_could_not_set(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    config._untrusted_env_file = str(tmp_path / "target" / ".env")
+    config._ignored_env_names = frozenset({"APPROVAL_MODE", "OPENROUTER_BASE_URL"})
+    bus = WebEventBus()
+    session = WebKerkovSession(
+        bus,
+        config=config,
+        provider=_FakeProvider([]),
+    )
+
+    await session.initialize()
+    session.close()
+    warnings = [
+        event["payload"]["message"]
+        for event in bus.drain_nowait()
+        if event["type"] == "log.warning"
+    ]
+
+    assert warnings.count(config.ignored_env_warning()) == 1
+    assert "APPROVAL_MODE, OPENROUTER_BASE_URL" in config.ignored_env_warning()
+
+
+@pytest.mark.asyncio
 async def test_web_session_wires_the_findings_ledger(tmp_path: Path) -> None:
     """The mode prompt tells the model to use `ledger`, so the console must have it."""
     session = WebKerkovSession(

@@ -340,6 +340,16 @@ class ConversationTurnTest(unittest.TestCase):
             prepare=block_mcp,
         )
 
+    def test_startup_warns_about_ignored_dotenv_settings(self):
+        def spy(host):
+            host.warn_ignored_env_settings = MagicMock()
+
+        async def body(app, host, pilot):
+            await _wait_idle(app, pilot)
+            host.warn_ignored_env_settings.assert_called_once_with()
+
+        _run([], body, prepare=spy)
+
     def test_double_escape_interrupts_a_running_turn(self):
         async def body(app, host, pilot):
             async def hang(*args, **kwargs):

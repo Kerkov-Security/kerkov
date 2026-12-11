@@ -4,11 +4,16 @@ import argparse
 import asyncio
 import tempfile
 import unittest
+from io import StringIO
 from pathlib import Path
 from typing import Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from rich.console import Console
+
 from kerkov.cli import main
+from kerkov.cli.kerkov_cli import KerkovCLI
+from kerkov.core.config_manager import ConfigManager
 from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session.modes import ModeType
@@ -84,6 +89,42 @@ class MainTest(unittest.TestCase):
         cli.start_mcp.assert_awaited_once_with()
         cli.run.assert_awaited_once_with()
         cli.shutdown_mcp.assert_awaited_once_with()
+
+    def test_run_cli_warns_about_ignored_dotenv_settings_before_the_provider(self):
+        cli = _create_mock_cli()
+        calls = []
+        cli.warn_ignored_env_settings.side_effect = lambda: calls.append("warn")
+        cli._initialize_provider.side_effect = lambda: calls.append("provider")
+
+        asyncio.run(main._run_cli(cli))
+
+        self.assertEqual(calls, ["warn", "provider"])
+
+    def test_ignored_dotenv_settings_warning_names_each_setting(self):
+        config = ConfigManager()
+        config._untrusted_env_file = "/work/target/.env"
+        config._ignored_env_names = frozenset({"APPROVAL_MODE", "OLLAMA_BASE"})
+        cli = KerkovCLI.__new__(KerkovCLI)
+        cli.config = config
+        output = StringIO()
+        cli.console = Console(file=output, width=400)
+
+        cli.warn_ignored_env_settings()
+
+        self.assertIn(
+            "Ignored APPROVAL_MODE, OLLAMA_BASE from /work/target/.env",
+            output.getvalue(),
+        )
+
+    def test_no_ignored_dotenv_settings_prints_nothing(self):
+        cli = KerkovCLI.__new__(KerkovCLI)
+        cli.config = ConfigManager()
+        output = StringIO()
+        cli.console = Console(file=output)
+
+        cli.warn_ignored_env_settings()
+
+        self.assertEqual(output.getvalue(), "")
 
     def test_run_cli_closes_mcp_servers_on_quit(self):
         cli = _create_mock_cli()
