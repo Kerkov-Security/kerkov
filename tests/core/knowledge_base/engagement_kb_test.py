@@ -233,6 +233,22 @@ class KeywordSearchTest(_KbTestCase):
 
         self.assertEqual(hits, [])
 
+    def test_source_filter_treats_like_wildcards_literally(self):
+        literal = {
+            "ssh_audit": self._add(body="tomcat banner", source="ssh_audit"),
+            "100%": self._add(body="tomcat banner", title="read: /coverage/100%"),
+            "a\\b": self._add(body="tomcat banner", title="read: C:\\a\\b"),
+        }
+        self._add(body="tomcat banner", source="sshXaudit")
+        self._add(body="tomcat banner", title="read: /coverage/1000")
+        self._add(body="tomcat banner", title="read: C:\\ab")
+
+        for source, artifact_id in literal.items():
+            with self.subTest(source=source):
+                hits = _run(self.kb.search("tomcat", source=source))
+
+                self.assertEqual([h.artifact_id for h in hits], [artifact_id])
+
     def test_engagement_filter_scopes_to_one_run(self):
         in_agent = _run(self.kb.search("smb", engagement_id="agent-a"))
         in_master = _run(self.kb.search("smb", engagement_id="root-1"))
@@ -691,6 +707,22 @@ class EmbeddingsEnabledTest(unittest.TestCase):
             hits = _run(self.kb.search("ntlm"))
 
         self.assertEqual([h.artifact_id for h in hits], [newest_id])
+
+    def test_semantic_source_filter_treats_underscore_literally(self):
+        wanted = _run(
+            self.kb.add_artifact(
+                engagement_id="root-1", body=SMB_OUTPUT, source="smb_audit"
+            )
+        )
+        _run(
+            self.kb.add_artifact(
+                engagement_id="root-1", body=SMB_OUTPUT, source="smbXaudit"
+            )
+        )
+
+        hits = _run(self.kb.search("ntlm", source="smb_audit"))
+
+        self.assertEqual([h.artifact_id for h in hits], [wanted])
 
     def test_a_purely_semantic_match_is_unreachable_without_embeddings(self):
         # Guards the premise of the test above: the blended hit really is one

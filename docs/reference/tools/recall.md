@@ -53,6 +53,9 @@ return nothing while looking like a working filter.
 So all of these work: `source: "exec"`, `source: "http"`, `source: "10.10.10.5"`,
 `source: "/etc/passwd"`.
 
+The match is a literal, case-insensitive substring: `_` and `%` are ordinary
+characters, so `source: "ssh_audit"` does not also match `sshXaudit`.
+
 ### Artifact kinds
 
 Kinds are assigned from the producing tool, not guessed from content:
