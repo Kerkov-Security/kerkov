@@ -930,8 +930,9 @@ class ConversationEngine:
                     self._record_usage(session, response.usage)
 
                 break
-
-            if iteration >= session.max_iterations:
+            else:
+                # Every other exit breaks, so this runs only when the cap ended
+                # the loop, not when an answer arrived on its last iteration.
                 session.output.warning(
                     f"⚠ Reached maximum iterations ({session.max_iterations}). "
                     "Stopping to prevent infinite loops."
@@ -1082,6 +1083,7 @@ class ConversationEngine:
         denied = False
         interrupted = False
         stopped = False
+        terminated = False
         should_terminate = False
         for tool_call in response.tool_calls:
             if not stopped and self._stop_requested(session):
@@ -1093,7 +1095,7 @@ class ConversationEngine:
                 should_terminate = True
 
             skip_reason = self._skip_reason(
-                session, tool_call, denied, interrupted, stopped
+                session, tool_call, denied, interrupted, stopped, terminated
             )
             if skip_reason is not None:
                 self._append(
@@ -1206,7 +1208,7 @@ class ConversationEngine:
                 and session.terminate_after_tool(tool_call, tool_result)
             ):
                 should_terminate = True
-                break
+                terminated = True
 
         return should_terminate or self._stop_requested(session)
 
@@ -1256,6 +1258,7 @@ class ConversationEngine:
         denied: bool,
         interrupted: bool,
         stopped: bool,
+        terminated: bool,
     ) -> Optional[str]:
         """Why this call is answered without running it, if it is.
 
@@ -1266,6 +1269,8 @@ class ConversationEngine:
             return "Skipped due to prior tool denial."
         if interrupted:
             return "Skipped — user interrupted a prior tool."
+        if terminated:
+            return "Skipped — a prior tool call ended the run."
         if stopped and tool_call.tool_name not in session.stop_exempt_tools:
             return "Skipped — the run was stopped at the operator's request."
         return None
