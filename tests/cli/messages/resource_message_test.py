@@ -144,7 +144,7 @@ def test_resume_restores_inventory_and_clear_starts_separate_inventory(make_cli)
     execute(cli, "/asset add domain EXAMPLE.com")
     original_id = cli.engagement_store.engagement_id
     restored = make_cli()
-    assert restored.restore_engagement(original_id) is not None
+    assert asyncio.run(restored.restore_engagement(original_id)) is not None
     execute(restored, "/asset")
     assert "example.com" in output(restored)
     restored.clear_history()

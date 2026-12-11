@@ -79,7 +79,9 @@ class ResumeMessage(UserMessage):
             return
 
         try:
-            engagement = cli.restore_engagement(engagement_id, clear_session_rules=True)
+            engagement = await cli.restore_engagement(
+                engagement_id, clear_session_rules=True
+            )
         except EngagementRestoreError as e:
             cli.console.print(f"[red]Could not resume:[/red] {escape(str(e))}")
             cli.console.print()

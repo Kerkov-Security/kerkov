@@ -301,10 +301,10 @@ class TuiHost(KerkovCLI):
             if isinstance(row, NoticeRow)
         ]
 
-    def restore_engagement(
+    async def restore_engagement(
         self, engagement_id: str, *, clear_session_rules: bool = False
     ) -> Optional[Engangement]:
-        engagement = super().restore_engagement(
+        engagement = await super().restore_engagement(
             engagement_id, clear_session_rules=clear_session_rules
         )
         if engagement is not None:
@@ -325,7 +325,7 @@ class TuiHost(KerkovCLI):
                 self.app.show_view("session")
             return False
         try:
-            engagement = self.restore_engagement(engagement_id)
+            engagement = await self.restore_engagement(engagement_id)
         except EngagementRestoreError as exc:
             self.console.print(f"[red]Could not resume:[/red] {escape(str(exc))}")
             return False
