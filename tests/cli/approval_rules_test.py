@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from kerkov.core.run_workspace import reset_current_workspace, set_current_workspace
 from kerkov.core.session.approval_rules import (
@@ -419,6 +420,58 @@ class AppendRuleToFileTest(unittest.TestCase):
             path = Path(tmp) / "nested" / "dir" / "approvals.yaml"
             append_rule_to_file(path, self._allow_rule("read"))
             self.assertTrue(path.exists())
+
+    def test_hand_written_comments_and_order_are_kept(self):
+        original = (
+            "# Engagement rules\n"
+            "rules:\n"
+            "  # never touch the DC\n"
+            "  - deny: \"exec({'command': '*10.0.0.1*'})\"\n"
+            "  - allow: \"exec({'command': 'nmap *'})\"\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "approvals.yaml"
+            path.write_text(original, encoding="utf-8")
+            append_rule_to_file(path, self._allow_rule("exec", command="whoami"))
+            text = path.read_text(encoding="utf-8")
+            engine = ApprovalRulesEngine.from_file(path)
+
+        self.assertTrue(text.startswith(original))
+        self.assertEqual(
+            [(r.action, r.params.get("command")) for r in engine.file_rules],
+            [("deny", "*10.0.0.1*"), ("allow", "nmap *"), ("allow", "whoami")],
+        )
+
+    def test_layouts_without_a_block_list_still_gain_the_rule(self):
+        for original in (
+            "rules: []\n",
+            "# empty\n",
+            "rules:\n- allow: read({})\n",
+            "rules: [{allow: 'read({})'}]\nother: 1\n",
+        ):
+            with self.subTest(original=original):
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "approvals.yaml"
+                    path.write_text(original, encoding="utf-8")
+                    append_rule_to_file(path, self._allow_rule("exec", command="id"))
+                    engine = ApprovalRulesEngine.from_file(path)
+                self.assertEqual(
+                    engine.evaluate("exec", {"command": "id"}), "allow", original
+                )
+
+    def test_a_failed_write_leaves_the_file_untouched(self):
+        original = "# keep me\nrules: []\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "approvals.yaml"
+            path.write_text(original, encoding="utf-8")
+            with patch(
+                "kerkov.core.session.approval_rules.os.replace",
+                side_effect=OSError("disk full"),
+            ):
+                with self.assertRaises(OSError):
+                    append_rule_to_file(path, self._allow_rule("read"))
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+            self.assertEqual(list(Path(tmp).iterdir()), [path])
 
 
 if __name__ == "__main__":
@@ -911,3 +964,18 @@ class ExactRuleDefaultsTest(unittest.TestCase):
         self.assertEqual(
             engine.evaluate_call(ExecTool(), {**self.call, "workdir": "/x"}), "allow"
         )
+
+
+class GlobCaseTest(unittest.TestCase):
+    """Allow globs never fold case; deny globs fold it where the OS does."""
+
+    def test_allow_glob_is_case_sensitive_on_every_platform(self):
+        rule = ApprovalRule(action="allow", tool="exec", params={"command": "nmap *"})
+        self.assertTrue(_rule_matches(rule, "exec", {"command": "nmap -sV x"}))
+        with patch("fnmatch.os.path.normcase", side_effect=str.lower):
+            self.assertFalse(_rule_matches(rule, "exec", {"command": "NMAP -sV x"}))
+
+    def test_deny_glob_folds_case_where_the_platform_does(self):
+        rule = ApprovalRule(action="deny", tool="exec", params={"command": "curl *"})
+        with patch("fnmatch.os.path.normcase", side_effect=str.lower):
+            self.assertTrue(_rule_matches(rule, "exec", {"command": "CURL x"}))
