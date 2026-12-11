@@ -62,6 +62,10 @@ rules:
 - `"tool_name({'field': 'pattern', ...})"` matches a call to that tool whose
   named fields match.
 - Values are **glob patterns** by default (`nmap *`, `http://127.0.0.1/*`).
+  Globs in `allow` rules are case-sensitive everywhere. Globs in `deny` rules
+  ignore case on Windows, where paths and commands do too, so a deny cannot be
+  sidestepped by changing case there. `re:` patterns are case-sensitive unless
+  they start with `(?i)`.
 - Prefix a value with `re:` to match it as a **regular expression** instead.
 - **Omit a field** to match any value for it — the match is partial.
 - An **empty dict** `{}` matches every call to that tool.

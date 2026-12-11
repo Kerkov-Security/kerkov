@@ -19,6 +19,7 @@ import ast
 import fnmatch
 import os
 import re
+import tempfile
 from importlib import resources
 from pathlib import Path
 from typing import (
@@ -133,11 +134,20 @@ def parse_rules(rules_data: List[Any]) -> List[ApprovalRule]:
     return rules
 
 
-def _field_matches(pattern: str, value: Any) -> bool:
+def _field_matches(pattern: str, value: Any, action: RuleAction) -> bool:
+    """Match one field; globs in allow rules are always case-sensitive.
+
+    `fnmatch.fnmatch` folds case on Windows, which would let an allow rule
+    grant case variants of what the operator approved. Denies keep that
+    folding: Windows paths and commands are case-insensitive, and a deny
+    that missed `C:/SECRET` for `C:/secret` would fail open.
+    """
     value_str = str(value)
     if pattern.startswith("re:"):
         return bool(re.search(pattern[3:], value_str))
-    return fnmatch.fnmatch(value_str, pattern)
+    if action == "deny":
+        return fnmatch.fnmatch(value_str, pattern)
+    return fnmatch.fnmatchcase(value_str, pattern)
 
 
 def _rule_matches(rule: ApprovalRule, tool_name: str, params: Dict[str, Any]) -> bool:
@@ -165,7 +175,9 @@ def _rule_matches(rule: ApprovalRule, tool_name: str, params: Dict[str, Any]) ->
         # Existing denies may refer to a symlink spelling or URL userinfo.
         if rule.action == "deny":
             candidates.append(str(value))
-        if not any(_field_matches(pattern, candidate) for candidate in candidates):
+        if not any(
+            _field_matches(pattern, candidate, rule.action) for candidate in candidates
+        ):
             return False
     return True
 
@@ -437,20 +449,72 @@ def _format_rule_string(tool: str, params: Dict[str, str]) -> str:
 
 
 def append_rule_to_file(path: Path, rule: ApprovalRule) -> None:
-    """Append a single rule to a YAML approvals file, creating it if absent."""
-    data: Dict[str, Any] = {}
-    if path.exists():
-        try:
-            with open(path, encoding="utf-8") as fh:
-                data = yaml.safe_load(fh) or {}
-        except yaml.YAMLError as exc:
-            raise ValueError(f"Malformed YAML in {path}: {exc}") from exc
+    """Append a single rule to a YAML approvals file, creating it if absent.
 
-    rules: List[Any] = data.get("rules", [])
-    rules.append({rule.action: _format_rule_string(rule.tool, rule.params)})
-    data["rules"] = rules
+    The existing text, comments and order included, is kept and the new entry
+    added after it; the file is replaced atomically. Only a layout the entry
+    cannot be appended to as text (a flow-style list, or a key after `rules`)
+    is re-serialized, which drops its comments.
+    """
+    raw = path.read_text(encoding="utf-8", newline="") if path.exists() else ""
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    text = raw.replace("\r\n", "\n")
+    try:
+        data = yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Malformed YAML in {path}: {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("rules") or [], list):
+        raise ValueError(f"{path} must be a mapping with a 'rules' list")
+
+    entry = {rule.action: _format_rule_string(rule.tool, rule.params)}
+    expected = {**data, "rules": [*(data.get("rules") or []), entry]}
+    updated = _appended_rules_text(text, entry, expected)
+    if updated is None:
+        logger.warning(f"Rewriting {path} to add a rule; its comments are not kept")
+        updated = yaml.safe_dump(expected, default_flow_style=False, sort_keys=False)
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        yaml.dump(data, fh, default_flow_style=False)
+    _replace_file_text(path, updated.replace("\n", newline))
     logger.debug(f"Appended {rule.action} rule for '{rule.tool}' to {path}")
+
+
+def _appended_rules_text(
+    text: str, entry: Dict[str, str], expected: Dict[str, Any]
+) -> Optional[str]:
+    """Return `text` with `entry` appended to its rules list, or None if it can't be."""
+    item = yaml.safe_dump([entry], default_flow_style=False, width=float("inf"))
+    base = text if not text or text.endswith("\n") else text + "\n"
+    if "rules" not in (yaml.safe_load(text) or {}):
+        candidates = [base + "rules:\n" + item]
+    else:
+        indents = [match.group(1) for match in re.finditer(r"(?m)^( *)- ", base)]
+        candidates = [
+            base + "".join(indent + line for line in item.splitlines(keepends=True))
+            for indent in dict.fromkeys([*indents[-1:], "", "  "])
+        ]
+        # The user-level template ships `rules: []`.
+        candidates.append(
+            re.sub(r"(?m)^rules:[ \t]*\[\][ \t]*$", "rules:", base, count=1) + item
+        )
+    for candidate in candidates:
+        try:
+            if (yaml.safe_load(candidate) or {}) == expected:
+                return candidate
+        except yaml.YAMLError:
+            continue
+    return None
+
+
+def _replace_file_text(path: Path, text: str) -> None:
+    """Write `text` to a sibling temporary file, then swap it into place."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", newline="", dir=path.parent, delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(text)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
