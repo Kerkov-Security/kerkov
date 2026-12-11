@@ -37,6 +37,7 @@ DEFAULT_STORE_DIR = Path.home() / ".kerkov" / "engagements"
 
 METADATA_UPDATE = "metadata_update"
 MUTABLE_METADATA_FIELDS = ("summary", "verbosity", "approval_mode", "workflow")
+LISTING_CACHE_VERSION = 1
 
 
 def _read_records(path: Path) -> Iterator[tuple[int, Any]]:
@@ -649,7 +650,8 @@ class EngagementStore:
         """Count all engagement files whose metadata `kind` matches.
 
         Reads only the first line of each file (the metadata header), so this
-        is cheaper than `list_engagements` which also line-counts the body.
+        is cheaper than `list_engagements`, which also folds and counts the
+        body of any transcript changed since its last listing.
         """
         total = 0
         for path in self.store_dir.glob("*.jsonl"):
@@ -666,6 +668,71 @@ class EngagementStore:
             except (json.JSONDecodeError, OSError):
                 continue
         return total
+
+    def _listing_cache_path(self, engagement_id: str) -> Path:
+        return self.store_dir / "index" / f"{engagement_id}.json"
+
+    def _listing_record(self, path: Path) -> dict[str, Any]:
+        """Folded metadata, message count and display title for one transcript.
+
+        The scan is cached under `index/` and reused while the transcript's
+        size and mtime are unchanged, so a listing rescans only transcripts
+        that changed since the last one. The cache is never authoritative: a
+        missing, stale or unreadable entry just means a rescan.
+        """
+        stat = path.stat()
+        stamp = [stat.st_size, stat.st_mtime_ns]
+        cache = self._listing_cache_path(path.stem)
+        try:
+            cached = json.loads(cache.read_text(encoding="utf-8"))
+            if (
+                cached.get("version") == LISTING_CACHE_VERSION
+                and cached.get("stamp") == stamp
+                and isinstance(cached.get("metadata"), dict)
+            ):
+                return cached
+        except (OSError, ValueError, AttributeError):
+            pass
+
+        metadata, entries = _scan_transcript(path)
+        # Sessions whose summary has not been set fall back to the first
+        # user message as their title.
+        summary = metadata.get("summary") or next(
+            (
+                " ".join(entry["content"].split())[:240]
+                for entry in entries
+                if entry.get("role") == "user" and isinstance(entry.get("content"), str)
+            ),
+            "",
+        )
+        record = {
+            "version": LISTING_CACHE_VERSION,
+            "stamp": stamp,
+            "metadata": metadata,
+            "summary": summary,
+            "message_count": len(entries),
+        }
+        self._write_listing_cache(cache, record)
+        return record
+
+    @staticmethod
+    def _write_listing_cache(cache: Path, record: dict[str, Any]) -> None:
+        """Atomically replace one listing cache entry; failures only cost speed."""
+        temporary = None
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=cache.parent, delete=False
+            ) as stream:
+                temporary = Path(stream.name)
+                stream.write(json.dumps(record))
+            os.replace(temporary, cache)
+            temporary = None
+        except OSError as exc:
+            logger.debug(f"Could not cache listing for {cache.stem}: {exc}")
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     def list_engagements(
         self,
@@ -696,21 +763,10 @@ class EngagementStore:
                 if kind is not None and header.get("kind", "conversation") != kind:
                     continue
 
-                # One scan folds later settings and supplies the count and a
-                # fallback title for sessions whose summary has not been set.
-                metadata, entries = _scan_transcript(path)
+                listing = self._listing_record(path)
+                metadata = listing["metadata"]
+                summary = listing["summary"]
                 verbosity, approval_mode = _metadata_settings(metadata)
-                summary = metadata.get("summary", "")
-                if not summary:
-                    summary = next(
-                        (
-                            " ".join(entry.get("content", "").split())[:240]
-                            for entry in entries
-                            if entry.get("role") == "user"
-                            and isinstance(entry.get("content"), str)
-                        ),
-                        "",
-                    )
                 if (
                     search
                     and search
@@ -736,7 +792,7 @@ class EngagementStore:
                         verbosity=verbosity,
                         approval_mode=approval_mode,
                         summary=summary,
-                        message_count=len(entries),
+                        message_count=listing["message_count"],
                         kind=metadata.get("kind", "conversation"),
                         parent_engagement_id=metadata.get("parent_engagement_id"),
                         agent_type=metadata.get("agent_type"),
@@ -809,6 +865,7 @@ class EngagementStore:
         parent_id = self.parent_engagement_id_of(engagement_id)
         path.unlink()
         (self.store_dir / "usage" / f"{engagement_id}.jsonl").unlink(missing_ok=True)
+        self._listing_cache_path(engagement_id).unlink(missing_ok=True)
         self._delete_knowledge_base(engagement_id, parent_id)
 
         logger.info(f"Deleted engagement: {engagement_id}")
