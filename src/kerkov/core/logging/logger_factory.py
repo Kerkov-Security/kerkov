@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import IO, Optional
 
-from kerkov.core.private_files import prepare_private_parent
+from kerkov.core.private_files import prepare_private_data_dir, prepare_private_parent
 
 LOG_RETENTION_COUNT = 20
 _LOG_FILE_PREFIX = "kerkov_"
@@ -31,7 +31,7 @@ def logging_dir() -> Path:
 def prepare_logging_dir(*subdirectories: str) -> Path:
     """Create the log directory, or a subdirectory of it, owner-only on POSIX."""
     directory = logging_dir()
-    prepare_private_parent(directory, managed_parent=default_logging_dir())
+    prepare_private_data_dir(directory)
     for name in subdirectories:
         directory = directory / name
         prepare_private_parent(directory, managed_parent=directory)
@@ -62,14 +62,15 @@ class _PrivateSessionLogHandler(logging.FileHandler):
     warning instead of a traceback per record.
     """
 
-    def __init__(self, filename: str, *, managed_parent: Path) -> None:
+    def __init__(self, filename: str, *, kerkov_home: Path) -> None:
         super().__init__(filename, encoding="utf-8", delay=True)
-        self._managed_parent = managed_parent
+        # Resolved up front: a process may clear HOME before the first record.
+        self._kerkov_home = kerkov_home
         self._unavailable = False
 
     def _open(self) -> IO[str]:
         directory = Path(self.baseFilename).parent
-        prepare_private_parent(directory, managed_parent=self._managed_parent)
+        prepare_private_data_dir(directory, home=self._kerkov_home)
         prune_old_logs(directory, LOG_RETENTION_COUNT - 1)
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
         flags |= getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
@@ -100,7 +101,7 @@ def _ensure_file_handler() -> None:
         return
 
     try:
-        directory, managed_parent = logging_dir(), default_logging_dir()
+        directory, kerkov_home = logging_dir(), Path.home() / ".kerkov"
     except RuntimeError:  # No home directory: Kerkov still runs, without a log.
         _log_file_path = ""
         return
@@ -111,9 +112,7 @@ def _ensure_file_handler() -> None:
     for name in _QUIET_LIBRARY_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)
 
-    file_handler = _PrivateSessionLogHandler(
-        _log_file_path, managed_parent=managed_parent
-    )
+    file_handler = _PrivateSessionLogHandler(_log_file_path, kerkov_home=kerkov_home)
     file_handler.setFormatter(logging.Formatter(_LOG_FORMAT))
     root.addHandler(file_handler)
 
