@@ -61,11 +61,14 @@ prompt. `timeout` and `no_output_timeout` never reach a saved rule.
 
 Three deny rules ship enabled, and a deny is refused without a prompt:
 
-```yaml
-- deny: "exec({'command': 're:.*rm.*-[rRf].*'})"
-- deny: "exec({'command': 're:(^|[^a-z])sudo($|[^a-z])'})"
-- deny: "exec({'command': 're:.*(mkfs|shred).*'})"
-```
+- `rm` with a recursive or force flag (`-r`, `-R`, `-f`, clusters such as `-rf`,
+  `--recursive`, `--force`) where `rm` runs as a command. That means at the
+  start, after a newline, `;`, `&`, `|`, `(`, `{`, a backtick or a quote, after
+  a wrapper such as `xargs` or `env`, or as a path ending in `/rm`.
+  `docker run --rm`, `docker rm -f` and words that merely contain `rm` do not
+  match. See `config/approvals.yaml` for the exact regex.
+- `sudo` anywhere as a word: `"exec({'command': 're:(^|[^a-z])sudo($|[^a-z])'})"`
+- `mkfs` or `shred` anywhere: `"exec({'command': 're:.*(mkfs|shred).*'})"`
 
 The `sudo` deny is the one operators most often relax; see
 [Approvals](../../guides/approvals.md) for how to override packaged rules from
