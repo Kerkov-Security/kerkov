@@ -60,6 +60,7 @@ from kerkov.core.knowledge_base.models import (
 )
 from kerkov.core.knowledge_base.resources import resource_dedup_key
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.private_files import prepare_private_data_dir
 
 logger = get_logger("EngagementKB")
 
@@ -313,7 +314,7 @@ class EngagementKnowledgeBase:
     def _connect(self) -> sqlite3.Connection:
         if self._conn is not None:
             return self._conn
-        self.store_dir.mkdir(parents=True, exist_ok=True)
+        prepare_private_data_dir(self.store_dir)
         # check_same_thread=False because the web console runs the loop under
         # Channels' thread pool; every access is serialized by self._lock.
         conn = sqlite3.connect(str(self.path), check_same_thread=False)

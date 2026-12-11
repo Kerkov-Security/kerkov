@@ -32,9 +32,14 @@ re-injects them into the model's context **unmasked** on every turn — a masked
 credential is not usable, so masking is not done. The credential *store* for
 provider and tool API keys is the exception: it prefers the OS keyring, and the
 file backend is written `0600` and refuses to load if its permissions are
-broader. The engagement data around it is not encrypted; protect it with
-filesystem permissions and disk encryption, and delete engagements you no longer
-need.
+broader. The engagement data around it is not encrypted. On POSIX, Kerkov
+creates `~/.kerkov` and its `engagements/`, `engagements/usage/`, `workspaces/`
+and `logs/` directories owner-only (`0700`), and tightens them if they already
+exist, so other local users cannot read the files inside whatever your umask
+is. A directory you replaced with a symlink is left as it is. When
+`WORKSPACE_DIR` or `KERKOV_LOGGING_DIR` points outside `~/.kerkov`, only
+directories Kerkov creates there are made owner-only. Use disk encryption as
+well, and delete engagements you no longer need.
 
 Session logs record what happened rather than what was said: tool names, call
 IDs, argument names, token counts and outcomes. Kerkov does not log tool

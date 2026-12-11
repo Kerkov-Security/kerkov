@@ -23,6 +23,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
     resolve_root_engagement_id,
 )
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.private_files import prepare_private_data_dir
 from kerkov.core.session.autonomy_manager import AutonomyLevel, preset_for
 from kerkov.models.basic_models import Message, TokenUsage
 from kerkov.providers.replay import restore_missing_tool_results
@@ -206,7 +207,7 @@ class EngagementStore:
         self._workflow = None
 
     def _ensure_dir(self) -> None:
-        self.store_dir.mkdir(parents=True, exist_ok=True)
+        prepare_private_data_dir(self.store_dir)
 
     def _engagement_path(self, engagement_id: str) -> Path:
         return self.store_dir / f"{engagement_id}.jsonl"
@@ -279,7 +280,7 @@ class EngagementStore:
             return
         path = self.store_dir / "usage" / f"{self._engagement_id}.jsonl"
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            prepare_private_data_dir(path.parent)
             needs_start = not path.exists() and event["type"] != "measurement_start"
             common = {
                 "version": 1,
