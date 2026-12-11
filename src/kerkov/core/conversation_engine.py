@@ -79,6 +79,7 @@ _T = TypeVar("_T")
 
 logger = get_logger("ConversationEngine")
 
+INTERRUPTED_NOTICE = "Interrupted by user"
 KB_INGEST_SKIP_TOOLS = frozenset({"recall"})
 KB_CLIP_EXEMPT_TOOLS = frozenset({"read_url"})
 CONNECTION_OBSERVATION_TOOLS = frozenset(
@@ -663,8 +664,31 @@ class ConsoleSink(OutputSink):
         self._console.print(f"[yellow]{cache_miss_message(dropped_tokens)}[/yellow]")
 
 
+def describe_response(response: LLMResponse) -> str:
+    """Log line for a completion: its shape, never its text or tool arguments."""
+    calls = ", ".join(
+        f"{call.tool_name}#{call.call_id}" for call in response.tool_calls or ()
+    )
+    usage = response.usage
+    tokens = (
+        f"{usage.prompt_tokens}/{usage.completion_tokens}/{usage.total_tokens}"
+        if usage
+        else "unknown"
+    )
+    return (
+        f"LLM response: model={response.model}, "
+        f"content_chars={len(response.content or '')}, "
+        f"tool_calls=[{calls}], tokens(prompt/completion/total)={tokens}"
+    )
+
+
 class QuietSink(OutputSink):
-    """`OutputSink` for agent runs: logs + buffers, no console contention."""
+    """`OutputSink` for agent runs: logs + buffers, no console contention.
+
+    The buffer feeds the operator's attached view, so it keeps everything; the
+    log gets tool names and text lengths, as arguments, errors and model text
+    can carry secrets.
+    """
 
     def __init__(self, agent_logger: Optional[Any] = None):
         self._logger = agent_logger or logger
@@ -677,9 +701,9 @@ class QuietSink(OutputSink):
     def end_turn(self) -> None:
         self._record(f"turn elapsed: {self._timer.formatted()}")
 
-    def _record(self, msg: str) -> None:
+    def _record(self, msg: str, *, log_line: Optional[str] = None) -> None:
         self.buffer.append(msg)
-        self._logger.info(msg)
+        self._logger.info(msg if log_line is None else log_line)
 
     def status(self, label: str) -> ContextManager[Any]:
         return contextlib.nullcontext()
@@ -694,10 +718,10 @@ class QuietSink(OutputSink):
         self._record(f"ERROR: {msg}")
 
     def assistant_text(self, content: str) -> None:
-        self._record(content)
+        self._record(content, log_line=f"assistant text ({len(content)} chars)")
 
     def final(self, content: str) -> None:
-        self._record(content)
+        self._record(content, log_line=f"final text ({len(content)} chars)")
 
     def tool_start(self, tool_name: str, params: dict) -> None:
         call = (
@@ -705,13 +729,13 @@ class QuietSink(OutputSink):
             if tool_name == "write"
             else f"{tool_name}({params})"
         )
-        self._record(f"→ {call}")
+        self._record(f"→ {call}", log_line=f"→ {tool_name}")
 
     def tool_succeeded(self, tool_name: str, result: ToolResult) -> None:
         self._record(f"✓ {tool_name}")
 
     def tool_failed(self, tool_name: str, result: ToolResult) -> None:
-        self._record(f"✗ {tool_name}: {result.error}")
+        self._record(f"✗ {tool_name}: {result.error}", log_line=f"✗ {tool_name}")
 
     def token_usage(self, usage: Optional[TokenUsage]) -> None:
         if usage:
@@ -796,6 +820,7 @@ class LoopSession:
     retry_deferred_execution: bool = False
     compaction_warning_shown: bool = False
     compaction_stalled_warning_shown: bool = False
+    compaction_failed_warning_shown: bool = False
     terminate_after_tool: Optional[TerminateAfterToolFn] = None
     # `ledger` is the source of truth; `ledger_block` is its serialized string,
     # refreshed each iteration so `_messages_for_provider` never renders a stale
@@ -854,7 +879,7 @@ class ConversationEngine:
                             session,
                             Message(role="assistant", content=partial, partial=True),
                         )
-                    session.output.info("Interrupted by user")
+                    session.output.info(INTERRUPTED_NOTICE)
                     if session.interrupt_ends_turn:
                         # Leave the handle set: the caller reads it to tell a
                         # cancelled run from one that simply finished.
@@ -864,7 +889,7 @@ class ConversationEngine:
                     return None
 
                 last_response = response
-                logger.info(f"Raw LLM response: {response}")
+                logger.info(describe_response(response))
 
                 if response.tool_calls:
                     should_terminate = await self._handle_tool_calls(session, response)
@@ -928,8 +953,9 @@ class ConversationEngine:
                     self._record_usage(session, response.usage)
 
                 break
-
-            if iteration >= session.max_iterations:
+            else:
+                # Every other exit breaks, so this runs only when the cap ended
+                # the loop, not when an answer arrived on its last iteration.
                 session.output.warning(
                     f"⚠ Reached maximum iterations ({session.max_iterations}). "
                     "Stopping to prevent infinite loops."
@@ -1080,6 +1106,7 @@ class ConversationEngine:
         denied = False
         interrupted = False
         stopped = False
+        terminated = False
         should_terminate = False
         for tool_call in response.tool_calls:
             if not stopped and self._stop_requested(session):
@@ -1091,7 +1118,7 @@ class ConversationEngine:
                 should_terminate = True
 
             skip_reason = self._skip_reason(
-                session, tool_call, denied, interrupted, stopped
+                session, tool_call, denied, interrupted, stopped, terminated
             )
             if skip_reason is not None:
                 self._append(
@@ -1204,7 +1231,7 @@ class ConversationEngine:
                 and session.terminate_after_tool(tool_call, tool_result)
             ):
                 should_terminate = True
-                break
+                terminated = True
 
         return should_terminate or self._stop_requested(session)
 
@@ -1254,6 +1281,7 @@ class ConversationEngine:
         denied: bool,
         interrupted: bool,
         stopped: bool,
+        terminated: bool,
     ) -> Optional[str]:
         """Why this call is answered without running it, if it is.
 
@@ -1264,6 +1292,8 @@ class ConversationEngine:
             return "Skipped due to prior tool denial."
         if interrupted:
             return "Skipped — user interrupted a prior tool."
+        if terminated:
+            return "Skipped — a prior tool call ended the run."
         if stopped and tool_call.tool_name not in session.stop_exempt_tools:
             return "Skipped — the run was stopped at the operator's request."
         return None
@@ -1528,16 +1558,22 @@ class ConversationEngine:
         compaction = session.compactor.compact(
             session.history, summarize_fn=self._make_summarize_fn(session)
         )
-        if session.interrupt_ends_turn:
-            try:
+        try:
+            if session.interrupt_ends_turn:
                 updated_history = await self._await_interruptible(session, compaction)
-            except InterruptedByUser:
-                session.output.info(
-                    "Stopped context compaction at the operator's request"
-                )
-                return
-        else:
-            updated_history = await compaction
+            else:
+                updated_history = await compaction
+        except InterruptedByUser:
+            if not session.interrupt_ends_turn:
+                raise
+            session.output.info("Stopped context compaction at the operator's request")
+            return
+        except Exception as exc:
+            # The turn's answer is already shown and persisted; failing it here
+            # would repeat every turn while history never shrinks.
+            logger.exception("Context compaction failed")
+            self._warn_compaction_failed(session, exc)
+            return
         if self._stop_requested(session):
             return
         if updated_history is None:
@@ -1549,6 +1585,7 @@ class ConversationEngine:
         session.history[:] = updated_history
         session.compaction_warning_shown = False
         session.compaction_stalled_warning_shown = False
+        session.compaction_failed_warning_shown = False
         if session.token_tracker is not None:
             # The rewritten history cannot match the cached prefix, so the next
             # call's smaller cache read is expected, not a miss worth reporting.
@@ -1575,6 +1612,18 @@ class ConversationEngine:
         session.output.warning(
             "Context is over the compaction threshold but nothing could be "
             "compacted — recent messages are filling the window"
+        )
+
+    def _warn_compaction_failed(self, session: LoopSession, error: Exception) -> None:
+        """Surface a summarizer failure once, until a compaction succeeds."""
+        if session.compaction_failed_warning_shown:
+            return
+
+        session.compaction_failed_warning_shown = True
+        session.output.warning(
+            f"Context compaction failed ({str(error) or type(error).__name__}). "
+            "History was kept as is; compaction will be retried after the next "
+            "response"
         )
 
     def _make_summarize_fn(

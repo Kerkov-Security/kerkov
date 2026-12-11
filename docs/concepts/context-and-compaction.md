@@ -22,6 +22,14 @@ provider's accounting would either compact too early (wasting the window) or too
 late (a hard context error), so the check waits for the authoritative number and
 corrects on the next turn.
 
+The one byte estimate, in `context/history_fit.py`, never triggers compaction.
+It vets a history before it is installed: resume refuses a saved conversation
+that does not fit the current model's window less its output reserve, because a
+resumed tracker has no usage yet and compaction could never start. A CLI or TUI
+`/model` or `/provider` switch warns when the history overflows the new
+window. The web console's switch uses the same estimate to compact with the old
+provider before the new one is activated.
+
 `_check_compaction` runs straight after a completion, which is why the compactor
 does not re-estimate the total itself: the next `response.usage` will correct it
 before the next check.
@@ -31,8 +39,8 @@ before the next check.
 One compaction does three things, always in this order:
 
 1. **Evict large tool results** — replace bulky tool output with a handle.
-2. **Summarize the remaining narrative** — condense the reasoning, keeping visible
-   chat separate from hidden workflow context.
+2. **Summarize the remaining narrative** — condense the reasoning in budgeted
+   chunks, keeping visible chat separate from hidden workflow context.
 3. **Roll summaries up** — merge summaries when the block itself outgrows its cap.
 
 Doing eviction first means the summarizer never has to read a 50 KB scan dump to
@@ -104,6 +112,38 @@ The body becomes one of two things:
 
 Every candidate over the floor is evicted; there is no largest-first ordering,
 because the floor, not a byte budget, is the cutoff.
+
+## Summarizing in chunks
+
+Compaction runs at the threshold, so the compactable range is usually most of the
+window. Assistant text, metadata headers and small results survive eviction, and
+sending all of it in one summarizer request would ask for an oversized prompt
+condensed into `SUMMARY_RESERVE_TOKENS`.
+
+`split_into_chunks` therefore cuts each visibility group into runs of at most
+`SUMMARIZE_CHUNK_BYTES` (131072) of message content. Each chunk is summarized on
+its own, and the partial summaries are merged with the same merge prompt that
+rollup uses, `MAX_SUMMARIES_PER_MERGE` (4) at a time, in rounds until one
+remains. The result is still one level-1 summary per visibility group, and its
+artifact index is built from the whole group, not from the partial summaries.
+
+- A chunk never starts at a tool result, so a call and its output reach the
+  summarizer together.
+- A single message larger than the budget becomes a chunk of its own rather
+  than being cut mid-text.
+- The byte budget only sizes summarizer requests, like `PRESERVE_RECENT_BYTES`
+  sizes the recent window. It never decides *whether* to compact; that remains
+  the provider's reported usage.
+
+### A failed summary keeps the turn
+
+A summarizer failure (a provider error, a rejected request) propagates out of
+`compact`, and `_check_compaction` catches it. The history is left as it was,
+the failure is logged, and the operator sees one warning per turn (per run for
+an agent), like the warning for a compaction that found nothing to compact. The turn's answer has already been shown and persisted, so
+the turn still completes, and compaction retries after the next response. An
+operator stop during compaction still ends it quietly, and an agent's
+terminating `report` still ends the run before the compaction check.
 
 ## Carrying artifact handles deterministically
 

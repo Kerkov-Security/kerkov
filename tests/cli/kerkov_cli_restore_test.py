@@ -1,13 +1,23 @@
 """Tests for KerkovCLI.restore_engagement."""
 
+import asyncio
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from rich.console import Console
 
 from kerkov.cli.kerkov_cli import KerkovCLI
+from kerkov.context.token_tracker import TokenTracker
 from kerkov.core.engagement.engagement_restore import EngagementRestoreError
-from kerkov.core.engagement.engagement_store import EngagementMetadata, Engangement
+from kerkov.core.engagement.engagement_store import (
+    EngagementMetadata,
+    EngagementStore,
+    Engangement,
+)
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.modes import ModeType
 from kerkov.core.session.verbosity_manager import Verbosity
@@ -38,12 +48,26 @@ class _RestoreFixture(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    def _save(self, engagement):
+        """Write a transcript the way the store lays one out on disk."""
+        lines = [{"type": "metadata", **engagement.metadata.model_dump()}]
+        lines += [
+            {"type": "message", "role": m.role, "content": m.content}
+            for m in engagement.messages
+        ]
+        path = self.store_dir / f"{engagement.metadata.id}.jsonl"
+        path.write_text(
+            "".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8"
+        )
+        return path
+
     def _create_cli(self, kb_enabled=True):
         cli = KerkovCLI.__new__(KerkovCLI)
         cli.engagement_store = MagicMock()
         cli.engagement_store.store_dir = self.store_dir
         # A restored conversation is a root: no parent to walk up to.
         cli.engagement_store.parent_engagement_id_of.return_value = None
+        cli.provder_manager = MagicMock(provider=None)
         cli.mode_manager = MagicMock()
         cli.verbosity_manager = MagicMock()
         cli.approval_mode_manager = MagicMock()
@@ -62,9 +86,8 @@ class RestoreEngagementTest(_RestoreFixture):
 
     def test_returns_none_when_engagement_missing(self):
         cli = self._create_cli()
-        cli.engagement_store.load_engagement.return_value = None
 
-        result = cli.restore_engagement("missing")
+        result = asyncio.run(cli.restore_engagement("missing"))
 
         self.assertIsNone(result)
         cli.mode_manager.switch_mode.assert_not_called()
@@ -74,74 +97,75 @@ class RestoreEngagementTest(_RestoreFixture):
         cli = self._create_cli()
         messages = [Message(role="user", content="hello")]
         engagement = _create_engagement(messages)
-        cli.engagement_store.load_engagement.return_value = engagement
+        self._save(engagement)
         cli.workspace_manager.activate.return_value = "/tmp/workspace"
 
         with patch(
             "kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"
         ) as mock_apply:
-            result = cli.restore_engagement("abc123")
+            result = asyncio.run(cli.restore_engagement("abc123"))
 
-        self.assertIs(result, engagement)
+        self.assertEqual(result, engagement)
+        cli.engagement_store.load_engagement.assert_called_once_with("abc123")
         cli.mode_manager.switch_mode.assert_called_once_with(mode_type=ModeType.PURPLE)
         cli.verbosity_manager.set.assert_called_once_with(Verbosity.STANDARD)
         cli.approval_mode_manager.set.assert_called_once_with(ApprovalMode.NORMAL)
-        self.assertIs(cli.conversation_history, engagement.messages)
-        mock_apply.assert_called_once_with(engagement.messages, Verbosity.STANDARD)
+        self.assertIs(cli.conversation_history, result.messages)
+        mock_apply.assert_called_once_with(result.messages, Verbosity.STANDARD)
         cli.workspace_manager.activate.assert_called_once_with("abc123")
         cli.tool_approval_helper.set_workspace.assert_called_once_with("/tmp/workspace")
 
     def test_clear_session_rules_flag_controls_clearing(self):
         cli = self._create_cli()
-        cli.engagement_store.load_engagement.return_value = _create_engagement([])
+        self._save(_create_engagement([]))
 
         with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
-            cli.restore_engagement("abc123")
+            asyncio.run(cli.restore_engagement("abc123"))
         cli.tool_approval_helper.clear_session_rules.assert_not_called()
 
         with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
-            cli.restore_engagement("abc123", clear_session_rules=True)
+            asyncio.run(cli.restore_engagement("abc123", clear_session_rules=True))
         cli.tool_approval_helper.clear_session_rules.assert_called_once()
 
     def test_resume_reattaches_to_the_engagements_knowledge_base(self):
         cli = self._create_cli()
-        cli.engagement_store.load_engagement.return_value = _create_engagement([])
+        self._save(_create_engagement([]))
 
         with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
-            cli.restore_engagement("abc123")
+            asyncio.run(cli.restore_engagement("abc123"))
 
         self.assertIsNotNone(cli._knowledge_base)
         self.assertEqual(cli._knowledge_base.root_engagement_id, "abc123")
 
     def test_resuming_an_agent_run_attaches_to_its_masters_knowledge_base(self):
         cli = self._create_cli()
-        cli.engagement_store.load_engagement.return_value = _create_engagement([])
+        self._save(_create_engagement([]))
         cli.engagement_store.parent_engagement_id_of.side_effect = lambda eid: (
             "master-1" if eid == "abc123" else None
         )
 
         with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
-            cli.restore_engagement("abc123")
+            asyncio.run(cli.restore_engagement("abc123"))
 
         # Not a second store keyed by the sub-run's own id.
         self.assertEqual(cli._knowledge_base.root_engagement_id, "master-1")
 
     def test_no_knowledge_base_is_opened_when_disabled(self):
         cli = self._create_cli(kb_enabled=False)
-        cli.engagement_store.load_engagement.return_value = _create_engagement([])
+        self._save(_create_engagement([]))
 
         with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
-            cli.restore_engagement("abc123")
+            asyncio.run(cli.restore_engagement("abc123"))
 
         self.assertIsNone(cli._knowledge_base)
 
     def test_a_broken_knowledge_base_does_not_break_resume(self):
         cli = self._create_cli()
-        cli.engagement_store.load_engagement.return_value = _create_engagement([])
+        self._save(_create_engagement([]))
         cli.engagement_store.parent_engagement_id_of.side_effect = OSError("bad disk")
 
         with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
-            result = cli.restore_engagement("abc123")
+            result = asyncio.run(cli.restore_engagement("abc123"))
 
         self.assertIsNotNone(result)
         self.assertIsNone(cli._knowledge_base)
@@ -152,12 +176,10 @@ class RestoreRejectsUnknownSettingsTest(_RestoreFixture):
 
     def _restore_with(self, **overrides):
         cli = self._create_cli()
-        cli.engagement_store.load_engagement.return_value = _create_engagement(
-            [], **overrides
-        )
+        self._save(_create_engagement([], **overrides))
         with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
             with self.assertRaises(EngagementRestoreError) as caught:
-                cli.restore_engagement("abc123")
+                asyncio.run(cli.restore_engagement("abc123"))
         return cli, str(caught.exception)
 
     def test_an_agent_run_is_refused_by_mode(self):
@@ -207,6 +229,188 @@ class RestoreRejectsUnknownSettingsTest(_RestoreFixture):
         cli.approval_mode_manager.set.assert_not_called()
         cli.workspace_manager.activate.assert_not_called()
         cli.tool_approval_helper.clear_session_rules.assert_not_called()
+        cli.engagement_store.load_engagement.assert_not_called()
+
+
+class RejectedResumeKeepsTheLiveStoreTest(_RestoreFixture):
+    """A refused resume must not point the current conversation at another file."""
+
+    def _create_live_cli(self):
+        cli = self._create_cli()
+        cli.engagement_store = EngagementStore(store_dir=self.store_dir)
+        current = cli.engagement_store.start_engagement(
+            mode="purple",
+            model="test-model",
+            verbosity="standard",
+            approval_mode="normal",
+        )
+        cli.engagement_store.append_message(Message(role="user", content="from A"))
+        return cli, current
+
+    def _assert_refused_and_isolated(self, cli, current, rejected_path):
+        before = rejected_path.read_bytes()
+        with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
+            with self.assertRaises(EngagementRestoreError):
+                asyncio.run(cli.restore_engagement("abc123"))
+
+        self.assertEqual(cli.engagement_store.engagement_id, current)
+        cli.engagement_store.append_message(Message(role="user", content="next turn"))
+        self.assertEqual(rejected_path.read_bytes(), before)
+        resumed = EngagementStore(store_dir=self.store_dir).load_engagement(current)
+        self.assertEqual([m.content for m in resumed.messages], ["from A", "next turn"])
+
+    def test_a_legacy_mode_leaves_the_current_transcript_in_charge(self):
+        cli, current = self._create_live_cli()
+        rejected = self._save(
+            _create_engagement([Message(role="user", content="from B")], mode="recon")
+        )
+
+        self._assert_refused_and_isolated(cli, current, rejected)
+
+    def test_a_damaged_transcript_is_refused_as_unreadable(self):
+        cli, current = self._create_live_cli()
+        rejected = self._save(_create_engagement([]))
+        # Damage in the middle: a torn final line is a different case.
+        with rejected.open("a", encoding="utf-8") as f:
+            f.write('{"type": "message", "role": "user", "content": \n')
+            f.write('{"type": "message", "role": "user", "content": "later"}\n')
+
+        self._assert_refused_and_isolated(cli, current, rejected)
+
+    def test_unreadable_transcript_names_the_engagement(self):
+        cli, _ = self._create_live_cli()
+        (self.store_dir / "abc123.jsonl").write_text("not json\n", encoding="utf-8")
+
+        with self.assertRaises(EngagementRestoreError) as caught:
+            asyncio.run(cli.restore_engagement("abc123"))
+
+        self.assertIn("abc123", str(caught.exception))
+        self.assertIn("could not be read", str(caught.exception))
+
+
+def _create_mock_provider(max_context=10_000, max_output=1_000):
+    provider = MagicMock()
+    provider.model = "small-model"
+    provider.get_max_context_tokens = AsyncMock(return_value=max_context)
+    provider.get_max_output_tokens = AsyncMock(return_value=max_output)
+    return provider
+
+
+def _sized_config(cli):
+    cli.config.max_context_tokens = 200_000
+    cli.config.max_response_tokens = None
+    cli.config.summary_reserve_tokens = 4_000
+    cli.config.compaction_threshold_pct = 0.65
+
+
+class RestoreChecksTheContextWindowTest(_RestoreFixture):
+    """A saved history the current model cannot take is refused up front."""
+
+    def _create_sized_cli(self, provider):
+        cli = self._create_cli(kb_enabled=False)
+        _sized_config(cli)
+        cli.provder_manager = MagicMock(provider=provider)
+        cli.tools = []
+        return cli
+
+    def test_an_oversized_history_is_refused_before_anything_changes(self):
+        cli = self._create_sized_cli(_create_mock_provider())
+        self._save(_create_engagement([Message(role="user", content="x" * 60_000)]))
+
+        with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
+            with self.assertRaises(EngagementRestoreError) as caught:
+                asyncio.run(cli.restore_engagement("abc123"))
+
+        message = str(caught.exception)
+        self.assertIn("too large", message)
+        self.assertIn("small-model", message)
+        self.assertIn("10,000", message)
+        cli.engagement_store.load_engagement.assert_not_called()
+        cli.mode_manager.switch_mode.assert_not_called()
+        cli.workspace_manager.activate.assert_not_called()
+        self.assertEqual(cli.conversation_history, [])
+
+    def test_the_output_reserve_counts_against_the_window(self):
+        cli = self._create_sized_cli(_create_mock_provider(max_output=9_000))
+        self._save(_create_engagement([Message(role="user", content="x" * 6_000)]))
+
+        with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
+            with self.assertRaises(EngagementRestoreError):
+                asyncio.run(cli.restore_engagement("abc123"))
+
+    def test_a_history_that_fits_is_restored(self):
+        cli = self._create_sized_cli(_create_mock_provider())
+        self._save(_create_engagement([Message(role="user", content="x" * 6_000)]))
+
+        with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
+            result = asyncio.run(cli.restore_engagement("abc123"))
+
+        self.assertIsNotNone(result)
+        cli.engagement_store.load_engagement.assert_called_once_with("abc123")
+
+    def test_without_a_provider_the_check_waits_for_one(self):
+        cli = self._create_sized_cli(None)
+        self._save(_create_engagement([Message(role="user", content="x" * 60_000)]))
+
+        with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
+            result = asyncio.run(cli.restore_engagement("abc123"))
+
+        self.assertIsNotNone(result)
+
+
+class SwitchWarnsWhenHistoryOverflowsTest(unittest.TestCase):
+    """After /model or /provider the operator hears when requests cannot fit."""
+
+    def _create_cli(self, provider, history):
+        cli = KerkovCLI.__new__(KerkovCLI)
+        cli.config = MagicMock()
+        _sized_config(cli)
+        cli.provder_manager = MagicMock(provider=provider)
+        cli.conversation_history = history
+        cli.tools = []
+        cli._findings_ledger = None
+        cli.token_tracker = TokenTracker()
+        self.output = io.StringIO()
+        cli.console = Console(file=self.output, width=300, no_color=True)
+        return cli
+
+    def test_an_overflowing_history_is_reported_with_a_way_out(self):
+        cli = self._create_cli(
+            _create_mock_provider(),
+            [
+                Message(role="system", content="prompt"),
+                Message(role="user", content="x" * 60_000),
+            ],
+        )
+
+        asyncio.run(cli._warn_if_history_exceeds_window())
+
+        output = self.output.getvalue()
+        self.assertIn("small-model", output)
+        self.assertIn("10,000-token", output)
+        self.assertIn("/clear", output)
+
+    def test_a_history_that_fits_is_not_reported(self):
+        cli = self._create_cli(
+            _create_mock_provider(),
+            [
+                Message(role="system", content="prompt"),
+                Message(role="user", content="x" * 6_000),
+            ],
+        )
+
+        asyncio.run(cli._warn_if_history_exceeds_window())
+
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_a_fresh_conversation_is_not_measured(self):
+        provider = _create_mock_provider()
+        cli = self._create_cli(provider, [Message(role="system", content="prompt")])
+
+        asyncio.run(cli._warn_if_history_exceeds_window())
+
+        provider.get_max_context_tokens.assert_not_awaited()
+        self.assertEqual(self.output.getvalue(), "")
 
 
 if __name__ == "__main__":

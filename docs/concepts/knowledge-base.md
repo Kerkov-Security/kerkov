@@ -39,6 +39,13 @@ root engagement. Deleting an agent sub-run drops just its artifacts, because the
 belongs to its master; the [findings ledger](findings-ledger.md) keeps the facts the
 agent recorded.
 
+Artifact and ledger entry ids are never reused. Both tables use `AUTOINCREMENT`, so
+after an agent run holding the highest ids is deleted, a new artifact still gets a
+fresh id and an `artifact#N` already quoted in the master's transcript resolves to
+nothing rather than to an unrelated body. Databases created before schema version 4
+are rebuilt on first open with their ids kept; ids already deleted before that
+upgrade cannot be reserved.
+
 ## Ingestion happens in the shared engine
 
 Every tool result is ingested by `_ingest_and_clip` in the
@@ -125,8 +132,8 @@ semantic recall, but no concrete embedding backend ships yet, so it is currently
 inert. Concurrency is handled with WAL journaling and a `busy_timeout`, so one
 agent's `recall` can read while a sibling writes.
 
-`recall`'s `source` filter is matched against both the tool name and the artifact
-*title* — where the target lands (`http: <url>`, `read: <path>`) — because the
+`recall`'s `source` filter is matched as a literal substring (`_` and `%` are not
+wildcards) against both the tool name and the artifact *title* — where the target lands (`http: <url>`, `read: <path>`) — because the
 stored `source` column only ever holds the tool name. See
 [`recall`](../reference/tools/recall.md) for the query surface.
 

@@ -27,6 +27,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
     resolve_root_engagement_id,
 )
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.private_files import prepare_private_data_dir
 from kerkov.core.session.autonomy_manager import AutonomyLevel, preset_for
 from kerkov.models.basic_models import Message, TokenUsage
 from kerkov.providers.replay import restore_missing_tool_results
@@ -152,6 +153,16 @@ def _sanitize_raw_blocks(raw_blocks: Optional[List[Any]]) -> Optional[List[Any]]
     return raw_blocks
 
 
+def _ends_mid_line(path: Path) -> bool:
+    """Whether an interrupted write left the file's last line unterminated."""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(-1, os.SEEK_END)
+            return handle.read(1) != b"\n"
+    except OSError:  # missing or empty: seeking before the start fails
+        return False
+
+
 class EngagementMetadata(BaseModel):
     """Metadata header for an engagement file.
 
@@ -263,7 +274,7 @@ class EngagementStore:
         self._workflow = None
 
     def _ensure_dir(self) -> None:
-        self.store_dir.mkdir(parents=True, exist_ok=True)
+        prepare_private_data_dir(self.store_dir)
 
     def _engagement_path(self, engagement_id: str) -> Path:
         return self.store_dir / f"{engagement_id}.jsonl"
@@ -336,13 +347,16 @@ class EngagementStore:
             return
         path = self.store_dir / "usage" / f"{self._engagement_id}.jsonl"
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            prepare_private_data_dir(path.parent)
             needs_start = not path.exists() and event["type"] != "measurement_start"
             common = {
                 "version": 1,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
+            unterminated = _ends_mid_line(path)
             with path.open("a", encoding="utf-8") as handle:
+                if unterminated:
+                    handle.write("\n")
                 if needs_start:
                     handle.write(
                         json.dumps(

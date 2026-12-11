@@ -223,7 +223,7 @@ def builtin_commands() -> list[TuiCommand]:
         ),
         TuiCommand(
             id="prompt.clear_or_quit",
-            title="Clear prompt, or quit when empty",
+            title="Copy selection, clear prompt, interrupt, or quit",
             group="General",
             action="clear_or_quit",
             key="ctrl+c",
@@ -354,6 +354,7 @@ def panel_commands() -> list[TuiCommand]:
             title="Copy last response",
             group="Copy",
             action="copy_last_response",
+            help="Copy the latest reply to the clipboard.",
             leader_key="y",
         ),
         TuiCommand(
@@ -369,6 +370,7 @@ def panel_commands() -> list[TuiCommand]:
             title="Change theme",
             group="View",
             action="pick_theme",
+            help="Pick a colour theme; the choice is saved.",
             leader_key="t",
         ),
     ]

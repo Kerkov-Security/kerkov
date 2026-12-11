@@ -83,7 +83,8 @@ the JSON-RPC byte stream.
 The child gets the SDK's minimal inherited environment (`PATH`, home and user
 variables, and on Windows the system directories) plus that server's own `env`,
 minus any Kerkov-managed credential. Its stderr goes to
-`logs/mcp/<server>.log` so it never draws over the prompt.
+`~/.kerkov/logs/mcp/<server>.log` (under `KERKOV_LOGGING_DIR` when set) so it
+never draws over the prompt.
 
 ## HTTP and credential failures
 

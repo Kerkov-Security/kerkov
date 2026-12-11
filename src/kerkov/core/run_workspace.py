@@ -6,6 +6,8 @@ from contextvars import ContextVar, Token
 from pathlib import Path
 from typing import Optional
 
+from kerkov.core.private_files import prepare_private_data_dir
+
 DEFAULT_WORKSPACE_ROOT = Path.home() / ".kerkov" / "workspaces"
 
 _current_workspace: ContextVar[Optional[Path]] = ContextVar(
@@ -46,7 +48,7 @@ class RunWorkspaceManager:
 
 
 def ensure_workspace_dirs(path: Path) -> None:
-    path.mkdir(parents=True, exist_ok=True)
+    prepare_private_data_dir(path)
 
 
 def set_current_workspace(path: Optional[Path]) -> Token:

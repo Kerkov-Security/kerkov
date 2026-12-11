@@ -58,6 +58,8 @@ class RunExit:
     stderr: str
     timed_out: bool
     no_output_timed_out: bool = False
+    # Whether `stdout`/`stderr` hold only the newest output of a longer stream.
+    output_truncated: bool = False
 
 
 class AdapterStdin(ABC):

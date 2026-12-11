@@ -7,14 +7,19 @@ from kerkov.cli.messages.switch_approval_message import SwitchApprovalMessage
 from kerkov.cli.messages.switch_autonomy_message import SwitchAutonomyMessage
 from kerkov.cli.messages.yolo_message import YoloMessage
 from kerkov.core.session.approval_mode_manager import ApprovalMode
+from kerkov.core.session.approval_rules import render_call_string
 from kerkov.tui.runtime.approval import (
     ALLOW,
     DENY,
     DENY_WITH_MESSAGE,
+    RULE_LABEL_LIMIT,
     approval_options,
     enables_yolo,
     next_approval_mode,
+    rule_label,
 )
+from kerkov.tui.runtime.store import ApprovalRequest
+from kerkov.tui.widgets.approval import call_text
 
 
 def _create_mock_tool(prompts_every_call: bool = False) -> MagicMock:
@@ -84,6 +89,77 @@ class ApprovalOptionsTest(unittest.TestCase):
             "session",
         )
         self.assertNotIn("save:0", [o.key for o in options])
+
+    def test_rule_labels_unescape_brackets_but_not_wildcards(self):
+        self.assertEqual(
+            rule_label("delegate(tasks='[[]{x}[]]')"), "delegate(tasks='[{x}]')"
+        )
+        self.assertEqual(rule_label("exec(command='ls [*]')"), "exec(command='ls [*]')")
+
+    def test_long_rule_labels_are_bounded(self):
+        label = rule_label("exec(command='" + "a" * 500 + "')")
+        self.assertEqual(len(label), RULE_LABEL_LIMIT)
+        self.assertTrue(label.endswith("…"))
+
+
+def _create_mock_request(tool_name: str, params: dict) -> ApprovalRequest:
+    return ApprovalRequest(
+        tool_name=tool_name,
+        call=render_call_string(tool_name, params),
+        options=[],
+        future=MagicMock(),
+        params=params,
+    )
+
+
+class CallTextTest(unittest.TestCase):
+    def test_arguments_read_one_per_line(self):
+        text = call_text(
+            _create_mock_request("exec", {"command": "whoami", "mode": "one_shot"})
+        ).plain
+        self.assertEqual(text, 'exec\ncommand  "whoami"\nmode     "one_shot"')
+
+    def test_strings_are_quoted_so_their_type_shows(self):
+        params = {"flag": "true", "count": "3", "empty": "null"}
+        quoted = call_text(_create_mock_request("mcp__srv__tool", params)).plain
+        typed = call_text(
+            _create_mock_request(
+                "mcp__srv__tool", {"flag": True, "count": 3, "empty": None}
+            )
+        ).plain
+        self.assertEqual(
+            quoted, 'mcp__srv__tool\ncount  "3"\nempty  "null"\nflag   "true"'
+        )
+        self.assertEqual(typed, "mcp__srv__tool\ncount  3\nempty  null\nflag   true")
+
+    def test_nested_arguments_are_indented_json(self):
+        text = call_text(
+            _create_mock_request("delegate", {"tasks": [{"agent_type": "recon"}]})
+        ).plain
+        self.assertIn('"agent_type": "recon"', text)
+        self.assertNotIn("{'", text)
+
+    def test_control_characters_in_a_string_stay_escaped_on_one_line(self):
+        text = call_text(_create_mock_request("exec", {"command": "ls\nrm -rf /"}))
+        self.assertIn("ls\\nrm -rf /", text.plain)
+
+    def test_a_literal_backslash_n_reads_differently_from_a_newline(self):
+        newline = call_text(_create_mock_request("exec", {"command": "a\nb"})).plain
+        literal = call_text(_create_mock_request("exec", {"command": "a\\nb"})).plain
+        self.assertNotEqual(newline, literal)
+        self.assertEqual(newline, 'exec\ncommand  "a\\nb"')
+        self.assertEqual(literal, 'exec\ncommand  "a\\\\nb"')
+
+    def test_nested_strings_keep_newlines_and_backslashes_apart(self):
+        newline = call_text(_create_mock_request("http", {"headers": {"X": "a\nb"}}))
+        literal = call_text(_create_mock_request("http", {"headers": {"X": "a\\nb"}}))
+        self.assertNotEqual(newline.plain, literal.plain)
+
+    def test_write_keeps_its_summary_without_the_payload(self):
+        params = {"file_path": "notes.md", "content": "secret body"}
+        text = call_text(_create_mock_request("write", params)).plain
+        self.assertNotIn("secret body", text)
+        self.assertIn("notes.md", text)
 
 
 if __name__ == "__main__":

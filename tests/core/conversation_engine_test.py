@@ -345,8 +345,43 @@ class ToolCallLoopTest(unittest.TestCase):
 
         self.assertEqual(sink.tool_succeeded_calls, ["echo"])
         tool_msgs = [m for m in session.history if m.role == "tool"]
-        self.assertEqual(len(tool_msgs), 1)
+        self.assertEqual([m.call_id for m in tool_msgs], ["c1", "c2"])
         self.assertIn("echo:first", tool_msgs[0].content)
+        self.assertEqual(
+            tool_msgs[1].content, "Skipped — a prior tool call ended the run."
+        )
+
+    def test_calls_skipped_after_termination_are_answered_in_the_transcript(self):
+        provider = _make_provider(
+            [
+                LLMResponse(
+                    content="",
+                    model="test",
+                    tool_calls=[
+                        _tool_call("echo", {"text": "report"}, call_id="c1"),
+                        _tool_call("echo", {"text": "late"}, call_id="c2"),
+                        _tool_call("echo", {"text": "later"}, call_id="c3"),
+                    ],
+                )
+            ]
+        )
+        store = MagicMock()
+        session = _make_session(provider, tools=[_EchoTool()])
+        session.engagement_store = store
+        session.terminate_after_tool = lambda call, result: call.call_id == "c1"
+
+        _run(ConversationEngine().run_loop(session))
+
+        persisted = [
+            call.args[0]
+            for call in store.append_message.call_args_list
+            if call.args[0].role == "tool"
+        ]
+        self.assertEqual([m.call_id for m in persisted], ["c1", "c2", "c3"])
+        self.assertTrue(
+            all("ended the run" in m.content for m in persisted[1:]),
+            [m.content for m in persisted],
+        )
 
 
 class ApprovalTest(unittest.TestCase):
@@ -411,6 +446,43 @@ class MaxIterationsTest(unittest.TestCase):
 
         self.assertEqual(provider.complete.await_count, 3)
         self.assertTrue(any("maximum iterations" in w for w in sink.warning_calls))
+
+    def test_final_answer_on_the_last_iteration_does_not_warn(self):
+        provider = _make_provider(
+            [
+                _tool_response("echo", {"text": "x"}),
+                LLMResponse(content="done", model="test"),
+            ]
+        )
+        sink = _RecordingSink()
+        session = _make_session(
+            provider, tools=[_EchoTool()], output=sink, max_iterations=2
+        )
+
+        _run(ConversationEngine().run_loop(session))
+
+        self.assertEqual(sink.final_calls, ["done"])
+        self.assertFalse(any("maximum iterations" in w for w in sink.warning_calls))
+
+    def test_terminating_tool_on_the_last_iteration_does_not_warn(self):
+        provider = _make_provider(
+            [
+                _tool_response("echo", {"text": "x"}),
+                _tool_response("echo", {"text": "report"}),
+            ]
+        )
+        sink = _RecordingSink()
+        session = _make_session(
+            provider, tools=[_EchoTool()], output=sink, max_iterations=2
+        )
+        session.terminate_after_tool = (
+            lambda call, result: call.parameters["text"] == "report"
+        )
+
+        _run(ConversationEngine().run_loop(session))
+
+        self.assertEqual(provider.complete.await_count, 2)
+        self.assertFalse(any("maximum iterations" in w for w in sink.warning_calls))
 
 
 class TransientRetryTest(unittest.TestCase):
@@ -632,6 +704,60 @@ class CompactionTest(unittest.TestCase):
         self.assertEqual(tracker.cumulative_tokens, 1330)
         # Size is untouched by the summarizer's prompt.
         self.assertEqual(tracker.total_tokens, 810)
+
+    def test_summarizer_failure_keeps_the_answer_and_warns_once(self):
+        tracker = TokenTracker()
+        tracker.total_tokens = 800
+        compactor = ContextCompactor(
+            token_tracker=tracker,
+            max_context_tokens=1000,
+            threshold_pct=0.65,
+            summary_reserve_tokens=200,
+        )
+        history = [Message(role="system", content="sys")] + [
+            Message(role="user" if i % 2 else "assistant", content=f"m{i}")
+            for i in range(1, 14)
+        ]
+        history.append(Message(role="user", content="latest"))
+        usage = TokenUsage(prompt_tokens=800, completion_tokens=10, total_tokens=810)
+        provider = _make_provider(
+            [
+                LLMResponse(
+                    content="",
+                    model="test",
+                    tool_calls=[
+                        ToolCall(tool_name="echo", parameters={}, call_id="c1")
+                    ],
+                    usage=usage,
+                ),
+                RuntimeError("request too large"),
+                LLMResponse(content="final reply", model="test", usage=usage),
+                RuntimeError("request too large"),
+            ]
+        )
+        sink = _RecordingSink()
+        session = _make_session(
+            provider,
+            tools=[_EchoTool()],
+            history=history,
+            compactor=compactor,
+            token_tracker=tracker,
+            output=sink,
+        )
+
+        result = _run(ConversationEngine().run_loop(session))
+
+        self.assertEqual(result.content, "final reply")
+        self.assertEqual(sink.final_calls, ["final reply"])
+        self.assertEqual(session.history[-1].content, "final reply")
+        self.assertFalse(any(m.summary_level for m in session.history))
+        self.assertEqual(
+            [w for w in sink.warning_calls if "compaction failed" in w],
+            [
+                "Context compaction failed (request too large). History was "
+                "kept as is; compaction will be retried after the next response"
+            ],
+        )
 
 
 class RecordUsageTest(unittest.TestCase):
@@ -1083,7 +1209,7 @@ class QuietSinkWriteSummaryTest(unittest.TestCase):
         )
 
         self.assertEqual(sink.buffer, ["→ append → script.py (py, 1 line)"])
-        agent_logger.info.assert_called_once_with(sink.buffer[0])
+        agent_logger.info.assert_called_once_with("→ write")
 
 
 class TurnLifecycleTest(unittest.TestCase):

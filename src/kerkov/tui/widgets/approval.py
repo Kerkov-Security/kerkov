@@ -6,7 +6,8 @@ the call visible above it.
 
 from __future__ import annotations
 
-from typing import Optional
+import json
+from typing import Any, Optional
 
 from rich.text import Text
 from textual import events
@@ -32,6 +33,9 @@ class ApprovalOptions(OptionList):
         Binding("pagedown", "scroll_call(1)", show=False),
     ]
 
+    # Typing meant for the hidden prompt says once why nothing appears.
+    hinted = False
+
     def on_key(self, event: events.Key) -> None:
         if event.character and event.character.isdigit() and event.character != "0":
             index = int(event.character) - 1
@@ -39,6 +43,14 @@ class ApprovalOptions(OptionList):
                 event.stop()
                 self.highlighted = index
                 self.action_select()
+        elif event.is_printable and not self.hinted:
+            self.hinted = True
+            self.app.notify(
+                "A tool call is waiting for approval: pick an option "
+                "(1-9 or enter) or press esc to deny. Then type again.",
+                severity="warning",
+                timeout=5,
+            )
 
     def action_deny(self) -> None:
         self.post_message(ApprovalPrompt.Answered(ApprovalAnswer(DENY)))
@@ -141,12 +153,10 @@ class ApprovalPrompt(Vertical):
         self.query_one(".approval-title", Static).update(title)
         # Wrapped in full: the details scroll, so a long argument stays readable
         # without pushing the choices off screen.
-        call = Text()
-        call.append(escape_display_controls(request.tool_name), style="bold")
-        call.append("  " + escape_display_controls(_arguments(request)))
-        self.query_one(".approval-call", Static).update(call)
+        self.query_one(".approval-call", Static).update(call_text(request))
         self.call_details.scroll_home(animate=False)
         options = self.options
+        options.hinted = False
         options.clear_options()
         options.add_options([Option(_option_label(o)) for o in request.options])
         options.highlighted = 0
@@ -187,6 +197,42 @@ class ApprovalPrompt(Vertical):
             event.stop()
             self.remove_class("with-message")
             self.options.focus()
+
+
+def call_text(request: ApprovalRequest) -> Text:
+    """The tool, then one `name value` line per argument.
+
+    `write` keeps its summary line, which leaves the payload out; so does any
+    request without its arguments.
+    """
+    text = Text()
+    text.append(escape_display_controls(request.tool_name), style="bold")
+    params = request.params
+    if not params or request.tool_name == "write":
+        text.append("  " + escape_display_controls(_arguments(request)))
+        return text
+    width = max(len(name) for name in params)
+    for name in sorted(params):
+        text.append("\n")
+        text.append(f"{escape_display_controls(name):<{width}}  ", style="dim")
+        first, *rest = _value_lines(params[name])
+        text.append(first)
+        for line in rest:
+            text.append("\n" + " " * (width + 2) + line)
+    return text
+
+
+def _value_lines(value: Any) -> list[str]:
+    """Display lines for one argument: its JSON, every control character escaped.
+
+    Strings are quoted so `"true"` reads differently from `true`, and JSON's
+    own escaping keeps them on one line with backslashes doubled, so a newline
+    in a command shows as `\\n` and a literal `\\n` as `\\\\n`. Nested values
+    are indented.
+    """
+    indent = 2 if isinstance(value, (dict, list)) else None
+    rendered = json.dumps(value, ensure_ascii=False, indent=indent, default=str)
+    return [escape_display_controls(line) for line in rendered.split("\n")]
 
 
 def _arguments(request: ApprovalRequest) -> str:

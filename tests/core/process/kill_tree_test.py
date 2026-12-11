@@ -6,7 +6,9 @@ from kerkov.core.process.kill_tree import (
     DEFAULT_GRACE_MS,
     MAX_GRACE_MS,
     _normalize_grace_ms,
+    force_kill_process_tree,
     kill_process_tree,
+    process_tree_alive,
 )
 
 FAKE_PID = 12345
@@ -61,6 +63,19 @@ class TestKillProcessTreeDispatch(unittest.TestCase):
     def test_delegates_with_normalized_grace(self, mock_backend):
         kill_process_tree(FAKE_PID, grace_ms=MAX_GRACE_MS + 5000)
         mock_backend.kill_tree.assert_called_once_with(FAKE_PID, MAX_GRACE_MS)
+
+    @patch("kerkov.core.process.kill_tree._backend")
+    def test_force_kill_delegates_without_a_grace_period(self, mock_backend):
+        force_kill_process_tree(FAKE_PID)
+        force_kill_process_tree(0)
+        mock_backend.force_kill.assert_called_once_with(FAKE_PID)
+
+    @patch("kerkov.core.process.kill_tree._backend")
+    def test_tree_alive_delegates_and_treats_invalid_pids_as_gone(self, mock_backend):
+        mock_backend.tree_alive.return_value = True
+        assert process_tree_alive(FAKE_PID) is True
+        assert process_tree_alive(0) is False
+        mock_backend.tree_alive.assert_called_once_with(FAKE_PID)
 
 
 if __name__ == "__main__":

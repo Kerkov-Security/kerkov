@@ -47,6 +47,7 @@ from kerkov.cli.provider_setup_extension import (
 )
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
 from kerkov.context.context_compactor import ContextCompactor
+from kerkov.context.history_fit import measure_history_fit, saved_history_fits
 from kerkov.core.config_manager import TRUSTED_SOURCE_SETTINGS, get_config
 from kerkov.core.conversation_engine import (
     ApprovalStrategy,
@@ -57,10 +58,12 @@ from kerkov.core.conversation_engine import (
 )
 from kerkov.core.credentials import CredentialManager, get_credential_manager
 from kerkov.core.engagement.engagement_restore import (
+    EngagementRestoreError,
+    load_saved_engagement,
     restored_setting,
     restored_workflow,
 )
-from kerkov.core.engagement.engagement_store import Engangement
+from kerkov.core.engagement.engagement_store import EngagementStore, Engangement
 from kerkov.core.knowledge_base.embeddings import resolve_embedding_backend
 from kerkov.core.knowledge_base.engagement_kb import (
     EngagementKnowledgeBase,
@@ -72,6 +75,7 @@ from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.mcp.config import resolve_config_path
 from kerkov.core.mcp.elicitation import answered_by
 from kerkov.core.mcp.manager import McpManager
+from kerkov.core.process.supervisor import get_process_supervisor
 from kerkov.core.run_workspace import get_current_workspace
 from kerkov.core.session import SessionKernel, build_session_state
 from kerkov.core.session.approval_mode_manager import ApprovalMode
@@ -87,6 +91,7 @@ from kerkov.core.session.verbosity_prompts import (
     apply_verbosity_to_system_prompt,
 )
 from kerkov.models.basic_models import LLMResponse, Message
+from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.tools.base_tool import BaseTool
 from kerkov.tools.http_profile_loader import load_http_profiles
 from kerkov.tools.ledger_tool import LedgerTool
@@ -352,14 +357,69 @@ class KerkovCLI(ProviderSetupExtension):
         if self.mcp is not None:
             await self.mcp.close()
 
+    async def shutdown_processes(self) -> None:
+        """Stop every `exec` run, sessions and daemons included, before exiting.
+
+        Their children run in their own process group, so a VPN, tunnel or
+        listener would otherwise keep running after Kerkov is gone.
+        """
+        stopped = await get_process_supervisor().shutdown()
+        if stopped:
+            self.console.print(
+                f"[dim]Stopped {len(stopped)} running process(es).[/dim]"
+            )
+
     async def _reconfigure_context_for_provider(self) -> None:
         """Re-sync the context window to the active provider/model.
 
         Called after provider or model switches so the compactor targets the
-        new window. The local token estimator is provider-agnostic, so we
-        preserve tracked token history to avoid losing mid-conversation state.
+        new window. Tracked token history is preserved to avoid losing
+        mid-conversation state.
         """
         await self._ensure_compactor()
+        await self._warn_if_history_exceeds_window()
+
+    async def _context_limits(
+        self, provider: BaseLLMProvider
+    ) -> tuple[int, Optional[int]]:
+        """The provider's context window and the output it reserves per request."""
+        max_context = (
+            await provider.get_max_context_tokens() or self.config.max_context_tokens
+        )
+        max_output = self.config.max_response_tokens
+        if max_output is None:
+            max_output = await provider.get_max_output_tokens()
+        return max_context, max_output
+
+    async def _warn_if_history_exceeds_window(self) -> None:
+        """Say so when a switch leaves the conversation larger than the new window.
+
+        Compaction only runs after a completion succeeds, and none can while
+        the history overflows the window, so the operator has to act.
+        """
+        provider = self.provder_manager.provider
+        history = self.conversation_history
+        if provider is None or not any(m.role != "system" for m in history):
+            return
+        max_context, max_output = await self._context_limits(provider)
+        fit = await measure_history_fit(
+            history,
+            self.tools,
+            self._findings_ledger,
+            self.token_tracker,
+            self.config,
+            max_context,
+            max_output,
+            use_compaction_threshold=False,
+        )
+        if fit.budget > 0 and fit.fits(history):
+            return
+        self.console.print(
+            f"[yellow]This conversation (about {fit.estimate(history):,} tokens) "
+            f"does not fit {escape(provider.model)}'s {max_context:,}-token context "
+            "window, so requests will fail. Switch to a larger-context model, or "
+            "start a new conversation with /clear.[/yellow]"
+        )
 
     async def _ensure_compactor(self) -> None:
         """Build (or refresh) the compactor for the current provider/model."""
@@ -524,7 +584,7 @@ class KerkovCLI(ProviderSetupExtension):
 
                 logger.info(f"User message parsed: type:{type(user_message)}")
                 if isinstance(user_message, GeneralMessage):
-                    logger.info(f"User typed: {user_message.user_input}")
+                    logger.info(f"User typed {len(user_message.user_input)} chars")
                     if self._route_input_to_focused_agent(user_message):
                         continue
 
@@ -740,7 +800,7 @@ Type `/help` for commands · `/q` to exit
         self.console.print("[dim]Conversation history cleared[/dim]")
         self.console.print()
 
-    def restore_engagement(
+    async def restore_engagement(
         self, engagement_id: str, *, clear_session_rules: bool = False
     ) -> Optional[Engangement]:
         """Restore CLI state from a saved engagement.
@@ -748,11 +808,15 @@ Type `/help` for commands · `/q` to exit
         Pure state restoration — callers handle any console output. Returns the
         loaded engagement (so callers can inspect metadata), or None if the
         engagement does not exist. Raises `EngagementRestoreError` when the
-        saved metadata names a mode, verbosity, approval mode or workflow this
-        build no longer has. Set clear_session_rules=True for mid-session resumes
-        (e.g. /resume) to drop approval rules from the prior session.
+        transcript cannot be read, its metadata names a mode, verbosity,
+        approval mode or workflow this build no longer has, or its history does
+        not fit the current model's context window; the current conversation,
+        including the store it writes to, is then unchanged. Set
+        clear_session_rules=True for mid-session resumes (e.g. /resume) to drop
+        approval rules from the prior session.
         """
-        engagement = self.engagement_store.load_engagement(engagement_id)
+        reader = EngagementStore(store_dir=self.engagement_store.store_dir)
+        engagement = load_saved_engagement(reader, engagement_id)
         if engagement is None:
             return None
 
@@ -771,9 +835,15 @@ Type `/help` for commands · `/q` to exit
             ApprovalMode, metadata.approval_mode, engagement_id, "approval mode"
         )
         restored_workflow(metadata.workflow, engagement_id)
+        await self._check_saved_history_fits(engagement)
 
         # Validated before anything is mutated, so a bad value cannot leave the
-        # CLI half-restored.
+        # CLI half-restored. Adopting the engagement on the live store is the
+        # first mutation: until then new turns still go to the current file.
+        if load_saved_engagement(self.engagement_store, engagement_id) is None:
+            raise EngagementRestoreError(
+                f"Engagement '{engagement_id}' was removed while resuming."
+            )
         if clear_session_rules:
             self.tool_approval_helper.clear_session_rules()
 
@@ -790,6 +860,33 @@ Type `/help` for commands · `/q` to exit
         self._open_knowledge_base(engagement.metadata.id)
 
         return engagement
+
+    async def _check_saved_history_fits(self, engagement: Engangement) -> None:
+        """Refuse a saved history the current model cannot take.
+
+        A resumed tracker has no usage, so compaction could never start and
+        every turn would fail at the provider.
+        """
+        provider = self.provder_manager.provider
+        if provider is None:
+            # Selecting a provider later warns through the context reconfigure.
+            return
+        max_context, max_output = await self._context_limits(provider)
+        fits = await saved_history_fits(
+            engagement,
+            tools=self.tools,
+            config=self.config,
+            store_dir=self.engagement_store.store_dir,
+            max_context=max_context,
+            max_output=max_output,
+        )
+        if not fits:
+            raise EngagementRestoreError(
+                f"Engagement '{engagement.metadata.id}' is too large for "
+                f"{provider.model}'s {max_context:,}-token context window. Choose "
+                "a larger-context model with /model or /provider first; the "
+                "current conversation is unchanged."
+            )
 
     async def get_response(self, user_message: Optional[str] = None) -> None:
         """
@@ -1029,8 +1126,12 @@ Type `/help` for commands · `/q` to exit
             workspace_path = self.workspace_manager.activate(engagement_id)
             self.tool_approval_helper.set_workspace(workspace_path)
             self._open_knowledge_base(engagement_id)
-            self.console.print(f"[dim]Workspace: {workspace_path}[/dim]")
+            self._announce_workspace(workspace_path)
             self._append_message_to_conversation(system_message)
+
+    def _announce_workspace(self, workspace_path: Path) -> None:
+        """Say where a new engagement's artifacts go."""
+        self.console.print(f"[dim]Workspace: {workspace_path}[/dim]")
 
     def engagement_workspace(self) -> Optional[Path]:
         """The run workspace, starting the engagement if this is its first turn."""

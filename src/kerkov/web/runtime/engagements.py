@@ -9,15 +9,13 @@ import uuid
 import weakref
 from typing import TYPE_CHECKING, Any
 
-from kerkov.context.token_tracker import TokenTracker
+from kerkov.context.history_fit import saved_history_fits
 from kerkov.core.conversation_engine import formatted_tool_result_success
 from kerkov.core.engagement.engagement_restore import (
     restored_setting,
     restored_workflow,
 )
 from kerkov.core.engagement.engagement_store import EngagementStore, Engangement
-from kerkov.core.knowledge_base.engagement_kb import kb_path_for, open_knowledge_base
-from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRulesEngine
 from kerkov.core.session.modes import ModeType
@@ -27,10 +25,7 @@ from kerkov.models.basic_models import Message
 from kerkov.providers.replay import is_missing_tool_result, replay_tool_calls
 from kerkov.web.runtime.compliance import compliance_readiness
 from kerkov.web.runtime.markdown_html import render_markdown
-from kerkov.web.runtime.provider_history import (
-    HistoryPreparationContext,
-    prepare_history,
-)
+from kerkov.web.runtime.provider_history import HISTORY_TOO_LARGE
 from kerkov.web.runtime.providers import (
     PROVIDER_REQUEST_TIMEOUT_SECONDS,
     REQUEST_ID_PATTERN,
@@ -376,38 +371,18 @@ class WebEngagements:
             )
             if self._is_closed():
                 return
-            knowledge_base = (
-                open_knowledge_base(
-                    engagement.metadata.id, session.engagement_store.store_dir
-                )
-                if session.config.kb_enabled
-                and kb_path_for(
-                    session.engagement_store.store_dir, engagement.metadata.id
-                ).is_file()
-                else None
+            fits = await saved_history_fits(
+                engagement,
+                tools=session.tools,
+                config=session.config,
+                store_dir=session.engagement_store.store_dir,
+                max_context=max_context,
+                max_output=max_output,
             )
-            try:
-                candidate = HistoryPreparationContext(
-                    conversation_history=engagement.messages,
-                    tools=session.tools,
-                    findings_ledger=(
-                        FindingsLedger(knowledge_base)
-                        if knowledge_base is not None
-                        else None
-                    ),
-                    token_tracker=TokenTracker(),
-                    config=session.config,
-                )
-                await prepare_history(
-                    candidate, max_context, max_output, use_compaction_threshold=False
-                )
-            finally:
-                if knowledge_base is not None:
-                    # A cancelled ledger read may still own the SQLite lock in
-                    # its worker; never wait for that lock on the ASGI loop.
-                    await asyncio.to_thread(knowledge_base.close)
         except ProviderSelectionError as exc:
             raise EngagementRequestError(str(exc)) from None
+        if not fits:
+            raise EngagementRequestError(HISTORY_TOO_LARGE)
 
     def _history(self, before: int | None = None) -> dict[str, Any]:
         history = self._history_messages

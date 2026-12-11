@@ -72,7 +72,8 @@ Each pass of the loop:
     - **Prose** → append it, update the engagement summary, render it, check
       compaction, and end the turn.
 6. **Iteration cap.** At `max_iterations` the loop stops with a warning rather than
-   looping forever.
+   looping forever. The warning is only for a loop the cap actually cut short; an
+   answer or terminating `report` on the last allowed iteration ends it normally.
 
 ## Executing a batch of tool calls
 
@@ -93,7 +94,9 @@ Each pass of the loop:
   base, and replaced in history with a compact reference if it is large — then
   appended with its artifact reference.
 - If `terminate_after_tool` fires (an agent's `report`), the loop stops after this
-  turn.
+  turn. Any later calls in the same batch are not run; each is answered with a
+  skip result, so the persisted transcript records them as skipped rather than
+  leaving them for load to repair as unknown.
 
 A stop landing *between* the calls of one batch is caught before the next call
 starts, because the async runtime schedules a coroutine regardless of a pending

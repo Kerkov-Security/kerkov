@@ -16,6 +16,7 @@ if sys.platform != "win32":
         _is_process_alive,
         _is_process_alive_pg,
         kill_tree,
+        tree_alive,
     )
 
 FAKE_PID = 12345
@@ -45,6 +46,19 @@ class TestIsProcessAlivePg(unittest.TestCase):
     @patch("kerkov.core.process.posix_kill.os.killpg", side_effect=OSError)
     def test_returns_false_when_group_not_found(self, mock_killpg):
         assert _is_process_alive_pg(FAKE_PID) is False
+
+
+class TestTreeAlive(unittest.TestCase):
+
+    @patch("kerkov.core.process.posix_kill._is_process_alive", return_value=False)
+    @patch("kerkov.core.process.posix_kill._is_process_alive_pg", return_value=True)
+    def test_alive_while_the_group_outlives_its_leader(self, _alive_pg, _alive):
+        assert tree_alive(FAKE_PID) is True
+
+    @patch("kerkov.core.process.posix_kill._is_process_alive", return_value=False)
+    @patch("kerkov.core.process.posix_kill._is_process_alive_pg", return_value=False)
+    def test_gone_when_group_and_process_are_gone(self, _alive_pg, _alive):
+        assert tree_alive(FAKE_PID) is False
 
 
 class TestForceKill(unittest.TestCase):

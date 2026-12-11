@@ -233,6 +233,22 @@ class KeywordSearchTest(_KbTestCase):
 
         self.assertEqual(hits, [])
 
+    def test_source_filter_treats_like_wildcards_literally(self):
+        literal = {
+            "ssh_audit": self._add(body="tomcat banner", source="ssh_audit"),
+            "100%": self._add(body="tomcat banner", title="read: /coverage/100%"),
+            "a\\b": self._add(body="tomcat banner", title="read: C:\\a\\b"),
+        }
+        self._add(body="tomcat banner", source="sshXaudit")
+        self._add(body="tomcat banner", title="read: /coverage/1000")
+        self._add(body="tomcat banner", title="read: C:\\ab")
+
+        for source, artifact_id in literal.items():
+            with self.subTest(source=source):
+                hits = _run(self.kb.search("tomcat", source=source))
+
+                self.assertEqual([h.artifact_id for h in hits], [artifact_id])
+
     def test_engagement_filter_scopes_to_one_run(self):
         in_agent = _run(self.kb.search("smb", engagement_id="agent-a"))
         in_master = _run(self.kb.search("smb", engagement_id="root-1"))
@@ -437,6 +453,128 @@ class LifecycleTest(unittest.TestCase):
         self.assertFalse(kb_path_for(self.tmpdir, "root-lazy").exists())
 
 
+_PRE_AUTOINCREMENT_SCHEMA = """
+    CREATE TABLE artifacts (
+        id INTEGER PRIMARY KEY, engagement_id TEXT NOT NULL,
+        kind TEXT NOT NULL, source TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '',
+        metadata TEXT NOT NULL DEFAULT '{}', agent_type TEXT,
+        size_bytes INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_artifacts_engagement ON artifacts(engagement_id);
+    CREATE INDEX idx_artifacts_kind ON artifacts(kind);
+    CREATE VIRTUAL TABLE artifacts_fts USING fts5(
+        title, source, body, content='artifacts', content_rowid='id'
+    );
+    CREATE TRIGGER artifacts_ai AFTER INSERT ON artifacts BEGIN
+        INSERT INTO artifacts_fts(rowid, title, source, body)
+        VALUES (new.id, new.title, new.source, new.body);
+    END;
+    CREATE TRIGGER artifacts_ad AFTER DELETE ON artifacts BEGIN
+        INSERT INTO artifacts_fts(artifacts_fts, rowid, title, source, body)
+        VALUES ('delete', old.id, old.title, old.source, old.body);
+    END;
+    CREATE TABLE artifact_embeddings (
+        artifact_id INTEGER NOT NULL, chunk_index INTEGER NOT NULL,
+        chunk_text TEXT NOT NULL, vector BLOB NOT NULL,
+        PRIMARY KEY (artifact_id, chunk_index),
+        FOREIGN KEY (artifact_id) REFERENCES artifacts(id) ON DELETE CASCADE
+    );
+    CREATE TABLE ledger_entries (
+        id INTEGER PRIMARY KEY, engagement_id TEXT NOT NULL,
+        section TEXT NOT NULL, entry TEXT NOT NULL DEFAULT '{}',
+        dedup_key TEXT NOT NULL, artifact_ref INTEGER,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX idx_ledger_dedup ON ledger_entries(section, dedup_key);
+    CREATE INDEX idx_ledger_engagement ON ledger_entries(engagement_id);
+    INSERT INTO artifacts (engagement_id, kind, source, title, body, created_at)
+    VALUES ('root-1', 'tool_output', 'exec', 'nmap', 'tomcat on 8080', 't0'),
+           ('agent-a', 'tool_output', 'exec', 'smb', 'smb signing off', 't1');
+    INSERT INTO ledger_entries
+        (engagement_id, section, entry, dedup_key, created_at, updated_at)
+    VALUES ('root-1', 'hosts', '{"ip": "10.0.0.5"}', '["10.0.0.5"]', 't0', 't0');
+    PRAGMA user_version=3;
+"""
+
+
+class IdReuseTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmpdir, ignore_errors=True)
+
+    def _open(self) -> EngagementKnowledgeBase:
+        kb = EngagementKnowledgeBase("root-1", self.tmpdir)
+        self.addCleanup(kb.close)
+        return kb
+
+    def test_deleted_agent_artifact_ids_are_never_reused(self):
+        kb = self._open()
+        _run(kb.add_artifact(engagement_id="root-1", body=NMAP_OUTPUT))
+        agent_id = _run(kb.add_artifact(engagement_id="agent-a", body=SMB_OUTPUT))
+        kb.delete_engagement_rows("agent-a")
+
+        new_id = _run(kb.add_artifact(engagement_id="root-1", body="later output"))
+
+        self.assertGreater(new_id, agent_id)
+        self.assertIsNone(_run(kb.get_artifact(agent_id)))
+
+    def test_removed_ledger_entry_ids_are_never_reused(self):
+        ledger = FindingsLedger(self._open())
+        _run(ledger.add(LedgerSection.HOSTS, {"ip": "10.0.0.5"}, engagement_id="r"))
+        removed = _run(
+            ledger.add(LedgerSection.HOSTS, {"ip": "10.0.0.6"}, engagement_id="r")
+        )
+        self.assertTrue(_run(ledger.remove(removed)))
+
+        new_id = _run(
+            ledger.add(LedgerSection.HOSTS, {"ip": "10.0.0.7"}, engagement_id="r")
+        )
+
+        self.assertGreater(new_id, removed)
+
+    def test_upgrade_rebuilds_existing_tables_without_losing_rows_or_index(self):
+        path = kb_path_for(self.tmpdir, "root-1")
+        conn = sqlite3.connect(str(path))
+        conn.executescript(_PRE_AUTOINCREMENT_SCHEMA)
+        conn.close()
+
+        kb = self._open()
+        hits = _run(kb.search("tomcat"))
+        self.assertEqual([hit.artifact_id for hit in hits], [1])
+        self.assertEqual(_run(FindingsLedger(kb).list())[0].id, 1)
+        kb.delete_engagement_rows("agent-a")
+        # The recreated delete trigger keeps the FTS index in step.
+        self.assertEqual(_run(kb.search("signing")), [])
+
+        new_id = _run(kb.add_artifact(engagement_id="root-1", body="later output"))
+
+        self.assertEqual(new_id, 3)
+        self.assertEqual(len(_run(kb.search("later"))), 1)
+        kb.close()
+        check = sqlite3.connect(str(path))
+        try:
+            check.execute(
+                "INSERT INTO artifacts_fts(artifacts_fts) VALUES ('integrity-check')"
+            )
+            schemas = dict(
+                check.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE name IN "
+                    "('artifacts', 'ledger_entries')"
+                ).fetchall()
+            )
+            version = check.execute("PRAGMA user_version").fetchone()[0]
+            leftovers = check.execute(
+                "SELECT name FROM sqlite_master WHERE name LIKE '%_rebuild'"
+            ).fetchall()
+        finally:
+            check.close()
+        self.assertEqual(version, engagement_kb.SCHEMA_VERSION)
+        self.assertEqual(leftovers, [])
+        for sql in schemas.values():
+            self.assertIn("AUTOINCREMENT", sql)
+
+
 class ConcurrentWriteTest(_KbTestCase):
     def test_gathered_sibling_agents_all_land_in_the_one_store(self):
         # A delegated batch runs its agents through asyncio.gather, so several
@@ -569,6 +707,22 @@ class EmbeddingsEnabledTest(unittest.TestCase):
             hits = _run(self.kb.search("ntlm"))
 
         self.assertEqual([h.artifact_id for h in hits], [newest_id])
+
+    def test_semantic_source_filter_treats_underscore_literally(self):
+        wanted = _run(
+            self.kb.add_artifact(
+                engagement_id="root-1", body=SMB_OUTPUT, source="smb_audit"
+            )
+        )
+        _run(
+            self.kb.add_artifact(
+                engagement_id="root-1", body=SMB_OUTPUT, source="smbXaudit"
+            )
+        )
+
+        hits = _run(self.kb.search("ntlm", source="smb_audit"))
+
+        self.assertEqual([h.artifact_id for h in hits], [wanted])
 
     def test_a_purely_semantic_match_is_unreachable_without_embeddings(self):
         # Guards the premise of the test above: the blended hit really is one
