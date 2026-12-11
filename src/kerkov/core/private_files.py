@@ -89,6 +89,10 @@ def prepare_private_data_dir(directory: Path, *, home: Optional[Path] = None) ->
     created leaf is made private, following ``prepare_private_parent``.
     """
     home = home or Path.home() / ".kerkov"
+    # Resolve traversal before classifying the path as Kerkov-owned; otherwise
+    # the chain can include and chmod unrelated ancestors through `..`.
+    if ".." in directory.parts:
+        directory = directory.resolve()
     for base in dict.fromkeys((home, home.resolve())):
         try:
             parts = directory.relative_to(base).parts

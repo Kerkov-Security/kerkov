@@ -94,6 +94,23 @@ def test_data_dir_creates_the_chain_under_the_kerkov_home(tmp_path: Path) -> Non
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX directory permissions")
+def test_data_dir_traversal_does_not_harden_unrelated_directories(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / ".kerkov"
+    home.mkdir()
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    os.chmod(tmp_path, 0o755)
+    os.chmod(shared, 0o755)
+
+    prepare_private_data_dir(home / ".." / "shared", home=home)
+
+    assert _mode(tmp_path) == 0o755
+    assert _mode(shared) == 0o755
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory permissions")
 def test_data_dir_tightens_the_kerkov_home_and_each_level(tmp_path: Path) -> None:
     home = tmp_path / ".kerkov"
     home.mkdir(mode=0o755)
