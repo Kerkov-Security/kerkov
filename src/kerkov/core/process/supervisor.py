@@ -31,6 +31,7 @@ from kerkov.core.process.adapter_interface import (
     WaitResult,
 )
 from kerkov.core.process.child_adapter import ChildAdapter
+from kerkov.core.process.kill_tree import force_kill_process_tree, process_tree_alive
 from kerkov.core.process.pty_adapter import PtyAdapter
 from kerkov.core.process.session_registry import (
     DEFAULT_MAX_OUTPUT_CHARS,
@@ -38,6 +39,13 @@ from kerkov.core.process.session_registry import (
 )
 
 logger = get_logger("ProcessSupervisor")
+
+# How long `shutdown()` waits for cancelled runs to be reaped before returning.
+# Shared across every run, so quitting never scales with how many are live.
+SHUTDOWN_GRACE_SECONDS = 2.0
+# After the grace window, how long `shutdown()` waits for force-killed trees to go.
+SHUTDOWN_FORCE_KILL_SECONDS = 1.0
+_SHUTDOWN_POLL_SECONDS = 0.05
 
 # Cursor position (DSR) and primary device attributes (DA1) queries. Nothing
 # downstream is a terminal, and an unanswered query stalls the child: ConPTY
@@ -138,6 +146,7 @@ class ProcessSupervisor:
 
     def __init__(self):
         self._active: dict[str, ManagedRun] = {}
+        self._settled: dict[str, asyncio.Future[None]] = {}
 
     async def spawn(
         self,
@@ -325,14 +334,14 @@ class ProcessSupervisor:
                 settled[0] = True
                 clear_timers()
                 adapter.dispose()
-                self._active.pop(run_id, None)
+                self._release(run_id)
                 raise
             except Exception:
                 if not settled[0]:
                     settled[0] = True
                     clear_timers()
                     adapter.dispose()
-                    self._active.pop(run_id, None)
+                    self._release(run_id)
                 raise
 
             if settled[0]:
@@ -352,7 +361,7 @@ class ProcessSupervisor:
             settled[0] = True
             clear_timers()
             adapter.dispose()
-            self._active.pop(run_id, None)
+            self._release(run_id)
 
             if forced_reason[0] is not None:
                 reason = forced_reason[0]
@@ -388,6 +397,7 @@ class ProcessSupervisor:
             cancel=cancel_run,
         )
         self._active[run_id] = managed_run
+        self._settled[run_id] = loop.create_future()
 
         logger.info(
             f"Process spawned: run_id={run_id}, pid={adapter.pid}, "
@@ -418,8 +428,63 @@ class ProcessSupervisor:
         for run_id in list(self._active):
             self.cancel(run_id, reason)
 
+    async def shutdown(self, timeout_s: float = SHUTDOWN_GRACE_SECONDS) -> list[str]:
+        """Cancel every run and wait, bounded, until each process tree is gone.
+
+        For quitting: a `daemon` or `session` child runs in its own process
+        group, so nothing else takes it down when Kerkov exits. A cancel only
+        schedules the force kill on a daemon timer that dies with the
+        interpreter, so whatever outlives the grace window is force-killed here.
+        Returns the ids that were still live when asked to stop.
+        """
+        runs = list(self._active.values())
+        if not runs:
+            return []
+        logger.info(f"Shutting down {len(runs)} process run(s)")
+        pids = [run.pid for run in runs if isinstance(run.pid, int) and run.pid > 0]
+        self.cancel_all()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max(timeout_s, 0)
+        # The singleton can outlive an event loop; a run spawned on another
+        # one cannot be awaited here, but its process tree is still checked.
+        pending = [
+            settled
+            for settled in (self._settled.get(run.run_id) for run in runs)
+            if settled is not None and settled.get_loop() is loop
+        ]
+        if pending and timeout_s > 0:
+            await asyncio.wait(pending, timeout=timeout_s)
+        survivors = await _wait_for_trees_to_exit(pids, deadline)
+        if survivors:
+            logger.info(f"Force-killing {len(survivors)} process tree(s) on shutdown")
+            for pid in survivors:
+                force_kill_process_tree(pid)
+            survivors = await _wait_for_trees_to_exit(
+                survivors, loop.time() + SHUTDOWN_FORCE_KILL_SECONDS
+            )
+            if survivors:
+                logger.warning(f"Process trees still alive after shutdown: {survivors}")
+        return [run.run_id for run in runs]
+
+    def _release(self, run_id: str) -> None:
+        """Forget a settled run and wake anything waiting on its exit."""
+        self._active.pop(run_id, None)
+        settled = self._settled.pop(run_id, None)
+        if settled is not None and not settled.done():
+            settled.set_result(None)
+
     def get_active(self, run_id: str) -> Optional[ManagedRun]:
         return self._active.get(run_id)
+
+
+async def _wait_for_trees_to_exit(pids: list[int], deadline: float) -> list[int]:
+    """Poll until every tree is gone or the deadline passes; return survivors."""
+    loop = asyncio.get_running_loop()
+    alive = [pid for pid in pids if process_tree_alive(pid)]
+    while alive and loop.time() < deadline:
+        await asyncio.sleep(_SHUTDOWN_POLL_SECONDS)
+        alive = [pid for pid in alive if process_tree_alive(pid)]
+    return alive
 
 
 # Module-level singleton

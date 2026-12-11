@@ -636,10 +636,16 @@ two more methods over it:
 | Method | Purpose |
 |---|---|
 | `cancel_all(reason=MANUAL_CANCEL)` | Cancel every run this supervisor owns. |
+| `shutdown(timeout_s=2.0)` | `cancel_all()`, then wait (one window for all runs) until each cancelled run has been reaped and its process tree is gone. Whatever outlives the window is force-killed and checked again, since `cancel()` schedules its force kill on a daemon timer that dies with the interpreter. On Windows only the root process is checked. |
 | `get_active(run_id)` | The `ManagedRun` for an id, or `None` if it has settled. |
 
 `cancel_all()` is the one every teardown path calls — a web socket closing, a
-session ending, the CLI quitting. Each `WebKerkovSession` owns its own
+session ending, the CLI quitting. The CLI and TUI quit through
+`KerkovCLI.shutdown_processes()`, which awaits `shutdown()`: `_run_cli`'s
+`finally` covers `/q`, `Ctrl-C`, EOF and the end of a `--message` run, and
+`TuiHost.shutdown()` covers the TUI, with another bounded `shutdown()` on a fresh
+event loop after the app exits as a fallback. Pipe children start in their own process group, so
+without this a daemon would outlive Kerkov. Each `WebKerkovSession` owns its own
 `ProcessSupervisor`, so "every run this supervisor owns" is exactly that
 socket's processes and no one else's. `cancel()` on an unknown `run_id` logs a
 warning and returns rather than raising, since a run that has already exited has

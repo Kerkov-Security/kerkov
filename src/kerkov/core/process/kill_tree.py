@@ -35,6 +35,19 @@ def kill_process_tree(pid: int, grace_ms: int = DEFAULT_GRACE_MS) -> None:
     _backend.kill_tree(pid, _normalize_grace_ms(grace_ms))
 
 
+def force_kill_process_tree(pid: int) -> None:
+    """Forcibly kill whatever is left of a process tree, synchronously."""
+    if isinstance(pid, int) and pid > 0:
+        _backend.force_kill(pid)
+
+
+def process_tree_alive(pid: int) -> bool:
+    """Whether any process of the tree rooted at pid is still running."""
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    return _backend.tree_alive(pid)
+
+
 def _normalize_grace_ms(value: Optional[int]) -> int:
     if not isinstance(value, (int, float)) or math.isnan(value):
         return DEFAULT_GRACE_MS
