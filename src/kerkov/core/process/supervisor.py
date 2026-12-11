@@ -67,6 +67,52 @@ def answer_terminal_queries(text: str) -> tuple[str, list[str]]:
     return TERMINAL_QUERY_PATTERN.sub("", text), replies
 
 
+_TERMINAL_QUERIES = ("\x1b[6n", "\x1b[?6n", "\x1b[c", "\x1b[0c")
+_PARTIAL_QUERIES = frozenset(
+    query[:end] for query in _TERMINAL_QUERIES for end in range(1, len(query))
+)
+_LONGEST_PARTIAL = max(len(partial) for partial in _PARTIAL_QUERIES)
+
+
+class TerminalQueryAnswerer:
+    """`answer_terminal_queries` over a stream whose reads can split a query.
+
+    A read that ends partway through a query holds that fragment back and
+    joins it to the next read, so a query cut in two is still answered (and
+    stripped) instead of stalling the child. `feed` runs on the PTY reader
+    thread and `flush` on the event loop, which on Windows is not ordered
+    after the last read, so a flushed answerer holds nothing back.
+    """
+
+    def __init__(self) -> None:
+        self._held = ""
+        self._flushed = False
+        self._lock = threading.Lock()
+
+    def feed(self, chunk: str) -> tuple[str, list[str]]:
+        with self._lock:
+            text = self._held + chunk
+            self._held = ""
+            if not self._flushed:
+                text, self._held = _split_partial_query(text)
+        return answer_terminal_queries(text)
+
+    def flush(self) -> str:
+        """Release a held fragment and stop holding: the process has exited."""
+        with self._lock:
+            self._flushed = True
+            held, self._held = self._held, ""
+        return held
+
+
+def _split_partial_query(text: str) -> tuple[str, str]:
+    """Split off a trailing fragment that could still become a query."""
+    for length in range(min(_LONGEST_PARTIAL, len(text)), 0, -1):
+        if text[-length:] in _PARTIAL_QUERIES:
+            return text[:-length], text[-length:]
+    return text, ""
+
+
 class _OutputTail:
     """The newest `max_chars` of one stream, for `RunExit`.
 
@@ -275,10 +321,11 @@ class ProcessSupervisor:
         # Bound here rather than read from the ManagedRun: ConPTY's startup
         # query arrives before spawn() has built one.
         adapter_stdin = adapter.stdin
+        query_answerer = TerminalQueryAnswerer()
 
         def on_supervisor_stdout(chunk: str) -> None:
             if using_pty:
-                cleaned, replies = answer_terminal_queries(chunk)
+                cleaned, replies = query_answerer.feed(chunk)
                 if adapter_stdin is not None:
                     for reply in replies:
                         adapter_stdin.write(reply)
@@ -290,6 +337,14 @@ class ProcessSupervisor:
                     on_stdout(chunk)
                 stdout_buf.append(chunk)
             touch_output()
+
+        def release_held_output() -> None:
+            held = query_answerer.flush()
+            if not held:
+                return
+            if on_stdout:
+                on_stdout(held)
+            stdout_buf.append(held)
 
         def on_supervisor_stderr(chunk: str) -> None:
             if on_stderr:
@@ -344,6 +399,7 @@ class ProcessSupervisor:
                     self._release(run_id)
                 raise
 
+            release_held_output()
             if settled[0]:
                 reason = forced_reason[0] or TerminationReason.EXIT
                 return RunExit(

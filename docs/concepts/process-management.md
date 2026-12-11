@@ -597,11 +597,17 @@ three seconds late. That query arrives before `spawn()` has built the
 ```python
 def on_supervisor_stdout(chunk: str):
     if using_pty:
-        cleaned, replies = answer_terminal_queries(chunk)
+        cleaned, replies = query_answerer.feed(chunk)
         for reply in replies:
             adapter_stdin.write(reply)
         on_stdout(cleaned)  # forwarded without the queries
 ```
+
+A read can end partway through a query. `TerminalQueryAnswerer` holds back a
+trailing fragment that could still become a query and joins it to the next
+read, so a split query is answered too; a fragment still held when the process
+exits is released as ordinary output. ConPTY's reader thread can deliver a read
+after the exit, so once flushed the answerer passes reads through whole.
 
 The model never sees the raw queries, and programs that wait on them do not
 hang.
@@ -1230,7 +1236,7 @@ PTY reader thread:
     │
     ▼
 on_supervisor_stdout():
-    answer_terminal_queries()  →  (cleaned text, no replies)
+    query_answerer.feed()  →  (cleaned text, no replies)
     on_stdout(cleaned)     →  (external callback, if any)
     stdout_buf.append(cleaned)   →  (capped tail for RunExit)
     │
