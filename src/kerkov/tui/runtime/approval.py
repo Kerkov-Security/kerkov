@@ -26,6 +26,7 @@ from kerkov.core.session.approval_rules import (
 from kerkov.core.session.autonomy_manager import AutonomyManager, preset_for
 from kerkov.tools.base_tool import BaseTool
 from kerkov.tui.runtime.store import (
+    RULE_DENIAL_LABEL,
     ApprovalAnswer,
     ApprovalOption,
     ApprovalRequest,
@@ -114,8 +115,12 @@ class TuiApprovalHelper(ToolApprovalCliHelper):
         if not result.approved and requester is None:
             row = self._store.current_tool()
             if row is not None:
-                self._store.set_tool_state(row, ToolState.DENIED)
+                changes = {"error": RULE_DENIAL_LABEL} if result.denied_by_rule else {}
+                self._store.set_tool_state(row, ToolState.DENIED, **changes)
         return result
+
+    def _show_rule_denial(self, requester: Optional[str]) -> None:
+        """Nothing to print: the row shows it, and printing would corrupt the screen."""
 
     @property
     def save_scope(self) -> str:

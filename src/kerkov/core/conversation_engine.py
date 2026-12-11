@@ -42,7 +42,7 @@ from rich.text import Text
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.token_tracker import TokenTracker
-from kerkov.core.approval_types import ToolApprovalResult
+from kerkov.core.approval_types import RULE_DENIAL_MESSAGE, ToolApprovalResult
 from kerkov.core.cancellable_task import (
     InterruptedByUser,
     InterruptHandle,
@@ -1141,16 +1141,22 @@ class ConversationEngine:
                     ),
                 )
                 if tool_result is None:
-                    denial_msg = "User denied the tool call."
-                    if approval_result.user_message:
-                        denial_msg += f" User said: {approval_result.user_message}"
+                    if approval_result.denied_by_rule:
+                        # Like a failed call, this says nothing about the
+                        # operator's view of the rest of the batch, which
+                        # still goes through approval call by call.
+                        denial_msg = RULE_DENIAL_MESSAGE
+                    else:
+                        denial_msg = "User denied the tool call."
+                        if approval_result.user_message:
+                            denial_msg += f" User said: {approval_result.user_message}"
+                        denied = True
                     self._append(
                         session,
                         Message(
                             role="tool", content=denial_msg, call_id=tool_call.call_id
                         ),
                     )
-                    denied = True
                     continue
             except InterruptedByUser:
                 session.output.info(f"Interrupted: {tool_call.tool_name}")

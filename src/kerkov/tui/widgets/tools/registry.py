@@ -121,6 +121,8 @@ class ToolWidget(Widget):
 
     def status_suffix(self) -> Text:
         label = STATE_LABELS.get(self.row.state)
+        if self.row.state is ToolState.DENIED and self.row.error:
+            label = self.row.error
         if label is None:
             return Text()
         return Text(f"  {label}", style="italic")

@@ -144,7 +144,7 @@ class WebApprovalStrategy(ApprovalStrategy):
         rule_result = self._rules_engine.evaluate(tool.name, params)
         if rule_result == "deny":
             self._emit_auto(tool, params, approved=False, reason="deny rule")
-            return ToolApprovalResult(approved=False)
+            return ToolApprovalResult(approved=False, denied_by_rule=True)
 
         may_auto_approve = (
             approval_mode != ApprovalMode.STRICT and not tool.prompts_every_call

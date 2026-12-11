@@ -84,7 +84,7 @@ class SupervisedAgentApproval(ApprovalStrategy):
         if self._deny_rules is not None and self._deny_rules.denies(tool.name, params):
             self._session.events.info(f"denied by rule: {tool.name}")
             logger.info(f"Agent {self._session.id} tool '{tool.name}' denied by rule")
-            return ToolApprovalResult(approved=False)
+            return ToolApprovalResult(approved=False, denied_by_rule=True)
 
         if self._gate is None or not self._gate.should_review(self._session):
             return ToolApprovalResult(approved=True)

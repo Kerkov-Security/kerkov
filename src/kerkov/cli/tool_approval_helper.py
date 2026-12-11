@@ -92,7 +92,8 @@ class ToolApprovalCliHelper:
                 f"Tool '{tool.name}' denied by rule: "
                 f"{render_call_string(tool.name, parameters)}"
             )
-            return ToolApprovalResult(approved=False)
+            self._show_rule_denial(requester)
+            return ToolApprovalResult(approved=False, denied_by_rule=True)
 
         # STRICT, or a tool approved per call: ignore allow rules, always prompt
         if approval_mode == ApprovalMode.STRICT or tool.prompts_every_call:
@@ -122,6 +123,10 @@ class ToolApprovalCliHelper:
         result = await self._prompt_approval_box(tool, parameters, requester)
         logger.info(f"Tool '{tool.name}' approval result: approved={result.approved}")
         return result
+
+    def _show_rule_denial(self, requester: Optional[str]) -> None:
+        """Answer the call line as a prompt would, though nobody was asked."""
+        _print_verdict("✗ denied by rule", "dim red", requester)
 
     async def _prompt_approval_box(
         self,
