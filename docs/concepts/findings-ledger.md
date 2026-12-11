@@ -27,7 +27,8 @@ keeping its artifacts. So the ledger inherits the knowledge base's root-keying, 
 WAL/`busy_timeout` concurrency, and its lifecycle — a root delete takes the ledger
 with it; an agent sub-run delete drops that agent's artifacts but keeps every
 ledger fact, because the master may have enriched or acted on what the agent
-recorded.
+recorded. Entry ids are never reused after `op='remove'`, so an id quoted earlier
+in the conversation cannot come to name a different fact.
 
 It is gated on the same `KB_ENABLED` switch — there is no separate flag.
 

@@ -39,6 +39,13 @@ root engagement. Deleting an agent sub-run drops just its artifacts, because the
 belongs to its master; the [findings ledger](findings-ledger.md) keeps the facts the
 agent recorded.
 
+Artifact and ledger entry ids are never reused. Both tables use `AUTOINCREMENT`, so
+after an agent run holding the highest ids is deleted, a new artifact still gets a
+fresh id and an `artifact#N` already quoted in the master's transcript resolves to
+nothing rather than to an unrelated body. Databases created before schema version 4
+are rebuilt on first open with their ids kept; ids already deleted before that
+upgrade cannot be reserved.
+
 ## Ingestion happens in the shared engine
 
 Every tool result is ingested by `_ingest_and_clip` in the
