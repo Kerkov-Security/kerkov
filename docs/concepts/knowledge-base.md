@@ -39,6 +39,13 @@ root engagement. Deleting an agent sub-run drops just its artifacts, because the
 belongs to its master; the [findings ledger](findings-ledger.md) keeps the facts the
 agent recorded.
 
+Deleting an engagement also deletes every agent sub-run beneath it, so none is left
+listed under a parent that no longer exists. Knowledge-base cleanup runs first: if it
+fails (on Windows an open `.kb.sqlite` cannot be removed), `delete_engagement` raises
+before any transcript is touched. Transcripts then go deepest sub-run first and the
+engagement itself last, so an interrupted delete can be retried with the same id.
+Run workspaces under `~/.kerkov/workspaces/` are not removed.
+
 ## Ingestion happens in the shared engine
 
 Every tool result is ingested by `_ingest_and_clip` in the

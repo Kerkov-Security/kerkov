@@ -855,52 +855,75 @@ class EngagementStore:
             return None
 
     def delete_engagement(self, engagement_id: str) -> bool:
-        """Delete an engagement file and its share of the knowledge base."""
+        """Delete an engagement, the agent sub-runs beneath it and their KB share.
+
+        Knowledge-base cleanup runs first, and its failure (on Windows, an open
+        `.kb.sqlite` cannot be unlinked) raises before any transcript is
+        removed. Transcripts then go deepest sub-run first and the engagement
+        itself last, so an interrupted delete can be retried from the same id.
+        """
         path = self._engagement_path(engagement_id)
         if not path.exists():
             return False
 
-        # Read the parent link before unlinking — it decides whether this
-        # engagement owns the knowledge base file or merely has rows in one.
         parent_id = self.parent_engagement_id_of(engagement_id)
-        path.unlink()
-        (self.store_dir / "usage" / f"{engagement_id}.jsonl").unlink(missing_ok=True)
-        self._listing_cache_path(engagement_id).unlink(missing_ok=True)
-        self._delete_knowledge_base(engagement_id, parent_id)
+        doomed = [*self._descendants_of(engagement_id), engagement_id]
+        self._delete_knowledge_base(doomed, parent_id)
+        for doomed_id in doomed:
+            self._engagement_path(doomed_id).unlink(missing_ok=True)
+            (self.store_dir / "usage" / f"{doomed_id}.jsonl").unlink(missing_ok=True)
+            self._listing_cache_path(doomed_id).unlink(missing_ok=True)
 
-        logger.info(f"Deleted engagement: {engagement_id}")
-        if self._engagement_id == engagement_id:
-            self._engagement_id = None
-            self._message_count = 0
+        logger.info(
+            f"Deleted engagement: {engagement_id}"
+            + (f" and {len(doomed) - 1} agent sub-run(s)" if len(doomed) > 1 else "")
+        )
+        if self._engagement_id in doomed:
+            self.detach()
         return True
 
-    def _delete_knowledge_base(
-        self, engagement_id: str, parent_id: Optional[str]
-    ) -> None:
-        """Drop the deleted engagement's artifacts.
+    def _descendants_of(self, engagement_id: str) -> List[str]:
+        """Every agent sub-run below an engagement, deepest first."""
+        children: dict[str, List[str]] = {}
+        for path in self.store_dir.glob("*.jsonl"):
+            parent = self.parent_engagement_id_of(path.stem)
+            if parent is not None:
+                children.setdefault(parent, []).append(path.stem)
+        found: List[str] = []
+        frontier = [engagement_id]
+        while frontier:
+            level = [
+                child
+                for parent in frontier
+                for child in children.get(parent, [])
+                if child not in found and child != engagement_id
+            ]
+            found.extend(level)
+            frontier = level
+        return list(reversed(found))
 
-        A root owns its `.kb.sqlite` outright, so the file goes. An agent
-        sub-run only has rows inside its master's file — deleting that file
-        would take the master's whole engagement with it, so just its artifacts
-        go. Its ledger facts stay: the ledger is the tree's working memory, and
-        the master may have enriched or acted on what the agent recorded.
+    def _delete_knowledge_base(
+        self, engagement_ids: List[str], parent_id: Optional[str]
+    ) -> None:
+        """Drop the deleted engagements' artifacts, raising if that fails.
+
+        `engagement_ids` ends with the engagement being deleted, preceded by
+        its sub-runs. A root owns its `.kb.sqlite` outright, so the file goes.
+        An agent sub-run only has rows inside its master's file — deleting
+        that file would take the master's whole engagement with it, so just
+        the subtree's artifacts go. Ledger facts stay: the ledger is the
+        tree's working memory, and the master may have enriched or acted on
+        what the agents recorded.
         """
+        if parent_id is None:
+            delete_kb_for_root(self.store_dir, engagement_ids[-1])
+            return
+        root_id = resolve_root_engagement_id(parent_id, self.parent_engagement_id_of)
+        if not kb_path_for(self.store_dir, root_id).exists():
+            return
+        kb = EngagementKnowledgeBase(root_id, self.store_dir)
         try:
-            if parent_id is None:
-                delete_kb_for_root(self.store_dir, engagement_id)
-                return
-            # Walk from the parent, not from `engagement_id`: its own file is
-            # already unlinked, so a walk starting there would find no parent
-            # link and wrongly conclude it was a root.
-            root_id = resolve_root_engagement_id(
-                parent_id, self.parent_engagement_id_of
-            )
-            if not kb_path_for(self.store_dir, root_id).exists():
-                return
-            kb = EngagementKnowledgeBase(root_id, self.store_dir)
-            try:
+            for engagement_id in engagement_ids:
                 kb.delete_engagement_rows(engagement_id)
-            finally:
-                kb.close()
-        except Exception as e:
-            logger.warning(f"Could not clean knowledge base for {engagement_id}: {e}")
+        finally:
+            kb.close()
