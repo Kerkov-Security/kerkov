@@ -14,9 +14,11 @@ from kerkov.core.engagement.engagement_store import EngagementInfo, EngagementSt
 from kerkov.core.session.modes import ModeType
 from kerkov.models.basic_models import Message
 from kerkov.tui.app import KerkovTui
+from kerkov.tui.runtime.summary import EngagementSummary
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import mode_accent
 from kerkov.tui.views.home import (
+    Briefing,
     HomeView,
     RecentList,
     Splash,
@@ -144,6 +146,14 @@ class BriefingTextTest(unittest.TestCase):
     def test_briefing_without_a_provider_says_so(self):
         self.assertIn("not set up", briefing_text(StatusState()).plain)
 
+    def test_briefing_lists_mcp_servers_only_when_configured(self):
+        self.assertNotIn("mcp", briefing_text(StatusState()).plain)
+        status = StatusState(
+            summary=EngagementSummary(services=(("mcp", "1/1 connected · 25 tools"),))
+        )
+        last_line = briefing_text(status).plain.split("\n")[-1]
+        self.assertEqual(last_line, "mcp        1/1 connected · 25 tools")
+
     def test_recent_label_truncates_long_requests_and_colours_the_mode(self):
         label = recent_label(_create_mock_info(summary="word " * 30, mode="red"), NOW)
         self.assertIn("…", label.plain)
@@ -189,6 +199,19 @@ class HomeLayoutTest(unittest.TestCase):
             self.assertLessEqual(prompt.region.bottom, app.size.height)
 
         _run_app(body, size=(60, 16))
+
+    def test_short_terminals_keep_the_briefing_to_three_lines(self):
+        heights: dict[tuple[int, int], int] = {}
+        summary = EngagementSummary(services=(("mcp", "1/1 connected · 2 tools"),))
+        for size in ((140, 40), (90, 20)):
+
+            async def body(app, pilot, size=size):
+                app.status = app.status.with_changes(summary=summary)
+                await pilot.pause()
+                heights[size] = app.query_one(Briefing).region.height
+
+            _run_app(body, size=size)
+        self.assertEqual(heights, {(140, 40): 4, (90, 20): 3})
 
     def test_tiny_terminals_drop_the_logo_too(self):
         for size in ((80, 10), (40, 12)):

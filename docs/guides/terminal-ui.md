@@ -23,12 +23,14 @@ and non-interactive terminals always use the CLI.
   startup finishes; typing, `esc` or a click skips it, and typed text stays in
   the prompt.
 - **Home**: the portrait beside a briefing of the mode, provider and model,
-  and approval mode, then your recent conversations. `↓` from the prompt
+  approval mode and, when `mcp.json` lists servers, how many are connected and
+  the tools they expose, then your recent conversations. `↓` from the prompt
   moves into that list and `enter` resumes the highlighted one (`↑` from the
   top goes back). The circuit line in the active mode's colour is lit; the
   other two are dimmed. Below 100 columns or 30 rows the portrait is hidden,
-  and very short terminals also hide the recent list. Startup warnings, such
-  as a provider that could not be reached, show under the prompt.
+  and very short terminals also hide the recent list and the MCP line. Startup
+  warnings, such as a provider that could not be reached or an MCP server that
+  failed, show under the prompt.
 - **Session**: the transcript on the left and the sidebar on the right. The
   sidebar shows the engagement, context use and cost, a ledger summary,
   services and the workspace. It appears from 110 columns; `ctrl+x b`

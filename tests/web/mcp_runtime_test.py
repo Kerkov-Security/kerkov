@@ -103,11 +103,8 @@ async def test_mcp_tools_are_registered_before_session_ready(tmp_path: Path) -> 
         events = session.bus.drain_nowait()
         ready = next(e for e in events if e["type"] == "session.ready")
         assert "mcp__demo__add" in ready["payload"]["tools"]
-        assert any(
-            e["type"] == "log.info"
-            and "1 server(s) connected" in e["payload"]["message"]
-            for e in events
-        )
+        # Session context shows connected servers; the activity feed stays quiet.
+        assert not any(e["type"] == "log.info" for e in events)
         # Future agents and nested delegates draw from the same pool, which a
         # profile must still name a tool from before an agent receives it.
         assert "mcp__demo__add" in [t.name for t in _spawn_tool(session)._master_tools]

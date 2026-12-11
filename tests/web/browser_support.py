@@ -58,3 +58,13 @@ def last_request(page: Page, event: str) -> dict[str, Any]:
         arg=event,
     )
     return sent(page, event)[-1]
+
+
+def start_conversation(page: Page, message: str = "Review the scope") -> None:
+    """Run one finished turn, so later background activity shows at once."""
+    page.get_by_label("Message", exact=True).fill(message)
+    page.get_by_label("Message", exact=True).press("Enter")
+    message_id = last_request(page, "user.message")["message_id"]
+    emit(page, "user.message.accepted", {"message_id": message_id, "stoppable": True})
+    emit(page, "user.message.complete", {"message_id": message_id})
+    page.wait_for_function("() => document.querySelector('#welcome-state').hidden")

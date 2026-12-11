@@ -101,7 +101,14 @@ def service_states(
         rows = mcp.status()
         if rows:
             connected = sum(1 for row in rows if row.state == "connected")
-            services.append(("mcp", f"{connected}/{len(rows)} connected"))
+            tools = len(mcp.tools())
+            services.append(
+                (
+                    "mcp",
+                    f"{connected}/{len(rows)} connected · "
+                    f"{tools} tool{'' if tools == 1 else 's'}",
+                )
+            )
     services.append(("zap", "managed" if config.zap_managed else config.zap_api_url))
     provider = (config.search_provider or "").strip().lower()
     if provider == "searxng":

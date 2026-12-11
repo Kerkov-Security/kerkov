@@ -92,10 +92,11 @@ class SummaryTest(unittest.TestCase):
             MagicMock(state="connected"),
             MagicMock(state="failed: boom"),
         ]
+        mcp.tools.return_value = [MagicMock(), MagicMock(), MagicMock()]
         self.assertEqual(
             dict(service_states(config, mcp)),
             {
-                "mcp": "1/2 connected",
+                "mcp": "1/2 connected · 3 tools",
                 "zap": "managed",
                 "search": "searxng http://127.0.0.1:8888",
             },

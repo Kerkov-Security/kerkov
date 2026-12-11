@@ -315,14 +315,16 @@ class KerkovCLI(ProviderSetupExtension):
         connected = [row for row in rows if row.state == "connected"]
         failed = [row for row in rows if row.state.startswith(("failed", "invalid"))]
         if connected:
-            self.console.print(
-                f"[dim]MCP: {len(connected)} server(s) connected, "
-                f"{len(self.mcp.tools())} tool(s).[/dim]"
-            )
+            self._announce_mcp_connected(len(connected), len(self.mcp.tools()))
         for row in failed:
             self.console.print(
                 f"[yellow]MCP server {escape(row.key)}: {escape(row.state)}[/yellow]"
             )
+
+    def _announce_mcp_connected(self, servers: int, tools: int) -> None:
+        self.console.print(
+            f"[dim]MCP: {servers} server(s) connected, {tools} tool(s).[/dim]"
+        )
 
     def register_mcp_tools(self) -> None:
         """Swap the advertised MCP tools; changes the cached prompt prefix once."""

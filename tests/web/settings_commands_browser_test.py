@@ -8,6 +8,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
 from .agent_panel_browser_test import emit
+from .browser_support import start_conversation
 
 # Mirrors the real catalog shape for /autonomy /verbosity /approval.
 COMMANDS = [
@@ -52,6 +53,7 @@ def test_menu_offers_the_settings_commands(console: Page) -> None:
 
 def test_settings_changed_updates_activity_and_approval_chip(console: Page) -> None:
     page = console
+    start_conversation(page)
     emit(
         page,
         "settings.changed",
@@ -70,6 +72,7 @@ def test_settings_changed_updates_activity_and_approval_chip(console: Page) -> N
 
 def test_settings_info_reports_without_sending(console: Page) -> None:
     page = console
+    start_conversation(page)
     emit(
         page,
         "settings.info",
