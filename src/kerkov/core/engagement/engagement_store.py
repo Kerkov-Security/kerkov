@@ -80,6 +80,7 @@ def _scan_transcript(path: Path) -> tuple[dict[str, Any], List[dict[str, Any]]]:
         first = next(records, None)
         if (
             first is None
+            or first[0] != 1
             or not isinstance(first[1], dict)
             or first[1].get("type") != "metadata"
         ):
