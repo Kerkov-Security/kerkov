@@ -5,8 +5,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
+from kerkov.core.engagement import engagement_store as engagement_store_module
 from kerkov.core.engagement.engagement_store import (
     EngagementStore,
     _serialize_raw_blocks,
@@ -892,6 +893,80 @@ class OverrideEngagementMessagesTest(unittest.TestCase):
 
     def _path(self) -> Path:
         return self.store_dir / f"{self.eid}.jsonl"
+
+
+class ListingCacheTest(unittest.TestCase):
+    """Listings rescan only the transcripts that changed since the last one."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store_dir = Path(self._tmp.name)
+        self.store = EngagementStore(store_dir=self.store_dir)
+        self.ids = []
+        for title in ("first", "second", "third"):
+            self.ids.append(
+                self.store.start_engagement(
+                    mode="red",
+                    model="claude",
+                    verbosity="standard",
+                    approval_mode="normal",
+                )
+            )
+            self.store.append_message(_create_message(content=title))
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _list_counting_scans(self):
+        with patch.object(
+            engagement_store_module,
+            "_scan_transcript",
+            wraps=engagement_store_module._scan_transcript,
+        ) as scan:
+            infos = EngagementStore(store_dir=self.store_dir).list_engagements(10)
+        return {info.id: info for info in infos}, scan.call_count
+
+    def test_unchanged_transcripts_are_not_rescanned(self):
+        first, scans = self._list_counting_scans()
+        assert scans == 3
+        second, scans = self._list_counting_scans()
+        assert scans == 0
+        assert second == first
+        assert {info.summary for info in second.values()} == {
+            "first",
+            "second",
+            "third",
+        }
+
+    def test_a_changed_transcript_is_rescanned(self):
+        self._list_counting_scans()
+        self.store.append_message(_create_message(role="assistant", content="more"))
+        self.store.update_summary("Renamed")
+        infos, scans = self._list_counting_scans()
+        assert scans == 1
+        assert infos[self.ids[2]].message_count == 2
+        assert infos[self.ids[2]].summary == "Renamed"
+
+    def test_a_compaction_rewrite_is_rescanned(self):
+        self._list_counting_scans()
+        self.store.override_engagement_messages([])
+        infos, scans = self._list_counting_scans()
+        assert scans == 1
+        assert infos[self.ids[2]].message_count == 0
+
+    def test_an_unreadable_cache_entry_is_ignored(self):
+        self._list_counting_scans()
+        (self.store_dir / "index" / f"{self.ids[0]}.json").write_text("{broken")
+        infos, scans = self._list_counting_scans()
+        assert scans == 1
+        assert infos[self.ids[0]].summary == "first"
+
+    def test_delete_removes_the_cache_entry(self):
+        self._list_counting_scans()
+        self.store.delete_engagement(self.ids[0])
+        assert not (self.store_dir / "index" / f"{self.ids[0]}.json").exists()
+        infos, _ = self._list_counting_scans()
+        assert self.ids[0] not in infos
 
 
 class DeleteEngagementTest(unittest.TestCase):

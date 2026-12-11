@@ -13,7 +13,10 @@ workflow) are appended as `metadata_update` lines rather than rewriting the file
 A crash can therefore cost at most the line being written: an unreadable final
 line is skipped, with a warning in the log, when the engagement is resumed. Only
 [context compaction](../concepts/context-and-compaction.md) rewrites a
-transcript, and it replaces the file in one atomic step. Alongside the transcripts, each engagement *tree* (a conversation plus any agents
+transcript, and it replaces the file in one atomic step. The pickers keep a small
+listing cache (title, settings, message count) under `index/`, refreshed only for
+transcripts that changed since the last listing; deleting it is harmless.
+Alongside the transcripts, each engagement *tree* (a conversation plus any agents
 it spawned) shares one SQLite knowledge base at
 `~/.kerkov/engagements/<root-id>.kb.sqlite`. Everything is local; nothing is
 uploaded.
