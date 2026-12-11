@@ -158,8 +158,9 @@ Compaction is not just an in-memory trim. `_check_compaction` calls
 compacted history** — the pre-compaction transcript is gone from disk. The rewrite
 folds any appended `metadata_update` lines into a fresh header and replaces the
 file atomically (temporary file plus `os.replace`); it is the only write that
-does not append, and it leaves the `usage/` sidecars untouched. This is the
-point: `Message` carries persisted provenance fields so a compacted state
+does not append, and it leaves the `usage/` sidecars untouched. Messages that
+survive keep the timestamp they were first saved with (`Message.timestamp`); only
+new ones, such as the summaries, take the compaction time. This is the point: `Message` carries persisted provenance fields so a compacted state
 survives a `/resume`.
 
 - `summary_level` — `None` for ordinary messages, `1` for a summary, `2` for a

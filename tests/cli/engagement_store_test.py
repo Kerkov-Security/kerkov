@@ -862,6 +862,37 @@ class OverrideEngagementMessagesTest(unittest.TestCase):
         assert engagement.messages[1].role == "user"
         assert engagement.messages[1].content == "continue"
 
+    def test_surviving_messages_keep_their_original_timestamps(self):
+        old = _create_message(content="old")
+        recent = _create_message(content="recent")
+        self.store.append_message(old)
+        self.store.append_message(recent)
+        saved = [r["timestamp"] for r in _read_jsonl(self._path())[1:]]
+        assert [old.timestamp, recent.timestamp] == saved
+
+        summary = _create_message(role="assistant", content="summary")
+        self.store.override_engagement_messages([summary, recent])
+
+        records = _read_jsonl(self._path())
+        assert records[2]["timestamp"] == saved[1]
+        assert records[1]["timestamp"] == records[0]["updated_at"]
+        assert records[1]["timestamp"] >= saved[1]
+
+    def test_resumed_messages_keep_their_timestamps_through_compaction(self):
+        self.store.append_message(_create_message(content="first"))
+        self.store.append_message(_create_message(content="second"))
+        saved = [r["timestamp"] for r in _read_jsonl(self._path())[1:]]
+
+        reader = EngagementStore(store_dir=self.store_dir)
+        history = reader.load_engagement(self.eid).messages
+        assert [m.timestamp for m in history] == saved
+        reader.override_engagement_messages(history)
+
+        assert [r["timestamp"] for r in _read_jsonl(self._path())[1:]] == saved
+
+    def _path(self) -> Path:
+        return self.store_dir / f"{self.eid}.jsonl"
+
 
 class DeleteEngagementTest(unittest.TestCase):
 

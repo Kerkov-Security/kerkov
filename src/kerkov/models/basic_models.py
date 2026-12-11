@@ -65,3 +65,6 @@ class Message(BaseModel):
     partial: bool = False
     # Workflow history is model context, excluded from visible chat on resume.
     context_only: bool = False
+    # ISO 8601 UTC time the message was first persisted; set by the engagement
+    # store so a compaction rewrite keeps each surviving message's own time.
+    timestamp: Optional[str] = None
