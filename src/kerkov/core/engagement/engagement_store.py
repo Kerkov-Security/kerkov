@@ -242,6 +242,25 @@ class EngagementInfo(BaseModel):
     routing_reason: Optional[str] = None
 
 
+def _text_or_none(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) else None
+
+
+def _entry_for(message: Message, timestamp: str) -> EngagementEntry:
+    """The persisted line for one message."""
+    return EngagementEntry(
+        role=message.role,
+        content=message.content,
+        call_id=message.call_id,
+        raw_blocks=_serialize_raw_blocks(message.raw_blocks),
+        summary_level=message.summary_level,
+        artifact_ref=message.artifact_ref,
+        partial=message.partial,
+        context_only=message.context_only,
+        timestamp=timestamp,
+    )
+
+
 class Engangement(BaseModel):
     metadata: EngagementMetadata
     messages: List[Message]
@@ -445,19 +464,11 @@ class EngagementStore:
         now = datetime.now(timezone.utc).isoformat()
         metadata["updated_at"] = now
 
+        # Surviving messages keep the time they were first saved; only new
+        # ones, such as compaction summaries, take the rewrite time.
         new_lines = [json.dumps(metadata)]
         for message in update_messages:
-            entry = EngagementEntry(
-                role=message.role,
-                content=message.content,
-                call_id=message.call_id,
-                raw_blocks=_serialize_raw_blocks(message.raw_blocks),
-                summary_level=message.summary_level,
-                artifact_ref=message.artifact_ref,
-                partial=message.partial,
-                context_only=message.context_only,
-                timestamp=now,
-            )
+            entry = _entry_for(message, message.timestamp or now)
             new_lines.append(json.dumps(entry.model_dump()))
 
         # Prepare the entire replacement before touching the saved conversation.
@@ -479,28 +490,21 @@ class EngagementStore:
         )
 
     def append_message(self, message: Message) -> None:
-        """Append a message to the current engagement file."""
+        """Append a message to the current engagement file.
+
+        Stamps `message.timestamp` with the save time unless it already has
+        one, so a later compaction rewrite can keep it.
+        """
         if not self._engagement_id:
             return
 
-        now = datetime.now(timezone.utc).isoformat()
-        entry = EngagementEntry(
-            role=message.role,
-            content=message.content,
-            call_id=message.call_id,
-            raw_blocks=_serialize_raw_blocks(message.raw_blocks),
-            summary_level=message.summary_level,
-            artifact_ref=message.artifact_ref,
-            partial=message.partial,
-            context_only=message.context_only,
-            timestamp=now,
-        )
-
+        timestamp = message.timestamp or datetime.now(timezone.utc).isoformat()
         try:
-            self._append_record(entry.model_dump())
+            self._append_record(_entry_for(message, timestamp).model_dump())
         except FileNotFoundError:
             logger.warning(f"Engagement file not found: {self._engagement_id}")
             return
+        message.timestamp = timestamp
         self._message_count += 1
 
     def _append_record(self, record: dict[str, Any]) -> None:
@@ -592,6 +596,7 @@ class EngagementStore:
                         artifact_ref=entry.get("artifact_ref"),
                         partial=entry.get("partial", False),
                         context_only=entry.get("context_only", False),
+                        timestamp=_text_or_none(entry.get("timestamp")),
                     )
                 )
             except (KeyError, ValidationError) as exc:
