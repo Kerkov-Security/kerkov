@@ -365,6 +365,38 @@ class TestSupervisorWaitLifecycle(unittest.TestCase):
 
         assert result.stdout == "line1\nline2\n"
         assert result.stderr == "warn\n"
+        assert result.output_truncated is False
+
+    @patch("kerkov.core.process.supervisor.ChildAdapter")
+    def test_wait_keeps_only_the_newest_output_of_a_long_stream(self, mock_child_cls):
+        adapter = _create_mock_adapter(wait_result=WaitResult(code=0))
+        mock_child_cls.create = AsyncMock(return_value=adapter)
+        streamed = []
+
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            run = await supervisor.spawn(
+                command="tcpdump",
+                mode="child",
+                run_id="w05",
+                on_stdout=streamed.append,
+                max_output_chars=10,
+            )
+            stdout_cb = adapter.on_stdout.call_args[0][0]
+            stderr_cb = adapter.on_stderr.call_args[0][0]
+            for index in range(1000):
+                stdout_cb(f"packet {index}\n")
+            stderr_cb("ok\n")
+            return await run.wait()
+
+        result = asyncio.run(run_test())
+
+        assert result.stdout == "packet 999\n"[-10:]
+        assert result.stderr == "ok\n"
+        assert result.output_truncated is True
+        # The live callback still sees everything.
+        assert len(streamed) == 1000
 
     @patch("kerkov.core.process.supervisor.PtyAdapter")
     def test_wait_exception_disposes_and_removes(self, mock_pty_cls):

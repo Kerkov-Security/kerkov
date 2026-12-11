@@ -156,11 +156,17 @@ class RunExit:
     exit_code: Optional[int]        # OS exit code
     exit_signal: Optional[int]      # OS signal number
     duration_ms: float              # wall-clock runtime
-    stdout: str                     # captured stdout
-    stderr: str                     # captured stderr
+    stdout: str                     # captured stdout (newest output only)
+    stderr: str                     # captured stderr (newest output only)
     timed_out: bool                 # True if any timeout fired (overall or idle)
     no_output_timed_out: bool       # True specifically for idle/no-output timeout
+    output_truncated: bool          # True if older output was dropped
 ```
+
+`stdout` and `stderr` each keep at most `max_output_chars` (a `spawn()`
+argument, default 200,000 like the session registry's cap). A long-lived
+daemon or session would otherwise hold everything it printed until it exits;
+callers that need the whole stream read it from `on_stdout` / `on_stderr`.
 
 #### `AdapterStdin` (ABC)
 
@@ -609,7 +615,7 @@ Inside `spawn()`, the supervisor builds a `wait_for_exit` closure that:
 3. Calls `adapter.dispose()` to clean up resources
 4. Removes the run from the active dictionary
 5. Determines the `TerminationReason` (forced reason > signal > normal exit)
-6. Returns a `RunExit` with full output and metadata
+6. Returns a `RunExit` with the newest output (capped per stream) and metadata
 
 ### Cancellation
 
@@ -1220,7 +1226,7 @@ PTY reader thread:
 on_supervisor_stdout():
     answer_terminal_queries()  →  (cleaned text, no replies)
     on_stdout(cleaned)     →  (external callback, if any)
-    stdout_buf.append(cleaned)
+    stdout_buf.append(cleaned)   →  (capped tail for RunExit)
     │
     ▼
 registry.append_output(session, "stdout", cleaned):
