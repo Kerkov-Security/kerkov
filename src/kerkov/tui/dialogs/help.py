@@ -16,7 +16,8 @@ from kerkov.tui.keymap import CommandRegistry, LeaderMap
 
 
 def key_label(key: Optional[str]) -> str:
-    return key.replace("+", " ") if key else ""
+    """A key as the footer and hints write it, such as `ctrl+p`."""
+    return key or ""
 
 
 def help_table(

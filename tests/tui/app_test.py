@@ -3,14 +3,16 @@
 import asyncio
 import unittest
 from typing import Any, Callable, Coroutine
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
+from textual.selection import Selection
 from textual.widgets import ContentSwitcher
 
 from kerkov.core.session.modes import ModeType
 from kerkov.tui.app import SIDEBAR_SETTING, KerkovTui
-from kerkov.tui.dialogs.help import HelpDialog
-from kerkov.tui.dialogs.leader import LeaderDialog
+from kerkov.tui.dialogs.help import HelpDialog, help_table
+from kerkov.tui.dialogs.leader import LeaderDialog, leader_hint
+from kerkov.tui.keymap import CommandRegistry, LeaderMap, builtin_commands
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import mode_accent
 from kerkov.tui.widgets.prompt import PromptBox
@@ -136,6 +138,30 @@ class SidebarTest(unittest.TestCase):
             "auto",
         )
 
+    def test_auto_follows_each_resize_not_the_one_before(self):
+        async def body(app, pilot):
+            app.show_view("session")
+            for width, expected in ((80, False), (50, False), (130, True), (90, False)):
+                await pilot.resize_terminal(width, 30)
+                await pilot.pause()
+                self.assertEqual(app.session_view.sidebar.display, expected, width)
+
+        _run(_create_mock_app(), body)
+
+    def test_toggle_flips_what_is_on_screen(self):
+        save = MagicMock()
+
+        async def body(app, pilot):
+            app.show_view("session")
+            await pilot.resize_terminal(90, 30)
+            await pilot.pause()
+            app.action_toggle_sidebar()
+            await pilot.pause()
+            self.assertTrue(app.session_view.sidebar.display)
+
+        _run(_create_mock_app(save_setting=save), body)
+        save.assert_called_once_with(SIDEBAR_SETTING, "show")
+
 
 class KeysTest(unittest.TestCase):
     def test_unmapped_leader_key_closes_the_chord_without_typing(self):
@@ -169,6 +195,37 @@ class KeysTest(unittest.TestCase):
         app = _create_mock_app()
         _run(app, body)
         self.assertEqual(app.return_code, 0)
+
+    def test_ctrl_c_copies_a_prompt_selection_and_keeps_the_text(self):
+        copy = MagicMock()
+
+        async def body(app, pilot):
+            await pilot.press(*"draft", "f7", "ctrl+c")
+            await pilot.pause()
+            self.assertEqual(app.active_prompt.text, "draft")
+            self.assertTrue(app.is_running)
+
+        with patch("kerkov.tui.app.copy_text", copy):
+            _run(_create_mock_app(), body)
+        self.assertEqual(copy.call_args.args[1], "draft")
+
+    def test_ctrl_c_copies_a_transcript_selection_instead_of_quitting(self):
+        copy = MagicMock()
+
+        async def body(app, pilot):
+            app.show_view("session")
+            app.store.add_notice("open ports: 22, 80")
+            await pilot.pause()
+            row = app.session_view.transcript.children[-1]
+            app.screen.selections = {row: Selection(None, None)}
+            await pilot.press("ctrl+c")
+            await pilot.pause()
+            self.assertTrue(app.is_running)
+            self.assertFalse(app.screen.selections)
+
+        with patch("kerkov.tui.app.copy_text", copy):
+            _run(_create_mock_app(), body)
+        self.assertIn("open ports: 22, 80", copy.call_args.args[1])
 
     def test_ctrl_c_closes_an_open_dialog_first(self):
         async def body(app, pilot):
@@ -230,6 +287,55 @@ class KeysTest(unittest.TestCase):
         self.assertIn("nope: no such command.", notify.call_args.args[0])
 
 
+class DialogBackdropTest(unittest.TestCase):
+    def test_dialogs_dim_what_is_behind_them_instead_of_hiding_it(self):
+        async def body(app, pilot):
+            await pilot.press("ctrl+x")
+            await pilot.pause()
+            self.assertEqual(app.screen.styles.background.a, 0)
+            await pilot.press("escape", "f1")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, HelpDialog)
+            self.assertAlmostEqual(app.screen.styles.background.a, 0.6, places=2)
+
+        _run(_create_mock_app(), body)
+
+
+class LeaderHintTest(unittest.TestCase):
+    def test_every_chord_is_listed_within_the_width(self):
+        entries = [("r", "resume a conversation"), ("a", "agents"), ("t", "theme")]
+        hint = leader_hint("ctrl+x", entries, width=30).plain
+        lines = hint.split("\n")
+        self.assertEqual(lines[0], "ctrl+x")
+        self.assertTrue(all(len(line) <= 30 for line in lines))
+        for key, title in entries:
+            self.assertIn(f"{key} {title}", hint)
+
+    def test_the_real_leader_map_fits_an_80_column_terminal(self):
+        async def body(app, pilot):
+            await pilot.press("ctrl+x")
+            await pilot.pause()
+            frame = app.screen.query_one(".dialog-frame")
+            text = app.screen.query_one(".dialog-frame > Static").render().plain
+            self.assertLessEqual(frame.size.width, 80)
+            for key, command in app.leader_map.entries():
+                self.assertIn(f"{key} {command.title.lower()}", text)
+
+        _run(_create_mock_app(), body, size=(80, 24))
+
+    def test_it_stays_clear_of_the_corner_toasts_stack_in(self):
+        # Toasts dock at the bottom right (headless runs show none to measure).
+        async def body(app, pilot):
+            await pilot.press("ctrl+x")
+            await pilot.pause()
+            frame = app.screen.query_one(".dialog-frame").region
+            above = frame.y
+            below = app.size.height - frame.bottom
+            self.assertLessEqual(abs(above - below), 1)
+
+        _run(_create_mock_app(), body, size=(120, 40))
+
+
 class PaletteTest(unittest.TestCase):
     def test_palette_lists_registry_commands(self):
         async def body(app, pilot):
@@ -239,6 +345,25 @@ class PaletteTest(unittest.TestCase):
             self.assertNotIn("Command palette", titles)
 
         _run(_create_mock_app(), body)
+
+    def test_a_command_without_help_does_not_show_its_group(self):
+        async def body(app, pilot):
+            helps = {c.title: c.help for c in app.get_system_commands(app.screen)}
+            self.assertNotIn(helps["Change theme"], ("View", ""))
+            self.assertNotEqual(helps["Copy last response"], "Copy")
+
+        _run(_create_mock_app(), body)
+
+    def test_help_writes_keys_as_the_footer_does(self):
+        table = help_table(
+            CommandRegistry(builtin_commands()),
+            LeaderMap(CommandRegistry(builtin_commands())),
+            "ctrl+x",
+            {},
+        )
+        cells = [cell for column in table.columns for cell in column._cells]
+        self.assertIn("ctrl+p", cells)
+        self.assertIn("ctrl+x h", cells)
 
 
 class ModeAccentTest(unittest.TestCase):

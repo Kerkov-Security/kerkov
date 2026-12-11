@@ -15,6 +15,8 @@ from pydantic import Field
 from kerkov.cli.input_parser import GeneralMessage
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager
+from kerkov.core.run_workspace import get_current_workspace
+from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
@@ -518,6 +520,33 @@ class ResumeTest(unittest.TestCase):
 
             asyncio.run(scenario())
 
+    def test_a_resumed_conversation_shows_its_recorded_context_size(self):
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+            host = _create_mock_host(
+                Path(tmp), [LLMResponse(content="hi", model="m", usage=_usage(7))]
+            )
+
+            async def scenario() -> None:
+                app = KerkovTui(
+                    host=host, save_setting=MagicMock(), show_launch_notice=False
+                )
+                async with app.run_test(size=(140, 40)) as pilot:
+                    await _wait_idle(app, pilot)
+                    await pilot.press(*"hello", "enter")
+                    await _wait_idle(app, pilot)
+                    engagement_id = host.engagement_store.engagement_id
+                    app.active_prompt.text = "/clear"
+                    await pilot.press("enter")
+                    await _wait_idle(app, pilot)
+                    self.assertEqual(app.status.context_tokens, 0)
+                    app.active_prompt.text = f"/resume {engagement_id}"
+                    await pilot.press("enter")
+                    await _wait_idle(app, pilot)
+                    self.assertEqual(host.token_tracker.total_tokens, 0)
+                    self.assertEqual(app.status.context_tokens, 17)
+
+            asyncio.run(scenario())
+
     def test_unknown_engagement_reports_and_keeps_going(self):
         with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
             host = _create_mock_host(Path(tmp), [])
@@ -924,3 +953,148 @@ class SidebarSummaryTest(unittest.TestCase):
                         host._knowledge_base.close()
 
             asyncio.run(scenario())
+
+
+def _stalled_stream(text: str) -> Callable[..., Coroutine[Any, Any, LLMResponse]]:
+    """A completion that streams `text` and then never finishes."""
+
+    async def complete(*args: Any, on_delta=None, **kwargs: Any) -> LLMResponse:
+        if on_delta is not None:
+            on_delta(text)
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    return complete
+
+
+class TurnContextTest(unittest.TestCase):
+    def test_tools_run_in_the_workspace_on_every_turn(self):
+        seen: list[Optional[Path]] = []
+
+        def record_workspace(host):
+            echo = host.tools[-1]
+
+            async def run(params):
+                seen.append(get_current_workspace())
+                return ToolResult(success=True, output="ok")
+
+            echo.run = run
+            host.approval_mode_manager.set(ApprovalMode.YOLO)
+
+        async def body(app, host, pilot):
+            await _wait_idle(app, pilot)
+            for text in ("first", "second"):
+                await pilot.press(*text, "enter")
+                await _wait_idle(app, pilot)
+            host.refresh_status()
+            expected = host.workspace_manager.path_for_engagement(
+                host.engagement_store.engagement_id
+            )
+            self.assertEqual(seen, [expected, expected])
+            self.assertEqual(app.status.workspace, str(expected))
+
+        _run([*_echo_turn(), *_echo_turn()], body, prepare=record_workspace)
+
+    def test_ctrl_c_interrupts_a_running_turn_instead_of_quitting(self):
+        async def body(app, host, pilot):
+            host.provder_manager.provider.complete = _stalled_stream("Scanning")
+            await _wait_idle(app, pilot)
+            await pilot.press(*"scan", "enter")
+            await pilot.pause(0.2)
+            self.assertTrue(app.busy)
+            await pilot.press("ctrl+c")
+            await _wait_idle(app, pilot)
+            self.assertTrue(app.is_running)
+            reply = next(r for r in app.store.rows if isinstance(r, AssistantRow))
+            self.assertTrue(reply.partial)
+            self.assertNotIn("Interrupted by user", " ".join(_notice_texts(app)))
+
+        _run([], body)
+
+    def test_quitting_mid_turn_saves_the_partial_reply(self):
+        async def body(app, host, pilot):
+            host.provder_manager.provider.complete = _stalled_stream("Half an ans")
+            await _wait_idle(app, pilot)
+            await pilot.press(*"scan", "enter")
+            await pilot.pause(0.2)
+            await pilot.press("ctrl+c", "ctrl+c")
+            await pilot.pause(0.5)
+
+        host = _run([], body)
+        last = host.conversation_history[-1]
+        self.assertEqual((last.role, last.content), ("assistant", "Half an ans"))
+        self.assertTrue(last.partial)
+        self.assertEqual(host.exit_notices(), [])
+
+    def test_the_first_message_leaves_startup_notices_on_home(self):
+        def startup_notice(host):
+            host.store.add_notice("[dim]Connected to the provider[/dim]")
+
+        async def body(app, host, pilot):
+            await _wait_idle(app, pilot)
+            self.assertTrue(_notice_texts(app))
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            notices = " ".join(_notice_texts(app))
+            self.assertNotIn("Connected to the provider", notices)
+            self.assertNotIn("Workspace:", notices)
+
+        _run(
+            [LLMResponse(content="hi", model="m", usage=_usage(1))],
+            body,
+            prepare=startup_notice,
+        )
+
+    def test_a_first_message_from_prompt_leaves_startup_notices_on_home(self):
+        def startup_notice(host):
+            host.store.add_notice("[dim]Connected to the provider[/dim]")
+
+        with TemporaryDirectory() as tmp:
+            brief = Path(tmp) / "brief.md"
+            brief.write_text("hello", encoding="utf-8")
+
+            async def body(app, host, pilot):
+                await _wait_idle(app, pilot)
+                self.assertTrue(_notice_texts(app))
+                await host.submit(f"/prompt {brief}")
+                await _wait_idle(app, pilot)
+                notices = " ".join(_notice_texts(app))
+                self.assertNotIn("Connected to the provider", notices)
+
+            _run(
+                [LLMResponse(content="hi", model="m", usage=_usage(1))],
+                body,
+                prepare=startup_notice,
+            )
+
+    def test_typing_during_an_approval_says_why_once(self):
+        async def body(app, host, pilot):
+            notify = MagicMock()
+            app.notify = notify  # type: ignore[method-assign]
+            await pilot.press(*"echo it", "enter")
+            await _wait_for_approval(app, pilot)
+            await pilot.press(*"abc")
+            hints = [c for c in notify.mock_calls if "waiting for approval" in str(c)]
+            self.assertEqual(len(hints), 1)
+            self.assertIsNotNone(app.store.pending_approval)
+            await pilot.press("escape")
+            await _wait_idle(app, pilot)
+
+        _run(_echo_turn(follow_up="Understood."), body)
+
+    def test_running_agents_are_announced_in_a_toast_not_a_row(self):
+        async def body(app, host, pilot):
+            await _wait_idle(app, pilot)
+            notify = MagicMock()
+            app.notify = notify  # type: ignore[method-assign]
+            with patch.object(host.agent_supervisor, "active", return_value=[object()]):
+                await pilot.press(*"hello", "enter")
+                await _wait_idle(app, pilot)
+            self.assertNotIn("still running", " ".join(_notice_texts(app)))
+            self.assertTrue(
+                any(
+                    "1 agent still running" in str(c.args[0]) for c in notify.mock_calls
+                )
+            )
+
+        _run([LLMResponse(content="hi", model="m", usage=_usage(1))], body)
