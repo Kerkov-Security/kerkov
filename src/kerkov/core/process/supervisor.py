@@ -212,10 +212,11 @@ class ProcessSupervisor:
                     PtyAdapter.create(command, cwd=cwd, env=env)
                 )
             except Exception as e:
+                # The exception text can quote the command line, so log its type.
                 logger.warning(
-                    "PTY spawn failed (%s); retrying without PTY for '%s'",
-                    e,
-                    command,
+                    "PTY spawn failed (%s); retrying without PTY for run_id=%s",
+                    type(e).__name__,
+                    run_id,
                 )
                 using_pty = False
 

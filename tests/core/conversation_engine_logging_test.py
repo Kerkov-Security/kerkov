@@ -177,6 +177,28 @@ class ProcessLoggingTest(unittest.TestCase):
 
         self.assertNotIn(SECRET, "\n".join(captured.output))
 
+    def test_pty_fallback_warning_does_not_log_the_command(self):
+        adapter = MagicMock()
+        adapter.pid = 42
+        supervisor = ProcessSupervisor()
+        command = f"sshpass -p {SECRET} ssh host"
+
+        async def spawn():
+            with (
+                patch("kerkov.core.process.supervisor.PtyAdapter") as pty,
+                patch("kerkov.core.process.supervisor.ChildAdapter") as child,
+            ):
+                pty.create = AsyncMock(side_effect=OSError(f"cannot spawn {command}"))
+                child.create = AsyncMock(return_value=adapter)
+                await supervisor.spawn(command=command, mode="pty", run_id="r1")
+
+        with self.assertLogs(level=logging.INFO) as captured:
+            asyncio.run(spawn())
+
+        logged = "\n".join(captured.output)
+        self.assertIn("PTY spawn failed", logged)
+        self.assertNotIn(SECRET, logged)
+
 
 if __name__ == "__main__":
     unittest.main()
