@@ -28,6 +28,7 @@ from kerkov.web.runtime.mcp import MCP_REQUESTS, handle_mcp_message
 from kerkov.web.runtime.projects import read_projects
 from kerkov.web.runtime.providers import REQUEST_ID_PATTERN, ProviderSelectionError
 from kerkov.web.runtime.session import WebKerkovSession, web_command
+from kerkov.web.runtime.vulnhub import VulnHubBrowser
 
 MAX_USER_MESSAGE_CHARS = 32_000
 MAX_USER_NOTE_CHARS = 2_000
@@ -70,6 +71,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         self._agent_tasks: set[asyncio.Task[None]] = set()
         self._engagement_tasks: set[asyncio.Task[None]] = set()
         self._engagement_mutation_task: Optional[asyncio.Task[None]] = None
+        self._vulnhub: VulnHubBrowser | None = None
         self._htb_task: Optional[asyncio.Task[None]] = None
         self._browser_task: Optional[asyncio.Task[None]] = None
         self._project_tasks: set[asyncio.Task[None]] = set()
@@ -84,6 +86,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         await self.accept()
         ensure_subprocess_support(asyncio.get_running_loop())
         self.bus = WebEventBus()
+        self._vulnhub = VulnHubBrowser(self.bus)
         self.session = await asyncio.to_thread(WebKerkovSession, self.bus)
         self._drain_task = asyncio.create_task(self._drain_events())
         await self.session.initialize()
@@ -102,6 +105,8 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             task.cancel()
         if project_tasks:
             await asyncio.gather(*project_tasks, return_exceptions=True)
+        if self._vulnhub is not None:
+            await self._vulnhub.close()
         if self._htb_task is not None:
             self._htb_task.cancel()
             await asyncio.gather(self._htb_task, return_exceptions=True)
@@ -179,6 +184,11 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             return
 
         event_type = content.get("type")
+
+        if event_type in ("vulnhub.search", "vulnhub.details"):
+            assert self._vulnhub is not None
+            self._vulnhub.request(content)
+            return
 
         if event_type in ("htb.status", "htb.configure"):
             if self._htb_task is not None and not self._htb_task.done():
