@@ -13,6 +13,13 @@ from tests.cli.messages.resource_message_test import entries, execute, make_cli,
 PATH = "/entry/test-lab,123/"
 
 
+def test_help_shows_list_and_pagination_in_the_terminal(make_cli):
+    cli = make_cli()
+    execute(cli, "/help vulnhub")
+    assert "/vulnhub list" in output(cli)
+    assert "/vulnhub browse [<page>]" in output(cli)
+
+
 def test_catalog_reads_do_not_create_an_engagement(make_cli, monkeypatch):
     cli = make_cli()
     search = AsyncMock(

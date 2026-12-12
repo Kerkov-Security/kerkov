@@ -408,8 +408,9 @@ COMMAND_SPECS: List[CommandSpec] = [
             category="Workflows",
             summary="Browse VulnHub and track local VMs in this engagement.",
             syntax=[
-                "/vulnhub [list]",
-                "/vulnhub browse [page]",
+                "/vulnhub",
+                "/vulnhub list",
+                "/vulnhub browse [<page>]",
                 "/vulnhub search <query> [--page N]",
                 "/vulnhub show <entry>",
                 '/vulnhub add <ip> ["name"] [--entry <entry>]',
