@@ -1,4 +1,4 @@
-"""Slash-command completion, palette entries and the unsupported list."""
+"""Slash-command completion and palette entries."""
 
 import asyncio
 import unittest
@@ -10,7 +10,6 @@ from kerkov.tui.runtime.commands import (
     find_command,
     slash_commands,
     suggest,
-    unsupported_reason,
 )
 from kerkov.tui.status import StatusState
 
@@ -30,15 +29,21 @@ class SuggestTest(unittest.TestCase):
     def test_bare_slash_lists_commands(self):
         self.assertTrue(suggest("/"))
 
+    def test_a_name_no_command_resembles_suggests_nothing(self):
+        # Help text is not matched: it offered /skill and /mode for this.
+        self.assertEqual(suggest("/theme"), [])
+
+    def test_transposed_letters_still_find_the_command(self):
+        self.assertEqual([c.name for c in suggest("/mdoe")][:1], ["/mode"])
+
     def test_runs_bare_follows_the_syntax(self):
         self.assertTrue(find_command("/clear").runs_bare)
         self.assertTrue(find_command("/mode").runs_bare)
         self.assertEqual(find_command("quit").name, "/q")
 
-    def test_editor_command_is_not_offered(self):
-        self.assertNotIn("/prompt", [c.name for c in slash_commands()])
-        self.assertIsNotNone(unsupported_reason("/prompt notes.md"))
-        self.assertIsNone(unsupported_reason("/help"))
+    def test_editor_command_is_offered_and_runs_bare(self):
+        self.assertIn("/prompt", [c.name for c in slash_commands()])
+        self.assertTrue(find_command("/prompt").runs_bare)
 
 
 class _RecordingApp(KerkovTui):

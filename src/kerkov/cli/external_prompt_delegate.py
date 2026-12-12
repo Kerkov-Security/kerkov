@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import Awaitable, Callable, Optional
 
 from pydantic import BaseModel
 
@@ -16,6 +16,18 @@ _HEADER = (
     "# Type your prompt below. Lines starting with '#' are ignored.\n"
     "# Save and close the editor to send. Empty content cancels.\n"
 )
+
+
+EditorRunner = Callable[[list[str]], Awaitable[None]]
+
+
+class EditorUnavailableError(Exception):
+    """The front end cannot hand the terminal to an editor right now."""
+
+
+async def run_editor_in_thread(command: list[str]) -> None:
+    """Run the editor off the event loop, sharing the caller's terminal."""
+    await asyncio.to_thread(subprocess.run, command, check=True)
 
 
 class LoadPromptFromFileResult(BaseModel):
@@ -89,7 +101,9 @@ class ExternalPromptDelegate:
             prompt=content,
         )
 
-    async def compose_prompt(self) -> ComposePromptResult:
+    async def compose_prompt(
+        self, run_editor: EditorRunner = run_editor_in_thread
+    ) -> ComposePromptResult:
         editor_cmd = _resolve_editor()
 
         fd, tmp_path = tempfile.mkstemp(prefix="kerkov-prompt-", suffix=".md")
@@ -98,9 +112,9 @@ class ExternalPromptDelegate:
                 f.write(_HEADER)
 
             try:
-                await asyncio.to_thread(
-                    subprocess.run, [*editor_cmd, tmp_path], check=True
-                )
+                await run_editor([*editor_cmd, tmp_path])
+            except EditorUnavailableError as exc:
+                return ComposePromptResult(success=False, errorMessage=str(exc))
             except (FileNotFoundError, PermissionError):
                 return ComposePromptResult(
                     success=False,

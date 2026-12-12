@@ -2,7 +2,7 @@
 
 import asyncio
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from kerkov.agents.agent_registry import AgentRegistry
 from kerkov.agents.agent_session import AgentSession, AgentState
@@ -122,6 +122,29 @@ class ShutdownAgentsTest(unittest.TestCase):
                 return mock_console.print.call_count
 
         self.assertEqual(asyncio.run(scenario()), 0)
+
+
+class ShutdownProcessesTest(unittest.TestCase):
+    """Quit paths must stop sessions and daemons the operator started."""
+
+    def test_shutdown_stops_the_shared_process_supervisor(self):
+        cli = KerkovCLI.__new__(KerkovCLI)
+        supervisor = MagicMock()
+        supervisor.shutdown = AsyncMock(return_value=["a1b2", "c3d4"])
+
+        with (
+            patch(
+                "kerkov.cli.kerkov_cli.get_process_supervisor",
+                return_value=supervisor,
+            ),
+            patch.object(cli, "console", create=True) as mock_console,
+        ):
+            asyncio.run(cli.shutdown_processes())
+
+        supervisor.shutdown.assert_awaited_once_with()
+        mock_console.print.assert_called_once_with(
+            "[dim]Stopped 2 running process(es).[/dim]"
+        )
 
 
 if __name__ == "__main__":

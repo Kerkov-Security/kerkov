@@ -8,7 +8,12 @@ import pytest
 
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.models.basic_models import Message, TokenUsage
-from kerkov.routing.measurement import format_summary, load_prices, summarize_engagement
+from kerkov.routing.measurement import (
+    format_summary,
+    last_context_tokens,
+    load_prices,
+    summarize_engagement,
+)
 
 PRICES = {
     "ExampleProvider/model": {
@@ -44,6 +49,62 @@ def _call(store, usage=None, status="completed", purpose="completion"):
         status=status,
         purpose=purpose,
     )
+
+
+def _usage(prompt, completion=0):
+    return TokenUsage(
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        total_tokens=prompt + completion,
+    )
+
+
+def test_last_context_is_the_latest_completions_prompt_and_output(tmp_path):
+    store = _store(tmp_path)
+    _call(store, _usage(100, 20))
+    _call(store, _usage(300, 40))
+    store.record_run_outcome(status="completed", elapsed_seconds=1, iterations=1)
+    assert last_context_tokens(tmp_path, store.engagement_id) == 340
+
+
+def test_last_context_is_unknown_after_a_compaction_or_without_usage(tmp_path):
+    compacted = _store(tmp_path)
+    _call(compacted, _usage(300, 40))
+    _call(compacted, _usage(50, 10), purpose="compaction")
+    assert last_context_tokens(tmp_path, compacted.engagement_id) is None
+
+    unavailable = _store(tmp_path)
+    _call(unavailable, _usage(300, 40))
+    _call(unavailable, None)
+    assert last_context_tokens(tmp_path, unavailable.engagement_id) is None
+    assert last_context_tokens(tmp_path, "never-recorded") is None
+
+
+def test_last_context_is_unknown_after_a_truncated_record(tmp_path):
+    store = _store(tmp_path)
+    _call(store, _usage(300, 40))
+    sidecar = tmp_path / "usage" / f"{store.engagement_id}.jsonl"
+    with sidecar.open("a", encoding="utf-8") as handle:
+        handle.write('{"version": 1, "type": "model_call", "usage": {"prompt_\n')
+    assert last_context_tokens(tmp_path, store.engagement_id) is None
+
+    _call(store, _usage(500, 60))
+    assert last_context_tokens(tmp_path, store.engagement_id) == 560
+
+
+def test_a_write_cut_off_mid_line_does_not_swallow_the_next_record(tmp_path):
+    store = _store(tmp_path)
+    _call(store, _usage(300, 40))
+    sidecar = tmp_path / "usage" / f"{store.engagement_id}.jsonl"
+    with sidecar.open("a", encoding="utf-8") as handle:
+        handle.write('{"version": 1, "type": "model_call", "usage": {"prompt_')
+    assert last_context_tokens(tmp_path, store.engagement_id) is None
+
+    _call(store, _usage(500, 60))
+    assert last_context_tokens(tmp_path, store.engagement_id) == 560
+    summary = summarize_engagement(tmp_path, store.engagement_id)
+    assert summary["totals"]["calls"] == 2
+    assert summary["agents"][0]["measurement_complete"] is False
 
 
 def test_cumulative_tree_includes_main_and_nested_agents_once(tmp_path):

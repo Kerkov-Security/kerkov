@@ -11,6 +11,7 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING, Optional
 
 from rich.console import Console
+from rich.markup import escape
 
 if TYPE_CHECKING:
     from kerkov.cli.kerkov_cli import KerkovCLI
@@ -202,7 +203,12 @@ async def _run_cli(
     try:
         await _run_session(cli, engagement_id, non_interactive_inputs, show_welcome)
     finally:
-        await cli.shutdown_mcp()
+        # Every exit funnels through here: /q (SystemExit), Ctrl-C, EOF and the
+        # end of a --message run. Agents are cancelled on each path first.
+        try:
+            await cli.shutdown_processes()
+        finally:
+            await cli.shutdown_mcp()
 
 
 async def _run_session(
@@ -220,9 +226,9 @@ async def _run_session(
             return
 
         try:
-            engagement = cli.restore_engagement(engagement_id)
+            engagement = await cli.restore_engagement(engagement_id)
         except EngagementRestoreError as e:
-            console.print(f"[red]Could not resume:[/red] {e}")
+            console.print(f"[red]Could not resume:[/red] {escape(str(e))}")
             sys.exit(1)
         if engagement is None:
             console.print(f"[red]Engagement '{engagement_id}' not found.[/red]")

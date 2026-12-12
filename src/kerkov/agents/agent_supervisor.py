@@ -193,13 +193,19 @@ class AgentSupervisor:
     ) -> WaitOutcome:
         """Await agents (by id or name) and collect their reports.
 
-        With no `ids`, waits on everything not yet delivered. Explicitly named
-        agents are returned even if their report was already delivered at a turn
-        boundary — the model asked for it by name.
+        With no `ids`, waits on every top-level agent not yet delivered: a
+        nested child reports to the parent agent blocked on it, and collecting
+        it here would bypass that parent. Explicitly named agents are returned
+        even if their report was already delivered at a turn boundary — the
+        model asked for it by name.
         """
         unknown: List[str] = []
         if ids is None:
-            targets = [s for s in self._sessions.values() if not s.report_delivered]
+            targets = [
+                s
+                for s in self._sessions.values()
+                if s.top_level and not s.report_delivered
+            ]
             redeliver = False
         else:
             targets = []
@@ -238,24 +244,33 @@ class AgentSupervisor:
         checks this so a report collected between the wake and the turn (by a
         parent's `agent_wait`, say) does not run the engine on unchanged history.
         """
-        return any(
-            session.report is not None
-            and not session.report_delivered
-            and session.is_finished
-            for session in self._sessions.values()
-        )
+        return any(self._deliverable(session) for session in self._sessions.values())
 
     def drain_finished_reports(self) -> List[Tuple[AgentSession, AgentRunReport]]:
-        """Undelivered reports from agents that have finished, marked delivered."""
+        """Undelivered top-level reports from finished agents, marked delivered."""
         drained: List[Tuple[AgentSession, AgentRunReport]] = []
         for session in self._sessions.values():
-            if session.report is None or session.report_delivered:
+            if not self._deliverable(session):
                 continue
-            if not session.is_finished:
-                continue
+            assert session.report is not None
             session.report_delivered = True
             drained.append((session, session.report))
         return drained
+
+    @staticmethod
+    def _deliverable(session: AgentSession) -> bool:
+        """Whether a turn boundary should hand this session's report to the master.
+
+        Top-level only: a nested child's report belongs to its parent agent,
+        including the stub of a child whose parent was cancelled — the master
+        never spawned it, and the parent's own report already says it stopped.
+        """
+        return (
+            session.top_level
+            and session.report is not None
+            and not session.report_delivered
+            and session.is_finished
+        )
 
     def discard_pending_reports(self) -> int:
         """Mark every undelivered report delivered without handing it over.

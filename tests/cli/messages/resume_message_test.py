@@ -23,7 +23,7 @@ class ResumeMessageTest(unittest.TestCase):
         )
         cli = SimpleNamespace(
             engagement_store=MagicMock(),
-            restore_engagement=MagicMock(return_value=engagement),
+            restore_engagement=AsyncMock(return_value=engagement),
             settle_agents_for_conversation_switch=AsyncMock(),
             console=MagicMock(),
         )
@@ -44,7 +44,7 @@ class ResumeMessageTest(unittest.TestCase):
     def test_resume_reports_missing_engagement(self):
         cli = SimpleNamespace(
             engagement_store=MagicMock(),
-            restore_engagement=MagicMock(return_value=None),
+            restore_engagement=AsyncMock(return_value=None),
             settle_agents_for_conversation_switch=AsyncMock(),
             console=MagicMock(),
         )
@@ -92,7 +92,7 @@ class ResumeAgentRunTest(unittest.TestCase):
         self.store.append_message(Message(role="assistant", content="found port 22"))
         self.cli = SimpleNamespace(
             engagement_store=self.store,
-            restore_engagement=MagicMock(),
+            restore_engagement=AsyncMock(),
             settle_agents_for_conversation_switch=AsyncMock(),
             console=MagicMock(),
         )
@@ -136,7 +136,7 @@ class ResumeAgentRunTest(unittest.TestCase):
     def test_the_picker_never_offers_an_agent_run(self):
         cli = SimpleNamespace(
             engagement_store=self.store,
-            restore_engagement=MagicMock(return_value=None),
+            restore_engagement=AsyncMock(return_value=None),
             settle_agents_for_conversation_switch=AsyncMock(),
             input_manager=MagicMock(get_line=AsyncMock(return_value="")),
             console=MagicMock(),
