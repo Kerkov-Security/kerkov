@@ -88,7 +88,10 @@ Codex authenticates over OAuth; sign-in starts automatically when you select the
 `codex` provider, and runtime tokens are written to `CODEX_STATE_PATH`. Static
 OAuth client configuration normally lives in `config/codex.json` (see
 [`config/codex.example.json`](https://github.com/Kerkov-Security/kerkov/blob/main/config/codex.example.json));
-these variables override it.
+these variables override it. Kerkov reads that file from its own checkout, or from
+`~/.kerkov/config/codex.json` if the checkout has none or Kerkov is installed. It
+never reads one from the working directory, because the file chooses where Codex
+tokens are sent.
 
 | Variable | Default | Effect |
 |---|---|---|

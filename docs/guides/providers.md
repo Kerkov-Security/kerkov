@@ -80,7 +80,8 @@ Use a browser on the same computer as Kerkov to receive the local callback.
   them, while workflow instructions keep the system role. Other OpenRouter models, including dated Qwen snapshots, are sent
   unchanged, and so is every request to a custom `OPENROUTER_BASE_URL`.
 - **Codex** uses OAuth rather than a key; static client configuration lives in
-  `config/codex.json` (copy from `config/codex.example.json`).
+  `config/codex.json` in the Kerkov checkout (copy from
+  `config/codex.example.json`), or in `~/.kerkov/` for an installed Kerkov.
 - **Anthropic**: Claude Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5 and
   the Fable and Mythos models reject a temperature, so Kerkov omits it for them,
   including on compaction calls. Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable and

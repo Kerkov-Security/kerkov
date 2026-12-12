@@ -62,7 +62,8 @@ environment variable:
   tool, so requests can authenticate without secrets in the prompt. Point
   elsewhere with `HTTP_PROFILES_PATH`.
 - **`config/codex.json`** — static OAuth client configuration for the Codex
-  provider (untracked; copy from `config/codex.example.json`). Runtime tokens
+  provider (untracked; copy from `config/codex.example.json`). An installed
+  Kerkov reads `~/.kerkov/config/codex.json` instead. Runtime tokens
   are written separately, to the path in `CODEX_STATE_PATH`.
 
 ## Approval rules

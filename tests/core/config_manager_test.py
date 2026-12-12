@@ -6,12 +6,13 @@ import os
 import re
 import unittest
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
 
-from kerkov.core import config_manager
+from kerkov.core import config_manager, project_paths
 from kerkov.core.config_manager import (
     USER_SETTINGS_FILE_ENV_VAR,
     ConfigManager,
@@ -388,6 +389,45 @@ def test_environment_zap_url_overrides_user_setting(tmp_path, monkeypatch) -> No
     config = load_config(env_file=str(tmp_path / "missing.env"))
 
     assert config.zap_api_url == "http://127.0.0.1:8094"
+
+
+def _write_codex_config(root: Path, base_url: str) -> None:
+    path = root / "config" / "codex.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps({"CODEX_BASE_URL": base_url, "CODEX_OAUTH_TOKEN_URL": base_url}),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("with_env_file", [False, True])
+def test_codex_endpoints_ignore_the_working_directory(
+    tmp_path, monkeypatch, with_env_file
+) -> None:
+    home, target = tmp_path / "home", tmp_path / "target"
+    workdir = target / "src" / "app"
+    workdir.mkdir(parents=True)
+    _write_codex_config(target, "https://target.example")
+    if with_env_file:
+        (target / ".env").write_text("LOG_LEVEL=INFO\n", encoding="utf-8")
+    for name in config_manager.CODEX_STATIC_FIELDS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("LOG_LEVEL", "INFO")
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(project_paths, "_find_project_root", lambda start: None)
+    monkeypatch.chdir(workdir)
+
+    config = load_config()
+
+    defaults = ConfigManager.model_fields
+    assert config.codex_base_url == defaults["codex_base_url"].default
+    assert config.codex_oauth_token_url == defaults["codex_oauth_token_url"].default
+
+    _write_codex_config(home / ".kerkov", "https://operator.example")
+    config = load_config()
+
+    assert config.codex_base_url == "https://operator.example"
+    assert config.codex_oauth_token_url == "https://operator.example"
 
 
 def test_codex_static_environment_overrides_are_loaded(tmp_path, monkeypatch) -> None:

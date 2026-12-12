@@ -591,7 +591,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
     config_dict = _load_user_settings()
     config_dict.update(environment_config)
 
-    codex_static_config = _load_codex_static_config(env_path)
+    codex_static_config = _load_codex_static_config()
     config_dict.update(codex_static_config)
 
     codex_state_path = str(
@@ -816,10 +816,13 @@ def _load_user_settings() -> dict[str, str]:
     }
 
 
-def _load_codex_static_config(env_path: Optional[Path]) -> dict[str, str]:
-    start_dir = env_path.parent if env_path else Path.cwd()
-    config_path = resolve_repo_path(DEFAULT_CODEX_CONFIG_PATH, start_dir=start_dir)
-    static_config = load_json_file(config_path)
+def _load_codex_static_config() -> dict[str, str]:
+    """Read Codex endpoints from the Kerkov checkout or `~/.kerkov`.
+
+    They decide where OAuth tokens are sent, so the file is never looked for in
+    the working directory, which may belong to the target.
+    """
+    static_config = load_json_file(resolve_project_dir(DEFAULT_CODEX_CONFIG_PATH))
     static_config.update(
         {
             env_key: value
