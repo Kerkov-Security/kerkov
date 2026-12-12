@@ -1183,6 +1183,34 @@ class DeleteKnowledgeBaseTest(unittest.TestCase):
         assert self.store.delete_engagement(root_id) is True
         assert not any(p.exists() for p in kept)
 
+    def test_a_locked_sidecar_leaves_the_delete_retryable(self):
+        unlink = Path.unlink
+        for locked_run in ("root", "agent"):
+            for sidecar in (1, 2):
+                with self.subTest(locked_run=locked_run, sidecar=sidecar):
+                    root_id = self._start_root()
+                    agent_id = self._start_agent(root_id)
+                    nested_id = self._start_agent(agent_id)
+                    self._seed_kb(root_id, [root_id, agent_id])
+                    self.store.list_engagements(limit=10)
+                    locked_id = {"root": root_id, "agent": agent_id}[locked_run]
+                    locked = self._files_of(locked_id)[sidecar]
+
+                    def _unlink(path: Path, missing_ok: bool = False) -> None:
+                        if path == locked:
+                            raise PermissionError("in use")
+                        unlink(path, missing_ok=missing_ok)
+
+                    with patch.object(Path, "unlink", _unlink):
+                        with self.assertRaises(PermissionError):
+                            self.store.delete_engagement(root_id)
+
+                    assert locked.exists()
+                    assert self._files_of(locked_id)[0].exists()
+                    assert self.store.delete_engagement(root_id) is True
+                    runs = (root_id, agent_id, nested_id)
+                    assert not any(p.exists() for r in runs for p in self._files_of(r))
+
     def test_deleting_the_selected_root_detaches_the_store(self):
         root_id = self._start_root()
         self._start_agent(root_id)

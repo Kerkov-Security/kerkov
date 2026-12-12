@@ -904,8 +904,9 @@ class EngagementStore:
 
         Knowledge-base cleanup runs first, and its failure (on Windows, an open
         `.kb.sqlite` cannot be unlinked) raises before any transcript is
-        removed. Transcripts then go deepest sub-run first and the engagement
-        itself last, so an interrupted delete can be retried from the same id.
+        removed. Runs then go deepest first and the engagement itself last, each
+        one's sidecars before its transcript: a retry finds the subtree through
+        its transcripts, so one that still has files must keep its own.
         """
         path = self._engagement_path(engagement_id)
         if not path.exists():
@@ -915,9 +916,9 @@ class EngagementStore:
         doomed = [*self._descendants_of(engagement_id), engagement_id]
         self._delete_knowledge_base(doomed, parent_id)
         for doomed_id in doomed:
-            self._engagement_path(doomed_id).unlink(missing_ok=True)
             (self.store_dir / "usage" / f"{doomed_id}.jsonl").unlink(missing_ok=True)
             self._listing_cache_path(doomed_id).unlink(missing_ok=True)
+            self._engagement_path(doomed_id).unlink(missing_ok=True)
 
         logger.info(
             f"Deleted engagement: {engagement_id}"
