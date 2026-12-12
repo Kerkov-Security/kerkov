@@ -1,0 +1,42 @@
+<section id="vulnhub" aria-labelledby="vulnhub-title">
+  <div class="integration-row">
+    <div>
+      <h3 id="vulnhub-title">VulnHub</h3>
+      <p>Browse community virtual machines. Searches go to VulnHub.</p>
+    </div>
+    <div class="vh-actions">
+      <button id="vh-add" class="inventory-button" disabled>Add existing VM</button>
+      <button id="vh-open" class="inventory-button inventory-primary" aria-expanded="false" aria-controls="vh-browser" disabled>Browse machines</button>
+    </div>
+  </div>
+  <p id="vh-access" role="status" hidden></p>
+  <div id="vh-saved" hidden>
+    <h3>Machines in this engagement</h3>
+    <div id="vh-machines"></div>
+  </div>
+  <div id="vh-browser" hidden>
+    <form id="vh-search" role="search">
+      <input id="vh-query" type="search" maxlength="100" aria-label="Search VulnHub by name or author" placeholder="Machine name or author">
+      <button class="inventory-button inventory-primary" disabled>Search</button>
+    </form>
+    <p id="vh-status" role="status"></p>
+    <div id="vh-list">
+      <div id="vh-results"></div>
+      <div id="vh-pages" hidden>
+        <button class="inventory-button" id="vh-prev">Previous</button>
+        <span id="vh-page"></span>
+        <button class="inventory-button" id="vh-next">Next</button>
+      </div>
+    </div>
+    <div id="vh-detail" hidden>
+      <button class="inventory-link" id="vh-back">← Back to results</button>
+      <h3 id="vh-name" tabindex="-1"></h3>
+      <dl id="vh-fields"></dl>
+      <p>Published checksums help detect transfer errors. They do not establish that a VM is safe. Keep lab VMs on an isolated network.</p>
+      <div class="vh-actions">
+        <button id="vh-register" class="inventory-button inventory-primary" disabled>Add local VM to engagement</button>
+        <a id="vh-source" target="_blank" rel="noopener noreferrer">View on VulnHub ↗</a>
+      </div>
+    </div>
+  </div>
+</section>

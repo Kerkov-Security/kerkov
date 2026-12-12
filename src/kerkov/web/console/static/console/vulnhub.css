@@ -1,0 +1,75 @@
+#vulnhub {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+#vh-browser {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-top: 8px;
+  background: var(--panel);
+  font-size: 13px;
+}
+
+#vh-search, #vh-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+#vh-query {
+  min-width: 0;
+  flex: 1 1 160px;
+  color: var(--text);
+  background: var(--panel-soft);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 11px;
+}
+
+#vh-status:not(:empty) { margin: 12px 0; }
+
+#vh-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 8px;
+}
+
+#vh-results button {
+  flex-direction: column;
+  align-items: start;
+  min-width: 0;
+  text-align: left;
+  padding: 14px;
+  font-size: 13px;
+}
+
+#vh-results span, #vh-browser p, #vh-page, #vh-fields dt {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+#vh-pages { margin-top: 12px; }
+#vh-source { color: var(--accent); }
+#vh-fields {
+  display: grid;
+  grid-template-columns: minmax(70px, 22%) 1fr;
+  gap: 8px 14px;
+}
+
+#vh-fields dd { margin: 0; font: 12px/1.6 var(--mono); }
+
+.vh-actions, #vh-machines {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+#vh-machines button { flex-wrap: wrap; text-align: left; min-width: 0; }
+#vh-machines span { color: var(--accent); }
+#vh-access { color: var(--muted); font-size: 12px; }
