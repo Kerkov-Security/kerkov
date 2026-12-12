@@ -1,5 +1,7 @@
 class VulnHubPanel {
-  constructor({ send, requestId }) {
+  constructor(inventory) {
+    this.inventory = inventory;
+    const { send, requestId } = inventory;
     this.send = send;
     this.requestId = requestId;
     this.pending = null;
@@ -8,6 +10,16 @@ class VulnHubPanel {
     this.browser = this.el("browser");
     this.query = this.el("query");
     this.status = this.el("status");
+    this.progress = this.el("progress");
+    this.tags = inventory.el("inventory-tags");
+    this.tags.addEventListener("input", () => this.syncProgress());
+    this.progress.addEventListener("change", () => {
+      const tags = this.readTags().filter(tag => !this.progressLabel(tag));
+      if (this.progress.value) tags.push(this.progress.value);
+      this.tags.value = tags.join(", ");
+    });
+    this.el("add").addEventListener("click", () => this.edit());
+    this.el("register").addEventListener("click", () => this.edit(null, this.machine));
     this.open.addEventListener("click", () => {
       this.browser.hidden = !this.browser.hidden;
       this.open.setAttribute("aria-expanded", String(!this.browser.hidden));
@@ -31,7 +43,62 @@ class VulnHubPanel {
 
   el(id) { return document.getElementById("vh-" + id); }
 
-  setConnected(connected) {
+  readTags() {
+    return this.tags.value.split(",").map(tag => tag.trim()).filter(Boolean);
+  }
+
+  progressLabel(tag) {
+    return Array.from(this.progress.options).find(option => option.value === tag)?.text;
+  }
+
+  syncProgress() {
+    const tags = this.readTags();
+    this.el("progress-field").hidden = !tags.includes("vulnhub");
+    this.progress.value = tags.find(tag => this.progressLabel(tag)) || "";
+  }
+
+  edit(entry = null, machine = null) {
+    if (!this.inventory.canWrite() || this.inventory.editing) return;
+    const tags = ["vulnhub", "ctf:planned"];
+    if (machine) tags.push("vulnhub:" + machine.path.split(",")[1].slice(0, -1));
+    this.inventory.showView("inventory", false);
+    this.inventory.openForm(entry, {
+      kind: "ip", defaults: { name: machine?.name, environment: "Lab", tags },
+      onSaved: () => {
+        if (this.inventory.view === "inventory") this.inventory.showView("ctf");
+      },
+    });
+  }
+
+  snapshot() {
+    const list = this.el("machines");
+    list.replaceChildren();
+    for (const item of this.inventory.entries.values()) {
+      const { tags, name, value } = item.entry;
+      if (!tags?.includes("vulnhub")) continue;
+      const edit = document.createElement("button");
+      edit.className = "inventory-button";
+      edit.textContent = name ? name + " · " + value : value;
+      const status = document.createElement("span");
+      status.textContent = this.progressLabel(tags.find(tag => this.progressLabel(tag))) || "Untracked";
+      edit.append(status);
+      edit.addEventListener("click", () => this.edit(item));
+      list.append(edit);
+    }
+    this.el("saved").hidden = !list.childElementCount;
+    this.setState();
+  }
+
+  setState() {
+    const { connected, editing, available, availabilityDetail } = this.inventory;
+    const blocked = !this.inventory.canWrite() || !!editing;
+    this.el("add").disabled = blocked;
+    this.el("register").disabled = blocked;
+    for (const button of this.el("machines").children) button.disabled = blocked;
+    this.progress.disabled = !this.inventory.canWrite();
+    const hint = this.el("access");
+    hint.textContent = !available ? availabilityDetail : editing ? "Save or cancel the open inventory edit first." : "";
+    hint.hidden = !hint.textContent;
     this.connected = connected;
     if (!connected && this.pending) this.finish("Disconnected. Retry when connected.");
     this.controls();
@@ -111,6 +178,7 @@ class VulnHubPanel {
   }
 
   showMachine(machine) {
+    this.machine = machine;
     this.el("detail").hidden = false;
     this.el("list").hidden = true;
     this.el("name").textContent = machine.name;

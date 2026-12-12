@@ -9,6 +9,7 @@ pytest.importorskip("channels")
 pytest.importorskip("daphne")
 
 from kerkov.core.vulnhub import catalog
+from tests.web.engagement_runtime_test import request, session
 from tests.web.inventory_transport_test import _communicator, _until, runtime
 
 PATH = "/entry/test,1/"
@@ -102,3 +103,34 @@ async def test_busy_catalog_leaves_socket_responsive_and_cancels_on_disconnect(
     finally:
         await socket.disconnect()
     assert cancelled.is_set()
+
+
+@pytest.mark.asyncio
+async def test_registered_vm_survives_switch_and_resume(session):
+    await session.initialize()
+    resource = {
+        "kind": "ip",
+        "value": "192.0.2.1",
+        "name": "Test Lab",
+        "environment": "Lab",
+        "tags": ["vulnhub", "vulnhub:123", "ctf:in-progress"],
+        "notes": "Snapshot taken",
+    }
+    await session.inventory.handle(
+        {
+            "type": "inventory.save",
+            "request_id": "lab",
+            "context_id": session.inventory.context_id,
+            "section": "targets",
+            "resource": resource,
+        }
+    )
+    ident = session.inventory.engagement_id
+    assert ident
+    await request(session, "new")
+    assert session.inventory.engagement_id is None
+    await request(session, "resume", engagement_id=ident)
+    await session.inventory.handle({"type": "inventory.list", "request_id": "list"})
+    snapshot = session.bus.drain_nowait()[-1]["payload"]
+    assert snapshot["engagement_id"] == ident
+    assert snapshot["entries"][0]["entry"] == resource

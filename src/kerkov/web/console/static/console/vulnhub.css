@@ -60,3 +60,14 @@
 }
 
 #vh-fields dd { margin: 0; font: 12px/1.6 var(--mono); }
+
+.vh-actions, #vh-machines {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+#vh-machines button { flex-wrap: wrap; text-align: left; min-width: 0; }
+#vh-machines span { color: var(--accent); }
+#vh-access { color: var(--muted); font-size: 12px; }

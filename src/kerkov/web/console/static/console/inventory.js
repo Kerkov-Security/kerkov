@@ -111,6 +111,7 @@ class InventoryPanel {
     this.el("inventory-evidence-open").addEventListener("click", () => this.openEvidence());
     this.profile = new ResourceProfile(this);
     this.compliance = new HostCompliance(this);
+    this.vulnhub = new VulnHubPanel(this);
     document.getElementById("inventory-profile-open").addEventListener("click", () => this.profile.openResource(this.selectedId));
   }
 
@@ -136,7 +137,7 @@ class InventoryPanel {
       this.el(`${name}-tab`).tabIndex = active ? 0 : -1;
     }
     if (focusTab) this.el(`${view}-tab`).focus();
-    if (["inventory", "network", "compliance"].includes(view)) this.refresh();
+    if (["inventory", "network", "compliance", "ctf"].includes(view)) this.refresh();
     this.onViewChange(view);
   }
 
@@ -266,6 +267,7 @@ class InventoryPanel {
     this.onSnapshot(payload);
     this.profile.snapshot();
     this.compliance.snapshot();
+    this.vulnhub.snapshot();
     if (save?.entryId) save.onSaved?.(save.entryId);
   }
 
@@ -286,6 +288,7 @@ class InventoryPanel {
     this.available = false;
     this.availabilityDetail = "Loading inventory…";
     this.entries.clear();
+    this.vulnhub.snapshot();
     this.selectedId = null;
     this.editing = null;
     this.evidence = null;
@@ -428,18 +431,20 @@ class InventoryPanel {
     this.renderControls();
   }
 
-  openForm(entry = null, { section = "targets", kind = "url", onSaved = null } = {}) {
+  openForm(entry = null, { section = "targets", kind = "url", defaults = {}, onSaved = null } = {}) {
     if (!this.canWrite()) return;
     this.profile.close(false);
     this.editing = { entryId: entry?.id ?? null, updatedAt: entry?.updated_at ?? null, onSaved };
     this.el("inventory-role").value = entry?.section || section;
     this.el("inventory-kind").value = entry?.entry.kind || kind;
     this.el("inventory-value").value = entry?.entry.value || "";
-    this.el("inventory-name").value = entry?.entry.name || "";
+    const values = entry?.entry || defaults;
+    this.el("inventory-name").value = values.name || "";
     for (const field of ["environment", "tags", "notes"]) {
-      this.el(`inventory-${field}`).value = field === "tags" ? (entry?.entry.tags || []).join(", ") : entry?.entry[field] || "";
+      this.el(`inventory-${field}`).value = field === "tags" ? (values.tags || []).join(", ") : values[field] || "";
     }
-    this.el("inventory-more-details").open = !!(entry?.entry.environment || entry?.entry.tags?.length || entry?.entry.notes);
+    this.el("inventory-more-details").open = !!(values.environment || values.tags?.length || values.notes);
+    this.vulnhub.syncProgress();
     this.el("inventory-form-error").hidden = true;
     this.setText("inventory-form-heading", entry ? "Edit resource" : "Add resource");
     this.renderValueHint();
@@ -524,6 +529,7 @@ class InventoryPanel {
   renderControls() {
     this.profile?.setState();
     this.compliance?.setState();
+    this.vulnhub?.setState();
     const writable = this.canWrite();
     this.el("inventory-add").disabled = !writable;
     this.el("inventory-edit").disabled = !writable;

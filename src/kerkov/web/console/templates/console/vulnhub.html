@@ -4,7 +4,15 @@
       <h3 id="vulnhub-title">VulnHub</h3>
       <p>Browse community virtual machines. Searches go to VulnHub.</p>
     </div>
-    <button id="vh-open" class="inventory-button" aria-expanded="false" aria-controls="vh-browser" disabled>Browse machines</button>
+    <div class="vh-actions">
+      <button id="vh-add" class="inventory-button" disabled>Add existing VM</button>
+      <button id="vh-open" class="inventory-button" aria-expanded="false" aria-controls="vh-browser" disabled>Browse machines</button>
+    </div>
+  </div>
+  <p id="vh-access" role="status" hidden></p>
+  <div id="vh-saved" hidden>
+    <h3>Machines in this engagement</h3>
+    <div id="vh-machines"></div>
   </div>
   <div id="vh-browser" hidden>
     <form id="vh-search" role="search">
@@ -25,7 +33,10 @@
       <h3 id="vh-name" tabindex="-1"></h3>
       <dl id="vh-fields"></dl>
       <p>Published checksums help detect transfer errors. They do not establish that a VM is safe. Keep lab VMs on an isolated network.</p>
-      <a id="vh-source" target="_blank" rel="noopener noreferrer">View on VulnHub ↗</a>
+      <div class="vh-actions">
+        <button id="vh-register" class="inventory-button inventory-primary" disabled>Add local VM to engagement</button>
+        <a id="vh-source" target="_blank" rel="noopener noreferrer">View on VulnHub ↗</a>
+      </div>
     </div>
   </div>
 </section>

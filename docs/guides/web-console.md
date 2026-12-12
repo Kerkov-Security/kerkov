@@ -195,6 +195,24 @@ leaves the CTF objective unchanged and never downloads or starts a VM.
 Checksums alone cannot establish safety. Follow
 [VulnHub's isolation guidance](https://www.vulnhub.com/faq/) for local labs.
 
+### Registering a local VM
+
+Choose **Add local VM to engagement** from a release, or **Add existing VM**
+without opening the catalog. In **Assets & targets**, enter your local VM's
+address, review the name and role, choose progress and add optional notes.
+Select **Add resource** to save. Registration requires `KB_ENABLED`. The VM
+address and notes stay in the engagement ledger and may be included in model
+context. They are never sent to VulnHub by the catalog.
+
+Select a saved VM under **Machines in this engagement** to edit it. Progress
+and notes return when you resume the engagement. The `vulnhub` tag controls
+list membership. The form uses `ctf:planned`, `ctf:in-progress` or
+`ctf:completed` for progress and records `vulnhub:<id>` when you start from a
+release. To link an existing inventory entry, add the `vulnhub` tag to it.
+You can also resume the same engagement in the terminal and use
+[`/vulnhub list`](../reference/slash-commands.md#vulnhub-labs) to review
+the saved machines.
+
 ## Approval mode
 
 The **Session Context** panel has an approval picker with **strict**,

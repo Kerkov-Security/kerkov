@@ -20,7 +20,7 @@
     <script src="{% static 'console/compliance-fixes.js' %}?v=1" defer></script>
     <script src="{% static 'console/host-compliance.js' %}?v=30" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
-    <script src="{% static 'console/inventory.js' %}?v=14" defer></script>
+    <script src="{% static 'console/inventory.js' %}?v=15" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=3" defer></script>
     <script src="{% static 'console/providers.js' %}?v=2" defer></script>
     <script src="{% static 'console/network-map.js' %}?v=8" defer></script>
@@ -33,11 +33,11 @@
     <script src="{% static 'console/browser.js' %}?v=4" defer></script>
     <script src="{% static 'console/command-suggestions.js' %}?v=1" defer></script>
     <script src="{% static 'console/htb.js' %}?v=2" defer></script>
-    <link rel="stylesheet" href="{% static 'console/vulnhub.css' %}?v=1">
-    <script src="{% static 'console/vulnhub.js' %}?v=1" defer></script>
+    <link rel="stylesheet" href="{% static 'console/vulnhub.css' %}?v=2">
+    <script src="{% static 'console/vulnhub.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/mcp.css' %}?v=2">
     <script src="{% static 'console/mcp.js' %}?v=3" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=36" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=37" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -606,6 +606,16 @@
                   <label for="inventory-value" id="inventory-value-label">URL</label><input id="inventory-value" name="value" required maxlength="8192" autocomplete="off" spellcheck="false" placeholder="https://api.example.test">
                   <p class="inventory-hint" id="inventory-value-hint">An HTTP or HTTPS address.</p>
                   <label for="inventory-name">Name (optional)</label><input id="inventory-name" name="name" maxlength="256" autocomplete="off" placeholder="e.g. Staging API">
+                  <div id="vh-progress-field" hidden>
+                    <label for="vh-progress">VulnHub progress</label>
+                    <select id="vh-progress">
+                      <option value="">Untracked</option>
+                      {% for tag, label in vulnhub_progress.items %}
+                      <option value="{{ tag }}">{{ label }}</option>
+                      {% endfor %}
+                    </select>
+                    <p class="inventory-hint">Use the address of your local VM. Progress is stored in its tags.</p>
+                  </div>
                   <details id="inventory-more-details" class="inventory-more-details">
                     <summary>More details (optional)</summary>
                     <label for="inventory-environment">Environment</label><input id="inventory-environment" maxlength="128" autocomplete="off" placeholder="e.g. Staging">
