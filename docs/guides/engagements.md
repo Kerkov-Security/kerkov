@@ -59,6 +59,14 @@ not to keep it going. For live agents, see the
 ## What resuming restores
 
 Restoring an engagement brings back its conversation history and, with the
-knowledge base enabled, its findings ledger and recallable tool output. The
-mode, provider, and model in effect are the session's current ones — resuming
-does not force the old posture back on you.
+knowledge base enabled, its findings ledger and recallable tool output. Its
+saved mode, verbosity and approval mode are restored; the provider and model
+stay the session's current ones.
+
+Before switching, Kerkov checks that the saved history, tool schemas and
+findings fit the current model's context window with room for its reply. If
+they do not, or the transcript cannot be read, resume prints "Could not resume"
+and your current conversation stays open and unchanged; pick a larger-context
+model with `/model` or `/provider` and retry. Switching `/model` or `/provider`
+mid-conversation to a model whose window the history overflows prints a
+warning, since requests to it would fail before compaction could run.

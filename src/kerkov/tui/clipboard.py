@@ -11,7 +11,7 @@ from __future__ import annotations
 import sys
 import time
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, Iterator
+from typing import TYPE_CHECKING, Any, Iterator, Optional
 
 from kerkov.core.logging.logger_factory import get_logger
 
@@ -40,6 +40,24 @@ def copy_text(app: "App[object]", text: str) -> bool:
         return False
 
 
+def paste_text(app: "App[object]") -> str:
+    """The system clipboard's text where it can be read, else the app's own.
+
+    Where the terminal pastes itself (bracketed paste), `ctrl+v` never reaches
+    the app; the classic console sends it as a key, and Textual alone would
+    paste only what was copied inside Kerkov.
+    """
+    if sys.platform == "win32":
+        try:
+            text = _windows_paste()
+        except Exception as exc:
+            logger.warning(f"Windows clipboard paste failed: {exc}")
+            text = None
+        if text is not None:
+            return text.replace("\r\n", "\n")
+    return app.clipboard
+
+
 def _libraries() -> tuple[Any, Any]:
     """user32 and kernel32 with the signatures the copy needs."""
     import ctypes
@@ -66,6 +84,9 @@ def _libraries() -> tuple[Any, Any]:
     user32.OpenClipboard.argtypes = (wintypes.HWND,)
     user32.SetClipboardData.restype = wintypes.HANDLE
     user32.SetClipboardData.argtypes = (wintypes.UINT, wintypes.HANDLE)
+    user32.GetClipboardData.restype = wintypes.HANDLE
+    user32.GetClipboardData.argtypes = (wintypes.UINT,)
+    user32.IsClipboardFormatAvailable.argtypes = (wintypes.UINT,)
     kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
     kernel32.GlobalAlloc.argtypes = (wintypes.UINT, ctypes.c_size_t)
     kernel32.GlobalLock.restype = wintypes.LPVOID
@@ -104,6 +125,29 @@ def _open_clipboard(user32: Any, owner: Any) -> bool:
         if attempt + 1 < _OPEN_ATTEMPTS:
             time.sleep(_OPEN_RETRY_SECONDS)
     return False
+
+
+def _windows_paste() -> Optional[str]:
+    import ctypes
+
+    user32, kernel32 = _libraries()
+    if not user32.IsClipboardFormatAvailable(_CF_UNICODETEXT):
+        return None
+    if not _open_clipboard(user32, None):
+        return None
+    try:
+        handle = user32.GetClipboardData(_CF_UNICODETEXT)
+        if not handle:
+            return None
+        pointer = kernel32.GlobalLock(handle)
+        if not pointer:
+            return None
+        try:
+            return ctypes.wstring_at(pointer)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
 
 
 def _windows_copy(text: str) -> bool:

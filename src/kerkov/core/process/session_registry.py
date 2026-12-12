@@ -148,9 +148,7 @@ class SessionRegistry:
             return secrets.token_hex(8)
 
     def add_session(self, session: ProcessSession) -> None:
-        logger.info(
-            f"Session added: id={session.id}, command='{session.command[:80]}', pid={session.pid}"
-        )
+        logger.info(f"Session added: id={session.id}, pid={session.pid}")
         with self._lock:
             self._running[session.id] = session
         self._start_sweeper()

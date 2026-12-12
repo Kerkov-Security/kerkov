@@ -5,7 +5,7 @@ import os
 import stat
 import tempfile
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 
 
 def prepare_private_parent(parent: Path, *, managed_parent: Path) -> None:
@@ -78,6 +78,32 @@ def prepare_private_parent(parent: Path, *, managed_parent: Path) -> None:
             os.fchmod(directory_fd, 0o700)
     finally:
         os.close(directory_fd)
+
+
+def prepare_private_data_dir(directory: Path, *, home: Optional[Path] = None) -> None:
+    """Create a Kerkov data directory owner-only, so files inside ignore umask.
+
+    Under ``~/.kerkov`` the home and every directory down to ``directory`` are
+    created or tightened to ``0700`` on POSIX. A symlink placed there is left
+    as it is. Elsewhere, as for a ``WORKSPACE_DIR`` override, only a newly
+    created leaf is made private, following ``prepare_private_parent``.
+    """
+    home = home or Path.home() / ".kerkov"
+    # Resolve traversal before classifying the path as Kerkov-owned; otherwise
+    # the chain can include and chmod unrelated ancestors through `..`.
+    if ".." in directory.parts:
+        directory = directory.resolve()
+    for base in dict.fromkeys((home, home.resolve())):
+        try:
+            parts = directory.relative_to(base).parts
+        except ValueError:
+            continue
+        chain = [base] + [base.joinpath(*parts[: i + 1]) for i in range(len(parts))]
+        for path in chain:
+            if not path.is_symlink():
+                prepare_private_parent(path, managed_parent=path)
+        return
+    prepare_private_parent(directory, managed_parent=home)
 
 
 def write_private_json(

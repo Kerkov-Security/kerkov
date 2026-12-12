@@ -156,11 +156,17 @@ class RunExit:
     exit_code: Optional[int]        # OS exit code
     exit_signal: Optional[int]      # OS signal number
     duration_ms: float              # wall-clock runtime
-    stdout: str                     # captured stdout
-    stderr: str                     # captured stderr
+    stdout: str                     # captured stdout (newest output only)
+    stderr: str                     # captured stderr (newest output only)
     timed_out: bool                 # True if any timeout fired (overall or idle)
     no_output_timed_out: bool       # True specifically for idle/no-output timeout
+    output_truncated: bool          # True if older output was dropped
 ```
+
+`stdout` and `stderr` each keep at most `max_output_chars` (a `spawn()`
+argument, default 200,000 like the session registry's cap). A long-lived
+daemon or session would otherwise hold everything it printed until it exits;
+callers that need the whole stream read it from `on_stdout` / `on_stderr`.
 
 #### `AdapterStdin` (ABC)
 
@@ -591,11 +597,17 @@ three seconds late. That query arrives before `spawn()` has built the
 ```python
 def on_supervisor_stdout(chunk: str):
     if using_pty:
-        cleaned, replies = answer_terminal_queries(chunk)
+        cleaned, replies = query_answerer.feed(chunk)
         for reply in replies:
             adapter_stdin.write(reply)
         on_stdout(cleaned)  # forwarded without the queries
 ```
+
+A read can end partway through a query. `TerminalQueryAnswerer` holds back a
+trailing fragment that could still become a query and joins it to the next
+read, so a split query is answered too; a fragment still held when the process
+exits is released as ordinary output. ConPTY's reader thread can deliver a read
+after the exit, so once flushed the answerer passes reads through whole.
 
 The model never sees the raw queries, and programs that wait on them do not
 hang.
@@ -609,7 +621,7 @@ Inside `spawn()`, the supervisor builds a `wait_for_exit` closure that:
 3. Calls `adapter.dispose()` to clean up resources
 4. Removes the run from the active dictionary
 5. Determines the `TerminationReason` (forced reason > signal > normal exit)
-6. Returns a `RunExit` with full output and metadata
+6. Returns a `RunExit` with the newest output (capped per stream) and metadata
 
 ### Cancellation
 
@@ -630,10 +642,16 @@ two more methods over it:
 | Method | Purpose |
 |---|---|
 | `cancel_all(reason=MANUAL_CANCEL)` | Cancel every run this supervisor owns. |
+| `shutdown(timeout_s=2.0)` | `cancel_all()`, then wait (one window for all runs) until each cancelled run has been reaped and its process tree is gone. Whatever outlives the window is force-killed and checked again, since `cancel()` schedules its force kill on a daemon timer that dies with the interpreter. On Windows only the root process is checked. |
 | `get_active(run_id)` | The `ManagedRun` for an id, or `None` if it has settled. |
 
 `cancel_all()` is the one every teardown path calls — a web socket closing, a
-session ending, the CLI quitting. Each `WebKerkovSession` owns its own
+session ending, the CLI quitting. The CLI and TUI quit through
+`KerkovCLI.shutdown_processes()`, which awaits `shutdown()`: `_run_cli`'s
+`finally` covers `/q`, `Ctrl-C`, EOF and the end of a `--message` run, and
+`TuiHost.shutdown()` covers the TUI, with another bounded `shutdown()` on a fresh
+event loop after the app exits as a fallback. Pipe children start in their own process group, so
+without this a daemon would outlive Kerkov. Each `WebKerkovSession` owns its own
 `ProcessSupervisor`, so "every run this supervisor owns" is exactly that
 socket's processes and no one else's. `cancel()` on an unknown `run_id` logs a
 warning and returns rather than raising, since a run that has already exited has
@@ -1218,9 +1236,9 @@ PTY reader thread:
     │
     ▼
 on_supervisor_stdout():
-    answer_terminal_queries()  →  (cleaned text, no replies)
+    query_answerer.feed()  →  (cleaned text, no replies)
     on_stdout(cleaned)     →  (external callback, if any)
-    stdout_buf.append(cleaned)
+    stdout_buf.append(cleaned)   →  (capped tail for RunExit)
     │
     ▼
 registry.append_output(session, "stdout", cleaned):

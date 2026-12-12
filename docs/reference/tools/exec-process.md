@@ -45,6 +45,10 @@ The rule of thumb: **if you will send a second command to the same target, you
 want `session`, not a second `one_shot`.** Two `one_shot` calls are two
 unrelated processes, so `cd /tmp` followed by `ls` lists your home directory.
 
+Sessions and daemons last until they exit, are killed with `process`, or
+Kerkov quits: every way out of the CLI and TUI (`/q`, `Ctrl-C`, end of input,
+the end of a `--message` run) stops them, as does closing a web console tab.
+
 ### Approval
 
 Prompts by default. `exec` is the one tool that offers **no broad rung at all**:

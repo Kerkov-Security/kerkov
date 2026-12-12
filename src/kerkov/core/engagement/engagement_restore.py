@@ -5,11 +5,31 @@ Separate from `kerkov_cli` so the message handlers it imports can catch this.
 
 from typing import Any, Optional
 
+from kerkov.core.engagement.engagement_store import EngagementStore, Engangement
 from kerkov.core.workflows.registry import WORKFLOW_DEFINITIONS, engagement_workflow
 
 
 class EngagementRestoreError(Exception):
-    """A saved engagement names a setting this build cannot restore."""
+    """A saved engagement cannot be read or names a setting this build lacks."""
+
+
+def load_saved_engagement(
+    store: EngagementStore, engagement_id: str
+) -> Optional[Engangement]:
+    """Load through `store`, reporting an unreadable transcript as a restore error.
+
+    Loading makes the engagement `store`'s active one, so validate a candidate
+    through a throwaway `EngagementStore` and load it into the live store only
+    once it is accepted.
+    """
+    try:
+        return store.load_engagement(engagement_id)
+    # A damaged transcript can fail in as many ways as its JSON can be wrong.
+    except Exception as exc:
+        raise EngagementRestoreError(
+            f"Engagement '{engagement_id}' could not be read "
+            f"({type(exc).__name__}: {exc})."
+        ) from exc
 
 
 def restored_setting(

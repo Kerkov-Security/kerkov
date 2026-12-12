@@ -14,7 +14,11 @@ from typing import TYPE_CHECKING, Optional
 
 from kerkov.core.knowledge_base.models import LedgerSection
 from kerkov.core.logging.logger_factory import get_logger
-from kerkov.routing.measurement import load_prices, summarize_engagement
+from kerkov.routing.measurement import (
+    last_context_tokens,
+    load_prices,
+    summarize_engagement,
+)
 
 if TYPE_CHECKING:
     from kerkov.core.config_manager import ConfigManager
@@ -35,6 +39,9 @@ class EngagementSummary:
     # usage that could not be priced: that reads "cost unknown".
     cost: Optional[str] = None
     services: tuple[tuple[str, str], ...] = ()
+    # Context size after the latest recorded completion, from the usage
+    # sidecar: what a resumed conversation shows until its next turn.
+    recorded_context: Optional[int] = None
 
     def count(self, section: LedgerSection) -> int:
         return dict(self.ledger_counts).get(section.value, 0)
@@ -90,6 +97,18 @@ async def engagement_cost(
         logger.warning(f"Sidebar could not price usage: {exc}")
         return "cost unknown"
     return format_cost(summary["totals"])
+
+
+async def recorded_context(
+    store_dir: Path, engagement_id: Optional[str]
+) -> Optional[int]:
+    if engagement_id is None:
+        return None
+    try:
+        return await asyncio.to_thread(last_context_tokens, store_dir, engagement_id)
+    except Exception as exc:
+        logger.warning(f"Sidebar could not read recorded usage: {exc}")
+        return None
 
 
 def service_states(

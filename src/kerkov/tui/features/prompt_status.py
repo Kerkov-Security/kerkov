@@ -41,6 +41,13 @@ def status_left(status: StatusState, frame: int = 0) -> str:
     return "new conversation"
 
 
+def fit_start(text: str, width: int) -> str:
+    """`text` cut from its start to fit `width`, keeping the distinctive end."""
+    if width <= 0 or len(text) <= width:
+        return text
+    return "…" + text[len(text) - width + 1 :]
+
+
 def status_right(status: StatusState) -> str:
     parts: list[str] = []
     if status.agents_running:
@@ -103,10 +110,15 @@ class PromptStatusLine(Horizontal):
             self._frame += 1
             self._show(status)
 
+    def on_resize(self) -> None:
+        self.call_after_refresh(self._show, self.app.status)  # type: ignore[attr-defined]
+
     def _show(self, status: StatusState) -> None:
         self.set_class(status.interrupt_armed, "armed")
-        left = Text(status_left(status, self._frame), no_wrap=True, overflow="ellipsis")
-        self.query_one(".status-left", Static).update(left)
+        left_widget = self.query_one(".status-left", Static)
+        # A workspace path differs only at its end, where the engagement is.
+        left = fit_start(status_left(status, self._frame), left_widget.size.width)
+        left_widget.update(Text(left, no_wrap=True, overflow="ellipsis"))
         self.query_one(".status-right", Static).update(status_right(status))
 
 

@@ -60,10 +60,11 @@ from kerkov.core.knowledge_base.models import (
 )
 from kerkov.core.knowledge_base.resources import resource_dedup_key
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.private_files import prepare_private_data_dir
 
 logger = get_logger("EngagementKB")
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # Keeps IPs, ports, paths, hashes and CVE ids intact as phrase queries; drops
 # the punctuation that would otherwise be read as FTS5 operator syntax.
@@ -74,6 +75,83 @@ _TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_.:/@-]+")
 MAX_PARENT_HOPS = 16
 
 MAX_SEMANTIC_CANDIDATES = 500
+
+# AUTOINCREMENT because both ids are model-facing handles (`artifact#N`, ledger
+# entry ids) quoted in transcripts: without it, deleting the highest rows lets
+# SQLite hand those ids to unrelated new rows.
+_ARTIFACTS_TABLE = """
+    CREATE TABLE IF NOT EXISTS {table} (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        engagement_id TEXT NOT NULL,
+        kind          TEXT NOT NULL,
+        source        TEXT NOT NULL DEFAULT '',
+        title         TEXT NOT NULL DEFAULT '',
+        body          TEXT NOT NULL DEFAULT '',
+        metadata      TEXT NOT NULL DEFAULT '{{}}',
+        agent_type    TEXT,
+        size_bytes    INTEGER NOT NULL DEFAULT 0,
+        created_at    TEXT NOT NULL
+    )
+"""
+
+_LEDGER_TABLE = """
+    CREATE TABLE IF NOT EXISTS {table} (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        engagement_id TEXT NOT NULL,
+        section       TEXT NOT NULL,
+        entry         TEXT NOT NULL DEFAULT '{{}}',
+        dedup_key     TEXT NOT NULL,
+        artifact_ref  INTEGER,
+        created_at    TEXT NOT NULL,
+        updated_at    TEXT NOT NULL
+    )
+"""
+
+_ID_TABLES = (("artifacts", _ARTIFACTS_TABLE), ("ledger_entries", _LEDGER_TABLE))
+
+# Every statement is `IF NOT EXISTS`, so an older database re-runs the whole
+# list and picks up what it lacks, including the indexes and triggers that
+# `_rebuild_with_autoincrement` drops with the table it replaces.
+_SCHEMA = (
+    _ARTIFACTS_TABLE.format(table="artifacts"),
+    "CREATE INDEX IF NOT EXISTS idx_artifacts_engagement ON artifacts(engagement_id)",
+    "CREATE INDEX IF NOT EXISTS idx_artifacts_kind ON artifacts(kind)",
+    """
+    CREATE VIRTUAL TABLE IF NOT EXISTS artifacts_fts USING fts5(
+        title, source, body,
+        content='artifacts',
+        content_rowid='id'
+    )
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS artifacts_ai AFTER INSERT ON artifacts
+    BEGIN
+        INSERT INTO artifacts_fts(rowid, title, source, body)
+        VALUES (new.id, new.title, new.source, new.body);
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS artifacts_ad AFTER DELETE ON artifacts
+    BEGIN
+        INSERT INTO artifacts_fts(artifacts_fts, rowid, title, source, body)
+        VALUES ('delete', old.id, old.title, old.source, old.body);
+    END
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS artifact_embeddings (
+        artifact_id INTEGER NOT NULL,
+        chunk_index INTEGER NOT NULL,
+        chunk_text  TEXT NOT NULL,
+        vector      BLOB NOT NULL,
+        PRIMARY KEY (artifact_id, chunk_index),
+        FOREIGN KEY (artifact_id) REFERENCES artifacts(id) ON DELETE CASCADE
+    )
+    """,
+    _LEDGER_TABLE.format(table="ledger_entries"),
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_ledger_dedup "
+    "ON ledger_entries(section, dedup_key)",
+    "CREATE INDEX IF NOT EXISTS idx_ledger_engagement ON ledger_entries(engagement_id)",
+)
 
 
 def kb_path_for(store_dir: Path, root_engagement_id: str) -> Path:
@@ -182,6 +260,16 @@ def _merge_entry(stored_json: str, incoming: Dict[str, Any]) -> Dict[str, Any]:
     return _merge_dicts(_decode_entry(stored_json), incoming)
 
 
+def _source_filter(source: str) -> Tuple[str, List[Any]]:
+    """SQL clause matching `source` literally inside the tool name or title."""
+    escaped = source.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
+    return (
+        "AND (a.source LIKE ? ESCAPE '\\' OR a.title LIKE ? ESCAPE '\\')",
+        [pattern, pattern],
+    )
+
+
 def build_match_query(raw: str, operator: str = "AND") -> Optional[str]:
     """Turn a free-text query into a safe FTS5 MATCH expression.
 
@@ -226,7 +314,7 @@ class EngagementKnowledgeBase:
     def _connect(self) -> sqlite3.Connection:
         if self._conn is not None:
             return self._conn
-        self.store_dir.mkdir(parents=True, exist_ok=True)
+        prepare_private_data_dir(self.store_dir)
         # check_same_thread=False because the web console runs the loop under
         # Channels' thread pool; every access is serialized by self._lock.
         conn = sqlite3.connect(str(self.path), check_same_thread=False)
@@ -244,77 +332,46 @@ class EngagementKnowledgeBase:
         version = int(conn.execute("PRAGMA user_version").fetchone()[0])
         if version >= SCHEMA_VERSION:
             return
-        # Every statement is `IF NOT EXISTS`, so an existing v1 database re-runs
-        # the whole script and simply picks up `ledger_entries` without touching
-        # its artifacts.
-        with conn:
-            conn.executescript("""
-                CREATE TABLE IF NOT EXISTS artifacts (
-                    id            INTEGER PRIMARY KEY,
-                    engagement_id TEXT NOT NULL,
-                    kind          TEXT NOT NULL,
-                    source        TEXT NOT NULL DEFAULT '',
-                    title         TEXT NOT NULL DEFAULT '',
-                    body          TEXT NOT NULL DEFAULT '',
-                    metadata      TEXT NOT NULL DEFAULT '{}',
-                    agent_type    TEXT,
-                    size_bytes    INTEGER NOT NULL DEFAULT 0,
-                    created_at    TEXT NOT NULL
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_artifacts_engagement
-                    ON artifacts(engagement_id);
-                CREATE INDEX IF NOT EXISTS idx_artifacts_kind
-                    ON artifacts(kind);
-
-                CREATE VIRTUAL TABLE IF NOT EXISTS artifacts_fts USING fts5(
-                    title, source, body,
-                    content='artifacts',
-                    content_rowid='id'
-                );
-
-                CREATE TRIGGER IF NOT EXISTS artifacts_ai AFTER INSERT ON artifacts
-                BEGIN
-                    INSERT INTO artifacts_fts(rowid, title, source, body)
-                    VALUES (new.id, new.title, new.source, new.body);
-                END;
-
-                CREATE TRIGGER IF NOT EXISTS artifacts_ad AFTER DELETE ON artifacts
-                BEGIN
-                    INSERT INTO artifacts_fts(artifacts_fts, rowid, title, source, body)
-                    VALUES ('delete', old.id, old.title, old.source, old.body);
-                END;
-
-                CREATE TABLE IF NOT EXISTS artifact_embeddings (
-                    artifact_id INTEGER NOT NULL,
-                    chunk_index INTEGER NOT NULL,
-                    chunk_text  TEXT NOT NULL,
-                    vector      BLOB NOT NULL,
-                    PRIMARY KEY (artifact_id, chunk_index),
-                    FOREIGN KEY (artifact_id) REFERENCES artifacts(id) ON DELETE CASCADE
-                );
-
-                CREATE TABLE IF NOT EXISTS ledger_entries (
-                    id            INTEGER PRIMARY KEY,
-                    engagement_id TEXT NOT NULL,
-                    section       TEXT NOT NULL,
-                    entry         TEXT NOT NULL DEFAULT '{}',
-                    dedup_key     TEXT NOT NULL,
-                    artifact_ref  INTEGER,
-                    created_at    TEXT NOT NULL,
-                    updated_at    TEXT NOT NULL
-                );
-
-                CREATE UNIQUE INDEX IF NOT EXISTS idx_ledger_dedup
-                    ON ledger_entries(section, dedup_key);
-                CREATE INDEX IF NOT EXISTS idx_ledger_engagement
-                    ON ledger_entries(engagement_id);
-                """)
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             # Idempotent, so a peer that migrated after our version read is harmless.
+            for table, create_sql in _ID_TABLES:
+                self._rebuild_with_autoincrement(conn, table, create_sql)
+            for statement in _SCHEMA:
+                conn.execute(statement)
             self._canonicalize_url_resources(conn)
             conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+    @staticmethod
+    def _rebuild_with_autoincrement(
+        conn: sqlite3.Connection, table: str, create_sql: str
+    ) -> None:
+        """Copy a table created without AUTOINCREMENT into one that has it.
+
+        SQLite cannot alter a primary key in place. Rows keep their ids, so
+        the FTS index over `artifacts` stays valid; ids deleted before the
+        upgrade cannot be recovered and only the surviving maximum is reserved.
+        """
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table,),
+        ).fetchone()
+        if row is None or "AUTOINCREMENT" in str(row[0]).upper():
+            return
+        rebuilt = f"{table}_rebuild"
+        conn.execute(f"DROP TABLE IF EXISTS {rebuilt}")
+        conn.execute(create_sql.format(table=rebuilt))
+        wanted = {info[1] for info in conn.execute(f"PRAGMA table_info({rebuilt})")}
+        columns = ", ".join(
+            info[1]
+            for info in conn.execute(f"PRAGMA table_info({table})")
+            if info[1] in wanted
+        )
+        conn.execute(f"INSERT INTO {rebuilt} ({columns}) SELECT {columns} FROM {table}")
+        # Dropping takes the table's indexes and triggers with it; `_SCHEMA`
+        # recreates them in this same transaction.
+        conn.execute(f"DROP TABLE {table}")
+        conn.execute(f"ALTER TABLE {rebuilt} RENAME TO {table}")
 
     def _canonicalize_url_resources(self, conn: sqlite3.Connection) -> None:
         """Re-key URL resources saved before scheme-default ports were dropped.
@@ -570,8 +627,9 @@ class EngagementKnowledgeBase:
             sql.append("AND a.kind = ?")
             params.append(kind.value)
         if source:
-            sql.append("AND (a.source LIKE ? OR a.title LIKE ?)")
-            params.extend([f"%{source}%", f"%{source}%"])
+            clause, source_params = _source_filter(source)
+            sql.append(clause)
+            params.extend(source_params)
         sql.append("ORDER BY rank LIMIT ?")
         params.append(limit)
 
@@ -623,8 +681,9 @@ class EngagementKnowledgeBase:
                     sql.append("AND a.kind = ?")
                     params.append(kind.value)
                 if source:
-                    sql.append("AND (a.source LIKE ? OR a.title LIKE ?)")
-                    params.extend([f"%{source}%", f"%{source}%"])
+                    clause, source_params = _source_filter(source)
+                    sql.append(clause)
+                    params.extend(source_params)
                 # The cap must cut the oldest chunks; unordered, SQLite walks
                 # the primary key and never reaches newer artifacts.
                 sql.append("ORDER BY e.artifact_id DESC, e.chunk_index LIMIT ?")

@@ -208,13 +208,19 @@ class KeyringSecretStore:
         *,
         timeout: Optional[float] = None,
     ) -> None:
-        if backend is None:
-            import keyring
-
-            backend = keyring.get_keyring()
-        self._backend = backend
+        # Discovered on first use: importing `keyring` and probing for a
+        # backend takes a noticeable part of startup, before any secret is read.
+        self._discovered = backend
         self._timeout = KEYRING_TIMEOUT_SECONDS if timeout is None else timeout
         self._unresponsive = False
+
+    @property
+    def _backend(self) -> object:
+        if self._discovered is None:
+            import keyring
+
+            self._discovered = keyring.get_keyring()
+        return self._discovered
 
     @property
     def is_available(self) -> bool:

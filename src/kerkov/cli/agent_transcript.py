@@ -15,6 +15,10 @@ from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
 
+from kerkov.core.engagement.engagement_restore import (
+    EngagementRestoreError,
+    load_saved_engagement,
+)
 from kerkov.core.engagement.engagement_store import EngagementMetadata, EngagementStore
 from kerkov.models.basic_models import Message
 
@@ -69,7 +73,12 @@ def show_agent_run_if_agent(
 
     # Loading changes a store's active engagement, and viewing is read-only.
     reader = EngagementStore(store_dir=store.store_dir)
-    engagement = reader.load_engagement(engagement_id)
+    try:
+        engagement = load_saved_engagement(reader, engagement_id)
+    except EngagementRestoreError as exc:
+        console.print(f"[red]Could not open agent run:[/red] {escape(str(exc))}")
+        console.print()
+        return True
     messages = engagement.messages if engagement is not None else []
     render_agent_transcript(console, metadata, messages)
     return True
