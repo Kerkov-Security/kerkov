@@ -651,7 +651,7 @@ class EngagementStore:
         try:
             with open(path, "r", encoding="utf-8") as f:
                 first_line = f.readline().strip()
-        except OSError as e:
+        except (OSError, UnicodeDecodeError) as e:
             logger.warning(f"Could not read engagement {engagement_id}: {e}")
             return None
         if not first_line:
@@ -919,13 +919,13 @@ class EngagementStore:
             (self.store_dir / "usage" / f"{doomed_id}.jsonl").unlink(missing_ok=True)
             self._listing_cache_path(doomed_id).unlink(missing_ok=True)
             self._engagement_path(doomed_id).unlink(missing_ok=True)
+            if self._engagement_id == doomed_id:
+                self.detach()
 
         logger.info(
             f"Deleted engagement: {engagement_id}"
             + (f" and {len(doomed) - 1} agent sub-run(s)" if len(doomed) > 1 else "")
         )
-        if self._engagement_id in doomed:
-            self.detach()
         return True
 
     def _descendants_of(self, engagement_id: str) -> List[str]:

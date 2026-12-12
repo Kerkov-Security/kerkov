@@ -1218,6 +1218,32 @@ class DeleteKnowledgeBaseTest(unittest.TestCase):
         self.store.delete_engagement(root_id)
         assert self.store.engagement_id is None
 
+    def test_an_interrupted_delete_detaches_from_a_removed_run(self):
+        root_id = self._start_root()
+        agent_id = self._start_agent(root_id)
+        locked = self._files_of(root_id)[1]
+        unlink = Path.unlink
+
+        def _unlink(path: Path, missing_ok: bool = False) -> None:
+            if path == locked:
+                raise PermissionError("in use")
+            unlink(path, missing_ok=missing_ok)
+
+        with patch.object(Path, "unlink", _unlink):
+            with self.assertRaises(PermissionError):
+                self.store.delete_engagement(root_id)
+
+        assert not self._files_of(agent_id)[0].exists()
+        assert self.store.engagement_id is None
+
+    def test_an_undecodable_transcript_does_not_block_other_deletes(self):
+        root_id = self._start_root()
+        damaged = self.store_dir / "2026-01-01-deadbeef.jsonl"
+        damaged.write_bytes(b'{"type": "metadata", "id": "\xff"}\n')
+
+        assert self.store.delete_engagement(root_id) is True
+        assert damaged.exists()
+
     def _seed_ledger(self, root_id: str, engagement_ids) -> None:
         kb = EngagementKnowledgeBase(root_id, self.store_dir)
         ledger = FindingsLedger(kb)
