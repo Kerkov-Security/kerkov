@@ -63,6 +63,11 @@ rules:
   named fields match.
 - Values are **glob patterns** by default (`nmap *`, `http://127.0.0.1/*`).
 - Prefix a value with `re:` to match it as a **regular expression** instead.
+- Leave a value **unquoted** to match a null, number, boolean or list by type:
+  `{'workdir': None}` matches a call with no working directory, not a directory
+  named `None`. In an `allow` rule, quoted text without a wildcard matches only
+  text, so write `30`, not `'30'`, for a number. `deny` rules compare everything
+  as text.
 - **Omit a field** to match any value for it — the match is partial.
 - An **empty dict** `{}` matches every call to that tool.
 - Quote every rule string: the dict syntax contains `': '`.
