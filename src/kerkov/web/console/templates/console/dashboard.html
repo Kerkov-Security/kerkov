@@ -20,7 +20,7 @@
     <script src="{% static 'console/compliance-fixes.js' %}?v=1" defer></script>
     <script src="{% static 'console/host-compliance.js' %}?v=30" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
-    <script src="{% static 'console/inventory.js' %}?v=15" defer></script>
+    <script src="{% static 'console/inventory.js' %}?v=16" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=3" defer></script>
     <script src="{% static 'console/providers.js' %}?v=2" defer></script>
     <script src="{% static 'console/network-map.js' %}?v=8" defer></script>
@@ -33,8 +33,8 @@
     <script src="{% static 'console/browser.js' %}?v=4" defer></script>
     <script src="{% static 'console/command-suggestions.js' %}?v=1" defer></script>
     <script src="{% static 'console/htb.js' %}?v=2" defer></script>
-    <link rel="stylesheet" href="{% static 'console/vulnhub.css' %}?v=2">
-    <script src="{% static 'console/vulnhub.js' %}?v=2" defer></script>
+    <link rel="stylesheet" href="{% static 'console/vulnhub.css' %}?v=3">
+    <script src="{% static 'console/vulnhub.js' %}?v=3" defer></script>
     <link rel="stylesheet" href="{% static 'console/mcp.css' %}?v=2">
     <script src="{% static 'console/mcp.js' %}?v=3" defer></script>
     <script src="{% static 'console/dashboard.js' %}?v=37" defer></script>
@@ -121,6 +121,7 @@
             <span class="navigation-label" role="presentation">Workflows</span>
             <button id="compliance-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="compliance-view" tabindex="-1">Compliance</button>
             <button id="ctf-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="ctf-view" tabindex="-1">CTF</button>
+            <button id="proving-ground-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="proving-ground-view" tabindex="-1">Proving Ground</button>
             <span class="navigation-label" role="presentation">Tools</span>
             <button id="scripts-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="scripts-view" tabindex="-1">
               <svg class="scripts-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 6-5 6 5 6m8-12 5 6-5 6"/></svg>
@@ -142,10 +143,21 @@
             <header class="workflow-heading"><h2>Capture the flag</h2><p>Set the flag objective for this engagement, then name the challenge or target in the conversation.</p></header>
             <h3>Objective</h3>
             <div class="integration-row"><div><h3>CTF objective</h3><p>Every turn carries the flag objective and lab-scope rules until you stop it. Designed for Red mode.</p><p id="ctf-objective-state" role="status" aria-live="polite">Not active in this engagement.</p></div><div class="ctf-objective-actions"><button id="ctf-start" class="inventory-button inventory-primary" type="button" disabled>Start CTF</button><button id="ctf-stop" class="inventory-button" type="button" disabled hidden>Stop CTF</button></div></div>
-            <h3>Lab platforms</h3>
+            <h3>Lab platform</h3>
             <div class="integration-row"><div><h3>Hack The Box</h3><p>Connect with your HTB App Token.</p><p class="htb-connection-state" role="status" aria-live="polite">Connecting to the session…</p></div><button id="htb-open" class="inventory-button inventory-primary" type="button" disabled>Connect HTB</button></div>
-            {% include "console/vulnhub.html" %}
             <div class="workflow-links"><p>Have a target already?</p><button id="ctf-targets" class="inventory-button" type="button">Open assets &amp; targets →</button><button id="ctf-conversation" class="inventory-button" type="button">Open conversation →</button></div>
+          </section>
+          <section id="proving-ground-view" class="workflow-view" role="tabpanel" aria-labelledby="proving-ground-tab" hidden>
+            <p class="eyebrow">WORKFLOWS / PROVING GROUND</p>
+            <header class="workflow-heading">
+              <h2>Proving Ground</h2>
+              <p>Choose a practice machine or add a local VM. Track your progress and notes in this engagement.</p>
+            </header>
+            {% include "console/vulnhub.html" %}
+            <div class="workflow-links">
+              <button id="proving-ground-targets" class="inventory-button" type="button">Open assets &amp; targets →</button>
+              <button id="proving-ground-conversation" class="inventory-button" type="button">Open conversation →</button>
+            </div>
           </section>
           <section id="settings-view" class="workflow-view" role="tabpanel" aria-labelledby="settings-tab" hidden>
             <p class="eyebrow">SETTINGS / INTEGRATIONS</p>
@@ -439,7 +451,12 @@
                     <p class="eyebrow">YOUR SECURITY WORKSPACE</p>
                     <h2 id="welcome-title">What are we<br><span>investigating?</span></h2>
                     <p class="welcome-description">Add your assets or targets, define the scope,<br>and start with a question.</p>
-                    <div class="welcome-actions"><button id="welcome-assets" class="inventory-button" type="button">Add assets &amp; targets</button><button id="compliance-welcome" class="inventory-button" type="button">Assess compliance</button><button id="welcome-ctf" class="inventory-button" type="button">CTF labs</button></div>
+                    <div class="welcome-actions">
+                      <button id="welcome-assets" class="inventory-button" type="button">Add assets &amp; targets</button>
+                      <button id="compliance-welcome" class="inventory-button" type="button">Assess compliance</button>
+                      <button id="welcome-ctf" class="inventory-button" type="button">CTF labs</button>
+                      <button id="welcome-proving-ground" class="inventory-button" type="button">Proving Ground</button>
+                    </div>
                     <div class="welcome-note"><span class="note-mark" aria-hidden="true">✳</span>Ask a question below to get started.</div>
                   </section>
                 </div>

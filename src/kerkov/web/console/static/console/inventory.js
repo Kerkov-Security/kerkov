@@ -10,7 +10,7 @@ class InventoryPanel {
     this.onViewChange = onViewChange;
     this.onSnapshot = onSnapshot;
     this.onStatus = onStatus;
-    this.views = ["conversation", "inventory", "network", "compliance", "ctf", "scripts", "browser", "engagement", "settings"];
+    this.views = ["conversation", "inventory", "network", "compliance", "ctf", "proving-ground", "scripts", "browser", "engagement", "settings"];
     this.entries = new Map();
     this.rows = new Map();
     this.contextId = null;
@@ -34,12 +34,7 @@ class InventoryPanel {
     this.labels = { url: "URL", domain: "Domain", ip: "IP address", repository: "Repository" };
     this.elements = {};
     for (const id of [
-      "conversation-tab", "inventory-tab", "conversation-view", "inventory-view",
-      "compliance-tab", "compliance-view",
-      "ctf-tab", "ctf-view", "settings-tab", "settings-view",
-      "network-tab", "network-view", "scripts-tab", "scripts-view",
-      "browser-tab", "browser-view",
-      "engagement-tab", "engagement-view",
+      ...this.views.flatMap(name => [`${name}-tab`, `${name}-view`]),
       "inventory-count", "inventory-assets-count", "inventory-targets-count",
       "inventory-manage", "inventory-assets-link", "inventory-targets-link",
       "inventory-summary-status", "inventory-status", "inventory-add",
@@ -59,16 +54,16 @@ class InventoryPanel {
     ]) {
       this.elements[id] = document.getElementById(id);
     }
-    this.el("conversation-tab").addEventListener("click", () => this.showView("conversation"));
-    this.el("compliance-tab").addEventListener("click", () => this.showView("compliance"));
-    this.el("inventory-tab").addEventListener("click", () => this.showView("inventory"));
-    this.el("network-tab").addEventListener("click", () => this.showView("network"));
-    this.el("scripts-tab").addEventListener("click", () => this.showView("scripts"));
-    this.el("browser-tab").addEventListener("click", () => this.showView("browser"));
-    this.el("engagement-tab").addEventListener("click", () => this.showView("engagement"));
-    this.el("ctf-tab").addEventListener("click", () => this.showView("ctf"));
-    this.el("settings-tab").addEventListener("click", () => this.showView("settings"));
-    for (const [id, view] of Object.entries({ "engagement-switcher": "engagement", "ctf-targets": "inventory", "ctf-conversation": "conversation", "welcome-assets": "inventory", "welcome-ctf": "ctf" })) {
+    for (const [id, view] of Object.entries({
+      "engagement-switcher": "engagement",
+      "ctf-targets": "inventory",
+      "ctf-conversation": "conversation",
+      "proving-ground-targets": "inventory",
+      "proving-ground-conversation": "conversation",
+      "welcome-assets": "inventory",
+      "welcome-ctf": "ctf",
+      "welcome-proving-ground": "proving-ground",
+    })) {
       document.getElementById(id).addEventListener("click", () => this.showView(view));
     }
     this.el("inventory-manage").addEventListener("click", () => this.showView("inventory"));
@@ -79,7 +74,9 @@ class InventoryPanel {
         this.showView("inventory");
       });
     }
-    for (const tab of this.views.map((name) => this.el(`${name}-tab`))) {
+    for (const name of this.views) {
+      const tab = this.el(`${name}-tab`);
+      tab.addEventListener("click", () => this.showView(name));
       tab.addEventListener("keydown", (event) => {
         if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
@@ -137,7 +134,7 @@ class InventoryPanel {
       this.el(`${name}-tab`).tabIndex = active ? 0 : -1;
     }
     if (focusTab) this.el(`${view}-tab`).focus();
-    if (["inventory", "network", "compliance", "ctf"].includes(view)) this.refresh();
+    if (["inventory", "network", "compliance", "proving-ground"].includes(view)) this.refresh();
     this.onViewChange(view);
   }
 

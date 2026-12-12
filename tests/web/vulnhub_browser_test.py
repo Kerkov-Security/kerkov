@@ -11,7 +11,7 @@ PATH = "/entry/test-lab,123/"
 
 
 def browse(page):
-    page.locator("#ctf-tab").click()
+    page.locator("#proving-ground-tab").click()
     assert sent(page, "vulnhub.search") == []
     page.locator("#vh-open").click()
     request = last_request(page, "vulnhub.search")
@@ -70,7 +70,7 @@ def test_detail_navigation_and_plain_text(dashboard, width):
     expect(row).to_be_focused()
     expect(row).to_contain_text("<b>Ada</b>")
     expect(row.locator("b")).to_have_count(0)
-    page.locator("#conversation-tab").click()
+    page.locator("#proving-ground-conversation").click()
     expect(page.locator("#message-input")).to_have_value("Draft")
     assert sent(page, "user.message") == []
     assert sent(page, "inventory.save") == []
@@ -134,6 +134,9 @@ def test_registration_uses_inventory_and_preserves_the_machine_on_edit(dashboard
     )
     stored = resource(8, entry=request["resource"])
     snapshot(page, [stored], request_id=request["request_id"])
+    expect(page.locator("#proving-ground-tab")).to_be_focused()
+    expect(page.locator("#proving-ground-view")).to_be_visible()
+    expect(page.locator("#ctf-view")).to_be_hidden()
     machine = page.locator("#vh-machines button")
     expect(machine).to_contain_text("In progress")
     machine.click()
@@ -149,16 +152,16 @@ def test_registration_uses_inventory_and_preserves_the_machine_on_edit(dashboard
 
 def test_manual_registration_needs_no_lookup_and_preserves_open_edits(dashboard):
     page = dashboard
-    page.locator("#ctf-tab").click()
+    page.locator("#proving-ground-tab").click()
     expect(page.locator("#vh-add")).to_be_disabled()
     snapshot(page, [])
     page.locator("#vh-add").click()
     expect(page.locator("#inventory-kind")).to_have_value("ip")
     expect(page.locator("#inventory-tags")).to_have_value("vulnhub, ctf:planned")
     page.locator("#inventory-name").fill("My lab")
-    page.locator("#ctf-tab").click()
+    page.locator("#proving-ground-tab").click()
     expect(page.locator("#vh-add")).to_be_disabled()
-    page.locator("#ctf-targets").click()
+    page.locator("#proving-ground-targets").click()
     expect(page.locator("#inventory-name")).to_have_value("My lab")
     page.locator("#inventory-cancel").click()
     page.locator("#inventory-add").click()
@@ -169,7 +172,7 @@ def test_manual_registration_needs_no_lookup_and_preserves_open_edits(dashboard)
 
 def test_machine_list_tracks_the_current_inventory_only(dashboard):
     page = dashboard
-    page.locator("#ctf-tab").click()
+    page.locator("#proving-ground-tab").click()
     saved = resource(
         2,
         entry={

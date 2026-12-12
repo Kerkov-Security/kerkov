@@ -30,6 +30,8 @@
   padding: 11px;
 }
 
+#vh-status:not(:empty) { margin: 12px 0; }
+
 #vh-results {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));

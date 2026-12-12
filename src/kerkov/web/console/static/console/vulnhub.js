@@ -65,7 +65,7 @@ class VulnHubPanel {
     this.inventory.openForm(entry, {
       kind: "ip", defaults: { name: machine?.name, environment: "Lab", tags },
       onSaved: () => {
-        if (this.inventory.view === "inventory") this.inventory.showView("ctf");
+        if (this.inventory.view === "inventory") this.inventory.showView("proving-ground");
       },
     });
   }

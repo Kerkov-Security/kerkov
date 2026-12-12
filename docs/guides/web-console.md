@@ -70,9 +70,10 @@ feed instead, along with tool calls, warnings and other background events.
 
 ## Workspace navigation
 
-The sidebar groups **Conversation**, **Assets & targets**, and **Network map**
-under Workspace; **Compliance** and **CTF** under Workflows; and **Scripts** and
-**Browser** under Tools. **Engagements** and **Settings** are at the bottom.
+The Workspace group contains **Conversation**, **Assets & targets**, and **Network map**.
+The Workflows group contains **Compliance**, **CTF**, and **Proving Ground**.
+Find **Scripts** and **Browser** under Tools, with **Engagements** and
+**Settings** at the bottom.
 On smaller screens the navigation wraps above the current view. Use the arrow
 keys, Home, or End to move between views.
 When the sidebar leaves less room for the network map, its details panel moves
@@ -180,9 +181,10 @@ update or remove that override and restart Kerkov before saving a different toke
 Opening the dialog reports whether a token is configured; verifying it again
 checks whether HTB still accepts it.
 
-## Browsing VulnHub
+## Proving Ground
 
-Open **Workflows → CTF → VulnHub → Browse machines** to see recent releases.
+Open **Workflows → Proving Ground** to track practice VMs independently of
+the CTF objective. Choose **Browse machines** under **VulnHub** to see recent releases.
 Search by name or author, then choose a machine for its OS, format, DHCP
 setting and any published file sizes and checksums. **View on VulnHub** opens
 the original page, which may include spoilers. Kerkov leaves walkthroughs
@@ -190,8 +192,8 @@ and release descriptions out of the console.
 
 Browsing sends search text and page or entry requests to
 [www.vulnhub.com](https://www.vulnhub.com/) from the Kerkov server. Avoid
-including private engagement details in searches. Browsing requires no token,
-leaves the CTF objective unchanged and never downloads or starts a VM.
+including private engagement details in searches. Browsing requires no token
+and never downloads or starts a VM.
 Checksums alone cannot establish safety. Follow
 [VulnHub's isolation guidance](https://www.vulnhub.com/faq/) for local labs.
 
@@ -200,9 +202,10 @@ Checksums alone cannot establish safety. Follow
 Choose **Add local VM to engagement** from a release, or **Add existing VM**
 without opening the catalog. In **Assets & targets**, enter your local VM's
 address, review the name and role, choose progress and add optional notes.
-Select **Add resource** to save. Registration requires `KB_ENABLED`. The VM
-address and notes stay in the engagement ledger and may be included in model
-context. They are never sent to VulnHub by the catalog.
+Select **Add resource** to save and return to **Proving Ground**.
+Registration requires `KB_ENABLED`. The VM address and notes stay in the
+engagement ledger and may be included in model context. The catalog never
+sends them to VulnHub.
 
 Select a saved VM under **Machines in this engagement** to edit it. Progress
 and notes return when you resume the engagement. The `vulnhub` tag controls
