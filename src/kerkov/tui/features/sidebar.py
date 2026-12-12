@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Callable, Optional
 
 from rich.console import Group
@@ -13,6 +14,7 @@ from kerkov.tui.features.prompt_status import short_path
 from kerkov.tui.slots import SIDEBAR_FOOTER, SIDEBAR_SECTIONS, SlotRegistry
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import SEVERITY_COLOURS
+from kerkov.tui.widgets.sidebar import SIDEBAR_CONTENT_WIDTH
 
 if TYPE_CHECKING:
     from textual.app import App
@@ -90,10 +92,24 @@ def services_section(status: StatusState) -> Optional[Group]:
     return Group(*lines)
 
 
+def path_lines(path: str, width: int) -> str:
+    """`path` broken after its separators, so no name is split if it fits."""
+    lines: list[str] = []
+    line = ""
+    for part in re.split(r"(?<=[\\/])", path):
+        if line and len(line) + len(part) > width:
+            lines.append(line)
+            line = ""
+        line += part
+    lines.append(line)
+    return "\n".join(lines)
+
+
 def workspace_footer(status: StatusState) -> Text:
     if not status.workspace:
         return Text("workspace created on first message", style="dim")
-    return Text(short_path(status.workspace), style="dim", overflow="fold")
+    path = path_lines(short_path(status.workspace), SIDEBAR_CONTENT_WIDTH)
+    return Text(path, style="dim", overflow="fold")
 
 
 class SidebarSection(Static):

@@ -63,6 +63,10 @@ def _run(responses, body) -> Any:
         return host
 
 
+def _log_text(log) -> str:
+    return "\n".join(strip.text for strip in log.lines)
+
+
 class AgentViewTest(unittest.TestCase):
     def test_view_replays_output_follows_new_lines_and_esc_detaches(self):
         async def body(app, host, pilot):
@@ -73,14 +77,30 @@ class AgentViewTest(unittest.TestCase):
             self.assertEqual(app.current_view, "agent")
             self.assertEqual(host.agent_focus.agent_id, "a1")
             log = app.agent_view.log_widget
-            self.assertIn("tool: exec nmap", "\n".join(log.lines))
+            self.assertIn("tool: exec nmap", _log_text(log))
             session.events.info("found 8080")
             await pilot.pause()
-            self.assertIn("found 8080", "\n".join(log.lines))
+            self.assertIn("found 8080", _log_text(log))
             await pilot.press("escape")
             await pilot.pause()
             self.assertEqual(app.current_view, "session")
             self.assertTrue(host.agent_focus.is_master)
+
+        _run([], body)
+
+    def test_a_finished_agent_offers_no_message_input(self):
+        async def body(app, host, pilot):
+            session = _create_mock_session(host)
+            session.events.info("→ report({'status': 'completed', " + "x" * 300)
+            app.show_agent_view("a1")
+            await pilot.pause()
+            view = app.agent_view
+            self.assertTrue(view.input.display)
+            session.set_state(AgentState.DONE)
+            await pilot.pause()
+            self.assertFalse(view.input.display)
+            self.assertIn("finished", str(view.query_one(".agent-hint").render()))
+            self.assertGreater(len(view.log_widget.lines), 1)
 
         _run([], body)
 

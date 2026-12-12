@@ -1,12 +1,19 @@
 """Tests for the read-only rendering of a finished agent's transcript."""
 
 import io
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from rich.console import Console
 
-from kerkov.cli.agent_transcript import MESSAGE_CHARS, render_agent_transcript
-from kerkov.core.engagement.engagement_store import EngagementMetadata
+from kerkov.cli.agent_transcript import (
+    MESSAGE_CHARS,
+    render_agent_transcript,
+    show_agent_run_if_agent,
+)
+from kerkov.core.engagement.engagement_store import EngagementMetadata, EngagementStore
 from kerkov.models.basic_models import Message
 
 
@@ -104,6 +111,25 @@ class RenderAgentTranscriptTest(unittest.TestCase):
         output = _render(_create_mock_metadata(), [])
 
         self.assertIn("Read-only", output)
+
+
+class ShowAgentRunTest(unittest.TestCase):
+
+    def test_a_damaged_agent_transcript_is_reported_not_raised(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = EngagementStore(store_dir=Path(tmp))
+            header = {"type": "metadata", **_create_mock_metadata().model_dump()}
+            (Path(tmp) / "agent01.jsonl").write_text(
+                json.dumps(header) + "\n{broken\n{}\n", encoding="utf-8"
+            )
+            buffer = io.StringIO()
+            console = Console(file=buffer, width=200, no_color=True)
+
+            shown = show_agent_run_if_agent(console, store, "agent01")
+
+        self.assertTrue(shown)
+        self.assertIn("Could not open agent run", buffer.getvalue())
+        self.assertIsNone(store.engagement_id)
 
 
 if __name__ == "__main__":

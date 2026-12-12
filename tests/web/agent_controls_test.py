@@ -52,7 +52,7 @@ def _agent(web, **changes) -> AgentSession:
 @pytest.mark.asyncio
 async def test_inspect_filters_internal_content_and_never_consumes_report(tmp_path):
     web = _session(tmp_path)
-    agent = _agent(web, state=AgentState.DONE)
+    agent = _agent(web, state=AgentState.DONE, top_level=True)
     agent.history = [
         Message(role="system", content="private system prompt"),
         Message(role="user", content="Review the target"),

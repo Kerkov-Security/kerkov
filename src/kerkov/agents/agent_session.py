@@ -130,8 +130,8 @@ class AgentEventSink(QuietSink):
         self._session.current_tool = None
         super().tool_failed(tool_name, result)
 
-    def _record(self, msg: str) -> None:
-        super()._record(msg)
+    def _record(self, msg: str, *, log_line: Optional[str] = None) -> None:
+        super()._record(msg, log_line=log_line)
         self._session.notify("output")
 
 
