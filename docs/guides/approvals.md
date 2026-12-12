@@ -48,8 +48,8 @@ Rules live in YAML. Packaged defaults load automatically; your overrides go in
 ```yaml
 rules:
   # deny first — dangerous exec patterns
-  - deny:  "exec({'command': 're:.*rm.*-[rRf].*'})"
   - deny:  "exec({'command': 're:(^|[^a-z])sudo($|[^a-z])'})"
+  - deny:  'exec({"command": "re:^nmap\\s.*-iR"})'
 
   # auto-approve low-risk, read-only calls
   - allow: "read({})"
@@ -67,8 +67,12 @@ rules:
 - An **empty dict** `{}` matches every call to that tool.
 - Quote every rule string: the dict syntax contains `': '`.
 
-Avoid backslash escapes in regex values; prefer `[[:word:]]`-style classes or
-glob patterns.
+The dict is read as a Python literal. For a regex that needs backslashes, quote
+the rule with single quotes, as in the `nmap` example above: YAML keeps
+backslashes literal there (write a literal `'` as `''`). Then double each
+backslash, as in an ordinary Python string, so `\\s` reaches the regex as `\s`.
+In a double-quoted YAML string, backslashes are YAML escapes too and would need
+doubling twice.
 
 ### Approval breadth
 
@@ -81,10 +85,23 @@ timeout) are never written into a saved rule.
 
 ## What's approved by default
 
-The packaged defaults deny obviously destructive `exec` patterns (`rm -rf`,
-`sudo`, `mkfs`, `shred`) and auto-approve read-only calls — `read`, the
-read-only `process` actions (`list`, `poll`, `log`), read-only `zap` actions,
-`skill_lookup`, `recall`, `ledger`, and agent report collection.
+The packaged defaults deny obviously destructive `exec` patterns (`rm` with a
+recursive or force flag, `sudo`, `mkfs`, `shred`) and auto-approve read-only
+calls — `read`, the read-only `process` actions (`list`, `poll`, `log`),
+read-only `zap` actions, `skill_lookup`, `recall`, `ledger`, and agent report
+collection.
+
+The `rm` deny matches only where `rm` runs as a command, so `docker run --rm`,
+`docker rm -f` and `hydra … http-post-form … -f` are not caught. Deny rules
+guard against accidents rather than sandboxing the model: `find -delete` or a
+script can still delete files. A file deny is refused without a prompt, so to
+allow a command it catches, add an `allow` for it to `~/.kerkov/approvals.yaml`.
+User rules are checked before the packaged defaults.
+
+`read` is auto-approved for any host path the process can open, not only the
+workspace. The exception is Kerkov's own secrets at their default locations
+(`~/.kerkov/credentials.json`, `~/.kerkov/settings.json` and the Codex OAuth
+state `data/providers/codex/auth.json`), which are denied.
 
 Deny rules bind [delegated agents](../reference/tools/delegate.md) too, in every
 mode except `yolo`. An agent approves its other calls itself, without asking you:
