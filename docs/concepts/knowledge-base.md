@@ -46,6 +46,14 @@ nothing rather than to an unrelated body. Databases created before schema versio
 are rebuilt on first open with their ids kept; ids already deleted before that
 upgrade cannot be reserved.
 
+Deleting an engagement also deletes every agent sub-run beneath it, so none is left
+listed under a parent that no longer exists. Knowledge-base cleanup runs first: if it
+fails (on Windows an open `.kb.sqlite` cannot be removed), `delete_engagement` raises
+before any transcript is touched. Runs then go deepest first and the engagement itself
+last, each one's usage file and listing-cache entry before its transcript. If a file
+cannot be removed, the delete raises and can be retried with the same id.
+Run workspaces under `~/.kerkov/workspaces/` are not removed.
+
 ## Ingestion happens in the shared engine
 
 Every tool result is ingested by `_ingest_and_clip` in the

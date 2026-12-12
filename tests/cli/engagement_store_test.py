@@ -1121,6 +1121,129 @@ class DeleteKnowledgeBaseTest(unittest.TestCase):
         finally:
             kb.close()
 
+    def _files_of(self, engagement_id: str):
+        return [
+            self.store_dir / f"{engagement_id}.jsonl",
+            self.store_dir / "usage" / f"{engagement_id}.jsonl",
+            self.store_dir / "index" / f"{engagement_id}.json",
+        ]
+
+    def test_deleting_a_root_removes_its_agent_sub_runs(self):
+        root_id = self._start_root()
+        agent_id = self._start_agent(root_id)
+        nested_id = self._start_agent(agent_id)
+        other_id = self._start_root()
+        self.store.list_engagements(limit=10)
+        doomed = [root_id, agent_id, nested_id]
+        assert all(p.exists() for eid in doomed for p in self._files_of(eid))
+
+        assert self.store.delete_engagement(root_id) is True
+
+        assert not any(p.exists() for eid in doomed for p in self._files_of(eid))
+        listed = [info.id for info in self.store.list_engagements(limit=10)]
+        assert listed == [other_id]
+
+    def test_deleting_an_agent_removes_its_nested_runs_and_their_rows(self):
+        root_id = self._start_root()
+        agent_id = self._start_agent(root_id)
+        nested_id = self._start_agent(agent_id)
+        sibling_id = self._start_agent(root_id)
+        self._seed_kb(root_id, [root_id, agent_id, nested_id, sibling_id])
+
+        self.store.delete_engagement(agent_id)
+
+        listed = {info.id for info in self.store.list_engagements(limit=10)}
+        assert listed == {root_id, sibling_id}
+        kb = EngagementKnowledgeBase(root_id, self.store_dir)
+        try:
+            assert _run(kb.count(agent_id)) == 0
+            assert _run(kb.count(nested_id)) == 0
+            assert _run(kb.count(sibling_id)) == 1
+            assert _run(kb.count(root_id)) == 1
+        finally:
+            kb.close()
+
+    def test_a_locked_knowledge_base_aborts_before_removing_transcripts(self):
+        root_id = self._start_root()
+        agent_id = self._start_agent(root_id)
+        self._seed_kb(root_id, [root_id])
+        self.store.list_engagements(limit=10)
+        kept = [p for eid in (root_id, agent_id) for p in self._files_of(eid)]
+
+        with patch.object(
+            engagement_store_module,
+            "delete_kb_for_root",
+            side_effect=PermissionError("in use"),
+        ):
+            with self.assertRaises(PermissionError):
+                self.store.delete_engagement(root_id)
+
+        assert all(p.exists() for p in kept)
+        assert kb_path_for(self.store_dir, root_id).exists()
+        assert self.store.delete_engagement(root_id) is True
+        assert not any(p.exists() for p in kept)
+
+    def test_a_locked_sidecar_leaves_the_delete_retryable(self):
+        unlink = Path.unlink
+        for locked_run in ("root", "agent"):
+            for sidecar in (1, 2):
+                with self.subTest(locked_run=locked_run, sidecar=sidecar):
+                    root_id = self._start_root()
+                    agent_id = self._start_agent(root_id)
+                    nested_id = self._start_agent(agent_id)
+                    self._seed_kb(root_id, [root_id, agent_id])
+                    self.store.list_engagements(limit=10)
+                    locked_id = {"root": root_id, "agent": agent_id}[locked_run]
+                    locked = self._files_of(locked_id)[sidecar]
+
+                    def _unlink(path: Path, missing_ok: bool = False) -> None:
+                        if path == locked:
+                            raise PermissionError("in use")
+                        unlink(path, missing_ok=missing_ok)
+
+                    with patch.object(Path, "unlink", _unlink):
+                        with self.assertRaises(PermissionError):
+                            self.store.delete_engagement(root_id)
+
+                    assert locked.exists()
+                    assert self._files_of(locked_id)[0].exists()
+                    assert self.store.delete_engagement(root_id) is True
+                    runs = (root_id, agent_id, nested_id)
+                    assert not any(p.exists() for r in runs for p in self._files_of(r))
+
+    def test_deleting_the_selected_root_detaches_the_store(self):
+        root_id = self._start_root()
+        self._start_agent(root_id)
+        self.store.load_engagement(root_id)
+        self.store.delete_engagement(root_id)
+        assert self.store.engagement_id is None
+
+    def test_an_interrupted_delete_detaches_from_a_removed_run(self):
+        root_id = self._start_root()
+        agent_id = self._start_agent(root_id)
+        locked = self._files_of(root_id)[1]
+        unlink = Path.unlink
+
+        def _unlink(path: Path, missing_ok: bool = False) -> None:
+            if path == locked:
+                raise PermissionError("in use")
+            unlink(path, missing_ok=missing_ok)
+
+        with patch.object(Path, "unlink", _unlink):
+            with self.assertRaises(PermissionError):
+                self.store.delete_engagement(root_id)
+
+        assert not self._files_of(agent_id)[0].exists()
+        assert self.store.engagement_id is None
+
+    def test_an_undecodable_transcript_does_not_block_other_deletes(self):
+        root_id = self._start_root()
+        damaged = self.store_dir / "2026-01-01-deadbeef.jsonl"
+        damaged.write_bytes(b'{"type": "metadata", "id": "\xff"}\n')
+
+        assert self.store.delete_engagement(root_id) is True
+        assert damaged.exists()
+
     def _seed_ledger(self, root_id: str, engagement_ids) -> None:
         kb = EngagementKnowledgeBase(root_id, self.store_dir)
         ledger = FindingsLedger(kb)
