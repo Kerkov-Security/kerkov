@@ -5,7 +5,8 @@ Summarizes older messages when token usage approaches the context window limit,
 preserving actionable findings (credentials, IPs, flags, file paths, attack progress).
 
 One compaction runs in a fixed order: evict large tool outputs down to their
-`artifact#N` handles, summarize the reasoning that is left, then — once the
+`artifact#N` handles, summarize the reasoning that is left (in byte-budgeted
+chunks merged back into one summary), then — once the
 summary block outgrows its caps — roll those summaries up. Summaries carry
 `Message.summary_level`, which excludes them from every later compactable range,
 so a summary is never re-summarized as if it were fresh narrative. Being
@@ -64,6 +65,17 @@ class ContextCompactor:
     # rides along outside compaction like the summaries themselves, so it needs
     # its own bound; the newest handles are the ones still worth recalling.
     MAX_INDEXED_ARTIFACTS: int = 60
+
+    # Byte ceiling on the messages one summarizer request reads. Compaction
+    # runs at the threshold, so the compactable range is most of the window;
+    # sending it whole asks for one oversized request squeezed into
+    # `summary_reserve` tokens. This sizes requests only — the trigger stays
+    # the provider's reported usage.
+    SUMMARIZE_CHUNK_BYTES: int = 131072
+
+    # How many chunk summaries one merge request combines. More chunks than
+    # this merge in rounds, so no merge prompt grows with the range.
+    MAX_SUMMARIES_PER_MERGE: int = 4
 
     def __init__(
         self,
@@ -358,8 +370,11 @@ class ContextCompactor:
     ) -> Optional[List[Message]]:
         """Summarize the compactable range, then roll summaries up if they pile.
 
-        Returns a new history list — the input is left untouched — or None if
-        there was nothing to compact. The tracker is not re-estimated here:
+        Each visibility group is summarized in byte-budgeted chunks whose
+        partial summaries merge back into one, so a pass still produces at most
+        one summary per group. Returns a new history list — the input is left
+        untouched — or None if there was nothing to compact. A summarizer
+        failure propagates. The tracker is not re-estimated here:
         compaction only runs straight after a completion, so the next
         `response.usage` corrects the total before the next check.
         """
@@ -383,7 +398,7 @@ class ContextCompactor:
         summaries = []
         for group in self._visibility_groups(messages_to_compact):
             evicted, _ = self.evict_tool_results(group)
-            summary = await summarize_fn(self.build_summarization_prompt(evicted))
+            summary = await self._summarize_in_chunks(evicted, summarize_fn)
             index = self.build_artifact_index(self.collect_artifact_refs(evicted))
             summaries.append(
                 Message(
@@ -406,6 +421,56 @@ class ContextCompactor:
 
         rolled_up = await self.roll_up_summaries(updated_history, summarize_fn)
         return rolled_up or updated_history
+
+    def split_into_chunks(self, messages: List[Message]) -> List[List[Message]]:
+        """Split a range into runs of at most SUMMARIZE_CHUNK_BYTES of content.
+
+        A chunk never starts at a tool result, so a call stays beside the output
+        it produced. A single message larger than the budget gets a chunk of its
+        own, since splitting text mid-message would garble it for the model.
+        """
+        chunks: List[List[Message]] = []
+        current: List[Message] = []
+        current_bytes = 0
+        for message in messages:
+            size = len((message.content or "").encode("utf-8"))
+            if (
+                current
+                and message.role != "tool"
+                and current_bytes + size > self.SUMMARIZE_CHUNK_BYTES
+            ):
+                chunks.append(current)
+                current = []
+                current_bytes = 0
+            current.append(message)
+            current_bytes += size
+        if current:
+            chunks.append(current)
+        return chunks
+
+    async def _summarize_in_chunks(
+        self, messages: List[Message], summarize_fn: AsyncSummarizeFn
+    ) -> str:
+        """Summarize each chunk, then merge the partial summaries into one."""
+        partials = [
+            await summarize_fn(self.build_summarization_prompt(chunk))
+            for chunk in self.split_into_chunks(messages)
+        ]
+        if len(partials) > 1:
+            logger.info("Merging %d chunk summaries", len(partials))
+        while len(partials) > 1:
+            merged = []
+            for first in range(0, len(partials), self.MAX_SUMMARIES_PER_MERGE):
+                batch = partials[first : first + self.MAX_SUMMARIES_PER_MERGE]
+                if len(batch) == 1:
+                    merged.append(batch[0])
+                    continue
+                prompt = self.build_rollup_prompt(
+                    [Message(role="assistant", content=text) for text in batch]
+                )
+                merged.append(await summarize_fn(prompt))
+            partials = merged
+        return partials[0]
 
     async def roll_up_summaries(
         self,

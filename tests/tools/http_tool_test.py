@@ -442,7 +442,43 @@ class RedactionTest(unittest.TestCase):
 
         all_logs = "\n".join(captured.output)
         self.assertNotIn("supersecretvalue9999", all_logs)
-        self.assertIn("****", all_logs)
+        self.assertIn("Authorization", all_logs)
+
+    def test_no_header_query_url_or_body_value_reaches_any_log(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, text="ok")
+
+        tool = HTTPTool({})
+        with self.assertLogs(level=logging.INFO) as captured:
+            with patch(
+                "httpx.AsyncClient", side_effect=_build_mock_async_client(handler)
+            ):
+                _run(
+                    tool.execute(
+                        {
+                            "method": "POST",
+                            "url": "https://user:pw-secret@example.com:8443/hook/"
+                            "path-secret?token=url-secret",
+                            "headers": {"X-Session": "header-secret"},
+                            "params": {"api_key": "query-secret"},
+                            "json": {"password": "body-secret"},
+                        }
+                    )
+                )
+
+        all_logs = "\n".join(captured.output)
+        for secret in (
+            "pw-secret",
+            "path-secret",
+            "url-secret",
+            "header-secret",
+            "query-secret",
+            "body-secret",
+        ):
+            self.assertNotIn(secret, all_logs)
+        self.assertIn("POST https://example.com:8443", all_logs)
+        self.assertIn("X-Session", all_logs)
+        self.assertIn("api_key", all_logs)
 
 
 class ErrorPathTest(unittest.TestCase):

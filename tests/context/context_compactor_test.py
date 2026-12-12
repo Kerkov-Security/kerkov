@@ -432,6 +432,86 @@ class CompactTest(unittest.TestCase):
         self.assertEqual([id(m) for m in history], original_ids)
 
 
+class ChunkedSummarizationTest(unittest.TestCase):
+    """A large range is summarized in budgeted chunks merged into one summary."""
+
+    def _compactor(self, chunk_bytes: int) -> ContextCompactor:
+        compactor = _make_compactor(_tracker_at(900))
+        compactor.SUMMARIZE_CHUNK_BYTES = chunk_bytes
+        return compactor
+
+    def test_split_respects_the_budget_and_keeps_tool_results_with_their_call(self):
+        compactor = self._compactor(20)
+        messages = [
+            Message(role="user", content="u" * 10),
+            Message(role="assistant", content="a" * 8),
+            _tool_message("t" * 15),
+            _tool_message("t" * 15),
+            Message(role="assistant", content="b" * 30),
+            Message(role="user", content="c" * 5),
+        ]
+
+        chunks = compactor.split_into_chunks(messages)
+
+        self.assertEqual([len(chunk) for chunk in chunks], [4, 1, 1])
+        self.assertTrue(all(chunk[0].role != "tool" for chunk in chunks))
+        self.assertEqual([m for chunk in chunks for m in chunk], messages)
+
+    def test_range_within_budget_is_one_request(self):
+        summarize = AsyncMock(return_value="S")
+
+        _run(self._compactor(1 << 20).compact(_create_history(14), summarize))
+
+        self.assertEqual(summarize.await_count, 1)
+
+    def test_chunks_are_summarized_separately_then_merged(self):
+        history = _create_history(14)
+        for index, message in enumerate(history[1:8], start=1):
+            message.content = f"M{index} artifact#{index} " + "x" * 40
+        prompts = []
+
+        async def summarize(prompt):
+            prompts.append(prompt)
+            if prompt.startswith("Merge"):
+                return "MERGED"
+            return f"PART{len(prompts)}"
+
+        updated = _run(self._compactor(120).compact(history, summarize))
+
+        summaries = [m for m in updated if m.summary_level is not None]
+        self.assertEqual(len(summaries), 1)
+        self.assertEqual(summaries[0].summary_level, 1)
+        self.assertIn("MERGED", summaries[0].content)
+        for ref in range(1, 8):
+            self.assertIn(f"artifact#{ref}", summaries[0].content)
+        chunk_prompts = [p for p in prompts if not p.startswith("Merge")]
+        self.assertGreater(len(chunk_prompts), 1)
+        self.assertTrue(all("M1 " not in p for p in chunk_prompts[1:]))
+        merge_prompts = [p for p in prompts if p.startswith("Merge")]
+        self.assertEqual(len(merge_prompts), 1)
+        for index in range(1, len(chunk_prompts) + 1):
+            self.assertIn(f"PART{index}", merge_prompts[0])
+
+    def test_many_chunks_merge_in_bounded_rounds(self):
+        history = _create_history(16)
+        for message in history[1:10]:
+            message.content = "x" * 50
+        merge_sizes = []
+
+        async def summarize(prompt):
+            if prompt.startswith("Merge"):
+                merge_sizes.append(prompt.count("[SUMMARY "))
+                return "MERGED"
+            return "PART"
+
+        compactor = self._compactor(50)
+        compactor.MAX_SUMMARIES_PER_MERGE = 3
+        updated = _run(compactor.compact(history, summarize))
+
+        self.assertEqual(merge_sizes, [3, 3, 3, 3])
+        self.assertEqual(len([m for m in updated if m.summary_level]), 1)
+
+
 class SummaryExclusionTest(unittest.TestCase):
     """Summaries are marked and skipped, so they are never re-summarized."""
 

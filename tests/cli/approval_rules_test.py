@@ -3,8 +3,9 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from kerkov.core.approval_scope import ApprovalScope, exact_pattern
 from kerkov.core.run_workspace import reset_current_workspace, set_current_workspace
 from kerkov.core.session.approval_rules import (
     ApprovalRule,
@@ -441,6 +442,17 @@ class AppendRuleToFileTest(unittest.TestCase):
             [(r.action, r.params.get("command")) for r in engine.file_rules],
             [("deny", "*10.0.0.1*"), ("allow", "nmap *"), ("allow", "whoami")],
         )
+
+    def test_line_endings_are_kept(self):
+        for newline in (b"\n", b"\r\n"):
+            original = b"# mine" + newline + b"rules:" + newline + b"- allow: read({})"
+            with self.subTest(newline=newline), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "approvals.yaml"
+                path.write_bytes(original + newline)
+                append_rule_to_file(path, self._allow_rule("exec", command="id"))
+                raw = path.read_bytes()
+                self.assertTrue(raw.startswith(original + newline))
+                self.assertEqual(raw.count(b"\n"), raw.count(newline))
 
     def test_layouts_without_a_block_list_still_gain_the_rule(self):
         for original in (
@@ -933,7 +945,7 @@ class ExactRuleDefaultsTest(unittest.TestCase):
         return self.engine.evaluate_call(ExecTool(), {**self.call, **changes})
 
     def test_rule_records_defaults_but_not_volatile_params(self):
-        self.assertEqual(self.rule.params["workdir"], "None")
+        self.assertIsNone(self.rule.params["workdir"])
         self.assertEqual(self.rule.params["stdio"], "auto")
         self.assertNotIn("timeout", self.rule.params)
         self.assertNotIn("no_output_timeout", self.rule.params)
@@ -957,6 +969,17 @@ class ExactRuleDefaultsTest(unittest.TestCase):
             engine.evaluate_call(ExecTool(), {**self.call, "workdir": "/tmp/other"})
         )
 
+    def test_a_null_default_and_a_directory_named_none_are_different_calls(self):
+        named = {**self.call, "workdir": "None"}
+        for approved, other in ((self.call, named), (named, self.call)):
+            rule = exact_allow_rule(ExecTool(), approved)
+            with self.subTest(rule=rule), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "approvals.yaml"
+                append_rule_to_file(path, rule)
+                engine = ApprovalRulesEngine.from_file(path)
+                self.assertEqual(engine.evaluate_call(ExecTool(), approved), "allow")
+                self.assertIsNone(engine.evaluate_call(ExecTool(), other))
+
     def test_rules_naming_only_some_fields_still_match_partially(self):
         engine = ApprovalRulesEngine(
             file_rules=parse_rules([{"allow": "exec({'command': 'python *'})"}])
@@ -979,3 +1002,39 @@ class GlobCaseTest(unittest.TestCase):
         rule = ApprovalRule(action="deny", tool="exec", params={"command": "curl *"})
         with patch("fnmatch.os.path.normcase", side_effect=str.lower):
             self.assertTrue(_rule_matches(rule, "exec", {"command": "CURL x"}))
+
+
+class TypedRuleValueTest(unittest.TestCase):
+    """Allow rules compare types; denies keep comparing text."""
+
+    def _matches(self, action, pattern, value):
+        rule = ApprovalRule(action=action, tool="t", params={"x": pattern})
+        return _rule_matches(rule, "t", {"x": value})
+
+    def test_allow_literal_matches_only_its_own_type(self):
+        values = [None, True, False, 1, 0, 30, ["a"], "None", "True", "1", "['a']"]
+        for approved in values:
+            for value in values:
+                with self.subTest(approved=approved, value=value):
+                    same = type(approved) is type(value) and approved == value
+                    self.assertEqual(
+                        self._matches("allow", exact_pattern(approved), value), same
+                    )
+
+    def test_allow_wildcards_still_match_any_type(self):
+        for pattern in ("*", "re:.*"):
+            for value in (None, True, 30, "text"):
+                with self.subTest(pattern=pattern, value=value):
+                    self.assertTrue(self._matches("allow", pattern, value))
+
+    def test_deny_compares_text_in_both_directions(self):
+        self.assertTrue(self._matches("deny", "True", True))
+        self.assertTrue(self._matches("deny", True, "True"))
+        self.assertTrue(self._matches("deny", None, None))
+
+    def test_a_value_the_rules_file_cannot_hold_offers_no_saved_rule(self):
+        tool = MagicMock()
+        tool.name = "t"
+        tool.approval_scope.return_value = ApprovalScope.whole_tool()
+        tool.get_params_class.side_effect = TypeError
+        self.assertIsNone(exact_allow_rule(tool, {"x": float("inf")}))

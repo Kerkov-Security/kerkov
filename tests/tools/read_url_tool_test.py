@@ -385,7 +385,7 @@ class ReadUrlExtractionTest(unittest.TestCase):
                 "httpx.AsyncClient",
                 side_effect=_create_mock_async_client(_create_mock_html_response),
             ),
-            patch("kerkov.tools.read_url_tool.bare_extraction", return_value=document),
+            patch("trafilatura.bare_extraction", return_value=document),
         ):
             result = asyncio.run(
                 ReadUrlTool(config=_create_mock_config()).execute({"url": _URL})
@@ -615,7 +615,7 @@ class ReadUrlErrorTest(unittest.TestCase):
                         ),
                     ),
                     patch(
-                        "kerkov.tools.read_url_tool.bare_extraction",
+                        "trafilatura.bare_extraction",
                         **outcome,
                     ),
                 ):

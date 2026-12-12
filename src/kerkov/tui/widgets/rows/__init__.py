@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Optional
 
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Markdown, Static
-from textual.widgets.markdown import MarkdownStream
 
 from kerkov.tui.runtime.console import markup_text
 from kerkov.tui.runtime.store import (
@@ -18,6 +18,10 @@ from kerkov.tui.runtime.store import (
     TurnFooterRow,
     UserRow,
 )
+from kerkov.tui.widgets.rows.markdown import drain, markdown_parser, stream_split
+
+STREAM_MIN_INTERVAL = 0.05
+STREAM_BACKOFF = 2.0
 
 
 class UserMessageRow(Static):
@@ -41,9 +45,10 @@ class UserMessageRow(Static):
 class AssistantMessageRow(Vertical):
     """Plain Markdown, rendered live while it streams.
 
-    Deltas go through `MarkdownStream`, which batches fragments that arrive
-    faster than the widget redraws. The completed response text then replaces
-    the preview, since it is authoritative.
+    Deltas are batched and spread over several Markdown widgets (see
+    `stream_split`), so a long reply does not re-render from its start on
+    every delta. The completed response text then replaces the preview, since
+    it is authoritative.
     """
 
     DEFAULT_CSS = """
@@ -55,6 +60,9 @@ class AssistantMessageRow(Vertical):
         margin: 0;
         padding: 0 1;
         background: transparent;
+    }
+    AssistantMessageRow MarkdownFence:light {
+        background: $panel;
     }
     AssistantMessageRow .assistant-note {
         color: $text-muted;
@@ -73,10 +81,14 @@ class AssistantMessageRow(Vertical):
         self._queue: Optional["asyncio.Queue[Optional[str]]"] = None
         self._pump: Optional["asyncio.Task[None]"] = None
         self._shown = row.text
+        # The text in the last Markdown widget, which the next delta extends.
+        self._tail = row.text
+        # A stream split without a blank line leaves a block divided in two.
+        self._divided = False
         self._pending_final: Optional[str] = None
 
     def compose(self) -> ComposeResult:
-        yield Markdown(self.row.text)
+        yield Markdown(self.row.text, parser_factory=markdown_parser)
         yield Static("interrupted", classes="assistant-note")
 
     def on_mount(self) -> None:
@@ -86,7 +98,12 @@ class AssistantMessageRow(Vertical):
 
     @property
     def markdown(self) -> Markdown:
-        return self.query_one(Markdown)
+        """The first Markdown widget; a streamed reply may have more."""
+        return self.query(Markdown).first()
+
+    @property
+    def markdown_widgets(self) -> list[Markdown]:
+        return list(self.query(Markdown))
 
     @property
     def streaming(self) -> bool:
@@ -94,20 +111,46 @@ class AssistantMessageRow(Vertical):
 
     def _start_stream(self) -> None:
         self._queue = asyncio.Queue()
-        stream = Markdown.get_stream(self.markdown)
-        self._pump = asyncio.create_task(self._run_stream(stream, self._queue))
+        self._pump = asyncio.create_task(self._run_stream(self._queue))
 
-    async def _run_stream(
-        self, stream: MarkdownStream, queue: "asyncio.Queue[Optional[str]]"
-    ) -> None:
-        try:
-            while (fragment := await queue.get()) is not None:
-                await stream.write(fragment)
-                self._shown += fragment
-        finally:
-            await stream.stop()
-        if self._pending_final is not None:
-            await self._show(self._pending_final)
+    async def _run_stream(self, queue: "asyncio.Queue[Optional[str]]") -> None:
+        # Appends are spaced by a multiple of what the last one cost, which
+        # bounds the share of the shared event loop that rendering takes.
+        finished = False
+        while not finished:
+            batch, finished = await drain(queue)
+            if batch:
+                started = time.monotonic()
+                await self._append(batch)
+                cost = time.monotonic() - started
+                if not finished:
+                    await asyncio.sleep(max(STREAM_MIN_INTERVAL, cost * STREAM_BACKOFF))
+        final = self._pending_final
+        if final is None and self._divided:
+            final = self._shown
+        if final is not None:
+            await self._show(final)
+
+    async def _append(self, batch: str) -> None:
+        if not self.is_attached:
+            # Dropped from the window or cleared while the reply streamed.
+            return
+        text = self._tail + batch
+        split = stream_split(text, len(self._tail))
+        current = self.markdown_widgets[-1]
+        if split is None:
+            await current.append(batch)
+            self._tail = text
+        else:
+            cut, clean = split
+            if cut > len(self._tail):
+                await current.append(text[len(self._tail) : cut])
+            following = Markdown(parser_factory=markdown_parser)
+            await self.mount(following, before=self.query_one(".assistant-note"))
+            self._tail = text[cut:]
+            await following.append(self._tail)
+            self._divided = self._divided or not clean
+        self._shown += batch
 
     def append_delta(self, text: str) -> None:
         if self._queue is not None:
@@ -130,7 +173,12 @@ class AssistantMessageRow(Vertical):
     async def _show(self, text: str) -> None:
         self._pending_final = None
         self._shown = text
-        await self.markdown.update(text)
+        self._tail = text
+        self._divided = False
+        first, *rest = self.markdown_widgets
+        if rest:
+            await self.remove_children(rest)
+        await first.update(text)
 
     async def wait_idle(self) -> None:
         """Let a running stream drain (tests and resizes)."""
@@ -218,6 +266,9 @@ class AgentReportRow(Vertical):
         padding: 0;
         background: transparent;
     }
+    AgentReportRow MarkdownFence:light {
+        background: $panel;
+    }
     """
 
     def __init__(self, row: ReportRow) -> None:
@@ -231,4 +282,4 @@ class AgentReportRow(Vertical):
             markup=False,
         )
         _, _, body = self.row.text.partition("\n")
-        yield Markdown(body)
+        yield Markdown(body, parser_factory=markdown_parser)

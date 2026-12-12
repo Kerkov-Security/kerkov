@@ -12,11 +12,13 @@ Rule syntax in YAML:
 
 Only the fields listed in the rule dict need to match; extra params on the
 actual call are ignored (partial match). Patterns are glob by default; prefix
-a value with ``re:`` to use a regular expression instead.
+a value with ``re:`` to use a regular expression instead. An unquoted value
+(``None``, ``True``, ``30``) in an allow rule matches only that typed value.
 """
 
 import ast
 import fnmatch
+import json
 import os
 import re
 import tempfile
@@ -35,7 +37,7 @@ from typing import (
 import yaml
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from kerkov.core.approval_scope import escape_glob_literal, split_approval_url
+from kerkov.core.approval_scope import exact_pattern, split_approval_url
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.run_workspace import get_current_workspace, resolve_file_path
 
@@ -76,12 +78,14 @@ def _find_project_root(start_dir: Path) -> Optional[Path]:
 
 
 class ApprovalRule(BaseModel):
+    """One rule; string params are patterns, other values are typed literals."""
+
     action: RuleAction
     tool: str
-    params: Dict[str, str]
+    params: Dict[str, Any]
 
 
-def _parse_rule_string(rule_string: str) -> Tuple[str, Dict[str, str]]:
+def _parse_rule_string(rule_string: str) -> Tuple[str, Dict[str, Any]]:
     """Parse ``tool_name({'field': 'pattern', ...})`` into ``(tool_name, params)``."""
     rule_string = rule_string.strip()
     try:
@@ -110,7 +114,7 @@ def _parse_rule_string(rule_string: str) -> Tuple[str, Dict[str, str]]:
             f"Expected dict in rule params, got {type(parsed).__name__}: {rule_string!r}"
         )
 
-    return tool_name, {k: str(v) for k, v in parsed.items()}
+    return tool_name, parsed
 
 
 def parse_rules(rules_data: List[Any]) -> List[ApprovalRule]:
@@ -150,6 +154,33 @@ def _field_matches(pattern: str, value: Any, action: RuleAction) -> bool:
     return fnmatch.fnmatchcase(value_str, pattern)
 
 
+def _has_wildcard(pattern: str) -> bool:
+    if pattern.startswith("re:"):
+        return True
+    unescaped = re.sub(r"\[[*?\[\]]\]", "", pattern)
+    return any(character in unescaped for character in "*?[")
+
+
+def _same_typed_value(expected: Any, value: Any) -> bool:
+    """Compare as JSON, where `1`, `true`, `"1"` and `null` all differ."""
+    try:
+        return json.dumps(expected, sort_keys=True) == json.dumps(value, sort_keys=True)
+    except (TypeError, ValueError):
+        return False
+
+
+def _allow_types_match(pattern: Any, value: Any) -> bool:
+    """Whether an allow rule's value may be compared with this argument at all.
+
+    Text with no wildcard names one string, so it must not grant a null, number
+    or boolean that merely prints the same: a `workdir` of None and a directory
+    called "None" are different calls.
+    """
+    if not isinstance(pattern, str):
+        return _same_typed_value(pattern, value)
+    return isinstance(value, str) or _has_wildcard(pattern)
+
+
 def _rule_matches(rule: ApprovalRule, tool_name: str, params: Dict[str, Any]) -> bool:
     if rule.tool != tool_name:
         return False
@@ -157,6 +188,12 @@ def _rule_matches(rule: ApprovalRule, tool_name: str, params: Dict[str, Any]) ->
         if field not in params:
             return False
         value = params[field]
+        # Denies keep comparing text, so a type mismatch cannot sidestep one.
+        if rule.action == "allow":
+            if not _allow_types_match(pattern, value):
+                return False
+            if not isinstance(pattern, str):
+                continue
         candidates = [str(value)]
         try:
             if tool_name in {"read", "write"} and field == "file_path":
@@ -176,7 +213,8 @@ def _rule_matches(rule: ApprovalRule, tool_name: str, params: Dict[str, Any]) ->
         if rule.action == "deny":
             candidates.append(str(value))
         if not any(
-            _field_matches(pattern, candidate, rule.action) for candidate in candidates
+            _field_matches(str(pattern), candidate, rule.action)
+            for candidate in candidates
         ):
             return False
     return True
@@ -258,22 +296,25 @@ def exact_allow_rule(
 ) -> Optional[ApprovalRule]:
     """Build an allow rule matching only this call, minus its volatile params.
 
-    Omitted params are pinned to their defaults (see `with_param_defaults`).
+    Omitted params are pinned to their defaults (see `with_param_defaults`), and
+    non-string values keep their type. Returns None when a value has no literal
+    form the rules file could be read back from, such as infinity.
     A tool may also substitute a value via ``exact_overrides`` — used for a
     parameter that identifies the call but carries a secret inside it.
     """
     scope = tool.approval_scope(params)
     if not scope.saveable:
         return None
-    return ApprovalRule(
-        action="allow",
-        tool=tool.name,
-        params={
-            k: scope.exact_overrides.get(k, escape_glob_literal(v))
-            for k, v in with_param_defaults(tool, params).items()
-            if k not in scope.volatile_params
-        },
-    )
+    pinned = {
+        k: scope.exact_overrides.get(k, exact_pattern(v))
+        for k, v in with_param_defaults(tool, params).items()
+        if k not in scope.volatile_params
+    }
+    try:
+        json.dumps(pinned, allow_nan=False)
+    except (TypeError, ValueError):
+        return None
+    return ApprovalRule(action="allow", tool=tool.name, params=pinned)
 
 
 def broad_allow_rule(
@@ -442,7 +483,7 @@ def _approval_source_exists(source: Any) -> bool:
     return False
 
 
-def _format_rule_string(tool: str, params: Dict[str, str]) -> str:
+def _format_rule_string(tool: str, params: Dict[str, Any]) -> str:
     """Format a rule into ``tool({'key': 'value'})`` notation for YAML storage."""
     sorted_params = {k: params[k] for k in sorted(params)}
     return f"{tool}({sorted_params!r})"
@@ -456,7 +497,11 @@ def append_rule_to_file(path: Path, rule: ApprovalRule) -> None:
     cannot be appended to as text (a flow-style list, or a key after `rules`)
     is re-serialized, which drops its comments.
     """
-    raw = path.read_text(encoding="utf-8", newline="") if path.exists() else ""
+    raw = ""
+    if path.exists():
+        # `Path.read_text` only takes `newline` from Python 3.13.
+        with path.open(encoding="utf-8", newline="") as fh:
+            raw = fh.read()
     newline = "\r\n" if "\r\n" in raw else "\n"
     text = raw.replace("\r\n", "\n")
     try:

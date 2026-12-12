@@ -15,6 +15,11 @@ def escape_glob_literal(value: Any) -> str:
     return re.sub(r"([*?\[\]])", r"[\1]", str(value))
 
 
+def exact_pattern(value: Any) -> Any:
+    """Return the rule value matching only `value`, keeping a non-string's type."""
+    return escape_glob_literal(value) if isinstance(value, str) else value
+
+
 def split_approval_url(url: str) -> SplitResult:
     """Parse an HTTP URL with a credential-free authority for rule matching.
 
@@ -42,7 +47,7 @@ class ApprovalScope(BaseModel):
     cannot simply be dropped. Override values are patterns: escape them.
     """
 
-    broad_params: Optional[Dict[str, str]] = None
+    broad_params: Optional[Dict[str, Any]] = None
     volatile_params: FrozenSet[str] = frozenset()
     exact_overrides: Dict[str, str] = {}
     # Disable saved grants for invalid targets or mutable executable inputs.
@@ -79,7 +84,7 @@ class ApprovalScope(BaseModel):
     @classmethod
     def matching(
         cls,
-        patterns: Mapping[str, str],
+        patterns: Mapping[str, Any],
         *,
         volatile: Iterable[str] = (),
         exact_overrides: Optional[Mapping[str, str]] = None,
@@ -100,7 +105,7 @@ class ApprovalScope(BaseModel):
         volatile: Iterable[str] = (),
     ) -> "ApprovalScope":
         """Offer the named discriminating fields, dropping every other argument."""
-        kept = {f: escape_glob_literal(params[f]) for f in fields if f in params}
+        kept = {f: exact_pattern(params[f]) for f in fields if f in params}
         if not kept:
             return cls.exact_only(volatile=volatile)
         return cls.matching(kept, volatile=volatile)
