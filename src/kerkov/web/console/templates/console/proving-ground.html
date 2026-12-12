@@ -1,0 +1,35 @@
+<div class="lab-sources">
+  <section class="integration-row" id="vulnhub" aria-labelledby="vulnhub-title">
+    <div>
+      <h3 id="vulnhub-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M7 21h10"/></svg>
+        Virtual Machines <span>VulnHub</span>
+      </h3>
+      <p>Search by machine or author. Queries go to VulnHub.</p>
+    </div>
+    <div class="lab-actions">
+      <button id="vh-open" class="inventory-button inventory-primary" aria-expanded="false" aria-controls="vh-browser" disabled>Browse machines</button>
+      <button id="vh-add" class="inventory-button" disabled>Add existing VM</button>
+    </div>
+  </section>
+  <section class="integration-row" id="vulhub" aria-labelledby="vulhub-title">
+    <div>
+      <h3 id="vulhub-title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></svg>
+        Container Labs <span>Vulhub</span>
+      </h3>
+      <p>Filter the public index locally by software, CVE or category.</p>
+    </div>
+    <div class="lab-actions">
+      <button id="vl-open" class="inventory-button inventory-primary" aria-expanded="false" aria-controls="vl-browser" disabled>Browse labs</button>
+      <button id="vl-add" class="inventory-button" disabled>Add existing lab</button>
+    </div>
+  </section>
+</div>
+<p id="vh-access" class="inventory-hint" role="status" hidden></p>
+<section id="vh-saved" aria-labelledby="lab-list-title" hidden>
+  <h3 id="lab-list-title">My Labs</h3>
+  <div id="vh-machines"></div>
+</section>
+{% include "console/lab-browser.html" with prefix="vh" source="VulnHub" hint="machine name or author" only %}
+{% include "console/lab-browser.html" with prefix="vl" source="Vulhub" hint="software, CVE or category" only %}
