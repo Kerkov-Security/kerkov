@@ -108,7 +108,7 @@ class InventoryPanel {
     this.el("inventory-evidence-open").addEventListener("click", () => this.openEvidence());
     this.profile = new ResourceProfile(this);
     this.compliance = new HostCompliance(this);
-    this.vulnhub = new VulnHubPanel(this);
+    this.provingGround = new ProvingGroundPanel(this);
     document.getElementById("inventory-profile-open").addEventListener("click", () => this.profile.openResource(this.selectedId));
   }
 
@@ -264,7 +264,7 @@ class InventoryPanel {
     this.onSnapshot(payload);
     this.profile.snapshot();
     this.compliance.snapshot();
-    this.vulnhub.snapshot();
+    this.provingGround.snapshot();
     if (save?.entryId) save.onSaved?.(save.entryId);
   }
 
@@ -285,7 +285,7 @@ class InventoryPanel {
     this.available = false;
     this.availabilityDetail = "Loading inventory…";
     this.entries.clear();
-    this.vulnhub.snapshot();
+    this.provingGround.snapshot();
     this.selectedId = null;
     this.editing = null;
     this.evidence = null;
@@ -441,7 +441,7 @@ class InventoryPanel {
       this.el(`inventory-${field}`).value = field === "tags" ? (values.tags || []).join(", ") : values[field] || "";
     }
     this.el("inventory-more-details").open = !!(values.environment || values.tags?.length || values.notes);
-    this.vulnhub.syncProgress();
+    this.provingGround.syncProgress();
     this.el("inventory-form-error").hidden = true;
     this.setText("inventory-form-heading", entry ? "Edit resource" : "Add resource");
     this.renderValueHint();
@@ -526,7 +526,7 @@ class InventoryPanel {
   renderControls() {
     this.profile?.setState();
     this.compliance?.setState();
-    this.vulnhub?.setState();
+    this.provingGround?.setState();
     const writable = this.canWrite();
     this.el("inventory-add").disabled = !writable;
     this.el("inventory-edit").disabled = !writable;

@@ -1005,8 +1005,8 @@ function handleSocketEvent(data) {
   }
   inventoryPanel.compliance.handleEvent(data.type, payload);
 
-  if (data.type.startsWith("vulnhub.")) {
-    inventoryPanel.vulnhub.handleEvent(data.type, payload);
+  if (data.type.startsWith("vulnhub.") || data.type.startsWith("vulhub.")) {
+    inventoryPanel.provingGround.handleEvent(data.type, payload);
     return;
   }
   if (data.type.startsWith("htb.")) {

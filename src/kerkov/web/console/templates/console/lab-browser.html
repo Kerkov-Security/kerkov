@@ -1,0 +1,30 @@
+<section id="{{ prefix }}-browser" class="lab-browser" aria-label="{{ source }} catalog" hidden>
+  <form id="{{ prefix }}-search" class="lab-actions" role="search" aria-label="{{ source }}">
+    <input id="{{ prefix }}-query" type="search" maxlength="100" aria-label="Search {{ source }} by {{ hint|lower }}" placeholder="{{ hint }}" autocomplete="off">
+    <button class="inventory-button inventory-primary" disabled>Search</button>
+  </form>
+  <p id="{{ prefix }}-status" class="lab-status" role="status"></p>
+  <div id="{{ prefix }}-list">
+    <div id="{{ prefix }}-results" class="lab-results"></div>
+    <div id="{{ prefix }}-pages" class="lab-actions lab-pages" hidden>
+      <button class="inventory-button" id="{{ prefix }}-prev">Previous</button>
+      <span id="{{ prefix }}-page"></span>
+      <button class="inventory-button" id="{{ prefix }}-next">Next</button>
+    </div>
+  </div>
+  <div id="{{ prefix }}-detail" hidden>
+    <button class="inventory-link" id="{{ prefix }}-back">← Back to results</button>
+    <h3 id="{{ prefix }}-name" tabindex="-1"></h3>
+    <dl id="{{ prefix }}-fields"></dl>
+    {% if source == "VulnHub" %}
+      <p>Published checksums help detect transfer errors. They do not establish that a VM is safe. Keep lab VMs on an isolated network.</p>
+      <div class="lab-actions">
+        <button id="vh-register" class="inventory-button inventory-primary" disabled>Add local VM to engagement</button>
+        <a id="vh-source" target="_blank" rel="noopener noreferrer">View on VulnHub ↗</a>
+      </div>
+    {% else %}
+      <p>Use the address of an existing, isolated lab. Kerkov saves the details without starting a container.</p>
+      <button id="vl-register" class="inventory-button inventory-primary" disabled>Add local lab to engagement</button>
+    {% endif %}
+  </div>
+</section>

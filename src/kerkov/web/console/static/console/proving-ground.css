@@ -1,0 +1,120 @@
+#proving-ground-view { overflow-wrap: anywhere; }
+
+.lab-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 12px;
+}
+
+.lab-sources .integration-row {
+  align-content: space-between;
+  padding: 18px;
+  gap: 16px;
+  min-width: 0;
+}
+
+.lab-sources h3, .lab-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.lab-sources svg, .lab-progress { color: var(--accent); }
+#vulhub svg { color: var(--violet); }
+
+.lab-sources h3 span, .lab-kind {
+  color: var(--muted);
+  font: 11px/1.5 var(--mono);
+}
+
+.lab-sources h3 span {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+
+.lab-sources .integration-row:has([aria-expanded="true"]) {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+}
+
+#vh-machines {
+  display: grid;
+  gap: 6px;
+}
+
+#vh-machines button {
+  flex-wrap: wrap;
+  text-align: left;
+  justify-content: flex-start;
+  gap: 8px 14px;
+  min-width: 0;
+}
+
+.lab-identity {
+  display: grid;
+  flex: 1 1 180px;
+  min-width: 0;
+  gap: 2px;
+}
+
+.lab-identity span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.lab-browser {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-top: 16px;
+  background: var(--panel);
+  font-size: 13px;
+}
+
+.lab-browser input {
+  min-width: 0;
+  flex: 1 1 160px;
+  color: var(--text);
+  background: var(--panel-soft);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 11px;
+}
+
+.lab-status:not(:empty) { margin: 12px 0; }
+
+.lab-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 8px;
+}
+
+.lab-results button {
+  flex-direction: column;
+  align-items: start;
+  justify-content: flex-start;
+  min-width: 0;
+  text-align: left;
+  padding: 14px;
+  font-size: 13px;
+}
+
+.lab-browser span, .lab-browser p, .lab-browser dt {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.lab-pages { margin-top: 12px; justify-content: space-between; }
+#vh-source { color: var(--accent); }
+.lab-browser dl {
+  display: grid;
+  grid-template-columns: minmax(70px, 22%) 1fr;
+  gap: 8px 14px;
+}
+
+.lab-browser dd { margin: 0; font: 12px/1.6 var(--mono); }
