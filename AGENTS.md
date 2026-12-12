@@ -318,7 +318,10 @@ tool-execution loop with operator approval.
 
 - `EngagementStore` (`core/engagement/`) persists transcripts as JSONL under
   `~/.kerkov/engagements/`. Preserve metadata compatibility and
-  provider-specific raw message blocks on save/resume. `--continue` resumes the
+  provider-specific raw message blocks on save/resume. Transcripts are
+  append-only: settings changes append `metadata_update` lines that readers fold
+  over the line-1 header; only compaction rewrites, atomically. Loading skips a
+  torn line with a warning. `--continue` resumes the
   latest conversation; `--resume <id>` selects one. Resume preserves the active
   provider/model, validates saved settings and history against the model context
   window minus output reserve *before* retiring the current session, and guards

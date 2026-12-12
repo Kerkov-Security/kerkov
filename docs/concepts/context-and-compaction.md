@@ -195,7 +195,10 @@ hierarchy.
 
 Compaction is not just an in-memory trim. `_check_compaction` calls
 `override_engagement_messages`, which **rewrites the engagement JSONL with the
-compacted history** — the pre-compaction transcript is gone from disk. This is the
+compacted history** — the pre-compaction transcript is gone from disk. The rewrite
+folds any appended `metadata_update` lines into a fresh header and replaces the
+file atomically (temporary file plus `os.replace`); it is the only write that
+does not append, and it leaves the `usage/` sidecars untouched. This is the
 point: `Message` carries persisted provenance fields so a compacted state
 survives a `/resume`.
 
