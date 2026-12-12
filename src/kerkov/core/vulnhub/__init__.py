@@ -1,0 +1,1 @@
+"""Public VulnHub catalog metadata."""
