@@ -20,6 +20,7 @@ const ctfStartButton = document.querySelector("#ctf-start");
 const ctfStopButton = document.querySelector("#ctf-stop");
 const expandToggle = document.querySelector("#expand-toggle");
 const agentsPanel = new AgentsPanel({ send: sendSocketEvent, requestId: createMessageId });
+const vulnhub = new VulnHubPanel({ send: sendSocketEvent, requestId: createMessageId });
 const htbSettings = new HTBSettings({ send: sendSocketEvent, requestId: createMessageId });
 const mcpPanel = new McpPanel({ send: sendSocketEvent, requestId: createMessageId });
 const commandSuggestions = new CommandSuggestions({
@@ -731,6 +732,7 @@ function socketIsOpen() {
 function syncControls() {
   const connected = socketIsOpen() && sessionReady;
   htbSettings.setConnected(connected);
+  vulnhub.setConnected(connected);
   mcpPanel.setConnected(connected);
   engagementPanel.setState({ connected, blocked: busy || inventoryPanel.saving || providerPanel.switching || providerPanel.saving ||
     Array.from(agentsPanel.agents.values()).some((agent) => agentsPanel.isActive(agent)) });
@@ -1005,6 +1007,10 @@ function handleSocketEvent(data) {
   }
   inventoryPanel.compliance.handleEvent(data.type, payload);
 
+  if (data.type.startsWith("vulnhub.")) {
+    vulnhub.handleEvent(data.type, payload);
+    return;
+  }
   if (data.type.startsWith("htb.")) {
     htbSettings.handleEvent(data.type, payload);
     return;

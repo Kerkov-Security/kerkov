@@ -180,6 +180,21 @@ update or remove that override and restart Kerkov before saving a different toke
 Opening the dialog reports whether a token is configured; verifying it again
 checks whether HTB still accepts it.
 
+## Browsing VulnHub
+
+Open **Workflows → CTF → VulnHub → Browse machines** to see recent releases.
+Search by name or author, then choose a machine for its OS, format, DHCP
+setting and any published file sizes and checksums. **View on VulnHub** opens
+the original page, which may include spoilers. Kerkov leaves walkthroughs
+and release descriptions out of the console.
+
+Browsing sends search text and page or entry requests to
+[www.vulnhub.com](https://www.vulnhub.com/) from the Kerkov server. Avoid
+including private engagement details in searches. Browsing requires no token,
+leaves the CTF objective unchanged and never downloads or starts a VM.
+Checksums alone cannot establish safety. Follow
+[VulnHub's isolation guidance](https://www.vulnhub.com/faq/) for local labs.
+
 ## Approval mode
 
 The **Session Context** panel has an approval picker with **strict**,
