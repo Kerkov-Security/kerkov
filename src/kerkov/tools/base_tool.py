@@ -90,7 +90,8 @@ class BaseTool(ABC):
             try:
                 toolParams = params_class(**dict_params)
             except ValidationError as e:
-                self.logger.warning(f"Parameter validation failed: {e}")
+                fields = sorted({".".join(map(str, err["loc"])) for err in e.errors()})
+                self.logger.warning(f"Parameter validation failed for: {fields}")
                 return ToolResult(
                     success=False,
                     output="",
@@ -99,7 +100,7 @@ class BaseTool(ABC):
 
             validation_error = self.validate_params(toolParams)
             if validation_error:
-                self.logger.warning(f"Invalid parameters: {validation_error}")
+                self.logger.warning("validate_params() rejected the call")
                 return ToolResult(
                     success=False,
                     output="",
@@ -112,14 +113,14 @@ class BaseTool(ABC):
                     f"execute() succeeded, output_length={len(result.output)}"
                 )
             else:
-                self.logger.error(f"execute() failed: {result.error}")
+                self.logger.error("execute() failed")
             return result
         finally:
             self._execution_call_id.reset(call_id_token)
 
     def loggable_params(self, dict_params: Dict[str, Any]) -> Any:
-        """What `execute()` writes to the log for a call's arguments."""
-        return dict_params
+        """What `execute()` logs for a call: names only, as values can be secrets."""
+        return sorted(dict_params)
 
     @abstractmethod
     async def run(self, toolParams: ToolParams) -> ToolResult:

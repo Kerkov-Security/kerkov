@@ -47,13 +47,14 @@ async def test_smaller_model_compacts_with_old_provider_before_first_completion(
 
     assert event["type"] == "provider.changed"
     assert session.provider is candidate
-    summary.assert_awaited_once()
+    # 200 KB of compactable history: two summarizer chunks and one merge.
+    assert summary.await_count == 3
     assert not candidate.requests
     assert session.conversation_history is history
-    assert any(message.summary_level == 1 for message in history)
+    assert sum(message.summary_level == 1 for message in history) == 1
     assert sum(len(message.content) for message in history) < 30_000
     assert session.token_tracker.total_tokens == 80_000
-    assert session.token_tracker.cumulative_tokens == 80_110
+    assert session.token_tracker.cumulative_tokens == 80_330
     restored = session.engagement_store.load_engagement(engagement_id)
     assert [m.content for m in restored.messages] == [m.content for m in history]
     await session.handle_user_message("continue")

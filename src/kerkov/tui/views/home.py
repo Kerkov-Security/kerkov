@@ -369,7 +369,6 @@ class HomeView(Vertical):
         store = getattr(self.app, "store", None)
         if store is not None:
             self._unsubscribe = store.subscribe(self._on_store_event)
-        self.watch(self.prompt.input, "value", self._on_prompt_typed, init=False)
         self.load_recent()
 
     def on_unmount(self) -> None:
@@ -413,13 +412,16 @@ class HomeView(Vertical):
         splash.finish()
         return True
 
-    def _on_prompt_typed(self, value: str) -> None:
-        if value:
+    def on_prompt_box_changed(self, event: PromptBox.Changed) -> None:
+        if event.text:
             self.dismiss_splash()
 
     def _splash_finished(self) -> None:
-        # A startup --resume may already have switched to the session view.
-        if self.display:
+        # A resume may already have left home; focus follows the active view.
+        focus = getattr(self.app, "focus_input_area", None)
+        if focus is not None:
+            focus()
+        else:
             self.prompt.focus_input()
         on_finished = getattr(self.app, "splash_finished", None)
         if on_finished is not None:

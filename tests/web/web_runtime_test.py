@@ -369,6 +369,27 @@ async def test_web_save_uses_the_displayed_scope(tmp_path: Path, decision: str) 
 
 
 @pytest.mark.asyncio
+async def test_web_rule_denial_is_flagged_as_a_rule() -> None:
+    bus = WebEventBus()
+    rules = ApprovalRulesEngine(
+        file_rules=[ApprovalRule(action="deny", tool="echo", params={})]
+    )
+    strategy = WebApprovalStrategy(
+        bus=bus,
+        controller=WebApprovalController(bus),
+        rules_engine=rules,
+        mode_manager=MagicMock(current=ApprovalMode.NORMAL),
+    )
+
+    result = await strategy.approve(_EchoTool(), {"text": "x"})
+
+    assert result.approved is False
+    assert result.denied_by_rule is True
+    (event,) = bus.drain_nowait()
+    assert event["payload"]["reason"] == "deny rule"
+
+
+@pytest.mark.asyncio
 async def test_web_rejects_save_decisions_that_were_not_offered() -> None:
     bus = WebEventBus()
     controller = WebApprovalController(bus)

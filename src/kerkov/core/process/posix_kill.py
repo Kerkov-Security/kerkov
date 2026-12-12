@@ -47,6 +47,16 @@ def kill_tree(pid: int, grace_ms: int) -> None:
     timer.start()
 
 
+def force_kill(pid: int) -> None:
+    """SIGKILL the process group now, without a graceful step."""
+    _force_kill(pid)
+
+
+def tree_alive(pid: int) -> bool:
+    """Whether the process group, or the process itself, still exists."""
+    return _is_process_alive_pg(pid) or _is_process_alive(pid)
+
+
 def _force_kill(pid: int) -> None:
     """SIGKILL the process group, falling back to direct pid."""
     # Try process group first

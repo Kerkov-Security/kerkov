@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from kerkov.context import history_fit
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.token_tracker import TokenTracker
 from kerkov.core.conversation_engine import format_tool_result
@@ -445,12 +446,12 @@ async def test_resume_rejects_oversized_candidate_before_retiring_current(
     )
     path = store.store_dir / f"{ident}.jsonl"
     original = path.read_bytes()
-    engagement_runtime.kb_path_for(store.store_dir, ident).touch()
+    history_fit.kb_path_for(store.store_dir, ident).touch()
     candidate_kb = Mock()
     opened = Mock(return_value=candidate_kb)
-    monkeypatch.setattr(engagement_runtime, "open_knowledge_base", opened)
+    monkeypatch.setattr(history_fit, "open_knowledge_base", opened)
     monkeypatch.setattr(
-        engagement_runtime,
+        history_fit,
         "FindingsLedger",
         Mock(
             return_value=Mock(
@@ -517,7 +518,7 @@ async def test_abandoned_resume_preflight_closes_candidate_and_preserves_history
     store, ident = saved(session)
     path = store.store_dir / f"{ident}.jsonl"
     original = path.read_bytes()
-    engagement_runtime.kb_path_for(store.store_dir, ident).touch()
+    history_fit.kb_path_for(store.store_dir, ident).touch()
     started, release = asyncio.Event(), asyncio.Event()
 
     async def serialize():
@@ -536,10 +537,10 @@ async def test_abandoned_resume_preflight_closes_candidate_and_preserves_history
 
     candidate_kb = Mock(close=Mock(side_effect=close))
     monkeypatch.setattr(
-        engagement_runtime, "open_knowledge_base", Mock(return_value=candidate_kb)
+        history_fit, "open_knowledge_base", Mock(return_value=candidate_kb)
     )
     monkeypatch.setattr(
-        engagement_runtime,
+        history_fit,
         "FindingsLedger",
         Mock(return_value=Mock(serialize=serialize)),
     )
@@ -627,7 +628,7 @@ async def test_rejected_resume_does_not_create_missing_kb(session, monkeypatch):
         session.provider, "get_max_context_tokens", AsyncMock(return_value=1000)
     )
     store, ident = saved(session, messages=[Message(role="system", content="x" * 6000)])
-    path = engagement_runtime.kb_path_for(store.store_dir, ident)
+    path = history_fit.kb_path_for(store.store_dir, ident)
     result = await request(session, "resume", engagement_id=ident)
     assert "too large" in result["detail"]
     assert not path.exists()
