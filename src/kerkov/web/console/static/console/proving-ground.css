@@ -52,6 +52,8 @@
   min-width: 0;
 }
 
+.lab-kind { flex: 0 0 19ch; }
+
 .lab-identity {
   display: grid;
   flex: 1 1 180px;

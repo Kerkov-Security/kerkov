@@ -123,6 +123,11 @@ def test_container_registration_and_mixed_lab_resume(dashboard: Page) -> None:
     saved = rows.filter(has_text=LAB["name"])
     for label in ("Vulhub", "Completed", "Saved my notes"):
         expect(saved).to_contain_text(label)
+    assert rows.locator(".lab-identity").evaluate_all(
+        "cells => new Set(cells.map(cell => cell.getBoundingClientRect().left)).size === 1"
+    )
+    page.set_viewport_size({"width": 320, "height": 900})
+    assert page.locator("#vh-machines").evaluate("e => e.scrollWidth <= e.clientWidth")
     saved.click()
     expect(page.locator("#inventory-notes")).to_have_value("Saved my notes")
     expect(page.locator("#vh-progress")).to_have_value("ctf:completed")

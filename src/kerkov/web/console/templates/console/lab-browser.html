@@ -1,6 +1,6 @@
 <section id="{{ prefix }}-browser" class="lab-browser" aria-label="{{ source }} catalog" hidden>
   <form id="{{ prefix }}-search" class="lab-actions" role="search" aria-label="{{ source }}">
-    <input id="{{ prefix }}-query" type="search" maxlength="100" aria-label="Search {{ source }} by {{ hint|lower }}" placeholder="{{ hint }}" autocomplete="off">
+    <input id="{{ prefix }}-query" type="search" maxlength="100" aria-label="Search {{ source }} by {{ hint }}" placeholder="{{ hint|capfirst }}" autocomplete="off">
     <button class="inventory-button inventory-primary" disabled>Search</button>
   </form>
   <p id="{{ prefix }}-status" class="lab-status" role="status"></p>
