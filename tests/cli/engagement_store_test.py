@@ -374,6 +374,63 @@ class TornTranscriptTest(unittest.TestCase):
         assert self.store.list_engagements(limit=5) == []
 
 
+class MalformedRecordLoggingTest(unittest.TestCase):
+    """Rejected transcript values are conversation content, so logs omit them."""
+
+    SECRET = "hunter2-from-transcript"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store_dir = Path(self._tmp.name)
+        self.store = EngagementStore(store_dir=self.store_dir)
+        self.eid = self.store.start_engagement(
+            mode="red", model="claude", verbosity="standard", approval_mode="normal"
+        )
+        self.path = self.store_dir / f"{self.eid}.jsonl"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _rewrite_header(self, **fields):
+        header = {**_read_jsonl(self.path)[0], **fields}
+        self.path.write_text(json.dumps(header) + "\n", encoding="utf-8")
+
+    def test_malformed_message_logs_position_field_and_category(self):
+        self.store.append_message(_create_message(role="user", content="kept"))
+        with open(self.path, "a", encoding="utf-8") as stream:
+            for record in (
+                {"role": "user", "content": {"password": self.SECRET}},
+                {"content": self.SECRET},
+            ):
+                stream.write(json.dumps({"type": "message", **record}) + "\n")
+
+        with self.assertLogs("EngagementStore", level="WARNING") as logs:
+            engagement = self.store.load_engagement(self.eid)
+
+        assert [m.content for m in engagement.messages] == ["kept"]
+        output = "\n".join(logs.output)
+        assert f"message 2 of {self.path.name}: content: " in output
+        assert f"message 3 of {self.path.name}: role: missing" in output
+        assert self.SECRET not in output
+
+    def test_malformed_header_value_is_not_logged_on_load(self):
+        self._rewrite_header(task_instruction={"note": self.SECRET})
+        with self.assertLogs("EngagementStore", level="WARNING") as logs:
+            with self.assertRaises(ValueError):
+                self.store.load_engagement(self.eid)
+        output = "\n".join(logs.output)
+        assert "task_instruction: " in output
+        assert self.SECRET not in output
+
+    def test_malformed_header_value_is_not_logged_by_the_listing(self):
+        self._rewrite_header(task_instruction={"note": self.SECRET})
+        with self.assertLogs("EngagementStore", level="WARNING") as logs:
+            assert self.store.list_engagements(limit=5) == []
+        output = "\n".join(logs.output)
+        assert "task_instruction: " in output
+        assert self.SECRET not in output
+
+
 class LegacyTranscriptTest(unittest.TestCase):
     """Transcripts written before append-only metadata keep loading unchanged."""
 

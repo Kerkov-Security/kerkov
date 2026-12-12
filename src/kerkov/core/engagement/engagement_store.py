@@ -56,6 +56,24 @@ def _read_records(path: Path) -> Iterator[tuple[int, Any]]:
                 logger.warning(f"Skipping unreadable line {number} of {path.name}")
 
 
+def _describe_record_error(exc: Exception) -> str:
+    """Name the field and error category, never the rejected value.
+
+    Transcripts hold conversation content, and Pydantic's own message quotes
+    the input it rejected.
+    """
+    if isinstance(exc, ValidationError):
+        return ", ".join(
+            f"{error['loc'][0] if error['loc'] else 'record'}: {error['type']}"
+            for error in exc.errors(include_input=False, include_url=False)
+        )
+    if isinstance(exc, KeyError):
+        return f"{exc.args[0]}: missing"
+    if isinstance(exc, json.JSONDecodeError):
+        return f"invalid JSON at line {exc.lineno} column {exc.colno}"
+    return type(exc).__name__
+
+
 def _later(current: Any, candidate: Any) -> Any:
     """The later of two ISO 8601 UTC timestamps, ignoring non-strings."""
     if not isinstance(candidate, str):
@@ -580,7 +598,7 @@ class EngagementStore:
             )
 
         messages: List[Message] = []
-        for entry in entries:
+        for position, entry in enumerate(entries, start=1):
             try:
                 messages.append(
                     Message(
@@ -595,7 +613,10 @@ class EngagementStore:
                     )
                 )
             except (KeyError, ValidationError) as exc:
-                logger.warning(f"Skipping malformed message in {path.name}: {exc}")
+                logger.warning(
+                    f"Skipping malformed message {position} of {path.name}: "
+                    f"{_describe_record_error(exc)}"
+                )
 
         self._engagement_id = engagement_id
         self._routing_tier = metadata.routing_tier
@@ -632,7 +653,10 @@ class EngagementStore:
         try:
             return self._load_metadata(first_line)
         except (json.JSONDecodeError, KeyError) as e:
-            logger.warning(f"Malformed metadata for engagement {engagement_id}: {e}")
+            logger.warning(
+                f"Malformed metadata for engagement {engagement_id}: "
+                f"{_describe_record_error(e)}"
+            )
             return None
 
     def parent_engagement_id_of(self, engagement_id: str) -> Optional[str]:
@@ -764,7 +788,10 @@ class EngagementStore:
                 OSError,
                 ValidationError,
             ) as e:
-                logger.warning(f"Skipping malformed engagement file {path.name}: {e}")
+                logger.warning(
+                    f"Skipping malformed engagement file {path.name}: "
+                    f"{_describe_record_error(e)}"
+                )
                 continue
 
         engagements.sort(key=lambda s: s.updated_at, reverse=True)
@@ -774,7 +801,9 @@ class EngagementStore:
         try:
             return self._metadata_from_dict(json.loads(firstLine))
         except ValueError as e:
-            logger.error(f"Engagement metadata is not valid JSON: {e}")
+            logger.error(
+                f"Engagement metadata is not valid JSON: {_describe_record_error(e)}"
+            )
             return None
 
     def _metadata_from_dict(self, dictMetadata: Any) -> EngagementMetadata | None:
@@ -804,7 +833,8 @@ class EngagementStore:
             )
         except Exception as e:
             logger.error(
-                f"Exception occurred when trying to load EngagementMetadata: {e}"
+                "Exception occurred when trying to load EngagementMetadata: "
+                f"{_describe_record_error(e)}"
             )
             return None
 
