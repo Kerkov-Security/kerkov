@@ -120,10 +120,14 @@ Browser-to-server messages currently include:
 - `agent.inspect`, `agent.message`, `agent.stop`
 - `inventory.list`, `inventory.save`, `inventory.evidence`, `inventory.profile`, `inventory.profile_evidence`
 - `vulnhub.search` and `vulnhub.details` read public metadata from
-  `www.vulnhub.com`. Each connection permits one outstanding lookup and caches
-  up to 32 release details in memory. Replies use `vulnhub.results`,
-  `vulnhub.machine` or `vulnhub.error` with the request ID. Disconnect cancels
-  the lookup. These reads bypass the turn lock and stay outside the transcript.
+  `www.vulnhub.com`. Each connection caches up to 32 release details in memory.
+  Replies use `vulnhub.results`, `vulnhub.machine` or `vulnhub.error`.
+- `vulhub.search` filters the Vulhub container lab index on the Kerkov server.
+  The connection caches metadata from the upstream `environments.toml` on
+  GitHub. Search terms stay local. Replies use `vulhub.results` or `vulhub.error`.
+  Both catalogs echo valid request IDs, allow one pending lookup per source
+  and cancel pending work on disconnect. Reads bypass the turn lock and stay
+  outside the engagement transcript.
 - `mcp.status` (read-only server status from memory; bypasses the message lock)
 - `provider.catalog`, `provider.models`, `provider.switch`
 - `provider.settings`, `provider.test`, `provider.configure`, `provider.default`

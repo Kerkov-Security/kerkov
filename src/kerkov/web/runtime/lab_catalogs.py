@@ -1,0 +1,85 @@
+"""Connection-owned, read-only lab catalog requests outside the conversation."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import asdict
+from typing import Any
+
+from kerkov.core.vulhub import catalog as container_catalog
+from kerkov.core.vulnhub import catalog as vm_catalog
+from kerkov.web.runtime.events import WebEventBus
+from kerkov.web.runtime.providers import REQUEST_ID_PATTERN
+
+LAB_CATALOG_REQUESTS = ("vulnhub.search", "vulnhub.details", "vulhub.search")
+
+
+class LabCatalogs:
+    def __init__(self, bus: WebEventBus) -> None:
+        self.bus = bus
+        self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._machines: dict[str, vm_catalog.Machine] = {}
+        self._containers = container_catalog.Catalog()
+
+    def request(self, content: dict[str, Any]) -> None:
+        source, _, operation = content["type"].partition(".")
+        request_id = content.get("request_id")
+        if not isinstance(request_id, str) or not REQUEST_ID_PATTERN.fullmatch(
+            request_id
+        ):
+            self.bus.emit(f"{source}.error", {"detail": "Invalid catalog request ID."})
+            return
+        pending = self._tasks.get(source)
+        if pending and not pending.done():
+            self.bus.emit(
+                f"{source}.error",
+                {
+                    "request_id": request_id,
+                    "detail": "A catalog request is still running. Wait and retry.",
+                },
+            )
+            return
+        self._tasks[source] = asyncio.create_task(
+            self._read(source, operation, request_id, content)
+        )
+
+    async def close(self) -> None:
+        for task in self._tasks.values():
+            task.cancel()
+        await asyncio.gather(*self._tasks.values(), return_exceptions=True)
+
+    async def _read(
+        self, source: str, operation: str, request_id: str, content: dict[str, Any]
+    ) -> None:
+        fields = set(content) - {"request_id", "type"}
+        try:
+            if operation == "search" and fields <= {"query", "page"}:
+                search = (
+                    self._containers.search if source == "vulhub" else vm_catalog.search
+                )
+                result = await search(content.get("query", ""), content.get("page", 1))
+                self.bus.emit(
+                    f"{source}.results", {"request_id": request_id, **asdict(result)}
+                )
+                return
+            if source == "vulnhub" and operation == "details" and fields == {"path"}:
+                path = content["path"]
+                if not isinstance(path, str):
+                    raise vm_catalog.CatalogError("Invalid VulnHub entry.")
+                if path not in self._machines:
+                    machine = await vm_catalog.details(path)
+                    if len(self._machines) >= 32:
+                        self._machines.pop(next(iter(self._machines)))
+                    self._machines[path] = machine
+                self.bus.emit(
+                    "vulnhub.machine",
+                    {"request_id": request_id, **asdict(self._machines[path])},
+                )
+                return
+            detail = "Invalid catalog request."
+        except (container_catalog.CatalogError, vm_catalog.CatalogError) as exc:
+            detail = str(exc)
+        except Exception:
+            # HTTP errors can include the operator's query and remote response data.
+            detail = "Could not load the catalog. Try again later."
+        self.bus.emit(f"{source}.error", {"request_id": request_id, "detail": detail})
