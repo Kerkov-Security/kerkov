@@ -402,6 +402,36 @@ COMMAND_SPECS: List[CommandSpec] = [
     ),
     # --- Workflows ----------------------------------------------------------
     CommandSpec(
+        names=["/vulnhub"],
+        intent=Intent.VULNHUB,
+        help=HelpEntry(
+            category="Workflows",
+            summary="Browse VulnHub and track local VMs in this engagement.",
+            syntax=[
+                "/vulnhub [list]",
+                "/vulnhub browse [page]",
+                "/vulnhub search <query> [--page N]",
+                "/vulnhub show <entry>",
+                '/vulnhub add <ip> ["name"] [--entry <entry>]',
+                "/vulnhub progress <id> planned|in-progress|completed|untracked",
+                '/vulnhub notes <id> "text"',
+            ],
+            details=(
+                "Browse, search and show contact www.vulnhub.com. Use the entry "
+                "key from the catalog for show and add. Local inventory requires "
+                "KB_ENABLED. Progress and notes use the saved ID from list. "
+                "Notes replace the previous text. No VM is downloaded or started."
+            ),
+            examples=[
+                "/vulnhub search basic pentesting",
+                "/vulnhub show basic-pentesting-1,216",
+                '/vulnhub add 192.0.2.1 "My lab" --entry basic-pentesting-1,216',
+                "/vulnhub progress 1 completed",
+            ],
+            related=["/target", "/resume"],
+        ),
+    ),
+    CommandSpec(
         names=["/workflow", "/workflows"],
         intent=Intent.WORKFLOW,
         help=HelpEntry(

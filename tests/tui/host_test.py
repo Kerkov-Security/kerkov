@@ -284,6 +284,21 @@ class ConversationTurnTest(unittest.TestCase):
             body,
         )
 
+    def test_vulnhub_catalog_is_a_local_command(self):
+        from kerkov.core.vulnhub.catalog import Results
+
+        async def body(app, host, pilot):
+            with patch(
+                "kerkov.core.vulnhub.catalog.search", return_value=Results([], False)
+            ) as search:
+                await host.submit("/vulnhub search Test Lab")
+                search.assert_awaited_once_with("Test Lab", 1)
+            self.assertTrue(any(isinstance(r, NoticeRow) for r in app.store.rows))
+            self.assertFalse(any(isinstance(r, UserRow) for r in app.store.rows))
+            self.assertIsNone(host.engagement_store.engagement_id)
+
+        _run([], body)
+
     def test_slash_command_output_lands_as_notice_rows(self):
         async def body(app, host, pilot):
             await pilot.press(*"/approval", "enter")
