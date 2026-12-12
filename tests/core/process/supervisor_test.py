@@ -1,5 +1,7 @@
 import asyncio
 import importlib
+import os
+import sys
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -13,6 +15,7 @@ from kerkov.core.process.supervisor import (
     CURSOR_POSITION_REPORT,
     DEVICE_ATTRIBUTES_REPORT,
     ProcessSupervisor,
+    TerminalQueryAnswerer,
     answer_terminal_queries,
     get_process_supervisor,
 )
@@ -58,6 +61,47 @@ class TestAnswerTerminalQueries(unittest.TestCase):
     def test_secondary_device_attributes_and_colors_are_not_queries(self):
         text = "\x1b[>c\x1b[31mred\x1b[0m"
         assert answer_terminal_queries(text) == (text, [])
+
+
+class TestTerminalQueryAnswerer(unittest.TestCase):
+
+    def test_query_split_across_reads_is_answered_and_stripped(self):
+        answerer = TerminalQueryAnswerer()
+        assert answerer.feed("prompt\x1b[") == ("prompt", [])
+        assert answerer.feed("6nrest") == ("rest", [CURSOR_POSITION_REPORT])
+
+    def test_every_split_point_of_every_query_is_answered(self):
+        for query, reply in (
+            ("\x1b[6n", CURSOR_POSITION_REPORT),
+            ("\x1b[?6n", CURSOR_POSITION_REPORT),
+            ("\x1b[c", DEVICE_ATTRIBUTES_REPORT),
+            ("\x1b[0c", DEVICE_ATTRIBUTES_REPORT),
+        ):
+            for cut in range(1, len(query)):
+                answerer = TerminalQueryAnswerer()
+                first, first_replies = answerer.feed("a" + query[:cut])
+                second, second_replies = answerer.feed(query[cut:] + "b")
+                assert first + second == "ab", (query, cut)
+                assert first_replies + second_replies == [reply], (query, cut)
+
+    def test_a_held_fragment_that_is_not_a_query_is_released_intact(self):
+        answerer = TerminalQueryAnswerer()
+        first, _ = answerer.feed("red\x1b[0")
+        second, replies = answerer.feed("m done")
+        assert first + second == "red\x1b[0m done"
+        assert replies == []
+
+    def test_flush_releases_a_fragment_left_at_end_of_stream(self):
+        answerer = TerminalQueryAnswerer()
+        assert answerer.feed("bye\x1b") == ("bye", [])
+        assert answerer.flush() == "\x1b"
+        assert answerer.flush() == ""
+
+    def test_a_read_after_flush_is_not_held_back(self):
+        answerer = TerminalQueryAnswerer()
+        answerer.flush()
+        assert answerer.feed("late\x1b[") == ("late\x1b[", [])
+        assert answerer.flush() == ""
 
 
 class TestSupervisorSpawnBasics(unittest.TestCase):
@@ -246,6 +290,56 @@ class TestSupervisorOutputCallbacks(unittest.TestCase):
         adapter.stdin.write.assert_called_once_with("\x1b[1;1R")
 
     @patch("kerkov.core.process.supervisor.PtyAdapter")
+    def test_pty_answers_a_query_split_across_reads(self, mock_pty_cls):
+        adapter = _create_mock_adapter(wait_result=WaitResult(code=0))
+        mock_pty_cls.create = AsyncMock(return_value=adapter)
+
+        received = []
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            run = await supervisor.spawn(
+                command="cmd",
+                mode="pty",
+                run_id="dsr-split",
+                on_stdout=received.append,
+            )
+            stdout_cb = adapter.on_stdout.call_args[0][0]
+            stdout_cb("start\x1b[")
+            stdout_cb("cready\x1b")
+            return await run.wait()
+
+        result = asyncio.run(run_test())
+
+        adapter.stdin.write.assert_called_once_with(DEVICE_ATTRIBUTES_REPORT)
+        # The trailing fragment never completed; it is released at exit.
+        assert "".join(received) == "startready\x1b"
+        assert result.stdout == "startready\x1b"
+
+    @patch("kerkov.core.process.supervisor.PtyAdapter")
+    def test_pty_read_that_lands_after_exit_keeps_its_trailing_fragment(
+        self, mock_pty_cls
+    ):
+        # ConPTY's reader thread is not joined before wait() returns.
+        adapter = _create_mock_adapter(wait_result=WaitResult(code=0))
+        mock_pty_cls.create = AsyncMock(return_value=adapter)
+
+        received = []
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            run = await supervisor.spawn(
+                command="cmd", mode="pty", run_id="late-read", on_stdout=received.append
+            )
+            stdout_cb = adapter.on_stdout.call_args[0][0]
+            await run.wait()
+            stdout_cb("tail\x1b[")
+
+        asyncio.run(run_test())
+
+        assert "".join(received) == "tail\x1b["
+
+    @patch("kerkov.core.process.supervisor.PtyAdapter")
     def test_pty_answers_queries_emitted_before_spawn_returns(self, mock_pty_cls):
         adapter = _create_mock_adapter()
         # ConPTY sends its DA1 query as soon as the reader starts.
@@ -365,6 +459,38 @@ class TestSupervisorWaitLifecycle(unittest.TestCase):
 
         assert result.stdout == "line1\nline2\n"
         assert result.stderr == "warn\n"
+        assert result.output_truncated is False
+
+    @patch("kerkov.core.process.supervisor.ChildAdapter")
+    def test_wait_keeps_only_the_newest_output_of_a_long_stream(self, mock_child_cls):
+        adapter = _create_mock_adapter(wait_result=WaitResult(code=0))
+        mock_child_cls.create = AsyncMock(return_value=adapter)
+        streamed = []
+
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            run = await supervisor.spawn(
+                command="tcpdump",
+                mode="child",
+                run_id="w05",
+                on_stdout=streamed.append,
+                max_output_chars=10,
+            )
+            stdout_cb = adapter.on_stdout.call_args[0][0]
+            stderr_cb = adapter.on_stderr.call_args[0][0]
+            for index in range(1000):
+                stdout_cb(f"packet {index}\n")
+            stderr_cb("ok\n")
+            return await run.wait()
+
+        result = asyncio.run(run_test())
+
+        assert result.stdout == "packet 999\n"[-10:]
+        assert result.stderr == "ok\n"
+        assert result.output_truncated is True
+        # The live callback still sees everything.
+        assert len(streamed) == 1000
 
     @patch("kerkov.core.process.supervisor.PtyAdapter")
     def test_wait_exception_disposes_and_removes(self, mock_pty_cls):
@@ -410,6 +536,129 @@ class TestSupervisorWaitLifecycle(unittest.TestCase):
         adapter.kill.assert_called_once_with(KillMode.FORCE)
         adapter.dispose.assert_called_once()
         assert supervisor.get_active("cancelled-wait") is None
+
+
+class TestSupervisorShutdown(unittest.TestCase):
+
+    def setUp(self):
+        self.tree_alive = self._patch("process_tree_alive", return_value=False)
+        self.force_kill = self._patch("force_kill_process_tree")
+
+    def _patch(self, name, **kwargs):
+        patcher = patch(f"kerkov.core.process.supervisor.{name}", **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    @patch("kerkov.core.process.supervisor.ChildAdapter")
+    def test_shutdown_kills_live_runs_and_waits_for_them_to_settle(
+        self, mock_child_cls
+    ):
+        adapter = _create_mock_adapter()
+        mock_child_cls.create = AsyncMock(return_value=adapter)
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            exited = asyncio.Event()
+            adapter.kill.side_effect = lambda mode: exited.set()
+
+            async def wait_until_killed():
+                await exited.wait()
+                return WaitResult(code=None, signal=9)
+
+            adapter.wait = wait_until_killed
+            run = await supervisor.spawn(command="openvpn", mode="child", run_id="d1")
+            # What `exec` does for a daemon: something awaits the exit.
+            watcher = asyncio.create_task(run.wait())
+            await asyncio.sleep(0)
+            stopped = await supervisor.shutdown(timeout_s=2)
+            return stopped, watcher.done(), await watcher
+
+        stopped, settled, run_exit = asyncio.run(run_test())
+
+        assert stopped == ["d1"]
+        assert settled is True
+        assert run_exit.reason == TerminationReason.MANUAL_CANCEL
+        adapter.kill.assert_called_once_with(KillMode.FORCE)
+        assert supervisor.get_active("d1") is None
+
+    @patch("kerkov.core.process.supervisor.ChildAdapter")
+    def test_shutdown_gives_up_after_the_grace_window(self, mock_child_cls):
+        adapter = _create_mock_adapter()
+        mock_child_cls.create = AsyncMock(return_value=adapter)
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            await supervisor.spawn(command="stubborn", mode="child", run_id="d2")
+            return await supervisor.shutdown(timeout_s=0.01)
+
+        assert asyncio.run(run_test()) == ["d2"]
+        adapter.kill.assert_called_once_with(KillMode.FORCE)
+
+    def test_shutdown_without_runs_is_a_no_op(self):
+        assert asyncio.run(ProcessSupervisor().shutdown()) == []
+
+    @patch("kerkov.core.process.supervisor.ChildAdapter")
+    def test_shutdown_force_kills_a_tree_that_outlives_its_reaped_parent(
+        self, mock_child_cls
+    ):
+        mock_child_cls.create = AsyncMock(return_value=_create_mock_adapter(pid=4242))
+        killed = []
+        self.tree_alive.side_effect = lambda pid: pid not in killed
+        self.force_kill.side_effect = killed.append
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            await supervisor.spawn(command="vpn", mode="child", run_id="d3")
+            return await supervisor.shutdown(timeout_s=0.05)
+
+        assert asyncio.run(run_test()) == ["d3"]
+        self.force_kill.assert_called_once_with(4242)
+
+    @patch("kerkov.core.process.supervisor.ChildAdapter")
+    def test_shutdown_leaves_a_tree_that_exits_in_the_grace_window(
+        self, mock_child_cls
+    ):
+        mock_child_cls.create = AsyncMock(return_value=_create_mock_adapter(pid=4243))
+        polls = []
+        self.tree_alive.side_effect = lambda pid: polls.append(pid) or len(polls) < 3
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            run = await supervisor.spawn(command="vpn", mode="child", run_id="d4")
+            watcher = asyncio.create_task(run.wait())
+            stopped = await supervisor.shutdown(timeout_s=1)
+            await watcher
+            return stopped
+
+        assert asyncio.run(run_test()) == ["d4"]
+        self.force_kill.assert_not_called()
+
+
+@unittest.skipIf(sys.platform == "win32", "POSIX process groups")
+class TestSupervisorShutdownProcessTree(unittest.TestCase):
+
+    def test_shutdown_kills_a_descendant_that_ignores_sigterm(self):
+        supervisor = ProcessSupervisor()
+        # The subshell ignores SIGTERM and passes that on to sleep; the parent
+        # shell exits on SIGTERM, so only the force kill can stop sleep.
+        command = "(trap '' TERM; echo started; exec sleep 30) & wait"
+
+        async def run_test():
+            started = asyncio.Event()
+            loop = asyncio.get_running_loop()
+            run = await supervisor.spawn(
+                command=command,
+                mode="child",
+                run_id="tree",
+                on_stdout=lambda text: loop.call_soon_threadsafe(started.set),
+            )
+            await asyncio.wait_for(started.wait(), timeout=10)
+            await supervisor.shutdown(timeout_s=0.5)
+            return run.pid
+
+        pgid = asyncio.run(run_test())
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(pgid, 0)
 
 
 class TestSupervisorCancel(unittest.TestCase):

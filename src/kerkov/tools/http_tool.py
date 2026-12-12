@@ -10,9 +10,9 @@ parameter logs.
 
 import asyncio
 import json as json_lib
-import re
 import warnings
 from typing import Any, Dict, Literal, Optional
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import Field
@@ -35,8 +35,6 @@ from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tools.http_profile_loader import ResolvedProfile
 
 logger = get_logger("HTTPTool")
-
-_SECRET_HEADER_RE = re.compile(r"(?i)authorization|api[-_]?key|x-.*-token|cookie")
 
 
 # `json` is part of the LLM-facing tool schema; it shadows BaseModel.json (deprecated in Pydantic v2).
@@ -388,16 +386,13 @@ class HTTPTool(BaseTool):
         headers: Dict[str, str],
         query: Optional[Dict[str, Any]],
     ) -> None:
-        redacted = {k: self._redact_header(k, v) for k, v in headers.items()}
-        logger.info(f"{method} {url} headers={redacted} params={query}")
-
-    @staticmethod
-    def _redact_header(key: str, value: str) -> str:
-        if _SECRET_HEADER_RE.search(key):
-            if len(value) <= 4:
-                return "****"
-            return f"****{value[-4:]}"
-        return value
+        """Log the origin and field names: a path, query or value can hold a key."""
+        parts = urlsplit(url)
+        origin = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}"
+        logger.info(
+            f"{method} {origin} headers={sorted(headers)} "
+            f"params={sorted(query or {})}"
+        )
 
     def _process_response(self, response: httpx.Response, url: str) -> ToolResult:
         try:

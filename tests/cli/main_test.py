@@ -19,7 +19,9 @@ def _create_mock_cli() -> MagicMock:
     cli._initialize_provider = AsyncMock()
     cli.start_mcp = AsyncMock()
     cli.shutdown_mcp = AsyncMock()
+    cli.shutdown_processes = AsyncMock()
     cli.run = AsyncMock()
+    cli.restore_engagement = AsyncMock()
     return cli
 
 
@@ -83,6 +85,7 @@ class MainTest(unittest.TestCase):
         cli._initialize_provider.assert_awaited_once_with()
         cli.start_mcp.assert_awaited_once_with()
         cli.run.assert_awaited_once_with()
+        cli.shutdown_processes.assert_awaited_once_with()
         cli.shutdown_mcp.assert_awaited_once_with()
 
     def test_run_cli_closes_mcp_servers_on_quit(self):
@@ -90,6 +93,25 @@ class MainTest(unittest.TestCase):
         cli.run = AsyncMock(side_effect=SystemExit(0))
 
         with self.assertRaises(SystemExit):
+            asyncio.run(main._run_cli(cli))
+
+        cli.shutdown_processes.assert_awaited_once_with()
+        cli.shutdown_mcp.assert_awaited_once_with()
+
+    def test_run_cli_stops_processes_after_a_one_shot_message(self):
+        cli = _create_mock_cli()
+        cli.run_non_interactive = AsyncMock()
+
+        asyncio.run(main._run_cli(cli, non_interactive_inputs=["scan target"]))
+
+        cli.run_non_interactive.assert_awaited_once()
+        cli.shutdown_processes.assert_awaited_once_with()
+
+    def test_run_cli_still_closes_mcp_when_stopping_processes_fails(self):
+        cli = _create_mock_cli()
+        cli.shutdown_processes = AsyncMock(side_effect=RuntimeError("boom"))
+
+        with self.assertRaises(RuntimeError):
             asyncio.run(main._run_cli(cli))
 
         cli.shutdown_mcp.assert_awaited_once_with()

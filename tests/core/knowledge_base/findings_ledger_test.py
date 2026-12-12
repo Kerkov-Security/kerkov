@@ -895,7 +895,7 @@ class InjectionBudgetTest(_LedgerTestCase):
         ledger = FindingsLedger(self.kb, max_injected_bytes=400)
         self._fill_hosts(60)
         block = _run(ledger.serialize())
-        self.assertLessEqual(len(block), 400)
+        self.assertLessEqual(len(block.encode("utf-8")), 400)
         self.assertIn("omitted", block)
 
     def test_credentials_and_flags_outlive_host_enumeration(self):
@@ -927,6 +927,28 @@ class InjectionBudgetTest(_LedgerTestCase):
 
         self._add(LedgerSection.HOSTS, {"ip": "10.0.0.0", "os": "windows"})
         self.assertIn("10.0.0.0 ", _run(ledger.serialize()))
+
+    def test_budget_counts_utf8_bytes_not_characters(self):
+        for i in range(60):
+            self._add(LedgerSection.HOSTS, {"ip": f"10.0.0.{i}", "os": "сервер—東京"})
+        ledger = FindingsLedger(self.kb, max_injected_bytes=400)
+
+        block = _run(ledger.serialize())
+
+        self.assertLessEqual(len(block.encode("utf-8")), 400)
+        self.assertIn("omitted", block)
+
+    def test_non_ascii_ledger_that_fits_in_characters_is_still_trimmed(self):
+        for i in range(10):
+            self._add(LedgerSection.HOSTS, {"ip": f"10.0.0.{i}", "os": "東京" * 10})
+        untrimmed = _run(self.ledger.serialize())
+        self.assertLess(len(untrimmed), len(untrimmed.encode("utf-8")))
+        budget = len(untrimmed)
+
+        block = _run(FindingsLedger(self.kb, max_injected_bytes=budget).serialize())
+
+        self.assertIn("omitted", block)
+        self.assertLessEqual(len(block.encode("utf-8")), budget)
 
     def test_small_ledger_is_not_truncated(self):
         ledger = FindingsLedger(self.kb, max_injected_bytes=400)
@@ -961,7 +983,7 @@ class InjectionBudgetTest(_LedgerTestCase):
                 )
             )
         block = _run(ledger.serialize())
-        self.assertLessEqual(len(block), 600)
+        self.assertLessEqual(len(block.encode("utf-8")), 600)
         self.assertIn("omitted", block)
         # Every host and service survives; the far more numerous reaches rows
         # drop first. Without the demotion, CONNECTIONS would outrank HOSTS and

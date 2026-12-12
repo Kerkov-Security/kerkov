@@ -6,8 +6,6 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 from pydantic import Field
-from trafilatura import bare_extraction, load_html
-from trafilatura.settings import Document, use_config
 
 from kerkov.core.approval_scope import (
     ApprovalScope,
@@ -38,6 +36,11 @@ class ReadUrlToolParams(ToolParams):
 
 def _extract_content(html: Union[str, bytes], url: str) -> tuple[str, str]:
     """Extract the title and readable text locally, including short pages."""
+    # Imported on first use: trafilatura and its date parsing take most of a
+    # second to import, which every front end would otherwise pay at startup.
+    from trafilatura import bare_extraction, load_html
+    from trafilatura.settings import Document, use_config
+
     tree = load_html(html)
     if tree is None:
         raise ValueError("Could not parse HTML from the page")
