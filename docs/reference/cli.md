@@ -14,26 +14,26 @@ kerkov [--mode {red,purple,blue}] [--continue | --resume <id>]
 kerkov setup <component> [--timeout <seconds>]
 ```
 
-With no arguments and an interactive terminal, `kerkov` first asks whether to
-start the full-screen terminal UI (default) or the web console. It can save your choice,
-then starts an interactive session in the default **purple** mode. Provider,
-model, mode, autonomy, and approvals can all be changed at runtime with
-[slash commands](slash-commands.md).
+On first launch in an interactive terminal, `kerkov` offers the full-screen
+[terminal UI](../guides/terminal-ui.md) (default) and the web console. It can
+remember your choice. New sessions start in **purple** mode by default.
+Use [slash commands](slash-commands.md) to change the provider, model, mode,
+autonomy or approval settings during a session.
 
 ### Options
 
 | Flag | Argument | Default | Effect |
 |---|---|---|---|
 | `--mode` | `red`, `purple`, `blue` | `purple` | Operational mode (security-team role) at startup. The old names (`recon`, `audit`, `offensive`, `ctf`) are no longer accepted. Terminal only: it starts the terminal UI over a saved `web` preference, and is refused with `--interface web` (pick the mode in the console instead). |
-| `--continue` | — | — | Resume the most recent engagement. |
-| `--resume` | `<engagement-id>` | — | Resume a specific engagement. If the id is an agent sub-run, it opens read-only. |
+| `--continue` | — | — | Resume the most recent conversation. If there are none, start a fresh session. |
+| `--resume` | `<engagement-id>` | — | Resume a specific engagement. Agent sub-runs open read-only. A missing or incompatible conversation prints an error and exits with status 1. |
 | `--message` | `<text>` | — | Run one message non-interactively, then exit. Repeatable; messages run in order. |
 | `--no-welcome` | — | — | Suppress the welcome panel (for non-interactive or scripted runs). |
 | `--sudo` | — | off | Run the entire interactive terminal agent and its tools as root on Unix or WSL. See [Running as root](#running-as-root). |
 | `--verbosity` | `guided`, `standard`, `aggressive`, `silent` | preset | Pin narration verbosity, overriding `VERBOSITY` and the autonomy preset. |
 | `--approval` | `strict`, `normal`, `permissive`, `yolo` | preset | Pin approval gating, overriding `APPROVAL_MODE` and the autonomy preset. |
 | `--yolo` | — | — | Skip all tool-approval prompts for this run. Sugar for `--approval yolo`. |
-| `--interface` | `tui`, `web`, `cli` | saved / prompt | Start the full-screen terminal UI, the web console, or the legacy CLI. Overrides the saved `INTERFACE` preference; `web` requires the `web` extra. One-shot and non-TTY runs use the legacy CLI. The web console honors `--approval`, `--verbosity`, and `--yolo` for that server run. |
+| `--interface` | `tui`, `web`, `cli` | saved / prompt | Override the [saved interface](configuration.md#interface-selection) for one run. The terminal UI falls back to the legacy CLI for one-shot and non-TTY runs. An explicit `web` launches the console even without a TTY. It requires the `web` extra and honors `--approval`, `--verbosity` and `--yolo` for that server run. |
 | `--version` | — | — | Print the installed version and exit. |
 
 There is deliberately no `--autonomy` flag: autonomy is a preset over the two
@@ -53,8 +53,9 @@ Kerkov asks `sudo` to keep the exported `LLM_PROVIDER`, `DEFAULT_OLLAMA_MODEL`
 and `OLLAMA_BASE` variables, subject to local policy. Files created during the
 session can be owned by root.
 
-The flag selects the legacy CLI even if you saved a web preference. You can explicitly
-choose `--interface tui`. Web, setup, `--message` and piped input are excluded.
+The flag selects the legacy CLI even if you saved a web preference. Add
+`--interface tui` to use the full-screen UI. Web, setup, `--message` and
+piped input are excluded.
 
 ### Non-interactive use
 

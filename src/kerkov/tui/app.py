@@ -60,10 +60,7 @@ logger = get_logger("KerkovTui")
 
 SIDEBAR_SETTING = "TUI_SIDEBAR"
 SIDEBAR_PREFERENCES = ("auto", "show", "hide")
-LAUNCH_NOTICE = (
-    "F1 lists every key, ctrl+p every command. "
-    "Start with --interface cli for the legacy CLI."
-)
+LAUNCH_NOTICE = "Start with --interface cli for the legacy CLI."
 
 # The first esc of a turn arms the interrupt; a second within this window fires.
 INTERRUPT_ARM_SECONDS = 2.0
@@ -163,18 +160,23 @@ class KerkovTui(App[int]):
     def on_mount(self) -> None:
         if self.host is not None:
             self.host.attach(self)
-            self.run_worker(self.host.start(), group="host", exit_on_error=False)
+            self.run_worker(self._start_host, group="host", exit_on_error=False)
             # Agents and processes change outside any turn; poll their counts.
             self.set_interval(STATUS_POLL_SECONDS, self.host.refresh_status)
             self.store.subscribe(self._on_store_event)
-            if self.status.approval_mode == "yolo":
-                self.notify(YOLO_NOTICE, severity="error", timeout=10)
         if not self._splash:
             self.splash_finished()
         for error in self._key_override_errors:
             self.notify(error, title="Key bindings", severity="warning", timeout=10)
         self._apply_sidebar()
         self.active_prompt.focus_input()
+
+    async def _start_host(self) -> None:
+        assert self.host is not None
+        await self.host.start()
+        # Resuming an engagement restores its saved approval mode.
+        if self.host.ready and self.status.approval_mode == "yolo":
+            self.notify(YOLO_NOTICE, severity="error", timeout=10)
 
     def on_resize(self, event: events.Resize) -> None:
         # `self.size` still holds the old size while this event is handled.
@@ -183,7 +185,21 @@ class KerkovTui(App[int]):
     def splash_finished(self) -> None:
         """The loading screen closed: show what it would have covered."""
         if self._show_launch_notice:
-            self.notify(LAUNCH_NOTICE, title="Kerkov", timeout=6)
+            help_key = self.direct_key("help.show")
+            palette_key = self.direct_key("palette.open")
+            notice = LAUNCH_NOTICE
+            if help_key and palette_key:
+                notice = (
+                    f"Press {help_key} for help or {palette_key} for commands. {notice}"
+                )
+            self.notify(notice, title="Kerkov", timeout=6, markup=False)
+
+    def direct_key(self, command_id: str) -> str:
+        """The command's configured shortcut, including any direct override."""
+        command = self.commands.get(command_id)
+        if command is None or command.key is None:
+            return ""
+        return self._direct_keys.get(command_id, command.key)
 
     def get_css_variables(self) -> dict[str, str]:
         return {
@@ -573,7 +589,7 @@ class KerkovTui(App[int]):
         table = help_table(
             self.commands, self.leader_map, self.leader_key, self._direct_keys
         )
-        self.push_screen(HelpDialog(table))
+        self.push_screen(HelpDialog(table, self.direct_key("palette.open")))
 
     def action_toggle_sidebar(self) -> None:
         session = self.session_view

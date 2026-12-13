@@ -139,16 +139,14 @@ and [`/model`](slash-commands.md#providers-and-models).
 
 | Setting | Default | Effect |
 |---|---|---|
-| `INTERFACE` | _(prompt)_ | Saved startup interface, `tui` or `web`. Lives only in `~/.kerkov/settings.json`, not `.env`. With no saved value and an interactive terminal, `kerkov` asks on first launch (`tui` or `web`) and offers to remember the choice. A saved `cli` from earlier releases opens the terminal UI and is rewritten to `tui`, with a one-time notice. |
+| `INTERFACE` | _(prompt)_ | Saved startup interface, `tui` or `web`. Set in `~/.kerkov/settings.json` only. On first interactive launch, `kerkov` offers to remember your choice. A saved `cli` opens the terminal UI and changes to `tui` with a one-time notice. Scripts and explicit interface overrides leave the preference unchanged. |
 
 The [`--interface`](cli.md#kerkov) flag overrides the saved value for one run.
-`--continue`, `--resume` and `--mode` open the terminal UI over a saved `web`.
-Picking `web` launches the console (`kerkov-web`), which needs the `web` extra.
-
-`tui` is the full-screen terminal interface (see the
-[terminal UI guide](../guides/terminal-ui.md)). It needs an interactive
-terminal: one-shot (`--message`, piped stdin) and non-TTY runs use the legacy
-CLI instead, which `--interface cli` also selects explicitly.
+In interactive sessions, `--continue`, `--resume` and `--mode` open the
+[terminal UI](../guides/terminal-ui.md) over a saved `web` preference.
+`--interface cli` selects the legacy CLI. One-shot input (`--message` or
+piped text) and non-TTY runs also use the legacy CLI unless you explicitly
+choose `--interface web`. The web console needs the `web` extra.
 
 | Setting | Default | Effect |
 |---|---|---|

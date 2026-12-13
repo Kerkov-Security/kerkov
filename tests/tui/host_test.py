@@ -15,12 +15,13 @@ from pydantic import Field
 from kerkov.cli.input_parser import GeneralMessage
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager
+from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.run_workspace import get_current_workspace
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
-from kerkov.tui.app import KerkovTui
+from kerkov.tui.app import YOLO_NOTICE, KerkovTui
 from kerkov.tui.dialogs import ConfirmDialog
 from kerkov.tui.runtime.host import TuiHost
 from kerkov.tui.runtime.store import (
@@ -586,25 +587,80 @@ class ResumeTest(unittest.TestCase):
 
             asyncio.run(scenario())
 
-    def test_unknown_engagement_reports_and_keeps_going(self):
-        with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
-            host = _create_mock_host(Path(tmp), [])
-            host.startup_engagement_id = "missing-id"
-
-            async def scenario() -> None:
-                app = KerkovTui(
-                    host=host, save_setting=MagicMock(), show_launch_notice=False
-                )
-                async with app.run_test(size=(140, 40)) as pilot:
+    def test_failed_startup_resume_exits_before_starting_a_new_session(self):
+        async def scenario(host: TuiHost, expected: str) -> None:
+            app = KerkovTui(host=host, splash=True)
+            with patch.object(host, "start_mcp") as start_mcp:
+                async with app.run_test():
                     await app.workers.wait_for_complete()
-                    await pilot.pause()
-                    self.assertTrue(app.is_running)
-                    texts = [
-                        str(getattr(r.body, "plain", r.body)) for r in app.store.rows
-                    ]
-                    self.assertTrue(any("not found" in t for t in texts))
+                start_mcp.assert_not_awaited()
+            self.assertEqual(app.return_value, 1)
+            self.assertFalse(host.ready)
+            self.assertIn(expected, " ".join(map(str, host.exit_notices())))
 
-            asyncio.run(scenario())
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+            invalid = EngagementStore().start_engagement(
+                mode="audit", model="m", verbosity="standard", approval_mode="normal"
+            )
+            for engagement_id, expected in (
+                ("missing-id", "not found"),
+                (invalid, "Could not resume"),
+            ):
+                with self.subTest(engagement_id=engagement_id):
+                    host = _create_mock_host(Path(tmp), [])
+                    host.startup_engagement_id = engagement_id
+                    asyncio.run(scenario(host, expected))
+            host = _create_mock_host(Path(tmp), [])
+            host.startup_engagement_id = "unreadable"
+            with patch.object(
+                host.engagement_store,
+                "read_metadata",
+                side_effect=OSError("read failed"),
+            ):
+                asyncio.run(scenario(host, "read failed"))
+
+    def test_startup_agent_transcript_is_read_only_and_not_a_failed_resume(self):
+        def prepare(host: TuiHost) -> None:
+            host.startup_engagement_id = EngagementStore().start_engagement(
+                mode="agent",
+                model="m",
+                verbosity="silent",
+                approval_mode="normal",
+                kind="agent",
+                agent_type="analysis",
+            )
+
+        async def body(app, host, pilot):
+            await _wait_idle(app, pilot)
+            self.assertTrue(app.is_running)
+            self.assertIsNone(host.engagement_store.engagement_id)
+            self.assertIn("Read-only", " ".join(_notice_texts(app)))
+
+        _run([], body, prepare=prepare)
+
+    def test_startup_warning_reflects_the_restored_approval_mode(self):
+        for initial, saved in (
+            (ApprovalMode.STRICT, ApprovalMode.YOLO),
+            (ApprovalMode.YOLO, ApprovalMode.STRICT),
+        ):
+            with self.subTest(saved=saved):
+
+                def prepare(host: TuiHost) -> None:
+                    host.approval_mode_manager.set(initial)
+                    host.startup_engagement_id = EngagementStore().start_engagement(
+                        mode="blue",
+                        model="m",
+                        verbosity="standard",
+                        approval_mode=saved.value,
+                    )
+
+                async def body(app, host, pilot):
+                    await _wait_idle(app, pilot)
+                    self.assertEqual(app.status.approval_mode, saved.value)
+                    notices = [notice.message for notice in app._notifications]
+                    self.assertEqual(YOLO_NOTICE in notices, saved == ApprovalMode.YOLO)
+
+                _run([], body, prepare=prepare)
 
     def test_prompt_from_a_file_is_sent_and_shown(self):
         with TemporaryDirectory() as tmp:

@@ -183,7 +183,7 @@ def launch_web_console(
             "Install it with [cyan]uv sync --extra web[/cyan] "
             '(or [cyan]pip install "kerkov[web]"[/cyan]), '
             "then run [cyan]uv run kerkov[/cyan] again.\n"
-            "To stay in the terminal, start with [cyan]--interface cli[/cyan]."
+            "To stay in the terminal, start with [cyan]--interface tui[/cyan]."
         )
         return 1
 

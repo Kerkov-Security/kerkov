@@ -181,6 +181,7 @@ class LaunchWebConsoleTest(unittest.TestCase):
 
         self.assertEqual(code, 1)
         popen.assert_not_called()
+        self.assertIn("--interface tui", console.print.call_args.args[0])
 
     def test_launches_server_and_opens_browser(self):
         console = MagicMock()

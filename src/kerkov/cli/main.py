@@ -78,7 +78,7 @@ Examples:
         type=str,
         choices=["red", "purple", "blue"],
         default=None,
-        help="Operational mode (default: purple); terminal CLI only",
+        help="Operational mode for the terminal UI or legacy CLI (default: purple)",
     )
 
     parser.add_argument(
@@ -213,8 +213,8 @@ def _launch_web_console(args: argparse.Namespace) -> int:
 
     if args.mode is not None:
         console.print(
-            "[bold red]Error:[/bold red] --mode applies to the terminal CLI; "
-            "choose the mode in the web console, or start with --interface cli.",
+            "[bold red]Error:[/bold red] The web console does not accept --mode. "
+            "Choose the mode in the console or start with --interface tui.",
             style="bold red",
         )
         return 1
@@ -347,8 +347,8 @@ def main() -> None:
         wants_terminal_session = bool(
             args.continue_engagement or args.resume or args.mode is not None
         )
-        if non_interactive_inputs and args.interface != "web":
-            # One-shot input has no terminal UI to show; it is the legacy path.
+        if non_interactive_inputs and args.interface is None:
+            # Keep scripts quiet unless the caller explicitly requested the TUI.
             interface: Optional[str] = LEGACY_INTERFACE
         elif args.interface is None and not interactive_terminal:
             # A saved preference applies to interactive starts only; without a

@@ -182,8 +182,20 @@ class TuiHost(KerkovCLI):
 
     async def start(self) -> None:
         """Connect the provider and MCP servers once the app is on screen."""
+        if not await self._prepare_session():
+            # Replay startup errors after Textual restores the original screen.
+            self._exit_notices_from = 0
+            if self.app is not None:
+                self.app.exit(1)
+            return
         try:
-            await self._start()
+            self.startup_phase = "starting MCP servers"
+            await self.start_mcp()
+            if self.provder_manager.provider is None:
+                self.startup_phase = "setting up a provider"
+                await self._offer_provider_setup()
+            self.startup_phase = "reading the engagement summary"
+            await self.refresh_summary()
         finally:
             self._startup_notices = {
                 row.id for row in self.store.rows if isinstance(row, NoticeRow)
@@ -191,7 +203,7 @@ class TuiHost(KerkovCLI):
             self.ready = True
             self.refresh_status()
 
-    async def _start(self) -> None:
+    async def _prepare_session(self) -> bool:
         self.warn_ignored_env_settings()
         try:
             if self.provder_manager.provider is None:
@@ -199,19 +211,11 @@ class TuiHost(KerkovCLI):
                 await self._initialize_provider()
         except SystemExit:
             # The CLI exits on an unrecoverable provider error; so does the TUI.
-            if self.app is not None:
-                self.app.exit(1)
-            return
+            return False
         if self.startup_engagement_id is not None:
             self.startup_phase = "restoring the engagement"
-            await self.resume_at_start(self.startup_engagement_id)
-        self.startup_phase = "starting MCP servers"
-        await self.start_mcp()
-        if self.provder_manager.provider is None:
-            self.startup_phase = "setting up a provider"
-            await self._offer_provider_setup()
-        self.startup_phase = "reading the engagement summary"
-        await self.refresh_summary()
+            return await self.resume_at_start(self.startup_engagement_id)
+        return True
 
     async def _offer_provider_setup(self) -> None:
         try:
@@ -241,7 +245,7 @@ class TuiHost(KerkovCLI):
             await self.shutdown_mcp()
 
     def exit_notices(self) -> list[RenderableType]:
-        """What shutdown printed, to repeat on the terminal after the app exits."""
+        """Startup errors or shutdown notices to repeat after the app exits."""
         if self._exit_notices_from is None:
             return []
         return [
@@ -325,14 +329,16 @@ class TuiHost(KerkovCLI):
         return engagement
 
     async def resume_at_start(self, engagement_id: str) -> bool:
-        """Restore `--resume`/`--continue` once the app is up; False on failure."""
-        if show_agent_run_if_agent(self.console, self.engagement_store, engagement_id):
-            if self.app is not None:
-                self.app.show_view("session")
-            return False
+        """Restore a conversation or show a read-only agent run on startup."""
         try:
+            if show_agent_run_if_agent(
+                self.console, self.engagement_store, engagement_id
+            ):
+                if self.app is not None:
+                    self.app.show_view("session")
+                return True
             engagement = await self.restore_engagement(engagement_id)
-        except EngagementRestoreError as exc:
+        except (EngagementRestoreError, OSError) as exc:
             self.console.print(f"[red]Could not resume:[/red] {escape(str(exc))}")
             return False
         if engagement is None:

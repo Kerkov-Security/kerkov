@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from textual.widgets import Static
 
@@ -10,6 +10,8 @@ from kerkov.tui.slots import HOME_FOOTER, SlotRegistry
 
 if TYPE_CHECKING:
     from textual.app import App
+
+    from kerkov.tui.app import KerkovTui
 
 
 class HomeStatusLine(Static):
@@ -20,16 +22,15 @@ class HomeStatusLine(Static):
     }
     """
 
-    def on_mount(self) -> None:
-        self.update(home_hint_text(getattr(self.app, "leader_key", "ctrl+x")))
-
-
-def home_hint_text(leader_key: str) -> str:
-    return f"ctrl+p commands · {leader_key} leader · f1 help · ctrl+c quit"
-
 
 def _home_status(app: "App[object]") -> HomeStatusLine:
-    return HomeStatusLine("", markup=False)
+    tui = cast("KerkovTui", app)
+    hints = (
+        f"{tui.direct_key('palette.open')} commands · {tui.leader_key} leader · "
+        f"{tui.direct_key('help.show')} help · "
+        f"{tui.direct_key('prompt.clear_or_quit')} quit"
+    )
+    return HomeStatusLine(hints, markup=False)
 
 
 def register(slots: SlotRegistry) -> None:

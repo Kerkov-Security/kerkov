@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, cast
 
 from rich.text import Text
 from textual.app import ComposeResult
@@ -16,6 +16,8 @@ from kerkov.tui.widgets.tools.registry import SPINNER_FRAMES
 
 if TYPE_CHECKING:
     from textual.app import App
+
+    from kerkov.tui.app import KerkovTui
 
 
 def short_path(path: Optional[str]) -> str:
@@ -48,7 +50,7 @@ def fit_start(text: str, width: int) -> str:
     return "…" + text[len(text) - width + 1 :]
 
 
-def status_right(status: StatusState) -> str:
+def status_right(status: StatusState, palette_key: str = "ctrl+p") -> str:
     parts: list[str] = []
     if status.agents_running:
         n = status.agents_running
@@ -62,7 +64,7 @@ def status_right(status: StatusState) -> str:
     cost = status.summary.cost
     if cost is not None:
         parts.append(cost.removesuffix(" spent"))
-    parts.append("ctrl+p commands")
+    parts.append(f"{palette_key} commands")
     return " · ".join(parts)
 
 
@@ -92,8 +94,9 @@ class PromptStatusLine(Horizontal):
     }
     """
 
-    def __init__(self) -> None:
+    def __init__(self, palette_key: str) -> None:
         super().__init__()
+        self._palette_key = palette_key
         self._frame = 0
 
     def compose(self) -> ComposeResult:
@@ -119,11 +122,13 @@ class PromptStatusLine(Horizontal):
         # A workspace path differs only at its end, where the engagement is.
         left = fit_start(status_left(status, self._frame), left_widget.size.width)
         left_widget.update(Text(left, no_wrap=True, overflow="ellipsis"))
-        self.query_one(".status-right", Static).update(status_right(status))
+        self.query_one(".status-right", Static).update(
+            status_right(status, self._palette_key)
+        )
 
 
 def _prompt_status(app: "App[object]") -> PromptStatusLine:
-    return PromptStatusLine()
+    return PromptStatusLine(cast("KerkovTui", app).direct_key("palette.open"))
 
 
 def register(slots: SlotRegistry) -> None:

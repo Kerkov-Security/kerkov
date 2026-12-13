@@ -16,6 +16,7 @@ from kerkov.core.engagement.engagement_store import EngagementInfo, EngagementSt
 from kerkov.core.session.modes import ModeType
 from kerkov.models.basic_models import Message
 from kerkov.tui.app import KerkovTui
+from kerkov.tui.features.status import HomeStatusLine
 from kerkov.tui.runtime.summary import EngagementSummary
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import mode_accent
@@ -310,6 +311,37 @@ class SplashTest(unittest.TestCase):
             self.assertEqual(len(app._notifications), 1)
 
         _run_app(body, splash=True, show_launch_notice=True)
+
+    def test_rebound_keys_stay_visible_from_home_through_help_and_session(self):
+        async def body(app, pilot):
+            app.query_one(HomeView).dismiss_splash()
+            await pilot.pause()
+            notice = next(iter(app._notifications))
+            self.assertIn("f2", notice.message)
+            self.assertIn("ctrl+y", notice.message)
+            self.assertIn("--interface cli", notice.message)
+            footer = str(app.query_one(HomeStatusLine).render())
+            self.assertIn("f2 help", footer)
+            self.assertIn("ctrl+y commands", footer)
+            await pilot.press("f2")
+            hint = app.screen.query_one(".dialog-hint")
+            self.assertIn("ctrl+y", str(hint.render()))
+            frame = app.screen.query_one(".dialog-frame")
+            self.assertTrue(frame.content_region.contains_region(hint.region))
+            await pilot.press("escape")
+            app.show_view("session")
+            await pilot.pause()
+            self.assertIn(
+                "ctrl+y commands", str(app.query_one(".status-right").render())
+            )
+
+        _run_app(
+            body,
+            size=(80, 24),
+            splash=True,
+            show_launch_notice=True,
+            key_overrides='{"help.show": "f2", "palette.open": "ctrl+y"}',
+        )
 
     def test_it_stays_while_startup_runs_and_shows_the_phase(self):
         gate = asyncio.Event()

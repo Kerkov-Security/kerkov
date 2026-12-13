@@ -50,16 +50,17 @@ class HelpDialog(Dialog[None]):
     DEFAULT_CSS = """
     HelpDialog > .dialog-frame {
         width: 84;
+        height: 36;
     }
     HelpDialog VerticalScroll {
-        height: auto;
-        max-height: 30;
+        height: 1fr;
     }
     """
 
-    def __init__(self, table: Table) -> None:
+    def __init__(self, table: Table, palette_key: str) -> None:
         super().__init__()
         self._table = table
+        self._palette_key = palette_key
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog-frame"):
@@ -67,5 +68,7 @@ class HelpDialog(Dialog[None]):
             with VerticalScroll():
                 yield Static(self._table)
             yield Static(
-                "ctrl+p searches every command · esc close", classes="dialog-hint"
+                f"{self._palette_key} searches every command · esc close",
+                classes="dialog-hint",
+                markup=False,
             )

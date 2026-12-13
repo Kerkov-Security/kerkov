@@ -342,7 +342,7 @@ class WebInterfaceStartupTest(unittest.TestCase):
             patch.object(main, "parse_args", return_value=main.parse_args(argv)),
             patch.object(main.sys.stdin, "isatty", return_value=tty),
             patch.object(main.sys.stdout, "isatty", return_value=tty),
-            patch.object(main, "console"),
+            patch.object(main, "console") as self.console,
             patch(
                 "kerkov.core.config_manager.load_user_setting",
                 return_value=saved_interface,
@@ -407,6 +407,7 @@ class WebInterfaceStartupTest(unittest.TestCase):
         self.assertEqual(code, 1)
         launch.assert_not_called()
         cli_cls.assert_not_called()
+        self.assertIn("--interface tui", self.console.print.call_args.args[0])
 
     def test_yolo_is_forwarded_by_default(self):
         code, launch, _ = self._run_main(["--interface", "web", "--yolo"])
@@ -433,7 +434,7 @@ class TuiInterfaceStartupTest(unittest.TestCase):
             patch.object(main.sys.stdin, "isatty", return_value=tty),
             patch.object(main.sys.stdin, "read", return_value=stdin_lines),
             patch.object(main.sys.stdout, "isatty", return_value=tty),
-            patch.object(main, "console"),
+            patch.object(main, "console") as self.console,
             patch(
                 "kerkov.core.config_manager.load_user_setting",
                 return_value=saved_interface,
@@ -446,7 +447,7 @@ class TuiInterfaceStartupTest(unittest.TestCase):
             ) as self.prompt,
             patch("kerkov.cli.kerkov_cli.KerkovCLI") as cli_cls,
             patch("kerkov.cli.main.asyncio.run"),
-            patch("kerkov.cli.main._run_cli", new_callable=MagicMock),
+            patch("kerkov.cli.main._run_cli", new_callable=MagicMock) as self.run_cli,
         ):
             try:
                 main.main()
@@ -471,16 +472,42 @@ class TuiInterfaceStartupTest(unittest.TestCase):
         self.assertEqual(code, 0)
         run_tui.assert_called_once()
 
-    def test_one_shot_runs_in_the_legacy_cli_whatever_is_saved(self):
-        for argv, saved in (
-            (["--interface", "tui", "--message", "hi"], None),
-            (["--message", "hi"], "tui"),
+    def test_explicit_tui_explains_one_shot_fallback(self):
+        for argv, stdin_lines in (
+            (["--interface", "tui", "--message", "hi"], ""),
+            (["--interface", "tui"], "hi\n"),
         ):
-            with self.subTest(argv=argv, saved=saved):
-                code, run_tui, cli_cls = self._run_main(argv, saved_interface=saved)
+            with self.subTest(argv=argv):
+                code, run_tui, _ = self._run_main(
+                    argv, tty=not stdin_lines, stdin_lines=stdin_lines
+                )
+                self.assertIsNone(code)
+                run_tui.assert_not_called()
+                self.console.print.assert_called_once()
+                self.assertIn("One-shot input", self.console.print.call_args.args[0])
+                self.assertEqual(
+                    self.run_cli.call_args.kwargs["non_interactive_inputs"], ["hi"]
+                )
+
+    def test_scripts_ignore_saved_preferences_without_notices_or_migration(self):
+        for saved, stdin_lines in (
+            ("cli", ""),
+            ("cli", "hi\n"),
+            ("tui", ""),
+            ("web", ""),
+        ):
+            with self.subTest(saved=saved, stdin_lines=stdin_lines):
+                code, run_tui, cli_cls = self._run_main(
+                    [] if stdin_lines else ["--message", "hi"],
+                    saved_interface=saved,
+                    tty=not stdin_lines,
+                    stdin_lines=stdin_lines,
+                )
                 self.assertIsNone(code)
                 run_tui.assert_not_called()
                 cli_cls.assert_called_once()
+                self.console.print.assert_not_called()
+                self.save.assert_not_called()
 
     def test_session_flags_start_the_tui_over_a_saved_web_preference(self):
         for argv in (["--mode", "red"], ["--continue"], ["--resume", "abc"]):

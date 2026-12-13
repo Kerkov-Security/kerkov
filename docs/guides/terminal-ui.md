@@ -10,12 +10,21 @@ uv run kerkov --continue       # resume the latest conversation
 uv run kerkov --mode red       # pick the operational mode
 ```
 
-`--continue`, `--resume` and `--mode` always open the terminal UI, even over
-a saved `web` preference. One-shot runs (`--message`, piped stdin) and
-non-interactive terminals use the **legacy CLI**, the earlier prompt-loop
-interface; start it explicitly with `--interface cli`. A saved `cli`
-preference from before the terminal UI now opens the terminal UI, with a
-one-time notice.
+On an interactive terminal, `--continue`, `--resume` and `--mode` select the
+terminal UI even if you saved `web`. A saved `cli` preference changes to
+`tui` on the next interactive launch without an explicit interface. Kerkov
+prints a one-time notice when it makes the change.
+
+Use `--interface cli` for the **legacy CLI**. Kerkov also uses it for
+one-shot input (`--message` or piped text) and non-interactive terminals,
+unless you explicitly start the web console. See the
+[CLI reference](../reference/cli.md#running-as-root) for `--sudo`.
+
+Resuming restores the conversation's approval mode. If that mode is
+`yolo`, the terminal UI warns that tool approvals are disabled. If a requested
+conversation is missing or cannot be restored, Kerkov prints the error and
+exits with status 1. Use `/resume` from a running session to try another
+conversation without leaving the current one on failure.
 
 ## Layout
 

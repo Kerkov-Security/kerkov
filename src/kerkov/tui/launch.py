@@ -73,5 +73,6 @@ def run_tui(options: TuiLaunchOptions, console: Optional[Console] = None) -> int
         asyncio.run(get_process_supervisor().shutdown())
     for notice in host.exit_notices():
         console.print(notice)
-    console.print(f"[dim]{host.get_resume_command_message()}[/dim]")
+    if not result:
+        console.print(f"[dim]{host.get_resume_command_message()}[/dim]")
     return result or 0
