@@ -579,6 +579,37 @@ async def test_busy_saves_reject_and_lists_remain_available(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "old_tags", [["internal"], ["vulnhub", "vulnhub:123", "ctf:completed"]]
+)
+async def test_new_vm_cannot_replace_an_existing_target(session, old_tags):
+    original = {
+        "kind": "ip",
+        "value": "2001:db8::1",
+        "name": "Original",
+        "notes": "Keep me",
+        "tags": old_tags,
+    }
+    before = await _save(session, section="targets", resource=original)
+    events = await _request(
+        session,
+        "save",
+        section="targets",
+        resource={
+            "kind": "ip",
+            "value": "2001:0db8::1",
+            "name": "Replacement",
+            "tags": ["vulnhub", "vulnhub:456", "ctf:planned"],
+        },
+    )
+    assert events[-1]["type"] == "inventory.error"
+    assert "already exists" in events[-1]["payload"]["detail"]
+    assert (await _request(session, "list"))[-1]["payload"]["entries"] == before[
+        "entries"
+    ]
+
+
+@pytest.mark.asyncio
 async def test_edits_clear_names_and_preserve_only_matching_evidence(
     session: WebKerkovSession,
 ) -> None:

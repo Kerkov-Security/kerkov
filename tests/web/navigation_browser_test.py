@@ -10,6 +10,12 @@ from .inventory_panel_browser_test import emit, last_request, sent
 
 def test_workflows_preserve_draft_and_do_not_start_runs(dashboard):
     page = dashboard
+    page.locator("#welcome-proving-ground").click()
+    expect(page.locator("#vulnhub")).to_be_visible()
+    expect(page.locator("#ctf-start")).to_be_hidden()
+    expect(page.locator("#htb-open")).to_be_hidden()
+    assert sent(page, "vulnhub.search") == []
+    page.locator("#conversation-tab").click()
     page.locator("#message-input").fill("Review the authorized target")
     page.locator("#ctf-tab").click()
     expect(page.locator("#ctf-view")).to_be_visible()
@@ -17,6 +23,7 @@ def test_workflows_preserve_draft_and_do_not_start_runs(dashboard):
         "Open setup to check the saved connection."
     )
     expect(page.locator(".site-header #htb-open")).to_have_count(0)
+    expect(page.locator("#vulnhub")).to_be_hidden()
     page.locator("#ctf-targets").click()
     expect(page.locator("#inventory-view")).to_be_visible()
     page.locator("#settings-tab").click()
@@ -41,6 +48,9 @@ def test_vertical_navigation_keyboard_order(dashboard):
     page.keyboard.press("ArrowDown")
     expect(page.locator("#ctf-tab")).to_be_focused()
     expect(page.locator("#ctf-view")).to_be_visible()
+    page.keyboard.press("ArrowDown")
+    expect(page.locator("#proving-ground-tab")).to_be_focused()
+    expect(page.locator("#proving-ground-view")).to_be_visible()
     page.keyboard.press("End")
     expect(page.locator("#settings-tab")).to_be_focused()
     page.keyboard.press("Home")
@@ -71,7 +81,7 @@ def test_settings_and_ctf_share_htb_setup_and_status(dashboard):
 def test_navigation_and_workflows_fit_viewport(dashboard, width):
     page = dashboard
     page.set_viewport_size({"width": width, "height": 900})
-    for view in ["conversation", "ctf", "settings", "compliance"]:
+    for view in ["conversation", "ctf", "proving-ground", "settings", "compliance"]:
         page.locator(f"#{view}-tab").click()
         expect(page.locator(f"#{view}-view")).to_be_visible()
         assert page.evaluate(

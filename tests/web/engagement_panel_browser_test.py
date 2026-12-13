@@ -247,6 +247,8 @@ def test_engagement_tab_keyboard_and_mobile_layout(dashboard, theme):
     page.keyboard.press("ArrowRight")
     expect(page.get_by_role("tab", name="CTF", exact=True)).to_be_focused()
     page.keyboard.press("ArrowRight")
+    expect(page.get_by_role("tab", name="Proving Ground", exact=True)).to_be_focused()
+    page.keyboard.press("ArrowRight")
     expect(page.get_by_role("tab", name="Scripts", exact=True)).to_be_focused()
     page.keyboard.press("ArrowRight")
     expect(page.get_by_role("tab", name="Browser", exact=True)).to_be_focused()

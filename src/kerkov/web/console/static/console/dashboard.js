@@ -1044,6 +1044,10 @@ function handleSocketEvent(data) {
   }
   inventoryPanel.compliance.handleEvent(data.type, payload);
 
+  if (data.type.startsWith("vulnhub.")) {
+    inventoryPanel.vulnhub.handleEvent(data.type, payload);
+    return;
+  }
   if (data.type.startsWith("htb.")) {
     htbSettings.handleEvent(data.type, payload);
     return;

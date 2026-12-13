@@ -12,6 +12,7 @@ from kerkov.core.compliance.profile_sources import profile_catalog
 from kerkov.core.compliance.scap_catalog import scap_catalog
 from kerkov.core.session.approval_mode_manager import APPROVAL_MODE_DESCRIPTIONS
 from kerkov.core.session.modes import BLUE_MODE, PURPLE_MODE, RED_MODE
+from kerkov.core.vulnhub import PROGRESS as VULNHUB_PROGRESS
 
 
 def dashboard(request: HttpRequest) -> HttpResponse:
@@ -23,6 +24,7 @@ def dashboard(request: HttpRequest) -> HttpResponse:
         "console/dashboard.html",
         {
             "modes": modes,
+            "vulnhub_progress": VULNHUB_PROGRESS,
             "default_mode": PURPLE_MODE,
             "compliance_baselines": builtin_baselines(),
             "compliance_projects": [*profile_catalog(), *scap_catalog()],

@@ -119,6 +119,11 @@ Browser-to-server messages currently include:
   applies mid-run, and is refused while an engagement is opening)
 - `agent.inspect`, `agent.message`, `agent.stop`
 - `inventory.list`, `inventory.save`, `inventory.evidence`, `inventory.profile`, `inventory.profile_evidence`
+- `vulnhub.search` and `vulnhub.details` read public metadata from
+  `www.vulnhub.com`. Each connection permits one outstanding lookup and caches
+  up to 32 release details in memory. Replies use `vulnhub.results`,
+  `vulnhub.machine` or `vulnhub.error` with the request ID. Disconnect cancels
+  the lookup. These reads bypass the turn lock and stay outside the transcript.
 - `mcp.status` (read-only server status from memory; bypasses the message lock)
 - `provider.catalog`, `provider.models`, `provider.switch`
 - `provider.settings`, `provider.test`, `provider.configure`, `provider.default`
