@@ -388,7 +388,7 @@ def test_a_trusted_servers_tool_honors_rules_and_offers_the_whole_tool() -> None
     assert tool.prompts_every_call is False
     assert [choice.rule_string for choice in choices] == [
         "mcp__srv__scan({})",
-        "mcp__srv__scan({'host': '10.0.0.5', 'port': '80'})",
+        "mcp__srv__scan({'host': '10.0.0.5', 'port': 80})",
     ]
 
 

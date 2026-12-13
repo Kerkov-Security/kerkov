@@ -361,9 +361,9 @@ async def test_web_save_uses_the_displayed_scope(tmp_path: Path, decision: str) 
     assert controller.resolve(approval["approval_id"], decision)
     assert (await asyncio.wait_for(task, timeout=1)).approved
     persisted = ApprovalRulesEngine.from_file(tmp_path / "approvals.yaml")
-    assert persisted.evaluate("write", params) == "allow"
-    assert persisted.evaluate(
-        "write", {**params, "file_path": str(tmp_path / "other.txt")}
+    assert persisted.evaluate_call(WriteTool(), params) == "allow"
+    assert persisted.evaluate_call(
+        WriteTool(), {**params, "file_path": str(tmp_path / "other.txt")}
     ) == ("allow" if decision == "approve_save_broad" else None)
     assert ("/*" in selected["rule"]) == (decision == "approve_save_broad")
 
