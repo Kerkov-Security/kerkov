@@ -115,12 +115,14 @@ class RenderAgentTranscriptTest(unittest.TestCase):
 
 class ShowAgentRunTest(unittest.TestCase):
 
-    def test_a_damaged_agent_transcript_is_reported_not_raised(self):
+    def test_a_damaged_agent_transcript_recovers_readable_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = EngagementStore(store_dir=Path(tmp))
             header = {"type": "metadata", **_create_mock_metadata().model_dump()}
             (Path(tmp) / "agent01.jsonl").write_text(
-                json.dumps(header) + "\n{broken\n{}\n", encoding="utf-8"
+                json.dumps(header)
+                + '\n{broken\n{"type":"message","role":"assistant","content":"recovered finding"}\n',
+                encoding="utf-8",
             )
             buffer = io.StringIO()
             console = Console(file=buffer, width=200, no_color=True)
@@ -128,7 +130,8 @@ class ShowAgentRunTest(unittest.TestCase):
             shown = show_agent_run_if_agent(console, store, "agent01")
 
         self.assertTrue(shown)
-        self.assertIn("Could not open agent run", buffer.getvalue())
+        self.assertIn("recovered finding", buffer.getvalue())
+        self.assertIn("Read-only", buffer.getvalue())
         self.assertIsNone(store.engagement_id)
 
 

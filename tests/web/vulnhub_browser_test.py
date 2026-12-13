@@ -88,6 +88,7 @@ def test_pagination_retry_and_stale_results(dashboard):
         {"request_id": request["request_id"], "detail": "Offline"},
     )
     expect(page.locator("#vh-status")).to_have_text("Offline")
+    expect(page.locator("#vh-next")).to_be_focused()
     page.locator("#vh-query").fill("Ada")
     page.locator("#vh-query").press("Enter")
     retry = last_request(page, "vulnhub.search")
@@ -101,6 +102,67 @@ def test_pagination_retry_and_stale_results(dashboard):
     )
     expect(page.locator("#vh-status")).to_contain_text("No machines found")
     expect(page.locator("#vh-pages")).to_be_hidden()
+
+
+def test_failed_detail_and_page_changes_keep_keyboard_focus(dashboard):
+    page = dashboard
+    browse(page)
+    row = page.locator("#vh-results button")
+    row.click()
+    request = last_request(page, "vulnhub.details")
+    emit(
+        page,
+        "vulnhub.error",
+        {"request_id": request["request_id"], "detail": "Offline"},
+    )
+    expect(row).to_be_focused()
+    for more in (True, False):
+        page.locator("#vh-next").click()
+        emit(
+            page,
+            "vulnhub.results",
+            {
+                "request_id": last_request(page, "vulnhub.search")["request_id"],
+                "has_next": more,
+                "entries": [{"name": "Next VM", "path": PATH}],
+            },
+        )
+        expect(page.locator("#vh-next" if more else "#vh-prev")).to_be_focused()
+
+
+def test_back_during_search_keeps_loading_state_and_focus(dashboard):
+    page = dashboard
+    show_machine(page)
+    query = page.locator("#vh-query")
+    query.fill("replacement")
+    query.press("Enter")
+    page.locator("#vh-back").click()
+    expect(page.locator("#vh-status")).to_contain_text("Loading")
+    expect(page.locator("#vh-results button")).to_be_disabled()
+    expect(query).to_be_focused()
+    emit(
+        page,
+        "vulnhub.results",
+        {
+            "request_id": last_request(page, "vulnhub.search")["request_id"],
+            "entries": [],
+            "has_next": False,
+        },
+    )
+    expect(page.locator("#vh-status")).to_contain_text("No machines")
+    expect(query).to_be_focused()
+
+
+def test_duplicate_vm_keeps_form_open_without_overwriting_target(dashboard):
+    page = dashboard
+    snapshot(page, [resource(entry={"kind": "ip", "value": "192.0.2.1"})])
+    show_machine(page)
+    page.locator("#vh-register").click()
+    page.locator("#inventory-value").fill("192.0.2.1")
+    page.locator("#inventory-save").click()
+    expect(page.locator("#inventory-form-error")).to_contain_text("already exists")
+    expect(page.locator("#inventory-name")).to_have_value("Test Lab")
+    assert not sent(page, "inventory.save")
 
 
 def test_registration_uses_inventory_and_preserves_the_machine_on_edit(dashboard):
@@ -117,6 +179,7 @@ def test_registration_uses_inventory_and_preserves_the_machine_on_edit(dashboard
     page.locator("#inventory-notes").fill("Snapshot taken")
     page.locator("#inventory-save").click()
     request = last_request(page, "inventory.save")
+    assert request["create_only"] is True
     assert request["context_id"] == "context-1"
     assert request["section"] == "targets"
     assert request["resource"] == {
@@ -144,6 +207,7 @@ def test_registration_uses_inventory_and_preserves_the_machine_on_edit(dashboard
     page.locator("#vh-progress").select_option("ctf:completed")
     page.locator("#inventory-save").click()
     edit = last_request(page, "inventory.save")
+    assert "create_only" not in edit
     assert edit["entry_id"] == 8
     assert edit["expected_updated_at"] == stored["updated_at"]
     assert edit["resource"]["tags"] == ["vulnhub", "vulnhub:123", "ctf:completed"]
@@ -184,6 +248,14 @@ def test_machine_list_tracks_the_current_inventory_only(dashboard):
     snapshot(page, [resource(), saved])
     expect(page.locator("#vh-machines button")).to_have_count(1)
     expect(page.locator("#vh-machines")).to_contain_text("Completed")
+    button = page.locator("#vh-machines button")
+    button.focus()
+    saved["entry"]["name"] = "Updated VM"
+    snapshot(page, [resource(), saved])
+    expect(button).to_be_focused()
+    expect(button).to_contain_text("Updated VM")
+    button.press("Enter")
+    expect(page.locator("#inventory-name")).to_have_value("Updated VM")
     snapshot(page, [], context_id="next")
     snapshot(page, [saved])
     expect(page.locator("#vh-saved")).to_be_hidden()

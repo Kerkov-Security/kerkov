@@ -428,10 +428,10 @@ class InventoryPanel {
     this.renderControls();
   }
 
-  openForm(entry = null, { section = "targets", kind = "url", defaults = {}, onSaved = null } = {}) {
+  openForm(entry = null, { section = "targets", kind = "url", defaults = {}, createOnly = false, onSaved = null } = {}) {
     if (!this.canWrite()) return;
     this.profile.close(false);
-    this.editing = { entryId: entry?.id ?? null, updatedAt: entry?.updated_at ?? null, onSaved };
+    this.editing = { entryId: entry?.id ?? null, updatedAt: entry?.updated_at ?? null, createOnly, onSaved };
     this.el("inventory-role").value = entry?.section || section;
     this.el("inventory-kind").value = entry?.entry.kind || kind;
     this.el("inventory-value").value = entry?.entry.value || "";
@@ -491,14 +491,20 @@ class InventoryPanel {
     });
   }
 
-  saveEntry(section, resource, { entryId = null, updatedAt = null, closeForm = false, onSaved, onError }) {
+  saveEntry(section, resource, { entryId = null, updatedAt = null, createOnly = false, closeForm = false, onSaved, onError }) {
     if (!this.canWrite()) {
       onError("Wait for Kerkov to finish the current activity before saving a host.");
+      return;
+    }
+    if (createOnly && Array.from(this.entries.values()).some(item =>
+      item.section === section && item.entry.kind === resource.kind && item.entry.value === resource.value)) {
+      onError("An entry already exists at this address. Edit the existing entry instead.");
       return;
     }
     const id = this.requestId();
     const request = { type: "inventory.save", request_id: id, context_id: this.contextId,
       entry_id: entryId, section, resource };
+    if (createOnly) request.create_only = true;
     if (entryId !== null) request.expected_updated_at = updatedAt;
     this.pendingSave = { id, entryId, closeForm, onSaved, onError };
     this.renderControls();

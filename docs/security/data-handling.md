@@ -11,7 +11,7 @@ All paths are defaults; the environment variables in parentheses override them.
 
 | Data | Location |
 |---|---|
-| Conversations | `~/.kerkov/engagements/<engagement-id>.jsonl` |
+| Conversations | `~/.kerkov/engagements/<engagement-id>.jsonl`, plus a listing cache (titles, settings) in `~/.kerkov/engagements/index/` |
 | Knowledge base + findings ledger | `~/.kerkov/engagements/<root-engagement-id>.kb.sqlite` |
 | Run workspace (artifacts, reports, screenshots) | `~/.kerkov/workspaces/<root-id>/` (`WORKSPACE_DIR`) |
 | Credentials | OS keyring, or `~/.kerkov/credentials.json` mode `0600`, or in-memory (`KERKOV_CREDENTIAL_STORE`, `KERKOV_CREDENTIAL_FILE`) |
