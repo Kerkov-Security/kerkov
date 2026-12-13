@@ -71,6 +71,7 @@ INTERRUPT_ARM_SECONDS = 2.0
 QUIT_SETTLE_SECONDS = 3.0
 QUIT_SETTLE_POLL_SECONDS = 0.05
 STATUS_POLL_SECONDS = 1.0
+HIDE_CURSOR = "\x1b[?25l"
 YOLO_NOTICE = "YOLO mode: tool approvals are bypassed for this run."
 
 SubmitHandler = Callable[[str], Awaitable[None]]
@@ -179,6 +180,10 @@ class KerkovTui(App[int]):
     def on_resize(self, event: events.Resize) -> None:
         # `self.size` still holds the old size while this event is handled.
         self._apply_sidebar(event.size.width)
+        # The classic Windows console shows its own cursor again when resized,
+        # and Textual hides it only once, at startup.
+        if self._driver is not None:
+            self._driver.write(HIDE_CURSOR)
 
     def splash_finished(self) -> None:
         """The loading screen closed: show what it would have covered."""

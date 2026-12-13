@@ -3,13 +3,13 @@
 import asyncio
 import unittest
 from typing import Any, Callable, Coroutine
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from textual.selection import Selection
 from textual.widgets import ContentSwitcher
 
 from kerkov.core.session.modes import ModeType
-from kerkov.tui.app import SIDEBAR_SETTING, KerkovTui
+from kerkov.tui.app import HIDE_CURSOR, SIDEBAR_SETTING, KerkovTui
 from kerkov.tui.dialogs.help import HelpDialog, help_table
 from kerkov.tui.dialogs.leader import LeaderDialog, leader_hint
 from kerkov.tui.keymap import CommandRegistry, LeaderMap, builtin_commands
@@ -91,6 +91,19 @@ class ViewTest(unittest.TestCase):
             app.status = app.status.with_changes(approval_mode="strict")
             await pilot.pause()
             self.assertIn("strict approvals", str(meta.render()))
+
+        _run(_create_mock_app(), body)
+
+
+class TerminalCursorTest(unittest.TestCase):
+    def test_every_resize_hides_the_terminal_cursor_again(self):
+        async def body(app, pilot):
+            with patch.object(app._driver, "write") as write:
+                for width in (100, 120):
+                    write.reset_mock()
+                    await pilot.resize_terminal(width, 30)
+                    await pilot.pause()
+                    self.assertIn(call(HIDE_CURSOR), write.mock_calls, width)
 
         _run(_create_mock_app(), body)
 
