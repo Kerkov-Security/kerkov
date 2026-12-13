@@ -438,6 +438,7 @@
                     <p class="welcome-description">Add your assets or targets, define the scope,<br>and start with a question.</p>
                     <div class="welcome-actions"><button id="welcome-assets" class="inventory-button" type="button">Add assets &amp; targets</button><button id="compliance-welcome" class="inventory-button" type="button">Assess compliance</button><button id="welcome-ctf" class="inventory-button" type="button">CTF labs</button></div>
                     <div class="welcome-note"><span class="note-mark" aria-hidden="true">✳</span>Ask a question below to get started.</div>
+                    <button type="button" class="welcome-notices" id="welcome-notices" hidden></button>
                   </section>
                 </div>
 
@@ -485,6 +486,7 @@
                     <div><dt>Approval</dt><dd id="approval-state">Normal</dd></div>
                     <div><dt>Tokens</dt><dd id="token-state">0</dd></div>
                     <div><dt>Cached</dt><dd id="cache-state" title="Prompt tokens the provider read from its cache on the last call">—</dd></div>
+                    <div id="mcp-context" hidden><dt>MCP</dt><dd id="mcp-context-state">—</dd></div>
                   </dl>
                   <div class="approval-picker" id="approval-picker" role="group" aria-label="Approval mode">
                     {% for approval in approval_modes %}

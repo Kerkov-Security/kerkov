@@ -81,6 +81,10 @@ token containing a ChatGPT account ID and a new refresh token from the token
 endpoint. Custom OAuth endpoints must return both; sign-in does not fall back
 to a previously configured refresh token or `CODEX_ACCOUNT_ID`.
 
+The Codex model picker shows models the service lists for your account and
+the client version Kerkov supports. If models are missing after sign-in,
+update Kerkov and reopen `/model` or refresh the web console's model list.
+
 ## Provider and model selection
 
 | Variable | Default | Effect |

@@ -83,6 +83,11 @@ controls remain above the workspace, and **Session Context** can be collapsed
 in the conversation's right panel. Opening a workflow only changes the view;
 it does not change the operating mode or start a run.
 
+The welcome screen stays until the conversation starts. Background notices
+that arrive first, such as a provider that is not ready, wait behind a line
+under it (**1 warning waiting · Show**); they join the activity feed above your
+first message, or straight away if you select the line.
+
 ## Controlling the browser
 
 Select the **Browser** tab and **Open browser**, or ask Kerkov to open a page
@@ -868,7 +873,9 @@ Reviewing individual agent tool calls before execution still requires the CLI
 Each browser connection connects the [MCP servers](../reference/tools/mcp.md)
 in `mcp.json` when it opens, before the console reports ready, and their tools
 join the conversation as they do in the CLI: approved call by call, never saved
-as rules, and given to agents only by a profile that names them. Startup
+as rules, and given to agents only by a profile that names them. **Session
+context** shows how many servers are connected and the tools they expose, in
+the warning colour while any configured server is not connected. Startup
 warnings and failed servers appear in the activity feed.
 
 Connections belong to the browser connection, not to an engagement. Clearing the

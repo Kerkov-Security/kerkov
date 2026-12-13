@@ -10,7 +10,7 @@ kerkov [--mode {red,purple,blue}] [--continue | --resume <id>]
        [--message <text> ...] [--no-welcome]
        [--verbosity {guided,standard,aggressive,silent}]
        [--approval {strict,normal,permissive,yolo}] [--yolo]
-       [--interface {cli,web}] [--version]
+       [--interface {cli,tui,web}] [--sudo] [--version]
 kerkov setup <component> [--timeout <seconds>]
 ```
 
@@ -29,6 +29,7 @@ model, mode, autonomy, and approvals can all be changed at runtime with
 | `--resume` | `<engagement-id>` | — | Resume a specific engagement. If the id is an agent sub-run, it opens read-only. |
 | `--message` | `<text>` | — | Run one message non-interactively, then exit. Repeatable; messages run in order. |
 | `--no-welcome` | — | — | Suppress the welcome panel (for non-interactive or scripted runs). |
+| `--sudo` | — | off | Run the entire interactive terminal agent and its tools as root on Unix or WSL. See [Running as root](#running-as-root). |
 | `--verbosity` | `guided`, `standard`, `aggressive`, `silent` | preset | Pin narration verbosity, overriding `VERBOSITY` and the autonomy preset. |
 | `--approval` | `strict`, `normal`, `permissive`, `yolo` | preset | Pin approval gating, overriding `APPROVAL_MODE` and the autonomy preset. |
 | `--yolo` | — | — | Skip all tool-approval prompts for this run. Sugar for `--approval yolo`. |
@@ -38,6 +39,22 @@ model, mode, autonomy, and approvals can all be changed at runtime with
 There is deliberately no `--autonomy` flag: autonomy is a preset over the two
 independent axes above. Set the starting level with `AUTONOMY_LEVEL`, or change
 it at runtime with [`/autonomy`](slash-commands.md#modes-and-autonomy).
+
+### Running as root
+
+From a trusted checkout, run `uv run kerkov --sudo`. Kerkov asks the system's
+`sudo` to start the same Python environment as root. **The entire agent and
+its tools have root privileges**, including code from the checkout and its
+dependencies. Tool approval settings still apply.
+
+The session starts in root's home directory and uses root's settings, credentials
+and engagements. It skips the checkout's `.env` during startup.
+Kerkov asks `sudo` to keep the exported `LLM_PROVIDER`, `DEFAULT_OLLAMA_MODEL`
+and `OLLAMA_BASE` variables, subject to local policy. Files created during the
+session can be owned by root.
+
+The flag selects the CLI even if you saved a web preference. You can explicitly
+choose `--interface tui`. Web, setup, `--message` and piped input are excluded.
 
 ### Non-interactive use
 
