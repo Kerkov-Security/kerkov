@@ -6,7 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
+from kerkov.core.knowledge_base.engagement_kb import (
+    EngagementKnowledgeBase,
+    LabInstallation,
+)
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
 from kerkov.core.knowledge_base.models import LedgerSection
 
@@ -165,6 +168,41 @@ def test_v5_upgrade_preserves_manual_links_and_does_not_grant_ownership(kb):
     asyncio.run(scenario())
 
 
+def test_v6_upgrade_and_interrupted_vm_removal_survive_resume(kb):
+    async def scenario():
+        ledger = FindingsLedger(kb)
+        tag = "vulnhub:7"
+        ident = await ledger.save_resource(
+            TARGETS,
+            {**LAB, "tags": ["vulnhub", tag]},
+            create_only=True,
+            managed_lab=(tag, "owner", "owner"),
+        )
+        [row] = await ledger.list()
+        kb.close()
+        with sqlite3.connect(kb.path) as db:
+            db.executescript("""
+                ALTER TABLE lab_installations DROP COLUMN vm_removal;
+                PRAGMA user_version=6;
+            """)
+        db.close()
+        assert await kb.lab_installations() == {ident: LabInstallation(tag, "owner")}
+        assert not await kb.begin_vm_removal(ident, "other", row.updated_at, "fake")
+        assert not await kb.begin_vm_removal(ident, "owner", "stale", "fake")
+        assert await kb.begin_vm_removal(ident, "owner", row.updated_at, "private")
+        assert not await kb.begin_vm_removal(ident, "owner", row.updated_at, "changed")
+        kb.close()
+        assert await kb.lab_installations() == {
+            ident: LabInstallation(tag, "owner", "private")
+        }
+        assert "private" not in await ledger.serialize()
+        assert await ledger.list() == [row]
+        assert await kb.remove_ledger_entry(ident, installation_token="owner")
+        assert not await kb.lab_installations()
+
+    asyncio.run(scenario())
+
+
 def test_managed_identity_cannot_be_replaced_or_reused_by_a_second_setup(kb):
     async def scenario():
         ledger = FindingsLedger(kb)
@@ -188,7 +226,8 @@ def test_managed_identity_cannot_be_replaced_or_reused_by_a_second_setup(kb):
                 managed_lab=(tag, "second", IDS[1]),
             )
         assert await ledger.list() == [first]
-        assert await kb.lab_installations() == {ident: (tag, "owner")}
+        assert await kb.lab_installations() == {ident: LabInstallation(tag, "owner")}
+        assert not await kb.begin_vm_removal(ident, "owner", first.updated_at, "fake")
         assert not await kb.remove_ledger_entry(ident, installation_token="second")
         assert await kb.lab_bindings() == {ident: ("docker", [IDS[0]])}
         assert await kb.remove_ledger_entry(ident, installation_token="owner")

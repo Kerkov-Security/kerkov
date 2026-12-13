@@ -313,6 +313,97 @@ def test_virtualbox_will_not_remove_other_disks(tmp_path):
     assert not any("--delete" in cmd for cmd in _commands(host))
 
 
+def _interrupt_vm_removal():
+    LAB.directory.mkdir(parents=True)
+    (LAB.directory / "lab.vdi").write_bytes(b"original")
+    host = _host(VM_LINE, "Value: " + LAB.token, "", "", CommandResult(1))
+    save = AsyncMock()
+    with pytest.raises(LabPowerError, match="private network"):
+        asyncio.run(
+            host.managed_change(
+                "virtualbox", LAB.token, LAB.token, "remove", save_removal=save
+            )
+        )
+    assert _commands(host)[-2][1:] == ["unregistervm", LAB.token]
+    save.assert_awaited_once()
+    return save.await_args.args[0]
+
+
+def _retry_vm_removal(host, record):
+    asyncio.run(
+        host.managed_change(
+            "virtualbox", LAB.token, LAB.token, "remove", vm_removal=record
+        )
+    )
+
+
+def test_retry_after_unregister_removes_only_remaining_lab_resources():
+    record = _interrupt_vm_removal()
+    other = LAB.directory / "keep.vdi"
+    other.write_bytes(b"keep")
+    servers = (
+        "NetworkName: other\nDhcpd IP: 192.0.2.1\n\n"
+        f"NetworkName:    {LAB.name}\nDhcpd IP:       {LAB.subnet}.1\n"
+    )
+    host = _host("", "", servers, "", "", "", "")
+    _retry_vm_removal(host, record)
+    _retry_vm_removal(host, record)
+    commands = _commands(host)
+    assert not any("unregistervm" in cmd for cmd in commands)
+    assert [cmd[1:] for cmd in commands if "remove" in cmd] == [
+        ["dhcpserver", "remove", "--network=" + LAB.name]
+    ]
+    assert list(LAB.directory.iterdir()) == [other]
+
+
+@pytest.mark.parametrize(
+    "outputs",
+    [
+        [VM_LINE.replace(LAB.token + "}", "374b24b3-0711-4a12-9fbf-1de61f386d1f}")],
+        [VM_LINE, "Value: other"],
+        ["", VM_LINE],
+        ["", "", CommandResult(1)],
+        ["", "", "unexpected format"],
+        ["", "", f"NetworkName: {LAB.name}\nDhcpd IP: 192.0.2.5"],
+    ],
+)
+def test_vm_retry_refuses_unverified_machine_or_network(outputs):
+    record = _interrupt_vm_removal()
+    host = _host(*outputs)
+    with pytest.raises(LabPowerError):
+        _retry_vm_removal(host, record)
+    assert (LAB.directory / "lab.vdi").read_bytes() == b"original"
+    assert all(cmd[1] in ("list", "getextradata") for cmd in _commands(host))
+
+
+def test_vm_retry_preserves_a_replacement_disk():
+    record = _interrupt_vm_removal()
+    disk = LAB.directory / "lab.vdi"
+    other = LAB.directory / "other.vdi"
+    other.write_bytes(b"replaced")
+    other.replace(disk)
+    host = _host("", "")
+    with pytest.raises(LabPowerError, match="original setup"):
+        _retry_vm_removal(host, record)
+    assert disk.read_bytes() == b"replaced"
+    assert all(cmd[1] == "list" for cmd in _commands(host))
+
+
+def test_vm_checkpoint_failure_prevents_unregister():
+    host = _host(VM_LINE, "Value: " + LAB.token, "")
+    with pytest.raises(OSError):
+        asyncio.run(
+            host.managed_change(
+                "virtualbox",
+                LAB.token,
+                LAB.token,
+                "remove",
+                save_removal=AsyncMock(side_effect=OSError),
+            )
+        )
+    assert not any("unregistervm" in cmd for cmd in _commands(host))
+
+
 @pytest.mark.parametrize(
     "outputs",
     [

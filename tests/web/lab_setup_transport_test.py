@@ -2,14 +2,15 @@
 
 import asyncio
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock
+from pathlib import Path
+from unittest.mock import ANY, AsyncMock
 
 import pytest
 
 pytest.importorskip("channels")
 pytest.importorskip("daphne")
 
-from kerkov.core.lab_power import Machine
+from kerkov.core.lab_power import LabPowerError, Machine
 from kerkov.core.lab_setup import Instance, LabRuntime
 from kerkov.core.vulhub import catalog as containers
 from kerkov.core.vulnhub import catalog as vms
@@ -120,9 +121,72 @@ async def test_setup_saves_inventory_link_and_private_ownership_together(
         await _request(socket, "remove", selected, "error", ids=["b" * 64])
         change.assert_not_awaited()
         await _request(socket, "remove", selected)
-        change.assert_awaited_once_with(link["provider"], ident, LAB.token, "remove")
+        options = {"vm_removal": None, "save_removal": ANY} if vm else {}
+        change.assert_awaited_once_with(
+            link["provider"], ident, LAB.token, "remove", **options
+        )
         assert not await web.knowledge_base.lab_installations()
         assert not await web.knowledge_base.lab_bindings()
+        assert not await web.findings_ledger.list()
+
+
+@pytest.mark.asyncio
+async def test_vm_removal_can_resume_only_after_verified_unregistration(
+    runtime, monkeypatch, tmp_path
+):
+    @asynccontextmanager
+    async def provision(self, entry, report):
+        yield LAB, LAB.token
+
+    monkeypatch.setattr(LabRuntime, "provision", provision)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    LAB.directory.mkdir(parents=True)
+    disk = LAB.directory / "lab.vdi"
+    disk.write_bytes(b"disk")
+    run = AsyncMock()
+    monkeypatch.setattr(LabRuntime, "_run", run)
+    async with _open(runtime, monkeypatch, vm=True) as (socket, web, fields):
+        await _request(socket, "setup", fields)
+        [row] = await web.findings_ledger.list()
+        ctx = {"context_id": fields["context_id"]}
+        selected = {
+            **ctx,
+            "entry_id": row.id,
+            "expected_updated_at": row.updated_at,
+            "ids": [LAB.token],
+        }
+        await _request(socket, "remove", selected, "error", vm_removal="forged")
+        run.assert_not_awaited()
+        run.side_effect = ["", "", ""]
+        await _request(socket, "remove", selected, "error")
+        [missing] = (await _request(socket, "status", ctx, "status"))["links"]
+        assert not missing["removal_pending"] and disk.exists()
+        run.side_effect = [
+            f'"{LAB.name}" {{{LAB.token}}}',
+            "Value: " + LAB.token,
+            "",
+            "",
+            LabPowerError("interrupted"),
+        ]
+        failure = await _request(socket, "remove", selected, "error")
+        assert "private network" in failure["detail"] and disk.exists()
+        web.knowledge_base.close()
+        run.side_effect = [LabPowerError("offline")]
+        [offline] = (await _request(socket, "status", ctx, "status"))["links"]
+        assert not offline["removal_pending"]
+        run.side_effect = ["", ""]
+        [link] = (await _request(socket, "status", ctx, "status"))["links"]
+        assert link["removal_pending"] and "Retry removal" in link["detail"]
+        assert (
+            "lab.vdi" not in str(link)
+            and "lab.vdi" not in await web.findings_ledger.serialize()
+        )
+        run.reset_mock()
+        await _request(socket, "start", selected, "error")
+        run.assert_not_awaited()
+        run.side_effect = ["", "", ""]
+        await _request(socket, "remove", selected)
+        assert not disk.exists() and not await web.knowledge_base.lab_installations()
         assert not await web.findings_ledger.list()
 
 

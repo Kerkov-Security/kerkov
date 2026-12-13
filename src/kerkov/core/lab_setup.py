@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
-from collections.abc import AsyncIterator
+import stat
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,6 +70,34 @@ class Instance:
     @property
     def directory(self) -> Path:
         return Path.home() / ".kerkov" / "labs" / self.name
+
+    def vm_files(
+        self, expected: dict[str, list[int]] | None = None
+    ) -> dict[str, list[int]]:
+        """Identify only the disk and settings at their original local paths."""
+        folder = self.directory
+        if folder.resolve() != folder:
+            raise LabPowerError(NOT_OWNED)
+        files = {}
+        for name in ("lab.vdi", self.name + ".vbox", self.name + ".vbox-prev"):
+            try:
+                info = (folder / name).lstat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                raise LabPowerError(NOT_OWNED)
+            stamp = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+            if expected is not None and expected.get(name) != stamp:
+                raise LabPowerError(NOT_OWNED)
+            files[name] = stamp
+        return files
+
+    def remove_vm_files(self, expected: dict[str, list[int]]) -> None:
+        folder = self.directory
+        for name in self.vm_files(expected):
+            (folder / name).unlink()
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
 
 
 class LabRuntime(LabPower):
@@ -423,28 +453,82 @@ class LabRuntime(LabPower):
                 await self._discard_vm(lab, dhcp=dhcp)
             raise
 
-    async def _discard_vm(self, lab: Instance, *, dhcp: bool) -> None:
+    async def _discard_vm(
+        self,
+        lab: Instance,
+        *,
+        dhcp: bool,
+        registered: bool = True,
+        vm_removal: str | None = None,
+        save_removal: Callable[[str], Awaitable[None]] | None = None,
+    ) -> None:
         # Never pass --delete to unregistervm. A user might have attached
         # additional media since setup. Only retire our own disk and settings.
-        folder = lab.directory
-        if folder.resolve() != folder:
+        expected = None
+        if vm_removal is not None:
+            try:
+                record = json.loads(vm_removal)
+            except (ValueError, TypeError):
+                raise LabPowerError(NOT_OWNED) from None
+            if (
+                not isinstance(record, dict)
+                or record.get("token") != lab.token
+                or not isinstance(record.get("files"), dict)
+            ):
+                raise LabPowerError(NOT_OWNED)
+            expected = record["files"]
+        elif not registered:
             raise LabPowerError(NOT_OWNED)
-        await self._run(VBOX, "unregistervm", lab.token, timeout=30)
+        files = await asyncio.to_thread(lab.vm_files, expected)
+        if vm_removal is None and save_removal is not None:
+            await save_removal(json.dumps({"token": lab.token, "files": files}))
+        if registered:
+            await self._run(VBOX, "unregistervm", lab.token, timeout=30)
+        else:
+            # The first attempt may have removed DHCP too, before the final
+            # inventory commit. A failed list must never count as absence.
+            dhcp = await self._has_lab_dhcp(lab)
         if dhcp:
-            await self._run(VBOX, "dhcpserver", "remove", "--network=" + lab.name)
-        for name in ("lab.vdi", lab.name + ".vbox", lab.name + ".vbox-prev"):
-            file = folder / name
-            if not file.is_symlink() and file.is_file():
-                file.unlink()
-        if folder.is_dir() and not any(folder.iterdir()):
-            folder.rmdir()
+            try:
+                await self._run(VBOX, "dhcpserver", "remove", "--network=" + lab.name)
+            except LabPowerError:
+                raise LabPowerError(
+                    "VirtualBox did not confirm removal of the private network. "
+                    "Check its DHCP server and retry removal in My Labs."
+                ) from None
+        await asyncio.to_thread(lab.remove_vm_files, files)
 
-    async def _check_vm(self, lab: Instance, ident: str) -> None:
-        if ident != lab.token or (await self._vms("vms")).get(ident) != lab.name:
+    async def _has_lab_dhcp(self, lab: Instance) -> bool:
+        output = await self._run(VBOX, "list", "dhcpservers")
+        prefix, *servers = re.split(r"^NetworkName:[ \t]*", output, flags=re.M)
+        if prefix.strip():
+            raise LabPowerError("Could not verify the VirtualBox DHCP servers.")
+        for block in servers:
+            if block.partition("\n")[0].strip() == lab.name:
+                server = re.search(r"^Dhcpd IP:\s*(\S+)", block, re.M)
+                if not server or server[1] != lab.subnet + ".1":
+                    raise LabPowerError(NOT_OWNED)
+                return True
+        return False
+
+    async def _check_vm(
+        self, lab: Instance, ident: str, *, allow_absent: bool = False
+    ) -> bool:
+        if ident != lab.token:
+            raise LabPowerError(NOT_OWNED)
+        registered = await self._vms("vms")
+        if (
+            allow_absent
+            and ident not in registered
+            and lab.name not in registered.values()
+        ):
+            return False
+        if registered.get(ident) != lab.name:
             raise LabPowerError(NOT_OWNED)
         value = await self._run(VBOX, "getextradata", ident, OWNER)
         if value.strip() != "Value: " + lab.token:
             raise LabPowerError(NOT_OWNED)
+        return True
 
     async def _check_container(
         self, lab: Instance, ident: str, *, removing: bool = False
@@ -519,7 +603,14 @@ class LabRuntime(LabPower):
         return prefix, info[2], container[4]
 
     async def managed_change(
-        self, provider: str, ident: str, token: str, action: str
+        self,
+        provider: str,
+        ident: str,
+        token: str,
+        action: str,
+        *,
+        vm_removal: str | None = None,
+        save_removal: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         lab = Instance(token)
         if action not in ("start", "stop", "remove"):
@@ -551,11 +642,19 @@ class LabRuntime(LabPower):
             return
         if provider != "virtualbox":
             raise LabPowerError(NOT_OWNED)
-        await self._check_vm(lab, ident)
+        registered = await self._check_vm(
+            lab, ident, allow_absent=action == "remove" and vm_removal is not None
+        )
         if action == "remove":
             if ident in await self._vms("runningvms"):
                 raise LabPowerError(STOP_FIRST)
-            await self._discard_vm(lab, dhcp=True)
+            await self._discard_vm(
+                lab,
+                dhcp=True,
+                registered=registered,
+                vm_removal=vm_removal,
+                save_removal=save_removal,
+            )
         else:
             if action == "start" and ident not in await self._vms("runningvms"):
                 # Refuse an externally reconfigured adapter rather than booting

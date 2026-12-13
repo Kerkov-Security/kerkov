@@ -71,10 +71,12 @@ class LabControls {
 
   canRemove(link) {
     return !!link?.managed && (link.state === "stopped" ||
-      (link.provider === "docker" && link.state === "unavailable" && !link.recoverable));
+      (link.state === "unavailable" && !link.recoverable &&
+        (link.provider === "docker" || link.removal_pending)));
   }
 
   canStart(link) {
+    if (link?.removal_pending) return false;
     return ["stopped", "mixed"].includes(link?.state) ||
       (link?.state === "unavailable" && link.recoverable);
   }
@@ -225,9 +227,10 @@ class LabControls {
     this.pending = null;
     this.schedulePoll();
     if (action === "setup") this.notice(selection.name, detail, "error");
-    else if (preparing) {
+    else if (preparing || action === "remove") {
       this.status.textContent = "";
       this.notice(item.entry.name || item.entry.value, detail, "error");
+      if (action === "remove") this.refresh(true);
     } else this.status.textContent = detail;
     this.render();
     this.inventory.onPendingChange();
@@ -321,7 +324,7 @@ class LabControls {
       button("options").hidden = !!link;
       button("unlink").hidden = !link || !!link.managed;
       button("remove").hidden = !this.canRemove(link);
-      button("remove").textContent = link?.state === "unavailable" ? "Retry removal" : "Remove";
+      button("remove").textContent = link?.state === "unavailable" || link?.removal_pending ? "Retry removal" : "Remove";
       button("start").hidden = !this.canStart(link);
       button("stop").hidden = !["running", "mixed"].includes(link?.state);
       button("map").hidden = button("stop").hidden || item.kind === "repository";

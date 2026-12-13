@@ -280,6 +280,12 @@ After that container leaves the network, try again. If a previous attempt
 already removed the lab container, **Retry removal** can finish removing
 the private network and its inventory entry.
 
+If removal stops after VirtualBox unregisters a VM, refresh **My Labs**
+and choose **Retry removal**. Kerkov checks the remaining disk and settings
+against the files it recorded before unregistering the VM. It leaves
+replaced files and unrelated disks alone. A VM that disappeared outside
+this removal process must be checked in VirtualBox.
+
 ### Virtual Machines · VulnHub
 
 Choose **Browse machines** under **Virtual Machines** to see recent releases.

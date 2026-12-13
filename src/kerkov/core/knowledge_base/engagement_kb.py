@@ -19,6 +19,7 @@ import json
 import re
 import sqlite3
 import threading
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Sequence, Set, Tuple
@@ -64,7 +65,7 @@ from kerkov.core.private_files import prepare_private_data_dir
 
 logger = get_logger("EngagementKB")
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 _LAB_PROVIDERS = {"vulhub": "docker", "vulnhub": "virtualbox"}
 
 # Keeps IPs, ports, paths, hashes and CVE ids intact as phrase queries; drops
@@ -165,7 +166,8 @@ _SCHEMA = (
     CREATE TABLE IF NOT EXISTS lab_installations (
         entry_id    INTEGER PRIMARY KEY,
         catalog_tag TEXT NOT NULL UNIQUE,
-        token       TEXT NOT NULL UNIQUE
+        token       TEXT NOT NULL UNIQUE,
+        vm_removal  TEXT
     )
     """,
     """
@@ -236,6 +238,15 @@ def _lab_tags(entry: Dict[str, Any]) -> Set[str]:
         for tag in tags
         if isinstance(tag, str) and tag.partition(":")[0] in _LAB_PROVIDERS
     }
+
+
+@dataclass(frozen=True)
+class LabInstallation:
+    """Private ownership and any interrupted removal, never part of the ledger."""
+
+    catalog_tag: str
+    token: str
+    vm_removal: Optional[str] = None
 
 
 def lab_provider(entry: Dict[str, Any]) -> Optional[str]:
@@ -396,6 +407,9 @@ class EngagementKnowledgeBase:
                 self._rebuild_with_autoincrement(conn, table, create_sql)
             for statement in _SCHEMA:
                 conn.execute(statement)
+            columns = conn.execute("PRAGMA table_info(lab_installations)")
+            if "vm_removal" not in {row[1] for row in columns}:
+                conn.execute("ALTER TABLE lab_installations ADD COLUMN vm_removal TEXT")
             if version < 4:
                 self._canonicalize_url_resources(conn)
             conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
@@ -1711,24 +1725,53 @@ class EngagementKnowledgeBase:
 
         return await asyncio.to_thread(_save)
 
-    async def lab_installations(self) -> Dict[int, Tuple[str, str]]:
-        """Return only this engagement's private catalog identities and ownership tokens."""
+    async def lab_installations(self) -> Dict[int, LabInstallation]:
+        """Read private setup records belonging to this engagement."""
 
-        def _read() -> Dict[int, Tuple[str, str]]:
+        def _read() -> Dict[int, LabInstallation]:
             with self._lock:
                 rows = (
                     self._connect()
                     .execute(
-                        "SELECT i.entry_id, i.catalog_tag, i.token "
+                        "SELECT i.entry_id, i.catalog_tag, i.token, i.vm_removal "
                         "FROM lab_installations i JOIN ledger_entries l ON l.id = i.entry_id "
                         "WHERE l.engagement_id = ?",
                         (self.root_engagement_id,),
                     )
                     .fetchall()
                 )
-                return {row[0]: (row[1], row[2]) for row in rows}
+                return {row[0]: LabInstallation(*row[1:]) for row in rows}
 
         return await asyncio.to_thread(_read)
+
+    async def begin_vm_removal(
+        self, entry_id: int, token: str, expected_updated_at: str, record: str
+    ) -> bool:
+        """Commit verified file identities before VirtualBox drops its ownership marker."""
+
+        def _save() -> bool:
+            with self._lock:
+                conn = self._connect()
+                with conn:
+                    result = conn.execute(
+                        "UPDATE lab_installations SET vm_removal = ? "
+                        "WHERE entry_id = ? AND token = ? AND vm_removal IS NULL "
+                        "AND entry_id IN (SELECT l.id FROM ledger_entries l "
+                        "JOIN lab_bindings b ON b.entry_id = l.id "
+                        "WHERE l.engagement_id = ? AND l.updated_at = ? "
+                        "AND b.provider = 'virtualbox' AND b.machine_ids = ?)",
+                        (
+                            record,
+                            entry_id,
+                            token,
+                            self.root_engagement_id,
+                            expected_updated_at,
+                            json.dumps([token]),
+                        ),
+                    )
+                    return result.rowcount == 1
+
+        return await asyncio.to_thread(_save)
 
     async def lab_bindings(self) -> Dict[int, Tuple[str, List[str]]]:
         """Read operator links for this engagement separately from the ledger."""

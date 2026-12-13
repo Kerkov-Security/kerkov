@@ -7,7 +7,7 @@ import os
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
-from kerkov.core.knowledge_base.engagement_kb import lab_provider
+from kerkov.core.knowledge_base.engagement_kb import LabInstallation, lab_provider
 from kerkov.core.knowledge_base.models import LedgerSection
 from kerkov.core.lab_images import Progress, catalog_tag
 from kerkov.core.lab_power import DesktopStopped, LabPowerError, Machine, MissingRuntime
@@ -170,7 +170,10 @@ class LabControls:
             raise LabPowerError("The engagement inventory is unavailable.")
         self._setup_request = content["request_id"]
         try:
-            if any(tag == key for key, _ in (await kb.lab_installations()).values()):
+            if any(
+                tag == lab.catalog_tag
+                for lab in (await kb.lab_installations()).values()
+            ):
                 raise LabPowerError("This lab is already set up. Open it in My Labs.")
             report = self._progress(content)
             report("Checking local requirements…")
@@ -273,6 +276,8 @@ class LabControls:
         ):
             raise LabPowerError("Use Remove for a lab set up by Kerkov.")
         if action == "start":
+            if installation and installation.vm_removal is not None:
+                raise LabPowerError("Finish removing this VM in My Labs first.")
             self._setup_request = content["request_id"]
             try:
                 await self.power.prepare_start(provider, self._progress(content))
@@ -289,9 +294,27 @@ class LabControls:
             ):
                 raise LabPowerError(STALE)
         if installation:
-            await self.power.managed_change(provider, ids[0], installation[1], action)
+            token = installation.token
+            if action == "remove" and provider == "virtualbox":
+
+                async def save_removal(record: str) -> None:
+                    if not await kb.begin_vm_removal(
+                        entry_id, token, row.updated_at, record
+                    ):
+                        raise LabPowerError(STALE)
+
+                await self.power.managed_change(
+                    provider,
+                    ids[0],
+                    token,
+                    action,
+                    vm_removal=installation.vm_removal,
+                    save_removal=save_removal,
+                )
+            else:
+                await self.power.managed_change(provider, ids[0], token, action)
             if action == "remove" and not await kb.remove_ledger_entry(
-                entry_id, installation_token=installation[1]
+                entry_id, installation_token=token
             ):
                 raise LabPowerError(STALE)
         elif action == "remove":
@@ -310,7 +333,7 @@ class LabControls:
     async def _status(
         self,
         bindings: dict[int, tuple[str, list[str]]],
-        managed: dict[int, tuple[str, str]],
+        managed: dict[int, LabInstallation],
     ) -> list[dict[str, Any]]:
         async def read(provider: str) -> tuple[dict[str, Machine], str, bool]:
             try:
@@ -325,6 +348,8 @@ class LabControls:
         for entry_id, (provider, ids) in bindings.items():
             choices, detail, recoverable = machines[provider]
             present = [choices[i] for i in ids if i in choices]
+            pending = entry_id in managed and managed[entry_id].vm_removal is not None
+            missing = not detail and not present
             states = {m.state for m in present}
             if len(present) != len(ids) or "unavailable" in states:
                 state = "unavailable"
@@ -341,6 +366,9 @@ class LabControls:
                 state = "busy"
             else:
                 state = states.pop() if len(states) == 1 else "mixed"
+            retry = pending and (missing or state == "stopped")
+            if retry:
+                detail = "Removal interrupted. Retry removal to finish cleanup."
             if entry_id in managed and provider == "virtualbox" and state == "running":
                 # Fixed assignments need not appear in VirtualBox's lease database.
                 detail = "VirtualBox · Private IP reserved by DHCP"
@@ -358,7 +386,8 @@ class LabControls:
                     "ids": ids,
                     "names": [m.name for m in present],
                     "state": state,
-                    "recoverable": recoverable,
+                    "recoverable": recoverable and not pending,
+                    "removal_pending": retry,
                     "detail": detail,
                 }
             )

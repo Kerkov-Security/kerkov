@@ -117,18 +117,24 @@ def test_setup_from_detail_and_remove_only_after_shutdown(dashboard: Page, width
     page.locator("#lab-remove-confirm").click()
     removal = last_request(page, "lab.remove")
     assert removal["ids"] == link["ids"] and removal["entry_id"] == 8
-    if not vm:
-        _reply(page, removal, "error", detail="Check the network and retry removal.")
+    checks = len(sent(page, "lab.status"))
+    _reply(page, removal, "error", detail="Check the network and retry removal.")
+    assert len(sent(page, "lab.status")) == checks + 1
+    expect(page.locator("#lab-operation")).to_contain_text("Check the network")
+    missing = {**link, "state": "unavailable", "names": []}
+    if vm:
+        _status(page, missing)
+        expect(remove).to_be_hidden()
         page.locator("#lab-refresh").click()
-        _status(page, {**link, "state": "unavailable", "names": []})
-        expect(remove).to_have_text("Retry removal")
-        remove.click()
-        page.locator("#lab-remove-confirm").click()
-        retry = last_request(page, "lab.remove")
-        assert retry["request_id"] != removal["request_id"]
-        assert retry["ids"] == removal["ids"]
-        removal = retry
-    _reply(page, removal, "done", entry_id=8, action="remove")
+    _status(page, {**missing, "removal_pending": vm})
+    expect(page.locator("[data-lab=start]")).to_be_hidden()
+    expect(remove).to_have_text("Retry removal")
+    remove.click()
+    page.locator("#lab-remove-confirm").click()
+    retry = last_request(page, "lab.remove")
+    assert retry["request_id"] != removal["request_id"]
+    assert retry["ids"] == removal["ids"]
+    _reply(page, retry, "done", entry_id=8, action="remove")
     snapshot(page, [])
     expect(page.locator("#vh-saved")).to_be_hidden()
     expect(launch).to_be_enabled()
