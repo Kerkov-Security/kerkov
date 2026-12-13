@@ -38,23 +38,36 @@ def test_local_details_paging_and_source_isolation(dashboard: Page, width: int) 
     page.locator("#proving-ground-tab").click()
     expect(page.locator("#vulnhub")).to_be_visible()
     expect(page.locator("#vulhub")).to_be_visible()
+    expect(page.locator("#vulhub")).to_contain_text("from GitHub")
+    expect(page.locator("#vulhub")).to_contain_text(
+        "Searches stay on the Kerkov server"
+    )
     page.locator("#vl-open").click()
     results(page, more=True)
     page.locator("#vl-results button").click()
     fields = page.locator("#vl-fields")
     expect(fields).to_contain_text("CVE-2025-12345")
     expect(fields).to_contain_text("Example category")
+    link = page.locator("#vl-source")
+    expect(link).to_have_attribute(
+        "href", "https://github.com/vulhub/vulhub/tree/master/example/lab"
+    )
+    expect(link).to_have_attribute("rel", "noopener noreferrer")
     assert page.locator("#vl-browser").evaluate("e => e.scrollWidth <= e.clientWidth")
     assert len(sent(page, "vulhub.search")) == 1
     assert not sent(page, "vulhub.details") and not sent(page, "vulnhub.details")
     page.locator("#vl-back").click()
     page.locator("#vl-next").click()
     assert last_request(page, "vulhub.search")["page"] == 2
-    results(page, name="<b>Other lab</b>", cve=[], tags=[])
+    results(page, name="<b>Other lab</b>", path="example/other", cve=[], tags=[])
+    expect(page.locator("#vl-prev")).to_be_focused()
     row = page.locator("#vl-results button")
     expect(row).to_contain_text("<b>Other lab</b>")
     expect(row.locator("b")).to_have_count(0)
     row.click()
+    expect(link).to_have_attribute(
+        "href", "https://github.com/vulhub/vulhub/tree/master/example/other"
+    )
     expect(fields).not_to_contain_text("CVE-2025-12345")
     page.locator("#vl-back").click()
     page.locator("#vl-query").fill("private filter")
@@ -85,6 +98,36 @@ def test_manual_lab_needs_no_catalog(dashboard: Page) -> None:
     assert not sent(page, "vulhub.search") and not sent(page, "vulnhub.search")
 
 
+def test_second_lab_at_same_address_keeps_the_original(dashboard: Page) -> None:
+    page = dashboard
+    address = "http://localhost:8080/"
+    saved = resource(
+        entry={
+            "kind": "url",
+            "value": address,
+            "name": "First lab",
+            "tags": ["vulhub", "vulhub:example/first", "ctf:completed"],
+            "notes": "Keep these notes",
+        }
+    )
+    snapshot(page, [saved])
+    page.locator("#proving-ground-tab").click()
+    page.locator("#vl-open").click()
+    results(page)
+    page.locator("#vl-results button").click()
+    page.locator("#vl-register").click()
+    page.locator("#inventory-value").fill(address)
+    page.locator("#inventory-save").click()
+    expect(page.locator("#inventory-form-error")).to_contain_text("already exists")
+    assert not sent(page, "inventory.save")
+    page.locator("#inventory-cancel").click()
+    page.locator("#proving-ground-tab").click()
+    row = page.locator("#vh-machines button")
+    expect(row).to_contain_text("First lab")
+    expect(row).to_contain_text("Completed")
+    expect(row).to_contain_text("Keep these notes")
+
+
 def test_container_registration_and_mixed_lab_resume(dashboard: Page) -> None:
     page = dashboard
     snapshot(page, [])
@@ -100,6 +143,7 @@ def test_container_registration_and_mixed_lab_resume(dashboard: Page) -> None:
     page.locator("#inventory-notes").fill("Saved my notes")
     page.locator("#inventory-save").click()
     save = last_request(page, "inventory.save")
+    assert save["create_only"] is True
     assert save["resource"] == {
         "value": "http://localhost:8080/",
         "name": LAB["name"],

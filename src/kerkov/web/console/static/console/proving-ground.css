@@ -112,7 +112,7 @@
 }
 
 .lab-pages { margin-top: 12px; justify-content: space-between; }
-#vh-source { color: var(--accent); }
+#vh-source, #vl-source { color: var(--accent); }
 .lab-browser dl {
   display: grid;
   grid-template-columns: minmax(70px, 22%) 1fr;

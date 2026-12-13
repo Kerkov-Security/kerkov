@@ -270,6 +270,7 @@ class WebInventory:
                     "The engagement knowledge base is unavailable."
                 )
             context_id = self.context_id
+            is_lab = not {"vulnhub", "vulhub"}.isdisjoint(resource.tags or ())
             try:
                 saved_id = await ledger.save_resource(
                     section,
@@ -277,10 +278,7 @@ class WebInventory:
                     entry_id=entry_id,
                     expected_updated_at=expected,
                     create_only=entry_id is None
-                    and (
-                        content.get("create_only") is True
-                        or "vulnhub" in (resource.tags or ())
-                    ),
+                    and (content.get("create_only") is True or is_lab),
                 )
             except ValueError as exc:
                 safe_details = {

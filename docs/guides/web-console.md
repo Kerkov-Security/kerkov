@@ -203,12 +203,14 @@ Checksums alone cannot establish safety. Follow
 
 ### Container Labs · Vulhub
 
-Choose **Browse labs** under **Container Labs** to search by software, CVE or
-category. Select a lab to see the available metadata, including its catalog ID.
-Some labs have no listed CVE. Kerkov fetches the public
+Choose **Browse labs** under **Container Labs** to search by name, software,
+catalog path, CVE or category. Each word must match somewhere in the entry.
+Select a lab to see its metadata and catalog ID. **View on GitHub** opens the
+lab's directory in a new tab. Some labs have no listed CVE. Kerkov fetches the public
 [Vulhub index](https://github.com/vulhub/vulhub/blob/master/environments.toml)
-from GitHub and caches the metadata for 15 minutes per connection. Filters
-run on the Kerkov server. Search terms stay local to that server.
+from GitHub and caches the metadata for 15 minutes per connection. If a refresh
+fails, Kerkov keeps the previous index and retries on the first search after a
+minute. Search terms stay on the Kerkov server.
 
 ### My Labs
 

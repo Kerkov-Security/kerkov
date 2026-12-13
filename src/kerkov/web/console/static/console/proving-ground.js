@@ -287,6 +287,7 @@ class LabCatalog {
       add("CVE", entry.cve.join(", ") || "None listed");
       add("Categories", entry.tags.join(", ") || "None listed");
       add("Catalog ID", entry.path);
+      this.el("source").href = "https://github.com/vulhub/vulhub/tree/master/" + entry.path;
     }
     if (this.browser.getClientRects().length) this.el("name").focus();
   }

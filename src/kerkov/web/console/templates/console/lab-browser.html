@@ -24,7 +24,10 @@
       </div>
     {% else %}
       <p>Use the address of an existing, isolated lab. Kerkov saves the details without starting a container.</p>
-      <button id="vl-register" class="inventory-button inventory-primary" disabled>Add local lab to engagement</button>
+      <div class="lab-actions">
+        <button id="vl-register" class="inventory-button inventory-primary" disabled>Add local lab to engagement</button>
+        <a id="vl-source" target="_blank" rel="noopener noreferrer">View on GitHub ↗</a>
+      </div>
     {% endif %}
   </div>
 </section>
