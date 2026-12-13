@@ -176,7 +176,8 @@ def _ensure_root() -> None:
         "-H",
         "-u",
         "root",
-        "--preserve-env=LLM_PROVIDER,DEFAULT_OLLAMA_MODEL,OLLAMA_BASE",
+        "--preserve-env=LLM_PROVIDER,DEFAULT_OLLAMA_MODEL,OLLAMA_BASE,"
+        "OLLAMA_NUM_CTX",
         "--",
         sys.executable,
         "-I",

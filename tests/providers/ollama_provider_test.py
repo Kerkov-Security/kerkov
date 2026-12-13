@@ -13,6 +13,7 @@ from kerkov.core.config_manager import (
 )
 from kerkov.models.basic_models import Message
 from kerkov.providers import create_provider_from_name
+from kerkov.providers.base_provider import ContextOverflowError
 from kerkov.providers.model_catalog import ModelCatalogError
 from kerkov.providers.ollama_provider import OllamaProvider
 from kerkov.tools.tool_suite import ToolSuite
@@ -220,7 +221,11 @@ def test_ledger_stays_high_without_a_verified_prefix_cache():
 
 
 _REPLY = {"message": {"role": "assistant", "content": "ok"}, "done": True}
-_OVERFLOW = "the input length exceeds the context length"
+_OVERFLOWS = [
+    "the input length exceeds the context length",
+    "request (40000 tokens) exceeds the available context size (32768 tokens), "
+    "try increasing it",
+]
 
 
 def _mock_chat_server(monkeypatch, *, model_window=131072, chat=None):
@@ -297,16 +302,27 @@ def test_configured_window_reaches_the_provider(tmp_path, monkeypatch):
     assert payloads[0]["options"]["num_ctx"] == 65536
 
 
-@pytest.mark.parametrize(
-    "streaming, chat",
-    [
-        (False, httpx.Response(400, json={"error": _OVERFLOW})),
-        (True, httpx.Response(400, json={"error": _OVERFLOW})),
-        (True, httpx.Response(200, text=json.dumps({"error": _OVERFLOW}) + "\n")),
-    ],
-)
-def test_oversized_prompt_error_names_the_setting(monkeypatch, streaming, chat):
+@pytest.mark.parametrize("overflow", _OVERFLOWS)
+@pytest.mark.parametrize("streaming, status", [(False, 400), (True, 400), (True, 200)])
+def test_oversized_prompt_error_names_the_setting(
+    monkeypatch, streaming, status, overflow
+):
+    chat = httpx.Response(status, text=json.dumps({"error": overflow}) + "\n")
     _mock_chat_server(monkeypatch, chat=chat)
 
-    with pytest.raises(ValueError, match=r"32,768-token context.*OLLAMA_NUM_CTX"):
+    with pytest.raises(
+        ContextOverflowError, match=r"32,768-token context.*OLLAMA_NUM_CTX"
+    ) as caught:
         _complete(OllamaProvider("http://localhost:11434", "m"), streaming=streaming)
+    assert overflow not in str(caught.value)
+    assert "localhost" not in str(caught.value)
+
+
+@pytest.mark.parametrize("streaming, status", [(False, 500), (True, 500), (True, 200)])
+def test_other_server_errors_keep_their_detail(monkeypatch, streaming, status):
+    chat = httpx.Response(status, text=json.dumps({"error": "out of memory"}) + "\n")
+    _mock_chat_server(monkeypatch, chat=chat)
+
+    with pytest.raises(ValueError, match="out of memory") as caught:
+        _complete(OllamaProvider("http://localhost:11434", "m"), streaming=streaming)
+    assert not isinstance(caught.value, ContextOverflowError)

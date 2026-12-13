@@ -69,7 +69,7 @@ from kerkov.core.session.verbosity_prompts import (
 from kerkov.core.workflows.compliance import ComplianceRun
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_notice
 from kerkov.models.basic_models import Message, ToolCall
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import BaseLLMProvider, ContextOverflowError
 from kerkov.providers.codex.provider import CodexResponseError
 from kerkov.tools.base_tool import BaseTool, ToolResult
 from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
@@ -549,6 +549,11 @@ class WebKerkovSession:
             except InterruptedByUser:
                 event_bus.emit("log.info", {"message": "Run stopped by user"})
             except CodexResponseError as exc:
+                event_bus.emit("provider.error", {"detail": str(exc)})
+            except ContextOverflowError as exc:
+                if run is not None:
+                    run.failed = True
+                    run.record["detail"] = str(exc)
                 event_bus.emit("provider.error", {"detail": str(exc)})
             except Exception as exc:
                 if run is not None:

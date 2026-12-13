@@ -6,7 +6,7 @@ import httpx
 
 from kerkov.core.config_manager import DEFAULT_OLLAMA_NUM_CTX
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import BaseLLMProvider, ContextOverflowError
 from kerkov.providers.model_catalog import ModelCatalogError, fetch_model_ids
 from kerkov.providers.replay import replay_tool_calls
 from kerkov.providers.tool_arguments import parse_tool_arguments
@@ -186,19 +186,23 @@ class OllamaProvider(BaseLLMProvider):
         self.logger.error(
             f"Ollama API error: status={response.status_code}, detail={detail}"
         )
+        self._raise_if_overflow(detail)
         raise ValueError(
             f"Ollama API error {response.status_code} at {response.request.url}: "
-            f"{self._with_overflow_hint(detail)}"
+            f"{detail}"
         )
 
-    def _with_overflow_hint(self, detail: Any) -> str:
-        text = str(detail)
-        if "context length" not in text.lower():
-            return text
-        return (
-            f"{text}. Kerkov requested a {self._effective_num_ctx():,}-token context; "
-            "raise OLLAMA_NUM_CTX, choose a model with a larger context window, or "
-            "start a new conversation with /clear."
+    def _raise_if_overflow(self, detail: Any) -> None:
+        text = str(detail).lower()
+        # Ollama's own errors say "length"; those it passes on from llama.cpp
+        # say "size".
+        if "context length" not in text and "context size" not in text:
+            return
+        raise ContextOverflowError(
+            "The conversation does not fit the "
+            f"{self._effective_num_ctx():,}-token context Kerkov requested from "
+            "Ollama. Raise OLLAMA_NUM_CTX, choose a model with a larger context "
+            "window, or start a new conversation with /clear."
         )
 
     async def _reconstruct_chat_stream(
@@ -220,10 +224,9 @@ class OllamaProvider(BaseLLMProvider):
             # `error` and no `message`/`done`; skipping it would return the
             # truncated content so far as a successful answer.
             if chunk.get("error"):
-                raise ValueError(
-                    "Ollama streaming error: "
-                    f"{self._with_overflow_hint(chunk['error'])}"
-                )
+                self.logger.error(f"Ollama streaming error: {chunk['error']}")
+                self._raise_if_overflow(chunk["error"])
+                raise ValueError(f"Ollama streaming error: {chunk['error']}")
             message = chunk.get("message") or {}
             fragment = message.get("content") or ""
             if fragment:
