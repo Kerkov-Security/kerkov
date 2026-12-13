@@ -93,6 +93,12 @@ conversation and the actions listed above.
 
 ## The web console
 
+Proving Ground stores the Docker container IDs or VirtualBox VM UUID selected
+in **My Labs** in a separate table in the engagement knowledge base. These
+links stay out of the model's ledger and conversation. The local browser sees
+machine names, IDs and power states when you open the picker. The controls
+use the server user's permissions and send no machine data to either catalog.
+
 The optional web console is an alpha preview with no authentication; it binds
 loopback only and must not be exposed to a LAN, tunnel, or reverse proxy. Its
 isolation model — the access token, allowed hosts, and why it refuses non-local

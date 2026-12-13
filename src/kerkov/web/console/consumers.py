@@ -25,6 +25,7 @@ from kerkov.web.runtime.engagements import ENGAGEMENT_REQUESTS
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.htb import handle_htb_message
 from kerkov.web.runtime.lab_catalogs import LAB_CATALOG_REQUESTS, LabCatalogs
+from kerkov.web.runtime.lab_controls import LAB_REQUESTS
 from kerkov.web.runtime.mcp import MCP_REQUESTS, handle_mcp_message
 from kerkov.web.runtime.projects import read_projects
 from kerkov.web.runtime.providers import REQUEST_ID_PATTERN, ProviderSelectionError
@@ -188,6 +189,21 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         if event_type in LAB_CATALOG_REQUESTS:
             assert self._lab_catalogs is not None
             self._lab_catalogs.request(content)
+            return
+
+        if event_type in LAB_REQUESTS:
+            self.session.lab_controls.request(
+                content,
+                busy=(
+                    self._engagement_mutation_pending()
+                    or self._provider_mutation_pending()
+                    or (
+                        event_type != "lab.status"
+                        and self._message_task is not None
+                        and not self._message_task.done()
+                    )
+                ),
+            )
             return
 
         if event_type in ("htb.status", "htb.configure"):

@@ -77,6 +77,7 @@ const inventoryPanel = new InventoryPanel({
     // A hidden stream ignores scrollTop, so catch up on output and resizes from while it was away.
     if (view === "conversation" && followingLatest) scrollToLatest();
     if (view === "network") networkMap.show();
+    if (view === "proving-ground") inventoryPanel.provingGround.power.refresh();
     if (view === "scripts") scriptsPanel.show();
     if (view === "browser") browserPanel.show();
   },
@@ -1005,6 +1006,10 @@ function handleSocketEvent(data) {
   }
   inventoryPanel.compliance.handleEvent(data.type, payload);
 
+  if (data.type.startsWith("lab.")) {
+    inventoryPanel.provingGround.power.handleEvent(data.type, payload);
+    return;
+  }
   if (data.type.startsWith("vulnhub.") || data.type.startsWith("vulhub.")) {
     inventoryPanel.provingGround.handleEvent(data.type, payload);
     return;

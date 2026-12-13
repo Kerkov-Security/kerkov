@@ -44,13 +44,103 @@
   gap: 6px;
 }
 
-#vh-machines button {
+.lab-list-header { justify-content: space-between; }
+#lab-power-status { margin: 0 0 10px; }
+#lab-power-status:empty { display: none; }
+
+.lab-row {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.lab-entry {
+  flex: 1 1 410px;
   flex-wrap: wrap;
   text-align: left;
   justify-content: flex-start;
   gap: 8px 14px;
   min-width: 0;
+  background: transparent;
+  border-color: transparent;
+  padding: 14px;
 }
+
+.lab-power {
+  flex: 0 1 290px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 14px;
+  min-width: 0;
+}
+
+.lab-state {
+  flex: 1 1 88px;
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.lab-state-label::before {
+  content: "";
+  display: inline-block;
+  margin-right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.lab-state[data-state="running"] .lab-state-label { color: var(--success); }
+.lab-state:is([data-state="mixed"], [data-state="unavailable"]) .lab-state-label { color: var(--warning); }
+.lab-machine-names { font-size: 11px; line-height: 1.4; }
+.lab-power .inventory-link { color: var(--muted); }
+.lab-power .inventory-button { min-width: 60px; }
+
+@media (max-width: 900px) {
+  .lab-power { flex-basis: 100%; border-top: 1px solid var(--soft-line); }
+}
+
+#lab-picker {
+  width: min(440px, calc(100vw - 32px));
+  max-height: 90vh;
+  padding: 22px;
+  color: var(--text);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+#lab-picker::backdrop { background: #0008; }
+#lab-picker h3 { margin: 0; font-size: 17px; }
+#lab-picker-help { margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+#lab-picker .lab-actions { justify-content: flex-end; }
+#lab-options { max-height: 45vh; overflow-y: auto; margin: 16px 0; }
+#lab-options label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 8px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+#lab-options label:has(:checked) { background: var(--accent-tint); }
+#lab-options label:has(:disabled) { opacity: 0.6; cursor: default; }
+#lab-options input { accent-color: var(--accent); flex-shrink: 0; }
+#lab-options small { display: block; margin-top: 4px; font: 11px var(--mono); color: var(--muted); }
 
 .lab-kind { flex: 0 0 19ch; }
 

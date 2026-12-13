@@ -200,7 +200,7 @@ def test_registration_uses_inventory_and_preserves_the_machine_on_edit(dashboard
     expect(page.locator("#proving-ground-tab")).to_be_focused()
     expect(page.locator("#proving-ground-view")).to_be_visible()
     expect(page.locator("#ctf-view")).to_be_hidden()
-    machine = page.locator("#vh-machines button")
+    machine = page.locator("#vh-machines .lab-entry")
     expect(machine).to_contain_text("In progress")
     machine.click()
     expect(page.locator("#inventory-notes")).to_have_value("Snapshot taken")
@@ -246,9 +246,9 @@ def test_machine_list_tracks_the_current_inventory_only(dashboard):
         },
     )
     snapshot(page, [resource(), saved])
-    expect(page.locator("#vh-machines button")).to_have_count(1)
+    expect(page.locator("#vh-machines .lab-entry")).to_have_count(1)
     expect(page.locator("#vh-machines")).to_contain_text("Completed")
-    button = page.locator("#vh-machines button")
+    button = page.locator("#vh-machines .lab-entry")
     button.focus()
     saved["entry"]["name"] = "Updated VM"
     snapshot(page, [resource(), saved])
@@ -259,4 +259,4 @@ def test_machine_list_tracks_the_current_inventory_only(dashboard):
     snapshot(page, [], context_id="next")
     snapshot(page, [saved])
     expect(page.locator("#vh-saved")).to_be_hidden()
-    expect(page.locator("#vh-machines button")).to_have_count(0)
+    expect(page.locator("#vh-machines .lab-entry")).to_have_count(0)

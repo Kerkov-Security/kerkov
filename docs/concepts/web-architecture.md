@@ -131,6 +131,14 @@ Browser-to-server messages currently include:
   Both catalogs echo valid request IDs, allow one pending lookup per source
   and cancel pending work on disconnect. Reads bypass the turn lock and stay
   outside the engagement transcript.
+- `lab.status` reads the power states of linked machines and `lab.options` lists
+  local choices for a saved entry. `lab.link`, `lab.unlink`, `lab.start` and
+  `lab.stop` run under the session lock and reply with `lab.done` or `lab.error`.
+  Requests carry the inventory context and a request ID. Entry actions also
+  check the resource revision. Power changes require the exact machine IDs
+  linked by the operator in this engagement and recheck local state before
+  running. The connection accepts one lab control request at a time and cancels
+  outstanding work on disconnect. The controls never submit a conversation turn.
 - `mcp.status` (read-only server status from memory; bypasses the message lock)
 - `provider.catalog`, `provider.models`, `provider.switch`
 - `provider.settings`, `provider.test`, `provider.configure`, `provider.default`

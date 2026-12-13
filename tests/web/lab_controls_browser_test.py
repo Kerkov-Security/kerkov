@@ -1,0 +1,227 @@
+"""Drive My Labs with a fake console socket, without starting local machines."""
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import Page, expect
+
+from .inventory_panel_browser_test import emit, last_request, resource, sent, snapshot
+
+CONTAINERS = ["a" * 64, "b" * 64]
+VM = ["1d5f6eab-131e-403f-b178-a45afb126b7d"]
+LAB = resource(
+    7, entry={"kind": "ip", "value": "192.0.2.7", "tags": ["vulhub", "ctf:completed"]}
+)
+
+
+def _reply(page: Page, request: dict, event: str, **fields) -> None:
+    emit(
+        page,
+        f"lab.{event}",
+        {
+            "request_id": request["request_id"],
+            "context_id": request["context_id"],
+            **fields,
+        },
+    )
+
+
+def _status(page: Page, *links: dict, enabled: bool = True) -> None:
+    request = last_request(page, "lab.status")
+    _reply(page, request, "status", enabled=enabled, links=links)
+
+
+def _done(page: Page, action: str, entry: dict, ids: list[str]) -> None:
+    request = last_request(page, f"lab.{action}")
+    assert request["ids"] == ids
+    assert request["entry_id"] == entry["id"]
+    assert request["expected_updated_at"] == entry["updated_at"]
+    assert request["context_id"] == "context-1"
+    count = len(sent(page, "lab.status"))
+    _reply(page, request, "done", entry_id=entry["id"], action=action)
+    page.wait_for_function(
+        "n => window.testSocket.sent.filter(e => e.type === 'lab.status').length > n",
+        arg=count,
+        timeout=3000,
+    )
+
+
+@pytest.mark.parametrize(
+    "tag,provider,ids,control,width",
+    [
+        ("vulhub", "docker", CONTAINERS, "checkbox", 320),
+        ("vulnhub", "virtualbox", VM, "radio", 1440),
+    ],
+)
+def test_link_start_stop_and_unlink(
+    dashboard: Page, tag, provider, ids, control, width
+):
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 900})
+    lab = resource(7, entry={**LAB["entry"], "tags": [tag, "ctf:completed"]})
+    snapshot(page, [lab])
+    assert not sent(page, "lab.status")
+    page.locator("#proving-ground-tab").click()
+    _status(page)
+    page.locator("[data-lab=options]").click()
+    request = last_request(page, "lab.options")
+    assert request["entry_id"] == lab["id"]
+    machines = [
+        {"id": ident, "name": f"<b>Machine {n}</b>", "state": "stopped"}
+        for n, ident in enumerate(ids)
+    ]
+    _reply(page, request, "options", provider=provider, machines=machines)
+    picker = page.locator("#lab-picker")
+    expect(picker).to_be_visible()
+    expect(picker).to_contain_text("<b>Machine 0</b>")
+    expect(picker.locator("b")).to_have_count(0)
+    assert picker.evaluate("e => e.scrollWidth <= e.clientWidth")
+    expect(page.locator("#lab-link")).to_be_disabled()
+    inputs = page.locator(f"#lab-options input[type={control}]")
+    expect(inputs).to_have_count(len(ids))
+    for item in inputs.all():
+        item.check()
+    page.locator("#lab-link").click()
+    _done(page, "link", lab, ids)
+    assert not sent(page, "lab.start")
+    link = {
+        "entry_id": lab["id"],
+        "provider": provider,
+        "ids": ids,
+        "names": [machine["name"] for machine in machines],
+        "detail": "",
+    }
+    _status(page, {**link, "state": "stopped"})
+    expect(picker).to_be_hidden()
+    expect(page.locator(".lab-state-label")).to_contain_text("Stopped")
+    expect(page.locator(".lab-machine-names b")).to_have_count(0)
+    assert page.locator("#vh-machines").evaluate("e => e.scrollWidth <= e.clientWidth")
+    start = page.locator("[data-lab=start]")
+    start.click()
+    start.evaluate("button => button.click()")
+    assert len(sent(page, "lab.start")) == 1
+    _done(page, "start", lab, ids)
+    _status(page, {**link, "state": "running"})
+    expect(page.locator(".lab-state-label")).to_contain_text("Running")
+    page.locator("[data-lab=stop]").click()
+    _done(page, "stop", lab, ids)
+    if provider == "virtualbox":
+        _status(page, {**link, "state": "running"})
+        expect(page.locator("#lab-power-status")).to_contain_text(
+            "Waiting for shutdown"
+        )
+        expect(page.locator("[data-lab=stop]")).to_be_disabled()
+        page.locator("#lab-refresh").click()
+        assert len(sent(page, "lab.stop")) == 1
+    _status(page, {**link, "state": "stopped"})
+    expect(start).to_be_enabled()
+    page.locator("[data-lab=unlink]").click()
+    _done(page, "unlink", lab, ids)
+    _status(page)
+    expect(page.locator("[data-lab=options]")).to_be_enabled()
+    expect(page.locator(".lab-entry")).to_contain_text("Completed")
+    assert not sent(page, "user.message") and not sent(page, "inventory.save")
+
+
+def test_missing_link_can_be_removed_without_starting_another_machine(dashboard: Page):
+    page = dashboard
+    snapshot(page, [LAB])
+    page.locator("#proving-ground-tab").click()
+    _status(
+        page,
+        {
+            "entry_id": LAB["id"],
+            "provider": "docker",
+            "ids": CONTAINERS,
+            "state": "unavailable",
+            "names": [],
+            "detail": "Check Docker Desktop.",
+        },
+    )
+    expect(page.locator(".lab-state")).to_contain_text("Check Docker Desktop")
+    expect(page.locator("[data-lab=start]")).to_be_hidden()
+    expect(page.locator("[data-lab=stop]")).to_be_hidden()
+    page.locator("[data-lab=unlink]").click()
+    _done(page, "unlink", LAB, CONTAINERS)
+    _status(page)
+    expect(page.locator("[data-lab=options]")).to_be_enabled()
+    assert not sent(page, "lab.start") and not sent(page, "lab.stop")
+
+
+def test_opening_another_lab_preserves_pending_vm_shutdown(dashboard: Page):
+    page = dashboard
+    vm = resource(8, entry={"kind": "ip", "value": "192.0.2.8", "tags": ["vulnhub"]})
+    link = {
+        "entry_id": vm["id"],
+        "provider": "virtualbox",
+        "ids": VM,
+        "names": ["Training VM"],
+        "detail": "",
+    }
+    snapshot(page, [LAB, vm])
+    page.locator("#proving-ground-tab").click()
+    _status(page, {**link, "state": "running"})
+    stop = page.get_by_role("button", name="Stop", exact=True)
+    stop.click()
+    _done(page, "stop", vm, VM)
+    _status(page, {**link, "state": "running"})
+    page.get_by_role("button", name="Link Docker").click()
+    _reply(
+        page,
+        last_request(page, "lab.options"),
+        "options",
+        provider="docker",
+        machines=[{"id": CONTAINERS[0], "name": "Demo", "state": "running"}],
+    )
+    page.locator("#lab-cancel").click()
+    expect(stop).to_be_disabled()
+    count = len(sent(page, "lab.status"))
+    page.wait_for_function(
+        "n => window.testSocket.sent.filter(e => e.type === 'lab.status').length > n",
+        arg=count,
+    )
+    _status(page, {**link, "state": "stopped"})
+    expect(page.get_by_role("button", name="Start", exact=True)).to_be_enabled()
+    assert len(sent(page, "lab.stop")) == 1
+
+
+def test_missing_dependency_leaves_lab_editable_and_setup_retryable(dashboard: Page):
+    page = dashboard
+    page.locator("#proving-ground-tab").click()
+    snapshot(page, [LAB])
+    _status(page)
+    options = page.locator("[data-lab=options]")
+    options.click()
+    _reply(
+        page, last_request(page, "lab.options"), "error", detail="Check Docker Desktop."
+    )
+    expect(page.locator("#lab-power-status")).to_contain_text("Check Docker Desktop")
+    expect(options).to_be_enabled()
+    expect(page.locator("#lab-picker")).to_be_hidden()
+    page.locator(".lab-entry").click()
+    expect(page.locator("#inventory-value")).to_have_value(LAB["entry"]["value"])
+    assert not sent(page, "lab.start")
+
+
+def test_old_machine_choices_cannot_follow_a_lab_across_engagements(dashboard: Page):
+    page = dashboard
+    snapshot(page, [LAB])
+    page.locator("#proving-ground-tab").click()
+    _status(page)
+    page.locator("[data-lab=options]").click()
+    old = last_request(page, "lab.options")
+    snapshot(page, [LAB], context_id="next")
+    current = last_request(page, "lab.status")
+    assert current["context_id"] == "next"
+    _reply(
+        page,
+        old,
+        "options",
+        provider="docker",
+        machines=[{"id": CONTAINERS[0], "name": "Previous", "state": "running"}],
+    )
+    _status(page, enabled=False)
+    expect(page.locator("#lab-picker")).to_be_hidden()
+    expect(page.locator(".lab-entry")).to_be_enabled()
+    expect(page.locator("#lab-power-status")).to_contain_text("EXECUTION_ENABLED")
+    assert not sent(page, "lab.link")
