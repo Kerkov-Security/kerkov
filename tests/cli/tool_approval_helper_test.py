@@ -8,14 +8,20 @@ from pathlib import Path
 from typing import Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from pydantic import ConfigDict
 from rich.console import Console
 
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper, ToolApprovalResult
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRule, ApprovalRulesEngine
+from kerkov.tools.base_tool import ToolParams
 from kerkov.tools.http_tool import HTTPTool
 from kerkov.tools.write_tool import WriteTool
+
+
+class _AnyParams(ToolParams):
+    model_config = ConfigDict(extra="allow")
 
 
 def _create_mock_tool(
@@ -27,6 +33,8 @@ def _create_mock_tool(
     # The prompt builds its save rungs from the tool's own scope, so a bare
     # MagicMock would hand it a mock where a pattern dict belongs.
     tool.approval_scope.return_value = scope or ApprovalScope.exact_only()
+    # Params that fail validation offer no save rungs, so they must validate.
+    tool.get_params_class.return_value = _AnyParams
     return tool
 
 
