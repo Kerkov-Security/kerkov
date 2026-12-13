@@ -168,6 +168,11 @@ class TuiHost(KerkovCLI):
         self._drop_startup_notices()
         self.store.add_user(text)
 
+    def _announce_mcp_connected(self, servers: int, tools: int) -> None:
+        # The home briefing and the sidebar show connected servers; a notice
+        # would only crowd the home view before anything has been typed.
+        return None
+
     # Lifecycle ------------------------------------------------------------
 
     def attach(self, app: "KerkovTui") -> None:

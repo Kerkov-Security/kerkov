@@ -477,6 +477,28 @@ h1 {
   font-size: 14px;
 }
 
+.welcome-notices {
+  margin-top: 10px;
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--subtle);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.welcome-notices[data-alert="true"] {
+  color: var(--warning);
+}
+
+.welcome-notices:hover {
+  text-decoration: underline;
+}
+
+#mcp-context-state[data-degraded="true"] {
+  color: var(--warning);
+}
+
 .message {
   width: 100%;
   max-width: 880px;

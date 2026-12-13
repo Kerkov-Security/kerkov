@@ -1,5 +1,9 @@
 const stream = document.querySelector("#message-stream");
 const welcomeState = document.querySelector("#welcome-state");
+const welcomeNotices = document.querySelector("#welcome-notices");
+// Background notices that arrive before the operator has sent anything wait here
+// rather than replacing the welcome screen; the conversation's start shows them.
+let heldActivity = [];
 const composer = document.querySelector("#composer");
 const input = document.querySelector("#message-input");
 const sendButton = document.querySelector("#send-button");
@@ -159,6 +163,7 @@ const engagementPanel = new EngagementPanel({
   onResumed: (payload) => {
     finishAssistantStream();
     stream.replaceChildren();
+    discardHeldActivity();
     approvalList.replaceChildren();
     syncApprovalTray();
     agentsPanel.reset();
@@ -265,10 +270,43 @@ function safeJson(value) {
   }
 }
 
+function welcomeShowing() {
+  return Boolean(welcomeState?.isConnected && !welcomeState.hidden);
+}
+
+// Held notices go in ahead of whatever started the conversation.
+function dismissWelcome() {
+  if (!welcomeShowing()) return;
+  welcomeState.hidden = true;
+  const held = heldActivity;
+  heldActivity = [];
+  syncWelcomeNotices();
+  for (const notice of held) appendActivity(...notice);
+}
+
+// Replacing the stream removes the welcome screen, and with it what it held.
+function discardHeldActivity() {
+  heldActivity = [];
+  syncWelcomeNotices();
+}
+
+function syncWelcomeNotices() {
+  if (!welcomeNotices) return;
+  const alerts = heldActivity.filter(([, idle]) => idle).length;
+  const count = alerts || heldActivity.length;
+  welcomeNotices.hidden = count === 0;
+  welcomeNotices.dataset.alert = String(alerts > 0);
+  welcomeNotices.textContent = `${count} ${alerts ? "warning" : "notice"}${count === 1 ? "" : "s"} waiting · Show`;
+}
+
+welcomeNotices?.addEventListener("click", () => {
+  dismissWelcome();
+  const group = stream.lastElementChild;
+  if (group?.classList.contains("activity-group")) group.open = true;
+});
+
 function appendMessage(kind, label, text, html) {
-  if (welcomeState) {
-    welcomeState.hidden = true;
-  }
+  dismissWelcome();
   const article = document.createElement("article");
   article.className = `message ${kind}`;
 
@@ -285,9 +323,7 @@ function appendMessage(kind, label, text, html) {
 // The answer to a typed command: in the conversation, but not the model's voice
 // and not folded into the activity feed with background events.
 function appendCommandReply(title, { body = "", meta = "", failed = false } = {}) {
-  if (welcomeState) {
-    welcomeState.hidden = true;
-  }
+  dismissWelcome();
   const card = document.createElement("article");
   card.className = "command-reply";
   card.dataset.failed = String(failed);
@@ -493,6 +529,13 @@ function resetTokenUsage() {
 }
 
 function appendActivity(text, idle = false, detail = "", failed = false) {
+  // Anything during a submission is the conversation's own and shows at once.
+  if (welcomeShowing() && !pendingSubmission) {
+    heldActivity = [...heldActivity, [text, idle, detail, failed]].slice(-MAX_ACTIVITY_ITEMS);
+    syncWelcomeNotices();
+    return;
+  }
+  dismissWelcome();
   const followLatest = isFollowingLatest();
   const row = createActivityRow(text, idle, detail, failed);
   let group = stream.lastElementChild;
@@ -535,10 +578,6 @@ function createActivityGroup(saved = false) {
 
 // Detail can be target-controlled tool output; it is only ever set as text.
 function createActivityRow(text, idle = false, detail = "", failed = false) {
-  if (welcomeState) {
-    welcomeState.hidden = true;
-  }
-
   const row = document.createElement("div");
   row.className = "activity-item";
   row.dataset.failed = String(failed);
@@ -1263,6 +1302,7 @@ function handleSocketEvent(data) {
     resetTokenUsage();
     resumedSavedHistory = false;
     stream.replaceChildren();
+    discardHeldActivity();
     appendCommandReply(`Mode switched to ${payload.name}`, {
       meta: "The previous conversation was cleared.",
       body: payload.description,
@@ -1281,6 +1321,7 @@ function handleSocketEvent(data) {
     resetTokenUsage();
     resumedSavedHistory = false;
     stream.replaceChildren();
+    discardHeldActivity();
     appendCommandReply("Conversation cleared", { body: "History and approvals granted this session were reset." });
     return;
   }
