@@ -49,12 +49,12 @@
 }
 
 .agent-panel-tabs button[aria-selected="true"] {
-  border-bottom-color: var(--violet);
+  border-bottom-color: var(--accent);
   color: var(--text);
 }
 
 .agent-detail-state {
-  color: var(--violet);
+  color: var(--accent);
   font: 11px/1.5 var(--mono);
 }
 
@@ -98,7 +98,7 @@
 }
 
 .agent-activity summary::marker {
-  color: var(--violet);
+  color: var(--accent);
 }
 
 .agent-controls {

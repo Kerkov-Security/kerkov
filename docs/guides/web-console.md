@@ -65,24 +65,35 @@ Slash commands typed in the composer (`/help`, `/clear`, `/mode`,
 `/mcp prompt`, which sends the server's prompt as your message. Each of the
 others answers with a reply card under the command. The card has a coloured edge,
 red with ✗ when the command failed, so it is not mistaken for the model's
-answer. A change made with the approval or mode picker is noted in the activity
-feed instead, along with tool calls, warnings and other background events.
+answer. Approval picker changes appear in the activity feed with tool calls,
+warnings and other background events.
 
 ## Workspace navigation
 
-The Workspace group contains **Conversation**, **Assets & targets**, and **Network map**.
-The Workflows group contains **Compliance**, **CTF**, and **Proving Ground**.
-Find **Scripts** and **Browser** under Tools, with **Engagements** and
-**Settings** at the bottom.
-On smaller screens the navigation wraps above the current view. Use the arrow
-keys, Home, or End to move between views.
-When the sidebar leaves less room for the network map, its details panel moves
-below the map.
+The left sidebar groups **Conversation**, **Assets & targets**, and **Network map**
+under Workspace. Workflows contains **Compliance**, **CTF**, and **Proving Ground**.
+Find **Scripts** and **Browser** under Tools, with **Engagements** and **Settings**
+at the bottom. On wide screens the **Engagements** shortcut in the header also
+opens saved engagements.
 
-The header's **Engagements** shortcut opens saved engagements. Operating mode
-controls remain above the workspace, and **Session Context** can be collapsed
-in the conversation's right panel. Opening a workflow only changes the view;
-it does not change the operating mode or start a run.
+On smaller screens, swipe the tab strip above the current view or use its
+scroll buttons to reveal more tabs. Scrolling keeps the current view open.
+With a tab focused, use the arrow keys, Home, or End to switch views.
+The conversation's side panel and the network map's details move below their
+respective views when space is limited.
+
+Choose **Expand console** beside the navigation to hide the header and footer.
+Press Escape to return. If a menu or dialog is open, Escape dismisses it first.
+The theme button in the header switches between light and dark themes.
+
+Use **Red**, **Purple**, or **Blue** in the header to switch operating modes.
+Switching modes starts a new conversation. The welcome shortcuts stay visible
+if you switch before your first message. The accent color follows the active
+mode in both light and dark themes, including when you resume an engagement.
+
+Opening a workflow leaves the mode unchanged and waits for you to start a run.
+Select **Session context** to collapse or reopen the session details and
+approval controls.
 
 The welcome screen stays until the conversation starts. Background notices
 that arrive first, such as a provider that is not ready, wait behind a line
@@ -333,7 +344,7 @@ page and resume the saved engagement to continue.
 
 ## Providers and models
 
-Use the provider and model selector beside the message composer to choose a
+Use the provider and model selector inside the message composer to choose a
 configured provider, search its available models, and apply a selection to the
 next message. The console uses the same saved credentials and configured
 endpoints as the CLI. Providers that still need credentials are marked as

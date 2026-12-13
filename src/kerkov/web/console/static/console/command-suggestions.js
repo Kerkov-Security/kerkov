@@ -25,6 +25,8 @@ class CommandSuggestions {
     input.setAttribute("aria-controls", this.listbox.id);
 
     input.addEventListener("input", () => this.refresh());
+    input.addEventListener("focus", () => this.refresh());
+    input.addEventListener("blur", () => this.close());
     // mousedown over the textarea's selection so a click keeps the caret there.
     this.listbox.addEventListener("mousedown", (event) => event.preventDefault());
     this.listbox.addEventListener("click", (event) => {
@@ -38,7 +40,7 @@ class CommandSuggestions {
 
   setCommands(commands) {
     this.commands = Array.isArray(commands) ? commands : [];
-    this.refresh();
+    if (document.activeElement === this.input) this.refresh();
   }
 
   // The catalog command `text` names outright, ignoring surrounding blanks.

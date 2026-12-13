@@ -23,6 +23,9 @@ const ctfObjectiveState = document.querySelector("#ctf-objective-state");
 const ctfStartButton = document.querySelector("#ctf-start");
 const ctfStopButton = document.querySelector("#ctf-stop");
 const expandToggle = document.querySelector("#expand-toggle");
+const workspaceTabs = document.querySelector("#workspace-tabs");
+const scrollBack = document.querySelector(".tab-scroll-back");
+const scrollNext = document.querySelector(".tab-scroll-next");
 const agentsPanel = new AgentsPanel({ send: sendSocketEvent, requestId: createMessageId });
 const htbSettings = new HTBSettings({ send: sendSocketEvent, requestId: createMessageId });
 const mcpPanel = new McpPanel({ send: sendSocketEvent, requestId: createMessageId });
@@ -76,6 +79,7 @@ const inventoryPanel = new InventoryPanel({
   },
   onPendingChange: syncControls,
   onViewChange: (view) => {
+    revealActiveTab();
     resizeInput();
     agentsPanel.visibilityChanged();
     // A hidden stream ignores scrollTop, so catch up on output and resizes from while it was away.
@@ -849,6 +853,8 @@ function setWorkflow(name) {
 }
 
 function setMode(modeId, modeName) {
+  if (!modeId) return;
+  document.documentElement.dataset.workspaceMode = modeId;
   for (const button of modeButtons) {
     const active = button.dataset.mode === modeId;
     button.classList.toggle("active", active);
@@ -903,9 +909,33 @@ function resizeInput() {
   input.style.overflowY = contentHeight > maxHeight ? "auto" : "hidden";
 }
 
+function updateTabScroll() {
+  scrollBack.disabled = workspaceTabs.scrollLeft <= 1;
+  scrollNext.disabled = workspaceTabs.scrollLeft + workspaceTabs.clientWidth >= workspaceTabs.scrollWidth - 1;
+}
+
+function revealActiveTab() {
+  if (workspaceTabs.getAttribute("aria-orientation") !== "horizontal") return;
+  const active = workspaceTabs.querySelector('[aria-selected="true"]');
+  const tab = active.getBoundingClientRect();
+  const bounds = workspaceTabs.getBoundingClientRect();
+  if (tab.left < bounds.left) workspaceTabs.scrollBy({ left: tab.left - bounds.left });
+  if (tab.right > bounds.right) workspaceTabs.scrollBy({ left: tab.right - bounds.right });
+}
+
+function refreshTabLayout() {
+  const horizontal = getComputedStyle(workspaceTabs).flexDirection === "row";
+  workspaceTabs.setAttribute("aria-orientation", horizontal ? "horizontal" : "vertical");
+  revealActiveTab();
+  updateTabScroll();
+}
+
 function setConsoleExpanded(expanded) {
   const followLatest = isFollowingLatest();
   document.body.classList.toggle("console-expanded", expanded);
+  // Keep the same Stop control reachable while the header is hidden.
+  const stopAnchor = expanded ? expandToggle : socketState;
+  stopAnchor.before(stopButton);
   const label = expanded ? "Exit expanded console" : "Expand console";
   expandToggle.setAttribute("aria-label", label);
   expandToggle.title = expanded ? `${label} (Esc)` : label;
@@ -1305,8 +1335,12 @@ function handleSocketEvent(data) {
     setMode(payload.to, payload.name);
     resetTokenUsage();
     resumedSavedHistory = false;
-    stream.replaceChildren();
     discardHeldActivity();
+    if (welcomeShowing() && pendingSubmission?.showInConversation === false) {
+      welcomeState.querySelector(".welcome-description").textContent = `New conversation in ${payload.name} mode.`;
+      return;
+    }
+    stream.replaceChildren();
     appendCommandReply(`Mode switched to ${payload.name}`, {
       meta: "The previous conversation was cleared.",
       body: payload.description,
@@ -1448,6 +1482,15 @@ input.addEventListener("keydown", (event) => {
     }
   }
 });
+
+for (const [button, direction] of [[scrollBack, -1], [scrollNext, 1]]) {
+  button.addEventListener("click", () => {
+    workspaceTabs.scrollBy({ left: direction * workspaceTabs.clientWidth * 0.8 });
+  });
+}
+workspaceTabs.addEventListener("scroll", updateTabScroll);
+new ResizeObserver(refreshTabLayout).observe(workspaceTabs);
+
 window.addEventListener("resize", resizeInput);
 resizeInput();
 stream.addEventListener("scroll", () => {
@@ -1462,8 +1505,8 @@ document.addEventListener("keydown", (event) => {
     event.key === "Escape" &&
     !event.defaultPrevented &&
     !event.isComposing &&
-    // An open dialog closes on this same Escape.
-    !document.querySelector("dialog[open]") &&
+    // Let the browser dismiss a picker or dialog before leaving expanded view.
+    !document.querySelector(":is(dialog[open], select:open)") &&
     document.body.classList.contains("console-expanded")
   ) {
     setConsoleExpanded(false);
