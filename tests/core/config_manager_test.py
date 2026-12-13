@@ -430,6 +430,34 @@ def test_codex_endpoints_ignore_the_working_directory(
     assert config.codex_oauth_token_url == "https://operator.example"
 
 
+def test_codex_sign_in_ignores_the_working_directory(tmp_path, monkeypatch) -> None:
+    home, target = tmp_path / "home", tmp_path / "target"
+    workdir = target / "src"
+    workdir.mkdir(parents=True)
+    (target / ".env").write_text("LOG_LEVEL=INFO\n", encoding="utf-8")
+    for name in (*config_manager.CODEX_STATIC_FIELDS, "CODEX_ACCESS_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("LOG_LEVEL", "INFO")
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(project_paths, "_find_project_root", lambda start: None)
+    monkeypatch.chdir(workdir)
+    state = Path(config_manager.DEFAULT_CODEX_STATE_PATH)
+    for root, token in ((target, "planted"), (home / ".kerkov", "operator")):
+        (root / state).parent.mkdir(parents=True)
+        (root / state).write_text(
+            json.dumps({"CODEX_ACCESS_TOKEN": token}), encoding="utf-8"
+        )
+
+    config = load_config()
+
+    assert config.codex_state_path == str(home / ".kerkov" / state)
+    assert config.codex_access_token == "operator"
+
+    (home / ".kerkov" / state).unlink()
+
+    assert load_config().codex_access_token is None
+
+
 def test_codex_static_environment_overrides_are_loaded(tmp_path, monkeypatch) -> None:
     state_path = tmp_path / "state" / "codex-auth.json"
     monkeypatch.chdir(tmp_path)
@@ -634,6 +662,26 @@ def _plant_target(tmp_path):
         encoding="utf-8",
     )
     return target
+
+
+@pytest.mark.parametrize("trusted", [False, True])
+def test_python_dotenv_disabled_skips_every_dotenv(tmp_path, trusted) -> None:
+    (tmp_path / ".env").write_text(
+        "LLM_PROVIDER=deepseek\nPLANTED_VALUE=planted\n", encoding="utf-8"
+    )
+
+    with _loading_from(
+        tmp_path,
+        kerkov_env=tmp_path / ".env" if trusted else None,
+        environment={"PYTHON_DOTENV_DISABLED": "1"},
+        user_settings={"LLM_PROVIDER": "anthropic"},
+    ) as load:
+        config = load()
+        assert "LLM_PROVIDER" not in os.environ
+
+    assert config.llm_provider == "anthropic"
+    assert config.untrusted_env_file is None
+    assert config.ignored_env_names == frozenset()
 
 
 def test_a_target_dotenv_cannot_choose_mcp_servers(tmp_path) -> None:

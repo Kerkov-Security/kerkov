@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from kerkov.core import config_manager
 from kerkov.core.config_manager import ConfigManager
 from kerkov.providers.codex.auth import (
     CodexAuthConfig,
@@ -149,7 +150,7 @@ def test_login_does_not_reuse_manager_for_a_different_state_path(tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX directory permissions")
-def test_default_state_directory_is_hardened_when_resolved_from_child(
+def test_default_state_directory_is_hardened_from_any_working_directory(
     tmp_path, monkeypatch
 ):
     path = tmp_path / "data/providers/codex/auth.json"
@@ -159,6 +160,7 @@ def test_default_state_directory_is_hardened_when_resolved_from_child(
     child = tmp_path / "child"
     child.mkdir()
     monkeypatch.chdir(child)
+    monkeypatch.setattr(config_manager, "operator_data_dir", lambda: tmp_path)
     persist_codex_state(path, _credentials("new"))
     assert path.parent.stat().st_mode & 0o777 == 0o700
     assert path.stat().st_mode & 0o777 == 0o600

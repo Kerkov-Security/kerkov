@@ -56,7 +56,8 @@ The CLI, TUI and web console warn at startup, naming each ignored setting and
 the file. The process environment, `~/.kerkov/settings.json` and the defaults
 still apply. To set an ignored value, export it in the shell or put it in the
 Kerkov checkout's own `.env`; an installed (non-checkout) Kerkov has no such
-file, so use the environment there.
+file, so use the environment there. Export `PYTHON_DOTENV_DISABLED=1` to skip
+every `.env`, the checkout's own included.
 
 ## Provider credentials and endpoints
 
@@ -105,7 +106,7 @@ tokens are sent.
 | `CODEX_OAUTH_CALLBACK_BIND_HOST` | _(unset)_ | `localhost`, an IPv4 loopback address, or `0.0.0.0` for containers; defaults to the redirect URI's host. IPv6 is not supported. |
 | `CODEX_OAUTH_SCOPE` | `openid profile email offline_access` | Requested OAuth scopes. |
 | `CODEX_BASE_URL` | `https://chatgpt.com/backend-api` | Codex API endpoint. |
-| `CODEX_STATE_PATH` | `data/providers/codex/auth.json` | Where runtime OAuth tokens are persisted. |
+| `CODEX_STATE_PATH` | `data/providers/codex/auth.json` | Where runtime OAuth tokens are persisted. A relative path resolves against the Kerkov checkout, or `~/.kerkov` when Kerkov is installed, never the working directory. |
 | `CODEX_ACCOUNT_ID` | _(unset)_ | Account ID sent with Codex requests. |
 | `CODEX_TOKEN_EXPIRES_AT` | _(unset)_ | Cached token expiry timestamp. |
 

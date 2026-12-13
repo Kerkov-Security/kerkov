@@ -18,9 +18,13 @@ from pydantic import (
     model_validator,
 )
 
-from kerkov.core.json_state import load_json_file, resolve_repo_path
+from kerkov.core.json_state import load_json_file
 from kerkov.core.private_files import write_private_json
-from kerkov.core.project_paths import bundled_asset_path, resolve_project_dir
+from kerkov.core.project_paths import (
+    bundled_asset_path,
+    operator_data_dir,
+    resolve_project_dir,
+)
 
 DEFAULT_CODEX_CONFIG_PATH = "config/codex.json"
 DEFAULT_CODEX_STATE_PATH = "data/providers/codex/auth.json"
@@ -487,10 +491,9 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
     logger = get_logger("ConfigManager")
     env_path, ignored_sources = load_env_file(env_file)
     if env_path is not None:
-        env_file = str(env_path)
-        logger.info(f"Loaded .env from: {env_file}")
+        logger.info(f"Loaded .env from: {env_path}")
     else:
-        logger.warning("No .env file found, using defaults and environment variables")
+        logger.warning("No .env file loaded, using defaults and environment variables")
     if ignored_sources:
         logger.warning(
             f"Ignored {', '.join(sorted(ignored_sources))} from "
@@ -595,9 +598,8 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
     config_dict.update(codex_static_config)
 
     codex_state_path = str(
-        resolve_repo_path(
-            str(config_dict.get("codex_state_path", DEFAULT_CODEX_STATE_PATH)),
-            start_dir=Path(env_file).parent if env_file else Path.cwd(),
+        resolve_codex_state_path(
+            str(config_dict.get("codex_state_path", DEFAULT_CODEX_STATE_PATH))
         )
     )
     config_dict["codex_state_path"] = codex_state_path
@@ -639,10 +641,10 @@ def load_env_file(
     `env_file` and the `.env` at the root of the Kerkov checkout are trusted;
     any other `.env` found in the working directory or its parents sets only
     `UNTRUSTED_DOTENV_SETTINGS`. Returns the file loaded, if any, and the names
-    it was refused, mapped to that file.
+    it was refused, mapped to that file. `PYTHON_DOTENV_DISABLED` skips both kinds.
     """
     explicit_env_file = env_file is not None and Path(env_file).exists()
-    env_path = _find_env_path(env_file)
+    env_path = None if _dotenv_disabled() else _find_env_path(env_file)
     _forget_stale_dotenv_injections()
     if env_path is None:
         return None, {}
@@ -650,6 +652,12 @@ def load_env_file(
         load_dotenv(env_path)
         return env_path, {}
     return env_path, _load_untrusted_dotenv(env_path)
+
+
+def _dotenv_disabled() -> bool:
+    """Match python-dotenv's opt-out, which only its `load_dotenv` checks."""
+    value = os.environ.get("PYTHON_DOTENV_DISABLED", "")
+    return value.casefold() in {"1", "true", "t", "yes", "y"}
 
 
 def _load_untrusted_dotenv(env_path: Path) -> Dict[str, str]:
@@ -814,6 +822,15 @@ def _load_user_settings() -> dict[str, str]:
         for key, value in data.items()
         if key in SUPPORTED_USER_SETTINGS and value is not None
     }
+
+
+def resolve_codex_state_path(value: str = DEFAULT_CODEX_STATE_PATH) -> Path:
+    """Anchor a relative token path to the Kerkov checkout or `~/.kerkov`.
+
+    The working directory may belong to the target, whose planted state file
+    would sign the operator in to someone else's account.
+    """
+    return operator_data_dir() / Path(value).expanduser()
 
 
 def _load_codex_static_config() -> dict[str, str]:

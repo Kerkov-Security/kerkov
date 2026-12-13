@@ -16,7 +16,7 @@ All paths are defaults; the environment variables in parentheses override them.
 | Run workspace (artifacts, reports, screenshots) | `~/.kerkov/workspaces/<root-id>/` (`WORKSPACE_DIR`) |
 | Credentials | OS keyring, or `~/.kerkov/credentials.json` mode `0600`, or in-memory (`KERKOV_CREDENTIAL_STORE`, `KERKOV_CREDENTIAL_FILE`) |
 | User settings (ZAP URL, search provider) | `~/.kerkov/settings.json` |
-| Codex OAuth tokens | `data/providers/codex/auth.json` |
+| Codex OAuth tokens | `data/providers/codex/auth.json` in the Kerkov checkout, or under `~/.kerkov/` when installed (`CODEX_STATE_PATH`) |
 | Session logs | `~/.kerkov/logs/kerkov_<timestamp>.log`, newest 20 kept (`KERKOV_LOGGING_DIR`) |
 | MCP server stderr | `~/.kerkov/logs/mcp/<server>.log` (`KERKOV_LOGGING_DIR`) |
 | CVE cache | `~/.kerkov/cache/intel` (`INTEL_CACHE_DIR`) |
