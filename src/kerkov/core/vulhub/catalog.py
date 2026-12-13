@@ -10,15 +10,13 @@ from time import monotonic
 
 import httpx
 
+from kerkov.core.lab_catalog import CatalogError, fetch_catalog
+
 INDEX_URL = "https://raw.githubusercontent.com/vulhub/vulhub/master/environments.toml"
-MAX_BYTES = 1024 * 1024
 PAGE_SIZE = 12
 CACHE_SECONDS = 900
+RETRY_SECONDS = 60
 LAB_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
-
-
-class CatalogError(ValueError):
-    """Invalid catalog request or unrecognized metadata."""
 
 
 @dataclass(frozen=True)
@@ -28,6 +26,11 @@ class Lab:
     app: str
     cve: list[str]
     tags: list[str]
+
+    def matches(self, terms: list[str]) -> bool:
+        fields = (self.name, self.app, self.path, *self.cve, *self.tags)
+        text = " ".join(fields).casefold()
+        return all(term in text for term in terms)
 
 
 @dataclass(frozen=True)
@@ -39,18 +42,7 @@ class Results:
 
 
 async def _fetch() -> bytes:
-    data = bytearray()
-    async with (
-        asyncio.timeout(12),
-        httpx.AsyncClient(follow_redirects=False, timeout=8) as client,
-    ):
-        async with client.stream("GET", INDEX_URL) as response:
-            response.raise_for_status()
-            async for chunk in response.aiter_bytes():
-                if len(data) + len(chunk) > MAX_BYTES:
-                    raise CatalogError("Vulhub index exceeds the size limit.")
-                data.extend(chunk)
-    return bytes(data)
+    return await fetch_catalog(INDEX_URL)
 
 
 def _text(value: object, limit: int) -> str:
@@ -106,19 +98,17 @@ class Catalog:
         if type(page) is not int or not 1 <= page <= 1000:
             raise CatalogError("Invalid page.")
         if not self._labs or monotonic() >= self._expires:
-            self._labs = await asyncio.to_thread(_parse, await _fetch())
-            self._expires = monotonic() + CACHE_SECONDS
+            try:
+                self._labs = await asyncio.to_thread(_parse, await _fetch())
+            except (httpx.HTTPError, TimeoutError, CatalogError):
+                if not self._labs:
+                    raise
+                self._expires = monotonic() + RETRY_SECONDS
+            else:
+                self._expires = monotonic() + CACHE_SECONDS
 
-        term = query.strip().casefold()
-        matches = [
-            lab
-            for lab in self._labs
-            if not term
-            or any(
-                term in field.casefold()
-                for field in (lab.name, lab.app, *lab.cve, *lab.tags)
-            )
-        ]
+        terms = query.casefold().split()
+        matches = [lab for lab in self._labs if not terms or lab.matches(terms)]
         end = page * PAGE_SIZE
         return Results(
             matches[end - PAGE_SIZE : end], page, len(matches), end < len(matches)

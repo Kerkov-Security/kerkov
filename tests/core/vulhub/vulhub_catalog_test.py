@@ -61,12 +61,23 @@ def test_only_the_index_is_requested_and_searches_stay_local(respond):
             results.entries[:1], 1, 1, False
         )
     assert asyncio.run(browser.search("ignored")) == catalog.Results([], 1, 0, False)
+    assert requests[0].headers["User-Agent"] == "kerkov/0.1"
     assert [(request.method, str(request.url)) for request in requests] == [
         (
             "GET",
             "https://raw.githubusercontent.com/vulhub/vulhub/master/environments.toml",
         )
     ]
+
+
+def test_every_word_must_match_the_same_lab_across_metadata_fields(respond):
+    respond(httpx.Response(200, content=INDEX))
+    browser = catalog.Catalog()
+    for query in ("example CMS", "  cve-2025   portaL  ", "demo.js/test", "test cms"):
+        result = asyncio.run(browser.search(query))
+        assert [lab.name for lab in result.entries] == ["Demo Portal"]
+    assert asyncio.run(browser.search("portal other")).total == 0
+    assert asyncio.run(browser.search("   ")).total == 2
 
 
 def test_cached_pages_refresh_per_connection(monkeypatch):
@@ -88,6 +99,27 @@ def test_cached_pages_refresh_per_connection(monkeypatch):
     assert asyncio.run(catalog.Catalog().search()).total == 2
     now += catalog.CACHE_SECONDS
     assert asyncio.run(browser.search()).total == 2
+    assert fetch.await_count == 3
+
+
+@pytest.mark.parametrize(
+    "failure", [httpx.ReadTimeout("offline"), TimeoutError(), b"bad"]
+)
+def test_failed_refresh_keeps_cached_results_until_retry(monkeypatch, failure):
+    updated = INDEX.replace(b"Demo Portal", b"Updated Portal")
+    fetch = AsyncMock(side_effect=[INDEX, failure, updated])
+    monkeypatch.setattr(catalog, "_fetch", fetch)
+    now = 0
+    monkeypatch.setattr(catalog, "monotonic", lambda: now)
+    browser = catalog.Catalog()
+    initial = asyncio.run(browser.search("portal"))
+    now += catalog.CACHE_SECONDS
+    assert asyncio.run(browser.search("portal")) == initial
+    now += catalog.RETRY_SECONDS - 1
+    assert asyncio.run(browser.search("other")).total == 1
+    assert fetch.await_count == 2
+    now += 1
+    assert asyncio.run(browser.search("updated")).total == 1
     assert fetch.await_count == 3
 
 
@@ -147,6 +179,6 @@ def test_redirects_and_oversized_responses_are_rejected(respond):
     with pytest.raises(httpx.HTTPStatusError):
         asyncio.run(catalog.Catalog().search())
     assert len(requests) == 1
-    respond(httpx.Response(200, content=b"x" * (catalog.MAX_BYTES + 1)))
+    respond(httpx.Response(200, content=b"x" * (1024 * 1024 + 1)))
     with pytest.raises(catalog.CatalogError, match="size limit"):
         asyncio.run(catalog.Catalog().search())

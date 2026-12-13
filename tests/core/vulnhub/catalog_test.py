@@ -57,6 +57,7 @@ def test_search_encodes_query_and_ignores_untrusted_links(respond):
         [catalog.Listing(PATH, "Test & Lab", "Ada", "1 May 2020")], True
     )
     assert len(requests) == 1
+    assert requests[0].headers["User-Agent"] == "kerkov/0.1"
     assert str(requests[0].url) == "https://www.vulnhub.com/?page=2&q=a+%26+b"
 
 
@@ -105,6 +106,6 @@ def test_rejects_redirects_and_oversized_pages(respond):
     with pytest.raises(httpx.HTTPStatusError):
         asyncio.run(catalog.details(PATH))
     assert len(requests) == 1
-    respond(httpx.Response(200, content=b"x" * (catalog.MAX_BYTES + 1)))
+    respond(httpx.Response(200, content=b"x" * (1024 * 1024 + 1)))
     with pytest.raises(catalog.CatalogError):
         asyncio.run(catalog.search())

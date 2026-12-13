@@ -67,13 +67,16 @@ easy to forget when a page says "nothing leaves the machine" about storage.
 
 ## Other outbound traffic
 
-Beyond the provider conversation, these tools and setup steps contact the
-network when you use them:
+Kerkov also contacts the network when you use these features.
 
 - **`web_search`** sends your query to Tavily (the commercial API) or to the
   SearXNG instance you configured.
 - **`cve_lookup`** calls NVD, CISA-KEV, and EPSS.
 - **`read_url` and `http`** contact whatever host you point them at.
+- **Lab catalogs** send VulnHub searches, page numbers and release requests
+  to `www.vulnhub.com` from the terminal or the web server. For Vulhub
+  container labs, the server fetches the public index from
+  `raw.githubusercontent.com` and keeps search terms on the Kerkov server.
 - **Docker image pulls** happen the first time Kerkov manages OWASP ZAP or
   SearXNG.
 - **`kerkov setup opengrep`** downloads the OpenGrep release from GitHub (and
@@ -86,7 +89,7 @@ such code in the source. It goes one step further for its bundled scanner: a
 `sast_scan` run clears `SEMGREP_APP_TOKEN` from the subprocess environment and
 sets `SEMGREP_SEND_METRICS=off` and `SEMGREP_ENABLE_VERSION_CHECK=0`, so
 OpenGrep does not phone home either. Outbound traffic is limited to the provider
-conversation and the explicit tool and setup actions listed above.
+conversation and the actions listed above.
 
 ## The web console
 
