@@ -1,4 +1,4 @@
-"""Authenticated VulnHub metadata reads stay independent of the engagement."""
+"""Authenticated lab catalog metadata reads stay independent of the engagement."""
 
 import asyncio
 from unittest.mock import AsyncMock
@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("channels")
 pytest.importorskip("daphne")
 
+from kerkov.core.vulhub import catalog as container_catalog
 from kerkov.core.vulnhub import catalog
 from tests.web.engagement_runtime_test import request, session
 from tests.web.inventory_transport_test import _communicator, _until, runtime
@@ -51,9 +52,14 @@ async def test_search_and_cached_details_do_not_create_an_engagement(
 
 
 @pytest.mark.asyncio
-async def test_invalid_and_failed_requests_do_not_echo_input(runtime, monkeypatch):
+@pytest.mark.parametrize(
+    "source, module", [("vulnhub", catalog), ("vulhub", container_catalog)]
+)
+async def test_invalid_and_failed_requests_do_not_echo_input(
+    runtime, monkeypatch, source, module
+):
     fetch = AsyncMock(side_effect=RuntimeError("private search"))
-    monkeypatch.setattr(catalog, "_fetch", fetch)
+    monkeypatch.setattr(module, "_fetch", fetch)
     socket = _communicator()
     assert (await socket.connect())[0]
     try:
@@ -61,48 +67,96 @@ async def test_invalid_and_failed_requests_do_not_echo_input(runtime, monkeypatc
         for extra in [{"request_id": []}, {"url": PATH}, {"page": False}, {}]:
             await socket.send_json_to(
                 {
-                    "type": "vulnhub.search",
+                    "type": f"{source}.search",
                     "request_id": "r",
                     "query": "private search",
                     **extra,
                 }
             )
-            error = await _until(socket, "vulnhub.error")
+            error = await _until(socket, f"{source}.error")
             assert "private search" not in str(error)
+            assert error.get("request_id") == (None if "request_id" in extra else "r")
         fetch.assert_awaited_once()
     finally:
         await socket.disconnect()
 
 
 @pytest.mark.asyncio
+async def test_container_metadata_uses_the_connection_cache(runtime, monkeypatch):
+    fetch = AsyncMock(return_value=b"""
+[[environment]]
+name = "Example lab"
+app = "demo"
+path = "demo/test"
+tags = ["Other"]
+""")
+    monkeypatch.setattr(container_catalog, "_fetch", fetch)
+    for _ in range(2):
+        socket = _communicator()
+        assert (await socket.connect())[0]
+        try:
+            await _until(socket, "session.ready")
+            for query, total in [("demo", 1), ("absent", 0)]:
+                await socket.send_json_to(
+                    {"type": "vulhub.search", "request_id": query, "query": query}
+                )
+                result = await _until(socket, "vulhub.results")
+                assert result["request_id"] == query
+                assert result["page"] == 1 and not result["has_next"]
+                assert result["total"] == len(result["entries"]) == total
+                if total:
+                    assert result["entries"][0] == {
+                        "name": "Example lab",
+                        "app": "demo",
+                        "path": "demo/test",
+                        "tags": ["Other"],
+                        "cve": [],
+                    }
+            assert runtime[-1].inventory.engagement_id is None
+        finally:
+            await socket.disconnect()
+    assert fetch.await_count == 2
+
+
+@pytest.mark.asyncio
 async def test_busy_catalog_leaves_socket_responsive_and_cancels_on_disconnect(
     runtime, monkeypatch
 ):
-    started, cancelled = asyncio.Event(), asyncio.Event()
+    started, cancelled = set(), set()
+    ready = asyncio.Event()
 
-    async def block(*args):
-        started.set()
+    async def block(query, page):
+        started.add(query)
+        if len(started) == 2:
+            ready.set()
         try:
             await asyncio.Future()
         finally:
-            cancelled.set()
+            cancelled.add(query)
 
     monkeypatch.setattr(catalog, "search", block)
+    monkeypatch.setattr(
+        container_catalog.Catalog, "search", AsyncMock(side_effect=block)
+    )
     socket = _communicator()
     assert (await socket.connect())[0]
     try:
         await _until(socket, "session.ready")
-        await socket.send_json_to({"type": "vulnhub.search", "request_id": "a"})
-        await asyncio.wait_for(started.wait(), 2)
-        await socket.send_json_to(
-            {"type": "vulnhub.details", "request_id": "b", "path": PATH}
-        )
-        assert (await _until(socket, "vulnhub.error"))["request_id"] == "b"
+        for source in ("vulnhub", "vulhub"):
+            await socket.send_json_to(
+                {"type": f"{source}.search", "request_id": "a", "query": source}
+            )
+        await asyncio.wait_for(ready.wait(), 2)
+        for event_type in ("vulnhub.details", "vulhub.search"):
+            await socket.send_json_to({"type": event_type, "request_id": "b"})
+            source = event_type.split(".")[0]
+            error = await _until(socket, f"{source}.error")
+            assert error["request_id"] == "b" and "still running" in error["detail"]
         await socket.send_json_to({"type": "inventory.list", "request_id": "c"})
         assert (await _until(socket, "inventory.snapshot"))["request_id"] == "c"
     finally:
         await socket.disconnect()
-    assert cancelled.is_set()
+    assert cancelled == {"vulnhub", "vulhub"}
 
 
 @pytest.mark.asyncio
