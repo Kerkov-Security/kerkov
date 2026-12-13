@@ -7,7 +7,6 @@ from unittest.mock import MagicMock, patch
 
 from kerkov.models.basic_models import Message
 from kerkov.providers.codex.provider import (
-    CODEX_MODELS_CLIENT_VERSION,
     CodexModelNotAvailableError,
     CodexProvider,
     CodexResponseError,
@@ -693,11 +692,12 @@ class CodexProviderTest(unittest.TestCase):
             call.args[0],
             "https://chatgpt.com/backend-api/codex/models",
         )
-        self.assertEqual(
-            call.kwargs["params"],
-            {"client_version": CODEX_MODELS_CLIENT_VERSION},
-        )
+        # 0.144.0 can return HTTP 200 with only one of the account's models.
+        self.assertEqual(call.kwargs["params"], {"client_version": "0.177.1"})
         self.assertEqual(call.kwargs["headers"]["accept"], "application/json")
+
+        provider.set_model("gpt-6.1-terra")
+        self.assertEqual(provider.model, "gpt-6.1-terra")
 
     @patch("kerkov.providers.codex.provider.httpx.Client")
     def test_model_catalog_retries_once_after_token_refresh(self, client_class):

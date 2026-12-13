@@ -159,11 +159,17 @@ def test_engagement_data_is_owner_only_regardless_of_umask(
 ) -> None:
     from kerkov.core.engagement.engagement_store import EngagementStore
     from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
-    from kerkov.core.run_workspace import RunWorkspaceManager
+    from kerkov.core.run_workspace import (
+        RunWorkspaceManager,
+        get_current_workspace,
+        reset_current_workspace,
+        set_current_workspace,
+    )
 
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     home = tmp_path / ".kerkov"
     previous_umask = os.umask(0o022)
+    workspace_token = set_current_workspace(get_current_workspace())
     try:
         store = EngagementStore(store_dir=home / "engagements")
         engagement_id = store.start_engagement(
@@ -177,6 +183,7 @@ def test_engagement_data_is_owner_only_regardless_of_umask(
         knowledge_base.close()
         workspace = RunWorkspaceManager(home / "workspaces").activate(engagement_id)
     finally:
+        reset_current_workspace(workspace_token)
         os.umask(previous_umask)
 
     for directory in (
