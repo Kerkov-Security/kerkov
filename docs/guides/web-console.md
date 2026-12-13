@@ -188,8 +188,13 @@ checks whether HTB still accepts it.
 
 ## Proving Ground
 
-Open **Workflows → Proving Ground** to track practice VMs independently of
-the CTF objective. Choose **Browse machines** under **VulnHub** to see recent releases.
+Open **Workflows → Proving Ground** to browse two catalogs and track local
+labs independently of the CTF objective. Each catalog loads only when you
+choose to browse it. Neither starts a VM or container.
+
+### Virtual Machines · VulnHub
+
+Choose **Browse machines** under **Virtual Machines** to see recent releases.
 Search by name or author, then choose a machine for its OS, format, DHCP
 setting and any published file sizes and checksums. **View on VulnHub** opens
 the original page, which may include spoilers. Kerkov leaves walkthroughs
@@ -197,31 +202,46 @@ and release descriptions out of the console.
 
 Browsing sends search text and page or entry requests to
 [www.vulnhub.com](https://www.vulnhub.com/) from the Kerkov server. Avoid
-including private engagement details in searches. Browsing requires no token
-and never downloads or starts a VM.
+including private engagement details in searches. Browsing requires no token.
 Checksums alone cannot establish safety. Follow
 [VulnHub's isolation guidance](https://www.vulnhub.com/faq/) for local labs.
 
-### Registering a local VM
+### Container Labs · Vulhub
 
-Choose **Add local VM to engagement** from a release, or **Add existing VM**
-without opening the catalog. In **Assets & targets**, enter your local VM's
-address, review the name and role, choose progress and add optional notes.
-Select **Add resource** to save and return to **Proving Ground**.
-Registration requires `KB_ENABLED`. The VM address and notes stay in the
-engagement ledger and may be included in model context. The catalog never
-sends them to VulnHub.
+Choose **Browse labs** under **Container Labs** to search by name, software,
+catalog path, CVE or category. Each word must match somewhere in the entry.
+Select a lab to see its metadata and catalog ID. **View on GitHub** opens the
+lab's directory in a new tab. Some labs have no listed CVE. Kerkov fetches the public
+[Vulhub index](https://github.com/vulhub/vulhub/blob/master/environments.toml)
+from GitHub and caches the metadata for 15 minutes per connection. If a refresh
+fails, Kerkov keeps the previous index and retries on the first search after a
+minute. Search terms stay on the Kerkov server.
 
-Select a saved VM under **Machines in this engagement** to edit it. Progress
-and notes return when you resume the engagement. The `vulnhub` tag controls
-list membership. The form uses `ctf:planned`, `ctf:in-progress` or
-`ctf:completed` for progress and records `vulnhub:<id>` when you start from a
-release. If the address already exists under the selected role, registration
-leaves the existing entry unchanged. Edit it in **Assets & targets** and add
-the `vulnhub` tag to link it.
-You can also resume the same engagement in the terminal and use
-[`/vulnhub list`](../reference/slash-commands.md#vulnhub-labs) to review
-the saved machines.
+### My Labs
+
+Choose **Add local VM to engagement** or **Add local lab to engagement** from
+a catalog entry. To skip the catalog, choose **Add existing VM** or
+**Add existing lab**. In **Assets & targets**, enter the address of your
+isolated environment, review the name and role, choose progress and add
+optional notes. The default address type is IP for a VM and URL for a container
+lab. Choose **Add resource** to return to **Proving Ground**.
+
+Select a row in **My Labs** to edit the saved resource. Progress and notes
+return when you resume the engagement. Saving requires `KB_ENABLED`. The
+address and notes stay in the engagement ledger and may appear in model
+context. Neither catalog receives these details.
+
+Each role can have one entry per address in an engagement. Registering another
+lab at the same address leaves the existing record unchanged. Use a separate
+engagement to keep independent notes and progress for labs that reuse an
+address. To include an existing resource in **My Labs**, edit it in
+**Assets & targets** and add the `vulnhub` tag for a VM
+or `vulhub` for a container lab. Entries added from a catalog also carry
+`vulnhub:<id>` or `vulhub:<path>`. Both sources use `ctf:planned`,
+`ctf:in-progress` and `ctf:completed` for progress. These tags leave the CTF
+objective unchanged. The terminal command
+[`/vulnhub list`](../reference/slash-commands.md#vulnhub-labs) shows VulnHub
+VMs only.
 
 ## Approval mode
 
