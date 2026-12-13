@@ -64,8 +64,7 @@ from kerkov.core.private_files import prepare_private_data_dir
 
 logger = get_logger("EngagementKB")
 
-SCHEMA_VERSION = 5
-_LAB_PROVIDERS = {"vulhub": "docker", "vulnhub": "virtualbox"}
+SCHEMA_VERSION = 4
 
 # Keeps IPs, ports, paths, hashes and CVE ids intact as phrase queries; drops
 # the punctuation that would otherwise be read as FTS5 operator syntax.
@@ -152,21 +151,6 @@ _SCHEMA = (
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_ledger_dedup "
     "ON ledger_entries(section, dedup_key)",
     "CREATE INDEX IF NOT EXISTS idx_ledger_engagement ON ledger_entries(engagement_id)",
-    # Operator-selected machine IDs must stay out of model-visible ledger entries.
-    """
-    CREATE TABLE IF NOT EXISTS lab_bindings (
-        entry_id    INTEGER PRIMARY KEY,
-        provider    TEXT NOT NULL,
-        machine_ids TEXT NOT NULL
-    )
-    """,
-    """
-    CREATE TRIGGER IF NOT EXISTS lab_bindings_ad AFTER DELETE ON ledger_entries
-    WHEN old.section IN ('assets', 'targets')
-    BEGIN
-        DELETE FROM lab_bindings WHERE entry_id = old.id;
-    END
-    """,
 )
 
 
@@ -210,32 +194,6 @@ def _decode_entry(stored_json: str) -> Dict[str, Any]:
     except json.JSONDecodeError:
         loaded = {}
     return loaded if isinstance(loaded, dict) else {}
-
-
-def _lab_tags(entry: Dict[str, Any]) -> Set[str]:
-    tags = entry.get("tags")
-    if not isinstance(tags, list):
-        return set()
-    return {
-        tag
-        for tag in tags
-        if isinstance(tag, str) and tag.partition(":")[0] in _LAB_PROVIDERS
-    }
-
-
-def lab_provider(entry: Dict[str, Any]) -> Optional[str]:
-    """Identify a saved lab only when its catalog tags are unambiguous."""
-    sources = _LAB_PROVIDERS.keys() & _lab_tags(entry)
-    return _LAB_PROVIDERS[sources.pop()] if len(sources) == 1 else None
-
-
-def _retire_changed_lab(
-    conn: sqlite3.Connection, row: sqlite3.Row, entry: Dict[str, Any], dedup_key: str
-) -> None:
-    """Discard a link permanently if an edit changes the lab address or source."""
-    previous = _lab_tags(_decode_entry(row["entry"]))
-    if row["dedup_key"] != dedup_key or _lab_tags(entry) != previous:
-        conn.execute("DELETE FROM lab_bindings WHERE entry_id = ?", (row["id"],))
 
 
 def _merge_dicts(stored: Dict[str, Any], incoming: Dict[str, Any]) -> Dict[str, Any]:
@@ -381,8 +339,7 @@ class EngagementKnowledgeBase:
                 self._rebuild_with_autoincrement(conn, table, create_sql)
             for statement in _SCHEMA:
                 conn.execute(statement)
-            if version < 4:
-                self._canonicalize_url_resources(conn)
+            self._canonicalize_url_resources(conn)
             conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     @staticmethod
@@ -1298,8 +1255,6 @@ class EngagementKnowledgeBase:
                         result_id = self._fold_ledger_rows(
                             conn, rows, merged, key, artifact_ref, now
                         )
-                        if section in RESOURCE_SECTIONS:
-                            _retire_changed_lab(conn, rows[0], merged, key)
                     else:
                         cursor = conn.execute(
                             """
@@ -1590,7 +1545,6 @@ class EngagementKnowledgeBase:
                             _decode_entry(destination["entry"]), payload
                         )
                     if target is not None:
-                        _retire_changed_lab(conn, target, saved, dedup_key)
                         if old is not None and (
                             old["dedup_key"] != dedup_key or old["id"] != target["id"]
                         ):
@@ -1651,70 +1605,6 @@ class EngagementKnowledgeBase:
                     return result_id
 
         return await asyncio.to_thread(_save)
-
-    async def lab_bindings(self) -> Dict[int, Tuple[str, List[str]]]:
-        """Read operator links for this engagement separately from the ledger."""
-
-        def _read() -> Dict[int, Tuple[str, List[str]]]:
-            with self._lock:
-                conn = self._connect()
-                rows = conn.execute(
-                    "SELECT l.id, l.entry, b.provider, b.machine_ids "
-                    "FROM lab_bindings b JOIN ledger_entries l ON l.id = b.entry_id "
-                    "WHERE l.engagement_id = ? AND l.section IN ('assets', 'targets')",
-                    (self.root_engagement_id,),
-                ).fetchall()
-            links = {}
-            for row in rows:
-                if lab_provider(_decode_entry(row["entry"])) != row["provider"]:
-                    continue
-                try:
-                    ids = json.loads(row["machine_ids"])
-                except json.JSONDecodeError:
-                    continue
-                if (
-                    isinstance(ids, list)
-                    and ids
-                    and all(isinstance(i, str) for i in ids)
-                ):
-                    links[row["id"]] = (row["provider"], ids)
-            return links
-
-        return await asyncio.to_thread(_read)
-
-    async def set_lab_binding(
-        self, entry_id: int, expected_updated_at: str, provider: str, ids: List[str]
-    ) -> None:
-        """Link a current lab to selected local machines, or unlink with an empty list."""
-
-        def _save() -> None:
-            with self._lock:
-                conn = self._connect()
-                with conn:
-                    conn.execute("BEGIN IMMEDIATE")
-                    row = conn.execute(
-                        "SELECT entry, updated_at FROM ledger_entries "
-                        "WHERE id = ? AND engagement_id = ? "
-                        "AND section IN ('assets', 'targets')",
-                        (entry_id, self.root_engagement_id),
-                    ).fetchone()
-                    if row is None or row["updated_at"] != expected_updated_at:
-                        raise ValueError(
-                            "Resource changed. Refresh before editing again."
-                        )
-                    if lab_provider(_decode_entry(row["entry"])) != provider:
-                        raise ValueError("Choose a matching lab in My Labs.")
-                    conn.execute(
-                        "DELETE FROM lab_bindings WHERE entry_id = ?", (entry_id,)
-                    )
-                    if ids:
-                        conn.execute(
-                            "INSERT INTO lab_bindings (entry_id, provider, machine_ids) "
-                            "VALUES (?, ?, ?)",
-                            (entry_id, provider, json.dumps(ids)),
-                        )
-
-        await asyncio.to_thread(_save)
 
     async def list_ledger_entries(
         self,

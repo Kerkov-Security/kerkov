@@ -121,7 +121,7 @@ class InventoryPanel {
     if (id === "inventory-status") this.onStatus(text);
   }
 
-  get saving() { return this.pendingSave !== null || !!this.provingGround?.power.mutating; }
+  get saving() { return this.pendingSave !== null; }
 
   canWrite() { return this.connected && this.available && !this.busy && !this.saving && this.contextId !== null; }
 

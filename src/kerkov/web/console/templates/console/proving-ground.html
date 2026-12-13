@@ -28,38 +28,8 @@
 </div>
 <p id="vh-access" class="inventory-hint" role="status" hidden></p>
 <section id="vh-saved" aria-labelledby="lab-list-title" hidden>
-  <div class="lab-actions lab-list-header">
-    <h3 id="lab-list-title">My Labs</h3>
-    <button id="lab-refresh" class="inventory-link" type="button">Refresh status</button>
-  </div>
-  <p id="lab-power-status" class="inventory-hint" role="status"></p>
+  <h3 id="lab-list-title">My Labs</h3>
   <div id="vh-machines"></div>
 </section>
-<template id="lab-row">
-  <div class="lab-row">
-    <button type="button" class="inventory-button lab-entry"></button>
-    <div class="lab-power" role="group" hidden>
-      <div class="lab-state">
-        <span class="lab-state-label"></span>
-        <span class="lab-machine-names"></span>
-      </div>
-      <button type="button" class="inventory-button" data-lab="options">Link machine</button>
-      <button type="button" class="inventory-button inventory-primary" data-lab="start">Start</button>
-      <button type="button" class="inventory-button" data-lab="stop">Stop</button>
-      <button type="button" class="inventory-link" data-lab="unlink">Unlink</button>
-    </div>
-  </div>
-</template>
-<dialog id="lab-picker" aria-labelledby="lab-picker-title" aria-describedby="lab-picker-help">
-  <form>
-    <h3 id="lab-picker-title"></h3>
-    <p id="lab-picker-help"></p>
-    <div id="lab-options"></div>
-    <div class="lab-actions">
-      <button type="button" class="inventory-button" id="lab-cancel">Cancel</button>
-      <button type="submit" class="inventory-button inventory-primary" id="lab-link" disabled>Link selected</button>
-    </div>
-  </form>
-</dialog>
 {% include "console/lab-browser.html" with prefix="vh" source="VulnHub" hint="machine name or author" only %}
 {% include "console/lab-browser.html" with prefix="vl" source="Vulhub" hint="software, CVE or category" only %}
