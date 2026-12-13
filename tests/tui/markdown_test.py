@@ -1,12 +1,14 @@
 """Reply Markdown: line breaks kept, and long streams split across widgets."""
 
 import asyncio
+import time
 import unittest
 from unittest.mock import MagicMock
 
 from kerkov.tui.app import KerkovTui
+from kerkov.tui.runtime.store import AssistantRow
 from kerkov.tui.status import StatusState
-from kerkov.tui.widgets.rows import AssistantMessageRow
+from kerkov.tui.widgets.rows import STREAM_BACKOFF, AssistantMessageRow
 from kerkov.tui.widgets.rows.markdown import markdown_parser, stream_split
 
 
@@ -107,3 +109,58 @@ class StreamingTest(unittest.TestCase):
         self.assertGreater(max(counts), 1)
         self.assertEqual(final_count, 1)
         self.assertEqual(sources, [text])
+
+
+class StreamPacingTest(unittest.TestCase):
+    def test_the_pause_between_appends_covers_layout_and_paint(self):
+        drawing = 0.1
+        appended: list[float] = []
+
+        class SlowToDrawRow(AssistantMessageRow):
+            async def _append(self, batch: str) -> None:
+                appended.append(time.monotonic())
+                await super()._append(batch)
+
+            async def wait_for_refresh(self) -> bool:
+                await asyncio.sleep(drawing)
+                return True
+
+        async def scenario() -> None:
+            app = KerkovTui(
+                StatusState(), save_setting=MagicMock(), show_launch_notice=False
+            )
+            async with app.run_test(size=(120, 40)) as pilot:
+                app.show_view("session")
+                row = SlowToDrawRow(AssistantRow(id=1, text="", streaming=True))
+                await app.session_view.transcript.mount(row)
+                row.append_delta("one ")
+                while not appended:
+                    await pilot.pause(0.01)
+                row.append_delta("two")
+                row.end_stream()
+                await row.wait_idle()
+
+        asyncio.run(scenario())
+        first, second = appended
+        # The draw itself, then a pause of STREAM_BACKOFF times its cost.
+        self.assertGreater(second - first, drawing * (1 + STREAM_BACKOFF) * 0.9)
+
+    def test_a_row_removed_while_it_streams_still_finishes(self):
+        async def scenario() -> None:
+            app = KerkovTui(
+                StatusState(), save_setting=MagicMock(), show_launch_notice=False
+            )
+            async with app.run_test(size=(120, 40)) as pilot:
+                app.show_view("session")
+                stream = app.store.begin_stream()
+                await pilot.pause()
+                row = app.session_view.transcript.widget_for_row(stream.id)
+                assert isinstance(row, AssistantMessageRow)
+                row.append_delta("one ")
+                await asyncio.sleep(0)
+                app.store.clear()
+                row.append_delta("two")
+                row.end_stream()
+                await asyncio.wait_for(row.wait_idle(), 10)
+
+        asyncio.run(scenario())

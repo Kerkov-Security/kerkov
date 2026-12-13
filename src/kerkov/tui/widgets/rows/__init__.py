@@ -22,6 +22,8 @@ from kerkov.tui.widgets.rows.markdown import drain, markdown_parser, stream_spli
 
 STREAM_MIN_INTERVAL = 0.05
 STREAM_BACKOFF = 2.0
+# A row removed while its reply streams never sees another refresh.
+STREAM_DRAW_TIMEOUT = 1.0
 
 
 class UserMessageRow(Static):
@@ -114,14 +116,15 @@ class AssistantMessageRow(Vertical):
         self._pump = asyncio.create_task(self._run_stream(self._queue))
 
     async def _run_stream(self, queue: "asyncio.Queue[Optional[str]]") -> None:
-        # Appends are spaced by a multiple of what the last one cost, which
-        # bounds the share of the shared event loop that rendering takes.
+        # Appends are spaced by a multiple of what the last one cost to render,
+        # lay out and paint, which bounds their share of the shared event loop.
         finished = False
         while not finished:
             batch, finished = await drain(queue)
             if batch:
                 started = time.monotonic()
                 await self._append(batch)
+                await self._wait_until_drawn()
                 cost = time.monotonic() - started
                 if not finished:
                     await asyncio.sleep(max(STREAM_MIN_INTERVAL, cost * STREAM_BACKOFF))
@@ -130,6 +133,14 @@ class AssistantMessageRow(Vertical):
             final = self._shown
         if final is not None:
             await self._show(final)
+
+    async def _wait_until_drawn(self) -> None:
+        if not self.is_attached:
+            return
+        try:
+            await asyncio.wait_for(self.wait_for_refresh(), STREAM_DRAW_TIMEOUT)
+        except asyncio.TimeoutError:
+            pass
 
     async def _append(self, batch: str) -> None:
         if not self.is_attached:
