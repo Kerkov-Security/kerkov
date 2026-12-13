@@ -288,7 +288,15 @@ class LabControls:
             states = {m.state for m in present}
             if len(present) != len(ids) or "unavailable" in states:
                 state = "unavailable"
-                detail = detail or "Machine unavailable. Check its status or unlink it."
+                if entry_id in managed:
+                    detail = (
+                        detail
+                        or "Managed machine unavailable. Check the local runtime."
+                    )
+                else:
+                    detail = (
+                        detail or "Machine unavailable. Check its status or unlink it."
+                    )
             elif "busy" in states:
                 state = "busy"
             else:

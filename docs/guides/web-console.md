@@ -248,6 +248,11 @@ disk or container and its anonymous volumes, its private network setup and
 its inventory row. Docker may keep the downloaded image. Manually linked
 machines have **Unlink** instead.
 
+If Docker shows another container on the managed network, removal pauses.
+After that container leaves the network, try again. If a previous attempt
+already removed the lab container, **Retry removal** can finish removing
+the private network and its inventory entry.
+
 ### Virtual Machines · VulnHub
 
 Choose **Browse machines** under **Virtual Machines** to see recent releases.

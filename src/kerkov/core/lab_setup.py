@@ -341,21 +341,60 @@ class LabRuntime(LabPower):
             raise LabPowerError(NOT_OWNED)
 
     async def _check_container(
-        self, lab: Instance, ident: str
+        self, lab: Instance, ident: str, *, removing: bool = False
     ) -> tuple[list[str], str, str]:
         if not _DOCKER_ID.fullmatch(ident):
             raise LabPowerError(NOT_OWNED)
         prefix = await self.local_docker()
-        fmt = '{{index .Labels "' + OWNER + '"}} {{.Internal}} {{.Id}}'
+        if removing:
+            # A failed inspect could mean an unavailable daemon. Only a
+            # successful, empty list confirms that a previous removal took effect.
+            seen = (
+                await self._run(
+                    *prefix,
+                    "container",
+                    "ls",
+                    "--all",
+                    "--quiet",
+                    "--no-trunc",
+                    "--filter",
+                    "id=" + ident,
+                )
+            ).split()
+            if seen and seen != [ident]:
+                raise LabPowerError(NOT_OWNED)
+            if not seen:
+                networks = await self._run(
+                    *prefix,
+                    "network",
+                    "ls",
+                    "--quiet",
+                    "--no-trunc",
+                    "--filter",
+                    "name=" + lab.name,
+                )
+                if not networks.strip():
+                    return prefix, "", "absent"
+        fmt = (
+            '{{index .Labels "' + OWNER + '"}} {{.Internal}} {{.Id}} '
+            "{{range $id, $_ := .Containers}}{{$id}} {{end}}"
+        )
         info = (
             await self._run(*prefix, "network", "inspect", "--format", fmt, lab.name)
         ).split()
         if (
-            len(info) != 3
+            len(info) < 3
             or info[:2] != [lab.token, "true"]
             or not _DOCKER_ID.fullmatch(info[2])
         ):
             raise LabPowerError(NOT_OWNED)
+        if removing:
+            if set(info[3:]) - {ident}:
+                raise LabPowerError(
+                    "Another container uses this lab network. Disconnect it in Docker before removing the lab."
+                )
+            if not seen:
+                return prefix, info[2], "absent"
         fmt = (
             '{{index .Config.Labels "' + OWNER + '"}} {{.Name}} '
             "{{.HostConfig.NetworkMode}} {{range $name, $_ := .NetworkSettings.Networks}}"
@@ -380,14 +419,23 @@ class LabRuntime(LabPower):
         if action not in ("start", "stop", "remove"):
             raise LabPowerError("Invalid lab operation.")
         if provider == "docker":
-            prefix, network, state = await self._check_container(lab, ident)
+            prefix, network, state = await self._check_container(
+                lab, ident, removing=action == "remove"
+            )
             if action == "remove":
-                if state not in ("created", "exited"):
+                if state not in ("created", "exited", "absent"):
                     raise LabPowerError(STOP_FIRST)
-                await self._run(
-                    *prefix, "container", "rm", "--volumes", ident, timeout=30
-                )
-                await self._run(*prefix, "network", "rm", network)
+                if state != "absent":
+                    await self._run(
+                        *prefix, "container", "rm", "--volumes", ident, timeout=30
+                    )
+                if network:
+                    try:
+                        await self._run(*prefix, "network", "rm", network)
+                    except LabPowerError:
+                        raise LabPowerError(
+                            "Docker did not confirm network removal. Check the network and retry removal in My Labs."
+                        ) from None
             elif action == "start" and state in ("created", "exited"):
                 await self._run(*prefix, "container", "start", ident, timeout=30)
             elif action == "stop" and state == "running":

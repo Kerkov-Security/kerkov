@@ -211,6 +211,7 @@ def test_managed_vm_refuses_to_restart_after_network_change():
 def test_remove_checks_container_marker_network_and_power_state(state):
     name = LAB.name if state != "changed" else "different"
     host = _host(
+        CID,
         f"{LAB.token} true {NET}",
         f"{LAB.token} /{name} {LAB.name} {LAB.name} {state}",
         "",
@@ -223,4 +224,57 @@ def test_remove_checks_container_marker_network_and_power_state(state):
     else:
         with pytest.raises(LabPowerError):
             asyncio.run(host.managed_change("docker", CID, LAB.token, "remove"))
-        assert len(_commands(host)) == 2
+        assert len(_commands(host)) == 3
+
+
+def test_remove_does_not_touch_a_lab_when_another_endpoint_is_connected():
+    other = "d" * 64
+    host = _host(CID, f"{LAB.token} true {NET} {CID} {other}")
+    with pytest.raises(LabPowerError, match="Another container"):
+        asyncio.run(host.managed_change("docker", CID, LAB.token, "remove"))
+    assert all("rm" not in cmd for cmd in _commands(host))
+
+
+def test_retry_after_docker_removes_container_but_keeps_network():
+    host = _host(
+        CID,
+        f"{LAB.token} true {NET}",
+        f"{LAB.token} /{LAB.name} {LAB.name} {LAB.name} exited",
+        "",
+        CommandResult(1),
+        "",
+        NET,
+        f"{LAB.token} true {NET}",
+        "",
+        "",
+        "",
+    )
+
+    def remove():
+        asyncio.run(host.managed_change("docker", CID, LAB.token, "remove"))
+
+    with pytest.raises(LabPowerError, match="retry removal"):
+        remove()
+    remove()
+    remove()
+    commands = _commands(host)
+    assert sum(cmd[3:5] == ["container", "rm"] for cmd in commands) == 1
+    assert sum(cmd[-3:] == ["network", "rm", NET] for cmd in commands) == 2
+    assert commands[-1][3:5] == ["network", "ls"]
+
+
+@pytest.mark.parametrize(
+    "outputs",
+    [
+        [CommandResult(1)],
+        ["", CommandResult(1)],
+        ["", NET, "other true " + NET],
+        ["", NET, LAB.token + " false " + NET],
+        ["", NET, LAB.token + " true " + NET + " other"],
+    ],
+)
+def test_retry_never_deletes_unverified_or_shared_networks(outputs):
+    host = _host(*outputs)
+    with pytest.raises(LabPowerError):
+        asyncio.run(host.managed_change("docker", CID, LAB.token, "remove"))
+    assert not any("rm" in cmd for cmd in _commands(host))

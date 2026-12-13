@@ -56,7 +56,7 @@ class LabControls {
         if (action === "map") return this.inventory.showLab(id);
         if (action === "remove") {
           const link = this.links.get(id);
-          if (!link?.managed || link.state !== "stopped") return;
+          if (!this.canRemove(link)) return;
           this.removing = { item, ids: link.ids };
           const machine = link.provider === "docker" ? "container and its anonymous volumes" : "VM and its disk";
           document.getElementById("lab-remove-help").textContent =
@@ -67,6 +67,11 @@ class LabControls {
         this.request(action, item, action === "options" ? null : this.links.get(id)?.ids);
       });
     }
+  }
+
+  canRemove(link) {
+    return !!link?.managed && (link.state === "stopped" ||
+      (link.provider === "docker" && link.state === "unavailable"));
   }
 
   reset() {
@@ -277,7 +282,8 @@ class LabControls {
       button("options").textContent = item.tags.includes("vulhub") ? "Link Docker" : "Link VirtualBox";
       button("options").hidden = !!link;
       button("unlink").hidden = !link || !!link.managed;
-      button("remove").hidden = !link?.managed || link.state !== "stopped";
+      button("remove").hidden = !this.canRemove(link);
+      button("remove").textContent = link?.state === "unavailable" ? "Retry removal" : "Remove";
       button("start").hidden = !["stopped", "mixed"].includes(link?.state);
       button("stop").hidden = !["running", "mixed"].includes(link?.state);
       button("map").hidden = button("stop").hidden || item.kind === "repository";
