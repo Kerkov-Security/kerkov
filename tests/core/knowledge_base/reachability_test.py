@@ -134,11 +134,15 @@ def test_observation_time_normalizes_to_utc_and_labels_trim():
 
 
 @pytest.mark.parametrize(
-    "kind,value", [("url", "https://api.example/"), ("repository", "/work/repo")]
+    "kind,value", [("url", "https://api.example/"), ("repository", "repo")]
 )
 @pytest.mark.parametrize("endpoint", ["source", "target"])
-def test_route_endpoints_must_be_existing_host_resources(ledger, kind, value, endpoint):
+def test_route_endpoints_must_be_existing_host_resources(
+    ledger, tmp_path, kind, value, endpoint
+):
     host = resource(ledger, "domain", "api.example")
+    if kind == "repository":
+        value = str(tmp_path / value)
     invalid = resource(ledger, kind, value)
     entry = route(target_id=invalid if endpoint == "target" else host)
     if endpoint == "source":

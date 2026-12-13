@@ -128,11 +128,17 @@ def test_combines_roles_and_exact_records_without_inheriting_neighbors():
             "https://EXAMPLE.com/Case?Token=A",
             "https://example.com/case?Token=A",
         ),
-        ("repository", "/srv/Project", "/srv/Project", "/srv/project"),
+        ("repository", "Project", "Project", "project"),
         ("ip", "2001:db8::1", "2001:0db8::1", "2001:db8::2"),
     ],
 )
-def test_exact_normalization_preserves_path_case(kind, value, selector, other):
+def test_exact_normalization_preserves_path_case(
+    tmp_path, kind, value, selector, other
+):
+    if kind == "repository":
+        value, selector, other = (
+            str(tmp_path / name) for name in (value, selector, other)
+        )
     profile = project_resource_profile(
         [
             row(1, "targets", {"kind": kind, "value": value}),

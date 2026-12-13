@@ -5,7 +5,9 @@ import json
 import os
 import re
 import unittest
+from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -245,25 +247,42 @@ def test_load_user_setting_round_trips_interface(tmp_path, monkeypatch) -> None:
 def test_load_user_setting_ignores_unsupported_keys(tmp_path, monkeypatch) -> None:
     settings_path = tmp_path / "settings.json"
     monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(settings_path))
+    settings_path.write_text(
+        json.dumps({"INTERFACE": "web", "NOT_A_SETTING": "ignored"}), encoding="utf-8"
+    )
 
+    assert load_user_setting("INTERFACE") == "web"
     assert load_user_setting("NOT_A_SETTING") is None
 
 
-def test_provider_choice_persists_without_an_env_file(tmp_path, monkeypatch) -> None:
+@pytest.fixture
+def provider_settings_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Path]:
     settings_path = tmp_path / ".kerkov" / "settings.json"
     monkeypatch.chdir(tmp_path)
 
     with patch.dict(
         os.environ,
-        {USER_SETTINGS_FILE_ENV_VAR: str(settings_path)},
+        {
+            "HOME": str(tmp_path),
+            "USERPROFILE": str(tmp_path),
+            USER_SETTINGS_FILE_ENV_VAR: str(settings_path),
+        },
         clear=True,
     ):
-        initial_config = load_config()
-        saved_path = save_user_setting("LLM_PROVIDER", "codex")
-        reopened_config = load_config()
+        yield settings_path
+
+
+def test_provider_choice_persists_without_an_env_file(
+    tmp_path, provider_settings_path
+) -> None:
+    initial_config = load_config()
+    saved_path = save_user_setting("LLM_PROVIDER", "codex")
+    reopened_config = load_config()
 
     assert initial_config.llm_provider == "gemini"
-    assert saved_path == settings_path
+    assert saved_path == provider_settings_path
     assert reopened_config.llm_provider == "codex"
     assert not (tmp_path / ".env").exists()
 
@@ -272,23 +291,16 @@ def test_provider_choice_persists_without_an_env_file(tmp_path, monkeypatch) -> 
 def test_explicit_provider_configuration_overrides_saved_choice(
     override_source: str,
     tmp_path,
-    monkeypatch,
+    provider_settings_path,
 ) -> None:
-    settings_path = tmp_path / "settings.json"
-    monkeypatch.chdir(tmp_path)
+    save_user_setting("LLM_PROVIDER", "codex")
+    assert load_config().llm_provider == "codex"
+    if override_source == "environment":
+        os.environ["LLM_PROVIDER"] = "ollama"
+    else:
+        (tmp_path / ".env").write_text("LLM_PROVIDER=ollama\n", encoding="utf-8")
 
-    with patch.dict(
-        os.environ,
-        {USER_SETTINGS_FILE_ENV_VAR: str(settings_path)},
-        clear=True,
-    ):
-        save_user_setting("LLM_PROVIDER", "codex")
-        if override_source == "environment":
-            os.environ["LLM_PROVIDER"] = "ollama"
-        else:
-            (tmp_path / ".env").write_text("LLM_PROVIDER=ollama\n", encoding="utf-8")
-
-        config = load_config()
+    config = load_config()
 
     assert config.llm_provider == "ollama"
 
