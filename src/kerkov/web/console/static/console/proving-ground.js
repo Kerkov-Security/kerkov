@@ -130,9 +130,14 @@ class LabCatalog {
     this.el("register").addEventListener("click", () => this.register(this.selected));
     this.setup = this.el("setup");
     this.setup.addEventListener("click", () => {
-      const row = this.managedRow();
-      if (row) {
+      const installed = this.managedLab();
+      if (installed) {
+        const { row, item, link } = installed;
         row.scrollIntoView({ block: "nearest" });
+        if (this.panel.power.canStart(link)) {
+          this.panel.power.request("start", item, link.ids);
+          return;
+        }
         row.querySelector(".lab-entry:not(:disabled), .lab-power button:not([hidden]):not(:disabled)")?.focus();
       } else if (this.selected && !this.pending) {
         this.panel.power.setup(this.key, this.selected);
@@ -172,13 +177,13 @@ class LabCatalog {
     return this.key + ":" + (this.isVM ? entry.path.split(",")[1].slice(0, -1) : entry.path);
   }
 
-  managedRow() {
+  managedLab() {
     if (!this.selected) return null;
     const tag = this.tag(this.selected);
     for (const [id, link] of this.panel.power.links) {
-      if (link.managed && this.panel.inventory.entries.get(id)?.entry.tags?.includes(tag)) {
-        return this.panel.rows.get(id);
-      }
+      const item = this.panel.inventory.entries.get(id);
+      const row = this.panel.rows.get(id);
+      if (row && link.managed && item?.entry.tags?.includes(tag)) return { row, item, link };
     }
     return null;
   }
@@ -204,14 +209,18 @@ class LabCatalog {
     this.open.disabled = !this.connected && this.browser.hidden;
     const disabled = !this.connected || !!this.pending;
     const power = this.panel.power;
-    const installed = this.managedRow();
+    const installed = this.managedLab();
+    const restart = installed && power.canStart(installed.link);
     if (this.selected) {
-      this.el("setup-help").textContent = installed
-        ? "Already set up for this engagement. Use My Labs to check the machine or change its power state."
-        : this.setupHelp;
+      this.el("setup-help").textContent = restart
+        ? "Starts the saved lab without downloading another copy. On Windows, WinGet can install a missing runtime."
+        : installed ? "Already set up for this engagement. Use My Labs to check the machine or change its power state."
+          : this.setupHelp;
     }
-    this.setup.disabled = disabled || !!power.pending || !this.panel.inventory.canWrite() || !this.selected;
-    this.setup.textContent = installed ? "View in My Labs" :
+    this.setup.disabled = disabled || !!power.pending || !this.panel.inventory.canWrite() || !this.selected ||
+      !!(restart && (!power.enabled || power.transitions.has(installed.item.id) ||
+        this.panel.inventory.editing?.entryId === installed.item.id));
+    this.setup.textContent = restart ? "Start" : installed ? "View in My Labs" :
       power.pending?.selection?.path === this.selected?.path && this.selected ? "Setting up…" : "Set up & Start";
     this.el("search").querySelector("button").disabled = disabled;
     this.el("prev").disabled = disabled || !(this.results?.page > 1);
@@ -308,8 +317,8 @@ class LabCatalog {
     this.el("name").textContent = entry.name;
     const size = this.isVM && entry.files.find(file => file["File size"])?.["File size"];
     this.setupHelp = this.isVM
-      ? "Downloads and starts this third-party VM" + (size ? " (" + size + ")" : "") + " in VirtualBox 7. Kerkov reserves its IP and adds it to My Labs."
-      : "Downloads and starts a supported single-image lab in Docker. Kerkov saves its IP without publishing host ports.";
+      ? "Downloads and starts this third-party VM" + (size ? " (" + size + ")" : "") + " in VirtualBox 7. On Windows, WinGet installs VirtualBox if missing. Review any Windows prompts."
+      : "Downloads and starts a supported single-image lab without publishing host ports. On Windows, Kerkov opens Docker Desktop or installs it with WinGet if missing. Review any Windows prompts.";
     this.controls();
     const fields = this.el("fields");
     fields.replaceChildren();

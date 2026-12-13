@@ -118,6 +118,42 @@ def test_read_only_the_disk_to_a_fixed_filename(tmp_path, wrapped):
     assert not (tmp_path.parent / "other.txt").exists()
 
 
+def test_virtualbox_stream_export_is_verified_and_kept_read_only(tmp_path, monkeypatch):
+    # Same disk layout as Matrix-Breakout 2. The embedded extent name differs
+    # from both the OVA member and our fixed staging name.
+    header = bytearray(512)
+    header[:4] = b"KDMV"
+    struct.pack_into("<IIQQQQ", header, 4, 3, 196609, 10485760, 128, 1, 2)
+    descriptor = (
+        b"# Disk DescriptorFile\nversion=1 \nCID=7b5ce296 \nparentCID=ffffffff \n"
+        b'createType="streamOptimized" \n\n# Extent description\n'
+        b'RDONLY 10485760 SPARSE "generated-stream.vmdk"\n'
+        b'ddb.adapterType = "ide"\n'
+    )
+    disk = bytes(header) + descriptor.ljust(1024, b"\0")
+    body = _tar(("vm.ovf", b"ignored"), ("vm.mf", b"ignored"), ("vm-disk1.vmdk", disk))
+    checksum = hashlib.sha1(body, usedforsecurity=False).hexdigest()
+    data = _release().replace(b"a" * 40, checksum.encode())
+    monkeypatch.setattr(images, "fetch_catalog", AsyncMock(return_value=data))
+    client = httpx.AsyncClient
+
+    def serve(request):
+        assert str(request.url) == LINK
+        return httpx.Response(200, stream=httpx.ByteStream(body))
+
+    monkeypatch.setattr(
+        images.httpx,
+        "AsyncClient",
+        lambda **kw: client(transport=httpx.MockTransport(serve), **kw),
+    )
+    mirror = asyncio.run(images.vm_mirror(_machine(PATH, data)))
+    progress = []
+    target = asyncio.run(images.vm_disk(mirror, tmp_path, progress.append))
+    assert "Checksum matched" in progress[-1]
+    assert target.name == "disk.vmdk"
+    assert target.read_bytes() == disk
+
+
 @pytest.mark.parametrize(
     "members",
     [
@@ -126,6 +162,25 @@ def test_read_only_the_disk_to_a_fixed_filename(tmp_path, wrapped):
         [("disk.vmdk", _disk('RW 100 FLAT "device"'))],
         [("disk.vmdk", _disk('RW 100 SPARSE "../outside.vmdk"'))],
         [("disk.vmdk", _disk('RW 100 SPARSE "disk.vmdk"\nparentFileNameHint="other"'))],
+        [("disk.vmdk", _disk('RDONLY 100 SPARSE "../outside.vmdk"'))],
+        [("disk.vmdk", _disk('RDONLY 100 FLAT "host.vmdk"'))],
+        [("disk.vmdk", _disk('RDONLY 100 SPARSE "disk.vmdk"\nparentCID=12345678'))],
+        [("disk.vmdk", _disk('RDONLY 100 SPARSE "disk.vmdk"\ncreateType="other"'))],
+        [("disk.vmdk", _disk('RDONLY 101 SPARSE "disk.vmdk"'))],
+        [
+            (
+                "disk.vmdk",
+                _disk('RDONLY 100 SPARSE "disk.vmdk"\nRW 100 SPARSE "other.vmdk"'),
+            )
+        ],
+        [
+            (
+                "disk.vmdk",
+                _disk('RDONLY 100 SPARSE "disk.vmdk"').replace(
+                    b"streamOptimized", b"monolithicSparse"
+                ),
+            )
+        ],
         [("disk.vdi", bytes(2048))],
     ],
 )
@@ -134,6 +189,20 @@ def test_unsupported_and_external_disks_are_refused(tmp_path, members):
     path.write_bytes(_tar(*members))
     with pytest.raises(LabPowerError):
         images._appliance_disk(path)
+
+
+def test_setup_explains_why_the_package_was_rejected(tmp_path):
+    data = _release().replace(b"SHA1", b"MD5")
+    with pytest.raises(LabPowerError, match="checksum"):
+        images._mirror(_machine(PATH, data), data)
+    archive = tmp_path / "test.ova"
+    archive.write_bytes(_tar(("a.vmdk", _disk()), ("b.vmdk", _disk())))
+    with pytest.raises(LabPowerError, match="multiple disks"):
+        images._appliance_disk(archive)
+    disk = tmp_path / "other.vmdk"
+    disk.write_bytes(_disk("RDONLY 100 SPARSE")[:-1])
+    with pytest.raises(LabPowerError, match="standalone"):
+        images._disk_header(disk)
 
 
 def test_download_enforces_hash_size_and_no_redirects(tmp_path, monkeypatch):

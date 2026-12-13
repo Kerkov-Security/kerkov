@@ -148,6 +148,44 @@ def test_missing_link_can_be_removed_without_starting_another_machine(dashboard:
     assert not sent(page, "lab.start") and not sent(page, "lab.stop")
 
 
+def test_start_recovers_a_closed_desktop_without_losing_the_link(dashboard: Page):
+    page = dashboard
+    snapshot(page, [LAB])
+    page.locator("#proving-ground-tab").click()
+    link = {
+        "entry_id": LAB["id"],
+        "provider": "docker",
+        "managed": True,
+        "ids": CONTAINERS[:1],
+        "state": "unavailable",
+        "names": [],
+        "detail": "Docker Desktop is stopped.",
+        "recoverable": True,
+    }
+    _status(page, link)
+    start = page.locator("[data-lab=start]")
+    expect(start).to_be_enabled()
+    expect(page.locator("[data-lab=remove]")).to_be_hidden()
+    assert not sent(page, "lab.start")
+    start.click()
+    first = last_request(page, "lab.start")
+    _reply(page, first, "progress", detail="Opening Docker Desktop…")
+    expect(page.locator("#lab-operation")).to_contain_text("Opening Docker Desktop")
+    expect(start).to_be_disabled()
+    page.locator("#lab-setup-cancel").click()
+    assert last_request(page, "lab.cancel")["request_id"] == first["request_id"]
+    _reply(page, first, "error", detail="Setup canceled.")
+    expect(start).to_be_enabled()
+    start.click()
+    retry = last_request(page, "lab.start")
+    _reply(page, retry, "progress", detail="Checking the engine…")
+    _done(page, "start", LAB, link["ids"])
+    _status(page, {**link, "state": "running", "detail": "", "recoverable": False})
+    expect(page.locator("#lab-operation")).to_be_hidden()
+    expect(page.locator("[data-lab=map]")).to_be_visible()
+    assert not sent(page, "lab.setup") and not sent(page, "lab.remove")
+
+
 def test_opening_another_lab_preserves_pending_vm_shutdown(dashboard: Page):
     page = dashboard
     vm = resource(8, entry={"kind": "ip", "value": "192.0.2.8", "tags": ["vulnhub"]})

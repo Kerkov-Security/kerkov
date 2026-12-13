@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -11,8 +12,22 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 
-from kerkov.core.lab_images import Progress, catalog_tag, docker_image, vm_disk
-from kerkov.core.lab_power import _DOCKER_ID, _VM_ID, LabPower, LabPowerError
+from kerkov.core.lab_dependencies import install_runtime, open_desktop
+from kerkov.core.lab_images import (
+    Progress,
+    catalog_tag,
+    docker_image,
+    vm_disk,
+    vm_mirror,
+)
+from kerkov.core.lab_power import (
+    _DOCKER_ID,
+    _VM_ID,
+    DesktopStopped,
+    LabPower,
+    LabPowerError,
+    MissingRuntime,
+)
 from kerkov.core.private_files import prepare_private_data_dir
 from kerkov.core.vulhub.catalog import Lab
 from kerkov.core.vulnhub.catalog import Machine as Release
@@ -58,6 +73,52 @@ class Instance:
 class LabRuntime(LabPower):
     """Keep setup rollback active until the inventory and link commit together."""
 
+    async def _ready_vbox(self, report: Progress) -> str:
+        try:
+            return await self._run(VBOX, "--version")
+        except MissingRuntime:
+            await install_runtime(VBOX, report)
+            return await self._run(VBOX, "--version")
+
+    async def _ready_docker(self, report: Progress) -> list[str]:
+        try:
+            return await self._docker_engine(report)
+        except MissingRuntime:
+            await install_runtime("docker", report)
+            return await self._docker_engine(report)
+
+    async def _docker_engine(self, report: Progress) -> list[str]:
+        prefix = await self.local_docker()
+        probe = [*prefix, "version", "--format", "{{.Server.Version}}"]
+        try:
+            await self._run(*probe)
+            return prefix
+        except DesktopStopped:
+            report("Opening Docker Desktop. Complete any first-run prompts on Windows…")
+            await asyncio.to_thread(open_desktop)
+        try:
+            async with asyncio.timeout(120):
+                while True:
+                    await asyncio.sleep(2)
+                    try:
+                        await self._run(*probe)
+                        return prefix
+                    except LabPowerError:
+                        # The pipe can exist before the engine accepts requests.
+                        continue
+        except TimeoutError:
+            raise LabPowerError(
+                "Docker Desktop is still starting. Check the Windows desktop and retry when the engine is ready."
+            ) from None
+
+    async def prepare_start(self, provider: str, report: Progress) -> None:
+        """Recover host prerequisites for a validated, previously linked lab."""
+        if os.name == "nt":
+            if provider == "docker":
+                await self._ready_docker(report)
+            elif provider == "virtualbox":
+                await self._ready_vbox(report)
+
     @asynccontextmanager
     async def _creating(self, *args: str, timeout: int = 30) -> AsyncIterator[str]:
         """Record the result of a short host allocation before honoring cancellation."""
@@ -89,9 +150,8 @@ class LabRuntime(LabPower):
     async def _container(
         self, entry: Lab, lab: Instance, report: Progress
     ) -> AsyncIterator[str]:
-        prefix = await self.local_docker()
-        await self._run(*prefix, "version", "--format", "{{.Server.Version}}")
         image = await docker_image(entry)
+        prefix = await self._ready_docker(report)
         report("Pulling the lab image into Docker…")
         await self._run(*prefix, "image", "pull", "--quiet", image, timeout=900)
         digest = (
@@ -252,15 +312,16 @@ class LabRuntime(LabPower):
     async def _vm(
         self, entry: Release, lab: Instance, report: Progress
     ) -> AsyncIterator[None]:
-        version = re.match(r"7\.(\d+)\.", await self._run(VBOX, "--version"))
-        if not version:
-            raise LabPowerError("Automatic VM setup requires VirtualBox 7.")
-        # createvm acquired a platform selector in 7.1. Version 7.0 rejects it.
-        platform_args = ["--platform-architecture=x86"] if int(version[1]) >= 1 else []
         if entry.dhcp.lower() in ("no", "disabled", "off"):
             raise LabPowerError(
                 "This VM needs a static IP. Use Add existing VM instead."
             )
+        mirror = await vm_mirror(entry)
+        version = re.match(r"7\.(\d+)\.", await self._ready_vbox(report))
+        if not version:
+            raise LabPowerError("Automatic VM setup requires VirtualBox 7.")
+        # createvm acquired a platform selector in 7.1. Version 7.0 rejects it.
+        platform_args = ["--platform-architecture=x86"] if int(version[1]) >= 1 else []
         root = lab.directory.parent
         prepare_private_data_dir(root)
         if lab.directory.exists() or root.resolve() != root:
@@ -268,7 +329,7 @@ class LabRuntime(LabPower):
         registered = dhcp = started = False
         try:
             with TemporaryDirectory(dir=root) as staging:
-                disk = await vm_disk(entry, Path(staging), report)
+                disk = await vm_disk(mirror, Path(staging), report)
                 report("Creating an isolated VirtualBox VM…")
                 async with self._creating(
                     VBOX,

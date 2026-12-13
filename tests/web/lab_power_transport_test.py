@@ -9,7 +9,8 @@ import pytest
 pytest.importorskip("channels")
 pytest.importorskip("daphne")
 
-from kerkov.core.lab_power import LabPower, LabPowerError, Machine
+from kerkov.core.lab_power import DesktopStopped, LabPower, LabPowerError, Machine
+from kerkov.core.lab_setup import LabRuntime
 from tests.web.inventory_transport_test import _communicator, _until, runtime
 
 CONTAINERS = ["a" * 64, "b" * 64]
@@ -48,6 +49,7 @@ async def _lab(runtime, tag: str = "vulhub", *, enabled: bool = True):
     with (
         patch.object(LabPower, "discover", discover),
         patch.object(LabPower, "change", change),
+        patch.object(LabRuntime, "prepare_start", AsyncMock()),
     ):
         socket = _communicator()
         assert (await socket.connect())[0]
@@ -100,6 +102,60 @@ async def test_link_control_and_unlink_local_lab(runtime, tag, provider, ids):
             call(provider, ids, "start"),
             call(provider, ids, "stop"),
         ]
+
+
+@pytest.mark.asyncio
+async def test_only_an_explicit_valid_start_recovers_a_stopped_runtime(runtime):
+    async with _lab(runtime) as (socket, entry, discover, change):
+        context = {"context_id": entry["context_id"]}
+        await _request(socket, "link", entry, ids=CONTAINERS)
+        discover.side_effect = DesktopStopped("Docker Desktop is stopped.")
+        [link] = (await _request(socket, "status", context, "status"))["links"]
+        assert link["state"] == "unavailable" and link["recoverable"]
+        await _request(socket, "start", entry, "error", ids=["c" * 64])
+        await _request(socket, "stop", entry, ids=CONTAINERS)
+        LabRuntime.prepare_start.assert_not_awaited()
+        await _request(socket, "start", entry, ids=CONTAINERS)
+        LabRuntime.prepare_start.assert_awaited_once()
+        assert LabRuntime.prepare_start.await_args.args[0] == "docker"
+        change.assert_awaited_with("docker", CONTAINERS, "start")
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_start_or_unlink_during_install_never_starts_a_machine(
+    runtime,
+):
+    async with _lab(runtime) as (socket, entry, _, change):
+        await _request(socket, "link", entry, ids=CONTAINERS)
+
+        async def wait_for_windows(provider, report):
+            report("Opening Docker Desktop…")
+            await asyncio.Event().wait()
+
+        LabRuntime.prepare_start.side_effect = wait_for_windows
+        await socket.send_json_to(
+            {"type": "lab.start", "request_id": "pending", "ids": CONTAINERS, **entry}
+        )
+        assert (await _until(socket, "lab.progress"))["request_id"] == "pending"
+        await socket.send_json_to(
+            {
+                "type": "lab.cancel",
+                "request_id": "pending",
+                "context_id": entry["context_id"],
+            }
+        )
+        assert "canceled" in (await _until(socket, "lab.error"))["detail"]
+        assert not runtime[0]._lock.locked()
+
+        async def unlink(provider, report):
+            await runtime[0].knowledge_base.set_lab_binding(
+                entry["entry_id"], entry["expected_updated_at"], provider, []
+            )
+
+        LabRuntime.prepare_start.side_effect = unlink
+        error = await _request(socket, "start", entry, "error", ids=CONTAINERS)
+        assert "changed" in error["detail"]
+        change.assert_not_awaited()
 
 
 @pytest.mark.asyncio

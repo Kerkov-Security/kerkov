@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 from kerkov.core.knowledge_base.engagement_kb import lab_provider
 from kerkov.core.knowledge_base.models import LedgerSection
-from kerkov.core.lab_images import catalog_tag
-from kerkov.core.lab_power import LabPowerError, Machine
+from kerkov.core.lab_images import Progress, catalog_tag
+from kerkov.core.lab_power import DesktopStopped, LabPowerError, Machine, MissingRuntime
 from kerkov.core.lab_setup import LabRuntime
 from kerkov.web.runtime.lab_catalogs import LabCatalogs
 from kerkov.web.runtime.providers import REQUEST_ID_PATTERN
@@ -86,7 +86,7 @@ class LabControls:
         if session._closed or context != session.inventory.context_id:
             return
         try:
-            async with asyncio.timeout(1800 if action == "setup" else 60):
+            async with asyncio.timeout(1800 if action in ("setup", "start") else 60):
                 if action in ("status", "options"):
                     event = content["type"]
                     payload = await self._perform(action, content)
@@ -99,9 +99,11 @@ class LabControls:
                         event = "lab.done"
                         payload = await self._perform(action, content)
         except asyncio.CancelledError:
-            if action != "setup":
+            if action not in ("setup", "start"):
                 raise
-            event, payload = "lab.error", {"detail": "Setup canceled."}
+            event, payload = "lab.error", {
+                "detail": "Setup canceled. Check any open Windows installer separately."
+            }
         except TimeoutError:
             event, payload = "lab.error", {
                 "detail": "Lab operation timed out. Check My Labs before retrying."
@@ -118,6 +120,23 @@ class LabControls:
                 event,
                 {"request_id": content["request_id"], "context_id": context, **payload},
             )
+
+    def _progress(self, content: dict[str, Any]) -> Progress:
+        session = self.session
+        request_id, context = content["request_id"], content["context_id"]
+
+        def report(detail: str) -> None:
+            if not session._closed and session.inventory.context_id == context:
+                session.bus.emit(
+                    "lab.progress",
+                    {
+                        "request_id": request_id,
+                        "context_id": context,
+                        "detail": detail,
+                    },
+                )
+
+        return report
 
     async def _setup(self, content: dict[str, Any]) -> dict[str, Any]:
         session = self.session
@@ -139,25 +158,16 @@ class LabControls:
             raise LabPowerError("The engagement inventory is unavailable.")
         if any(tag == key for key, _ in (await kb.lab_installations()).values()):
             raise LabPowerError("This lab is already set up. Open it in My Labs.")
-        request_id, context = content["request_id"], content["context_id"]
-
-        def report(detail: str) -> None:
-            if not session._closed and session.inventory.context_id == context:
-                session.bus.emit(
-                    "lab.progress",
-                    {
-                        "request_id": request_id,
-                        "context_id": context,
-                        "detail": detail,
-                    },
-                )
-
+        report = self._progress(content)
         report("Checking local requirements…")
-        self._setup_request = request_id
+        self._setup_request = content["request_id"]
         try:
             async with self.power.provision(entry, report) as (instance, ident):
                 self._setup_request = None
-                if session._closed or session.inventory.context_id != context:
+                if (
+                    session._closed
+                    or session.inventory.context_id != content["context_id"]
+                ):
                     raise LabPowerError(STALE)
                 report("Adding the lab to My Labs and Network map…")
                 # SQLite commits in a worker. Once started, settle the write
@@ -246,9 +256,27 @@ class LabControls:
                 )
         elif current != (provider, ids):
             raise LabPowerError(STALE)
+        if installation and (
+            action not in ("start", "stop", "remove") or len(ids) != 1
+        ):
+            raise LabPowerError("Use Remove for a lab set up by Kerkov.")
+        if action == "start":
+            self._setup_request = content["request_id"]
+            try:
+                await self.power.prepare_start(provider, self._progress(content))
+            finally:
+                self._setup_request = None
+            # A Windows installer can stay open for minutes. Do not start a
+            # machine whose binding or ownership changed in another session.
+            if (
+                session._closed
+                or session.inventory.context_id != content["context_id"]
+                or not session.config.execution_enabled
+                or (await kb.lab_bindings()).get(entry_id) != current
+                or (await kb.lab_installations()).get(entry_id) != installation
+            ):
+                raise LabPowerError(STALE)
         if installation:
-            if action not in ("start", "stop", "remove") or len(ids) != 1:
-                raise LabPowerError("Use Remove for a lab set up by Kerkov.")
             await self.power.managed_change(provider, ids[0], installation[1], action)
             if action == "remove" and not await kb.remove_ledger_entry(
                 entry_id, installation_token=installation[1]
@@ -272,18 +300,18 @@ class LabControls:
         bindings: dict[int, tuple[str, list[str]]],
         managed: dict[int, tuple[str, str]],
     ) -> list[dict[str, Any]]:
-        async def read(provider: str) -> tuple[dict[str, Machine], str]:
+        async def read(provider: str) -> tuple[dict[str, Machine], str, bool]:
             try:
-                return {m.id: m for m in await self.power.discover(provider)}, ""
+                return {m.id: m for m in await self.power.discover(provider)}, "", False
             except LabPowerError as exc:
-                return {}, str(exc)
+                return {}, str(exc), isinstance(exc, (MissingRuntime, DesktopStopped))
 
         providers = sorted({p for p, _ in bindings.values()})
         results = await asyncio.gather(*(read(p) for p in providers))
         machines = dict(zip(providers, results))
         links = []
         for entry_id, (provider, ids) in bindings.items():
-            choices, detail = machines[provider]
+            choices, detail, recoverable = machines[provider]
             present = [choices[i] for i in ids if i in choices]
             states = {m.state for m in present}
             if len(present) != len(ids) or "unavailable" in states:
@@ -312,6 +340,7 @@ class LabControls:
                     "ids": ids,
                     "names": [m.name for m in present],
                     "state": state,
+                    "recoverable": recoverable,
                     "detail": detail,
                 }
             )

@@ -9,7 +9,7 @@ import pytest
 
 from kerkov.core import lab_setup
 from kerkov.core.docker_command import CommandResult
-from kerkov.core.lab_power import LabPowerError
+from kerkov.core.lab_power import LabPowerError, MissingRuntime
 from kerkov.core.lab_setup import Instance, LabRuntime
 from kerkov.core.vulhub.catalog import Lab
 from kerkov.core.vulnhub.catalog import Machine
@@ -32,6 +32,9 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("DOCKER_HOST", SOCKET)
     monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
     monkeypatch.setattr(lab_setup, "docker_image", AsyncMock(return_value=IMAGE))
+    monkeypatch.setattr(
+        lab_setup, "vm_mirror", AsyncMock(return_value=("mirror", "sha1", "a" * 40))
+    )
     monkeypatch.setattr(
         lab_setup, "vm_disk", AsyncMock(return_value=tmp_path / "example.vmdk")
     )
@@ -126,13 +129,50 @@ def test_roll_back_new_container_if_registration_or_start_fails(failure):
     assert network[-3:] == ["network", "rm", NET]
 
 
-def test_missing_dependencies_prevent_downloads():
+def test_unavailable_runtimes_prevent_disk_downloads_and_image_pulls():
     for entry in (APP, VM):
         host = _host(CommandResult(None, error="missing"))
         with pytest.raises(LabPowerError, match="Install"):
             asyncio.run(_setup(host, entry))
-    lab_setup.docker_image.assert_not_called()
+        assert len(_commands(host)) == 1
     lab_setup.vm_disk.assert_not_called()
+
+
+@pytest.mark.parametrize("entry", [APP, VM])
+def test_ineligible_catalog_entries_never_open_an_installer(entry):
+    check = lab_setup.docker_image if entry is APP else lab_setup.vm_mirror
+    check.side_effect = LabPowerError("Unsupported release")
+    host = _host()
+    with pytest.raises(LabPowerError, match="Unsupported release"):
+        asyncio.run(_setup(host, entry))
+    host._runner.run.assert_not_awaited()
+    lab_setup.vm_disk.assert_not_called()
+
+
+@pytest.mark.parametrize("entry,command", [(APP, "docker"), (VM, "VBoxManage")])
+def test_one_setup_request_continues_through_install_and_start(
+    entry, command, monkeypatch
+):
+    install = AsyncMock()
+    monkeypatch.setattr(lab_setup, "install_runtime", install)
+    if entry is APP:
+        host = _host("20.10", IMAGE, DIGEST, NET, CID, "", "true " + LAB.address)
+    else:
+        host = _host("7.2.22", *([""] * 8), VM_LINE)
+    results = host._runner.run.side_effect
+    host._runner.run.side_effect = [MissingRuntime("missing"), *results]
+    asyncio.run(_setup(host, entry))
+    install.assert_awaited_once()
+    assert install.await_args.args[0] == command
+    commands = _commands(host)
+    assert commands[0] == commands[1]
+    if entry is APP:
+        assert commands[2][-4:] == ["image", "pull", "--quiet", IMAGE]
+        assert commands[-2][-2:] == ["start", CID]
+    else:
+        lab_setup.vm_disk.assert_awaited_once()
+        assert commands[5][1] == "clonemedium"
+        assert commands[-2][1] == "startvm"
 
 
 @pytest.mark.parametrize("version", ["7.0.20r1", "7.1.2", "7.2.0r1"])

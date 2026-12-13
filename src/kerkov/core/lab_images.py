@@ -27,9 +27,10 @@ Progress = Callable[[str], None]
 MAX_DOWNLOAD = 4 * 1024**3
 MAX_DISK = 16 * 1024**3
 CHUNK = 1024**2
-UNSUPPORTED_VM = (
-    "Automatic setup needs a checked VulnHub OVA or ZIP with one standalone "
-    "virtual disk. You can still add an existing VM."
+INVALID_PACKAGE = "Kerkov could not read this OVA or ZIP safely. Try another release or add an existing VM."
+UNSUPPORTED_DISK = (
+    "Kerkov could not verify a standalone VDI or sparse VMDK disk. "
+    "Split disks, parent images and external devices require manual setup."
 )
 UNSUPPORTED_LAB = (
     "Automatic setup supports a single prebuilt Vulhub image without mounts, "
@@ -128,8 +129,16 @@ def _mirror(entry: Machine, data: bytes) -> tuple[str, str, str]:
                 url,
             ):
                 choices.add((url, algorithm.lower(), digest))
-    if len(choices) != 1:
-        raise LabPowerError(UNSUPPORTED_VM)
+    if not choices:
+        raise LabPowerError(
+            "This release has no matching VulnHub OVA or ZIP mirror with a "
+            "published SHA-1 or SHA-256 checksum. Try another release."
+        )
+    if len(choices) > 1:
+        raise LabPowerError(
+            "This release has multiple matching downloads. Choose a single-image "
+            "release or add an existing VM."
+        )
     return choices.pop()
 
 
@@ -179,16 +188,22 @@ def _disk_header(path: Path) -> None:
             ):
                 return
         if len(header) != 512 or header[:4] != b"KDMV" or path.suffix != ".vmdk":
-            raise LabPowerError(UNSUPPORTED_VM)
+            raise LabPowerError(UNSUPPORTED_DISK)
         capacity, _, offset, sectors = struct.unpack_from("<QQQQ", header, 12)
         if (
             not 0 < offset <= 128
             or not 0 < sectors <= 128
             or not 0 < capacity <= 256 * 1024**2
         ):
-            raise LabPowerError(UNSUPPORTED_VM)
+            raise LabPowerError(UNSUPPORTED_DISK)
         stream.seek(offset * 512)
-        descriptor = stream.read(sectors * 512).split(b"\0")[0].decode("ascii")
+        raw = stream.read(sectors * 512)
+        if len(raw) != sectors * 512:
+            raise LabPowerError(UNSUPPORTED_DISK)
+        try:
+            descriptor = raw.split(b"\0", 1)[0].decode("ascii")
+        except UnicodeDecodeError:
+            raise LabPowerError(UNSUPPORTED_DISK) from None
         # Exclude raw devices, split extents, backing chains and external paths.
         lines = [
             line.strip()
@@ -196,30 +211,31 @@ def _disk_header(path: Path) -> None:
             if line.strip() and not line.strip().startswith("#")
         ]
         extents = [line for line in lines if "=" not in line]
+        fields: dict[str, str] = {}
+        for line in lines:
+            if "=" not in line:
+                continue
+            key, value = (part.strip() for part in line.split("=", 1))
+            if key in fields or not re.fullmatch(
+                r"version|encoding|CID|parentCID|createType|ddb\.[\w.]+", key
+            ):
+                raise LabPowerError(UNSUPPORTED_DISK)
+            fields[key] = value
+        # VirtualBox exports stream-optimized disks with an RDONLY extent.
+        # We only read that extent to clone it into a new writable VDI.
+        kind = fields.get("createType")
+        access = "(?:RW|RDONLY)" if kind == '"streamOptimized"' else "RW"
         if (
-            len(extents) != 1
+            kind not in ('"streamOptimized"', '"monolithicSparse"')
+            or fields.get("parentCID", "").lower() != "ffffffff"
+            or len(extents) != 1
             or not re.fullmatch(
-                rf'RW +{capacity} +SPARSE +"[a-zA-Z0-9_. -]+\.vmdk"', extents[0], re.I
-            )
-            or not any(
-                re.fullmatch(
-                    r'createType\s*=\s*"(streamOptimized|monolithicSparse)"', line
-                )
-                for line in lines
-            )
-            or not any(
-                re.fullmatch(r"parentCID\s*=\s*ffffffff", line, re.I) for line in lines
-            )
-            or any(
-                not re.fullmatch(
-                    r"(?:version|encoding|CID|parentCID|createType|ddb\.[\w.]+)\s*=.*",
-                    line,
-                )
-                for line in lines
-                if "=" in line
+                rf'{access} +{capacity} +SPARSE +"[a-zA-Z0-9_. -]+\.vmdk"',
+                extents[0],
+                re.I,
             )
         ):
-            raise LabPowerError(UNSUPPORTED_VM)
+            raise LabPowerError(UNSUPPORTED_DISK)
 
 
 def _copy(stream: IO[bytes], size: int, path: Path) -> None:
@@ -232,7 +248,7 @@ def _copy(stream: IO[bytes], size: int, path: Path) -> None:
         while size:
             data = stream.read(min(size, CHUNK))
             if not data:
-                raise LabPowerError(UNSUPPORTED_VM)
+                raise LabPowerError(INVALID_PACKAGE)
             output.write(data)
             size -= len(data)
 
@@ -245,7 +261,7 @@ def _check_zip_directory(archive: Path) -> None:
         tail = stream.read()
     index = tail.rfind(b"PK\x05\x06")
     if index < 0 or index + 22 > len(tail):
-        raise LabPowerError(UNSUPPORTED_VM)
+        raise LabPowerError(INVALID_PACKAGE)
     disk, start, on_disk, count, length, offset, comment = struct.unpack_from(
         "<HHHHIIH", tail, index + 4
     )
@@ -259,7 +275,7 @@ def _check_zip_directory(archive: Path) -> None:
         or index + 22 + comment != len(tail)
         or tail[max(0, index - 20) : index].startswith(b"PK\x06\x07")
     ):
-        raise LabPowerError(UNSUPPORTED_VM)
+        raise LabPowerError(INVALID_PACKAGE)
 
 
 def _appliance_disk(archive: Path) -> Path:
@@ -274,14 +290,17 @@ def _appliance_disk(archive: Path) -> Path:
                 for m in members
                 if m.filename.lower().endswith((".vdi", ".vmdk", ".ova"))
             ]
+            if len(files) != 1:
+                raise LabPowerError(
+                    "This ZIP must contain exactly one OVA, VDI or VMDK."
+                )
             if (
                 len(members) > 128
-                or len(files) != 1
                 or files[0].flag_bits & 1
                 or files[0].compress_type
                 not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
             ):
-                raise LabPowerError(UNSUPPORTED_VM)
+                raise LabPowerError(INVALID_PACKAGE)
             disk = directory / ("disk" + Path(files[0].filename).suffix.lower())
             with package.open(files[0]) as source:
                 _copy(source, files[0].file_size, disk)
@@ -302,31 +321,47 @@ def _appliance_disk(archive: Path) -> Path:
                 member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
                 or member.size < 0
             ):
-                raise LabPowerError(UNSUPPORTED_VM)
+                raise LabPowerError(INVALID_PACKAGE)
             suffix = Path(member.name).suffix.lower()
             if suffix in (".vdi", ".vmdk"):
                 if found:
-                    raise LabPowerError(UNSUPPORTED_VM)
+                    raise LabPowerError(
+                        "This OVA contains multiple disks. Add an existing VM."
+                    )
                 found = directory / ("disk" + suffix)
                 _copy(stream, member.size, found)
             elif suffix in (".ovf", ".mf", ".cert") and member.size < 4 * CHUNK:
                 stream.seek(member.size, 1)
             else:
-                raise LabPowerError(UNSUPPORTED_VM)
+                raise LabPowerError(INVALID_PACKAGE)
             stream.seek(-member.size % 512, 1)
         else:
-            raise LabPowerError(UNSUPPORTED_VM)
+            raise LabPowerError(INVALID_PACKAGE)
     if found is None:
-        raise LabPowerError(UNSUPPORTED_VM)
+        raise LabPowerError("This OVA contains no VDI or VMDK disk.")
     _disk_header(found)
     return found
 
 
-async def vm_disk(entry: Machine, directory: Path, report: Progress) -> Path:
+async def vm_mirror(entry: Machine) -> tuple[str, str, str]:
+    """Check the selected release before opening an installer or downloading a disk."""
     catalog_tag(entry)
     try:
         data = await fetch_catalog(ORIGIN + entry.path)
-        url, algorithm, digest = await asyncio.to_thread(_mirror, entry, data)
+        return await asyncio.to_thread(_mirror, entry, data)
+    except LabPowerError:
+        raise
+    except (httpx.HTTPError, TimeoutError, ValueError):
+        raise LabPowerError(
+            "Could not check the VulnHub release. Reopen the catalog and try again."
+        ) from None
+
+
+async def vm_disk(
+    mirror: tuple[str, str, str], directory: Path, report: Progress
+) -> Path:
+    url, algorithm, digest = mirror
+    try:
         target = directory / ("download" + Path(url).suffix.lower())
         report("Downloading the VM from VulnHub…")
         await _download(url, algorithm, digest, target, report)
@@ -344,11 +379,14 @@ async def vm_disk(entry: Machine, directory: Path, report: Progress) -> Path:
         raise LabPowerError(
             "The VulnHub download failed. Check the mirror and retry."
         ) from None
+    except OSError:
+        raise LabPowerError(
+            "Could not read or write the VM files. Check free space and permissions in the local lab folder."
+        ) from None
     except (
-        OSError,
         ValueError,
         tarfile.TarError,
         zipfile.BadZipFile,
         NotImplementedError,
     ):
-        raise LabPowerError(UNSUPPORTED_VM) from None
+        raise LabPowerError(INVALID_PACKAGE) from None

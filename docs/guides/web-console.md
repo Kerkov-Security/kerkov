@@ -212,19 +212,33 @@ Browsing leaves the machines alone and does not change the CTF objective.
 Choose **Browse machines** or **Browse labs**, open an entry, then click
 **Set up & Start**. This downloads and runs third-party software on the
 computer hosting Kerkov. Only run images you trust. Use a dedicated lab
-host with adequate disk space. Install the relevant runtime there first.
-The server needs `KB_ENABLED` and `EXECUTION_ENABLED`.
+host with adequate disk space. The server needs `KB_ENABLED` and
+`EXECUTION_ENABLED`.
+
+On Windows, **Set up & Start** checks for VirtualBox or Docker Desktop.
+If the required program is missing, Kerkov opens WinGet for the matching
+package (`Oracle.VirtualBox` or `Docker.DockerDesktop`). Review any installer,
+license and administrator prompts on the computer running Kerkov. Kerkov
+checks the installed program and continues automatically. If Windows
+requires a restart, restart and choose **Set up & Start** again. If Docker
+Desktop is closed, Kerkov opens it and waits up to two minutes for the
+local engine. On other hosts, or if WinGet is unavailable, install the
+runtime first.
 
 Kerkov shows progress and offers **Cancel setup** while preparing the lab.
 Keep the tab connected. After startup, the lab appears in **My Labs** with
 its private IP, power controls and **Map ↗**. Kerkov creates and links the
 inventory target automatically. An open manual draft stays intact. **Resume
-draft** brings it back into view.
+draft** brings it back into view. Canceling lab setup leaves any installed
+runtime in place. Check for a separate Windows installer window if you
+cancel during installation.
 
 - **VirtualBox 7** supports DHCP guests in selected VulnHub OVA and ZIP
   releases with one standalone VDI or sparse VMDK disk. The download limit
   is 4 GiB and the extracted disk file limit is 16 GiB. Kerkov checks the
-  published transfer checksum, creates a new headless VM with 2 CPUs and
+  published transfer checksum and clones the disk into a writable VDI.
+  This includes read-only stream-optimized VMDKs in VirtualBox exports.
+  Kerkov creates a new headless VM with 2 CPUs and
   2 GiB RAM, and reserves its IP on a dedicated internal network. The address
   can appear before the guest obtains its lease. **Refresh status** checks
   for the lease. A VM that needs special firmware, drivers or network
@@ -306,7 +320,9 @@ VMs only.
 
 ### Starting and stopping a saved lab
 
-Labs created with **Set up & Start** are already linked. For a manually
+Labs created with **Set up & Start** are already linked. When a lab is
+stopped, **Start** on its catalog page or in **My Labs** reuses the saved
+machine without downloading a second copy. For a manually
 registered lab in **My Labs**, link the saved row to existing machines on
 the computer running the Kerkov server.
 
@@ -341,13 +357,14 @@ engagements and changing progress leave the machines alone. The link survives
 resume. If you change the address or catalog identity, or recreate a container,
 link the correct machine again.
 
-Controls require `EXECUTION_ENABLED=true` on the server. For Docker, check
-that the Docker CLI is on the server's PATH and the local daemon is running.
-For VirtualBox, check that the server user can run `VBoxManage` and see the
-registered VM. Kerkov also checks the standard Windows VirtualBox installation
-directory. If one runtime is unavailable you can still use the other, browse
-catalogs and edit your notes. Kerkov never installs either runtime or downloads
-images through these controls.
+Controls require `EXECUTION_ENABLED=true` on the server. On Windows,
+**Start** can also reopen Docker Desktop or install a missing runtime
+through WinGet. It reuses the linked machine IDs. It cannot restore a
+deleted VM, container or disk. Browsing, refreshing status and auto-sync
+never install or launch a runtime. On other hosts, make sure the server
+user can access the local Docker daemon or run `VBoxManage` and see the
+registered VM. If one runtime is unavailable you can still use the other,
+browse catalogs and edit your notes.
 
 ## Approval mode
 

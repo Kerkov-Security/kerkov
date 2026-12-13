@@ -11,7 +11,7 @@ class LabControls {
     this.dismiss = document.getElementById("lab-dismiss");
     this.dismiss.addEventListener("click", () => { this.operation.hidden = true; });
     this.abort.addEventListener("click", () => {
-      if (this.pending?.action !== "setup") return;
+      if (this.pending?.action !== "setup" && !this.pending?.preparing) return;
       const { request_id, context_id } = this.pending.request;
       if (inventory.send({ type: "lab.cancel", request_id, context_id })) {
         this.abort.disabled = true;
@@ -71,7 +71,12 @@ class LabControls {
 
   canRemove(link) {
     return !!link?.managed && (link.state === "stopped" ||
-      (link.provider === "docker" && link.state === "unavailable"));
+      (link.provider === "docker" && link.state === "unavailable" && !link.recoverable));
+  }
+
+  canStart(link) {
+    return ["stopped", "mixed"].includes(link?.state) ||
+      (link?.state === "unavailable" && link.recoverable);
   }
 
   reset() {
@@ -195,12 +200,13 @@ class LabControls {
     if (!quiet && (!this.transitions.size || action !== "status")) this.status.textContent = messages[action];
     inv.onPendingChange();
     if (!inv.send(request)) return this.fail("Could not reach the console. Reconnect and refresh status.");
-    this.timer = setTimeout(() => this.fail("No response. Refresh status before retrying."), 65000);
+    this.timer = setTimeout(() => this.fail("No response. Refresh status before retrying."),
+      action === "start" ? 1810000 : 65000);
   }
 
   fail(detail) {
     clearTimeout(this.timer);
-    const { item, action, selection } = this.pending;
+    const { item, action, selection, preparing } = this.pending;
     if (action === "status") {
       this.enabled = null;
       this.transitions.clear();
@@ -212,7 +218,10 @@ class LabControls {
     this.pending = null;
     this.schedulePoll();
     if (action === "setup") this.notice(selection.name, detail, "error");
-    else this.status.textContent = detail;
+    else if (preparing) {
+      this.status.textContent = "";
+      this.notice(item.entry.name || item.entry.value, detail, "error");
+    } else this.status.textContent = detail;
     this.render();
     this.inventory.onPendingChange();
   }
@@ -222,10 +231,19 @@ class LabControls {
     if (!pending || pending.request.request_id !== payload.request_id ||
         payload.context_id !== this.inventory.contextId) return;
     if (type === "lab.error") return this.fail(payload.detail);
-    if (type === "lab.progress" && pending.action === "setup") {
-      this.notice(pending.selection.name, payload.detail, "pending");
+    if (type === "lab.progress") {
+      if (pending.action === "start" && !pending.preparing) {
+        pending.preparing = true;
+        this.abort.disabled = false;
+        this.status.textContent = "";
+      }
+      if ((pending.action === "setup" || pending.preparing) && !this.abort.disabled) {
+        const name = pending.selection?.name || pending.item?.entry.name || pending.item?.entry.value;
+        this.notice(name, payload.detail, "pending");
+      }
       return;
     }
+    if (pending.preparing) this.operation.hidden = true;
     clearTimeout(this.timer);
     this.pending = null;
     this.inventory.onPendingChange();
@@ -284,7 +302,7 @@ class LabControls {
       button("unlink").hidden = !link || !!link.managed;
       button("remove").hidden = !this.canRemove(link);
       button("remove").textContent = link?.state === "unavailable" ? "Retry removal" : "Remove";
-      button("start").hidden = !["stopped", "mixed"].includes(link?.state);
+      button("start").hidden = !this.canStart(link);
       button("stop").hidden = !["running", "mixed"].includes(link?.state);
       button("map").hidden = button("stop").hidden || item.kind === "repository";
       const state = panel.querySelector(".lab-state");

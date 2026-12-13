@@ -31,6 +31,23 @@ class LabPowerError(ValueError):
     """A lab control failure safe to show in the console."""
 
 
+class MissingRuntime(LabPowerError):
+    """An executable is absent from the Windows host."""
+
+
+class DesktopStopped(LabPowerError):
+    """The local Docker Desktop pipe is absent."""
+
+
+def _windows_docker_dirs() -> list[Path]:
+    roots = [
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Docker" / "Docker"
+    ]
+    if local := os.environ.get("LOCALAPPDATA"):
+        roots.append(Path(local) / "Programs" / "DockerDesktop")
+    return [root for root in roots if root.is_absolute()]
+
+
 def _windows_executable(name: str) -> str:
     # Windows can search the launch directory before PATH for a bare executable.
     directories = [Path(folder) for folder in os.get_exec_path()]
@@ -40,11 +57,18 @@ def _windows_executable(name: str) -> str:
             / "Oracle"
             / "VirtualBox"
         )
+    elif name == "docker":
+        directories.extend(
+            root / "resources" / "bin" for root in _windows_docker_dirs()
+        )
     for directory in directories:
         executable = directory / f"{name}.exe"
         if executable.is_absolute() and executable.is_file():
             return str(executable)
-    raise _missing_program(name)
+    label = "Docker Desktop" if name == "docker" else "VirtualBox"
+    raise MissingRuntime(
+        f"Windows could not find {label}. Start can install it with WinGet."
+    )
 
 
 def _missing_program(name: str) -> LabPowerError:
@@ -71,6 +95,24 @@ class LabPower:
             raise _missing_program(args[0])
         if not result.success:
             if args[0] == "docker":
+                # Only these read-only probes on known local Desktop pipes can
+                # signal a recoverable startup. Never retry a mutating command.
+                if (
+                    os.name == "nt"
+                    and len(args) >= 4
+                    and args[1] == "--host"
+                    and args[2]
+                    in (
+                        "npipe:////./pipe/docker_engine",
+                        "npipe:////./pipe/dockerDesktopLinuxEngine",
+                    )
+                    and (args[3] == "version" or args[3:5] == ("container", "ls"))
+                    and "the system cannot find the file specified"
+                    in result.stderr.lower()
+                ):
+                    raise DesktopStopped(
+                        "Docker Desktop is stopped. Choose Start to open it."
+                    )
                 raise LabPowerError(
                     "Docker command failed. Check Docker Desktop or the local daemon "
                     "and your permissions, then refresh."

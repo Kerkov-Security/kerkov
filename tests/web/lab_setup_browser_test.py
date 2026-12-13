@@ -28,8 +28,12 @@ def test_setup_from_detail_and_remove_only_after_shutdown(dashboard: Page, width
         page.locator("#vl-open").click()
         results(page)
         page.locator("#vl-results button").click()
-    launch = page.get_by_role("button", name="Set up & Start", exact=True)
+    launch = page.locator("#vh-setup" if vm else "#vl-setup")
+    expect(launch).to_have_text("Set up & Start")
     expect(launch).to_be_enabled()
+    help_text = page.locator("#vh-setup-help" if vm else "#vl-setup-help")
+    expect(help_text).to_contain_text("WinGet")
+    expect(help_text).to_contain_text("VirtualBox" if vm else "Docker Desktop")
     assert launch.evaluate(
         "e => e.parentElement.scrollWidth <= e.parentElement.clientWidth"
     )
@@ -87,6 +91,17 @@ def test_setup_from_detail_and_remove_only_after_shutdown(dashboard: Page, width
     _status(page, link)
     expect(page.locator("[data-lab=remove]")).to_be_hidden()
     expect(page.locator("[data-lab=unlink]")).to_be_hidden()
+    page.locator("[data-lab=stop]").click()
+    _reply(page, last_request(page, "lab.stop"), "done", entry_id=8, action="stop")
+    _status(page, {**link, "state": "stopped"})
+    expect(launch).to_have_text("Start")
+    launch.click()
+    restart = last_request(page, "lab.start")
+    assert restart["ids"] == link["ids"] and restart["entry_id"] == 8
+    assert len(sent(page, "lab.setup")) == 1
+    _reply(page, restart, "done", entry_id=8, action="start")
+    _status(page, link)
+    expect(launch).to_have_text("View in My Labs")
     page.locator("[data-lab=stop]").click()
     _reply(page, last_request(page, "lab.stop"), "done", entry_id=8, action="stop")
     _status(page, {**link, "state": "stopped"})
