@@ -141,3 +141,57 @@ def test_v4_database_keeps_resources_and_adds_private_links(kb):
         assert await ledger.list() == [row]
 
     asyncio.run(scenario())
+
+
+def test_v5_upgrade_preserves_manual_links_and_does_not_grant_ownership(kb):
+    async def scenario():
+        ledger = FindingsLedger(kb)
+        ident = await ledger.save_resource(TARGETS, LAB)
+        [row] = await ledger.list()
+        await kb.set_lab_binding(ident, row.updated_at, "docker", IDS)
+        kb.close()
+        with sqlite3.connect(kb.path) as db:
+            db.executescript("""
+                DROP TRIGGER lab_installations_bd;
+                DROP TABLE lab_installations;
+                PRAGMA user_version=5;
+            """)
+        db.close()
+        assert await kb.lab_bindings() == {ident: ("docker", IDS)}
+        assert await kb.lab_installations() == {}
+        assert not await kb.remove_ledger_entry(ident, installation_token="wrong")
+        assert await ledger.list() == [row]
+
+    asyncio.run(scenario())
+
+
+def test_managed_identity_cannot_be_replaced_or_reused_by_a_second_setup(kb):
+    async def scenario():
+        ledger = FindingsLedger(kb)
+        tag = "vulhub:example/demo"
+        ident = await ledger.save_resource(
+            TARGETS, LAB, create_only=True, managed_lab=(tag, "owner", IDS[0])
+        )
+        [first] = await ledger.list()
+        kb.close()
+        with pytest.raises(ValueError, match="managed lab"):
+            await ledger.save_resource(
+                TARGETS, {**LAB, "value": "192.0.2.2"}, entry_id=ident
+            )
+        with pytest.raises(ValueError, match="managed lab"):
+            await ledger.remove(ident)
+        with pytest.raises(sqlite3.IntegrityError):
+            await ledger.save_resource(
+                TARGETS,
+                {**LAB, "value": "192.0.2.3"},
+                create_only=True,
+                managed_lab=(tag, "second", IDS[1]),
+            )
+        assert await ledger.list() == [first]
+        assert await kb.lab_installations() == {ident: (tag, "owner")}
+        assert not await kb.remove_ledger_entry(ident, installation_token="second")
+        assert await kb.lab_bindings() == {ident: ("docker", [IDS[0]])}
+        assert await kb.remove_ledger_entry(ident, installation_token="owner")
+        assert not await kb.lab_bindings() and not await kb.lab_installations()
+
+    asyncio.run(scenario())

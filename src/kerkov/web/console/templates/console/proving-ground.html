@@ -26,7 +26,18 @@
     </div>
   </section>
 </div>
-<p id="vh-access" class="inventory-hint" role="status" hidden></p>
+<div class="lab-actions lab-draft">
+  <p id="vh-access" class="inventory-hint" role="status" hidden></p>
+  <button type="button" class="inventory-link" id="lab-resume-edit" hidden>Resume draft →</button>
+</div>
+<div id="lab-operation" class="lab-actions" hidden tabindex="-1">
+  <div role="status">
+    <strong id="lab-operation-name"></strong>
+    <p id="lab-operation-detail"></p>
+  </div>
+  <button id="lab-setup-cancel" class="inventory-button" type="button" hidden>Cancel setup</button>
+  <button id="lab-dismiss" class="inventory-link" type="button" hidden>Dismiss</button>
+</div>
 <section id="vh-saved" aria-labelledby="lab-list-title" hidden>
   <div class="lab-actions lab-list-header">
     <h3 id="lab-list-title">My Labs</h3>
@@ -49,9 +60,18 @@
       <button type="button" class="inventory-button" data-lab="stop">Stop</button>
       <button type="button" class="inventory-link" data-lab="map" aria-label="View on Network Map">Map ↗</button>
       <button type="button" class="inventory-link" data-lab="unlink">Unlink</button>
+      <button type="button" class="inventory-link" data-lab="remove" hidden>Remove</button>
     </div>
   </div>
 </template>
+<dialog id="lab-remove-dialog" aria-labelledby="lab-remove-title" aria-describedby="lab-remove-help">
+  <h3 id="lab-remove-title">Remove lab?</h3>
+  <p id="lab-remove-help"></p>
+  <div class="lab-actions">
+    <button type="button" class="inventory-button" id="lab-remove-cancel" autofocus>Cancel</button>
+    <button type="button" class="inventory-button" id="lab-remove-confirm">Remove lab</button>
+  </div>
+</dialog>
 <dialog id="lab-picker" aria-labelledby="lab-picker-title" aria-describedby="lab-picker-help">
   <form>
     <h3 id="lab-picker-title"></h3>

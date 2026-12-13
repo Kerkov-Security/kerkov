@@ -1,0 +1,221 @@
+"""Check the host-facing lifecycle with an argv recorder, never real images."""
+
+import asyncio
+from pathlib import Path
+from unittest.mock import AsyncMock
+from uuid import UUID
+
+import pytest
+
+from kerkov.core import lab_setup
+from kerkov.core.docker_command import CommandResult
+from kerkov.core.lab_power import LabPowerError
+from kerkov.core.lab_setup import Instance, LabRuntime
+from kerkov.core.vulhub.catalog import Lab
+from kerkov.core.vulnhub.catalog import Machine
+
+VM = Machine("/entry/test,1/", "Example", "Linux", "OVA", "Enabled", [])
+APP = Lab("test/app", "Demo", "demo", [], [])
+LAB = Instance("e0b57b5b-4355-44a4-a66f-2e8f4489a15c")
+VM_LINE = f'"{LAB.name}" {{{LAB.token}}}'
+IMAGE = "docker.io/vulhub/demo:example"
+DIGEST = "sha256:" + "3" * 64
+NET = "a" * 64
+CID = "b" * 64
+SOCKET = "unix:///var/run/docker.sock"
+
+
+@pytest.fixture(autouse=True)
+def isolated(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(lab_setup, "uuid4", lambda: UUID(LAB.token))
+    monkeypatch.setenv("DOCKER_HOST", SOCKET)
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setattr(lab_setup, "docker_image", AsyncMock(return_value=IMAGE))
+    monkeypatch.setattr(
+        lab_setup, "vm_disk", AsyncMock(return_value=tmp_path / "example.vmdk")
+    )
+
+
+def _host(*outputs):
+    runner = AsyncMock()
+    runner.run.side_effect = [
+        value if isinstance(value, CommandResult) else CommandResult(0, stdout=value)
+        for value in outputs
+    ]
+    return LabRuntime(runner)
+
+
+def _commands(host):
+    return [call.args[0] for call in host._runner.run.await_args_list]
+
+
+async def _setup(host, entry, *, fail=False):
+    async with host.provision(entry, lambda detail: None) as (lab, ident):
+        assert lab == LAB and ident == (CID if entry is APP else LAB.token)
+        if fail:
+            raise ValueError("conflict")
+
+
+def test_container_uses_local_daemon_an_internal_network_and_no_published_ports():
+    host = _host("20.10", IMAGE, DIGEST, NET, CID, "", "true " + LAB.address)
+    asyncio.run(_setup(host, APP))
+    commands = _commands(host)
+    assert all(cmd[:3] == ["docker", "--host", SOCKET] for cmd in commands)
+    assert commands[1][-1] == IMAGE
+    assert "--internal" in commands[3] and commands[3][-1] == LAB.name
+    create = commands[4]
+    assert (
+        create[-1] == DIGEST
+        and LAB.address in create
+        and "no-new-privileges=true" in create
+    )
+    assert not set(create) & {
+        "--publish",
+        "--volume",
+        "--mount",
+        "--privileged",
+        "--device",
+        "--env",
+        "--pid",
+    }
+    assert commands[5][-2:] == ["start", CID]
+
+
+@pytest.mark.parametrize("stage", ["network", "container"])
+def test_cancel_during_allocation_waits_for_the_new_id_then_rolls_back(stage):
+    async def scenario():
+        host = _host()
+        entered, release = asyncio.Event(), asyncio.Event()
+        outputs = iter(["20.10", IMAGE, DIGEST, NET, CID, "", ""])
+
+        async def respond(command, **kwargs):
+            if command[3:5] == [stage, "create"]:
+                entered.set()
+                await release.wait()
+            return CommandResult(0, stdout=next(outputs))
+
+        host._runner.run.side_effect = respond
+        task = asyncio.create_task(_setup(host, APP))
+        await asyncio.wait_for(entered.wait(), 2)
+        task.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        commands = _commands(host)
+        assert commands[-1][-3:] == ["network", "rm", NET]
+        if stage == "container":
+            assert commands[-2][-4:] == ["rm", "--force", "--volumes", CID]
+        assert all("start" not in command for command in commands)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", ["conflict", "wrong_ip", "exited"])
+def test_roll_back_new_container_if_registration_or_start_fails(failure):
+    state = {
+        "conflict": "true " + LAB.address,
+        "wrong_ip": "true 192.0.2.2",
+        "exited": "false ",
+    }[failure]
+    host = _host("20.10", IMAGE, DIGEST, NET, CID, "", state, "", "")
+    with pytest.raises(ValueError):
+        asyncio.run(_setup(host, APP, fail=failure == "conflict"))
+    remove, network = _commands(host)[-2:]
+    assert remove[-4:] == ["rm", "--force", "--volumes", CID]
+    assert network[-3:] == ["network", "rm", NET]
+
+
+def test_missing_dependencies_prevent_downloads():
+    for entry in (APP, VM):
+        host = _host(CommandResult(None, error="missing"))
+        with pytest.raises(LabPowerError, match="Install"):
+            asyncio.run(_setup(host, entry))
+    lab_setup.docker_image.assert_not_called()
+    lab_setup.vm_disk.assert_not_called()
+
+
+def test_vm_uses_a_new_machine_and_an_internal_network_with_a_dhcp_reservation():
+    host = _host("7.1.2", *([""] * 8), VM_LINE)
+    asyncio.run(_setup(host, VM))
+    commands = _commands(host)
+    assert commands[1][1] == "createvm" and LAB.token in commands[1]
+    assert not any("import" in cmd for cmd in commands)
+    assert commands[2][1] == "modifyvm" and "intnet" in commands[2]
+    assert not any(
+        set(cmd) & {"nat", "bridged", "hostonly", "sharedfolder"} for cmd in commands
+    )
+    dhcp = commands[7]
+    assert dhcp[1:3] == ["dhcpserver", "add"]
+    assert "--fixed-address=" + LAB.address in dhcp
+    assert "--network=" + LAB.name in dhcp
+    assert commands[8][1:] == ["startvm", LAB.token, "--type", "headless"]
+    assert asyncio.run(_host("IP Address: " + LAB.address).has_lease(LAB.token))
+    assert not asyncio.run(_host(CommandResult(1)).has_lease(LAB.token))
+
+
+def test_vm_registration_failure_removes_only_new_instance():
+    host = _host("7.0.18", *([""] * 8), VM_LINE, VM_LINE, "", "", "")
+    with pytest.raises(ValueError, match="conflict"):
+        asyncio.run(_setup(host, VM, fail=True))
+    power, unregister, remove = _commands(host)[-3:]
+    assert power[1:] == ["controlvm", LAB.token, "poweroff"]
+    assert unregister[1:] == ["unregistervm", LAB.token]
+    assert remove[1:] == ["dhcpserver", "remove", "--network=" + LAB.name]
+
+
+def test_virtualbox_will_not_remove_other_disks(tmp_path):
+    host = _host(VM_LINE, "Value: " + LAB.token, "", "", "")
+    LAB.directory.mkdir(parents=True)
+    other = LAB.directory / "keep.vdi"
+    other.write_bytes(b"another user's data")
+    disk = LAB.directory / "lab.vdi"
+    disk.write_bytes(b"temporary")
+    asyncio.run(host.managed_change("virtualbox", LAB.token, LAB.token, "remove"))
+    assert other.read_bytes() == b"another user's data" and not disk.exists()
+    assert not any("--delete" in cmd for cmd in _commands(host))
+
+
+@pytest.mark.parametrize(
+    "outputs",
+    [
+        [VM_LINE, "Value: other"],
+        [VM_LINE, "Value: " + LAB.token, VM_LINE],
+        [VM_LINE.replace(LAB.name, "different")],
+    ],
+)
+def test_remove_refuses_mismatched_or_running_vms(outputs):
+    host = _host(*outputs)
+    with pytest.raises(LabPowerError):
+        asyncio.run(host.managed_change("virtualbox", LAB.token, LAB.token, "remove"))
+    assert not any("unregistervm" in cmd for cmd in _commands(host))
+
+
+def test_managed_vm_refuses_to_restart_after_network_change():
+    host = _host(
+        VM_LINE,
+        "Value: " + LAB.token,
+        "",
+        f'nic1="intnet"\nintnet1="{LAB.name}"\nnic2="bridged"',
+    )
+    with pytest.raises(LabPowerError, match="original setup"):
+        asyncio.run(host.managed_change("virtualbox", LAB.token, LAB.token, "start"))
+
+
+@pytest.mark.parametrize("state", ["running", "exited", "changed"])
+def test_remove_checks_container_marker_network_and_power_state(state):
+    name = LAB.name if state != "changed" else "different"
+    host = _host(
+        f"{LAB.token} true {NET}",
+        f"{LAB.token} /{name} {LAB.name} {LAB.name} {state}",
+        "",
+        "",
+    )
+    if state == "exited":
+        asyncio.run(host.managed_change("docker", CID, LAB.token, "remove"))
+        assert _commands(host)[-2][-4:] == ["container", "rm", "--volumes", CID]
+        assert _commands(host)[-1][-3:] == ["network", "rm", NET]
+    else:
+        with pytest.raises(LabPowerError):
+            asyncio.run(host.managed_change("docker", CID, LAB.token, "remove"))
+        assert len(_commands(host)) == 2

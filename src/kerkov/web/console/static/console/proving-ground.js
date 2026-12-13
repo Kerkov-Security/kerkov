@@ -8,6 +8,11 @@ class ProvingGroundPanel {
       vulhub: new LabCatalog(this, "vl", "Vulhub"),
     };
     this.progress = document.getElementById("vh-progress");
+    this.resume = document.getElementById("lab-resume-edit");
+    this.resume.addEventListener("click", () => {
+      inventory.showView("inventory", false);
+      inventory.el("inventory-value").focus();
+    });
     this.tags = inventory.el("inventory-tags");
     this.tags.addEventListener("input", () => this.syncProgress());
     this.progress.addEventListener("change", () => {
@@ -93,11 +98,12 @@ class ProvingGroundPanel {
     const blocked = !this.inventory.canWrite() || !!editing;
     for (const catalog of Object.values(this.catalogs)) catalog.setState(connected, blocked);
     for (const row of this.rows.values()) row.querySelector(".lab-entry").disabled = blocked;
-    this.power.setState(blocked);
+    this.power.setState(!this.inventory.canWrite());
     this.progress.disabled = !this.inventory.canWrite();
     const hint = document.getElementById("vh-access");
-    hint.textContent = !available ? availabilityDetail : editing ? "Save or cancel the open inventory edit first." : "";
+    hint.textContent = !available ? availabilityDetail : editing ? "Save or cancel the open inventory edit first to add a lab manually. Automatic setup keeps your draft." : "";
     hint.hidden = !hint.textContent;
+    this.resume.hidden = !editing;
   }
 
   handleEvent(type, payload) {
@@ -122,6 +128,16 @@ class LabCatalog {
     this.status = this.el("status");
     this.el("add").addEventListener("click", () => this.register());
     this.el("register").addEventListener("click", () => this.register(this.selected));
+    this.setup = this.el("setup");
+    this.setup.addEventListener("click", () => {
+      const row = this.managedRow();
+      if (row) {
+        row.scrollIntoView({ block: "nearest" });
+        row.querySelector(".lab-entry:not(:disabled), .lab-power button:not([hidden]):not(:disabled)")?.focus();
+      } else if (this.selected && !this.pending) {
+        this.panel.power.setup(this.key, this.selected);
+      }
+    });
     this.open.addEventListener("click", () => {
       const show = this.browser.hidden;
       for (const catalog of Object.values(panel.catalogs)) {
@@ -152,12 +168,24 @@ class LabCatalog {
     this.open.textContent = show ? "Hide catalog" : this.openLabel;
   }
 
+  tag(entry) {
+    return this.key + ":" + (this.isVM ? entry.path.split(",")[1].slice(0, -1) : entry.path);
+  }
+
+  managedRow() {
+    if (!this.selected) return null;
+    const tag = this.tag(this.selected);
+    for (const [id, link] of this.panel.power.links) {
+      if (link.managed && this.panel.inventory.entries.get(id)?.entry.tags?.includes(tag)) {
+        return this.panel.rows.get(id);
+      }
+    }
+    return null;
+  }
+
   register(entry) {
     const tags = [this.key, "ctf:planned"];
-    if (entry) {
-      const id = this.isVM ? entry.path.split(",")[1].slice(0, -1) : entry.path;
-      tags.push(this.key + ":" + id);
-    }
+    if (entry) tags.push(this.tag(entry));
     this.panel.edit(null, {
       kind: this.isVM ? "ip" : "url",
       defaults: { name: entry?.name, environment: "Lab", tags },
@@ -175,6 +203,16 @@ class LabCatalog {
   controls() {
     this.open.disabled = !this.connected && this.browser.hidden;
     const disabled = !this.connected || !!this.pending;
+    const power = this.panel.power;
+    const installed = this.managedRow();
+    if (this.selected) {
+      this.el("setup-help").textContent = installed
+        ? "Already set up for this engagement. Use My Labs to check the machine or change its power state."
+        : this.setupHelp;
+    }
+    this.setup.disabled = disabled || !!power.pending || !this.panel.inventory.canWrite() || !this.selected;
+    this.setup.textContent = installed ? "View in My Labs" :
+      power.pending?.selection?.path === this.selected?.path && this.selected ? "Setting up…" : "Set up & Start";
     this.el("search").querySelector("button").disabled = disabled;
     this.el("prev").disabled = disabled || !(this.results?.page > 1);
     this.el("next").disabled = disabled || !this.results?.has_next;
@@ -268,6 +306,11 @@ class LabCatalog {
     this.el("detail").hidden = false;
     this.el("list").hidden = true;
     this.el("name").textContent = entry.name;
+    const size = this.isVM && entry.files.find(file => file["File size"])?.["File size"];
+    this.setupHelp = this.isVM
+      ? "Downloads and starts this third-party VM" + (size ? " (" + size + ")" : "") + " in VirtualBox 7. Kerkov reserves its IP and adds it to My Labs."
+      : "Downloads and starts a supported single-image lab in Docker. Kerkov saves its IP without publishing host ports.";
+    this.controls();
     const fields = this.el("fields");
     fields.replaceChildren();
     const add = (label, value) => {

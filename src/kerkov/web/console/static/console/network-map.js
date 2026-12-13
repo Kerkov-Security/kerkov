@@ -918,7 +918,7 @@ class NetworkMap {
           const state = lab.state === "mixed" ? "Partly running" : "Running";
           item.append(this.element("strong", "", lab.name),
             this.element("p", "network-resource-value", provider + " · " + state),
-            this.element("p", "inventory-hint", lab.names.join(", ")));
+            this.element("p", "inventory-hint", lab.detail || (lab.managed ? "Private network · Managed by Kerkov" : lab.names.join(", "))));
           labs.append(item);
         }
         details.append(labs);

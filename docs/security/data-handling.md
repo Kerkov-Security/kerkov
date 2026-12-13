@@ -77,8 +77,13 @@ Kerkov also contacts the network when you use these features.
   to `www.vulnhub.com` from the terminal or the web server. For Vulhub
   container labs, the server fetches the public index from
   `raw.githubusercontent.com` and keeps search terms on the Kerkov server.
-- **Docker image pulls** happen the first time Kerkov manages OWASP ZAP or
-  SearXNG.
+- **Set up & Start** contacts VulnHub and its HTTPS download mirror
+  `download.vulnhub.com` for eligible VMs. For container labs Kerkov reads
+  the selected public manifest from `raw.githubusercontent.com` and asks
+  the local Docker daemon to pull the selected Vulhub image from Docker Hub.
+  Browsing alone does not download or run these images.
+- **Docker image pulls** also happen the first time Kerkov manages OWASP ZAP
+  or SearXNG.
 - **`kerkov setup opengrep`** downloads the OpenGrep release from GitHub (and
   verifies it against the SHA-256 digest in GitHub's release metadata).
 
@@ -98,6 +103,14 @@ in **My Labs** in a separate table in the engagement knowledge base. These
 links stay out of the model's ledger and conversation. The local browser sees
 machine names, IDs and power states when you open the picker. The controls
 use the server user's permissions and send no machine data to either catalog.
+
+For automatic setup, the engagement database also holds a private ownership
+record. The lab's name, address and progress are visible in inventory and
+can appear in model context. Docker stores its own images and volumes.
+VirtualBox disk files live under `~/.kerkov/labs/` on the server. Downloads
+use a temporary directory. Closing a tab or deleting an engagement does not
+uninstall a running lab. Use **Stop** and **Remove** before retiring its
+engagement.
 
 The optional web console is an alpha preview with no authentication; it binds
 loopback only and must not be exposed to a LAN, tunnel, or reverse proxy. Its

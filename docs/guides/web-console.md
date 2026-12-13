@@ -203,10 +203,50 @@ checks whether HTB still accepts it.
 
 ## Proving Ground
 
-Open **Workflows → Proving Ground** to browse two catalogs, track progress
-and control existing local labs independently of the CTF objective. Each
-catalog loads only when you choose to browse it. Browsing and registering
-a lab leave its power state unchanged.
+Open **Workflows → Proving Ground** to browse two catalogs, set up a private
+lab or control an existing one. Each catalog loads only when you browse it.
+Browsing leaves the machines alone and does not change the CTF objective.
+
+### Set up and start a new lab
+
+Choose **Browse machines** or **Browse labs**, open an entry, then click
+**Set up & Start**. This downloads and runs third-party software on the
+computer hosting Kerkov. Only run images you trust. Use a dedicated lab
+host with adequate disk space. Install the relevant runtime there first.
+The server needs `KB_ENABLED` and `EXECUTION_ENABLED`.
+
+Kerkov shows progress and offers **Cancel setup** while preparing the lab.
+Keep the tab connected. After startup, the lab appears in **My Labs** with
+its private IP, power controls and **Map ↗**. Kerkov creates and links the
+inventory target automatically. An open manual draft stays intact. **Resume
+draft** brings it back into view.
+
+- **VirtualBox 7** supports DHCP guests in selected VulnHub OVA and ZIP
+  releases with one standalone VDI or sparse VMDK disk. The download limit
+  is 4 GiB and the extracted disk file limit is 16 GiB. Kerkov checks the
+  published transfer checksum, creates a new headless VM with 2 CPUs and
+  2 GiB RAM, and reserves its IP on a dedicated internal network. The address
+  can appear before the guest obtains its lease. **Refresh status** checks
+  for the lease. A VM that needs special firmware, drivers or network
+  settings may need manual setup.
+- **Docker** supports single-service Vulhub entries with a prebuilt
+  `vulhub/` image and no required custom configuration. Kerkov creates an
+  internal bridge, starts the container with no published ports and checks
+  the assigned IP. It does not run downloaded Compose files or use their
+  port mappings. Builds, mounts and multi-service definitions require manual
+  setup.
+
+The map reflects local runtime data. It does not imply that a service is
+ready or reachable from your browser. An internal network alone cannot
+guarantee that a third-party image is safe. See the
+[Docker internal network behavior](https://docs.docker.com/reference/cli/docker/network/create/#network-internal-mode---internal)
+and [VirtualBox networking guide](https://docs.oracle.com/en/virtualization/virtualbox/7.1/user/networkingdetails.html).
+
+To retire a lab created here, click **Stop**, wait for **Stopped**, then
+choose **Remove** and confirm. This permanently removes the managed VM and
+disk or container and its anonymous volumes, its private network setup and
+its inventory row. Docker may keep the downloaded image. Manually linked
+machines have **Unlink** instead.
 
 ### Virtual Machines · VulnHub
 
@@ -235,7 +275,7 @@ minute. Search terms stay on the Kerkov server.
 
 ### My Labs
 
-Choose **Add local VM to engagement** or **Add local lab to engagement** from
+For a lab you already run, choose **Add local VM to engagement** or **Add local lab to engagement** from
 a catalog entry. To skip the catalog, choose **Add existing VM** or
 **Add existing lab**. In **Assets & targets**, enter the address of your
 isolated environment, review the name and role, choose progress and add
@@ -261,8 +301,9 @@ VMs only.
 
 ### Starting and stopping a saved lab
 
-In **My Labs**, link the saved row to its local environment once. The machines
-must already exist on the computer running the Kerkov server.
+Labs created with **Set up & Start** are already linked. For a manually
+registered lab in **My Labs**, link the saved row to existing machines on
+the computer running the Kerkov server.
 
 1. Choose **Link Docker** for a container lab or **Link VirtualBox** for a VM.
 2. Select the containers that belong to the lab (up to 16), or one registered
@@ -290,7 +331,7 @@ use the local Docker socket or named pipe. Containers configured to remove
 themselves when stopped are unavailable. A running machine may still be
 starting its services.
 
-**Unlink** removes only the association. Closing the console, switching
+For manually linked labs, **Unlink** removes only the association. Closing the console, switching
 engagements and changing progress leave the machines alone. The link survives
 resume. If you change the address or catalog identity, or recreate a container,
 link the correct machine again.

@@ -15,17 +15,25 @@
   <div id="{{ prefix }}-detail" hidden>
     <button class="inventory-link" id="{{ prefix }}-back">← Back to results</button>
     <h3 id="{{ prefix }}-name" tabindex="-1"></h3>
+    <div class="lab-launch">
+      <div>
+        <strong>{% if source == "VulnHub" %}VirtualBox{% else %}Docker{% endif %} · Private network</strong>
+        <p id="{{ prefix }}-setup-help"></p>
+      </div>
+      <button type="button" class="inventory-button inventory-primary" id="{{ prefix }}-setup"
+              aria-describedby="{{ prefix }}-setup-help" disabled>Set up &amp; Start</button>
+    </div>
     <dl id="{{ prefix }}-fields"></dl>
     {% if source == "VulnHub" %}
       <p>Published checksums help detect transfer errors. They do not establish that a VM is safe. Keep lab VMs on an isolated network.</p>
       <div class="lab-actions">
-        <button id="vh-register" class="inventory-button inventory-primary" disabled>Add local VM to engagement</button>
+        <button id="vh-register" class="inventory-button" disabled>Add local VM to engagement</button>
         <a id="vh-source" target="_blank" rel="noopener noreferrer">View on VulnHub ↗</a>
       </div>
     {% else %}
-      <p>Use the address of an existing, isolated lab. Kerkov saves the details without starting a container.</p>
+      <p>Already running this lab? Save its address below to link existing containers.</p>
       <div class="lab-actions">
-        <button id="vl-register" class="inventory-button inventory-primary" disabled>Add local lab to engagement</button>
+        <button id="vl-register" class="inventory-button" disabled>Add local lab to engagement</button>
         <a id="vl-source" target="_blank" rel="noopener noreferrer">View on GitHub ↗</a>
       </div>
     {% endif %}

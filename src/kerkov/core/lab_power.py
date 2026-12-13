@@ -82,7 +82,8 @@ class LabPower:
             raise LabPowerError("The local machine list is too large to read safely.")
         return result.stdout
 
-    async def _docker(self) -> tuple[list[str], list[Machine]]:
+    async def local_docker(self) -> list[str]:
+        """Pin all commands in one operation to the same local daemon."""
         endpoint = os.environ.get("DOCKER_HOST")
         if not endpoint or os.environ.get("DOCKER_CONTEXT"):
             endpoint = (
@@ -99,7 +100,10 @@ class LabPower:
         ):
             raise LabPowerError("Select a local Docker socket or named pipe in Docker.")
         # Pin the verified endpoint even if the current Docker context changes.
-        prefix = ["docker", "--host", endpoint, "container"]
+        return ["docker", "--host", endpoint]
+
+    async def _docker(self) -> tuple[list[str], list[Machine]]:
+        prefix = [*await self.local_docker(), "container"]
         ids = (
             await self._run(*prefix, "ls", "--all", "--quiet", "--no-trunc")
         ).splitlines()

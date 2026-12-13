@@ -87,7 +87,6 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         await self.accept()
         ensure_subprocess_support(asyncio.get_running_loop())
         self.bus = WebEventBus()
-        self._lab_catalogs = LabCatalogs(self.bus)
         self.session = await asyncio.to_thread(WebKerkovSession, self.bus)
         self._drain_task = asyncio.create_task(self._drain_events())
         await self.session.initialize()
@@ -187,7 +186,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         event_type = content.get("type")
 
         if event_type in LAB_CATALOG_REQUESTS:
-            assert self._lab_catalogs is not None
+            self._lab_catalogs = self.session.lab_controls.catalogs
             self._lab_catalogs.request(content)
             return
 

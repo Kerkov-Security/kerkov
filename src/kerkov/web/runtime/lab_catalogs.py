@@ -21,6 +21,17 @@ class LabCatalogs:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._machines: dict[str, vm_catalog.Machine] = {}
         self._containers = container_catalog.Catalog()
+        self._shown: dict[str, container_catalog.Lab] = {}
+
+    def selected(
+        self, source: str, path: str
+    ) -> vm_catalog.Machine | container_catalog.Lab | None:
+        """Accept only entries the operator has seen on this connection."""
+        if source == "vulnhub":
+            return self._machines.get(path)
+        if source == "vulhub":
+            return self._shown.get(path)
+        return None
 
     def request(self, content: dict[str, Any]) -> None:
         source, _, operation = content["type"].partition(".")
@@ -59,6 +70,8 @@ class LabCatalogs:
                     self._containers.search if source == "vulhub" else vm_catalog.search
                 )
                 result = await search(content.get("query", ""), content.get("page", 1))
+                if isinstance(result, container_catalog.Results):
+                    self._shown = {lab.path: lab for lab in result.entries}
                 self.bus.emit(
                     f"{source}.results", {"request_id": request_id, **asdict(result)}
                 )

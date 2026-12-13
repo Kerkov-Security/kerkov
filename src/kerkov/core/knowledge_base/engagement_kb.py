@@ -64,7 +64,7 @@ from kerkov.core.private_files import prepare_private_data_dir
 
 logger = get_logger("EngagementKB")
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 _LAB_PROVIDERS = {"vulhub": "docker", "vulnhub": "virtualbox"}
 
 # Keeps IPs, ports, paths, hashes and CVE ids intact as phrase queries; drops
@@ -159,6 +159,21 @@ _SCHEMA = (
         provider    TEXT NOT NULL,
         machine_ids TEXT NOT NULL
     )
+    """,
+    # Ownership never comes from resource tags, a model, or browser input.
+    """
+    CREATE TABLE IF NOT EXISTS lab_installations (
+        entry_id    INTEGER PRIMARY KEY,
+        catalog_tag TEXT NOT NULL UNIQUE,
+        token       TEXT NOT NULL UNIQUE
+    )
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS lab_installations_bd BEFORE DELETE ON lab_bindings
+    WHEN EXISTS (SELECT 1 FROM lab_installations WHERE entry_id = old.entry_id)
+    BEGIN
+        SELECT RAISE(ABORT, 'Remove the managed lab in Proving Ground first.');
+    END
     """,
     """
     CREATE TRIGGER IF NOT EXISTS lab_bindings_ad AFTER DELETE ON ledger_entries
@@ -1519,6 +1534,7 @@ class EngagementKnowledgeBase:
         entry_id: Optional[int] = None,
         expected_updated_at: Optional[str] = None,
         create_only: bool = False,
+        managed_lab: Optional[Tuple[str, str, str]] = None,
     ) -> int:
         """Atomically save an inventory resource, replacing an edited row.
 
@@ -1532,6 +1548,12 @@ class EngagementKnowledgeBase:
         if create_only and entry_id is not None:
             raise ValueError("Cannot edit an entry in create-only mode.")
         payload = dict(entry)
+        if managed_lab and (
+            not create_only
+            or not lab_provider(payload)
+            or managed_lab[0] not in _lab_tags(payload)
+        ):
+            raise ValueError("Invalid lab setup.")
 
         def _save() -> int:
             with self._lock:
@@ -1570,6 +1592,31 @@ class EngagementKnowledgeBase:
                         role = section.value[:-1]
                         raise ValueError(
                             f"This {role} already exists. Edit the existing entry instead."
+                        )
+                    if (
+                        managed_lab
+                        and conn.execute(
+                            "SELECT 1 FROM ledger_entries WHERE section IN ('assets', 'targets') "
+                            "AND dedup_key = ?",
+                            (dedup_key,),
+                        ).fetchone()
+                    ):
+                        raise ValueError("The reserved lab address is already in use.")
+                    if (
+                        old is not None
+                        and (
+                            old["dedup_key"] != dedup_key
+                            or (destination and old["id"] != destination["id"])
+                            or _lab_tags(_decode_entry(old["entry"]))
+                            != _lab_tags(payload)
+                        )
+                        and conn.execute(
+                            "SELECT 1 FROM lab_installations WHERE entry_id = ?",
+                            (old["id"],),
+                        ).fetchone()
+                    ):
+                        raise ValueError(
+                            "Remove the managed lab in Proving Ground before changing its address or source."
                         )
                     target = destination if destination is not None else old
                     now = datetime.now(timezone.utc).isoformat()
@@ -1647,10 +1694,41 @@ class EngagementKnowledgeBase:
                         ),
                     )
                     result_id = int(cursor.lastrowid or 0)
+                    if managed_lab:
+                        tag, token, machine = managed_lab
+                        conn.execute(
+                            "INSERT INTO lab_bindings (entry_id, provider, machine_ids) "
+                            "VALUES (?, ?, ?)",
+                            (result_id, lab_provider(payload), json.dumps([machine])),
+                        )
+                        conn.execute(
+                            "INSERT INTO lab_installations (entry_id, catalog_tag, token) "
+                            "VALUES (?, ?, ?)",
+                            (result_id, tag, token),
+                        )
                     self._absorb_vantage_routes(conn, result_id)
                     return result_id
 
         return await asyncio.to_thread(_save)
+
+    async def lab_installations(self) -> Dict[int, Tuple[str, str]]:
+        """Return only this engagement's private catalog identities and ownership tokens."""
+
+        def _read() -> Dict[int, Tuple[str, str]]:
+            with self._lock:
+                rows = (
+                    self._connect()
+                    .execute(
+                        "SELECT i.entry_id, i.catalog_tag, i.token "
+                        "FROM lab_installations i JOIN ledger_entries l ON l.id = i.entry_id "
+                        "WHERE l.engagement_id = ?",
+                        (self.root_engagement_id,),
+                    )
+                    .fetchall()
+                )
+                return {row[0]: (row[1], row[2]) for row in rows}
+
+        return await asyncio.to_thread(_read)
 
     async def lab_bindings(self) -> Dict[int, Tuple[str, List[str]]]:
         """Read operator links for this engagement separately from the ledger."""
@@ -1745,7 +1823,11 @@ class EngagementKnowledgeBase:
         return [self._row_to_ledger_entry(row) for row in rows]
 
     async def remove_ledger_entry(
-        self, entry_id: int, *, section: Optional[LedgerSection] = None
+        self,
+        entry_id: int,
+        *,
+        section: Optional[LedgerSection] = None,
+        installation_token: Optional[str] = None,
     ) -> bool:
         """Delete one ledger entry by id, returning whether a row was removed."""
 
@@ -1762,6 +1844,22 @@ class EngagementKnowledgeBase:
                     ):
                         return 0
                     if row["section"] in ("assets", "targets"):
+                        if installation_token is not None:
+                            if (
+                                row["engagement_id"] != self.root_engagement_id
+                                or not conn.execute(
+                                    "DELETE FROM lab_installations WHERE entry_id = ? AND token = ?",
+                                    (entry_id, installation_token),
+                                ).rowcount
+                            ):
+                                return 0
+                        elif conn.execute(
+                            "SELECT 1 FROM lab_installations WHERE entry_id = ?",
+                            (entry_id,),
+                        ).fetchone():
+                            raise ValueError(
+                                "Remove the managed lab in Proving Ground first."
+                            )
                         replacement_id = self._resource_twin(conn, row, {entry_id})
                         self._retire_resource_connections(
                             conn, entry_id, replacement_id

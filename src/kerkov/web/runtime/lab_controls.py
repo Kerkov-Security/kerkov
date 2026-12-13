@@ -7,13 +7,20 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from kerkov.core.knowledge_base.engagement_kb import lab_provider
-from kerkov.core.lab_power import LabPower, LabPowerError, Machine
+from kerkov.core.knowledge_base.models import LedgerSection
+from kerkov.core.lab_images import catalog_tag
+from kerkov.core.lab_power import LabPowerError, Machine
+from kerkov.core.lab_setup import LabRuntime
+from kerkov.web.runtime.lab_catalogs import LabCatalogs
 from kerkov.web.runtime.providers import REQUEST_ID_PATTERN
 
 if TYPE_CHECKING:
     from kerkov.web.runtime.session import WebKerkovSession
 
 LAB_REQUESTS = (
+    "lab.setup",
+    "lab.cancel",
+    "lab.remove",
     "lab.status",
     "lab.options",
     "lab.link",
@@ -27,11 +34,13 @@ STALE = "This lab has changed. Refresh My Labs and try again."
 class LabControls:
     def __init__(self, session: WebKerkovSession) -> None:
         self.session = session
-        self.power = LabPower()
+        self.catalogs = LabCatalogs(session.bus)
+        self.power = LabRuntime()
         self._task: asyncio.Task[None] | None = None
+        self._setup_request: str | None = None
 
     def cancel(self) -> None:
-        if self._task is not None:
+        if self._task is not None and not self._task.cancelling():
             self._task.cancel()
 
     async def close(self) -> None:
@@ -50,6 +59,16 @@ class LabControls:
             detail = "Invalid lab request ID."
         elif content.get("context_id") != context:
             detail = STALE
+        elif content["type"] == "lab.cancel":
+            # A late cancel must never cancel the next operation or finish an
+            # in-progress inventory commit as though it had failed.
+            if self._setup_request == request_id and set(content) == {
+                "request_id",
+                "context_id",
+                "type",
+            }:
+                self.cancel()
+            return
         elif busy or (self._task is not None and not self._task.done()):
             detail = "Wait for the current operation to finish and try again."
         else:
@@ -67,7 +86,7 @@ class LabControls:
         if session._closed or context != session.inventory.context_id:
             return
         try:
-            async with asyncio.timeout(60):
+            async with asyncio.timeout(1800 if action == "setup" else 60):
                 if action in ("status", "options"):
                     event = content["type"]
                     payload = await self._perform(action, content)
@@ -79,6 +98,14 @@ class LabControls:
                     async with session._lock:
                         event = "lab.done"
                         payload = await self._perform(action, content)
+        except asyncio.CancelledError:
+            if action != "setup":
+                raise
+            event, payload = "lab.error", {"detail": "Setup canceled."}
+        except TimeoutError:
+            event, payload = "lab.error", {
+                "detail": "Lab operation timed out. Check My Labs before retrying."
+            }
         except LabPowerError as exc:
             event, payload = "lab.error", {"detail": str(exc)}
         except Exception:
@@ -92,10 +119,81 @@ class LabControls:
                 {"request_id": content["request_id"], "context_id": context, **payload},
             )
 
+    async def _setup(self, content: dict[str, Any]) -> dict[str, Any]:
+        session = self.session
+        source, path = content.get("source"), content.get("path")
+        if not isinstance(source, str) or not isinstance(path, str):
+            raise LabPowerError("Select a catalog entry first.")
+        entry = self.catalogs.selected(source, path)
+        if entry is None:
+            raise LabPowerError(
+                "This selection expired. Reopen the catalog and try again."
+            )
+        tag = catalog_tag(entry)
+        available, detail = session.inventory._availability()
+        if not available:
+            raise LabPowerError(detail)
+        session._apply_system_prompt_if_needed()
+        ledger, kb = session.findings_ledger, session.knowledge_base
+        if not ledger or not kb:
+            raise LabPowerError("The engagement inventory is unavailable.")
+        if any(tag == key for key, _ in (await kb.lab_installations()).values()):
+            raise LabPowerError("This lab is already set up. Open it in My Labs.")
+        request_id, context = content["request_id"], content["context_id"]
+
+        def report(detail: str) -> None:
+            if not session._closed and session.inventory.context_id == context:
+                session.bus.emit(
+                    "lab.progress",
+                    {
+                        "request_id": request_id,
+                        "context_id": context,
+                        "detail": detail,
+                    },
+                )
+
+        report("Checking local requirements…")
+        self._setup_request = request_id
+        try:
+            async with self.power.provision(entry, report) as (instance, ident):
+                self._setup_request = None
+                if session._closed or session.inventory.context_id != context:
+                    raise LabPowerError(STALE)
+                report("Adding the lab to My Labs and Network map…")
+                # SQLite commits in a worker. Once started, settle the write
+                # before deciding whether to roll back this new machine.
+                save = asyncio.create_task(
+                    ledger.save_resource(
+                        LedgerSection.TARGETS,
+                        {
+                            "kind": "ip",
+                            "value": instance.address,
+                            "name": entry.name,
+                            "environment": "Lab",
+                            "tags": [source, "ctf:in-progress", tag],
+                        },
+                        create_only=True,
+                        managed_lab=(tag, instance.token, ident),
+                    )
+                )
+                try:
+                    entry_id = await asyncio.shield(save)
+                except asyncio.CancelledError:
+                    entry_id = await save
+                except ValueError:
+                    raise LabPowerError(
+                        "Could not add this lab without changing existing inventory. Check My Labs and retry."
+                    ) from None
+        finally:
+            self._setup_request = None
+        return {"action": "setup", "entry_id": entry_id, "address": instance.address}
+
     async def _perform(self, action: str, content: dict[str, Any]) -> dict[str, Any]:
         fields = set(content) - {"type", "request_id", "context_id"}
         expected = set() if action == "status" else {"entry_id", "expected_updated_at"}
-        if action not in ("status", "options"):
+        if action == "setup":
+            expected = {"source", "path"}
+        elif action not in ("status", "options"):
             expected.add("ids")
         if fields != expected:
             raise LabPowerError("Invalid lab request.")
@@ -104,12 +202,15 @@ class LabControls:
         enabled = session.config.execution_enabled
         if action == "status":
             bindings = await kb.lab_bindings() if kb is not None else {}
-            links = await self._status(bindings) if enabled else []
+            managed = await kb.lab_installations() if kb is not None else {}
+            links = await self._status(bindings, managed) if enabled else []
             return {"enabled": enabled, "links": links}
         if not enabled and action != "unlink":
             raise LabPowerError(
                 "Enable EXECUTION_ENABLED on the Kerkov server to control local labs."
             )
+        if action == "setup":
+            return await self._setup(content)
         entry_id = content["entry_id"]
         if type(entry_id) is not int or kb is None or ledger is None:
             raise LabPowerError(STALE)
@@ -132,6 +233,7 @@ class LabControls:
         ):
             raise LabPowerError("Choose the local machines for this lab.")
         current = (await kb.lab_bindings()).get(entry_id)
+        installation = (await kb.lab_installations()).get(entry_id)
         if action == "link":
             if current:
                 raise LabPowerError("Unlink the current machine before changing it.")
@@ -144,7 +246,17 @@ class LabControls:
                 )
         elif current != (provider, ids):
             raise LabPowerError(STALE)
-        if action in ("link", "unlink"):
+        if installation:
+            if action not in ("start", "stop", "remove") or len(ids) != 1:
+                raise LabPowerError("Use Remove for a lab set up by Kerkov.")
+            await self.power.managed_change(provider, ids[0], installation[1], action)
+            if action == "remove" and not await kb.remove_ledger_entry(
+                entry_id, installation_token=installation[1]
+            ):
+                raise LabPowerError(STALE)
+        elif action == "remove":
+            raise LabPowerError("Only labs set up by Kerkov can be removed.")
+        elif action in ("link", "unlink"):
             try:
                 await kb.set_lab_binding(
                     entry_id, row.updated_at, provider, ids if action == "link" else []
@@ -156,7 +268,9 @@ class LabControls:
         return {"entry_id": entry_id, "action": action}
 
     async def _status(
-        self, bindings: dict[int, tuple[str, list[str]]]
+        self,
+        bindings: dict[int, tuple[str, list[str]]],
+        managed: dict[int, tuple[str, str]],
     ) -> list[dict[str, Any]]:
         async def read(provider: str) -> tuple[dict[str, Machine], str]:
             try:
@@ -179,9 +293,13 @@ class LabControls:
                 state = "busy"
             else:
                 state = states.pop() if len(states) == 1 else "mixed"
+            if entry_id in managed and provider == "virtualbox" and state == "running":
+                if not await self.power.has_lease(managed[entry_id][1]):
+                    detail = "Private IP reserved · DHCP lease not confirmed yet"
             links.append(
                 {
                     "entry_id": entry_id,
+                    "managed": entry_id in managed,
                     "provider": provider,
                     "ids": ids,
                     "names": [m.name for m in present],

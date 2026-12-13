@@ -282,6 +282,7 @@ class WebInventory:
                 )
             except ValueError as exc:
                 safe_details = {
+                    "Remove the managed lab in Proving Ground before changing its address or source.",
                     "Resource no longer exists. Refresh and retry.",
                     "Resource changed. Refresh before editing again.",
                     "This target already exists. Edit the existing entry instead.",

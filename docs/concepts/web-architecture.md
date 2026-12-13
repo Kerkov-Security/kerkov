@@ -136,9 +136,17 @@ Browser-to-server messages currently include:
   `lab.stop` run under the session lock and reply with `lab.done` or `lab.error`.
   Requests carry the inventory context and a request ID. Entry actions also
   check the resource revision. Power changes require the exact machine IDs
-  linked by the operator in this engagement and recheck local state before
+  linked in this engagement and recheck local state before
   running. The connection accepts one lab control request at a time and cancels
   outstanding work on disconnect. The controls never submit a conversation turn.
+- `lab.setup` takes a catalog key and a path from this connection's displayed
+  results or release cache. The server resolves download sources, runtime
+  arguments, names and addresses. It reports `lab.progress` until `lab.done`
+  or `lab.error`. A matching `lab.cancel` cancels preparation. The session lock
+  serializes changes. The inventory target, link and private ownership record
+  commit in one transaction. If registration fails, the runtime attempts to
+  unwind only resources created for that request. `lab.remove` checks the
+  link, ownership marker and stopped state before removing a managed instance.
 - `mcp.status` (read-only server status from memory; bypasses the message lock)
 - `provider.catalog`, `provider.models`, `provider.switch`
 - `provider.settings`, `provider.test`, `provider.configure`, `provider.default`
