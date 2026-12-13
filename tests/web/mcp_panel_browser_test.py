@@ -17,7 +17,12 @@ from playwright.sync_api import Page, expect  # noqa: E402
 
 django.setup()
 
-from tests.web.browser_support import emit, last_request, sent  # noqa: E402
+from tests.web.browser_support import (  # noqa: E402
+    emit,
+    last_request,
+    sent,
+    start_conversation,
+)
 
 
 def _status(request_id: str, **changes: Any) -> dict[str, Any]:
@@ -95,6 +100,34 @@ def test_ready_loads_status_and_renders_it_as_text(dashboard: Page) -> None:
     assert sent(page, "user.message") == []
 
 
+def test_session_context_summarizes_the_servers(dashboard: Page) -> None:
+    page = dashboard
+    row = page.locator("#mcp-context")
+    state = page.locator("#mcp-context-state")
+    expect(row).to_be_hidden()
+
+    request = last_request(page, "mcp.status")
+    emit(page, "mcp.status", _status(request["request_id"]))
+    expect(row).to_be_visible()
+    expect(state).to_have_text("1 of 2 servers · 2 tools")
+    expect(state).to_have_attribute("data-degraded", "true")
+    expect(state).to_have_attribute("title", "1 of 2 servers connected · 2 tools")
+
+    healthy = _status("")
+    healthy["servers"] = healthy["servers"][:1]
+    emit(page, "mcp.result", {"title": "Connected", "status": healthy})
+    expect(state).to_have_text("1 server · 2 tools")
+    expect(state).to_have_attribute("data-degraded", "false")
+
+    emit(page, "mcp.status", _status("", load_error="mcp.json: bad JSON"))
+    expect(state).to_have_text("Config error")
+    expect(state).to_have_attribute("data-degraded", "true")
+
+    for hidden in (_status("", servers=[]), {"enabled": False, "servers": []}):
+        emit(page, "mcp.status", {"request_id": "", **hidden})
+        expect(row).to_be_hidden()
+
+
 def test_refresh_errors_and_disabled_mcp(dashboard: Page) -> None:
     page = dashboard
     first = last_request(page, "mcp.status")
@@ -142,6 +175,7 @@ def test_command_results_show_in_activity_and_refresh_the_panel(
     page = dashboard
     request = last_request(page, "mcp.status")
     emit(page, "mcp.status", _status(request["request_id"]))
+    start_conversation(page)
 
     status = _status("")
     status["servers"] = status["servers"][1:]

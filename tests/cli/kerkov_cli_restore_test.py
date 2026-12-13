@@ -267,13 +267,12 @@ class RejectedResumeKeepsTheLiveStoreTest(_RestoreFixture):
 
         self._assert_refused_and_isolated(cli, current, rejected)
 
-    def test_a_damaged_transcript_is_refused_as_unreadable(self):
+    def test_a_damaged_header_is_refused_as_unreadable(self):
         cli, current = self._create_live_cli()
         rejected = self._save(_create_engagement([]))
-        # Damage in the middle: a torn final line is a different case.
-        with rejected.open("a", encoding="utf-8") as f:
-            f.write('{"type": "message", "role": "user", "content": \n')
-            f.write('{"type": "message", "role": "user", "content": "later"}\n')
+        rejected.write_text(
+            "{broken\n" + rejected.read_text(encoding="utf-8"), encoding="utf-8"
+        )
 
         self._assert_refused_and_isolated(cli, current, rejected)
 

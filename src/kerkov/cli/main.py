@@ -6,8 +6,11 @@ Main entry point for the command-line interface
 
 import argparse
 import asyncio
+import os
+import shutil
 import sys
 from importlib.metadata import version
+from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 from rich.console import Console
@@ -32,6 +35,7 @@ Operational Modes (security-team roles):
 
 Examples:
   uv run kerkov                    # Start in default Purple mode
+  uv run kerkov --sudo             # Run the entire terminal session as root
   uv run kerkov --mode red         # Start in Red mode
   uv run kerkov --mode blue        # Start in Blue mode
   uv run kerkov --continue         # Resume the most recent engagement
@@ -44,6 +48,11 @@ Examples:
 
     parser.add_argument(
         "--version", action="version", version=f"kerkov {version('kerkov')}"
+    )
+    parser.add_argument(
+        "--sudo",
+        action="store_true",
+        help="Run the entire interactive terminal agent and its tools as root via sudo",
     )
 
     subparsers = parser.add_subparsers(dest="command")
@@ -130,7 +139,56 @@ Examples:
         "browser web console (overrides the saved preference)",
     )
 
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.sudo:
+        # argparse accepts unique prefixes. Elevation must be explicit.
+        if "--sudo" not in (sys.argv[1:] if argv is None else argv):
+            parser.error("spell out --sudo to request root privileges")
+        if args.command or args.message or args.interface == "web":
+            parser.error("--sudo is only available for interactive terminal sessions")
+        # Never start an elevated server from a saved interface preference.
+        args.interface = args.interface or "cli"
+    return args
+
+
+def _ensure_root() -> None:
+    """Re-enter the current installation through sudo before loading user state."""
+    if os.name != "posix":
+        sys.exit("kerkov: --sudo requires a Unix system or WSL")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        sys.exit("kerkov: --sudo requires an interactive terminal")
+    if os.geteuid() == 0:
+        # Keep configuration discovery out of the caller's working directory.
+        try:
+            os.chdir(Path.home())
+        except OSError as exc:
+            sys.exit(f"kerkov: cannot enter root's home directory: {exc}")
+        return
+
+    sudo = shutil.which("sudo", path=os.defpath)
+    if not sudo:
+        sys.exit("kerkov: --sudo requires sudo on the system path")
+
+    # Reuse uv's interpreter without running uv or importing from the current
+    # directory as root. Keep --sudo so the elevated process selects the CLI.
+    command = [
+        sudo,
+        "-H",
+        "-u",
+        "root",
+        "--preserve-env=LLM_PROVIDER,DEFAULT_OLLAMA_MODEL,OLLAMA_BASE",
+        "--",
+        sys.executable,
+        "-I",
+        "-B",
+        "-m",
+        "kerkov.cli.main",
+        *sys.argv[1:],
+    ]
+    try:
+        os.execv(sudo, command)
+    except OSError as exc:
+        sys.exit(f"kerkov: could not start sudo: {exc}")
 
 
 def collect_non_interactive_inputs(args: argparse.Namespace) -> list[str]:
@@ -253,6 +311,11 @@ def main() -> None:
     cli: Optional["KerkovCLI"] = None
     try:
         args = parse_args()
+        if args.sudo:
+            _ensure_root()
+            console.print(
+                "[bold yellow]Running Kerkov and its tools as root.[/bold yellow]"
+            )
 
         if getattr(args, "command", None) == "setup":
             from kerkov.cli.tool_setup import run_tool_setup
