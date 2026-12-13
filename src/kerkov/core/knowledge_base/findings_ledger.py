@@ -178,8 +178,9 @@ class FindingsLedger:
         *,
         entry_id: Optional[int] = None,
         expected_updated_at: Optional[str] = None,
+        create_only: bool = False,
     ) -> int:
-        """Save a browser resource; edits replace names and identities atomically."""
+        """Save an inventory resource, optionally refusing an existing identity."""
         if section not in RESOURCE_SECTIONS:
             raise ValueError("Only assets and targets can be saved as resources.")
         entry = Resource.model_validate(entry).model_dump(exclude_none=True)
@@ -190,6 +191,7 @@ class FindingsLedger:
             dedup_key=dedup_key,
             entry_id=entry_id,
             expected_updated_at=expected_updated_at,
+            create_only=create_only,
         )
 
     async def remove(
