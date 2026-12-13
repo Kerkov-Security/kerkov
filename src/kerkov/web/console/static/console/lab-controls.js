@@ -82,6 +82,7 @@ class LabControls {
   reset() {
     clearTimeout(this.timer);
     clearTimeout(this.poll);
+    clearTimeout(this.startupCheck);
     this.pending = this.revision = null;
     this.transitions.clear();
     this.links.clear();
@@ -91,6 +92,7 @@ class LabControls {
     this.picker.close();
     this.removal.close();
     this.operation.hidden = true;
+    this.setupEntryId = null;
     this.justAdded = null;
     this.options.replaceChildren();
   }
@@ -150,8 +152,9 @@ class LabControls {
     }
   }
 
-  notice(name, message, state) {
+  notice(name, message, state, setupEntryId = null) {
     const wasHidden = this.operation.hidden;
+    this.setupEntryId = setupEntryId;
     this.operation.hidden = false;
     this.operation.dataset.state = state;
     this.abort.hidden = state !== "pending";
@@ -192,6 +195,10 @@ class LabControls {
       if (ids) request.ids = ids;
     }
     this.pending = { action, item, request, revision: this.revision };
+    if (item && item.id === this.setupEntryId && ["start", "stop", "remove"].includes(action)) {
+      this.operation.hidden = true;
+      this.setupEntryId = null;
+    }
     const messages = {
       options: "Looking for local machines…", start: "Starting lab…", stop: "Stopping lab…",
       link: "Linking machines…", unlink: "Removing link…", status: "Checking local status…",
@@ -249,17 +256,26 @@ class LabControls {
     this.inventory.onPendingChange();
     const { item, action } = pending;
     if (type === "lab.done") {
+      const link = item && this.links.get(item.id);
+      if ((action === "setup" && pending.request.source === "vulhub") ||
+          (action === "start" && link?.managed && link.provider === "docker")) {
+        // A container may exit just after Docker accepts the start request.
+        // One delayed read checks all labs without requiring auto-sync.
+        clearTimeout(this.startupCheck);
+        this.startupCheck = setTimeout(() => this.refresh(true), 15000);
+      }
       if (action === "setup" || action === "remove") {
         const added = action === "setup";
         this.justAdded = added ? payload.entry_id : null;
         this.status.textContent = "";
         this.notice(added ? pending.selection.name : item.entry.name || item.entry.value,
-          added ? "Started · " + payload.address + " · Added to My Labs and Network map." : "Lab removed.", "done");
+          added ? "Started · " + payload.address + " · Added to My Labs and Network map." : "Lab removed.", "done", this.justAdded);
         this.inventory.refresh();
         return;
       }
       if (action === "start" || action === "stop") {
-        this.transitions.set(item.id, { state: action === "start" ? "running" : "stopped", attempts: 0 });
+        const timeout = action === "stop" && link?.provider === "virtualbox" ? 180000 : 20000;
+        this.transitions.set(item.id, { state: action === "start" ? "running" : "stopped", deadline: Date.now() + timeout });
         this.status.textContent = action === "start" ? "Start requested…" : "Shutdown requested…";
       }
       this.refresh();
@@ -272,11 +288,15 @@ class LabControls {
     } else if (type === "lab.status") {
       this.enabled = payload.enabled;
       this.links = new Map(payload.links.map(link => [link.entry_id, link]));
+      if (this.setupEntryId && this.links.get(this.setupEntryId)?.state !== "running") {
+        this.operation.hidden = true;
+        this.setupEntryId = null;
+      }
       this.render();
       this.status.textContent = this.enabled ? "" : "Local controls require EXECUTION_ENABLED on the Kerkov server.";
       for (const [id, target] of this.transitions) {
         const state = this.links.get(id)?.state;
-        if (state && state !== target.state && state !== "unavailable" && ++target.attempts <= 8) {
+        if (state && state !== target.state && state !== "unavailable" && Date.now() < target.deadline) {
           this.status.textContent = target.state === "running" ? "Waiting for startup…" : "Waiting for shutdown…";
         } else {
           this.transitions.delete(id);

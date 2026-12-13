@@ -229,9 +229,10 @@ Kerkov shows progress and offers **Cancel setup** while preparing the lab.
 Keep the tab connected. After startup, the lab appears in **My Labs** with
 its private IP, power controls and **Map ↗**. Kerkov creates and links the
 inventory target automatically. An open manual draft stays intact. **Resume
-draft** brings it back into view. Canceling lab setup leaves any installed
-runtime in place. Check for a separate Windows installer window if you
-cancel during installation.
+draft** brings it back into view. If you cancel while VirtualBox is cloning
+a disk, Kerkov waits for the copy to finish before removing the partial lab.
+Canceling lab setup leaves any installed runtime in place. Check for a
+separate Windows installer window if you cancel during installation.
 
 - **VirtualBox 7** supports DHCP guests in selected VulnHub OVA and ZIP
   releases with one standalone VDI or sparse VMDK disk. The download limit
@@ -239,16 +240,28 @@ cancel during installation.
   published transfer checksum and clones the disk into a writable VDI.
   This includes read-only stream-optimized VMDKs in VirtualBox exports.
   Kerkov creates a new headless VM with 2 CPUs and
-  2 GiB RAM, and reserves its IP on a dedicated internal network. The address
-  can appear before the guest obtains its lease. **Refresh status** checks
-  for the lease. A VM that needs special firmware, drivers or network
-  settings may need manual setup.
+  2 GiB RAM, and reserves its IP on a dedicated internal network. **My Labs**
+  shows the DHCP reservation as soon as VirtualBox starts the VM. A guest
+  can receive that address without an entry in the VirtualBox lease database.
+  Check the guest console in VirtualBox to confirm that the OS finished
+  booting. A VM that needs special firmware, drivers or network settings may
+  need manual setup.
 - **Docker** supports single-service Vulhub entries with a prebuilt
   `vulhub/` image and no required custom configuration. Kerkov creates an
   internal bridge, starts the container with no published ports and checks
   the assigned IP. It does not run downloaded Compose files or use their
   port mappings. Builds, mounts and multi-service definitions require manual
-  setup.
+  setup. For the Vulhub ActiveMQ 5.17.3 image, Kerkov uses Docker's init
+  process to forward shutdown signals. When the image includes OpenJDK
+  11.0.16, Kerkov also sets JVM sizing explicitly to work around a startup
+  failure on some cgroup v2 hosts. Docker still enforces 2 CPUs and 2 GiB RAM.
+
+After starting a managed container, stay in **Proving Ground** or **Network
+map** for a status check after 15 seconds, even with **Auto-sync** off.
+If the container exits with an error, check **My Labs** for its exit code
+and Docker for the logs. **Start** reuses the saved container. To apply new
+setup options to an older lab, save any work you need before removing it
+and setting it up again.
 
 The map reflects local runtime data. It does not imply that a service is
 ready or reachable from your browser. An internal network alone cannot
@@ -347,7 +360,8 @@ hidden tab and during edits or pending operations. It never imports other
 machines or changes their power state.
 
 VirtualBox starts the VM headlessly. **Stop** requests a graceful shutdown.
-If the guest ignores the request, check it in VirtualBox. Docker controls
+The console checks for up to three minutes while the guest stops its services.
+If the guest is still running, check it in VirtualBox. Docker controls
 use the local Docker socket or named pipe. Containers configured to remove
 themselves when stopped are unavailable. A running machine may still be
 starting its services.

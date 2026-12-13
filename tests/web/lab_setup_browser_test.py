@@ -92,6 +92,7 @@ def test_setup_from_detail_and_remove_only_after_shutdown(dashboard: Page, width
     expect(page.locator("[data-lab=remove]")).to_be_hidden()
     expect(page.locator("[data-lab=unlink]")).to_be_hidden()
     page.locator("[data-lab=stop]").click()
+    expect(page.locator("#lab-operation")).to_be_hidden()
     _reply(page, last_request(page, "lab.stop"), "done", entry_id=8, action="stop")
     _status(page, {**link, "state": "stopped"})
     expect(launch).to_have_text("Start")
@@ -133,6 +134,65 @@ def test_setup_from_detail_and_remove_only_after_shutdown(dashboard: Page, width
     expect(launch).to_be_enabled()
     expect(page.locator("#lab-operation")).to_contain_text("Lab removed")
     assert not sent(page, "inventory.save") and not sent(page, "user.message")
+
+
+def test_managed_docker_startup_rechecks_for_an_early_exit(dashboard: Page):
+    page = dashboard
+    page.clock.install()
+    snapshot(page, [])
+    page.locator("#proving-ground-tab").click()
+    page.locator("#vl-open").click()
+    results(page)
+    page.locator("#vl-results button").click()
+    launch = page.locator("#vl-setup")
+    launch.click()
+    _reply(
+        page,
+        last_request(page, "lab.setup"),
+        "done",
+        action="setup",
+        entry_id=8,
+        address="10.60.2.3",
+    )
+    item = resource(
+        8,
+        entry={
+            "kind": "ip",
+            "value": "10.60.2.3",
+            "tags": ["vulhub", "vulhub:example/lab"],
+        },
+    )
+    snapshot(page, [item])
+    link = {
+        "entry_id": 8,
+        "provider": "docker",
+        "managed": True,
+        "ids": CONTAINERS[:1],
+        "names": ["example"],
+        "state": "running",
+    }
+    _status(page, link)
+    expect(page.locator("#lab-operation")).to_contain_text("Started")
+    expect(page.locator("#vh-saved .inventory-sync input")).not_to_be_checked()
+    count = len(sent(page, "lab.status"))
+    page.clock.fast_forward(15500)
+    assert len(sent(page, "lab.status")) == count + 1
+    _status(
+        page, {**link, "state": "stopped", "detail": "Container exited with code 1."}
+    )
+    expect(page.locator("#lab-operation")).to_be_hidden()
+    expect(page.locator(".lab-state")).to_contain_text("Container exited with code 1.")
+    expect(launch).to_have_text("Start")
+    launch.click()
+    _reply(page, last_request(page, "lab.start"), "done", entry_id=8, action="start")
+    _status(page, link)
+    count = len(sent(page, "lab.status"))
+    page.clock.fast_forward(15500)
+    assert len(sent(page, "lab.status")) == count + 1
+    _status(page, link)
+    page.clock.fast_forward(30000)
+    assert len(sent(page, "lab.status")) == count + 1
+    assert len(sent(page, "lab.setup")) == len(sent(page, "lab.start")) == 1
 
 
 def test_setup_preserves_draft_reports_failure_and_allows_cancellation(dashboard):

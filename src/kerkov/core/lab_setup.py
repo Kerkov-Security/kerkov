@@ -121,7 +121,7 @@ class LabRuntime(LabPower):
 
     @asynccontextmanager
     async def _creating(self, *args: str, timeout: int = 30) -> AsyncIterator[str]:
-        """Record the result of a short host allocation before honoring cancellation."""
+        """Record a host allocation before honoring cancellation."""
         task = asyncio.create_task(self._run(*args, timeout=timeout))
         try:
             result = await asyncio.shield(task)
@@ -146,6 +146,37 @@ class LabRuntime(LabPower):
             async with self._vm(entry, lab, report):
                 yield lab, lab.token
 
+    async def _inspect_image(
+        self, prefix: list[str], image: str
+    ) -> tuple[str, list[str]]:
+        """Pin the image and select only built-in compatibility options."""
+        fmt = "{{.Id}}"
+        options = []
+        activemq = image == "docker.io/vulhub/activemq:5.17.3"
+        if activemq:
+            # The image launches a shell that ignores SIGTERM when it is PID 1.
+            options.append("--init")
+            fmt += (
+                '{{range .Config.Env}}{{if eq . "JAVA_VERSION=11.0.16"}}'
+                " jdk11.0.16{{end}}{{end}}"
+            )
+        info = (
+            await self._run(*prefix, "image", "inspect", "--format", fmt, image)
+        ).strip()
+        if activemq and info.endswith(" jdk11.0.16"):
+            info = info.removesuffix(" jdk11.0.16")
+            # JDK-8287073 crashes this JVM during cgroup v2 discovery. Match
+            # the JVM's sizing to the limits still enforced by Docker below.
+            options.extend(
+                [
+                    "--env",
+                    "JAVA_TOOL_OPTIONS=-XX:-UseContainerSupport -XX:ActiveProcessorCount=2 -XX:MaxRAM=2g",
+                ]
+            )
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", info):
+            raise LabPowerError("Docker did not return a valid image ID.")
+        return info, options
+
     @asynccontextmanager
     async def _container(
         self, entry: Lab, lab: Instance, report: Progress
@@ -154,11 +185,7 @@ class LabRuntime(LabPower):
         prefix = await self._ready_docker(report)
         report("Pulling the lab image into Docker…")
         await self._run(*prefix, "image", "pull", "--quiet", image, timeout=900)
-        digest = (
-            await self._run(*prefix, "image", "inspect", "--format", "{{.Id}}", image)
-        ).strip()
-        if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-            raise LabPowerError("Docker did not return a valid image ID.")
+        digest, options = await self._inspect_image(prefix, image)
         report("Creating an internal network and starting the container…")
         network = ident = ""
         try:
@@ -205,6 +232,7 @@ class LabRuntime(LabPower):
                 "no",
                 "--pull",
                 "never",
+                *options,
                 digest,
                 timeout=60,
             ) as output:
@@ -220,6 +248,10 @@ class LabRuntime(LabPower):
                 "{{.State.Running}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
                 ident,
             )
+            if address.startswith("false "):
+                raise LabPowerError(
+                    "The container exited during startup. Check image compatibility with the Docker host."
+                )
             if address.strip() != "true " + lab.address:
                 raise LabPowerError(
                     "Docker could not confirm the container's private IP address."
@@ -281,31 +313,44 @@ class LabRuntime(LabPower):
         target = lab.directory / "lab.vdi"
         if target.resolve() != target or target.exists():
             raise LabPowerError("The private disk path is unavailable.")
-        await self._run(
-            VBOX,
-            "clonemedium",
-            "disk",
-            str(disk),
-            str(target),
-            "--format",
-            "VDI",
-            timeout=900,
-        )
-        await self._run(
-            VBOX,
-            "storageattach",
-            lab.token,
-            "--storagectl",
-            "SATA",
-            "--port",
-            "0",
-            "--device",
-            "0",
-            "--type",
-            "hdd",
-            "--medium",
-            str(target),
-        )
+        # VBoxSVC registers the source by UUID. Leaving it registered when the
+        # staging directory disappears blocks another setup of the same release.
+        unattached = False
+        try:
+            async with self._creating(
+                VBOX,
+                "clonemedium",
+                "disk",
+                str(disk),
+                str(target),
+                "--format",
+                "VDI",
+                timeout=900,
+            ):
+                unattached = True
+            async with self._creating(
+                VBOX,
+                "storageattach",
+                lab.token,
+                "--storagectl",
+                "SATA",
+                "--port",
+                "0",
+                "--device",
+                "0",
+                "--type",
+                "hdd",
+                "--medium",
+                str(target),
+            ):
+                unattached = False
+        finally:
+            try:
+                # Unregistering the VM releases only disks already attached.
+                if unattached:
+                    await self._run(VBOX, "closemedium", "disk", str(target))
+            finally:
+                await self._run(VBOX, "closemedium", "disk", str(disk))
         await self._run(VBOX, "setextradata", lab.token, OWNER, lab.token)
 
     @asynccontextmanager
@@ -361,7 +406,7 @@ class LabRuntime(LabPower):
                 "--fixed-address=" + lab.address,
             ):
                 dhcp = True
-            report("Starting the VM and checking its DHCP reservation…")
+            report("Starting the VM on its private network…")
             async with self._creating(
                 VBOX, "startvm", lab.token, "--type", "headless", timeout=60
             ):
@@ -526,20 +571,3 @@ class LabRuntime(LabPower):
                 ):
                     raise LabPowerError(NOT_OWNED)
             await self.change(provider, [ident], action)
-
-    async def has_lease(self, token: str) -> bool:
-        lab = Instance(token)
-        try:
-            info = await self._run(
-                VBOX,
-                "dhcpserver",
-                "findlease",
-                "--network=" + lab.name,
-                "--mac-address=" + lab.mac,
-                timeout=3,
-            )
-        except LabPowerError:
-            return False
-        return bool(
-            re.search(r"(?<![\d.])" + re.escape(lab.address) + r"(?![\d.])", info)
-        )

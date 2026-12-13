@@ -25,6 +25,7 @@ class Machine:
     id: str
     name: str
     state: str
+    exit_code: int | None = None
 
 
 class LabPowerError(ValueError):
@@ -94,6 +95,10 @@ class LabPower:
         if result.error:
             raise _missing_program(args[0])
         if not result.success:
+            if args == ("VBoxManage", "--version"):
+                raise LabPowerError(
+                    "Could not start VBoxManage. Install or repair VirtualBox 7 on the Kerkov server."
+                )
             if args[0] == "docker":
                 # Only these read-only probes on known local Desktop pipes can
                 # signal a recoverable startup. Never retry a mutating command.
@@ -158,7 +163,7 @@ class LabPower:
                 *prefix,
                 "inspect",
                 "--format",
-                "{{.ID}} {{.Name}} {{.State.Status}} {{.HostConfig.AutoRemove}}",
+                "{{.ID}} {{.Name}} {{.State.Status}} {{.HostConfig.AutoRemove}} {{.State.ExitCode}}",
                 *group,
             )
             lines = output.splitlines()
@@ -166,9 +171,13 @@ class LabPower:
                 raise LabPowerError(_UNREADABLE)
             for key, line in zip(group, lines):
                 fields = line.split()
-                if len(fields) != 4 or fields[0] != key:
+                if (
+                    len(fields) != 5
+                    or fields[0] != key
+                    or not re.fullmatch(r"-?[0-9]{1,10}", fields[4])
+                ):
                     raise LabPowerError(_UNREADABLE)
-                _, name, status, remove = fields
+                _, name, status, remove, code = fields
                 state = {
                     "running": "running",
                     "exited": "stopped",
@@ -176,7 +185,8 @@ class LabPower:
                 }.get(status, "busy")
                 if remove != "false" or status == "dead":
                     state = "unavailable"
-                machines.append(Machine(key, name.removeprefix("/"), state))
+                exit_code = int(code) if status == "exited" else None
+                machines.append(Machine(key, name.removeprefix("/"), state, exit_code))
         return prefix, machines
 
     async def _vms(self, kind: str) -> dict[str, str]:

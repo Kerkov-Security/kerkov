@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
@@ -46,8 +47,14 @@ class LabControls:
     async def close(self) -> None:
         if self._task is not None:
             self.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
+            # Daphne may cancel disconnect while VBoxSVC is still cloning.
+            # Never forward that second cancellation into the rollback.
+            await asyncio.shield(asyncio.gather(self._task, return_exceptions=True))
             self._task = None
+
+    def _cancel_setup(self, task: asyncio.Task[None], request_id: str) -> None:
+        if task is self._task and self._setup_request == request_id:
+            self.cancel()
 
     def request(self, content: dict[str, Any], *, busy: bool) -> None:
         request_id = content.get("request_id")
@@ -62,12 +69,16 @@ class LabControls:
         elif content["type"] == "lab.cancel":
             # A late cancel must never cancel the next operation or finish an
             # in-progress inventory commit as though it had failed.
-            if self._setup_request == request_id and set(content) == {
+            if self._task is not None and set(content) == {
                 "request_id",
                 "context_id",
                 "type",
             }:
-                self.cancel()
+                # A back-to-back cancel can arrive before the setup task has
+                # entered its cancellation handler.
+                asyncio.get_running_loop().call_soon(
+                    self._cancel_setup, self._task, request_id
+                )
             return
         elif busy or (self._task is not None and not self._task.done()):
             detail = "Wait for the current operation to finish and try again."
@@ -101,9 +112,10 @@ class LabControls:
         except asyncio.CancelledError:
             if action not in ("setup", "start"):
                 raise
-            event, payload = "lab.error", {
-                "detail": "Setup canceled. Check any open Windows installer separately."
-            }
+            detail = "Setup canceled."
+            if os.name == "nt":
+                detail += " Check any open Windows installer separately."
+            event, payload = "lab.error", {"detail": detail}
         except TimeoutError:
             event, payload = "lab.error", {
                 "detail": "Lab operation timed out. Check My Labs before retrying."
@@ -156,12 +168,12 @@ class LabControls:
         ledger, kb = session.findings_ledger, session.knowledge_base
         if not ledger or not kb:
             raise LabPowerError("The engagement inventory is unavailable.")
-        if any(tag == key for key, _ in (await kb.lab_installations()).values()):
-            raise LabPowerError("This lab is already set up. Open it in My Labs.")
-        report = self._progress(content)
-        report("Checking local requirements…")
         self._setup_request = content["request_id"]
         try:
+            if any(tag == key for key, _ in (await kb.lab_installations()).values()):
+                raise LabPowerError("This lab is already set up. Open it in My Labs.")
+            report = self._progress(content)
+            report("Checking local requirements…")
             async with self.power.provision(entry, report) as (instance, ident):
                 self._setup_request = None
                 if (
@@ -330,8 +342,14 @@ class LabControls:
             else:
                 state = states.pop() if len(states) == 1 else "mixed"
             if entry_id in managed and provider == "virtualbox" and state == "running":
-                if not await self.power.has_lease(managed[entry_id][1]):
-                    detail = "Private IP reserved · DHCP lease not confirmed yet"
+                # Fixed assignments need not appear in VirtualBox's lease database.
+                detail = "VirtualBox · Private IP reserved by DHCP"
+            if entry_id in managed and provider == "docker" and state == "stopped":
+                code = present[0].exit_code
+                if code not in (None, 0, 143):  # SIGTERM is a normal Docker stop.
+                    detail = (
+                        f"Container exited with code {code}. Check its logs in Docker."
+                    )
             links.append(
                 {
                     "entry_id": entry_id,

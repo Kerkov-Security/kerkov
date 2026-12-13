@@ -223,6 +223,37 @@ def test_opening_another_lab_preserves_pending_vm_shutdown(dashboard: Page):
     assert len(sent(page, "lab.stop")) == 1
 
 
+def test_vm_shutdown_keeps_polling_while_the_guest_stops_services(dashboard: Page):
+    page = dashboard
+    page.clock.install()
+    vm = resource(8, entry={"kind": "ip", "value": "192.0.2.8", "tags": ["vulnhub"]})
+    link = {
+        "entry_id": vm["id"],
+        "provider": "virtualbox",
+        "managed": True,
+        "ids": VM,
+        "names": ["Training VM"],
+        "state": "running",
+    }
+    snapshot(page, [vm])
+    page.locator("#proving-ground-tab").click()
+    _status(page, link)
+    page.locator("[data-lab=stop]").click()
+    _done(page, "stop", vm, VM)
+    for _ in range(10):
+        _status(page, link)
+        expect(page.locator("#lab-power-status")).to_contain_text(
+            "Waiting for shutdown"
+        )
+        count = len(sent(page, "lab.status"))
+        page.clock.fast_forward(10000)
+        assert len(sent(page, "lab.status")) == count + 1
+    _status(page, {**link, "state": "stopped"})
+    expect(page.locator("[data-lab=start]")).to_be_enabled()
+    expect(page.locator("[data-lab=remove]")).to_be_enabled()
+    assert len(sent(page, "lab.stop")) == 1
+
+
 def test_missing_dependency_leaves_lab_editable_and_setup_retryable(dashboard: Page):
     page = dashboard
     page.locator("#proving-ground-tab").click()

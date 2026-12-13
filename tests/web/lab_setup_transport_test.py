@@ -75,7 +75,6 @@ async def test_setup_saves_inventory_link_and_private_ownership_together(
         "discover",
         AsyncMock(return_value=[Machine(ident, "Local lab", "running")]),
     )
-    monkeypatch.setattr(LabRuntime, "has_lease", AsyncMock(return_value=False))
     change = AsyncMock()
     monkeypatch.setattr(LabRuntime, "managed_change", change)
     async with _open(runtime, monkeypatch, vm) as (socket, web, fields):
@@ -105,7 +104,9 @@ async def test_setup_saves_inventory_link_and_private_ownership_together(
         assert LAB.token not in await web.findings_ledger.serialize()
         [link] = (await _request(socket, "status", ctx, "status"))["links"]
         assert link["managed"] and link["ids"] == [ident]
-        assert ("DHCP" in link["detail"]) is vm
+        assert link["detail"] == (
+            "VirtualBox · Private IP reserved by DHCP" if vm else ""
+        )
         await _request(socket, "setup", fields, "error")
         assert calls == [VM if vm else CONTAINER]
         selected = {
@@ -123,6 +124,37 @@ async def test_setup_saves_inventory_link_and_private_ownership_together(
         assert not await web.knowledge_base.lab_installations()
         assert not await web.knowledge_base.lab_bindings()
         assert not await web.findings_ledger.list()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [0, 1, 137, 143])
+async def test_managed_container_reports_failed_exits_without_showing_logs(
+    runtime, monkeypatch, code
+):
+    ident = "b" * 64
+
+    @asynccontextmanager
+    async def provision(self, entry, report):
+        yield LAB, ident
+
+    monkeypatch.setattr(LabRuntime, "provision", provision)
+    monkeypatch.setattr(
+        LabRuntime,
+        "discover",
+        AsyncMock(return_value=[Machine(ident, LAB.name, "stopped", code)]),
+    )
+    async with _open(runtime, monkeypatch) as (socket, _, fields):
+        await _request(socket, "setup", fields)
+        context = {"context_id": fields["context_id"]}
+        [link] = (await _request(socket, "status", context, "status"))["links"]
+        assert link["state"] == "stopped"
+        if code in (0, 143):
+            assert link["detail"] == ""
+        else:
+            assert (
+                link["detail"]
+                == f"Container exited with code {code}. Check its logs in Docker."
+            )
 
 
 @pytest.mark.asyncio
@@ -195,6 +227,64 @@ async def test_setup_cancel_is_correlated_and_does_not_hold_the_session(
         assert "cancel" in (await _until(socket, "lab.error"))["detail"]
         assert cleaned.is_set() and not web._lock.locked()
         assert not await web.findings_ledger.list()
+
+
+@pytest.mark.asyncio
+async def test_immediate_cancel_during_inventory_check_prevents_provisioning(
+    runtime, monkeypatch
+):
+    async with _open(runtime, monkeypatch) as (socket, web, fields):
+        web._apply_system_prompt_if_needed()
+        pending = asyncio.Event()
+        monkeypatch.setattr(web.knowledge_base, "lab_installations", pending.wait)
+        provision = AsyncMock()
+        monkeypatch.setattr(LabRuntime, "provision", provision)
+        request = {"type": "lab.setup", "request_id": "immediate", **fields}
+        cancel = {
+            "type": "lab.cancel",
+            "request_id": "immediate",
+            "context_id": fields["context_id"],
+        }
+        web.lab_controls.request(request, busy=False)
+        web.lab_controls.request(cancel, busy=False)
+        response = await _until(socket, "lab.error")
+        assert response["request_id"] == "immediate"
+        assert "canceled" in response["detail"]
+        provision.assert_not_called()
+        assert not web._lock.locked()
+
+
+@pytest.mark.asyncio
+async def test_disconnect_timeout_cannot_interrupt_setup_rollback(runtime, monkeypatch):
+    started, rolling_back = asyncio.Event(), asyncio.Event()
+    release, finished = asyncio.Event(), asyncio.Event()
+
+    @asynccontextmanager
+    async def provision(self, entry, report):
+        try:
+            started.set()
+            await asyncio.Event().wait()
+            yield LAB, "a" * 64
+        finally:
+            rolling_back.set()
+            await release.wait()
+            finished.set()
+
+    monkeypatch.setattr(LabRuntime, "provision", provision)
+    async with _open(runtime, monkeypatch) as (socket, web, fields):
+        await socket.send_json_to(
+            {"type": "lab.setup", "request_id": "closing", **fields}
+        )
+        await asyncio.wait_for(started.wait(), 2)
+        closing = asyncio.create_task(web.lab_controls.close())
+        await asyncio.wait_for(rolling_back.wait(), 2)
+        closing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await closing
+        release.set()
+        await web.lab_controls.close()
+        assert finished.is_set() and not web._lock.locked()
+        assert not await web.knowledge_base.lab_bindings()
 
 
 @pytest.mark.asyncio

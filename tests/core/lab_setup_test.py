@@ -85,6 +85,35 @@ def test_container_uses_local_daemon_an_internal_network_and_no_published_ports(
     assert commands[5][-2:] == ["start", CID]
 
 
+@pytest.mark.parametrize("jdk", [True, False])
+def test_activemq_uses_init_and_only_adjusts_the_affected_jdk(jdk):
+    image = "docker.io/vulhub/activemq:5.17.3"
+    lab_setup.docker_image.return_value = image
+    info = DIGEST + (" jdk11.0.16" if jdk else "")
+    host = _host("29", image, info, NET, CID, "", "true " + LAB.address)
+    asyncio.run(_setup(host, APP))
+    inspect, create = _commands(host)[2:5:2]
+    assert 'eq . "JAVA_VERSION=11.0.16"' in inspect[-2]
+    assert inspect[-1] == image and create[-1] == DIGEST
+    assert "--init" in create
+    assert ("--env" in create) is jdk
+    if jdk:
+        assert create[create.index("--env") + 1] == (
+            "JAVA_TOOL_OPTIONS=-XX:-UseContainerSupport -XX:ActiveProcessorCount=2 -XX:MaxRAM=2g"
+        )
+    assert create[create.index("--cpus") + 1] == "2"
+    assert create[create.index("--memory") + 1] == "2g"
+    assert "no-new-privileges=true" in create and "--publish" not in create
+
+
+@pytest.mark.parametrize("info", [DIGEST + " jdk11.0.16", DIGEST + " --privileged"])
+def test_unexpected_docker_inspect_output_cannot_change_create_options(info):
+    host = _host("29", IMAGE, info)
+    with pytest.raises(LabPowerError, match="image ID"):
+        asyncio.run(_setup(host, APP))
+    assert _commands(host)[-1][-2:] == ["{{.Id}}", IMAGE]
+
+
 @pytest.mark.parametrize("stage", ["network", "container"])
 def test_cancel_during_allocation_waits_for_the_new_id_then_rolls_back(stage):
     async def scenario():
@@ -122,7 +151,9 @@ def test_roll_back_new_container_if_registration_or_start_fails(failure):
         "exited": "false ",
     }[failure]
     host = _host("20.10", IMAGE, DIGEST, NET, CID, "", state, "", "")
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError, match="exited during startup" if failure == "exited" else None
+    ):
         asyncio.run(_setup(host, APP, fail=failure == "conflict"))
     remove, network = _commands(host)[-2:]
     assert remove[-4:] == ["rm", "--force", "--volumes", CID]
@@ -135,6 +166,14 @@ def test_unavailable_runtimes_prevent_disk_downloads_and_image_pulls():
         with pytest.raises(LabPowerError, match="Install"):
             asyncio.run(_setup(host, entry))
         assert len(_commands(host)) == 1
+    lab_setup.vm_disk.assert_not_called()
+
+
+def test_broken_virtualbox_launcher_reports_a_runtime_failure_before_download():
+    host = _host(CommandResult(127, stderr="private installation path"))
+    with pytest.raises(LabPowerError, match="repair VirtualBox 7") as exc:
+        asyncio.run(_setup(host, VM))
+    assert "private" not in str(exc.value)
     lab_setup.vm_disk.assert_not_called()
 
 
@@ -158,7 +197,7 @@ def test_one_setup_request_continues_through_install_and_start(
     if entry is APP:
         host = _host("20.10", IMAGE, DIGEST, NET, CID, "", "true " + LAB.address)
     else:
-        host = _host("7.2.22", *([""] * 8), VM_LINE)
+        host = _host("7.2.22", *([""] * 9), VM_LINE)
     results = host._runner.run.side_effect
     host._runner.run.side_effect = [MissingRuntime("missing"), *results]
     asyncio.run(_setup(host, entry))
@@ -177,7 +216,7 @@ def test_one_setup_request_continues_through_install_and_start(
 
 @pytest.mark.parametrize("version", ["7.0.20r1", "7.1.2", "7.2.0r1"])
 def test_vm_uses_a_new_machine_and_an_internal_network_with_a_dhcp_reservation(version):
-    host = _host(version, *([""] * 8), VM_LINE)
+    host = _host(version, *([""] * 9), VM_LINE)
     asyncio.run(_setup(host, VM))
     commands = _commands(host)
     assert commands[1][1] == "createvm" and LAB.token in commands[1]
@@ -190,23 +229,76 @@ def test_vm_uses_a_new_machine_and_an_internal_network_with_a_dhcp_reservation(v
     assert not any(
         set(cmd) & {"nat", "bridged", "hostonly", "sharedfolder"} for cmd in commands
     )
-    dhcp = commands[7]
+    assert commands[6] == ["VBoxManage", "closemedium", "disk", commands[4][3]]
+    assert commands[5][-1] == commands[4][4] == str(LAB.directory / "lab.vdi")
+    dhcp = commands[8]
     assert dhcp[1:3] == ["dhcpserver", "add"]
     assert "--fixed-address=" + LAB.address in dhcp
     assert "--network=" + LAB.name in dhcp
-    assert commands[8][1:] == ["startvm", LAB.token, "--type", "headless"]
-    assert asyncio.run(_host("IP Address: " + LAB.address).has_lease(LAB.token))
-    assert not asyncio.run(_host(CommandResult(1)).has_lease(LAB.token))
+    assert commands[9][1:] == ["startvm", LAB.token, "--type", "headless"]
 
 
 def test_vm_registration_failure_removes_only_new_instance():
-    host = _host("7.0.18", *([""] * 8), VM_LINE, VM_LINE, "", "", "")
+    host = _host("7.0.18", *([""] * 9), VM_LINE, VM_LINE, "", "", "")
     with pytest.raises(ValueError, match="conflict"):
         asyncio.run(_setup(host, VM, fail=True))
     power, unregister, remove = _commands(host)[-3:]
     assert power[1:] == ["controlvm", LAB.token, "poweroff"]
     assert unregister[1:] == ["unregistervm", LAB.token]
     assert remove[1:] == ["dhcpserver", "remove", "--network=" + LAB.name]
+
+
+@pytest.mark.parametrize("failure", ["clonemedium", "storageattach"])
+def test_failed_vm_setup_releases_staged_and_unattached_disks(failure):
+    host = _host()
+
+    async def respond(command, **kwargs):
+        if command[1] == failure:
+            return CommandResult(1)
+        return CommandResult(0, stdout="7.2.22" if command[1] == "--version" else "")
+
+    host._runner.run.side_effect = respond
+    with pytest.raises(LabPowerError):
+        asyncio.run(_setup(host, VM))
+    commands = _commands(host)
+    closed = [cmd[-1] for cmd in commands if cmd[1] == "closemedium"]
+    source, target = commands[4][3:5]
+    assert closed == ([target, source] if failure == "storageattach" else [source])
+    assert commands[-1] == ["VBoxManage", "unregistervm", LAB.token]
+    assert not any("--delete" in cmd for cmd in commands)
+
+
+def test_cancel_during_clone_settles_the_clone_before_releasing_media():
+    async def scenario():
+        host = _host()
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def respond(command, **kwargs):
+            if command[1] == "clonemedium":
+                started.set()
+                await finish.wait()
+            return CommandResult(
+                0, stdout="7.2.22" if command[1] == "--version" else ""
+            )
+
+        host._runner.run.side_effect = respond
+        task = asyncio.create_task(_setup(host, VM))
+        await asyncio.wait_for(started.wait(), 2)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert _commands(host)[-1][1] == "clonemedium"
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        commands = _commands(host)
+        source, target = commands[4][3:5]
+        assert commands[-3:] == [
+            ["VBoxManage", "closemedium", "disk", target],
+            ["VBoxManage", "closemedium", "disk", source],
+            ["VBoxManage", "unregistervm", LAB.token],
+        ]
+
+    asyncio.run(scenario())
 
 
 def test_virtualbox_will_not_remove_other_disks(tmp_path):
