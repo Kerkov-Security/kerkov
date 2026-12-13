@@ -122,6 +122,15 @@ def require_sdk() -> None:
         ) from exc
 
 
+def preload_sdk() -> None:
+    """Import the SDK if it is installed; `require_sdk` reports it if not."""
+    try:
+        import mcp  # noqa: F401
+        import mcp.client.stdio  # noqa: F401
+    except ImportError:
+        pass
+
+
 def server_log_path(server_key: str) -> Path:
     """Where a stdio server's stderr goes, so it never draws over the prompt."""
     return logging_dir() / "mcp" / f"{server_key}.log"

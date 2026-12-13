@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 import httpx
 
+from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.providers.model_catalog import ModelCatalogError, fetch_model_ids
@@ -84,6 +85,7 @@ class OllamaProvider(BaseLLMProvider):
         async with httpx.AsyncClient(
             base_url=self.base_url,
             timeout=self.timeout_seconds,
+            verify=await shared_tls_context(),
         ) as client:
             if streaming:
                 async with client.stream("POST", "/api/chat", json=payload) as response:
@@ -229,6 +231,7 @@ class OllamaProvider(BaseLLMProvider):
             async with httpx.AsyncClient(
                 base_url=self.base_url,
                 timeout=self.timeout_seconds,
+                verify=await shared_tls_context(),
             ) as client:
                 response = await client.post("/api/show", json={"name": self.model})
                 response.raise_for_status()

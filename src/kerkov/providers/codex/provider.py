@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 import httpx
 
 from kerkov.core.config_manager import ConfigManager
+from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.providers.codex.auth import (
@@ -151,7 +152,9 @@ class CodexProvider(BaseLLMProvider):
         argument_buffers: Dict[str, str] = {}
         completed_response: Optional[Dict[str, Any]] = None
 
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+        async with httpx.AsyncClient(
+            timeout=self.timeout_seconds, verify=await shared_tls_context()
+        ) as client:
             has_retried_after_refresh = False
             while True:
                 headers = self._build_headers()

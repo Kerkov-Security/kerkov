@@ -2,6 +2,7 @@ from typing import List, Optional
 
 import httpx
 
+from kerkov.core.tls import shared_tls_context
 from kerkov.core.websearch.search_backend import SearchBackend, SearchResult
 
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
@@ -33,7 +34,9 @@ class TavilyBackend(SearchBackend):
 
         headers = {"Authorization": f"Bearer {self._api_key}"}
 
-        async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
+        async with httpx.AsyncClient(
+            timeout=self._timeout_seconds, verify=await shared_tls_context()
+        ) as client:
             response = await client.post(
                 TAVILY_SEARCH_URL, json=payload, headers=headers
             )
