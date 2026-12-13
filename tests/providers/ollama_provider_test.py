@@ -1,12 +1,21 @@
 """Selected Ollama models must support chat before a provider is installed."""
 
+import asyncio
 import json
 
 import httpx
 import pytest
 
+from kerkov.core.config_manager import (
+    USER_SETTINGS_FILE_ENV_VAR,
+    ConfigManager,
+    load_config,
+)
+from kerkov.models.basic_models import Message
+from kerkov.providers import create_provider_from_name
 from kerkov.providers.model_catalog import ModelCatalogError
 from kerkov.providers.ollama_provider import OllamaProvider
+from kerkov.tools.tool_suite import ToolSuite
 
 
 def _mock_server(monkeypatch, handler):
@@ -208,3 +217,96 @@ def test_ledger_stays_high_without_a_verified_prefix_cache():
     provider = OllamaProvider("http://localhost:11434", "selected-model")
 
     assert provider.caches_prompt_prefix is False
+
+
+_REPLY = {"message": {"role": "assistant", "content": "ok"}, "done": True}
+_OVERFLOW = "the input length exceeds the context length"
+
+
+def _mock_chat_server(monkeypatch, *, model_window=131072, chat=None):
+    """Serve model metadata and chat replies, returning the chat payloads seen."""
+    client_type = httpx.AsyncClient
+    payloads = []
+
+    def respond(request):
+        if request.url.path == "/api/show":
+            if model_window is None:
+                return httpx.Response(500)
+            return httpx.Response(
+                200, json={"model_info": {"llama.context_length": model_window}}
+            )
+        assert request.url.path == "/api/chat"
+        payloads.append(json.loads(request.content))
+        return chat or httpx.Response(200, json=_REPLY)
+
+    monkeypatch.setattr(
+        "kerkov.providers.ollama_provider.httpx.AsyncClient",
+        lambda **kwargs: client_type(**kwargs, transport=httpx.MockTransport(respond)),
+    )
+    return payloads
+
+
+def _complete(provider, *, streaming=False, **kwargs):
+    on_delta = (lambda _text: None) if streaming else None
+    return asyncio.run(
+        provider.complete(
+            [Message(role="user", content="go")], on_delta=on_delta, **kwargs
+        )
+    )
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_chat_sends_every_tool_and_refuses_silent_truncation(monkeypatch, streaming):
+    payloads = _mock_chat_server(monkeypatch)
+    tools = ToolSuite.get_tools(config=ConfigManager())
+
+    _complete(
+        OllamaProvider("http://localhost:11434", "m"), streaming=streaming, tools=tools
+    )
+
+    (payload,) = payloads
+    assert [tool["function"]["name"] for tool in payload["tools"]] == [
+        tool.name for tool in tools
+    ]
+    assert payload["options"]["num_ctx"] == 32768
+    assert payload["truncate"] is False
+
+
+@pytest.mark.parametrize(
+    "model_window, expected", [(131072, 16384), (8192, 8192), (None, 16384)]
+)
+def test_reported_window_is_the_one_requested(monkeypatch, model_window, expected):
+    payloads = _mock_chat_server(monkeypatch, model_window=model_window)
+    provider = OllamaProvider("http://localhost:11434", "m", num_ctx=16384)
+
+    _complete(provider)
+
+    assert payloads[0]["options"]["num_ctx"] == expected
+    assert asyncio.run(provider.get_max_context_tokens()) == expected
+
+
+def test_configured_window_reaches_the_provider(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(tmp_path / "settings.json"))
+    monkeypatch.setenv("OLLAMA_NUM_CTX", "65536")
+    payloads = _mock_chat_server(monkeypatch)
+
+    config = load_config(env_file=str(tmp_path / "missing.env"))
+    _complete(create_provider_from_name(config, "ollama"))
+
+    assert payloads[0]["options"]["num_ctx"] == 65536
+
+
+@pytest.mark.parametrize(
+    "streaming, chat",
+    [
+        (False, httpx.Response(400, json={"error": _OVERFLOW})),
+        (True, httpx.Response(400, json={"error": _OVERFLOW})),
+        (True, httpx.Response(200, text=json.dumps({"error": _OVERFLOW}) + "\n")),
+    ],
+)
+def test_oversized_prompt_error_names_the_setting(monkeypatch, streaming, chat):
+    _mock_chat_server(monkeypatch, chat=chat)
+
+    with pytest.raises(ValueError, match=r"32,768-token context.*OLLAMA_NUM_CTX"):
+        _complete(OllamaProvider("http://localhost:11434", "m"), streaming=streaming)

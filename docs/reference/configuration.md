@@ -51,6 +51,7 @@ only saved keys are shared. New sessions prefer environment keys over stored key
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek API endpoint. |
 | `OPENAI_API_KEY` | _(unset)_ | OpenAI key, recognized as a stored credential. |
 | `OLLAMA_BASE` | `http://localhost:11434` | Base URL of your local Ollama server. |
+| `OLLAMA_NUM_CTX` | `32768` | Context window Kerkov requests from Ollama, capped at the model's maximum. Overrides the server's `OLLAMA_CONTEXT_LENGTH` and a Modelfile's `num_ctx`. |
 
 ### Codex OAuth
 

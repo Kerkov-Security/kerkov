@@ -24,6 +24,7 @@ from kerkov.core.project_paths import bundled_asset_path, resolve_project_dir
 
 DEFAULT_CODEX_CONFIG_PATH = "config/codex.json"
 DEFAULT_CODEX_STATE_PATH = "data/providers/codex/auth.json"
+DEFAULT_OLLAMA_NUM_CTX = 32768
 DEFAULT_USER_SETTINGS_PATH = "~/.kerkov/settings.json"
 USER_SETTINGS_FILE_ENV_VAR = "KERKOV_SETTINGS_FILE"
 _USER_SETTINGS_LOCK = threading.RLock()
@@ -122,6 +123,7 @@ class ConfigManager(BaseModel):
         "https://api.deepseek.com", alias="DEEPSEEK_BASE_URL"
     )
     ollama_base: Optional[str] = Field("http://localhost:11434", alias="OLLAMA_BASE")
+    ollama_num_ctx: int = Field(DEFAULT_OLLAMA_NUM_CTX, alias="OLLAMA_NUM_CTX", gt=0)
     codex_access_token: Optional[str] = Field(None)
     codex_oauth_client_id: Optional[str] = Field(None)
     codex_oauth_client_secret: Optional[str] = Field(None)
@@ -460,6 +462,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "DEEPSEEK_API_KEY",
             "DEEPSEEK_BASE_URL",
             "OLLAMA_BASE",
+            "OLLAMA_NUM_CTX",
             "LLM_PROVIDER",
             "DEFAULT_ANTHROPIC_MODEL",
             "DEFAULT_GEMINI_MODEL",

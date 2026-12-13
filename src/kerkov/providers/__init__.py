@@ -106,6 +106,7 @@ def _create_provider(
             base_url=config.ollama_base,
             model=config.default_ollama_model,
             timeout_seconds=config.max_timeout_seconds,
+            num_ctx=config.ollama_num_ctx,
         )
 
     if provider_name in ("nvidia", "nim", "nvidia-nim"):
