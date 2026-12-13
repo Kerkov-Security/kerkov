@@ -85,7 +85,7 @@ const inventoryPanel = new InventoryPanel({
     // A hidden stream ignores scrollTop, so catch up on output and resizes from while it was away.
     if (view === "conversation" && followingLatest) scrollToLatest();
     if (view === "network") networkMap.show();
-    if (view === "proving-ground") inventoryPanel.provingGround.power.refresh();
+    if (view === "proving-ground" || view === "network") inventoryPanel.provingGround.power.refresh();
     if (view === "scripts") scriptsPanel.show();
     if (view === "browser") browserPanel.show();
   },
@@ -94,6 +94,11 @@ const inventoryPanel = new InventoryPanel({
     networkMap.setState({ connected: socketIsOpen() && sessionReady, canWrite: inventoryPanel.canWrite() });
   },
   onStatus: (detail) => networkMap.setStatus(detail),
+  onLabStatus: (links) => networkMap.setLabs(links),
+  showLab: (id) => {
+    inventoryPanel.showView("network");
+    networkMap.showLab(id);
+  },
   useInConversation: (entry, instruction) => {
     const resource = entry.entry;
     const role = entry.section === "assets" ? "asset" : "target";
@@ -132,7 +137,10 @@ const providerPanel = new ProviderPanel({
 });
 
 const networkMap = new NetworkMap({
-  refresh: () => inventoryPanel.refresh(),
+  refresh: () => {
+    inventoryPanel.refresh();
+    inventoryPanel.provingGround.power.refresh();
+  },
   openResource: (id) => {
     inventoryPanel.showView("inventory");
     if (!inventoryPanel.editing) inventoryPanel.profile.openResource(id);

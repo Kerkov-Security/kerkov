@@ -1,6 +1,6 @@
 /* The engagement ledger is authoritative; resource values are always plain text. */
 class InventoryPanel {
-  constructor({ send, requestId, useInConversation, startWorkflow, appendComplianceCard, onPendingChange, onViewChange, onSnapshot = () => {}, onStatus = () => {} }) {
+  constructor({ send, requestId, useInConversation, startWorkflow, appendComplianceCard, onPendingChange, onViewChange, onSnapshot = () => {}, onStatus = () => {}, onLabStatus = () => {}, showLab = () => {} }) {
     this.send = send;
     this.requestId = requestId;
     this.useInConversation = useInConversation;
@@ -10,6 +10,8 @@ class InventoryPanel {
     this.onViewChange = onViewChange;
     this.onSnapshot = onSnapshot;
     this.onStatus = onStatus;
+    this.onLabStatus = onLabStatus;
+    this.showLab = showLab;
     this.views = ["conversation", "inventory", "network", "compliance", "ctf", "proving-ground", "scripts", "browser", "engagement", "settings"];
     this.entries = new Map();
     this.rows = new Map();
@@ -109,6 +111,14 @@ class InventoryPanel {
     this.profile = new ResourceProfile(this);
     this.compliance = new HostCompliance(this);
     this.provingGround = new ProvingGroundPanel(this);
+    this.syncSwitches = document.querySelectorAll(".inventory-sync input");
+    for (const input of this.syncSwitches) {
+      input.addEventListener("change", () => {
+        for (const other of this.syncSwitches) other.checked = input.checked;
+        this.scheduleSync();
+      });
+    }
+    document.addEventListener("visibilitychange", () => this.scheduleSync());
     document.getElementById("inventory-profile-open").addEventListener("click", () => this.profile.openResource(this.selectedId));
   }
 
@@ -135,12 +145,26 @@ class InventoryPanel {
     }
     if (focusTab) this.el(`${view}-tab`).focus();
     if (["inventory", "network", "compliance", "proving-ground"].includes(view)) this.refresh();
+    this.scheduleSync();
     this.onViewChange(view);
+  }
+
+  scheduleSync() {
+    clearInterval(this.syncTimer);
+    if (!this.syncSwitches[0]?.checked || document.hidden || !this.connected ||
+        !["inventory", "network", "proving-ground"].includes(this.view)) return;
+    this.syncTimer = setInterval(() => {
+      const power = this.provingGround.power;
+      if (this.editing || this.saving || this.busy || power.picker.open || power.pending || power.transitions.size) return;
+      if (!this.listRequest && this.refreshTimer === null) this.refresh();
+      power.refresh(true);
+    }, 15000);
   }
 
   setState({ connected, busy }) {
     const wasConnected = this.connected;
     this.connected = connected;
+    if (connected !== wasConnected) this.scheduleSync();
     this.hasConnected ||= connected;
     this.busy = busy;
     if (!connected && wasConnected) {

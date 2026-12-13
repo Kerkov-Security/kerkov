@@ -34,6 +34,7 @@ class LabControls {
       button.addEventListener("click", () => {
         const item = this.inventory.entries.get(id);
         const action = button.dataset.lab;
+        if (action === "map") return this.inventory.showLab(id);
         this.request(action, item, action === "options" ? null : this.links.get(id)?.ids);
       });
     }
@@ -45,6 +46,7 @@ class LabControls {
     this.pending = this.revision = null;
     this.transitions.clear();
     this.links.clear();
+    this.inventory.onLabStatus(this.links);
     this.enabled = null;
     this.status.textContent = "";
     this.picker.close();
@@ -60,6 +62,7 @@ class LabControls {
     const revision = JSON.stringify(Array.from(this.rows.keys(), id => [id, this.inventory.entries.get(id).updated_at]));
     if (this.revision === revision) return;
     this.revision = revision;
+    if (this.links.size) this.inventory.onLabStatus(new Map());
     if (this.picker.open) this.picker.close();
     this.refresh();
   }
@@ -77,9 +80,9 @@ class LabControls {
     }
   }
 
-  refresh() {
-    if (this.inventory.view === "proving-ground" && this.rows.size && !this.pending) {
-      this.request("status");
+  refresh(quiet = false) {
+    if (["proving-ground", "network"].includes(this.inventory.view) && this.rows.size && !this.pending) {
+      this.request("status", null, null, quiet);
     }
   }
 
@@ -90,7 +93,7 @@ class LabControls {
     }
   }
 
-  request(action, item, ids) {
+  request(action, item, ids, quiet = false) {
     const inv = this.inventory;
     if (!inv.connected || this.pending || !inv.contextId) return;
     if (action !== "status" && (!inv.canWrite() || inv.editing || !item)) return;
@@ -106,7 +109,7 @@ class LabControls {
       options: "Looking for local machines…", start: "Starting lab…", stop: "Stopping lab…",
       link: "Linking machines…", unlink: "Removing link…", status: "Checking local status…",
     };
-    if (!this.transitions.size || action !== "status") this.status.textContent = messages[action];
+    if (!quiet && (!this.transitions.size || action !== "status")) this.status.textContent = messages[action];
     inv.onPendingChange();
     if (!inv.send(request)) return this.fail("Could not reach the console. Reconnect and refresh status.");
     this.timer = setTimeout(() => this.fail("No response. Refresh status before retrying."), 65000);
@@ -171,6 +174,7 @@ class LabControls {
   }
 
   render() {
+    this.inventory.onLabStatus(this.enabled ? this.links : new Map());
     for (const [id, row] of this.rows) {
       const item = this.inventory.entries.get(id).entry;
       const link = this.links.get(id);
@@ -183,6 +187,7 @@ class LabControls {
       button("unlink").hidden = !link;
       button("start").hidden = !["stopped", "mixed"].includes(link?.state);
       button("stop").hidden = !["running", "mixed"].includes(link?.state);
+      button("map").hidden = button("stop").hidden || item.kind === "repository";
       const state = panel.querySelector(".lab-state");
       state.hidden = !link;
       if (link) {

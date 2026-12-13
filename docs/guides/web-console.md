@@ -271,6 +271,19 @@ must already exist on the computer running the Kerkov server.
    again after the request. A partly running group offers both actions.
    **Refresh status** checks for changes made outside Kerkov.
 
+The **Map ↗** shortcut on a running lab opens its saved address in
+**Network map**. The card shows **LAB RUNNING** or **LAB PARTIAL** for a
+partly running group. Selecting it shows the linked machine names. When
+you stop or unlink the lab, the running label clears. Saved resources and
+connection records remain in the engagement.
+
+Turn on **Auto-sync** in **My Labs**, **Assets & targets** or **Network map**
+to refresh this engagement's inventory every 15 seconds. The same switch
+applies to all three views for this browser session. Proving Ground and the
+map also refresh linked machine states. Sync pauses in other views, in a
+hidden tab and during edits or pending operations. It never imports other
+machines or changes their power state.
+
 VirtualBox starts the VM headlessly. **Stop** requests a graceful shutdown.
 If the guest ignores the request, check it in VirtualBox. Docker controls
 use the local Docker socket or named pipe. Containers configured to remove
@@ -850,9 +863,11 @@ last-known running/stopped/removed state, readiness basis, timestamp, and log
 artifact path. Saved endpoints link to their resource profiles for context,
 findings, and **Investigate**.
 Port mappings are not access routes and do not create observed-route arrows.
-Docker state refreshes when the lifecycle tool runs startup, status, or shutdown;
-changes made outside Kerkov require a new status call. Existing labs started
-before this feature need a status call in their engagement to populate the map.
+The Docker lifecycle tool updates recorded container and port observations
+during startup, status or shutdown. Run its status action again to update
+those observations after external changes. [My Labs](#starting-and-stopping-a-saved-lab)
+also shows live power state on the saved host card. That indicator uses the
+linked machine IDs and makes no claim about ports, services or connectivity.
 
 
 The **Network map** tab groups saved URLs and domains by their exact normalized

@@ -205,6 +205,8 @@
 .network-node-name { fill: var(--text); font: 500 12px Arial, Helvetica, sans-serif; pointer-events: none; }
 .network-node-value { fill: var(--muted); font: 10px var(--mono); pointer-events: none; }
 .network-node-kind { fill: var(--muted); font: 9px var(--mono); letter-spacing: 0.09em; text-transform: uppercase; pointer-events: none; }
+.network-node[data-lab-state="running"] .network-node-kind { fill: var(--success); }
+.network-node[data-lab-state="mixed"] .network-node-kind { fill: var(--warning); }
 .network-node .network-role-asset { fill: var(--success); }
 .network-node .network-role-target { fill: var(--warning); }
 .network-node text.network-role-asset, .network-node text.network-role-target { font: 9px var(--mono); pointer-events: none; }

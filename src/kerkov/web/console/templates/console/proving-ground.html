@@ -30,6 +30,7 @@
 <section id="vh-saved" aria-labelledby="lab-list-title" hidden>
   <div class="lab-actions lab-list-header">
     <h3 id="lab-list-title">My Labs</h3>
+    {% include "console/inventory-sync.html" %}
     <button id="lab-refresh" class="inventory-link" type="button">Refresh status</button>
   </div>
   <p id="lab-power-status" class="inventory-hint" role="status"></p>
@@ -46,6 +47,7 @@
       <button type="button" class="inventory-button" data-lab="options">Link machine</button>
       <button type="button" class="inventory-button inventory-primary" data-lab="start">Start</button>
       <button type="button" class="inventory-button" data-lab="stop">Stop</button>
+      <button type="button" class="inventory-link" data-lab="map" aria-label="View on Network Map">Map ↗</button>
       <button type="button" class="inventory-link" data-lab="unlink">Unlink</button>
     </div>
   </div>

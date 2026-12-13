@@ -44,7 +44,7 @@
   gap: 6px;
 }
 
-.lab-list-header { justify-content: space-between; }
+.lab-list-header { justify-content: space-between; gap: 14px; }
 #lab-power-status { margin: 0 0 10px; }
 #lab-power-status:empty { display: none; }
 
@@ -71,7 +71,7 @@
 }
 
 .lab-power {
-  flex: 0 1 290px;
+  flex: 0 1 326px;
   display: flex;
   justify-content: flex-end;
   align-items: center;
@@ -104,10 +104,20 @@
 .lab-state:is([data-state="mixed"], [data-state="unavailable"]) .lab-state-label { color: var(--warning); }
 .lab-machine-names { font-size: 11px; line-height: 1.4; }
 .lab-power .inventory-link { color: var(--muted); }
+.lab-power [data-lab="map"] { color: var(--accent); }
 .lab-power .inventory-button { min-width: 60px; }
 
 @media (max-width: 900px) {
   .lab-power { flex-basis: 100%; border-top: 1px solid var(--soft-line); }
+}
+
+@media (max-width: 460px) {
+  .lab-list-header { gap: 4px 12px; margin-bottom: 10px; }
+  .lab-list-header h3 { flex-basis: 100%; }
+  .lab-list-header .inventory-sync { margin-left: 0; }
+  .lab-power { justify-content: flex-start; gap: 8px 14px; }
+  .lab-state { flex-basis: 100%; }
+  .lab-power [data-lab="unlink"] { margin-left: auto; }
 }
 
 #lab-picker {

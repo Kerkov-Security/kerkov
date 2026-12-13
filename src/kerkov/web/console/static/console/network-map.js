@@ -8,6 +8,7 @@ class NetworkMap {
     this.openResource = openResource;
     this.addResource = addResource;
     this.nodes = new Map();
+    this.labs = new Map();
     this.hosts = new Map();
     this.bundles = [];
     this.edges = [];
@@ -101,6 +102,8 @@ class NetworkMap {
       const pending = this.pendingSnapshot;
       this.pendingSnapshot = null;
       if (pending) this.receiveSnapshot(pending);
+      else if (this.labsChanged) this.render();
+      this.labsChanged = false;
     };
     this.svg.addEventListener("pointerup", (event) => {
       if (this.drag?.id === event.pointerId) {
@@ -178,6 +181,7 @@ class NetworkMap {
     if (this.drag) { this.pendingSnapshot = payload; return; }
     const contextId = payload?.context_id ?? null;
     if (this.contextId !== contextId) {
+      this.labs.clear();
       this.clearFilters();
       this.selected = null;
       this.layoutKey = null;
@@ -225,6 +229,26 @@ class NetworkMap {
   }
 
   show() { if (this.needsFit) window.requestAnimationFrame(() => this.fit()); }
+
+  setLabs(links) {
+    const active = new Map([...links].filter(([, link]) => ["running", "mixed"].includes(link.state)));
+    if (!this.labs.size && !active.size) return;
+    this.labs = active;
+    if (this.drag) this.labsChanged = true;
+    else this.render();
+  }
+
+  showLab(entryId) {
+    const host = [...this.hosts.values()].find(item => item.labs?.some(lab => lab.entry_id === entryId));
+    if (!host) return;
+    if (!this.positions.has(host.id)) {
+      this.clearFilters();
+      this.render(true);
+    }
+    this.select({ type: "node", id: host.id });
+    const card = Array.from(this.el("network-nodes").children).find(node => node.dataset.nodeId === host.id);
+    card?.focus({ preventScroll: true });
+  }
 
   name(node) { return node.records.find((record) => record.name)?.name || node.value; }
 
@@ -384,7 +408,7 @@ class NetworkMap {
   }
 
   filteredNodes() {
-    const matches = [...this.hosts.values()].filter((host) => !host.hidden &&
+    const matches = [...this.hosts.values()].filter((host) => (!host.hidden || host.labs.length) &&
       [...host.members, ...host.dns.map((item) => item.node), ...host.repositories.map((item) => item.node)]
         .some((node) => this.matches(node)));
     const ids = new Set(matches.map((host) => host.id)), origin = this.el("network-origin").value;
@@ -446,6 +470,17 @@ class NetworkMap {
   }
 
   render(forceFit = false) {
+    // A power state belongs to a saved entry, never to a DNS neighbour or route.
+    for (const host of this.hosts.values()) {
+      host.labs = [];
+      if (host.kind !== "host" || !this.labs.size) continue;
+      for (const member of host.members) {
+        for (const record of member.records) {
+          const lab = this.labs.get(record.entry_id);
+          if (lab) host.labs.push({ ...lab, name: record.name || member.value });
+        }
+      }
+    }
     const { nodes, matchingIds } = this.filteredNodes(), ids = new Set(nodes.map((node) => node.id));
     const origin = this.el("network-origin").value;
     // Contextual sources do not become matching destinations of other routes.
@@ -464,7 +499,7 @@ class NetworkMap {
     for (const edge of this.visibleEdges) this.drawEdge(edge);
     this.updateRouteHitAreas();
     for (const node of nodes) this.drawNode(node);
-    const total = [...this.hosts.values()].filter((host) => !host.hidden && host.kind !== "vantage").length;
+    const total = [...this.hosts.values()].filter((host) => (!host.hidden || host.labs.length) && host.kind !== "vantage").length;
     this.el("network-node-count").textContent = total;
     this.el("network-edge-count").textContent = this.bundles.length;
     const entityLabel = [...this.hosts.values()].some((host) => host.kind === "container") ? "hosts / containers" : "hosts";
@@ -559,14 +594,17 @@ class NetworkMap {
 
   drawNode(node) {
     const position = this.positions.get(node.id), status = this.routeStatus(node);
+    const labs = node.labs;
+    const labState = labs.length ? (labs.some(lab => lab.state === "mixed") ? "LAB PARTIAL" : "LAB RUNNING") : "";
+    const labNames = labs.map(lab => lab.name).join(", ");
     const urls = node.members.filter((member) => member.kind === "url");
     const addresses = [...new Set(node.dns.map((item) => item.node.value))];
     const group = this.svgElement("g", { class: `network-node kind-${node.kind}`,
       transform: `translate(${position.x} ${position.y})`, "data-node-id": node.id,
-      role: "button", tabindex: 0, "aria-label": [node.value, node.kind === "vantage" ? "origin" : node.kind === "container" ? "container" : "host", node.roles.join(" and "), status].filter(Boolean).join(", "),
+      role: "button", tabindex: 0, "aria-label": [node.value, node.kind === "vantage" ? "origin" : node.kind === "container" ? "container" : "host", node.roles.join(" and "), labState, labNames, status].filter(Boolean).join(", "),
       "aria-pressed": "false" });
     const recorded = this.ledgerServices(node);
-    group.append(this.svgElement("title", {}, [node.value, status, ...recorded.map((service) => this.serviceText(service))].join("\n")));
+    group.append(this.svgElement("title", {}, [node.value, labState, labNames, status, ...recorded.map((service) => this.serviceText(service))].filter(Boolean).join("\n")));
     group.append(this.svgElement("rect", { width: 236, height: 112, rx: 6, class: "network-node-card" }));
     const icon = this.svgElement("g", { class: "network-node-icon", transform: "translate(15 11)", "aria-hidden": "true" });
     const icons = {
@@ -576,7 +614,9 @@ class NetworkMap {
     };
     icon.append(this.svgElement("path", { d: icons[node.kind] || icons.host }));
     group.append(icon);
-    group.append(this.svgElement("text", { x: 37, y: 22, class: "network-node-kind" }, node.kind === "vantage" ? "ORIGIN" : node.kind === "container" ? "CONTAINER" : "HOST"));
+    if (labState) group.dataset.labState = labs.some(lab => lab.state === "mixed") ? "mixed" : "running";
+    const kind = node.kind === "vantage" ? "ORIGIN" : node.kind === "container" ? "CONTAINER" : "HOST";
+    group.append(this.svgElement("text", { x: 37, y: 22, class: "network-node-kind" }, labState || kind));
     node.roles.filter((role) => ["asset", "target"].includes(role)).forEach((role, index) => {
       group.append(this.svgElement("circle", { cx: 121 + index * 55, cy: 18, r: 2.5, class: `network-role-${role}` }));
       group.append(this.svgElement("text", { x: 128 + index * 55, y: 22, class: `network-node-role network-role-${role}` }, role));
@@ -590,7 +630,7 @@ class NetworkMap {
       : !urls.length && !addresses.length
         ? (serviceCount ? `${serviceCount} ${serviceCount === 1 ? "service" : "services"}` : [...new Set(node.members.map((member) => this.kinds[member.kind]))].join(" · "))
       : `${serviceCount ? `${serviceCount} ${serviceCount === 1 ? "service" : "services"} · ` : ""}${urls.length} ${urls.length === 1 ? "URL" : "URLs"}${addresses.length ? ` · ${addresses.length === 1 ? addresses[0] : `${addresses.length} DNS addresses`}` : ""}`;
-    group.append(this.svgElement("text", { x: 15, y: 66, class: "network-node-value" }, this.clipped(summary, 32)));
+    group.append(this.svgElement("text", { x: 15, y: 66, class: "network-node-value" }, this.clipped(labNames || summary, 32)));
     group.append(this.svgElement("line", { x1: 15, y1: 78, x2: 221, y2: 78, class: "network-node-divider" }));
     group.append(this.svgElement("text", { x: 15, y: 97, class: `network-node-status${(node.kind === "container" && !node.container.ready) || status.startsWith("No ") || status === "Declared · unverified" || status === "Connection origin" || status === "Published port origin" ? " is-unknown" : ""}` }, status));
     this.activate(group, { type: "node", id: node.id });
@@ -775,6 +815,9 @@ class NetworkMap {
         item.append(this.element("p", "inventory-hint", `Ledger host #${record.entry_id}`));
         continue;
       }
+      if (record.name && record.name !== this.name(node)) {
+        item.append(this.element("strong", "", record.name));
+      }
       for (const [label, value] of [["Environment", record.environment], ["Tags", record.tags?.join(", ")], ["Notes", record.notes]]) {
         if (value) item.append(this.element("p", "network-resource-value resource-notes", `${record.role} · ${label}: ${value}`));
       }
@@ -867,6 +910,19 @@ class NetworkMap {
       const roles = this.element("div", "network-detail-roles");
       for (const role of host.roles) roles.append(this.element("span", `network-badge network-role-${role}`, role));
       details.append(roles);
+      if (host.labs.length) {
+        const labs = this.section("PROVING GROUND");
+        for (const lab of host.labs) {
+          const item = this.element("div", "network-connection");
+          const provider = lab.provider === "docker" ? "Docker" : "VirtualBox";
+          const state = lab.state === "mixed" ? "Partly running" : "Running";
+          item.append(this.element("strong", "", lab.name),
+            this.element("p", "network-resource-value", provider + " · " + state),
+            this.element("p", "inventory-hint", lab.names.join(", ")));
+          labs.append(item);
+        }
+        details.append(labs);
+      }
       const status = this.routeStatus(host);
       details.append(this.element("p", "network-route-status", status));
       if (status === "No recorded route" || status === "No matching route") {

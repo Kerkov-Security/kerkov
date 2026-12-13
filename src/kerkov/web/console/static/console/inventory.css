@@ -108,6 +108,20 @@
   border-bottom: 1px solid var(--soft-line);
 }
 
+.inventory-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.inventory-sync span { font: 10px var(--mono); }
+.inventory-sync input { accent-color: var(--accent); margin: 0; }
+.inventory-header .inventory-sync, .lab-list-header .inventory-sync { margin-left: auto; }
+
 .inventory-status {
   flex-shrink: 0;
   padding: 11px 26px;
