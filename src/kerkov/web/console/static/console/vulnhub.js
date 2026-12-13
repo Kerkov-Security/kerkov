@@ -1,6 +1,7 @@
 class VulnHubPanel {
   constructor(inventory) {
     this.inventory = inventory;
+    this.rows = new Map();
     const { send, requestId } = inventory;
     this.send = send;
     this.requestId = requestId;
@@ -37,7 +38,7 @@ class VulnHubPanel {
     this.el("next").addEventListener("click", () => this.search(this.results.page + 1));
     this.el("back").addEventListener("click", () => {
       this.showList();
-      this.lastRow.focus();
+      (this.lastRow.disabled ? this.query : this.lastRow).focus();
     });
   }
 
@@ -64,6 +65,7 @@ class VulnHubPanel {
     this.inventory.showView("inventory", false);
     this.inventory.openForm(entry, {
       kind: "ip", defaults: { name: machine?.name, environment: "Lab", tags },
+      createOnly: !entry,
       onSaved: () => {
         if (this.inventory.view === "inventory") this.inventory.showView("proving-ground");
       },
@@ -72,18 +74,27 @@ class VulnHubPanel {
 
   snapshot() {
     const list = this.el("machines");
-    list.replaceChildren();
-    for (const item of this.inventory.entries.values()) {
+    for (const [id, row] of this.rows) {
+      if (!this.inventory.entries.get(id)?.entry.tags?.includes("vulnhub")) {
+        row.remove();
+        this.rows.delete(id);
+      }
+    }
+    for (const [id, item] of this.inventory.entries) {
       const { tags, name, value } = item.entry;
       if (!tags?.includes("vulnhub")) continue;
-      const edit = document.createElement("button");
-      edit.className = "inventory-button";
+      let edit = this.rows.get(id);
+      if (!edit) {
+        edit = document.createElement("button");
+        edit.className = "inventory-button";
+        edit.addEventListener("click", () => this.edit(this.inventory.entries.get(id)));
+        this.rows.set(id, edit);
+        list.append(edit);
+      }
       edit.textContent = name ? name + " · " + value : value;
       const status = document.createElement("span");
       status.textContent = this.progressLabel(tags.find(tag => this.progressLabel(tag))) || "Untracked";
       edit.append(status);
-      edit.addEventListener("click", () => this.edit(item));
-      list.append(edit);
     }
     this.el("saved").hidden = !list.childElementCount;
     this.setState();
@@ -122,6 +133,7 @@ class VulnHubPanel {
     if (this.pending || !this.connected) return;
     const request_id = this.requestId();
     this.pending = { type, request_id, ...params };
+    this.requestFocus = this.browser.contains(document.activeElement) ? document.activeElement : null;
     this.status.textContent = "Loading from VulnHub…";
     this.controls();
     if (!this.send(this.pending)) return this.finish("Unable to reach the console. Try again.");
@@ -133,6 +145,14 @@ class VulnHubPanel {
     this.pending = null;
     this.status.textContent = message;
     this.controls();
+    const focus = this.requestFocus;
+    this.requestFocus = null;
+    if (focus && document.activeElement === document.body && this.browser.getClientRects().length) {
+      if (!focus.disabled) focus.focus();
+      else if (!this.el("prev").disabled) this.el("prev").focus();
+      else if (!this.el("next").disabled) this.el("next").focus();
+      else this.query.focus();
+    }
   }
 
   handleEvent(type, payload) {
@@ -152,6 +172,7 @@ class VulnHubPanel {
   showList() {
     this.el("detail").hidden = true;
     this.el("list").hidden = false;
+    if (this.pending) return;
     this.status.textContent = this.results.entries.length
       ? (this.results.query ? "Results for “" + this.results.query + "”" : "Latest releases")
       : "No machines found. Try a different name or author.";

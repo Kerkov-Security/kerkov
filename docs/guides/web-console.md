@@ -211,7 +211,9 @@ Select a saved VM under **Machines in this engagement** to edit it. Progress
 and notes return when you resume the engagement. The `vulnhub` tag controls
 list membership. The form uses `ctf:planned`, `ctf:in-progress` or
 `ctf:completed` for progress and records `vulnhub:<id>` when you start from a
-release. To link an existing inventory entry, add the `vulnhub` tag to it.
+release. If the address already exists under the selected role, registration
+leaves the existing entry unchanged. Edit it in **Assets & targets** and add
+the `vulnhub` tag to link it.
 You can also resume the same engagement in the terminal and use
 [`/vulnhub list`](../reference/slash-commands.md#vulnhub-labs) to review
 the saved machines.

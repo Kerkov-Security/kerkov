@@ -276,11 +276,18 @@ class WebInventory:
                     resource.model_dump(exclude_none=True),
                     entry_id=entry_id,
                     expected_updated_at=expected,
+                    create_only=entry_id is None
+                    and (
+                        content.get("create_only") is True
+                        or "vulnhub" in (resource.tags or ())
+                    ),
                 )
             except ValueError as exc:
                 safe_details = {
                     "Resource no longer exists. Refresh and retry.",
                     "Resource changed. Refresh before editing again.",
+                    "This target already exists. Edit the existing entry instead.",
+                    "This asset already exists. Edit the existing entry instead.",
                 }
                 if str(exc) in safe_details:
                     raise InventoryRequestError(str(exc)) from None
