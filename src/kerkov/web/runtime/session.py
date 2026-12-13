@@ -23,11 +23,7 @@ from kerkov.core.cancellable_task import (
 )
 from kerkov.core.commands import Intent, parse
 from kerkov.core.compliance.profile_sources import ProfileSource
-from kerkov.core.config_manager import (
-    TRUSTED_SOURCE_SETTINGS,
-    ConfigManager,
-    get_config,
-)
+from kerkov.core.config_manager import ConfigManager, get_config
 from kerkov.core.conversation_engine import ConversationEngine
 from kerkov.core.credentials import get_credential_manager
 from kerkov.core.engagement.engagement_store import EngagementStore
@@ -186,6 +182,9 @@ class WebKerkovSession:
         self.browser = WebBrowser(bus)
 
         self._startup_warnings: list[str] = []
+        ignored_env_warning = self.config.ignored_env_warning()
+        if ignored_env_warning:
+            self._startup_warnings.append(ignored_env_warning)
         try:
             http_profiles = load_http_profiles(
                 self.config.http_profiles_path,
@@ -404,16 +403,6 @@ class WebKerkovSession:
         """Connect the configured MCP servers and register their tools."""
         if self.mcp is None:
             return
-        ignored = sorted(TRUSTED_SOURCE_SETTINGS & self.config.untrusted_env_names)
-        if ignored:
-            self.bus.emit(
-                "log.warning",
-                {
-                    "message": f"Ignored {', '.join(ignored)} from "
-                    f"{self.config.untrusted_env_file}: a .env outside the Kerkov "
-                    "checkout cannot choose MCP servers."
-                },
-            )
         reserved = {
             tool.name for tool in self.tools if not isinstance(tool, McpServerTool)
         }

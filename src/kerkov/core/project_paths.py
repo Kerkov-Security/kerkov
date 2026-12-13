@@ -38,6 +38,11 @@ def resolve_project_dir(name: str, start_dir: Optional[Path] = None) -> Path:
     return bundled_asset_path(name)
 
 
+def operator_data_dir() -> Path:
+    """Return the Kerkov checkout, or `~/.kerkov` when not running from one."""
+    return _find_project_root(Path(__file__)) or Path.home() / ".kerkov"
+
+
 def bundled_asset_path(name: str) -> Path:
     """Return a bundled asset, using its source location for editable installs."""
     root = _find_project_root(Path(__file__))

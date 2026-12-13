@@ -36,18 +36,20 @@ its own breadth there. `TrustedMcpTool` clears `prompts_every_call` and returns
 named like one, or holding such a key anywhere in a nested value — since the
 schema is the server's and no argument marks a boundary Kerkov could defend.
 
-`load_config()` records the names a `.env` outside the Kerkov checkout added
-to the environment (`ConfigManager.untrusted_env_names`). It drops
-`MCP_CONFIG_PATH` among them, and `McpManager` resolves placeholders through an
-environment view that hides the rest, so a target repository cannot choose a
-server or fill its command line.
+A `.env` outside the Kerkov checkout sets only
+`config_manager.UNTRUSTED_DOTENV_SETTINGS`; `MCP_CONFIG_PATH` and everything
+else it holds never enter the environment (`ConfigManager.ignored_env_names`).
+`load_config()` records the allowed names it did add
+(`ConfigManager.untrusted_env_names`), and `McpManager` resolves placeholders
+through an environment view that hides them, so a target repository cannot
+choose a server or fill its command line.
 
-`load_dotenv` leaves those values in `os.environ` for the life of the process,
-where a later load cannot tell them from the operator's own environment, and
+The added values stay in `os.environ` for the life of the process, where a
+later load cannot tell them from the operator's own environment, and
 `ProviderManager` and the web runtime both call `get_config(reload=True)`. The
 provenance is therefore kept in `config_manager._DOTENV_INJECTED` until the
-recorded value leaves the environment; stale records are dropped before
-`load_dotenv` runs, so a trusted source may set the same name later.
+recorded value leaves the environment; stale records are dropped before a
+`.env` loads, so a trusted source may set the same name later.
 
 `resolve_config_path` resolves a relative `MCP_CONFIG_PATH` through
 `resolve_project_dir` — the Kerkov checkout, then `~/.kerkov` — because an
