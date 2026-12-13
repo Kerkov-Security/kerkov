@@ -2,6 +2,7 @@ class ProvingGroundPanel {
   constructor(inventory) {
     this.inventory = inventory;
     this.rows = new Map();
+    this.power = new LabControls(inventory, this.rows);
     this.catalogs = {
       vulnhub: new LabCatalog(this, "vh", "VulnHub"),
       vulhub: new LabCatalog(this, "vl", "Vulhub"),
@@ -58,13 +59,13 @@ class ProvingGroundPanel {
       const { tags, name, value, notes } = item.entry;
       const catalog = this.source(tags);
       if (!catalog) continue;
-      let edit = this.rows.get(id);
-      if (!edit) {
-        edit = document.createElement("button");
-        edit.className = "inventory-button";
-        edit.addEventListener("click", () => this.edit(this.inventory.entries.get(id)));
-        this.rows.set(id, edit);
-        list.append(edit);
+      let row = this.rows.get(id);
+      if (!row) {
+        row = document.getElementById("lab-row").content.firstElementChild.cloneNode(true);
+        row.querySelector(".lab-entry").addEventListener("click", () => this.edit(this.inventory.entries.get(id)));
+        this.power.bind(row, id);
+        this.rows.set(id, row);
+        list.append(row);
       }
       const source = document.createElement("span");
       source.className = "lab-kind";
@@ -80,9 +81,10 @@ class ProvingGroundPanel {
       const status = document.createElement("span");
       status.className = "lab-progress";
       status.textContent = this.progressLabel(tags.find(tag => this.progressLabel(tag))) || "Untracked";
-      edit.replaceChildren(source, identity, status);
+      row.querySelector(".lab-entry").replaceChildren(source, identity, status);
     }
     document.getElementById("vh-saved").hidden = !list.childElementCount;
+    this.power.snapshot();
     this.setState();
   }
 
@@ -90,7 +92,8 @@ class ProvingGroundPanel {
     const { connected, editing, available, availabilityDetail } = this.inventory;
     const blocked = !this.inventory.canWrite() || !!editing;
     for (const catalog of Object.values(this.catalogs)) catalog.setState(connected, blocked);
-    for (const button of document.getElementById("vh-machines").children) button.disabled = blocked;
+    for (const row of this.rows.values()) row.querySelector(".lab-entry").disabled = blocked;
+    this.power.setState(blocked);
     this.progress.disabled = !this.inventory.canWrite();
     const hint = document.getElementById("vh-access");
     hint.textContent = !available ? availabilityDetail : editing ? "Save or cancel the open inventory edit first." : "";

@@ -203,9 +203,10 @@ checks whether HTB still accepts it.
 
 ## Proving Ground
 
-Open **Workflows → Proving Ground** to browse two catalogs and track local
-labs independently of the CTF objective. Each catalog loads only when you
-choose to browse it. Neither starts a VM or container.
+Open **Workflows → Proving Ground** to browse two catalogs, track progress
+and control existing local labs independently of the CTF objective. Each
+catalog loads only when you choose to browse it. Browsing and registering
+a lab leave its power state unchanged.
 
 ### Virtual Machines · VulnHub
 
@@ -257,6 +258,37 @@ or `vulhub` for a container lab. Entries added from a catalog also carry
 objective unchanged. The terminal command
 [`/vulnhub list`](../reference/slash-commands.md#vulnhub-labs) shows VulnHub
 VMs only.
+
+### Starting and stopping a saved lab
+
+In **My Labs**, link the saved row to its local environment once. The machines
+must already exist on the computer running the Kerkov server.
+
+1. Choose **Link Docker** for a container lab or **Link VirtualBox** for a VM.
+2. Select the containers that belong to the lab (up to 16), or one registered
+   VirtualBox VM. Check the names and IDs, then choose **Link selected**.
+3. Click **Start** or **Stop** on the row. Kerkov checks the power state
+   again after the request. A partly running group offers both actions.
+   **Refresh status** checks for changes made outside Kerkov.
+
+VirtualBox starts the VM headlessly. **Stop** requests a graceful shutdown.
+If the guest ignores the request, check it in VirtualBox. Docker controls
+use the local Docker socket or named pipe. Containers configured to remove
+themselves when stopped are unavailable. A running machine may still be
+starting its services.
+
+**Unlink** removes only the association. Closing the console, switching
+engagements and changing progress leave the machines alone. The link survives
+resume. If you change the address or catalog identity, or recreate a container,
+link the correct machine again.
+
+Controls require `EXECUTION_ENABLED=true` on the server. For Docker, check
+that the Docker CLI is on the server's PATH and the local daemon is running.
+For VirtualBox, check that the server user can run `VBoxManage` and see the
+registered VM. Kerkov also checks the standard Windows VirtualBox installation
+directory. If one runtime is unavailable you can still use the other, browse
+catalogs and edit your notes. Kerkov never installs either runtime or downloads
+images through these controls.
 
 ## Approval mode
 

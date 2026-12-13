@@ -21,7 +21,7 @@
     <script src="{% static 'console/compliance-fixes.js' %}?v=1" defer></script>
     <script src="{% static 'console/host-compliance.js' %}?v=30" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
-    <script src="{% static 'console/inventory.js' %}?v=17" defer></script>
+    <script src="{% static 'console/inventory.js' %}?v=18" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=4" defer></script>
     <script src="{% static 'console/providers.js' %}?v=2" defer></script>
     <script src="{% static 'console/network-map.js' %}?v=8" defer></script>
@@ -34,11 +34,12 @@
     <script src="{% static 'console/browser.js' %}?v=4" defer></script>
     <script src="{% static 'console/command-suggestions.js' %}?v=3" defer></script>
     <script src="{% static 'console/htb.js' %}?v=2" defer></script>
-    <link rel="stylesheet" href="{% static 'console/proving-ground.css' %}?v=2">
-    <script src="{% static 'console/proving-ground.js' %}?v=1" defer></script>
+    <link rel="stylesheet" href="{% static 'console/proving-ground.css' %}?v=3">
+    <script src="{% static 'console/lab-controls.js' %}?v=1" defer></script>
+    <script src="{% static 'console/proving-ground.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/mcp.css' %}?v=2">
     <script src="{% static 'console/mcp.js' %}?v=3" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=43" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=44" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -165,7 +166,7 @@
           <section id="proving-ground-view" class="workflow-view" role="tabpanel" aria-labelledby="proving-ground-tab" hidden>
             <header class="workflow-heading">
               <h2 class="view-title">Proving Ground</h2>
-              <p>Browse practice environments or add a local lab. Track progress and notes for this engagement.</p>
+              <p>Browse practice environments, control local labs and track progress for this engagement.</p>
             </header>
             {% include "console/proving-ground.html" %}
             <div class="workflow-links">
