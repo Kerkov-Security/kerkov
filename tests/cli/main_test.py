@@ -125,6 +125,7 @@ class MainTest(unittest.TestCase):
 
         with patch("kerkov.cli.main.parse_args") as mock_parse_args:
             mock_parse_args.return_value = argparse.Namespace(
+                sudo=False,
                 command="setup",
                 component="opengrep",
                 timeout=45.0,
@@ -150,6 +151,7 @@ class MainTest(unittest.TestCase):
 
         with patch("kerkov.cli.main.parse_args") as mock_parse_args:
             mock_parse_args.return_value = argparse.Namespace(
+                sudo=False,
                 mode="purple",
                 continue_engagement=False,
                 resume=None,
@@ -184,6 +186,102 @@ class MainTest(unittest.TestCase):
             main.main()
 
         mock_cli_cls.assert_called_once_with(mode=ModeType.PURPLE)
+
+
+class SudoStartupTest(unittest.TestCase):
+    """Exercise startup without invoking sudo or requesting a password."""
+
+    def setUp(self):
+        self.os = self.enterContext(patch.object(main, "os"))
+        self.os.name = "posix"
+        self.os.geteuid.return_value = 1000
+        self.os.execv.side_effect = SystemExit(0)
+        self.which = self.enterContext(
+            patch.object(main.shutil, "which", return_value="/usr/bin/sudo")
+        )
+        self.stdin = self.enterContext(patch.object(main.sys, "stdin"))
+        self.stdin.isatty.return_value = True
+        self.enterContext(patch.object(main.sys.stdout, "isatty", return_value=True))
+
+    def test_sudo_reexecs_current_interpreter_before_reading_input(self):
+        flags = ["--sudo", "--resume", "id with spaces", "--approval", "strict"]
+        with (
+            patch.object(main.sys, "argv", ["kerkov", *flags]),
+            self.assertRaises(SystemExit),
+        ):
+            main.main()
+
+        self.stdin.read.assert_not_called()
+        self.os.chdir.assert_not_called()
+        self.which.assert_called_once_with("sudo", path=self.os.defpath)
+        self.os.execv.assert_called_once_with(
+            "/usr/bin/sudo",
+            [
+                "/usr/bin/sudo",
+                "-H",
+                "-u",
+                "root",
+                "--preserve-env=LLM_PROVIDER,DEFAULT_OLLAMA_MODEL,OLLAMA_BASE",
+                "--",
+                main.sys.executable,
+                "-I",
+                "-B",
+                "-m",
+                "kerkov.cli.main",
+                *flags,
+            ],
+        )
+
+    def test_root_continues_without_another_sudo_even_with_web_saved(self):
+        self.os.geteuid.return_value = 0
+        with (
+            patch.object(main.sys, "argv", ["kerkov", "--sudo"]),
+            patch("kerkov.core.config_manager.load_user_setting", return_value="web"),
+            patch(
+                "kerkov.cli.kerkov_cli.KerkovCLI", return_value=_create_mock_cli()
+            ) as cli,
+            patch.object(main, "console"),
+        ):
+            main.main()
+        self.os.execv.assert_not_called()
+        self.os.chdir.assert_called_once_with(Path.home())
+        cli.return_value.run.assert_awaited_once()
+
+    def test_requires_an_explicit_interactive_terminal_invocation(self):
+        self.assertFalse(main.parse_args([]).sudo)
+        self.assertEqual(
+            main.parse_args(["--sudo", "--interface", "tui"]).interface, "tui"
+        )
+        for flags in (
+            ["--su"],
+            ["--sudo", "--interface", "web"],
+            ["--sudo", "--message", "hello"],
+            ["--sudo", "setup", "opengrep"],
+        ):
+            with self.subTest(flags=flags), self.assertRaises(SystemExit):
+                main.parse_args(flags)
+        self.stdin.isatty.return_value = False
+        with (
+            patch.object(main.sys, "argv", ["kerkov", "--sudo"]),
+            self.assertRaisesRegex(SystemExit, "interactive terminal"),
+        ):
+            main.main()
+        self.stdin.read.assert_not_called()
+        self.os.execv.assert_not_called()
+
+    def test_unavailable_sudo_fails_before_agent_startup(self):
+        self.os.name = "nt"
+        with self.assertRaisesRegex(SystemExit, "Unix"):
+            main._ensure_root()
+        self.os.name = "posix"
+        self.which.return_value = None
+        with self.assertRaisesRegex(SystemExit, "system path"):
+            main._ensure_root()
+        self.os.execv.assert_not_called()
+        self.which.return_value = "/usr/bin/sudo"
+        self.os.execv.side_effect = PermissionError("permission denied")
+        with self.assertRaisesRegex(SystemExit, "could not start sudo"):
+            main._ensure_root()
 
 
 class WebInterfaceStartupTest(unittest.TestCase):
