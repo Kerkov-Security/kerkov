@@ -96,7 +96,8 @@ timeout) are never written into a saved rule.
 out, so it matches only a call that would run the same way. For example, an
 `exec` approved with no `workdir` does not also allow the same command in
 another directory. MCP tools are the exception: their defaults belong to the
-server, so only the arguments sent are recorded.
+server, so only the arguments sent are recorded. A call whose arguments fail
+validation offers no rule to save, because its defaults are unknown.
 
 ## What's approved by default
 

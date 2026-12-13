@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from pydantic import ConfigDict
+
 from kerkov.core.approval_scope import ApprovalScope, exact_pattern
 from kerkov.core.run_workspace import reset_current_workspace, set_current_workspace
 from kerkov.core.session.approval_rules import (
@@ -20,12 +22,29 @@ from kerkov.core.session.approval_rules import (
     parse_rules,
     render_call_string,
 )
+from kerkov.tools.base_tool import ToolParams
 from kerkov.tools.exec_tool import ExecTool
 from kerkov.tools.http_tool import HTTPTool
 from kerkov.tools.process_tool import ProcessTool
 from kerkov.tools.read_tool import ReadTool
 from kerkov.tools.web_search_tool import WebSearchTool
 from kerkov.tools.write_tool import WriteTool
+
+
+class _StyledParams(ToolParams):
+    model_config = ConfigDict(extra="allow")
+
+    name: str = "report"
+    style: str = "plain"
+    duration: int = 1
+
+
+def _create_mock_tool(scope: ApprovalScope) -> MagicMock:
+    tool = MagicMock()
+    tool.name = "t"
+    tool.approval_scope.return_value = scope
+    tool.get_params_class.return_value = _StyledParams
+    return tool
 
 
 class ParseRuleStringTest(unittest.TestCase):
@@ -532,10 +551,12 @@ class AllowRuleChoicesTest(unittest.TestCase):
         self.assertIsNone(broad_allow_rule(HTTPTool(), {"method": "GET"}))
 
     def test_exec_is_exact_only(self):
-        self.assertIsNone(broad_allow_rule(ExecTool(), {"command": "sudo -l"}))
-        choices = allow_rule_choices(ExecTool(), {"command": "sudo -l"})
+        params = {"command": "sudo -l", "mode": "one_shot"}
+        self.assertIsNone(broad_allow_rule(ExecTool(), params))
+        choices = allow_rule_choices(ExecTool(), params)
         self.assertEqual(len(choices), 1)
-        self.assertEqual(choices[0].rule.params, {"command": "sudo -l"})
+        self.assertEqual(choices[0].rule, exact_allow_rule(ExecTool(), params))
+        self.assertEqual(choices[0].rule.params["command"], "sudo -l")
 
     def test_path_tools_scope_to_parent_directory(self):
         rule = broad_allow_rule(ReadTool(), {"file_path": "/etc/passwd"})
@@ -623,7 +644,7 @@ class AllowRuleChoicesTest(unittest.TestCase):
         for tool, params in (
             (HTTPTool(), {"method": "GET", "url": "https://example.net/a"}),
             (ReadTool(), {"file_path": "/etc/passwd"}),
-            (ExecTool(), {"command": "ls"}),
+            (ExecTool(), {"command": "ls", "mode": "one_shot"}),
         ):
             self.assertEqual(
                 allow_rule_choices(tool, params)[-1].label, "this exact call"
@@ -717,14 +738,14 @@ class SavedRuleBoundaryTest(unittest.TestCase):
             root = Path(tmp)
             link = root / "link.txt"
             link.symlink_to(root / "first.txt")
-            params = {"file_path": str(link)}
+            params = {"file_path": str(link), "content": "x"}
             rule = exact_allow_rule(WriteTool(), params)
             assert rule is not None
             engine = ApprovalRulesEngine(file_rules=[rule])
-            self.assertEqual(engine.evaluate("write", params), "allow")
+            self.assertEqual(engine.evaluate_call(WriteTool(), params), "allow")
             link.unlink()
             link.symlink_to(root / "second.txt")
-            self.assertIsNone(engine.evaluate("write", params))
+            self.assertIsNone(engine.evaluate_call(WriteTool(), params))
 
     def test_deny_still_matches_original_path_and_url(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -980,6 +1001,23 @@ class ExactRuleDefaultsTest(unittest.TestCase):
                 self.assertEqual(engine.evaluate_call(ExecTool(), approved), "allow")
                 self.assertIsNone(engine.evaluate_call(ExecTool(), other))
 
+    def test_a_call_that_fails_validation_offers_no_saved_rule(self):
+        scope = ApprovalScope.whole_tool(volatile=("duration",))
+        tool = _create_mock_tool(scope)
+        valid = {"name": "report", "duration": 5}
+        self.assertEqual(
+            allow_rule_choices(tool, valid)[-1].rule.params,
+            {"name": "report", "style": "plain"},
+        )
+        self.assertEqual(allow_rule_choices(tool, {**valid, "duration": "soon"}), [])
+
+    def test_a_call_that_fails_validation_is_still_denied_as_sent(self):
+        engine = ApprovalRulesEngine(
+            file_rules=parse_rules([{"deny": "exec({'command': 'sudo *'})"}])
+        )
+        call = {"command": "sudo id", "timeout": "soon"}
+        self.assertEqual(engine.evaluate_call(ExecTool(), call), "deny")
+
     def test_rules_naming_only_some_fields_still_match_partially(self):
         engine = ApprovalRulesEngine(
             file_rules=parse_rules([{"allow": "exec({'command': 'python *'})"}])
@@ -1033,8 +1071,6 @@ class TypedRuleValueTest(unittest.TestCase):
         self.assertTrue(self._matches("deny", None, None))
 
     def test_a_value_the_rules_file_cannot_hold_offers_no_saved_rule(self):
-        tool = MagicMock()
-        tool.name = "t"
-        tool.approval_scope.return_value = ApprovalScope.whole_tool()
-        tool.get_params_class.side_effect = TypeError
+        tool = _create_mock_tool(ApprovalScope.whole_tool())
+        self.assertIsNotNone(exact_allow_rule(tool, {"x": 1.5}))
         self.assertIsNone(exact_allow_rule(tool, {"x": float("inf")}))

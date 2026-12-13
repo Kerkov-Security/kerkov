@@ -271,22 +271,24 @@ class AllowRuleChoice(BaseModel):
         return _format_rule_string(self.rule.tool, self.rule.params)
 
 
-def with_param_defaults(tool: "BaseTool", params: Dict[str, Any]) -> Dict[str, Any]:
+def with_param_defaults(
+    tool: "BaseTool", params: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
     """Return the call's params plus the default of every field it omitted.
 
     Sent values are kept as sent. Filling the rest makes an omitted field
     match a rule by the value the tool will actually run with, so an exact
     rule can pin it: `python run.py` approved with no `workdir` must not also
-    match the same command in another directory. A call that fails validation
-    is returned unchanged; it will not run.
+    match the same command in another directory. Returns None when the params
+    fail validation, since the defaults are then unknown.
     """
     try:
         validated = tool.get_params_class().model_validate(params)
         dumped = validated.model_dump(mode="json")
     except (ValidationError, TypeError, ValueError):
-        return dict(params)
+        return None
     if not isinstance(dumped, dict):
-        return dict(params)
+        return None
     defaults = {k: v for k, v in dumped.items() if k not in params}
     return {**defaults, **params}
 
@@ -297,17 +299,22 @@ def exact_allow_rule(
     """Build an allow rule matching only this call, minus its volatile params.
 
     Omitted params are pinned to their defaults (see `with_param_defaults`), and
-    non-string values keep their type. Returns None when a value has no literal
-    form the rules file could be read back from, such as infinity.
+    non-string values keep their type. Returns None when the params fail
+    validation, because a rule missing those defaults would allow other calls,
+    or when a value has no literal form the rules file could be read back from,
+    such as infinity.
     A tool may also substitute a value via ``exact_overrides`` — used for a
     parameter that identifies the call but carries a secret inside it.
     """
     scope = tool.approval_scope(params)
     if not scope.saveable:
         return None
+    filled = with_param_defaults(tool, params)
+    if filled is None:
+        return None
     pinned = {
         k: scope.exact_overrides.get(k, exact_pattern(v))
-        for k, v in with_param_defaults(tool, params).items()
+        for k, v in filled.items()
         if k not in scope.volatile_params
     }
     try:
@@ -333,7 +340,7 @@ def allow_rule_choices(
 ) -> List[AllowRuleChoice]:
     """Return the saveable allow rules for a call, broadest first.
 
-    The exact rule is always last; invalid targets offer no saved rules.
+    The exact rule is always last; invalid targets or params offer no saved rules.
     The broad rule is dropped when identical to it, so the menu never offers
     the same grant twice.
     """
@@ -439,8 +446,12 @@ class ApprovalRulesEngine:
     def evaluate_call(
         self, tool: "BaseTool", params: Dict[str, Any]
     ) -> Optional[RuleAction]:
-        """Evaluate a call with omitted params filled in by their defaults."""
-        return self.evaluate(tool.name, with_param_defaults(tool, params))
+        """Evaluate a call with omitted params filled in by their defaults.
+
+        A call that fails validation is evaluated as sent; it will not run.
+        """
+        filled = with_param_defaults(tool, params)
+        return self.evaluate(tool.name, params if filled is None else filled)
 
     def evaluate(self, tool_name: str, params: Dict[str, Any]) -> Optional[RuleAction]:
         """Return ``'allow'``, ``'deny'``, or ``None`` (no match — caller should prompt).
