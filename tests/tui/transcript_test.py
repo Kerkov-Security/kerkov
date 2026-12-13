@@ -5,18 +5,30 @@ import unittest
 
 from textual.app import App, ComposeResult
 
+from kerkov.core.conversation_engine import INTERRUPTED_NOTICE
 from kerkov.tools.base_tool import ToolResult
-from kerkov.tui.features.prompt_status import short_path, status_left, status_right
+from kerkov.tui.features.prompt_status import (
+    fit_start,
+    short_path,
+    status_left,
+    status_right,
+)
 from kerkov.tui.runtime.input import plain_text
 from kerkov.tui.runtime.output import TuiOutputSink
-from kerkov.tui.runtime.store import ToolRow, ToolState, TranscriptStore
+from kerkov.tui.runtime.store import (
+    NoticeRow,
+    ToolRow,
+    ToolState,
+    TranscriptStore,
+    UserRow,
+)
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import DEFAULT_THEME, KERKOV_THEMES
 from kerkov.tui.widgets.tools.exec import ExecToolCard
 from kerkov.tui.widgets.tools.generic import GenericToolCard
 from kerkov.tui.widgets.tools.line import ToolLine, call_summary
 from kerkov.tui.widgets.tools.registry import default_tool_renderers
-from kerkov.tui.widgets.transcript import Transcript
+from kerkov.tui.widgets.transcript import LOAD_BATCH, REBUILD_ROWS, Transcript
 
 
 class _TranscriptApp(App[None]):
@@ -94,6 +106,25 @@ class WindowTest(unittest.TestCase):
             await pilot.pause()
             self.assertIn("state-succeeded", widget.classes)
             self.assertIn("uid=0", str(widget.query_one(".tool-body").render()))
+
+        _run(_TranscriptApp(store), body)
+
+    def test_a_rebuilt_transcript_mounts_only_its_newest_rows(self):
+        store = TranscriptStore()
+        events: list[str] = []
+        store.subscribe(lambda event: events.append(event.name))
+
+        async def body(app, pilot):
+            store.replace_rows(
+                [UserRow(store.next_id(), text=f"m{n}") for n in range(500)]
+            )
+            await pilot.pause()
+            transcript = app.query_one(Transcript)
+            self.assertEqual(transcript.mounted_rows, REBUILD_ROWS)
+            self.assertEqual(events.count("transcript.cleared"), 1)
+            transcript.load_older()
+            await pilot.pause()
+            self.assertEqual(transcript.mounted_rows, REBUILD_ROWS + LOAD_BATCH)
 
         _run(_TranscriptApp(store), body)
 
@@ -191,6 +222,28 @@ class StatusLineTest(unittest.TestCase):
 
         path = str(Path.home() / "x")
         self.assertTrue(short_path(path).startswith("~"))
+
+    def test_a_long_left_side_keeps_its_end(self):
+        path = "~/.kerkov/workspaces/2026-12-03-d8c8c1a0"
+        self.assertEqual(fit_start(path, 20), "…2026-12-03-d8c8c1a0")
+        self.assertEqual(fit_start(path, 100), path)
+        self.assertEqual(fit_start(path, 0), path)
+
+
+class InterruptNoticeTest(unittest.TestCase):
+    def test_an_interrupted_stream_is_not_announced_twice(self):
+        store = TranscriptStore()
+        sink = TuiOutputSink(store)
+        sink.begin_assistant_stream()
+        sink.assistant_delta("Scanning")
+        sink.end_assistant_stream()
+        sink.info(INTERRUPTED_NOTICE)
+        self.assertFalse(any(isinstance(r, NoticeRow) for r in store.rows))
+
+    def test_an_interrupt_with_nothing_streamed_is_still_announced(self):
+        store = TranscriptStore()
+        TuiOutputSink(store).info(INTERRUPTED_NOTICE)
+        self.assertTrue(any(isinstance(r, NoticeRow) for r in store.rows))
 
 
 class InputAdapterTest(unittest.TestCase):

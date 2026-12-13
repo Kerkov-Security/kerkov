@@ -3,20 +3,29 @@
 `KerkovCLI` already owns everything a conversation needs: the engine and
 `LoopSession`, the agent supervisor, MCP, the knowledge base and ledger, the
 workspace, and the quit/switch cleanup paths. The host extends it and swaps in
-the TUI's console, output sink, input adapter and approval prompt, so slash
-command handlers written for the CLI keep working unchanged.
+the TUI's console, output sink, input adapter, approval prompt and editor
+handoff, so slash command handlers written for the CLI keep working unchanged.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional
+import signal
+import subprocess
+import threading
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+from types import FrameType
+from typing import TYPE_CHECKING, Iterator, Optional
 
 from rich.console import RenderableType
 from rich.markup import escape
+from textual.app import SuspendNotSupported
 
 from kerkov.agents.agent_session import AgentSession
 from kerkov.agents.models import AgentRunReport
 from kerkov.cli.agent_transcript import show_agent_run_if_agent
+from kerkov.cli.external_prompt_delegate import EditorUnavailableError
 from kerkov.cli.input_parser import GeneralMessage, InputParser
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.agents_message import AgentReportWakeMessage
@@ -25,10 +34,11 @@ from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.engagement.engagement_store import Engangement
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.process.session_registry import get_session_registry
-from kerkov.core.run_workspace import get_current_workspace
+from kerkov.core.run_workspace import reset_current_workspace, set_current_workspace
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRulesEngine
 from kerkov.core.session.modes import ModeType
+from kerkov.models.basic_models import LLMResponse
 from kerkov.tui.dialogs.info import WaitDialog
 from kerkov.tui.runtime.agents import TuiAgentAttach
 from kerkov.tui.runtime.approval import (
@@ -36,7 +46,6 @@ from kerkov.tui.runtime.approval import (
     enables_yolo,
     next_approval_mode,
 )
-from kerkov.tui.runtime.commands import unsupported_reason
 from kerkov.tui.runtime.console import TuiConsole
 from kerkov.tui.runtime.history import rows_from_history
 from kerkov.tui.runtime.input import TuiInputManager
@@ -47,6 +56,7 @@ from kerkov.tui.runtime.summary import (
     EngagementSummary,
     engagement_cost,
     ledger_counts,
+    recorded_context,
     service_states,
 )
 from kerkov.tui.status import StatusState
@@ -55,6 +65,29 @@ if TYPE_CHECKING:
     from kerkov.tui.app import KerkovTui
 
 logger = get_logger("TuiHost")
+
+
+def _ignore_sigint(signum: int, frame: Optional[FrameType]) -> None:
+    """Swallow a Ctrl+C meant for the editor."""
+
+
+@contextmanager
+def _sigint_left_to_the_editor() -> Iterator[None]:
+    """Keep Kerkov running when Ctrl+C interrupts the editor it handed off to.
+
+    The suspended terminal delivers SIGINT to the whole foreground process
+    group, Kerkov included. A Python handler, unlike `SIG_IGN`, is reset to the
+    default when the editor starts, so the editor itself stays interruptible.
+    """
+    previous = signal.getsignal(signal.SIGINT)
+    if threading.current_thread() is not threading.main_thread() or previous is None:
+        yield
+        return
+    signal.signal(signal.SIGINT, _ignore_sigint)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
 
 class TuiHost(KerkovCLI):
@@ -70,12 +103,17 @@ class TuiHost(KerkovCLI):
         # False until `start()` has connected the provider and registered MCP
         # tools; a turn sent earlier would run without them.
         self.ready = False
+        # What `start()` is doing, for the loading screen.
+        self.startup_phase = "starting"
         # Bumped by every summary read and every engagement switch, so a read
         # that finishes late cannot replace a newer engagement's summary.
         self._summary_generation = 0
         self._closed = False
         self._exit_notices_from: Optional[int] = None
         self._message_start: Optional[int] = None
+        self._workspace_path: Optional[tuple[str, Path]] = None
+        # Notice rows printed while starting, until the first message drops them.
+        self._startup_notices: set[int] = set()
         # Set by the launcher for --resume / --continue; restored in start().
         self.startup_engagement_id: Optional[str] = None
         self.store.subscribe(self._on_store_event)
@@ -103,6 +141,38 @@ class TuiHost(KerkovCLI):
     ) -> TuiApprovalHelper:
         return TuiApprovalHelper(self.input_manager, self.store, rules_engine)
 
+    async def run_external_editor(self, command: list[str]) -> None:
+        if self.app is None:
+            await super().run_external_editor(command)
+            return
+        failure: Optional[Exception] = None
+        try:
+            with self.app.suspend(), _sigint_left_to_the_editor():
+                # Blocking the loop on purpose: nothing may draw while the editor
+                # owns the terminal, so running agents pause until it exits.
+                try:
+                    subprocess.run(command, check=True)
+                except Exception as exc:
+                    # Textual resumes the driver only when the suspend body exits
+                    # normally; raising here would leave the TUI without input.
+                    failure = exc
+        except SuspendNotSupported:
+            raise EditorUnavailableError(
+                "This terminal cannot hand control to an editor; "
+                "use /prompt <path> instead."
+            ) from None
+        if failure is not None:
+            raise failure
+
+    def show_composed_message(self, text: str) -> None:
+        self._drop_startup_notices()
+        self.store.add_user(text)
+
+    def _announce_mcp_connected(self, servers: int, tools: int) -> None:
+        # The home briefing and the sidebar show connected servers; a notice
+        # would only crowd the home view before anything has been typed.
+        return None
+
     # Lifecycle ------------------------------------------------------------
 
     def attach(self, app: "KerkovTui") -> None:
@@ -115,12 +185,17 @@ class TuiHost(KerkovCLI):
         try:
             await self._start()
         finally:
+            self._startup_notices = {
+                row.id for row in self.store.rows if isinstance(row, NoticeRow)
+            }
             self.ready = True
             self.refresh_status()
 
     async def _start(self) -> None:
+        self.warn_ignored_env_settings()
         try:
             if self.provder_manager.provider is None:
+                self.startup_phase = "connecting the provider"
                 await self._initialize_provider()
         except SystemExit:
             # The CLI exits on an unrecoverable provider error; so does the TUI.
@@ -128,10 +203,14 @@ class TuiHost(KerkovCLI):
                 self.app.exit(1)
             return
         if self.startup_engagement_id is not None:
+            self.startup_phase = "restoring the engagement"
             await self.resume_at_start(self.startup_engagement_id)
+        self.startup_phase = "starting MCP servers"
         await self.start_mcp()
         if self.provder_manager.provider is None:
+            self.startup_phase = "setting up a provider"
             await self._offer_provider_setup()
+        self.startup_phase = "reading the engagement summary"
         await self.refresh_summary()
 
     async def _offer_provider_setup(self) -> None:
@@ -150,13 +229,16 @@ class TuiHost(KerkovCLI):
             self._display_provider_setup_guidance()
 
     async def shutdown(self) -> None:
-        """Cancel agents and close MCP; safe to call more than once."""
+        """Cancel agents, stop processes and close MCP; safe to call more than once."""
         if self._closed:
             return
         self._closed = True
         self._exit_notices_from = len(self.store.rows)
         await self.shutdown_agents()
-        await self.shutdown_mcp()
+        try:
+            await self.shutdown_processes()
+        finally:
+            await self.shutdown_mcp()
 
     def exit_notices(self) -> list[RenderableType]:
         """What shutdown printed, to repeat on the terminal after the app exits."""
@@ -177,6 +259,23 @@ class TuiHost(KerkovCLI):
         # Printed on the real terminal once the app has exited (see launch.py).
         return None
 
+    def _announce_workspace(self, workspace_path: Path) -> None:
+        # The sidebar and the status line show it; a row would repeat it.
+        return None
+
+    def _announce_turn_end(self, last_response: Optional[LLMResponse]) -> None:
+        running = len(self.agent_supervisor.active())
+        if not running or self.app is None:
+            super()._announce_turn_end(last_response)
+            return
+        # A transcript row would outlast the agents it counts; the status line
+        # keeps the live count, and the report itself lands in the transcript.
+        self.app.notify(
+            f"{running} agent{'' if running == 1 else 's'} still running — "
+            f"{self.AGENTS_VIEW_HINT}; they report back automatically.",
+            timeout=6,
+        )
+
     def _announce_report(
         self, session: AgentSession, report: AgentRunReport, content: str
     ) -> None:
@@ -190,6 +289,10 @@ class TuiHost(KerkovCLI):
         for notice in kept:
             self.store.add_notice(notice.body, notice.level)
         if self.app is not None:
+            status = self.app.status
+            self.app.status = status.with_changes(
+                summary=replace(status.summary, recorded_context=None)
+            )
             self.app.close_panel()
             self.app.show_view("home")
             self.app.notify("New conversation.", timeout=3)
@@ -204,10 +307,10 @@ class TuiHost(KerkovCLI):
             if isinstance(row, NoticeRow)
         ]
 
-    def restore_engagement(
+    async def restore_engagement(
         self, engagement_id: str, *, clear_session_rules: bool = False
     ) -> Optional[Engangement]:
-        engagement = super().restore_engagement(
+        engagement = await super().restore_engagement(
             engagement_id, clear_session_rules=clear_session_rules
         )
         if engagement is not None:
@@ -228,7 +331,7 @@ class TuiHost(KerkovCLI):
                 self.app.show_view("session")
             return False
         try:
-            engagement = self.restore_engagement(engagement_id)
+            engagement = await self.restore_engagement(engagement_id)
         except EngagementRestoreError as exc:
             self.console.print(f"[red]Could not resume:[/red] {escape(str(exc))}")
             return False
@@ -247,12 +350,9 @@ class TuiHost(KerkovCLI):
 
     async def submit(self, text: str) -> None:
         """Run one line of operator input: a chat message or a slash command."""
-        reason = unsupported_reason(text)
-        if reason is not None:
-            self.store.add_notice(f"[yellow]{escape(reason)}[/yellow]", level="warning")
-            return
         message = InputParser.parse_for_message_type(text)
         if isinstance(message, GeneralMessage):
+            self._drop_startup_notices()
             self.store.add_user(text)
         elif self.app is not None and enables_yolo(
             message, self.approval_mode_manager.current
@@ -264,6 +364,12 @@ class TuiHost(KerkovCLI):
                 return
         await self.run_message(message)
 
+    def _drop_startup_notices(self) -> None:
+        """Home showed what startup printed; a new conversation starts without it."""
+        startup, self._startup_notices = self._startup_notices, set()
+        if startup and not self.conversation_history:
+            self.store.remove_rows(startup)
+
     def cycle_approval_mode(self) -> ApprovalMode:
         """strict → normal → permissive; yolo is never a keypress away."""
         mode = self.approval_mode_manager.set(
@@ -273,9 +379,24 @@ class TuiHost(KerkovCLI):
         self.refresh_status()
         return mode
 
+    def engagement_workspace_path(self) -> Optional[Path]:
+        """The live conversation's run workspace; None before its first turn."""
+        engagement_id = self.engagement_store.engagement_id
+        if engagement_id is None or not self.conversation_history:
+            return None
+        cached = self._workspace_path
+        if cached is None or cached[0] != engagement_id:
+            path = self.workspace_manager.path_for_engagement(engagement_id)
+            cached = self._workspace_path = (engagement_id, path)
+        return cached[1]
+
     async def run_message(self, message: UserMessage) -> None:
         self.running = True
         self._message_start = len(self.store.rows)
+        # Each message runs in its own worker task, and the workspace is a
+        # context variable: what an earlier message activated is not visible
+        # here, so tools would fall back to the process's working directory.
+        workspace = set_current_workspace(self.engagement_workspace_path())
         self.refresh_status()
         try:
             if not await self._run_native_safely(message):
@@ -283,6 +404,7 @@ class TuiHost(KerkovCLI):
         except (KeyboardInterrupt, EOFError):
             self.store.add_notice("[dim]Cancelled.[/dim]", level="info")
         finally:
+            reset_current_workspace(workspace)
             self.running = False
             self._message_start = None
             self.input_manager.reset_interrupt()
@@ -344,7 +466,7 @@ class TuiHost(KerkovCLI):
 
     def status_snapshot(self, previous: StatusState) -> StatusState:
         provider, model = self.model_identity()
-        workspace = get_current_workspace()
+        workspace = self.engagement_workspace_path()
         compactor = self.compactor
         try:
             processes = len(get_session_registry().list_running_sessions())
@@ -358,7 +480,11 @@ class TuiHost(KerkovCLI):
             engagement_id=self.engagement_store.engagement_id,
             workspace=str(workspace) if workspace else None,
             busy=self.running or self.store.busy,
-            context_tokens=self.token_tracker.total_tokens,
+            # A resumed conversation has no usage this run until its next
+            # turn; until then, the size its last completion recorded.
+            context_tokens=self.token_tracker.total_tokens
+            or previous.summary.recorded_context
+            or 0,
             context_limit=compactor.max_tokens if compactor is not None else None,
             agents_running=len(self.agent_supervisor.active()),
             processes_running=processes,
@@ -373,6 +499,7 @@ class TuiHost(KerkovCLI):
         cost = await engagement_cost(
             self.config, self.engagement_store.store_dir, engagement_id
         )
+        context = await recorded_context(self.engagement_store.store_dir, engagement_id)
         if (
             generation != self._summary_generation
             or engagement_id != self.engagement_store.engagement_id
@@ -384,9 +511,11 @@ class TuiHost(KerkovCLI):
             finding_severities=severities,
             cost=cost,
             services=service_states(self.config, self.mcp),
+            recorded_context=context,
         )
         if self.app is not None:
             self.app.status = self.app.status.with_changes(summary=summary)
+            self.refresh_status()
 
     def _on_store_event(self, event: StoreEvent) -> None:
         # Deltas change nothing the status shows; skip the per-token work.

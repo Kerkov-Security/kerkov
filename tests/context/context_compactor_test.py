@@ -1,7 +1,9 @@
 """Tests for ContextCompactor."""
 
 import asyncio
+import re
 import unittest
+from copy import deepcopy
 from unittest.mock import AsyncMock
 
 from anthropic.types import ToolUseBlock
@@ -378,24 +380,24 @@ class CompactTest(unittest.TestCase):
         self.assertEqual(updated[-1], history[-1])
         self.assertFalse(any(message.raw_blocks for message in updated))
 
-    def test_replaces_messages_with_summary(self):
-        tracker = TokenTracker()
-        tracker.record_usage(prompt_tokens=900)
-        compactor = _make_compactor(tracker)
+    def test_summarizes_only_older_turns_without_mutating_history(self) -> None:
+        compactor = _make_compactor(_tracker_at(900))
         history = _create_history(10)
-        original = list(history)
-
+        originals = list(history)
+        snapshot = deepcopy(history)
         summarize_fn = AsyncMock(return_value="Summary of earlier conversation")
 
         updated = _run(compactor.compact(history, summarize_fn))
 
         self.assertIsNotNone(updated)
-        # system + summary + 6 preserved
-        self.assertEqual(len(updated), 8)
+        self.assertEqual(updated[0], snapshot[0])
+        self.assertEqual(updated[1].summary_level, 1)
         self.assertIn("[CONTEXT SUMMARY", updated[1].content)
         self.assertIn("Summary of earlier conversation", updated[1].content)
-        # input history must not be mutated
-        self.assertEqual(history, original)
+        self.assertEqual(updated[2:], snapshot[-6:])
+        self.assertEqual(history, snapshot)
+        for message, original in zip(history, originals, strict=True):
+            self.assertIs(message, original)
 
     def test_returns_none_when_not_enough_messages(self):
         compactor = _make_compactor(_tracker_at(0))
@@ -407,29 +409,85 @@ class CompactTest(unittest.TestCase):
         self.assertIsNone(result)
         summarize_fn.assert_not_called()
 
-    def test_preserves_system_prompt(self):
-        tracker = TokenTracker()
-        compactor = _make_compactor(tracker)
-        history = _create_history(10)
 
-        updated = _run(compactor.compact(history, AsyncMock(return_value="summary")))
+class ChunkedSummarizationTest(unittest.TestCase):
+    """A large range is summarized in budgeted chunks merged into one summary."""
 
-        self.assertIsNotNone(updated)
-        self.assertEqual(updated[0].role, "system")
-        self.assertEqual(updated[0].content, "system prompt")
+    def _compactor(self, chunk_bytes: int) -> ContextCompactor:
+        compactor = _make_compactor(_tracker_at(900))
+        compactor.SUMMARIZE_CHUNK_BYTES = chunk_bytes
+        return compactor
 
-    def test_does_not_mutate_input_history(self):
-        tracker = TokenTracker()
-        tracker.record_usage(prompt_tokens=900)
-        compactor = _make_compactor(tracker)
-        history = _create_history(10)
-        original_ids = [id(m) for m in history]
-        original_len = len(history)
+    def test_split_respects_the_budget_and_keeps_tool_results_with_their_call(self):
+        compactor = self._compactor(20)
+        messages = [
+            Message(role="user", content="u" * 10),
+            Message(role="assistant", content="a" * 8),
+            _tool_message("t" * 15),
+            _tool_message("t" * 15),
+            Message(role="assistant", content="b" * 30),
+            Message(role="user", content="c" * 5),
+        ]
 
-        _run(compactor.compact(history, AsyncMock(return_value="summary")))
+        chunks = compactor.split_into_chunks(messages)
 
-        self.assertEqual(len(history), original_len)
-        self.assertEqual([id(m) for m in history], original_ids)
+        self.assertEqual([len(chunk) for chunk in chunks], [4, 1, 1])
+        self.assertTrue(all(chunk[0].role != "tool" for chunk in chunks))
+        self.assertEqual([m for chunk in chunks for m in chunk], messages)
+
+    def test_range_within_budget_is_one_request(self):
+        summarize = AsyncMock(return_value="S")
+
+        _run(self._compactor(1 << 20).compact(_create_history(14), summarize))
+
+        self.assertEqual(summarize.await_count, 1)
+
+    def test_chunks_are_summarized_separately_then_merged(self):
+        history = _create_history(14)
+        for index, message in enumerate(history[1:8], start=1):
+            message.content = f"M{index} artifact#{index} " + "x" * 40
+        prompts = []
+
+        async def summarize(prompt):
+            prompts.append(prompt)
+            if prompt.startswith("Merge"):
+                return "MERGED"
+            return f"PART{len(prompts)}"
+
+        updated = _run(self._compactor(120).compact(history, summarize))
+
+        summaries = [m for m in updated if m.summary_level is not None]
+        self.assertEqual(len(summaries), 1)
+        self.assertEqual(summaries[0].summary_level, 1)
+        self.assertIn("MERGED", summaries[0].content)
+        for ref in range(1, 8):
+            self.assertIn(f"artifact#{ref}", summaries[0].content)
+        chunk_prompts = [p for p in prompts if not p.startswith("Merge")]
+        self.assertGreater(len(chunk_prompts), 1)
+        self.assertTrue(all("M1 " not in p for p in chunk_prompts[1:]))
+        merge_prompts = [p for p in prompts if p.startswith("Merge")]
+        self.assertEqual(len(merge_prompts), 1)
+        for index in range(1, len(chunk_prompts) + 1):
+            self.assertIn(f"PART{index}", merge_prompts[0])
+
+    def test_many_chunks_merge_in_bounded_rounds(self):
+        history = _create_history(16)
+        for message in history[1:10]:
+            message.content = "x" * 50
+        merge_sizes = []
+
+        async def summarize(prompt):
+            if prompt.startswith("Merge"):
+                merge_sizes.append(prompt.count("[SUMMARY "))
+                return "MERGED"
+            return "PART"
+
+        compactor = self._compactor(50)
+        compactor.MAX_SUMMARIES_PER_MERGE = 3
+        updated = _run(compactor.compact(history, summarize))
+
+        self.assertEqual(merge_sizes, [3, 3, 3, 3])
+        self.assertEqual(len([m for m in updated if m.summary_level]), 1)
 
 
 class SummaryExclusionTest(unittest.TestCase):
@@ -470,13 +528,6 @@ class SummaryExclusionTest(unittest.TestCase):
             self.assertFalse(
                 "HIDDEN-WORKFLOW" in call.args[0] and "VISIBLE-CHAT" in call.args[0]
             )
-
-    def test_compact_marks_its_summary(self):
-        compactor = _make_compactor(_tracker_at(900))
-        updated = _run(
-            compactor.compact(_create_history(10), AsyncMock(return_value="s"))
-        )
-        self.assertEqual(updated[1].summary_level, 1)
 
     def test_range_starts_after_leading_summaries(self):
         compactor = _make_compactor(_tracker_at(0))
@@ -642,11 +693,12 @@ class ArtifactIndexTest(unittest.TestCase):
     def test_collects_handles_written_inline_as_well_as_stamped(self):
         compactor = _make_compactor(_tracker_at(0))
         messages = [
-            _tool_message("clipped into artifact#4", artifact_ref=4),
-            Message(role="assistant", content="see artifact#7 for the dump"),
+            _tool_message("clipped output", artifact_ref=17),
+            _tool_message("clipped into artifact#7", artifact_ref=7),
+            Message(role="assistant", content="compare artifact#7 with artifact#4"),
         ]
 
-        self.assertEqual(compactor.collect_artifact_refs(messages), [4, 7])
+        self.assertEqual(compactor.collect_artifact_refs(messages), [4, 7, 17])
 
     def test_index_is_bounded_and_keeps_the_newest_handles(self):
         compactor = _make_compactor(_tracker_at(0))
@@ -654,8 +706,8 @@ class ArtifactIndexTest(unittest.TestCase):
 
         index = compactor.build_artifact_index(refs)
 
-        self.assertNotIn("artifact#1,", index)
-        self.assertIn(f"artifact#{refs[-1]}", index)
+        kept = [int(ref) for ref in re.findall(r"artifact#(\d+)", index)]
+        self.assertEqual(kept, refs[5:])
         self.assertIn("5 older handles omitted", index)
 
     def test_index_is_empty_without_artifacts(self):
@@ -786,13 +838,15 @@ class RollUpSummariesTest(unittest.TestCase):
 
         for turn in range(40):
             compacted = _run(compactor.compact(history, AsyncMock(return_value="s")))
-            history = (compacted or history) + [
+            self.assertIsNotNone(compacted)
+            history = compacted + [
                 Message(role="user", content=f"t{turn}", context_only=turn % 2 == 0),
                 Message(
                     role="assistant", content=f"r{turn}", context_only=turn % 2 == 0
                 ),
             ]
             block = compactor.first_compactable_index(history) - 1
+            self.assertGreater(block, 0)
             self.assertLessEqual(block, cap)
 
     def test_rollup_leaves_existing_level_two_summaries_in_place(self):

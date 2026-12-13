@@ -27,7 +27,8 @@ keeping its artifacts. So the ledger inherits the knowledge base's root-keying, 
 WAL/`busy_timeout` concurrency, and its lifecycle — a root delete takes the ledger
 with it; an agent sub-run delete drops that agent's artifacts but keeps every
 ledger fact, because the master may have enriched or acted on what the agent
-recorded.
+recorded. Entry ids are never reused after `op='remove'`, so an id quoted earlier
+in the conversation cannot come to name a different fact.
 
 It is gated on the same `KB_ENABLED` switch — there is no separate flag.
 
@@ -281,11 +282,12 @@ re-serializes it at the top of each iteration into `LoopSession.ledger_block`, a
 
 *Where* it is inserted depends on `provider.caches_prompt_prefix`:
 
-- **Anthropic and DeepSeek** cache a stable prefix, so the ledger goes at the
+- **Anthropic, Codex, DeepSeek, NVIDIA and OpenRouter** cache a stable prefix,
+  so the ledger goes at the
   **tail** — after the history and any cache breakpoint — so a ledger update never
   invalidates the cached system + tools + history prefix. This trades head-position
   salience for recency salience, to keep the cache warm.
-- **Every other provider** gets it **high**, right after the base prompt, where it
+- **Ollama and Gemini** get it **high**, right after the base prompt, where it
   is most salient.
 
 Serialization is memoized on `ledger_revision()` and byte-stable across calls with
@@ -294,8 +296,9 @@ no intervening write, so re-injecting each turn is cheap.
 ## Trimming: bounded, but nothing is deleted
 
 Because the block sits outside compaction, it cannot be reclaimed once it grows — so
-`serialize()` trims the *injected copy* to `DEFAULT_MAX_INJECTED_BYTES` (16000,
-≈4k tokens). Trimming works on **individual entries**, not whole sections. Entries
+`serialize()` trims the *injected copy* to `DEFAULT_MAX_INJECTED_BYTES` (16000
+UTF-8 bytes, ≈4k tokens). The budget counts encoded bytes, not characters, so
+non-ASCII hostnames, banners or notes cannot overshoot it. Trimming works on **individual entries**, not whole sections. Entries
 are sorted by `_SECTION_PRIORITY`, then most-recently-touched first within a
 section, so the oldest rows of the lowest-priority section are the first to go:
 

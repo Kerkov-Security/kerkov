@@ -150,6 +150,8 @@ tool-execution loop with operator approval.
   Preparation requires the reviewed commit, downloads through GitHub, and runs
   Cinc offline. The global `COMPLIANCE_PROJECTS_DIR` cache lives outside the root
   workspace. Refresh publishes atomically and prunes old generations under lock.
+- `COMPLIANCE_PROJECTS_DIR/scap/` caches pinned SCAP content and `custom/`
+  holds operator-authored checks. Preserve `custom/` when clearing downloads.
 - `compliance_report` imports Cinc/InSpec JSON or OpenSCAP XML offline. Keep
   execution status separate from control outcomes. Skipped, errored, empty and
   waived checks do not pass. Preserve raw evidence and bounded summaries.
@@ -170,7 +172,9 @@ tool-execution loop with operator approval.
   CLI setup quietly; other providers resolve keys from config or `CredentialManager`.
 - Interactive provider selection saves the canonical name as `LLM_PROVIDER` in
   `~/.kerkov/settings.json`. Environment and `.env` win, then saved settings,
-  then defaults; credentials stay separate. Use canonical names (`anthropic`,
+  then defaults; credentials stay separate. A `.env` outside the Kerkov
+  checkout may set only `UNTRUSTED_DOTENV_SETTINGS` (limits, cosmetics); add
+  nothing affecting approval, credentials, endpoints or paths there. Use canonical names (`anthropic`,
   `gemini`) in model info and agent metadata.
 - Anthropic caching requires byte-identical tools, system and prior history.
   Keep timestamps, engagement IDs, targets and per-turn interpolation out of the
@@ -178,9 +182,9 @@ tool-execution loop with operator approval.
   both ephemeral breakpoints (stable prelude and last block of the recent turn).
   Run `tests/providers/anthropic_caching_test.py` after prompt/schema changes.
 - Mutable ledger state follows stable history for
-  `BaseLLMProvider.caches_prompt_prefix` providers (Anthropic and DeepSeek), after
-  Anthropic's last breakpoint; others keep it at the front. Preserve this ordering
-  in `ConversationEngine._messages_for_provider`.
+  `BaseLLMProvider.caches_prompt_prefix` providers (all but Ollama and Gemini),
+  after Anthropic's last breakpoint; others keep it at the front. Preserve this
+  ordering in `ConversationEngine._messages_for_provider`.
 - Anthropic prompt totals include uncached input plus cache reads and creations;
   DeepSeek prompt totals already include cache hits. Do not double-count or
   substitute local token estimates for authoritative `response.usage`.
@@ -301,23 +305,33 @@ tool-execution loop with operator approval.
   `user.message.stop`. A racing completion is discarded with its usage recorded
   as side spend, except one carrying a stop-exempt `report`, whose findings still
   win. `/clear`, `clear` and `/mode` are not stoppable.
-- `core/workflows/`: both front ends read `WORKFLOW_DEFINITIONS` (role, static
+- `core/workflows/`: both front ends read `WORKFLOW_DEFINITIONS` (supported roles, static
   overlay sent as a transient prompt); CTF's active state is
   `EngagementStore.workflow`, never front-end state. `ComplianceRun` gates plan
   calls before shared approvals via a `WorkflowContext` of live getters; never
-  snapshot them.
+  snapshot them. Compliance supports Blue and Purple.
   Denial, changed files or storage failure block runs; records live in
   `automation/compliance-runs/`. Web `compliance.run` shares admission, turn lock
   and Stop; CLI `/workflow` refuses `--message`. Keep one approval path.
 - Web `compliance.project.prepare` shares admission, turn lock, Stop and tool
   approval. It executes one `compliance_profile` call with the reviewed commit
   and routes output through `compliance.event` outside the transcript and KB.
+- Community fix imports share project preparation admission, Stop and tool
+  approval and respect the execution setting. Imports cache pinned source under
+  `COMPLIANCE_PROJECTS_DIR` for review and do not execute playbooks. Saved
+  interactive grants are disabled.
+- Recommendation uses the same admission, Stop, and tool approval for a
+  read-only SSH release probe. It emits tool activity through
+  `compliance.event` and does not create a saved assessment.
 
 ## Persistence, knowledge base and ledger
 
 - `EngagementStore` (`core/engagement/`) persists transcripts as JSONL under
   `~/.kerkov/engagements/`. Preserve metadata compatibility and
-  provider-specific raw message blocks on save/resume. `--continue` resumes the
+  provider-specific raw message blocks on save/resume. Transcripts are
+  append-only: settings changes append `metadata_update` lines that readers fold
+  over the line-1 header; only compaction rewrites, atomically. Loading skips a
+  torn line with a warning. `--continue` resumes the
   latest conversation; `--resume <id>` selects one. Resume preserves the active
   provider/model, validates saved settings and history against the model context
   window minus output reserve *before* retiring the current session, and guards
@@ -425,7 +439,9 @@ tool-execution loop with operator approval.
   `EngagementStore` write paths, because `_check_compaction` rewrites the JSONL
   with the compacted history — an in-memory mark would be lost on `/resume`, and
   the next compaction would re-summarize summaries.
-- `context_only` hides workflow messages from web chat, never from the model.
+- `context_only` keeps workflow messages available to the model and hides them
+  from the restored web transcript. Conversation workflows can show replies and
+  tool activity live.
   Summarization and both rollup levels keep visible and hidden messages in
   separate groups (at most two outputs per pass), with separate artifact indexes.
   A workflow must neither hide visible chat nor leak into its visible summary.

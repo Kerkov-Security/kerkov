@@ -1,4 +1,4 @@
-"""The home footer: provider, model and mode on one line."""
+"""The home footer: the keys that open everything else."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 from textual.widgets import Static
 
 from kerkov.tui.slots import HOME_FOOTER, SlotRegistry
-from kerkov.tui.status import StatusState
 
 if TYPE_CHECKING:
     from textual.app import App
@@ -22,14 +21,11 @@ class HomeStatusLine(Static):
     """
 
     def on_mount(self) -> None:
-        self.watch(self.app, "status", self._show, init=True)
-
-    def _show(self, status: StatusState) -> None:
-        self.update(home_status_text(status))
+        self.update(home_hint_text(getattr(self.app, "leader_key", "ctrl+x")))
 
 
-def home_status_text(status: StatusState) -> str:
-    return f"{status.model_label} · {status.mode_label} · ctrl+p commands"
+def home_hint_text(leader_key: str) -> str:
+    return f"ctrl+p commands · {leader_key} leader · f1 help · ctrl+c quit"
 
 
 def _home_status(app: "App[object]") -> HomeStatusLine:

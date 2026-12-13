@@ -249,8 +249,10 @@ def test_resource_roles_share_a_canonical_connection_identity(ledger):
         ("url", "https://api.example.com/app"),
     ],
 )
-def test_repository_can_deploy_to_each_supported_destination(ledger, kind, value):
-    source = resource(ledger, "repository", "/work/api")
+def test_repository_can_deploy_to_each_supported_destination(
+    ledger, tmp_path, kind, value
+):
+    source = resource(ledger, "repository", str(tmp_path / "api"))
     target = resource(ledger, kind, value)
     connection(ledger, source, target, relation="deploys_to")
     assert connections(ledger)[0].entry["relation"] == "deploys_to"

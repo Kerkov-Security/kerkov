@@ -12,6 +12,7 @@ from kerkov.core.compliance.projects import ProfileProjects
 from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.projects import read_projects
+from kerkov.web.runtime.session import WebKerkovSession
 from tests.core.compliance.projects_test import (
     COMMIT,
     URL,
@@ -95,6 +96,110 @@ async def test_url_errors_do_not_start_network_or_preparation(tmp_path):
     event = await session.bus.next_event()
     assert "detail" in event["payload"]
     assert event["payload"]["request_id"] == "request"
+
+
+@pytest.mark.asyncio
+async def test_custom_profile_save_persists_draft_and_rejects_stale_revision(tmp_path):
+    session = _create_mock_session(tmp_path)
+    request = {
+        "type": "compliance.custom.save",
+        "context_id": "context",
+        "request_id": "save",
+        "draft": {
+            "profile": {
+                "name": "Host checks",
+                "checks": [{"kind": "package_installed", "target": "bash"}],
+            }
+        },
+    }
+    await read_projects(session, request)
+    saved = (await session.bus.next_event())["payload"]
+    profile = saved["profile"]
+    assert saved["request_id"] == "save"
+    assert profile["name"] == "Host checks"
+
+    await read_projects(
+        session,
+        {
+            **request,
+            "request_id": "stale",
+            "draft": {
+                "profile": {**request["draft"]["profile"], "name": "Changed"},
+                "reference": {"id": profile["id"], "revision": "0" * 64},
+            },
+        },
+    )
+    stale = (await session.bus.next_event())["payload"]
+    assert stale["request_id"] == "stale"
+    assert "This profile changed" in stale["detail"]
+
+    await read_projects(session, {**request, "type": "compliance.projects"})
+    listing = (await session.bus.next_event())["payload"]
+    assert listing["custom_profiles"] == [profile]
+
+
+@pytest.mark.asyncio
+async def test_invalid_custom_profile_check_reports_its_row(tmp_path):
+    session = _create_mock_session(tmp_path)
+    await read_projects(
+        session,
+        {
+            "type": "compliance.custom.save",
+            "context_id": "context",
+            "request_id": "invalid",
+            "draft": {
+                "profile": {
+                    "name": "Host checks",
+                    "checks": [
+                        {"kind": "package_installed", "target": "bash"},
+                        {"kind": "package_installed", "target": "/not-a-package"},
+                    ],
+                }
+            },
+        },
+    )
+    event = await session.bus.next_event()
+    assert (
+        event["payload"]["detail"]
+        == "Check 2: Enter an ordinary package or service name"
+    )
+
+
+@pytest.mark.asyncio
+async def test_custom_profile_save_is_rejected_during_chat(runtime):
+    started = asyncio.Event()
+
+    async def handle_message(session, message, **kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    with (
+        patch.object(WebKerkovSession, "handle_user_message", handle_message),
+        patch(
+            "kerkov.web.console.consumers.read_projects", new_callable=AsyncMock
+        ) as read,
+    ):
+        communicator = _communicator()
+        assert (await communicator.connect())[0]
+        try:
+            await _until(communicator, "session.ready")
+            await communicator.send_json_to(
+                {"type": "user.message", "message_id": "chat", "message": "hello"}
+            )
+            await asyncio.wait_for(started.wait(), 5)
+            await communicator.send_json_to(
+                {
+                    "type": "compliance.custom.save",
+                    "context_id": runtime[0].inventory.context_id,
+                    "request_id": "blocked",
+                }
+            )
+            payload = await _until(communicator, "compliance.custom.save")
+            assert payload["request_id"] == "blocked"
+            assert "Wait for current work" in payload["detail"]
+            read.assert_not_awaited()
+        finally:
+            await communicator.disconnect()
 
 
 @pytest.mark.asyncio

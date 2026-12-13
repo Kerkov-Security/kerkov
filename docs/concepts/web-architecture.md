@@ -100,7 +100,8 @@ Initial event families:
   `view` is `status` or `list` when the browser should draw the reply from the
   status it carries, otherwise `message`)
 - `approval.request`, `approval.auto`
-- `token.usage`
+- `token.usage` (token counts, including `cache_read_tokens`, `cache_creation_tokens`
+  and whether the provider reports caching), `token.cache_miss`
 - `mode.info`, `mode.changed`
 - `provider.error`
 - `provider.catalog`, `provider.models`, `provider.changed`, `provider.selection_error`
@@ -118,6 +119,18 @@ Browser-to-server messages currently include:
   applies mid-run, and is refused while an engagement is opening)
 - `agent.inspect`, `agent.message`, `agent.stop`
 - `inventory.list`, `inventory.save`, `inventory.evidence`, `inventory.profile`, `inventory.profile_evidence`
+- `vulnhub.search` and `vulnhub.details` read public metadata from
+  `www.vulnhub.com`. Each connection caches up to 32 release details in memory.
+  Replies use `vulnhub.results`, `vulnhub.machine` or `vulnhub.error`.
+- `vulhub.search` filters the Vulhub container lab index on the Kerkov server.
+  Each search word must appear in the lab's name, application, path, CVE IDs
+  or tags. Each connection caches GitHub's `environments.toml` for 15 minutes.
+  If a refresh fails, the server uses the last valid index and waits a minute
+  before retrying on a new request. Searches keep query text on the server.
+  Replies use `vulhub.results` or `vulhub.error`.
+  Both catalogs echo valid request IDs, allow one pending lookup per source
+  and cancel pending work on disconnect. Reads bypass the turn lock and stay
+  outside the engagement transcript.
 - `mcp.status` (read-only server status from memory; bypasses the message lock)
 - `provider.catalog`, `provider.models`, `provider.switch`
 - `provider.settings`, `provider.test`, `provider.configure`, `provider.default`
@@ -182,7 +195,11 @@ session-wide teardown behavior.
 `compliance.run` uses the same admission, interrupt, approval and engine lifecycle
 as a conversation turn. `web/runtime/compliance.py` binds the session to the
 front-end-neutral `ComplianceRun` described in [workflows](workflows.md), and the
-workflow's objective overlay rides along as a transient prompt. Its output is wrapped in `compliance.event` for the panel;
+workflow's objective overlay rides along as a transient prompt. The server wraps
+its output in `compliance.event`. Assessment, preview and apply use Conversation
+for live output and approvals. Preview and remediation cards use the saved
+Ansible recap for task names and counts, with links to evidence in Compliance.
+Apply submits the exact saved preview ID and request settings.
 `user.message.stop` stops it using the same message ID. Saved `context_only`
 messages remain in provider context but are excluded from visible chat, including
 after compaction and resume. See [context and compaction](context-and-compaction.md).
@@ -194,10 +211,13 @@ refresh. The runtime executes one `compliance_profile` call through the shared
 approval strategy and tool executor. It emits activity through
 `compliance.event` and bypasses the model turn, transcript and knowledge base.
 
-Saved control reviews and report exports run one at a time per connection.
-They verify each evidence file against its saved SHA-256 and reuse parsed
-evidence for up to two reports. Approval responses and Stop remain available
-while evidence is processed. A response from a retired engagement is discarded.
+Local datastream inspection, saved control reviews and report exports share a
+single read slot per connection. Inspection computes the digest and reads the
+default checklist's profile metadata without SSH or a model turn. Control
+reviews and exports verify each evidence file against its saved SHA-256 and reuse
+parsed evidence for up to two reports. Approval responses and Stop remain
+available while reads are processed. A response from a retired engagement is
+discarded.
 
 On load, missing tool results receive synthesized outcomes that explicitly say
 execution is unknown. This repairs interrupted tool batches for provider replay

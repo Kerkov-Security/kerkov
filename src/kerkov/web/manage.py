@@ -7,7 +7,7 @@ import os
 import sys
 from typing import Optional, Sequence
 
-from dotenv import find_dotenv, load_dotenv
+from kerkov.core.config_manager import load_env_file
 
 try:
     from daphne.management.commands.runserver import Command as RunserverCommand
@@ -62,11 +62,9 @@ def _missing_web_dependencies() -> SystemExit:
 
 
 def _load_web_environment() -> None:
-    """Load the same working-tree .env file used by the Kerkov runtime."""
+    """Load the `.env` the Kerkov runtime uses, under the same trust rule."""
 
-    env_path = find_dotenv(usecwd=True)
-    if env_path:
-        load_dotenv(env_path)
+    load_env_file()
 
 
 def _guard_local_runserver(args: Sequence[str]) -> None:

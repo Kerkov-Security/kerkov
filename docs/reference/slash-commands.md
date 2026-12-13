@@ -76,11 +76,50 @@ or names containing spaces. Records belong to the current engagement, survive
 starts an engagement. Both require `KB_ENABLED=true`, and neither role changes tool
 approvals.
 
+## VulnHub labs
+
+Both terminal interfaces support `/vulnhub`. Only `browse`, `search` and
+`show` contact [VulnHub](https://www.vulnhub.com/). Searches send the query
+to the public site. Results omit walkthroughs. Use the entry key from the
+listing to see release metadata, published checksums and an official link.
+
+```text
+/vulnhub browse
+/vulnhub browse 2
+/vulnhub search basic pentesting
+/vulnhub show basic-pentesting-1,216
+/vulnhub add 192.0.2.1 "Local lab" --entry basic-pentesting-1,216
+/vulnhub list
+/vulnhub progress 1 in-progress
+/vulnhub notes 1 "Saved a clean snapshot"
+```
+
+Use `--page N` after a search to request another page. Replace the sample IP
+with your local VM's address. Both the name and `--entry` are optional.
+When you include a release, `/vulnhub list` prints its catalog ID in a
+command such as `/vulnhub show 216`.
+
+Adding a machine works offline and requires `KB_ENABLED=true`. If the IP
+already belongs to a target, `add` tags that record and preserves its name,
+environment, progress, notes, tags and connections. It refuses to replace
+an existing lab. The ledger shares these records with the model and restores
+them on resume.
+
+For progress and notes, replace `1` with the saved target ID from
+`/vulnhub list`. Progress can be `planned`, `in-progress`, `completed` or
+`untracked`. Notes and searches preserve apostrophes and backslashes and
+accept an optional pair of surrounding quotes. Notes replace the previous
+text, and `/vulnhub notes 1 ""` clears it. Use `/target remove` with the
+saved target ID to delete the entire target.
+
+These commands leave the CTF objective unchanged. They never download or
+start a VM. Keep community machines on an isolated network.
+
 ## Workflows
 
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
-| `/workflow` | `/workflows` | `/workflow [list] \| /workflow compliance runs \| /workflow compliance show <run-id> \| /workflow compliance assess\|preview \| /workflow compliance apply\|reassess <run-id> \| /workflow ctf [start\|stop]` | List the guided workflows and the team role each targets, run one, or review its saved runs. |
+| `/workflow` | `/workflows` | `/workflow [list] \| /workflow compliance runs \| /workflow compliance show <run-id> \| /workflow compliance assess\|preview \| /workflow compliance apply\|reassess <run-id> \| /workflow ctf [start\|stop]` | List the guided workflows and the team roles they support, run one, or review its saved runs. |
 
 `assess` and `preview` prompt for a recorded `ip` or `domain` asset, a baseline
 (or an existing profile project) and SSH settings, prefilled from SSH access
@@ -88,7 +127,7 @@ recorded in the ledger. `apply` re-issues a completed preview's exact plan, and
 `reassess` repeats a run's assessment with its original asset and settings, so
 neither asks again. During a run, tool calls outside the plan are refused and
 the rest go through your approval mode; Esc or Ctrl-C stops it. Running a
-workflow in a mode other than its team role only warns, because `/mode` starts a
+workflow in a mode outside its supported roles only warns, because `/mode` starts a
 new engagement. Runs need the interactive CLI: `--message` auto-approves tool
 calls and cannot answer the setup prompts.
 

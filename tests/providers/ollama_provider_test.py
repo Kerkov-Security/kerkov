@@ -17,6 +17,12 @@ def _mock_server(monkeypatch, handler):
     )
 
 
+def _assert_metadata_request(request: httpx.Request) -> None:
+    assert request.method == "POST"
+    assert request.url.path == "/api/show"
+    assert json.loads(request.content) == {"name": "selected-model"}
+
+
 @pytest.mark.parametrize(
     "metadata, expected",
     [
@@ -40,15 +46,13 @@ def test_selected_model_capabilities_are_checked_without_inference(
 
     def respond(request):
         requests.append(request)
-        assert request.method == "POST"
-        assert request.url.path == "/api/show"
-        assert json.loads(request.content) == {"name": "selected-model"}
-        return httpx.Response(200, json=metadata)
+        return httpx.Response(200, content=json.dumps(metadata))
 
     _mock_server(monkeypatch, respond)
     provider = OllamaProvider("http://localhost:11434", "selected-model")
     assert provider.validate_model() is expected
-    assert len(requests) == 1
+    (request,) = requests
+    _assert_metadata_request(request)
     assert provider.model == "selected-model"
 
 
@@ -62,8 +66,8 @@ def test_selected_model_capabilities_are_checked_without_inference(
         (200, {"message": {"role": "user"}, "done": True}, False),
         (200, {"message": "invalid", "done": True}, False),
         (200, [], False),
-        (400, {"error": "model does not support chat"}, False),
-        (503, {"error": "model unavailable"}, False),
+        (400, {"message": {"role": "assistant", "content": "Hi"}, "done": True}, False),
+        (503, {"message": {"role": "assistant", "content": "Hi"}, "done": True}, False),
     ],
 )
 def test_older_server_requires_minimal_successful_chat_probe(
@@ -75,19 +79,21 @@ def test_older_server_requires_minimal_successful_chat_probe(
         requests.append(request)
         if request.url.path == "/api/show":
             return httpx.Response(200, json={"model_info": {}})
-        assert request.url.path == "/api/chat"
-        assert json.loads(request.content) == {
-            "model": "selected-model",
-            "messages": [{"role": "user", "content": "Hi"}],
-            "stream": False,
-            "options": {"num_predict": 1},
-        }
         return httpx.Response(status, json=payload)
 
     _mock_server(monkeypatch, respond)
     provider = OllamaProvider("http://localhost:11434", "selected-model")
     assert provider.validate_model() is expected
-    assert [request.url.path for request in requests] == ["/api/show", "/api/chat"]
+    show, chat = requests
+    _assert_metadata_request(show)
+    assert chat.method == "POST"
+    assert chat.url.path == "/api/chat"
+    assert json.loads(chat.content) == {
+        "model": "selected-model",
+        "messages": [{"role": "user", "content": "Hi"}],
+        "stream": False,
+        "options": {"num_predict": 1},
+    }
 
 
 @pytest.mark.parametrize("failure", ["missing", "timeout", "invalid_json"])
@@ -100,14 +106,21 @@ def test_failed_metadata_rejects_without_probing_or_logging_response_body(
         requests.append(request)
         if failure == "timeout":
             raise httpx.ReadTimeout("private response detail", request=request)
-        return httpx.Response(
-            404 if failure == "missing" else 200, text="private response detail"
-        )
+        if failure == "missing":
+            return httpx.Response(
+                404,
+                json={
+                    "capabilities": ["completion"],
+                    "info": "private response detail",
+                },
+            )
+        return httpx.Response(200, text="private response detail")
 
     _mock_server(monkeypatch, respond)
     provider = OllamaProvider("http://localhost:11434", "selected-model")
     assert provider.validate_model() is False
-    assert len(requests) == 1
+    (request,) = requests
+    _assert_metadata_request(request)
     assert "private response detail" not in caplog.text
 
 
@@ -115,14 +128,13 @@ def test_connection_does_not_require_default_model_to_be_pulled(monkeypatch):
     seen = []
 
     def respond(request):
-        seen.append(request.url.path)
-        assert request.method == "GET"
+        seen.append((request.method, request.url.path))
         return httpx.Response(200, json={"models": [{"name": "llama3.1"}]})
 
     _mock_server(monkeypatch, respond)
     provider = OllamaProvider("http://localhost:11434", "gpt-oss")
     assert provider.validate_connection()
-    assert seen == ["/api/tags"]
+    assert seen == [("GET", "/api/tags")]
 
 
 def _refused(request):
@@ -202,3 +214,9 @@ def test_model_catalog_failure_hides_endpoint_userinfo_path_and_query(monkeypatc
         "Couldn't reach Ollama at https://ollama.internal:8443 (connection refused)."
     )
     assert caught.value.__cause__ is None
+
+
+def test_ledger_stays_high_without_a_verified_prefix_cache():
+    provider = OllamaProvider("http://localhost:11434", "selected-model")
+
+    assert provider.caches_prompt_prefix is False

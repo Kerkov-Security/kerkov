@@ -19,7 +19,12 @@ not truncated — filter it with [`exec`](exec-process.md) instead.
 ### Approval
 
 Auto-approved by the packaged rules (`allow: "read({})"`), in every mode except
-`strict`. If you remove that rule, an approval saved from a `read` prompt widens
+`strict`. The allow covers any host path the process can open, not only the
+workspace. Kerkov's own secrets at their default locations are denied before it:
+`~/.kerkov/credentials.json`, `~/.kerkov/settings.json` and the Codex OAuth state
+`data/providers/codex/auth.json`. A deny also binds delegated agents and
+`permissive` mode. If you move those files with `KERKOV_CREDENTIAL_FILE` or
+`CODEX_STATE_PATH`, add a matching deny to `~/.kerkov/approvals.yaml`. If you remove that rule, an approval saved from a `read` prompt widens
 to **the directory containing the file** — `read` of one file in `/etc` offers
 `/etc/*`, not all of `read`. A bare filename with no directory component has no
 parent to widen to, so it saves as that call only. `max_size` never reaches a

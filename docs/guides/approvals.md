@@ -48,8 +48,8 @@ Rules live in YAML. Packaged defaults load automatically; your overrides go in
 ```yaml
 rules:
   # deny first — dangerous exec patterns
-  - deny:  "exec({'command': 're:.*rm.*-[rRf].*'})"
   - deny:  "exec({'command': 're:(^|[^a-z])sudo($|[^a-z])'})"
+  - deny:  'exec({"command": "re:^nmap\\s.*-iR"})'
 
   # auto-approve low-risk, read-only calls
   - allow: "read({})"
@@ -62,13 +62,26 @@ rules:
 - `"tool_name({'field': 'pattern', ...})"` matches a call to that tool whose
   named fields match.
 - Values are **glob patterns** by default (`nmap *`, `http://127.0.0.1/*`).
+  Globs in `allow` rules are case-sensitive everywhere. Globs in `deny` rules
+  ignore case on Windows, where paths and commands do too, so a deny cannot be
+  sidestepped by changing case there. `re:` patterns are case-sensitive unless
+  they start with `(?i)`.
 - Prefix a value with `re:` to match it as a **regular expression** instead.
+- Leave a value **unquoted** to match a null, number, boolean or list by type:
+  `{'workdir': None}` matches a call with no working directory, not a directory
+  named `None`. In an `allow` rule, quoted text without a wildcard matches only
+  text, so write `30`, not `'30'`, for a number. `deny` rules compare everything
+  as text.
 - **Omit a field** to match any value for it — the match is partial.
 - An **empty dict** `{}` matches every call to that tool.
 - Quote every rule string: the dict syntax contains `': '`.
 
-Avoid backslash escapes in regex values; prefer `[[:word:]]`-style classes or
-glob patterns.
+The dict is read as a Python literal. For a regex that needs backslashes, quote
+the rule with single quotes, as in the `nmap` example above: YAML keeps
+backslashes literal there (write a literal `'` as `''`). Then double each
+backslash, as in an ordinary Python string, so `\\s` reaches the regex as `\s`.
+In a double-quoted YAML string, backslashes are YAML escapes too and would need
+doubling twice.
 
 ### Approval breadth
 
@@ -79,12 +92,37 @@ in the arguments (a directory, a host, an HTTP method). Values that vary per
 call or would leak secrets into the rules file (a request body, headers, a
 timeout) are never written into a saved rule.
 
+"This exact call" also records the default of every parameter the call left
+out, so it matches only a call that would run the same way. For example, an
+`exec` approved with no `workdir` does not also allow the same command in
+another directory. MCP tools are the exception: their defaults belong to the
+server, so only the arguments sent are recorded. A call whose arguments fail
+validation offers no rule to save, because its defaults are unknown.
+
 ## What's approved by default
 
-The packaged defaults deny obviously destructive `exec` patterns (`rm -rf`,
-`sudo`, `mkfs`, `shred`) and auto-approve read-only calls — `read`, the
-read-only `process` actions (`list`, `poll`, `log`), read-only `zap` actions,
-`skill_lookup`, `recall`, `ledger`, and agent report collection.
+The packaged defaults deny obviously destructive `exec` patterns (`rm` with a
+recursive or force flag, `sudo`, `mkfs`, `shred`) and auto-approve read-only
+calls — `read`, the read-only `process` actions (`list`, `poll`, `log`),
+read-only `zap` actions, `skill_lookup`, `recall`, `ledger`, and agent report
+collection.
+
+The `rm` deny matches only where `rm` runs as a command, so `docker run --rm`,
+`docker rm -f` and `hydra … http-post-form … -f` are not caught. Deny rules
+guard against accidents rather than sandboxing the model: `find -delete` or a
+script can still delete files. A file deny is refused without a prompt, so to
+allow a command it catches, add an `allow` for it to `~/.kerkov/approvals.yaml`.
+User rules are checked before the packaged defaults.
+
+A call refused by a deny rule shows as `denied by rule` in the CLI, the TUI and
+the web console. The model is told that an approval rule blocked it and that you
+were not asked. Unlike a denial at the prompt, it does not skip the other calls
+in the same response: each still goes through approval.
+
+`read` is auto-approved for any host path the process can open, not only the
+workspace. The exception is Kerkov's own secrets at their default locations
+(`~/.kerkov/credentials.json`, `~/.kerkov/settings.json` and the Codex OAuth
+state `data/providers/codex/auth.json`), which are denied.
 
 Deny rules bind [delegated agents](../reference/tools/delegate.md) too, in every
 mode except `yolo`. An agent approves its other calls itself, without asking you:

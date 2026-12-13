@@ -6,7 +6,8 @@ Settings come from these places, in order of precedence:
 1. **The process environment** — any variable already exported in your shell.
 2. **A `.env` file** — searched for in the working directory and up to three
    parent directories. Values here do **not** override variables already set in
-   the environment.
+   the environment. Only the `.env` at the root of the Kerkov checkout is
+   trusted; see [`.env` files outside the Kerkov checkout](#env-files-outside-the-kerkov-checkout).
 3. **Saved user preferences** in `~/.kerkov/settings.json` (or
    `KERKOV_SETTINGS_FILE`) for supported settings, including the startup
    provider/model and Ollama endpoint. The web console's **Save as default**
@@ -27,6 +28,36 @@ defaults below.
     A working setup is one provider key and, optionally, `LLM_PROVIDER`.
     Everything else has a default. The tables below are the exhaustive
     reference, not a required checklist.
+
+## `.env` files outside the Kerkov checkout
+
+Operators often start Kerkov inside a checkout of the code under test, and a
+`.env` found there or in its parents may belong to the target. Kerkov therefore
+applies such a file only partly:
+
+- It may set limits, model choices and display settings: `LLM_PROVIDER`, the
+  `DEFAULT_*_MODEL` and `AGENT_ROUTING_*` settings, `OPENROUTER_HTTP_REFERER`,
+  `OPENROUTER_APP_TITLE`, `MAX_CONTEXT_TOKENS`, `MAX_RESPONSE_TOKENS`,
+  `COMPACTION_THRESHOLD_PCT`, `SUMMARY_RESERVE_TOKENS`, `MAX_TIMEOUT_SECONDS`,
+  `SEARCH_PROVIDER`, `SEARCH_MAX_RESULTS`, the `*_TIMEOUT_SECONDS` settings,
+  `READ_MAX_CHARS`, `CVE_CACHE_TTL_HOURS`, `KB_ENABLED`,
+  `KB_CLIP_THRESHOLD_BYTES`, `MCP_ENABLED`, the `TOOL_OUTPUT_*` settings,
+  `AGENT_TEMPERATURE`, the `AGENT_MAX_*` caps, `EXECUTION_ENABLED`,
+  `WRITE_TOOL_ENABLED`, `STREAM_OUTPUT`, `MAX_RATE_LIMIT`, `VERBOSITY`,
+  `LOG_LEVEL` and `AUTO_SAVE_INTERVAL`. Values are taken literally, without
+  `${VAR}` expansion.
+- Everything else in it is ignored and never enters the process environment:
+  approval settings (`APPROVAL_MODE`, `AUTONOMY_LEVEL`, `USER_APPROVALS_PATH`),
+  API keys, provider, search, ZAP and Codex endpoints, file and directory
+  locations, Docker images, `MCP_CONFIG_PATH`, the `KERKOV_*` settings below,
+  and any other variable a tool or subprocess could read.
+
+The CLI, TUI and web console warn at startup, naming each ignored setting and
+the file. The process environment, `~/.kerkov/settings.json` and the defaults
+still apply. To set an ignored value, export it in the shell or put it in the
+Kerkov checkout's own `.env`; an installed (non-checkout) Kerkov has no such
+file, so use the environment there. Export `PYTHON_DOTENV_DISABLED=1` to skip
+every `.env`, the checkout's own included.
 
 ## Provider credentials and endpoints
 
@@ -58,7 +89,10 @@ Codex authenticates over OAuth; sign-in starts automatically when you select the
 `codex` provider, and runtime tokens are written to `CODEX_STATE_PATH`. Static
 OAuth client configuration normally lives in `config/codex.json` (see
 [`config/codex.example.json`](https://github.com/Kerkov-Security/kerkov/blob/main/config/codex.example.json));
-these variables override it.
+these variables override it. Kerkov reads that file from its own checkout, or from
+`~/.kerkov/config/codex.json` if the checkout has none or Kerkov is installed. It
+never reads one from the working directory, because the file chooses where Codex
+tokens are sent.
 
 | Variable | Default | Effect |
 |---|---|---|
@@ -72,7 +106,7 @@ these variables override it.
 | `CODEX_OAUTH_CALLBACK_BIND_HOST` | _(unset)_ | `localhost`, an IPv4 loopback address, or `0.0.0.0` for containers; defaults to the redirect URI's host. IPv6 is not supported. |
 | `CODEX_OAUTH_SCOPE` | `openid profile email offline_access` | Requested OAuth scopes. |
 | `CODEX_BASE_URL` | `https://chatgpt.com/backend-api` | Codex API endpoint. |
-| `CODEX_STATE_PATH` | `data/providers/codex/auth.json` | Where runtime OAuth tokens are persisted. |
+| `CODEX_STATE_PATH` | `data/providers/codex/auth.json` | Where runtime OAuth tokens are persisted. A relative path resolves against the Kerkov checkout, or `~/.kerkov` when Kerkov is installed, never the working directory. |
 | `CODEX_ACCOUNT_ID` | _(unset)_ | Account ID sent with Codex requests. |
 | `CODEX_TOKEN_EXPIRES_AT` | _(unset)_ | Cached token expiry timestamp. |
 
@@ -80,6 +114,10 @@ Interactive Codex sign-in in both the CLI and web console requires a new access
 token containing a ChatGPT account ID and a new refresh token from the token
 endpoint. Custom OAuth endpoints must return both; sign-in does not fall back
 to a previously configured refresh token or `CODEX_ACCOUNT_ID`.
+
+The Codex model picker shows models the service lists for your account and
+the client version Kerkov supports. If models are missing after sign-in,
+update Kerkov and reopen `/model` or refresh the web console's model list.
 
 ## Provider and model selection
 
@@ -260,7 +298,7 @@ All CVE sources are keyless; the NVD key only raises a rate limit.
 | Variable | Default | Effect |
 |---|---|---|
 | `CINC_DOCKER_IMAGE` | `cincproject/auditor:7` | Cinc Auditor Docker image. Missing images are pulled after approval; each run records and executes the resolved immutable image ID. Pin a release or digest for repeatability. |
-| `COMPLIANCE_PROJECTS_DIR` | `~/.kerkov/compliance/projects` | Controller-local cache for downloaded public GitHub profile projects. Ready copies are reused until an explicit Refresh. Previous generations are retained. |
+| `COMPLIANCE_PROJECTS_DIR` | `~/.kerkov/compliance/projects` | Controller-local storage for downloaded GitHub profiles, pinned SCAP releases (`scap/`), and operator-authored profiles and revisions (`custom/`). Preserve `custom/` when clearing downloaded content. |
 
 See [Compliance assessment](tools/compliance.md) for profiles, SSH authentication,
 container mounts, evidence interpretation, and separate Ansible remediation.
@@ -278,8 +316,9 @@ See [MCP servers](tools/mcp.md) for the file format and lookup order.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `WORKSPACE_DIR` | `~/.kerkov/workspaces` | Root for per-engagement working directories. |
+| `WORKSPACE_DIR` | `~/.kerkov/workspaces` | Root for per-engagement working directories. On POSIX, each engagement's directory is created owner-only (`0700`). An existing override root outside `~/.kerkov` is not chmodded. |
 | `LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
+| `KERKOV_LOGGING_DIR` | `~/.kerkov/logs` | Directory for session logs (`kerkov_<timestamp>.log`) and MCP server stderr (`mcp/<server>.log`). Read from the process environment when the first logger is created, so set it there rather than in `.env`. A new directory is created owner-only on POSIX and log files are `0600`. Each run prunes all but the newest 20 session logs in it. Logs carry tool names, call IDs and argument names, never argument values or model text. |
 | `AUDIT_LOG_PATH` | `data/logs/audit.log` | Reserved; not currently read by the runtime. |
 | `SESSION_DIR` | `data/sessions` | Reserved; not currently read by the runtime. |
 | `AUTO_SAVE_INTERVAL` | `300` | Reserved; not currently read by the runtime. |
@@ -288,7 +327,8 @@ See [MCP servers](tools/mcp.md) for the file format and lookup order.
     Conversations are stored as JSONL under `~/.kerkov/engagements/`, and each
     engagement tree gets a SQLite knowledge base at
     `~/.kerkov/engagements/<root-id>.kb.sqlite`. These paths are fixed, not
-    configured through the variables above.
+    configured through the variables above. On POSIX the directories are kept
+    owner-only (`0700`), so the files inside are private regardless of umask.
 
 ## Settings read outside the main loader
 

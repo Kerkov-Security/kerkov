@@ -13,7 +13,6 @@ _MODEL_LIST_TIMEOUT_SECONDS = 10
 class DeepSeekProvider(OpenAICompatibleProvider):
     """Hosted inference through DeepSeek API endpoints."""
 
-    caches_prompt_prefix = True
     api_label = "DeepSeek"
     empty_assistant_content = ""
     replays_reasoning = True

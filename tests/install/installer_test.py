@@ -8,6 +8,11 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="install.sh requires a POSIX PATH and executable shebang stubs",
+)
+
 SCRIPT = Path(__file__).resolve().parents[2] / "install.sh"
 STUB = r"""
 import json, os, pathlib, shutil, sys

@@ -24,6 +24,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     empty_assistant_content: ClassVar[Optional[str]] = None
     # Whether `reasoning_content` is replayed on later requests.
     replays_reasoning: ClassVar[bool] = False
+    # Hosted chat-completions APIs cache an unchanged prompt prefix on their own.
+    caches_prompt_prefix = True
 
     def __init__(
         self,
@@ -141,18 +143,21 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         prompt_tokens = int(usage_data.get("prompt_tokens", 0) or 0)
         completion_tokens = int(usage_data.get("completion_tokens", 0) or 0)
         prompt_details = usage_data.get("prompt_tokens_details") or {}
+        cache_read = self._cache_read_tokens(usage_data)
         return TokenUsage(
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=int(
                 usage_data.get("total_tokens") or prompt_tokens + completion_tokens
             ),
-            cache_read_tokens=int(self._cache_read_tokens(usage_data) or 0),
+            cache_read_tokens=int(cache_read or 0),
             cache_creation_tokens=int(prompt_details.get("cache_write_tokens", 0) or 0),
+            cache_reported=cache_read is not None,
         )
 
     def _cache_read_tokens(self, usage_data: Dict[str, Any]) -> Any:
-        return (usage_data.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
+        """Cached prompt tokens, or None when the server does not report them."""
+        return (usage_data.get("prompt_tokens_details") or {}).get("cached_tokens")
 
     def _convert_messages(self, messages: List[Message]) -> List[Dict[str, Any]]:
         converted: List[Dict[str, Any]] = []

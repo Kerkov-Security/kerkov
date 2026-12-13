@@ -17,6 +17,7 @@ from rich.console import Console
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.token_tracker import TokenTracker
 from kerkov.core.approval_scope import ApprovalScope
+from kerkov.core.approval_types import RULE_DENIAL_MESSAGE, ToolApprovalResult
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.conversation_engine import (
     ConsoleSink,
@@ -41,6 +42,7 @@ from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
 from kerkov.core.knowledge_base.models import ArtifactKind, LedgerSection
 from kerkov.core.tool_output import split_tool_output
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
+from kerkov.providers.base_provider import provider_name
 from kerkov.tools.base_tool import (
     BaseTool,
     ToolParams,
@@ -63,6 +65,10 @@ class _RecordingSink(QuietSink):
         self.tool_failed_calls: List[str] = []
         self.final_calls: List[str] = []
         self.warning_calls: List[str] = []
+        self.cache_miss_calls: List[int] = []
+
+    def cache_miss(self, dropped_tokens: int) -> None:
+        self.cache_miss_calls.append(dropped_tokens)
 
     def tool_succeeded(self, tool_name: str, result: ToolResult) -> None:
         super().tool_succeeded(tool_name, result)
@@ -340,8 +346,43 @@ class ToolCallLoopTest(unittest.TestCase):
 
         self.assertEqual(sink.tool_succeeded_calls, ["echo"])
         tool_msgs = [m for m in session.history if m.role == "tool"]
-        self.assertEqual(len(tool_msgs), 1)
+        self.assertEqual([m.call_id for m in tool_msgs], ["c1", "c2"])
         self.assertIn("echo:first", tool_msgs[0].content)
+        self.assertEqual(
+            tool_msgs[1].content, "Skipped — a prior tool call ended the run."
+        )
+
+    def test_calls_skipped_after_termination_are_answered_in_the_transcript(self):
+        provider = _make_provider(
+            [
+                LLMResponse(
+                    content="",
+                    model="test",
+                    tool_calls=[
+                        _tool_call("echo", {"text": "report"}, call_id="c1"),
+                        _tool_call("echo", {"text": "late"}, call_id="c2"),
+                        _tool_call("echo", {"text": "later"}, call_id="c3"),
+                    ],
+                )
+            ]
+        )
+        store = MagicMock()
+        session = _make_session(provider, tools=[_EchoTool()])
+        session.engagement_store = store
+        session.terminate_after_tool = lambda call, result: call.call_id == "c1"
+
+        _run(ConversationEngine().run_loop(session))
+
+        persisted = [
+            call.args[0]
+            for call in store.append_message.call_args_list
+            if call.args[0].role == "tool"
+        ]
+        self.assertEqual([m.call_id for m in persisted], ["c1", "c2", "c3"])
+        self.assertTrue(
+            all("ended the run" in m.content for m in persisted[1:]),
+            [m.content for m in persisted],
+        )
 
 
 class ApprovalTest(unittest.TestCase):
@@ -383,6 +424,40 @@ class ApprovalTest(unittest.TestCase):
         self.assertIn("User denied", tool_msgs[0].content)
         self.assertIn("Skipped due to prior tool denial", tool_msgs[1].content)
 
+    def test_rule_denial_is_not_reported_as_the_operator_and_skips_nothing(self):
+        class _DenyFirstByRule(WhitelistAutoApproval):
+            async def approve(self, tool, params):
+                return ToolApprovalResult(
+                    approved=params["text"] != "a", denied_by_rule=params["text"] == "a"
+                )
+
+        provider = _make_provider(
+            [
+                LLMResponse(
+                    content="",
+                    model="test",
+                    tool_calls=[
+                        ToolCall(
+                            tool_name="echo", parameters={"text": "a"}, call_id="c1"
+                        ),
+                        ToolCall(
+                            tool_name="echo", parameters={"text": "b"}, call_id="c2"
+                        ),
+                    ],
+                ),
+                LLMResponse(content="done", model="test"),
+            ]
+        )
+        session = _make_session(provider, tools=[_EchoTool()])
+        session.approval = _DenyFirstByRule()
+
+        _run(ConversationEngine().run_loop(session))
+
+        tool_msgs = [m for m in session.history if m.role == "tool"]
+        self.assertEqual(tool_msgs[0].content, RULE_DENIAL_MESSAGE)
+        self.assertNotIn("User denied", tool_msgs[0].content)
+        self.assertIn("echo:b", tool_msgs[1].content)
+
 
 class MaxIterationsTest(unittest.TestCase):
     def test_warns_and_stops_after_cap(self):
@@ -406,6 +481,43 @@ class MaxIterationsTest(unittest.TestCase):
 
         self.assertEqual(provider.complete.await_count, 3)
         self.assertTrue(any("maximum iterations" in w for w in sink.warning_calls))
+
+    def test_final_answer_on_the_last_iteration_does_not_warn(self):
+        provider = _make_provider(
+            [
+                _tool_response("echo", {"text": "x"}),
+                LLMResponse(content="done", model="test"),
+            ]
+        )
+        sink = _RecordingSink()
+        session = _make_session(
+            provider, tools=[_EchoTool()], output=sink, max_iterations=2
+        )
+
+        _run(ConversationEngine().run_loop(session))
+
+        self.assertEqual(sink.final_calls, ["done"])
+        self.assertFalse(any("maximum iterations" in w for w in sink.warning_calls))
+
+    def test_terminating_tool_on_the_last_iteration_does_not_warn(self):
+        provider = _make_provider(
+            [
+                _tool_response("echo", {"text": "x"}),
+                _tool_response("echo", {"text": "report"}),
+            ]
+        )
+        sink = _RecordingSink()
+        session = _make_session(
+            provider, tools=[_EchoTool()], output=sink, max_iterations=2
+        )
+        session.terminate_after_tool = (
+            lambda call, result: call.parameters["text"] == "report"
+        )
+
+        _run(ConversationEngine().run_loop(session))
+
+        self.assertEqual(provider.complete.await_count, 2)
+        self.assertFalse(any("maximum iterations" in w for w in sink.warning_calls))
 
 
 class TransientRetryTest(unittest.TestCase):
@@ -509,6 +621,40 @@ class CompactionTest(unittest.TestCase):
             )
         )
 
+    def test_compaction_forgets_the_cache_baseline(self):
+        tracker = TokenTracker()
+        compactor = ContextCompactor(
+            token_tracker=tracker,
+            max_context_tokens=10_000,
+            threshold_pct=0.65,
+            summary_reserve_tokens=200,
+        )
+        history = [Message(role="system", content="sys")] + [
+            Message(role="user" if i % 2 else "assistant", content=f"m{i}")
+            for i in range(1, 14)
+        ]
+        history.append(Message(role="user", content="latest"))
+        provider = _make_provider(
+            [
+                LLMResponse(
+                    content="final reply",
+                    model="test",
+                    usage=_cached_usage(prompt=8_000, read=7_000),
+                ),
+                LLMResponse(content="SUMMARY-TEXT", model="test"),
+            ]
+        )
+        session = _make_session(
+            provider, history=history, compactor=compactor, token_tracker=tracker
+        )
+
+        _run(ConversationEngine().run_loop(session))
+
+        self.assertEqual(session.history[1].summary_level, 1)
+        # A drop larger than normal cache noise is expected after compaction.
+        model_key = f"{provider_name(provider)}/{provider.model}"
+        self.assertEqual(tracker.record_cache_read(model_key, 0), 0)
+
     def test_warns_once_when_over_threshold_but_nothing_compactable(self):
         tracker = TokenTracker()
         tracker.total_tokens = 800
@@ -594,6 +740,60 @@ class CompactionTest(unittest.TestCase):
         # Size is untouched by the summarizer's prompt.
         self.assertEqual(tracker.total_tokens, 810)
 
+    def test_summarizer_failure_keeps_the_answer_and_warns_once(self):
+        tracker = TokenTracker()
+        tracker.total_tokens = 800
+        compactor = ContextCompactor(
+            token_tracker=tracker,
+            max_context_tokens=1000,
+            threshold_pct=0.65,
+            summary_reserve_tokens=200,
+        )
+        history = [Message(role="system", content="sys")] + [
+            Message(role="user" if i % 2 else "assistant", content=f"m{i}")
+            for i in range(1, 14)
+        ]
+        history.append(Message(role="user", content="latest"))
+        usage = TokenUsage(prompt_tokens=800, completion_tokens=10, total_tokens=810)
+        provider = _make_provider(
+            [
+                LLMResponse(
+                    content="",
+                    model="test",
+                    tool_calls=[
+                        ToolCall(tool_name="echo", parameters={}, call_id="c1")
+                    ],
+                    usage=usage,
+                ),
+                RuntimeError("request too large"),
+                LLMResponse(content="final reply", model="test", usage=usage),
+                RuntimeError("request too large"),
+            ]
+        )
+        sink = _RecordingSink()
+        session = _make_session(
+            provider,
+            tools=[_EchoTool()],
+            history=history,
+            compactor=compactor,
+            token_tracker=tracker,
+            output=sink,
+        )
+
+        result = _run(ConversationEngine().run_loop(session))
+
+        self.assertEqual(result.content, "final reply")
+        self.assertEqual(sink.final_calls, ["final reply"])
+        self.assertEqual(session.history[-1].content, "final reply")
+        self.assertFalse(any(m.summary_level for m in session.history))
+        self.assertEqual(
+            [w for w in sink.warning_calls if "compaction failed" in w],
+            [
+                "Context compaction failed (request too large). History was "
+                "kept as is; compaction will be retried after the next response"
+            ],
+        )
+
 
 class RecordUsageTest(unittest.TestCase):
     def test_token_tracker_updated_from_response_usage(self):
@@ -614,6 +814,52 @@ class RecordUsageTest(unittest.TestCase):
         _run(ConversationEngine().run_loop(session))
 
         self.assertEqual(tracker.total_tokens, 50)
+
+    def _run_two_calls(self, first: TokenUsage, second: TokenUsage) -> _RecordingSink:
+        tool_turn = _tool_response("echo", {"text": "x"})
+        tool_turn.usage = first
+        provider = _make_provider(
+            [tool_turn, LLMResponse(content="done", model="test", usage=second)]
+        )
+        sink = _RecordingSink()
+        session = _make_session(
+            provider, tools=[_EchoTool()], token_tracker=TokenTracker(), output=sink
+        )
+        _run(ConversationEngine().run_loop(session))
+        return sink
+
+    def test_reports_a_cache_read_that_fell_between_calls(self):
+        sink = self._run_two_calls(
+            _cached_usage(prompt=60_000, read=50_000),
+            _cached_usage(prompt=61_000, read=1_000),
+        )
+
+        self.assertEqual(sink.cache_miss_calls, [49_000])
+
+    def test_growing_cache_reads_are_not_reported(self):
+        sink = self._run_two_calls(
+            _cached_usage(prompt=60_000, read=50_000),
+            _cached_usage(prompt=61_000, read=59_000),
+        )
+
+        self.assertEqual(sink.cache_miss_calls, [])
+
+    def test_unreported_cache_usage_is_never_a_miss(self):
+        sink = self._run_two_calls(
+            _cached_usage(prompt=60_000, read=50_000),
+            TokenUsage(prompt_tokens=61_000, total_tokens=61_000),
+        )
+
+        self.assertEqual(sink.cache_miss_calls, [])
+
+
+def _cached_usage(*, prompt: int, read: int) -> TokenUsage:
+    return TokenUsage(
+        prompt_tokens=prompt,
+        total_tokens=prompt,
+        cache_read_tokens=read,
+        cache_reported=True,
+    )
 
 
 class MaxResponseTokensTest(unittest.TestCase):
@@ -676,6 +922,52 @@ class ConsoleSinkStatusTest(unittest.TestCase):
                 status.start.assert_called_once_with()
 
         self.assertIsNone(sink._active_status)
+
+
+class ConsoleSinkTokenUsageTest(unittest.TestCase):
+    def _render(self, call) -> str:
+        console = Console(file=io.StringIO(), width=200, color_system=None)
+        call(ConsoleSink(console))
+        return console.file.getvalue()
+
+    def test_reported_cache_reads_show_count_and_share(self):
+        usage = TokenUsage(
+            prompt_tokens=10_000,
+            completion_tokens=200,
+            total_tokens=10_200,
+            cache_read_tokens=9_600,
+            cache_reported=True,
+        )
+
+        output = self._render(lambda sink: sink.token_usage(usage))
+
+        self.assertIn("Tokens: 10000 in (9600 cached, 96%), 200 out", output)
+
+    def test_unreported_cache_keeps_the_plain_line(self):
+        usage = TokenUsage(prompt_tokens=10_000, total_tokens=10_000)
+
+        output = self._render(lambda sink: sink.token_usage(usage))
+
+        self.assertIn("Tokens: 10000 in, 0 out, 10000 total", output)
+        self.assertNotIn("cached", output)
+
+    def test_cache_miss_names_the_dropped_tokens(self):
+        output = " ".join(self._render(lambda sink: sink.cache_miss(49_000)).split())
+
+        self.assertIn("Cache read dropped: 49000 fewer prompt tokens", output)
+
+    def test_cache_miss_names_expiry_as_well_as_a_prompt_change(self):
+        output = " ".join(self._render(lambda sink: sink.cache_miss(49_000)).split())
+
+        self.assertIn("expired cache entry", output)
+        self.assertIn("change early in the prompt", output)
+        self.assertNotIn("Likely", output)
+
+    def test_cache_miss_states_the_drop_without_a_billing_claim(self):
+        output = " ".join(self._render(lambda sink: sink.cache_miss(4_000)).split())
+
+        self.assertNotIn("billed", output)
+        self.assertNotIn("full input rate", output)
 
 
 class ConsoleSinkMarkupTest(unittest.TestCase):
@@ -952,7 +1244,7 @@ class QuietSinkWriteSummaryTest(unittest.TestCase):
         )
 
         self.assertEqual(sink.buffer, ["→ append → script.py (py, 1 line)"])
-        agent_logger.info.assert_called_once_with(sink.buffer[0])
+        agent_logger.info.assert_called_once_with("→ write")
 
 
 class TurnLifecycleTest(unittest.TestCase):

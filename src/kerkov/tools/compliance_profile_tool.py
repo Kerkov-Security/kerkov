@@ -12,6 +12,10 @@ from typing import Any, Literal, Type
 from pydantic import ConfigDict, Field
 
 from kerkov.core.approval_scope import ApprovalScope
+from kerkov.core.compliance.community_fixes import (
+    CommunityFixStore,
+    community_fix_catalog,
+)
 from kerkov.core.compliance.profile_sources import (
     COMMIT_PATTERN,
     ProfileSource,
@@ -26,13 +30,16 @@ from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 class ComplianceProfileParams(ToolParams):
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["list", "validate", "prepare"] = Field(
-        description="List catalog/cache entries, validate a public GitHub profile URL, or download and prepare a local project for compliance_scan."
+    action: Literal["list", "validate", "prepare", "import_fix"] = Field(
+        description="List catalog/cache entries, validate a public GitHub profile URL, or download and prepare a local project for compliance_scan, or import a pinned community fix for review."
     )
     url: str | None = Field(
         default=None,
         max_length=2048,
         description="Public https://github.com/owner/repository URL, optionally /tree/branch-or-tag. Required for validate/prepare.",
+    )
+    fix_id: str | None = Field(
+        default=None, max_length=128, description="Catalog ID for import_fix."
     )
     expected_commit: str | None = Field(
         default=None,
@@ -59,7 +66,7 @@ class ComplianceProfileTool(BaseTool):
     ) -> None:
         super().__init__(
             name="compliance_profile",
-            description="Use upstream InSpec projects without adding their checks to Kerkov. List available catalog/downloaded projects, validate public GitHub URLs, and prepare cached profiles. Validate before downloading or refreshing and review the returned dependency sources. Preparation downloads source and may execute trusted Ruby during offline Cinc validation; it never assesses or remediates a target. Normal approvals apply. Prepare reuses a ready copy until refresh=true. Failed refresh preserves the previous copy. Use the returned profile path with compliance_scan.",
+            description="Use upstream InSpec projects without adding their checks to Kerkov. List available catalog/downloaded projects, validate public GitHub URLs, and prepare cached profiles. Validate before downloading or refreshing and review the returned dependency sources. Preparation downloads source and may execute trusted Ruby during offline Cinc validation; it never assesses or remediates a target. Normal approvals apply. Prepare reuses a ready copy until refresh=true. Failed refresh preserves the previous copy. Use the returned profile path with compliance_scan. List also returns community_fix_catalog IDs for import_fix, which caches pinned source for review without running it.",
         )
         self.config = config or get_config()
         self.projects = projects or ProfileProjects(
@@ -73,7 +80,12 @@ class ComplianceProfileTool(BaseTool):
     def validate_params(self, toolParams: ToolParams) -> str | None:
         if not isinstance(toolParams, ComplianceProfileParams):
             return "Invalid compliance profile parameters"
-        if toolParams.action != "list":
+        if toolParams.action == "import_fix":
+            if not toolParams.fix_id or toolParams.url is not None:
+                return "Select a catalog fix ID without a project URL"
+        elif toolParams.fix_id is not None:
+            return "fix_id is only available for import_fix"
+        if toolParams.action in {"validate", "prepare"}:
             try:
                 ProfileSource.parse(toolParams.url)
             except ValueError as exc:
@@ -102,6 +114,7 @@ class ComplianceProfileTool(BaseTool):
             if params.action == "list":
                 result = {
                     "catalog": profile_catalog(),
+                    "community_fix_catalog": community_fix_catalog(),
                     "projects": await asyncio.to_thread(self.projects.list),
                 }
             elif params.action == "validate":
@@ -109,24 +122,33 @@ class ComplianceProfileTool(BaseTool):
             else:
                 if not self.config.execution_enabled:
                     raise ValueError(
-                        "Enable EXECUTION_ENABLED before preparing executable profile projects"
+                        "Enable EXECUTION_ENABLED before preparing profiles or importing fixes"
                     )
                 if sys.platform == "win32":
                     raise ValueError(
-                        "Use Linux, macOS or WSL to prepare profile projects"
+                        "Use Linux, macOS or WSL to prepare profile projects or import fixes"
                     )
                 workspace = get_current_workspace()
                 if workspace is None:
                     raise ValueError(
-                        "Open an engagement before preparing a profile project"
+                        "Open an engagement before preparing a profile project or importing a fix"
                     )
-                result = await self.projects.prepare(
-                    params.url or "",
-                    workspace.resolve(),
-                    refresh=params.refresh,
-                    expected_commit=params.expected_commit,
-                    timeout_seconds=params.timeout_seconds,
-                )
+                if params.action == "import_fix":
+                    fixes = CommunityFixStore(Path(self.config.compliance_projects_dir))
+                    async with asyncio.timeout(params.timeout_seconds):
+                        available = await fixes.import_fix(params.fix_id)
+                    result = {
+                        "available": available,
+                        "fix": await asyncio.to_thread(fixes.review, params.fix_id),
+                    }
+                else:
+                    result = await self.projects.prepare(
+                        params.url or "",
+                        workspace.resolve(),
+                        refresh=params.refresh,
+                        expected_commit=params.expected_commit,
+                        timeout_seconds=params.timeout_seconds,
+                    )
             return ToolResult(
                 success=True, output=json.dumps(result, indent=2), metadata=result
             )

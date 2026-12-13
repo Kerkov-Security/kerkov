@@ -3,7 +3,11 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
+from pydantic import ConfigDict
+
+from kerkov.core.approval_scope import ApprovalScope, exact_pattern
 from kerkov.core.run_workspace import reset_current_workspace, set_current_workspace
 from kerkov.core.session.approval_rules import (
     ApprovalRule,
@@ -18,12 +22,29 @@ from kerkov.core.session.approval_rules import (
     parse_rules,
     render_call_string,
 )
+from kerkov.tools.base_tool import ToolParams
 from kerkov.tools.exec_tool import ExecTool
 from kerkov.tools.http_tool import HTTPTool
 from kerkov.tools.process_tool import ProcessTool
 from kerkov.tools.read_tool import ReadTool
 from kerkov.tools.web_search_tool import WebSearchTool
 from kerkov.tools.write_tool import WriteTool
+
+
+class _StyledParams(ToolParams):
+    model_config = ConfigDict(extra="allow")
+
+    name: str = "report"
+    style: str = "plain"
+    duration: int = 1
+
+
+def _create_mock_tool(scope: ApprovalScope) -> MagicMock:
+    tool = MagicMock()
+    tool.name = "t"
+    tool.approval_scope.return_value = scope
+    tool.get_params_class.return_value = _StyledParams
+    return tool
 
 
 class ParseRuleStringTest(unittest.TestCase):
@@ -420,6 +441,69 @@ class AppendRuleToFileTest(unittest.TestCase):
             append_rule_to_file(path, self._allow_rule("read"))
             self.assertTrue(path.exists())
 
+    def test_hand_written_comments_and_order_are_kept(self):
+        original = (
+            "# Engagement rules\n"
+            "rules:\n"
+            "  # never touch the DC\n"
+            "  - deny: \"exec({'command': '*10.0.0.1*'})\"\n"
+            "  - allow: \"exec({'command': 'nmap *'})\"\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "approvals.yaml"
+            path.write_text(original, encoding="utf-8")
+            append_rule_to_file(path, self._allow_rule("exec", command="whoami"))
+            text = path.read_text(encoding="utf-8")
+            engine = ApprovalRulesEngine.from_file(path)
+
+        self.assertTrue(text.startswith(original))
+        self.assertEqual(
+            [(r.action, r.params.get("command")) for r in engine.file_rules],
+            [("deny", "*10.0.0.1*"), ("allow", "nmap *"), ("allow", "whoami")],
+        )
+
+    def test_line_endings_are_kept(self):
+        for newline in (b"\n", b"\r\n"):
+            original = b"# mine" + newline + b"rules:" + newline + b"- allow: read({})"
+            with self.subTest(newline=newline), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "approvals.yaml"
+                path.write_bytes(original + newline)
+                append_rule_to_file(path, self._allow_rule("exec", command="id"))
+                raw = path.read_bytes()
+                self.assertTrue(raw.startswith(original + newline))
+                self.assertEqual(raw.count(b"\n"), raw.count(newline))
+
+    def test_layouts_without_a_block_list_still_gain_the_rule(self):
+        for original in (
+            "rules: []\n",
+            "# empty\n",
+            "rules:\n- allow: read({})\n",
+            "rules: [{allow: 'read({})'}]\nother: 1\n",
+        ):
+            with self.subTest(original=original):
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "approvals.yaml"
+                    path.write_text(original, encoding="utf-8")
+                    append_rule_to_file(path, self._allow_rule("exec", command="id"))
+                    engine = ApprovalRulesEngine.from_file(path)
+                self.assertEqual(
+                    engine.evaluate("exec", {"command": "id"}), "allow", original
+                )
+
+    def test_a_failed_write_leaves_the_file_untouched(self):
+        original = "# keep me\nrules: []\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "approvals.yaml"
+            path.write_text(original, encoding="utf-8")
+            with patch(
+                "kerkov.core.session.approval_rules.os.replace",
+                side_effect=OSError("disk full"),
+            ):
+                with self.assertRaises(OSError):
+                    append_rule_to_file(path, self._allow_rule("read"))
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+            self.assertEqual(list(Path(tmp).iterdir()), [path])
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -467,10 +551,12 @@ class AllowRuleChoicesTest(unittest.TestCase):
         self.assertIsNone(broad_allow_rule(HTTPTool(), {"method": "GET"}))
 
     def test_exec_is_exact_only(self):
-        self.assertIsNone(broad_allow_rule(ExecTool(), {"command": "sudo -l"}))
-        choices = allow_rule_choices(ExecTool(), {"command": "sudo -l"})
+        params = {"command": "sudo -l", "mode": "one_shot"}
+        self.assertIsNone(broad_allow_rule(ExecTool(), params))
+        choices = allow_rule_choices(ExecTool(), params)
         self.assertEqual(len(choices), 1)
-        self.assertEqual(choices[0].rule.params, {"command": "sudo -l"})
+        self.assertEqual(choices[0].rule, exact_allow_rule(ExecTool(), params))
+        self.assertEqual(choices[0].rule.params["command"], "sudo -l")
 
     def test_path_tools_scope_to_parent_directory(self):
         rule = broad_allow_rule(ReadTool(), {"file_path": "/etc/passwd"})
@@ -497,7 +583,9 @@ class AllowRuleChoicesTest(unittest.TestCase):
         rule = exact_allow_rule(
             HTTPTool(), {"method": "GET", "url": "https://example.net/a", "timeout": 30}
         )
-        self.assertEqual(rule.params, {"method": "GET", "url": "https://example.net/a"})
+        self.assertNotIn("timeout", rule.params)
+        self.assertEqual(rule.params["method"], "GET")
+        self.assertEqual(rule.params["url"], "https://example.net/a")
 
     def test_write_content_never_reaches_a_rule(self):
         params = {"file_path": "/tmp/a.env", "content": "TOKEN=hunter2\n"}
@@ -519,10 +607,7 @@ class AllowRuleChoicesTest(unittest.TestCase):
         engine = ApprovalRulesEngine()
         params = {"method": "GET", "url": "https://user:pw@example.org/admin"}
         engine.add_workspace_rule(exact_allow_rule(HTTPTool(), params))
-        self.assertEqual(
-            engine.evaluate("http", params),
-            "allow",
-        )
+        self.assertEqual(engine.evaluate_call(HTTPTool(), params), "allow")
 
     def test_request_bodies_never_reach_a_rule(self):
         params = {
@@ -559,7 +644,7 @@ class AllowRuleChoicesTest(unittest.TestCase):
         for tool, params in (
             (HTTPTool(), {"method": "GET", "url": "https://example.net/a"}),
             (ReadTool(), {"file_path": "/etc/passwd"}),
-            (ExecTool(), {"command": "ls"}),
+            (ExecTool(), {"command": "ls", "mode": "one_shot"}),
         ):
             self.assertEqual(
                 allow_rule_choices(tool, params)[-1].label, "this exact call"
@@ -653,14 +738,14 @@ class SavedRuleBoundaryTest(unittest.TestCase):
             root = Path(tmp)
             link = root / "link.txt"
             link.symlink_to(root / "first.txt")
-            params = {"file_path": str(link)}
+            params = {"file_path": str(link), "content": "x"}
             rule = exact_allow_rule(WriteTool(), params)
             assert rule is not None
             engine = ApprovalRulesEngine(file_rules=[rule])
-            self.assertEqual(engine.evaluate("write", params), "allow")
+            self.assertEqual(engine.evaluate_call(WriteTool(), params), "allow")
             link.unlink()
             link.symlink_to(root / "second.txt")
-            self.assertIsNone(engine.evaluate("write", params))
+            self.assertIsNone(engine.evaluate_call(WriteTool(), params))
 
     def test_deny_still_matches_original_path_and_url(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -683,19 +768,23 @@ class SavedRuleBoundaryTest(unittest.TestCase):
                         append_rule_to_file(path, choice.rule)
                         self.assertNotIn("user:pw", path.read_text())
                         engine = ApprovalRulesEngine.from_file(path)
-                        self.assertEqual(engine.evaluate("http", params), "allow")
-                        self.assertIsNone(
-                            engine.evaluate("http", {**params, "method": "GET"})
+                        self.assertEqual(
+                            engine.evaluate_call(HTTPTool(), params), "allow"
                         )
                         self.assertIsNone(
-                            engine.evaluate(
-                                "http",
+                            engine.evaluate_call(
+                                HTTPTool(), {**params, "method": "GET"}
+                            )
+                        )
+                        self.assertIsNone(
+                            engine.evaluate_call(
+                                HTTPTool(),
                                 {**params, "url": "https://elsewhere.example/a?x=1"},
                             )
                         )
                         sibling = {**params, "url": f"https://user:pw@{host}/b"}
                         self.assertEqual(
-                            engine.evaluate("http", sibling),
+                            engine.evaluate_call(HTTPTool(), sibling),
                             "allow" if index == 0 else None,
                         )
 
@@ -774,3 +863,214 @@ class DenyPrecedenceTest(unittest.TestCase):
         )
         self.assertEqual(engine.evaluate("exec", {"command": "curl x"}), "deny")
         self.assertEqual(engine.evaluate("exec", {"command": "ls"}), "allow")
+
+
+def _shipped_engines():
+    root = Path(__file__).resolve().parents[2]
+    return [
+        ApprovalRulesEngine.from_file(root / "config/approvals.yaml"),
+        ApprovalRulesEngine.from_file(root / "src/kerkov/config/approvals.yaml"),
+    ]
+
+
+class ShippedRmDenyTest(unittest.TestCase):
+    """The shipped rm deny names rm as a command, not as a substring."""
+
+    def test_routine_commands_are_not_denied(self):
+        for command in (
+            "docker run --rm -it kalilinux/kali-rolling bash",
+            "hydra -l admin -P pw.txt 10.0.0.5 http-post-form "
+            "'/login:u=^USER^&p=^PASS^:F=incorrect' -f",
+            "curl -sS http://10.0.0.5/firmware.bin -o fw.bin -f",
+            "docker rm -f web",
+            "rm notes.txt",
+            "rm notes.txt && curl -f http://10.0.0.5/",
+            "rm notes.txt\ncurl -f http://10.0.0.5/",
+            "rmdir -p a/b",
+        ):
+            for engine in _shipped_engines():
+                with self.subTest(command=command):
+                    self.assertIsNone(engine.evaluate("exec", {"command": command}))
+
+    def test_recursive_or_forced_deletions_are_denied(self):
+        for command in (
+            "rm -rf /",
+            "rm -fr /",
+            "rm -r -f build",
+            "rm -v -R build",
+            "rm build -rf",
+            "rm --recursive build",
+            "rm --force notes.txt",
+            "sudo rm -r x",
+            "cd x && rm -rf y",
+            "cd x;rm -rf y",
+            "ls\nrm -rf y",
+            "rm\t-rf y",
+            "echo $(rm -rf y)",
+            "/bin/rm -rf y",
+            "bash -c 'rm -rf y'",
+            "find . -print0 | xargs -0 rm -rf",
+            "for f in a b; do rm -rf $f; done",
+        ):
+            for engine in _shipped_engines():
+                with self.subTest(command=command):
+                    self.assertEqual(
+                        engine.evaluate("exec", {"command": command}), "deny"
+                    )
+
+
+class ShippedReadRulesTest(unittest.TestCase):
+    """Reads stay auto-approved except for Kerkov's own secrets."""
+
+    def test_kerkov_secrets_are_denied(self):
+        home = Path.home()
+        for path in (
+            home / ".kerkov" / "credentials.json",
+            home / ".kerkov" / "settings.json",
+            home / ".KERKOV" / "Credentials.json",
+            Path("/opt/kerkov/data/providers/codex/auth.json"),
+        ):
+            for engine in _shipped_engines():
+                with self.subTest(path=path):
+                    self.assertEqual(
+                        engine.evaluate("read", {"file_path": str(path)}), "deny"
+                    )
+
+    def test_other_reads_are_still_allowed(self):
+        home = Path.home()
+        for path in (
+            Path("/etc/passwd"),
+            home / ".kerkov" / "approvals.yaml",
+            home / "project" / "credentials.json",
+            home / "project" / "auth.json",
+        ):
+            for engine in _shipped_engines():
+                with self.subTest(path=path):
+                    self.assertEqual(
+                        engine.evaluate("read", {"file_path": str(path)}), "allow"
+                    )
+
+
+class ExactRuleDefaultsTest(unittest.TestCase):
+    """An exact rule pins omitted params to the defaults the call ran with."""
+
+    def setUp(self):
+        self.call = {"command": "python run.py", "mode": "one_shot"}
+        rule = exact_allow_rule(ExecTool(), self.call)
+        assert rule is not None
+        self.rule = rule
+        self.engine = ApprovalRulesEngine()
+        self.engine.add_session_rule(rule)
+
+    def _evaluate(self, **changes):
+        return self.engine.evaluate_call(ExecTool(), {**self.call, **changes})
+
+    def test_rule_records_defaults_but_not_volatile_params(self):
+        self.assertIsNone(self.rule.params["workdir"])
+        self.assertEqual(self.rule.params["stdio"], "auto")
+        self.assertNotIn("timeout", self.rule.params)
+        self.assertNotIn("no_output_timeout", self.rule.params)
+
+    def test_the_same_call_is_allowed(self):
+        self.assertEqual(self._evaluate(), "allow")
+        self.assertEqual(self._evaluate(workdir=None, stdio="auto"), "allow")
+        self.assertEqual(self._evaluate(timeout=900), "allow")
+
+    def test_another_workdir_or_stdio_prompts(self):
+        self.assertIsNone(self._evaluate(workdir="/tmp/other"))
+        self.assertIsNone(self._evaluate(stdio="pty"))
+
+    def test_rule_survives_the_rules_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "approvals.yaml"
+            append_rule_to_file(path, self.rule)
+            engine = ApprovalRulesEngine.from_file(path)
+        self.assertEqual(engine.evaluate_call(ExecTool(), self.call), "allow")
+        self.assertIsNone(
+            engine.evaluate_call(ExecTool(), {**self.call, "workdir": "/tmp/other"})
+        )
+
+    def test_a_null_default_and_a_directory_named_none_are_different_calls(self):
+        named = {**self.call, "workdir": "None"}
+        for approved, other in ((self.call, named), (named, self.call)):
+            rule = exact_allow_rule(ExecTool(), approved)
+            with self.subTest(rule=rule), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "approvals.yaml"
+                append_rule_to_file(path, rule)
+                engine = ApprovalRulesEngine.from_file(path)
+                self.assertEqual(engine.evaluate_call(ExecTool(), approved), "allow")
+                self.assertIsNone(engine.evaluate_call(ExecTool(), other))
+
+    def test_a_call_that_fails_validation_offers_no_saved_rule(self):
+        scope = ApprovalScope.whole_tool(volatile=("duration",))
+        tool = _create_mock_tool(scope)
+        valid = {"name": "report", "duration": 5}
+        self.assertEqual(
+            allow_rule_choices(tool, valid)[-1].rule.params,
+            {"name": "report", "style": "plain"},
+        )
+        self.assertEqual(allow_rule_choices(tool, {**valid, "duration": "soon"}), [])
+
+    def test_a_call_that_fails_validation_is_still_denied_as_sent(self):
+        engine = ApprovalRulesEngine(
+            file_rules=parse_rules([{"deny": "exec({'command': 'sudo *'})"}])
+        )
+        call = {"command": "sudo id", "timeout": "soon"}
+        self.assertEqual(engine.evaluate_call(ExecTool(), call), "deny")
+
+    def test_rules_naming_only_some_fields_still_match_partially(self):
+        engine = ApprovalRulesEngine(
+            file_rules=parse_rules([{"allow": "exec({'command': 'python *'})"}])
+        )
+        self.assertEqual(
+            engine.evaluate_call(ExecTool(), {**self.call, "workdir": "/x"}), "allow"
+        )
+
+
+class GlobCaseTest(unittest.TestCase):
+    """Allow globs never fold case; deny globs fold it where the OS does."""
+
+    def test_allow_glob_is_case_sensitive_on_every_platform(self):
+        rule = ApprovalRule(action="allow", tool="exec", params={"command": "nmap *"})
+        self.assertTrue(_rule_matches(rule, "exec", {"command": "nmap -sV x"}))
+        with patch("fnmatch.os.path.normcase", side_effect=str.lower):
+            self.assertFalse(_rule_matches(rule, "exec", {"command": "NMAP -sV x"}))
+
+    def test_deny_glob_folds_case_where_the_platform_does(self):
+        rule = ApprovalRule(action="deny", tool="exec", params={"command": "curl *"})
+        with patch("fnmatch.os.path.normcase", side_effect=str.lower):
+            self.assertTrue(_rule_matches(rule, "exec", {"command": "CURL x"}))
+
+
+class TypedRuleValueTest(unittest.TestCase):
+    """Allow rules compare types; denies keep comparing text."""
+
+    def _matches(self, action, pattern, value):
+        rule = ApprovalRule(action=action, tool="t", params={"x": pattern})
+        return _rule_matches(rule, "t", {"x": value})
+
+    def test_allow_literal_matches_only_its_own_type(self):
+        values = [None, True, False, 1, 0, 30, ["a"], "None", "True", "1", "['a']"]
+        for approved in values:
+            for value in values:
+                with self.subTest(approved=approved, value=value):
+                    same = type(approved) is type(value) and approved == value
+                    self.assertEqual(
+                        self._matches("allow", exact_pattern(approved), value), same
+                    )
+
+    def test_allow_wildcards_still_match_any_type(self):
+        for pattern in ("*", "re:.*"):
+            for value in (None, True, 30, "text"):
+                with self.subTest(pattern=pattern, value=value):
+                    self.assertTrue(self._matches("allow", pattern, value))
+
+    def test_deny_compares_text_in_both_directions(self):
+        self.assertTrue(self._matches("deny", "True", True))
+        self.assertTrue(self._matches("deny", True, "True"))
+        self.assertTrue(self._matches("deny", None, None))
+
+    def test_a_value_the_rules_file_cannot_hold_offers_no_saved_rule(self):
+        tool = _create_mock_tool(ApprovalScope.whole_tool())
+        self.assertIsNotNone(exact_allow_rule(tool, {"x": 1.5}))
+        self.assertIsNone(exact_allow_rule(tool, {"x": float("inf")}))

@@ -1,4 +1,4 @@
-"""Read-only catalog, cache and upstream URL checks for the compliance console."""
+"""Profile and remediation imports for the compliance console."""
 
 from __future__ import annotations
 
@@ -6,8 +6,14 @@ import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from kerkov.core.compliance.community_fixes import CommunityFixStore
+from kerkov.core.compliance.custom_profiles import (
+    CustomProfile,
+    CustomProfileRef,
+    CustomProfileStore,
+)
 from kerkov.core.compliance.profile_sources import (
     COMMIT_PATTERN,
     ProfileSource,
@@ -27,6 +33,13 @@ class ProjectPreparationRequest(BaseModel):
     commit: str = Field(pattern=f"^(?:{COMMIT_PATTERN.pattern})$")
 
 
+class CustomProfileSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile: CustomProfile
+    reference: CustomProfileRef | None = None
+
+
 async def read_projects(session: WebKerkovSession, content: dict[str, Any]) -> None:
     context_id = session.inventory.context_id
     request_id = content.get("request_id")
@@ -39,14 +52,36 @@ async def read_projects(session: WebKerkovSession, content: dict[str, Any]) -> N
     event = content["type"]
     result: dict[str, Any]
     try:
+        root = Path(session.config.compliance_projects_dir)
         projects = ProfileProjects(
-            Path(session.config.compliance_projects_dir),
+            root,
             image=session.config.cinc_docker_image,
         )
-        if event == "compliance.projects":
+        if event in {
+            "compliance.fixes",
+            "compliance.fix.review",
+        }:
+            fixes = CommunityFixStore(root)
+            if event == "compliance.fix.review":
+                result = {
+                    "fix": await asyncio.to_thread(fixes.review, content.get("fix_id"))
+                }
+            else:
+                result = {"available": await asyncio.to_thread(fixes.list)}
+        elif event == "compliance.projects":
             result = {
                 "catalog": profile_catalog(),
                 "projects": await asyncio.to_thread(projects.list),
+                "custom_profiles": await asyncio.to_thread(
+                    CustomProfileStore(root).list
+                ),
+            }
+        elif event == "compliance.custom.save":
+            save = CustomProfileSaveRequest.model_validate(content.get("draft"))
+            result = {
+                "profile": await asyncio.to_thread(
+                    CustomProfileStore(root).save, save.profile, save.reference
+                )
             }
         else:
             source = ProfileSource.parse(content.get("url"))
@@ -61,10 +96,17 @@ async def read_projects(session: WebKerkovSession, content: dict[str, Any]) -> N
                         lambda: projects.get(source.url, verify=True)
                     ),
                 }
+    except ValidationError as exc:
+        error = exc.errors(
+            include_url=False, include_input=False, include_context=False
+        )[0]
+        detail = error["msg"].removeprefix("Value error, ")
+        location = error["loc"]
+        if location[:2] == ("profile", "checks") and len(location) > 2:
+            detail = f"Check {location[2] + 1}: {detail}"
+        result = {"detail": detail}
     except TimeoutError:
-        result = {
-            "detail": "Project URL validation timed out. Check connectivity and retry."
-        }
+        result = {"detail": "The request timed out. Check connectivity and retry."}
     except (OSError, ValueError, TypeError) as exc:
         result = {"detail": str(exc)}
     if not session._closed and session.inventory.context_id == context_id:

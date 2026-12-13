@@ -68,27 +68,30 @@ def test_provenance_and_note_contract():
     assert declared.note == "Owner confirmed"
 
 
+_API_REPOSITORY = ("repository", "api")
+
+
 @pytest.mark.parametrize(
     "relation,source,target,valid",
     [
         ("resolves_to", ("domain", "api.example"), ("ip", "192.0.2.1"), True),
         ("resolves_to", ("ip", "192.0.2.1"), ("domain", "api.example"), False),
         ("resolves_to", ("domain", "api.example"), ("domain", "api.example"), False),
-        (
-            "deploys_to",
-            ("repository", "/work/api"),
-            ("url", "https://api.example"),
-            True,
-        ),
-        ("deploys_to", ("repository", "/work/api"), ("domain", "api.example"), True),
-        ("deploys_to", ("repository", "/work/api"), ("ip", "192.0.2.1"), True),
-        ("deploys_to", ("repository", "/work/api"), ("repository", "/work/web"), False),
+        ("deploys_to", _API_REPOSITORY, ("url", "https://api.example"), True),
+        ("deploys_to", _API_REPOSITORY, ("domain", "api.example"), True),
+        ("deploys_to", _API_REPOSITORY, ("ip", "192.0.2.1"), True),
+        ("deploys_to", _API_REPOSITORY, ("repository", "web"), False),
         ("deploys_to", ("url", "https://api.example"), ("ip", "192.0.2.1"), False),
     ],
 )
-def test_relation_endpoint_semantics(relation, source, target, valid):
+def test_relation_endpoint_semantics(tmp_path, relation, source, target, valid):
     connection = Connection.model_validate(assertion(relation=relation))
-    endpoints = [Resource(kind=kind, value=value) for kind, value in (source, target)]
+    endpoints = [
+        Resource(
+            kind=kind, value=str(tmp_path / value) if kind == "repository" else value
+        )
+        for kind, value in (source, target)
+    ]
     if valid:
         validate_connection_resources(connection, *endpoints)
     else:

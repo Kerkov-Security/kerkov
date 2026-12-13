@@ -175,3 +175,9 @@ class BufferingSink(OutputSink):
             self._record("token_usage", usage)
             return
         self._inner.token_usage(usage)
+
+    def cache_miss(self, dropped_tokens: int) -> None:
+        if self._buffering:
+            self._record("cache_miss", dropped_tokens)
+            return
+        self._inner.cache_miss(dropped_tokens)

@@ -402,6 +402,38 @@ COMMAND_SPECS: List[CommandSpec] = [
     ),
     # --- Workflows ----------------------------------------------------------
     CommandSpec(
+        names=["/vulnhub"],
+        intent=Intent.VULNHUB,
+        help=HelpEntry(
+            category="Workflows",
+            summary="Browse VulnHub and track local VMs in this engagement.",
+            syntax=[
+                "/vulnhub",
+                "/vulnhub list",
+                "/vulnhub browse [<page>]",
+                "/vulnhub search <query> [--page N]",
+                "/vulnhub show <entry>",
+                '/vulnhub add <ip> ["name"] [--entry <entry>]',
+                "/vulnhub progress <id> planned|in-progress|completed|untracked",
+                "/vulnhub notes <id> <text>",
+            ],
+            details=(
+                "Browse, search and show contact www.vulnhub.com. Show and add "
+                "accept a catalog key or release ID. Add tags an existing target "
+                "at the same IP and keeps its details. Local inventory requires "
+                "KB_ENABLED. Progress and notes use the saved target ID from list. "
+                "Notes replace the previous text. No VM is downloaded or started."
+            ),
+            examples=[
+                "/vulnhub search basic pentesting",
+                "/vulnhub show basic-pentesting-1,216",
+                '/vulnhub add 192.0.2.1 "My lab" --entry basic-pentesting-1,216',
+                "/vulnhub progress 1 completed",
+            ],
+            related=["/target", "/resume"],
+        ),
+    ),
+    CommandSpec(
         names=["/workflow", "/workflows"],
         intent=Intent.WORKFLOW,
         help=HelpEntry(
@@ -419,7 +451,7 @@ COMMAND_SPECS: List[CommandSpec] = [
             ],
             details=(
                 f"Available workflows: {', '.join(workflow_names())}. Each "
-                "declares the team role it is designed for; running one in a "
+                "declares the team roles it supports; running one in a "
                 "different mode only warns, because /mode starts a new "
                 "engagement. `assess` and `preview` prompt for a recorded asset, "
                 "a baseline and SSH settings (prefilled from recorded SSH "

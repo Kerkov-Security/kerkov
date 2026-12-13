@@ -26,6 +26,7 @@ from kerkov.core.session.approval_rules import (
 from kerkov.core.session.autonomy_manager import AutonomyManager, preset_for
 from kerkov.tools.base_tool import BaseTool
 from kerkov.tui.runtime.store import (
+    RULE_DENIAL_LABEL,
     ApprovalAnswer,
     ApprovalOption,
     ApprovalRequest,
@@ -40,6 +41,8 @@ ALLOW = "allow"
 DENY = "deny"
 DENY_WITH_MESSAGE = "deny_message"
 SAVE_PREFIX = "save:"
+
+RULE_LABEL_LIMIT = 100
 
 # shift+tab cycles these; yolo is never one keypress away.
 APPROVAL_CYCLE = (ApprovalMode.STRICT, ApprovalMode.NORMAL, ApprovalMode.PERMISSIVE)
@@ -65,6 +68,19 @@ def enables_yolo(message: UserMessage, current: ApprovalMode) -> bool:
     return False
 
 
+def rule_label(rule_string: str, limit: int = RULE_LABEL_LIMIT) -> str:
+    """A saved rule as the option shows it: bounded, brackets unescaped.
+
+    Saved values escape glob metacharacters (`[[]` for `[`); brackets read
+    back plainly, while `[*]` and `[?]` stay escaped so a literal is still
+    told apart from a wildcard.
+    """
+    label = rule_string.replace("[[]", "[").replace("[]]", "]")
+    if len(label) > limit:
+        label = label[: limit - 1] + "…"
+    return label
+
+
 def approval_options(
     tool: BaseTool, choices: list[AllowRuleChoice], scope: str
 ) -> list[ApprovalOption]:
@@ -80,7 +96,7 @@ def approval_options(
                 ApprovalOption(
                     f"{SAVE_PREFIX}{index}",
                     f"Allow {choice.label}, save rule",
-                    f"{scope} · {choice.rule_string}",
+                    f"{scope} · {rule_label(choice.rule_string)}",
                 )
             )
     options += [
@@ -114,8 +130,12 @@ class TuiApprovalHelper(ToolApprovalCliHelper):
         if not result.approved and requester is None:
             row = self._store.current_tool()
             if row is not None:
-                self._store.set_tool_state(row, ToolState.DENIED)
+                changes = {"error": RULE_DENIAL_LABEL} if result.denied_by_rule else {}
+                self._store.set_tool_state(row, ToolState.DENIED, **changes)
         return result
+
+    def _show_rule_denial(self, requester: Optional[str]) -> None:
+        """Nothing to print: the row shows it, and printing would corrupt the screen."""
 
     @property
     def save_scope(self) -> str:
@@ -134,6 +154,7 @@ class TuiApprovalHelper(ToolApprovalCliHelper):
             options=approval_options(tool, choices, self.save_scope),
             future=asyncio.get_running_loop().create_future(),
             requester=requester,
+            params=dict(parameters),
         )
         self._store.request_approval(request)
         try:

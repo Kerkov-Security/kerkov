@@ -291,7 +291,7 @@ def test_cancelled_setup_starts_nothing(tmp_path):
     cli = _create_mock_cli(choices=[None])
     text = _handle(cli, "assess", tmp_path)
     assert "Compliance setup cancelled." in text
-    assert "targets Blue; this engagement is in Purple" in text
+    assert "/mode blue" not in text
     cli.run_workflow_turn.assert_not_awaited()
 
 
@@ -370,10 +370,10 @@ def test_ctrl_c_during_readiness_stops_the_run_not_the_cli(
             patch.object(compliance.ComplianceRun, "prepare", new=prepare),
         ):
             await start_run(cli, COMPLIANCE_WORKFLOW, _create_mock_request("assess"))
+            assert prepare_cancelled.is_set()
 
     asyncio.run(scenario())
     assert watching == [True]
-    assert prepare_cancelled.is_set()
     cli.run_workflow_turn.assert_not_awaited()
     assert "Workflow interrupted" in cli.console.export_text()
     assert not input_manager.interrupt_requested.is_set()

@@ -63,6 +63,10 @@ LEDGER_HEADER = "=== FINDINGS LEDGER (working memory — kept verbatim) ==="
 DEFAULT_MAX_INJECTED_BYTES = 16000
 
 
+def _utf8_len(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
 class FindingsLedger:
     """Domain layer over the KB's ledger tables — dedup, merge, serialization."""
 
@@ -174,8 +178,9 @@ class FindingsLedger:
         *,
         entry_id: Optional[int] = None,
         expected_updated_at: Optional[str] = None,
+        create_only: bool = False,
     ) -> int:
-        """Save a browser resource; edits replace names and identities atomically."""
+        """Save an inventory resource, optionally refusing an existing identity."""
         if section not in RESOURCE_SECTIONS:
             raise ValueError("Only assets and targets can be saved as resources.")
         entry = Resource.model_validate(entry).model_dump(exclude_none=True)
@@ -186,6 +191,7 @@ class FindingsLedger:
             dedup_key=dedup_key,
             entry_id=entry_id,
             expected_updated_at=expected_updated_at,
+            create_only=create_only,
         )
 
     async def remove(
@@ -254,7 +260,7 @@ class FindingsLedger:
     def _fit_to_budget(
         self, entries: List[LedgerEntry]
     ) -> Tuple[List[LedgerEntry], int]:
-        """Trim the ledger to the injection budget, lowest-value entries first.
+        """Trim the ledger to the UTF-8 byte budget, lowest-value entries first.
 
         Entries are kept in `_SECTION_PRIORITY` order and, within a section,
         most recently touched first, so the oldest rows of the lowest-priority
@@ -264,14 +270,16 @@ class FindingsLedger:
         budget = self._max_injected_bytes
         if budget <= 0:
             return list(entries), 0
+        # Every line after the header costs its UTF-8 bytes plus a newline.
         costs = [
-            len("  - " + self._render_entry(entry.section, entry)) + 1
+            _utf8_len("  - " + self._render_entry(entry.section, entry)) + 1
             for entry in entries
         ]
         header_costs = {
-            entry.section: len(entry.section.value) + 1 for entry in entries
+            entry.section: _utf8_len(entry.section.value.upper()) + 1
+            for entry in entries
         }
-        total = len(LEDGER_HEADER) + sum(costs) + sum(header_costs.values())
+        total = _utf8_len(LEDGER_HEADER) + sum(costs) + sum(header_costs.values())
         if total <= budget:
             return list(entries), 0
 
@@ -285,7 +293,11 @@ class FindingsLedger:
         )
         order.sort(key=lambda i: self._drop_rank(entries[i], priority))
         # Reserved up front so the notice itself cannot push the block over.
-        used = len(LEDGER_HEADER) + len(self._omission_notice(len(entries)))
+        used = (
+            _utf8_len(LEDGER_HEADER)
+            + _utf8_len(self._omission_notice(len(entries)))
+            + 1
+        )
         seen_sections: Set[LedgerSection] = set()
         kept_indices: Set[int] = set()
         for index in order:

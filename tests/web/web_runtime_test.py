@@ -361,11 +361,32 @@ async def test_web_save_uses_the_displayed_scope(tmp_path: Path, decision: str) 
     assert controller.resolve(approval["approval_id"], decision)
     assert (await asyncio.wait_for(task, timeout=1)).approved
     persisted = ApprovalRulesEngine.from_file(tmp_path / "approvals.yaml")
-    assert persisted.evaluate("write", params) == "allow"
-    assert persisted.evaluate(
-        "write", {**params, "file_path": str(tmp_path / "other.txt")}
+    assert persisted.evaluate_call(WriteTool(), params) == "allow"
+    assert persisted.evaluate_call(
+        WriteTool(), {**params, "file_path": str(tmp_path / "other.txt")}
     ) == ("allow" if decision == "approve_save_broad" else None)
     assert ("/*" in selected["rule"]) == (decision == "approve_save_broad")
+
+
+@pytest.mark.asyncio
+async def test_web_rule_denial_is_flagged_as_a_rule() -> None:
+    bus = WebEventBus()
+    rules = ApprovalRulesEngine(
+        file_rules=[ApprovalRule(action="deny", tool="echo", params={})]
+    )
+    strategy = WebApprovalStrategy(
+        bus=bus,
+        controller=WebApprovalController(bus),
+        rules_engine=rules,
+        mode_manager=MagicMock(current=ApprovalMode.NORMAL),
+    )
+
+    result = await strategy.approve(_EchoTool(), {"text": "x"})
+
+    assert result.approved is False
+    assert result.denied_by_rule is True
+    (event,) = bus.drain_nowait()
+    assert event["payload"]["reason"] == "deny rule"
 
 
 @pytest.mark.asyncio
@@ -460,6 +481,32 @@ async def test_web_session_close_closes_the_knowledge_base(tmp_path: Path) -> No
     # The SQLite handle is released, not just dropped on the floor.
     assert opened._conn is None
     assert session.knowledge_base is None
+
+
+@pytest.mark.asyncio
+async def test_web_session_warns_about_settings_a_target_dotenv_could_not_set(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    config._untrusted_env_file = str(tmp_path / "target" / ".env")
+    config._ignored_env_names = frozenset({"APPROVAL_MODE", "OPENROUTER_BASE_URL"})
+    bus = WebEventBus()
+    session = WebKerkovSession(
+        bus,
+        config=config,
+        provider=_FakeProvider([]),
+    )
+
+    await session.initialize()
+    session.close()
+    warnings = [
+        event["payload"]["message"]
+        for event in bus.drain_nowait()
+        if event["type"] == "log.warning"
+    ]
+
+    assert warnings.count(config.ignored_env_warning()) == 1
+    assert "APPROVAL_MODE, OPENROUTER_BASE_URL" in config.ignored_env_warning()
 
 
 @pytest.mark.asyncio

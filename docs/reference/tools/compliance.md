@@ -78,14 +78,28 @@ records it as interrupted. As in the browser, the controller must be Linux, macO
 or WSL. Runs need the interactive CLI and are refused under `--message`. See [workflows](../../concepts/workflows.md) for how the two front
 ends share one implementation.
 
+## Review evidence in the web console
+
 Select a control ID to open its evidence drawer. It shows the saved before/after
 assertions, observed failure messages, skip reasons and errors, plus an explicit
 remediation mapping for newly prepared built-in baseline plans. Custom profiles
 and older plans without a saved mapping require manual review. Check descriptions
 and messages come from Cinc evidence; Kerkov does not invent expected or observed
-values. Search by control ID, title or profile, or filter by the latest assessed
-outcome. **Unresolved** includes every outcome other than passed. These filters
-apply to the loaded control list, which remains bounded to 200 controls.
+values. Search all saved controls by control ID, title or profile, filter by
+outcome or impact, and sort by priority, impact, title or ID. A control missing
+from a reassessment is **Unassessed** in the current result. Its previous outcome
+remains available in the control details.
+**Outside profile** shows OpenSCAP rules the selected profile did not run.
+The **Unresolved** filter omits those rules. Impact bands are high
+(at least 0.7), medium (0.4 to below 0.7), low (below 0.4), or unknown.
+The table labels impact bands beside their numeric values and uses labeled
+outcome badges. Column headers stay visible while scrolling long result pages,
+and keyboard focus scrolls into view below them.
+The browser reads complete, hash-verified evidence in pages of 25, 50 or 100
+controls, independently of the model's 200-control summary. Changing a filter
+starts at page one. Missing or changed evidence shows an explicit error with a
+retry action; older records without evidence references show their saved summary
+only. Browsing does not start a model turn or execute tools.
 
 **Download HTML report** and **Download JSON report** export the selected saved
 run directly to your browser, without starting a model turn or executing tools.
@@ -194,6 +208,52 @@ Locate all built-in paths from the installed package:
 uv run python -c 'from kerkov.core.compliance.baselines import builtin_baselines; print(builtin_baselines())'
 ```
 
+### Community remediation library
+
+The GUI library imports pinned DevSec roles for Linux, SSH, and NGINX,
+Ansible-Lockdown roles for Ubuntu 22.04 and 24.04 and RHEL 8 and 9 STIG,
+and ComplianceAsCode PCI DSS playbooks for RHEL 8, 9, and 10. It groups entries
+by benchmark family and identifies the platform, release, and breadth of each
+import. **Review fixes** opens a read-only Conversation review from the saved
+assessment. Choose **Import pinned playbook** or **Review playbook** to open
+the verified source on the same card. Imports require Linux, macOS or WSL and `EXECUTION_ENABLED`. They use the
+current tool approval mode.
+
+GitHub role imports are cached beneath `COMPLIANCE_PROJECTS_DIR/fixes/`
+and use the same bounded archive extraction as community assessment profiles.
+The import creates an Ansible playbook entry point with its local role or collection.
+The library verifies the cached bundle before opening its playbook. PCI DSS
+playbooks share the pinned SCAP release cache and are verified against their
+published-release content digests. Imports write local files. Role variables,
+external collection dependencies, and all target execution are reviewed
+separately through the Ansible workflow.
+
+For PCI DSS **Preview fixes**, Kerkov includes the pinned
+[community.general.ini_file](https://github.com/ansible-collections/community.general/blob/049524674b13ad9782849c427266935c8ec61954/plugins/modules/ini_file.py)
+and [ansible.posix.sysctl](https://github.com/ansible-collections/ansible.posix/blob/e54b8bf68f583f2324861a8cb113d4f1bb20f3de/plugins/modules/sysctl.py)
+modules when the selected checks need them. The controller caches their
+verified contents under COMPLIANCE_PROJECTS_DIR and copies only the needed
+modules alongside the generated playbook. Their SHA-256 digests are bound to the
+preview and rechecked before approved remediation. This keeps the upstream
+playbook intact and leaves the controller's installed collections alone.
+
+Starting firewalld can interrupt the SSH connection used for assessment and
+verification. Installing it can enable the service at the next boot through
+the systemd preset. Kerkov leaves both checks for manual review on any SSH port.
+
+### Custom profiles from the web console
+
+**New profile** on the Compliance screen builds an assessment from file,
+package, and service checks. Kerkov saves your checks under
+`COMPLIANCE_PROJECTS_DIR/custom/` and generates an InSpec snapshot at scan time.
+The current profile revision is checked before preparing a scan. Reassessment
+uses the snapshot stored with the original run.
+
+**Auto assessment** can recommend a profile from the catalog based on the
+target's Linux release and the selected assessment goal. A read-only SSH probe
+uses the current approval mode and trusted host key. The recommendation is
+shown in Conversation for review before the normal assessment begins.
+
 ## Prepare a profile and SSH access
 
 The default image is `cincproject/auditor:7`. Set `CINC_DOCKER_IMAGE` in your
@@ -204,11 +264,29 @@ It does not update an already-cached tag on each scan.
 
 ### Catalog and URL downloads
 
-Under **Community profiles**, choose **Ubuntu 22.04 STIG** (MITRE SAF) or
-**Linux hardening** (DevSec), or paste a public GitHub repository URL and choose
-**Validate URL**. Catalog entries contain source definitions, not third-party
-checks copied into Kerkov's repository. Both choices use the same download and
-preparation path as custom URLs.
+For a listed community InSpec profile, review the pinned revision and
+dependencies, then choose **Download & prepare**. When the profile is ready,
+select **Scan host**. Both steps use the current approval mode. The scan
+controls show preparation status and provide a
+**Profile source and dependencies** disclosure. Subsequent scans reuse the
+prepared copy.
+
+| Profile | Select for | Upstream |
+| --- | --- | --- |
+| Ubuntu 24.04 STIG | Ubuntu 24.04 LTS | [MITRE SAF](https://github.com/mitre/canonical-ubuntu-24.04-lts-stig-baseline) |
+| Ubuntu 22.04 STIG | Ubuntu 22.04 LTS | [MITRE SAF](https://github.com/mitre/canonical-ubuntu-22.04-lts-stig-baseline) |
+| RHEL 9 STIG | Red Hat Enterprise Linux 9 | [MITRE SAF](https://github.com/mitre/redhat-enterprise-linux-9-stig-baseline) |
+| RHEL 8 STIG | Red Hat Enterprise Linux 8 | [MITRE SAF](https://github.com/mitre/redhat-enterprise-linux-8-stig-baseline) |
+| Linux hardening | General Linux host checks | [DevSec](https://github.com/dev-sec/linux-baseline) |
+| CIS Linux (distribution independent) | CIS Distribution Independent Linux 2.0.0 | [DevSec](https://github.com/dev-sec/cis-dil-benchmark) |
+| OpenSSH hardening | Linux hosts running OpenSSH | [DevSec](https://github.com/dev-sec/ssh-baseline) |
+| Apache HTTP Server hardening | Linux hosts running Apache HTTP Server | [DevSec](https://github.com/dev-sec/apache-baseline) |
+| NGINX hardening | Linux hosts running NGINX | [DevSec](https://github.com/dev-sec/nginx-baseline) |
+
+Match the OS release or installed service before scanning. Community profile
+runs collect assessment evidence. For your own public GitHub repository, paste
+the URL in **Customize → Profile imports** and choose **Validate URL**. Catalog
+and custom URLs follow the same preparation path.
 
 URL validation checks HTTPS/GitHub syntax, public repository accessibility, a
 usable revision and an ordinary root `inspec.yml` with supported metadata. It
@@ -224,14 +302,14 @@ dependency's GitHub URL and full Git commit. Imported dependencies must use a
 public GitHub repository root in `git` and a full commit in `ref` that is
 reachable from that repository's default branch.
 
-After reviewing those sources, choose **Download & prepare**. Normal tool
-approval and `EXECUTION_ENABLED` apply because trusted profile code may execute
+You can prepare the selected profile separately with **Download & prepare**
+under **Profile imports**. Normal tool approval and `EXECUTION_ENABLED` apply because trusted profile code may execute
 during Cinc's offline check. Kerkov verifies that the reviewed commit is
 reachable from the repository's default branch or the branch or tag in the URL.
 It downloads that exact commit even if the branch has advanced, then rebuilds
 the offline bundle and lockfile for Cinc to check.
-**Assess asset** is the separate target assessment. Supply an inputs file when
-the profile requires environment-specific inputs.
+**Scan host** starts the target assessment. Supply an inputs file when the
+profile requires environment-specific inputs.
 
 Ready copies live under `COMPLIANCE_PROJECTS_DIR`, outside the source repository.
 Selecting a downloaded catalog project checks the local copy without contacting
@@ -258,12 +336,15 @@ The CLI/model-facing tool has these operations:
 
 ```json
 {"action": "list"}
+{"action": "import_fix", "fix_id": "<ID from community_fix_catalog>"}
 {"action": "validate", "url": "https://github.com/dev-sec/linux-baseline"}
 {"action": "prepare", "url": "https://github.com/dev-sec/linux-baseline", "expected_commit": "<validated commit>"}
 {"action": "prepare", "url": "https://github.com/dev-sec/linux-baseline", "expected_commit": "<validated commit>", "refresh": true}
 ```
 
-Invoke them with `compliance_profile`. `prepare` returns a ready `profile` path
+Invoke them with `compliance_profile`. `list` includes the
+`community_fix_catalog` with IDs for `import_fix`. An approved import caches the
+pinned source and returns its review preview. `prepare` returns a ready `profile` path
 for `compliance_scan`. It requires an active engagement for private preparation
 logs; `list` and `validate` do not execute processes. Preparation defaults to
 600 seconds (`timeout_seconds`: 30–1,800). Saved interactive grants apply only
@@ -553,12 +634,23 @@ available. These explain the check; they are not observed target evidence.
 ## Assess with OpenSCAP
 
 In **Workflows → Compliance**, select **SCAP datastream**. Enter the path to a
-reviewed, self-contained SCAP source datastream on the controller, its SHA-256,
-the full XCCDF profile ID, and the exact target distribution and release as
-reported by Ansible. Select **Assess asset**. In chat, provide the same
-information and the target. The model passes it to `compliance_scan` as
-`profile` plus `openscap` settings. Use `oscap info <datastream>` on a system
-with OpenSCAP to list profile IDs in that content.
+reviewed, self-contained SCAP source datastream on the controller and select
+**Inspect datastream**. Relative paths resolve within the engagement workspace.
+Inspection reads the local file, displays its SHA-256, and lists non-abstract XCCDF
+profiles from the default checklist used by the scanner. It can run with execution
+disabled. Changing the path clears the digest and profile selection. Scan
+preparation rechecks the selected digest and profile before requesting approval.
+
+Select a profile, enter the target distribution and the release reported by
+Ansible, and select **Scan host**. Enter a major version followed by `.*` (such
+as `9.*`) to allow any minor release in that series. The controller can check
+its own Ansible executable and the local SSH files. If Ansible is missing, install it and
+select **Recheck Ansible** to update readiness with the current profile intact.
+The approved scan checks target access,
+privileges, Python, platform and OpenSCAP. In chat, supply the same settings
+including the full XCCDF profile ID and digest for `compliance_scan`. Use
+`oscap info <datastream>` on a system with OpenSCAP to inspect the datastream. It can also
+list profiles from other checklists.
 
 OpenSCAP assessment needs Ansible on the controller and Python and `oscap` on
 the target. The approved scan stages the reviewed XML over SSH in a private
@@ -570,6 +662,29 @@ A controller run manifest also records completion, failure or cancellation;
 its path is returned as `run_manifest_artifact`. SSH known-hosts paths must not
 contain double quotes, `%`, `$`, or control characters, which can change SSH's
 interpretation of the selected trust file.
+
+### PCI DSS community profiles
+
+The profile picker includes the [ComplianceAsCode
+PCI DSS v4.0.1 baseline](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html)
+for RHEL 8, 9, and 10. Choose the card for the target's RHEL major release and
+select **Scan host**. The card supplies the datastream and profile selection.
+Expand **Profile source and dependencies** to see the source release and stream digest.
+
+The first scan downloads the [pinned SCAP Security Guide
+release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82) to the
+controller (about 175 MB). Kerkov verifies the archive and the three selected
+datastreams with SHA-256 and caches the datastreams under
+`COMPLIANCE_PROJECTS_DIR/scap/`. Subsequent scans reverify cached content.
+Reassessment uses the original run's datastream snapshot. The approved
+OpenSCAP call checks the target's Red Hat distribution and matching major
+release before it stages and runs the reviewed content. Ansible is required on
+the controller. Target scanner installation uses the separate provisioning flow.
+
+These checks produce host configuration evidence for the selected baseline.
+PCI DSS validation uses the applicable reporting method from the organization's
+acquirer or payment brand.
+[PCI SSC validation guidance](https://www.pcisecuritystandards.org/faqs/1473/).
 
 ### Provision a missing scanner
 
@@ -589,8 +704,9 @@ package repository or an offline package bundle.
 
 For reviewed multi-host runs, use `builtin:openscap_assess` with a static
 inventory, or declare `openscap_assess.yml` in an engagement Ansible profile.
-Start with `openscap-vars.example.yaml`. Set the exact platform, full XCCDF
-profile ID, absolute datastream path, and SHA-256. The path is on the target
+Start with `openscap-vars.example.yaml`. Set the distribution, exact release or
+major version pattern (such as `9.*`), full XCCDF profile ID, absolute datastream
+path, and SHA-256. The path is on the target
 by default. To upload a reviewed controller file, set
 `openscap_controller_content: true`. Configure SSH host-key verification and
 `become` in the reviewed inventory where applicable.

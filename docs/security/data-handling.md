@@ -11,13 +11,14 @@ All paths are defaults; the environment variables in parentheses override them.
 
 | Data | Location |
 |---|---|
-| Conversations | `~/.kerkov/engagements/<engagement-id>.jsonl` |
+| Conversations | `~/.kerkov/engagements/<engagement-id>.jsonl`, plus a listing cache (titles, settings) in `~/.kerkov/engagements/index/` |
 | Knowledge base + findings ledger | `~/.kerkov/engagements/<root-engagement-id>.kb.sqlite` |
 | Run workspace (artifacts, reports, screenshots) | `~/.kerkov/workspaces/<root-id>/` (`WORKSPACE_DIR`) |
 | Credentials | OS keyring, or `~/.kerkov/credentials.json` mode `0600`, or in-memory (`KERKOV_CREDENTIAL_STORE`, `KERKOV_CREDENTIAL_FILE`) |
 | User settings (ZAP URL, search provider) | `~/.kerkov/settings.json` |
-| Codex OAuth tokens | `data/providers/codex/auth.json` |
-| Audit log | `data/logs/audit.log` (`AUDIT_LOG_PATH`) |
+| Codex OAuth tokens | `data/providers/codex/auth.json` in the Kerkov checkout, or under `~/.kerkov/` when installed (`CODEX_STATE_PATH`) |
+| Session logs | `~/.kerkov/logs/kerkov_<timestamp>.log`, newest 20 kept (`KERKOV_LOGGING_DIR`) |
+| MCP server stderr | `~/.kerkov/logs/mcp/<server>.log` (`KERKOV_LOGGING_DIR`) |
 | CVE cache | `~/.kerkov/cache/intel` (`INTEL_CACHE_DIR`) |
 | Approval overrides | `~/.kerkov/approvals.yaml` (`USER_APPROVALS_PATH`) |
 | OpenGrep binary | `~/.kerkov/tools/opengrep/` |
@@ -31,9 +32,20 @@ re-injects them into the model's context **unmasked** on every turn — a masked
 credential is not usable, so masking is not done. The credential *store* for
 provider and tool API keys is the exception: it prefers the OS keyring, and the
 file backend is written `0600` and refuses to load if its permissions are
-broader. The engagement data around it is not encrypted; protect it with
-filesystem permissions and disk encryption, and delete engagements you no longer
-need.
+broader. The engagement data around it is not encrypted. On POSIX, Kerkov
+creates `~/.kerkov` and its `engagements/`, `engagements/usage/`, `workspaces/`
+and `logs/` directories owner-only (`0700`), and tightens them if they already
+exist, so other local users cannot read the files inside whatever your umask
+is. A directory you replaced with a symlink is left as it is. When
+`WORKSPACE_DIR` or `KERKOV_LOGGING_DIR` points outside `~/.kerkov`, only
+directories Kerkov creates there are made owner-only. Use disk encryption as
+well, and delete engagements you no longer need.
+
+Session logs record what happened rather than what was said: tool names, call
+IDs, argument names, token counts and outcomes. Kerkov does not log tool
+argument values, model text, HTTP header or query values, command lines or
+provider payloads. Error messages and MCP server stderr can still contain
+anything, so treat the log directory as private too.
 
 ## The precision trap: "local" is only the storage
 
@@ -55,13 +67,16 @@ easy to forget when a page says "nothing leaves the machine" about storage.
 
 ## Other outbound traffic
 
-Beyond the provider conversation, these tools and setup steps contact the
-network when you use them:
+Kerkov also contacts the network when you use these features.
 
 - **`web_search`** sends your query to Tavily (the commercial API) or to the
   SearXNG instance you configured.
 - **`cve_lookup`** calls NVD, CISA-KEV, and EPSS.
 - **`read_url` and `http`** contact whatever host you point them at.
+- **Lab catalogs** send VulnHub searches, page numbers and release requests
+  to `www.vulnhub.com` from the terminal or the web server. For Vulhub
+  container labs, the server fetches the public index from
+  `raw.githubusercontent.com` and keeps search terms on the Kerkov server.
 - **Docker image pulls** happen the first time Kerkov manages OWASP ZAP or
   SearXNG.
 - **`kerkov setup opengrep`** downloads the OpenGrep release from GitHub (and
@@ -74,7 +89,7 @@ such code in the source. It goes one step further for its bundled scanner: a
 `sast_scan` run clears `SEMGREP_APP_TOKEN` from the subprocess environment and
 sets `SEMGREP_SEND_METRICS=off` and `SEMGREP_ENABLE_VERSION_CHECK=0`, so
 OpenGrep does not phone home either. Outbound traffic is limited to the provider
-conversation and the explicit tool and setup actions listed above.
+conversation and the actions listed above.
 
 ## The web console
 

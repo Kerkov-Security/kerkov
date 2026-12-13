@@ -3,10 +3,33 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any
+import os
+import shlex
+import sys
+from typing import TYPE_CHECKING, Any, Literal
 
-from kerkov.core.compliance.review import ReviewEvidence, export_report, review_control
+from pydantic import BaseModel, ConfigDict, Field
+
+from kerkov.core.automation.ansible import ansible_binary, ssh_inventory_host
+from kerkov.core.automation.profiles import local_file
+from kerkov.core.cancellable_task import EventInterrupt
+from kerkov.core.compliance.openscap import inspect_datastream
+from kerkov.core.compliance.recommendation import (
+    OS_RELEASE_PROBE,
+    AssessmentGoal,
+    recommend_profile,
+)
+from kerkov.core.compliance.review import (
+    ControlQuery,
+    ReviewEvidence,
+    browse_controls,
+    export_report,
+    plan_fixes,
+    review_control,
+)
 from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore
+from kerkov.core.knowledge_base.models import RESOURCE_SECTIONS
+from kerkov.core.run_workspace import reset_current_workspace, set_current_workspace
 from kerkov.core.workflows.compliance import (
     ComplianceRun,
     controller_blockers,
@@ -15,6 +38,8 @@ from kerkov.core.workflows.compliance import (
 from kerkov.core.workflows.compliance import read_evidence as read_artifact
 from kerkov.core.workflows.context import WorkflowContext, WorkflowObserver
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_notice
+from kerkov.models.basic_models import ToolCall
+from kerkov.tools.compliance_scan_tool import ComplianceScanParams, ComplianceScanTool
 from kerkov.web.runtime.events import WebEventBus, WorkflowEventBus
 from kerkov.web.runtime.output import WebOutputSink
 
@@ -72,6 +97,113 @@ def build_run(
     return ComplianceRun(context, WorkflowRequest.model_validate(request))
 
 
+class RecommendationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["recommend"]
+    resource_id: int = Field(gt=0, strict=True)
+    goal: AssessmentGoal
+    scan: ComplianceScanParams
+
+
+async def recommend_for_host(
+    session: WebKerkovSession,
+    content: dict[str, Any],
+    bus: WorkflowEventBus,
+    interrupt: EventInterrupt,
+    message_id: str,
+) -> None:
+    """Read the selected host platform with the shared tool approval path."""
+
+    if interrupt.interrupt_requested.is_set():
+        return
+    request = RecommendationRequest.model_validate(content)
+    blockers = controller_blockers(session.config)
+    if blockers:
+        raise ValueError(blockers[0])
+    workspace = session.workspace_path
+    ledger = session.findings_ledger
+    if workspace is None or ledger is None:
+        raise ValueError("Open an engagement with host inventory first.")
+    scan = request.scan
+    error = ComplianceScanTool(config=session.config).validate_params(scan)
+    if error:
+        raise ValueError(error)
+    rows = await ledger.list(sections=RESOURCE_SECTIONS)
+    if not any(
+        row.id == request.resource_id
+        and row.entry.get("kind") in {"ip", "domain"}
+        and row.entry.get("value") == scan.host
+        for row in rows
+    ):
+        raise ValueError("Selected host changed. Refresh the inventory and retry.")
+
+    def command() -> str:
+        key = local_file(scan.private_key_file, workspace)
+        known_hosts = local_file(scan.known_hosts_file, workspace)
+        key_stat = key.stat()
+        if key_stat.st_uid != os.getuid() or key_stat.st_mode & 0o077:
+            raise ValueError(
+                "SSH private key must be owned by you with owner-only permissions."
+            )
+        inventory = ssh_inventory_host(
+            scan.host, scan.user, scan.port, str(key), str(known_hosts)
+        )
+        return shlex.join(
+            [
+                "ssh",
+                "-nT",
+                *shlex.split(inventory["ansible_ssh_common_args"]),
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=8",
+                "-i",
+                str(key),
+                "-l",
+                scan.user,
+                "-p",
+                str(scan.port),
+                "--",
+                scan.host,
+                OS_RELEASE_PROBE,
+            ]
+        )
+
+    params = {
+        "command": await asyncio.to_thread(command),
+        "mode": "one_shot",
+        "stdio": "pipe",
+        "timeout": 15,
+        "no_output_timeout": 12,
+    }
+    tool = next(tool for tool in session.tools if tool.name == "exec")
+    output = WebOutputSink(bus, stream=False)
+    token = set_current_workspace(workspace)
+    try:
+        output.tool_start(tool.name, params)
+        approval, result = await session.engine.execute_tool_call(
+            tool,
+            ToolCall(tool_name=tool.name, parameters=params, call_id=message_id),
+            approval=session.approval_strategy,
+            output=output,
+            interrupt=interrupt,
+            stop_sensitive=True,
+        )
+    finally:
+        reset_current_workspace(token)
+    if result is None:
+        raise ValueError(approval.user_message or "Host detection was declined.")
+    if not result.success or (result.metadata or {}).get("exit_code") != 0:
+        detail = (result.error or result.output or "").strip()[-1000:]
+        result.success = False
+        result.error = detail or "Could not read the host platform over SSH."
+        output.tool_failed(tool.name, result)
+        raise ValueError(result.error)
+    output.tool_succeeded(tool.name, result)
+    bus.emit("compliance.recommended", recommend_profile(result.output, request.goal))
+
+
 async def list_runs(session: WebKerkovSession, content: dict[str, Any]) -> None:
     context_id = session.inventory.context_id
     workspace = session.workspace_path
@@ -122,11 +254,12 @@ async def read_evidence(session: WebKerkovSession, content: dict[str, Any]) -> N
         )
 
 
-async def review_saved_run(
+async def read_compliance_details(
     session: WebKerkovSession,
     content: dict[str, Any],
     evidence: ReviewEvidence | None = None,
 ) -> None:
+    """Serve local inspection and review requests for the active engagement."""
     context_id = session.inventory.context_id
     workspace = session.workspace_path
     if content.get("context_id") != context_id or workspace is None:
@@ -137,7 +270,36 @@ async def review_saved_run(
     event_type = content["type"]
 
     def read() -> dict[str, Any]:
+        if event_type == "compliance.ansible.check":
+            return {
+                "ansible_available": ansible_binary() is not None,
+                "ansible_supported": sys.platform != "win32",
+            }
+        if event_type == "compliance.datastream.inspect":
+            path = content.get("path")
+            if (
+                not isinstance(path, str)
+                or not 1 <= len(path) <= 4096
+                or any(ord(char) < 32 or ord(char) == 127 for char in path)
+            ):
+                raise ValueError("Enter a local datastream path")
+            sha256, profiles = inspect_datastream(local_file(path, workspace))
+            return {
+                "sha256": sha256,
+                "profiles": profiles,
+                "ansible_available": ansible_binary() is not None,
+                "ansible_supported": sys.platform != "win32",
+            }
         record = WorkflowStore(workspace).load(content.get("run_id", ""))
+        if event_type == "compliance.fix.plan":
+            return plan_fixes(workspace, record, evidence=evidence)
+        if event_type == "compliance.controls":
+            return browse_controls(
+                workspace,
+                record,
+                ControlQuery.model_validate(content.get("query", {})),
+                evidence=evidence,
+            )
         if event_type == "compliance.export":
             return export_report(
                 workspace, record, content.get("format", ""), evidence=evidence
@@ -156,8 +318,12 @@ async def review_saved_run(
 
     try:
         result = await asyncio.to_thread(read)
-    except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
-        result = {"detail": f"Could not load the saved assessment: {exc}"}
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+        subject = {
+            "compliance.ansible.check": "check Ansible on the controller",
+            "compliance.datastream.inspect": "inspect the datastream",
+        }.get(event_type, "load the saved assessment")
+        result = {"detail": f"Could not {subject}: {exc}"}
     if (
         not session._closed
         and context_id == session.inventory.context_id

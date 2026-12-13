@@ -143,6 +143,7 @@ class AgentDenyRulesTest(unittest.TestCase):
         result = _run(strategy.approve(_create_mock_tool(), {"command": "sudo id"}))
 
         self.assertFalse(result.approved)
+        self.assertTrue(result.denied_by_rule)
         self.assertIn("denied by rule: exec", session.events.buffer)
 
     def test_a_deny_rule_wins_before_the_operator_is_asked(self):
@@ -185,14 +186,15 @@ class AgentDenyRulesTest(unittest.TestCase):
         engine = ApprovalRulesEngine()
         mode = ApprovalModeManager(initial=ApprovalMode.NORMAL)
         deny_rules = AgentDenyRules(engine, mode)
+        http = _create_mock_tool("http")
 
-        self.assertFalse(deny_rules.denies("http", {"url": "http://10.0.0.9"}))
+        self.assertFalse(deny_rules.denies(http, {"url": "http://10.0.0.9"}))
         engine.add_session_rule(
             parse_rules([{"deny": "http({'url': 'http://10.0.0.9*'})"}])[0]
         )
-        self.assertTrue(deny_rules.denies("http", {"url": "http://10.0.0.9"}))
+        self.assertTrue(deny_rules.denies(http, {"url": "http://10.0.0.9"}))
         mode.set(ApprovalMode.YOLO)
-        self.assertFalse(deny_rules.denies("http", {"url": "http://10.0.0.9"}))
+        self.assertFalse(deny_rules.denies(http, {"url": "http://10.0.0.9"}))
 
 
 if __name__ == "__main__":

@@ -204,6 +204,8 @@ class GeminiProvider(BaseLLMProvider):
             completion_tokens=completion_tokens,
             total_tokens=total,
             cache_read_tokens=getattr(meta, "cached_content_token_count", 0) or 0,
+            # Gemini omits the cached count when nothing was read from cache.
+            cache_reported=True,
         )
 
     @staticmethod

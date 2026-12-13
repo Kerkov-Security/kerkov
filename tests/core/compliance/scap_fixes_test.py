@@ -1,0 +1,92 @@
+"""Verify automatic PCI DSS fixes preserve the workflow's SSH access."""
+
+from unittest.mock import Mock
+
+import pytest
+import yaml
+
+from kerkov.core.compliance.review import ReviewEvidence
+from kerkov.core.compliance.scap_fixes import _review_reason, plan_scap_fixes
+
+
+@pytest.mark.parametrize(
+    "ssh_user,uses_sudo,access_rule",
+    [
+        ("root", False, "sshd_disable_root_login"),
+        ("audit", True, "sudo_require_authentication"),
+    ],
+)
+def test_access_changes_require_manual_review(
+    tmp_path, ssh_user, uses_sudo, access_rule
+):
+    rules = (
+        "sshd_disable_root_login",
+        "sudo_require_authentication",
+        "accounts_password_set_max_life_existing",
+        "account_disable_post_pw_expiration",
+        "package_firewalld_installed",
+        "service_firewalld_enabled",
+        "fixture_safe_rule",
+    )
+    rule_ids = {rule: f"xccdf_org.ssgproject.content_rule_{rule}" for rule in rules}
+    evidence = Mock(spec=ReviewEvidence)
+    evidence.load.return_value = (
+        {
+            "controls": [
+                {"control_id": rule_id, "title": suffix, "xccdf_result": "fail"}
+                for suffix, rule_id in rule_ids.items()
+            ]
+        },
+        {},
+    )
+    playbook = yaml.safe_dump(
+        [
+            {
+                "name": "Fixture",
+                "hosts": "all",
+                "vars": {},
+                "tasks": [
+                    {"name": rule, "tags": [rule], "ansible.builtin.debug": {}}
+                    for rule in rules
+                ],
+            }
+        ]
+    ).encode()
+    destination = tmp_path / "remediate.yml"
+    params = {
+        "workspace": tmp_path,
+        "evidence": evidence,
+        "assessment": {
+            "engine": "openscap",
+            "evidence_status": "scanned",
+            "report_sha256": "a" * 64,
+        },
+        "pinned_playbook": playbook,
+        "destination": destination,
+        "ssh_user": ssh_user,
+        "uses_sudo": uses_sudo,
+    }
+    manual = {
+        rule_ids[access_rule],
+        rule_ids["accounts_password_set_max_life_existing"],
+        rule_ids["account_disable_post_pw_expiration"],
+        rule_ids["package_firewalld_installed"],
+        rule_ids["service_firewalld_enabled"],
+    }
+    for rule_id in manual:
+        with pytest.raises(ValueError, match="checks with available fixes"):
+            plan_scap_fixes(**params, selected=[rule_id])
+    assert not destination.exists()
+
+    plan = plan_scap_fixes(**params, selected=None)
+    assert {rule["id"] for rule in plan["manual"]} == manual
+    assert set(plan["selected"]) == set(rule_ids.values()) - manual
+    tasks = yaml.safe_load(destination.read_text())[0]["tasks"]
+    assert {rule_ids[task["name"]] for task in tasks} == set(plan["selected"])
+
+
+@pytest.mark.parametrize(
+    "action", ["include", "include_tasks", "import_role", "sysctl"]
+)
+def test_short_actions_require_manual_review_even_in_nested_tasks(action):
+    assert _review_reason({"block": [{"name": "fixture", action: {}}]}, set())

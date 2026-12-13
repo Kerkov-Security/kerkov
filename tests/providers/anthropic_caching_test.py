@@ -242,6 +242,7 @@ class UsageSummingTest(unittest.TestCase):
         self.assertEqual(usage.total_tokens, 1080)
         self.assertEqual(usage.cache_read_tokens, 900)
         self.assertEqual(usage.cache_creation_tokens, 50)
+        self.assertTrue(usage.cache_reported)
 
     def test_missing_cache_fields_default_to_zero(self):
         msg = self._message(input_tokens=200, output_tokens=10)
@@ -250,6 +251,7 @@ class UsageSummingTest(unittest.TestCase):
         self.assertEqual(usage.total_tokens, 210)
         self.assertEqual(usage.cache_read_tokens, 0)
         self.assertEqual(usage.cache_creation_tokens, 0)
+        self.assertFalse(usage.cache_reported)
 
     def test_no_usage_returns_none(self):
         self.assertIsNone(

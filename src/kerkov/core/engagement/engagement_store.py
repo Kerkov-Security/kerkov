@@ -1,18 +1,22 @@
 """
 Engagement persistence using JSONL format.
 
-Each engagement is stored as a .jsonl file where:
-- Line 1: metadata (id, created_at, updated_at, mode, model, summary)
-- Lines 2+: messages in order (role, content, call_id, timestamp)
+Each engagement is stored as an append-only .jsonl file where:
+- Line 1: metadata header (id, created_at, updated_at, mode, model, summary)
+- Lines 2+: messages in order (role, content, call_id, timestamp), interleaved
+  with `metadata_update` records that later settings changes append. Readers
+  fold those records over the header; compaction folds them into a new header
+  when it rewrites the file atomically.
 """
 
 import json
 import os
 import tempfile
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, Iterator, List, Optional
 
 from pydantic import BaseModel, ValidationError
 
@@ -23,6 +27,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
     resolve_root_engagement_id,
 )
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.private_files import prepare_private_data_dir
 from kerkov.core.session.autonomy_manager import AutonomyLevel, preset_for
 from kerkov.models.basic_models import Message, TokenUsage
 from kerkov.providers.replay import restore_missing_tool_results
@@ -30,6 +35,89 @@ from kerkov.providers.replay import restore_missing_tool_results
 logger = get_logger("EngagementStore")
 
 DEFAULT_STORE_DIR = Path.home() / ".kerkov" / "engagements"
+
+METADATA_UPDATE = "metadata_update"
+MUTABLE_METADATA_FIELDS = ("summary", "verbosity", "approval_mode", "workflow")
+LISTING_CACHE_VERSION = 1
+
+
+def _read_records(path: Path) -> Iterator[tuple[int, Any]]:
+    """Yield `(line_number, record)` for each parseable line of a transcript.
+
+    A crash mid-append leaves a torn line; it is skipped with a warning so the
+    rest of the engagement still loads.
+    """
+    with open(path, "rb") as stream:
+        for number, raw in enumerate(stream, start=1):
+            if not raw.strip():
+                continue
+            try:
+                yield number, json.loads(raw)
+            except ValueError:
+                logger.warning(f"Skipping unreadable line {number} of {path.name}")
+
+
+def _describe_record_error(exc: Exception) -> str:
+    """Name the field and error category, never the rejected value.
+
+    Transcripts hold conversation content, and Pydantic's own message quotes
+    the input it rejected.
+    """
+    if isinstance(exc, ValidationError):
+        return ", ".join(
+            f"{error['loc'][0] if error['loc'] else 'record'}: {error['type']}"
+            for error in exc.errors(include_input=False, include_url=False)
+        )
+    if isinstance(exc, KeyError):
+        return f"{exc.args[0]}: missing"
+    if isinstance(exc, json.JSONDecodeError):
+        return f"invalid JSON at line {exc.lineno} column {exc.colno}"
+    return type(exc).__name__
+
+
+def _later(current: Any, candidate: Any) -> Any:
+    """The later of two ISO 8601 UTC timestamps, ignoring non-strings."""
+    if not isinstance(candidate, str):
+        return current
+    if not isinstance(current, str):
+        return candidate
+    return max(current, candidate)
+
+
+def _fold_record(metadata: dict[str, Any], record: dict[str, Any]) -> None:
+    """Apply one appended record's settings and timestamp to the header."""
+    if record.get("type") == METADATA_UPDATE:
+        for field in MUTABLE_METADATA_FIELDS:
+            if field in record:
+                metadata[field] = record[field]
+    metadata["updated_at"] = _later(metadata.get("updated_at"), record.get("timestamp"))
+
+
+def _scan_transcript(path: Path) -> tuple[dict[str, Any], List[dict[str, Any]]]:
+    """Return a transcript's folded metadata header and its message records."""
+    with closing(_read_records(path)) as records:
+        first = next(records, None)
+        if (
+            first is None
+            or first[0] != 1
+            or not isinstance(first[1], dict)
+            or first[1].get("type") != "metadata"
+        ):
+            raise ValueError(f"{path.name} does not start with a metadata header")
+        metadata = dict(first[1])
+        messages: List[dict[str, Any]] = []
+        for _, record in records:
+            if not isinstance(record, dict):
+                continue
+            _fold_record(metadata, record)
+            if record.get("type") == "message":
+                messages.append(record)
+    return metadata, messages
+
+
+def _append_only(path: str, flags: int) -> int:
+    """Open for appending without creating a file that lost its header."""
+    return os.open(path, flags & ~os.O_CREAT)
 
 
 def _metadata_settings(metadata: dict[str, Any]) -> tuple[str, str]:
@@ -83,6 +171,16 @@ def _sanitize_raw_blocks(raw_blocks: Optional[List[Any]]) -> Optional[List[Any]]
         if isinstance(block, dict):
             block.pop("parsed_output", None)
     return raw_blocks
+
+
+def _ends_mid_line(path: Path) -> bool:
+    """Whether an interrupted write left the file's last line unterminated."""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(-1, os.SEEK_END)
+            return handle.read(1) != b"\n"
+    except OSError:  # missing or empty: seeking before the start fails
+        return False
 
 
 class EngagementMetadata(BaseModel):
@@ -163,6 +261,25 @@ class EngagementInfo(BaseModel):
     routing_reason: Optional[str] = None
 
 
+def _text_or_none(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) else None
+
+
+def _entry_for(message: Message, timestamp: str) -> EngagementEntry:
+    """The persisted line for one message."""
+    return EngagementEntry(
+        role=message.role,
+        content=message.content,
+        call_id=message.call_id,
+        raw_blocks=_serialize_raw_blocks(message.raw_blocks),
+        summary_level=message.summary_level,
+        artifact_ref=message.artifact_ref,
+        partial=message.partial,
+        context_only=message.context_only,
+        timestamp=timestamp,
+    )
+
+
 class Engangement(BaseModel):
     metadata: EngagementMetadata
     messages: List[Message]
@@ -196,7 +313,7 @@ class EngagementStore:
         self._workflow = None
 
     def _ensure_dir(self) -> None:
-        self.store_dir.mkdir(parents=True, exist_ok=True)
+        prepare_private_data_dir(self.store_dir)
 
     def _engagement_path(self, engagement_id: str) -> Path:
         return self.store_dir / f"{engagement_id}.jsonl"
@@ -269,13 +386,16 @@ class EngagementStore:
             return
         path = self.store_dir / "usage" / f"{self._engagement_id}.jsonl"
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            prepare_private_data_dir(path.parent)
             needs_start = not path.exists() and event["type"] != "measurement_start"
             common = {
                 "version": 1,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
+            unterminated = _ends_mid_line(path)
             with path.open("a", encoding="utf-8") as handle:
+                if unterminated:
+                    handle.write("\n")
                 if needs_start:
                     handle.write(
                         json.dumps(
@@ -343,9 +463,9 @@ class EngagementStore:
     def override_engagement_messages(self, update_messages: List[Message]) -> None:
         """Replace all stored messages in the current engagement with the given list.
 
-        Preserves the metadata header; rewrites all message lines. Used after
-        context compaction when the in-memory history has been collapsed into
-        a summary and should be re-persisted.
+        Folds appended settings into a new metadata header and rewrites all
+        message lines. Used after context compaction when the in-memory history
+        has been collapsed into a summary and should be re-persisted.
         """
         if not self._engagement_id:
             return
@@ -355,27 +475,19 @@ class EngagementStore:
             logger.warning(f"Engagement file not found: {self._engagement_id}")
             return
 
-        lines = path.read_text(encoding="utf-8").splitlines()
-        if not lines:
+        try:
+            metadata, _ = _scan_transcript(path)
+        except ValueError as exc:
+            logger.warning(f"Not rewriting {self._engagement_id}: {exc}")
             return
-
         now = datetime.now(timezone.utc).isoformat()
-        metadata = json.loads(lines[0])
         metadata["updated_at"] = now
 
+        # Surviving messages keep the time they were first saved; only new
+        # ones, such as compaction summaries, take the rewrite time.
         new_lines = [json.dumps(metadata)]
         for message in update_messages:
-            entry = EngagementEntry(
-                role=message.role,
-                content=message.content,
-                call_id=message.call_id,
-                raw_blocks=_serialize_raw_blocks(message.raw_blocks),
-                summary_level=message.summary_level,
-                artifact_ref=message.artifact_ref,
-                partial=message.partial,
-                context_only=message.context_only,
-                timestamp=now,
-            )
+            entry = _entry_for(message, message.timestamp or now)
             new_lines.append(json.dumps(entry.model_dump()))
 
         # Prepare the entire replacement before touching the saved conversation.
@@ -397,65 +509,62 @@ class EngagementStore:
         )
 
     def append_message(self, message: Message) -> None:
-        """Append a message to the current engagement file."""
+        """Append a message to the current engagement file.
+
+        Stamps `message.timestamp` with the save time unless it already has
+        one, so a later compaction rewrite can keep it.
+        """
         if not self._engagement_id:
             return
 
-        now = datetime.now(timezone.utc).isoformat()
-        entry = EngagementEntry(
-            role=message.role,
-            content=message.content,
-            call_id=message.call_id,
-            raw_blocks=_serialize_raw_blocks(message.raw_blocks),
-            summary_level=message.summary_level,
-            artifact_ref=message.artifact_ref,
-            partial=message.partial,
-            context_only=message.context_only,
-            timestamp=now,
+        timestamp = message.timestamp or datetime.now(timezone.utc).isoformat()
+        try:
+            self._append_record(_entry_for(message, timestamp).model_dump())
+        except FileNotFoundError:
+            logger.warning(f"Engagement file not found: {self._engagement_id}")
+            return
+        message.timestamp = timestamp
+        self._message_count += 1
+
+    def _append_record(self, record: dict[str, Any]) -> None:
+        """Append one line to the current transcript without rewriting it.
+
+        A torn line from an earlier failed write has no newline; one is added
+        first so the new record does not merge into it.
+        """
+        assert self._engagement_id is not None
+        path = self._engagement_path(self._engagement_id)
+        line = (json.dumps(record) + "\n").encode("utf-8")
+        with open(path, "a+b", opener=_append_only) as stream:
+            if stream.seek(0, os.SEEK_END):
+                stream.seek(-1, os.SEEK_END)
+                if stream.read(1) != b"\n":
+                    line = b"\n" + line
+            stream.write(line)
+
+    def _append_metadata_update(self, **fields: Any) -> None:
+        """Record changed settings as an appended `metadata_update` line."""
+        self._append_record(
+            {
+                "type": METADATA_UPDATE,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                **fields,
+            }
         )
 
-        path = self._engagement_path(self._engagement_id)
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry.model_dump()) + "\n")
-
-        self._message_count += 1
-        self._update_metadata(updated_at=now)
-
-    def _update_metadata(
-        self,
-        updated_at: Optional[str] = None,
-        summary: Optional[str] = None,
-        verbosity: Optional[str] = None,
-        approval_mode: Optional[str] = None,
-    ) -> None:
-        """Update the metadata line (first line) of the current engagement."""
+    def _update_metadata(self, **fields: Any) -> None:
+        """Best-effort settings update; a missing transcript is skipped."""
         if not self._engagement_id:
             return
-
-        path = self._engagement_path(self._engagement_id)
-        if not path.exists():
-            return
-
-        lines = path.read_text(encoding="utf-8").splitlines()
-        if not lines:
-            return
-
-        metadata = json.loads(lines[0])
-        if updated_at:
-            metadata["updated_at"] = updated_at
-        if summary:
-            metadata["summary"] = summary
-        if verbosity is not None:
-            metadata["verbosity"] = verbosity
-        if approval_mode is not None:
-            metadata["approval_mode"] = approval_mode
-
-        lines[0] = json.dumps(metadata)
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        try:
+            self._append_metadata_update(**fields)
+        except FileNotFoundError:
+            logger.warning(f"Engagement file not found: {self._engagement_id}")
 
     def update_summary(self, summary: str) -> None:
         """Update the engagement summary in metadata."""
-        self._update_metadata(summary=summary)
+        if summary:
+            self._update_metadata(summary=summary)
 
     def update_verbosity(self, verbosity: str) -> None:
         """Update the verbosity in metadata."""
@@ -469,37 +578,33 @@ class EngagementStore:
         """Record (or with None, clear) the selected engagement's workflow."""
         if not self._engagement_id:
             raise ValueError("No engagement is selected.")
-        path = self._engagement_path(self._engagement_id)
-        lines = path.read_text(encoding="utf-8").splitlines()
-        metadata = json.loads(lines[0])
-        metadata["workflow"] = workflow
-        metadata["updated_at"] = datetime.now(timezone.utc).isoformat()
-        lines[0] = json.dumps(metadata)
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self._append_metadata_update(workflow=workflow)
         self._workflow = workflow
 
     def load_engagement(self, engagement_id: str) -> Engangement | None:
-        """Load messages from an engagement file."""
+        """Load messages from an engagement file.
+
+        Unreadable lines, such as a torn tail left by a crash, are skipped
+        with a warning; a missing or malformed header raises `ValueError`.
+        """
         path = self._engagement_path(engagement_id)
         if not path.exists():
             logger.warning(f"Engagement file not found: {engagement_id}")
             return None
 
-        messages: List[Message] = []
-        lines = path.read_text(encoding="utf-8").splitlines()
-
-        metadata = self._load_metadata(lines[0])
-
+        try:
+            header, entries = _scan_transcript(path)
+        except ValueError:
+            header, entries = {}, []
+        metadata = self._metadata_from_dict(header)
         if not metadata:
             raise ValueError(
                 "Engagement metadata is malformed and unable to be loaded."
             )
 
-        for line in lines[1:]:  # Skip metadata line
-            if not line.strip():
-                continue
-            entry = json.loads(line)
-            if entry.get("type") == "message":
+        messages: List[Message] = []
+        for position, entry in enumerate(entries, start=1):
+            try:
                 messages.append(
                     Message(
                         role=entry["role"],
@@ -510,7 +615,13 @@ class EngagementStore:
                         artifact_ref=entry.get("artifact_ref"),
                         partial=entry.get("partial", False),
                         context_only=entry.get("context_only", False),
+                        timestamp=_text_or_none(entry.get("timestamp")),
                     )
+                )
+            except (KeyError, ValidationError) as exc:
+                logger.warning(
+                    f"Skipping malformed message {position} of {path.name}: "
+                    f"{_describe_record_error(exc)}"
                 )
 
         self._engagement_id = engagement_id
@@ -527,14 +638,20 @@ class EngagementStore:
         )
 
     def read_metadata(self, engagement_id: str) -> Optional[EngagementMetadata]:
-        """Read one engagement's metadata header without loading its messages."""
+        """Read one engagement's metadata header without loading its messages.
+
+        Only the header line is read: identity, parent links and spawn-time
+        fields are exact, but settings changed later (summary, verbosity,
+        approval mode, workflow) are folded in only by `load_engagement` and
+        `list_engagements`.
+        """
         path = self._engagement_path(engagement_id)
         if not path.exists():
             return None
         try:
             with open(path, "r", encoding="utf-8") as f:
                 first_line = f.readline().strip()
-        except OSError as e:
+        except (OSError, UnicodeDecodeError) as e:
             logger.warning(f"Could not read engagement {engagement_id}: {e}")
             return None
         if not first_line:
@@ -542,7 +659,10 @@ class EngagementStore:
         try:
             return self._load_metadata(first_line)
         except (json.JSONDecodeError, KeyError) as e:
-            logger.warning(f"Malformed metadata for engagement {engagement_id}: {e}")
+            logger.warning(
+                f"Malformed metadata for engagement {engagement_id}: "
+                f"{_describe_record_error(e)}"
+            )
             return None
 
     def parent_engagement_id_of(self, engagement_id: str) -> Optional[str]:
@@ -569,7 +689,8 @@ class EngagementStore:
         """Count all engagement files whose metadata `kind` matches.
 
         Reads only the first line of each file (the metadata header), so this
-        is cheaper than `list_engagements` which also line-counts the body.
+        is cheaper than `list_engagements`, which also folds and counts the
+        body of any transcript changed since its last listing.
         """
         total = 0
         for path in self.store_dir.glob("*.jsonl"):
@@ -586,6 +707,71 @@ class EngagementStore:
             except (json.JSONDecodeError, OSError):
                 continue
         return total
+
+    def _listing_cache_path(self, engagement_id: str) -> Path:
+        return self.store_dir / "index" / f"{engagement_id}.json"
+
+    def _listing_record(self, path: Path) -> dict[str, Any]:
+        """Folded metadata, message count and display title for one transcript.
+
+        The scan is cached under `index/` and reused while the transcript's
+        size and mtime are unchanged, so a listing rescans only transcripts
+        that changed since the last one. The cache is never authoritative: a
+        missing, stale or unreadable entry just means a rescan.
+        """
+        stat = path.stat()
+        stamp = [stat.st_size, stat.st_mtime_ns]
+        cache = self._listing_cache_path(path.stem)
+        try:
+            cached = json.loads(cache.read_text(encoding="utf-8"))
+            if (
+                cached.get("version") == LISTING_CACHE_VERSION
+                and cached.get("stamp") == stamp
+                and isinstance(cached.get("metadata"), dict)
+            ):
+                return cached
+        except (OSError, ValueError, AttributeError):
+            pass
+
+        metadata, entries = _scan_transcript(path)
+        # Sessions whose summary has not been set fall back to the first
+        # user message as their title.
+        summary = metadata.get("summary") or next(
+            (
+                " ".join(entry["content"].split())[:240]
+                for entry in entries
+                if entry.get("role") == "user" and isinstance(entry.get("content"), str)
+            ),
+            "",
+        )
+        record = {
+            "version": LISTING_CACHE_VERSION,
+            "stamp": stamp,
+            "metadata": metadata,
+            "summary": summary,
+            "message_count": len(entries),
+        }
+        self._write_listing_cache(cache, record)
+        return record
+
+    @staticmethod
+    def _write_listing_cache(cache: Path, record: dict[str, Any]) -> None:
+        """Atomically replace one listing cache entry; failures only cost speed."""
+        temporary = None
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=cache.parent, delete=False
+            ) as stream:
+                temporary = Path(stream.name)
+                stream.write(json.dumps(record))
+            os.replace(temporary, cache)
+            temporary = None
+        except OSError as exc:
+            logger.debug(f"Could not cache listing for {cache.stem}: {exc}")
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     def list_engagements(
         self,
@@ -610,30 +796,16 @@ class EngagementStore:
                 if not first_line:
                     continue
 
-                metadata = json.loads(first_line)
-                if metadata.get("type") != "metadata":
+                header = json.loads(first_line)
+                if header.get("type") != "metadata":
                     continue
-                if kind is not None and metadata.get("kind", "conversation") != kind:
+                if kind is not None and header.get("kind", "conversation") != kind:
                     continue
-                verbosity, approval_mode = _metadata_settings(metadata)
 
-                # One scan supplies the count and a useful fallback title for
-                # sessions whose metadata summary has not been set.
-                line_count = 0
-                summary = metadata.get("summary", "")
-                with open(path, "r", encoding="utf-8") as f:
-                    next(f, None)
-                    for line in f:
-                        line_count += 1
-                        if not summary:
-                            try:
-                                entry = json.loads(line)
-                                if entry.get("role") == "user":
-                                    summary = " ".join(
-                                        entry.get("content", "").split()
-                                    )[:240]
-                            except (ValueError, AttributeError, TypeError):
-                                pass
+                listing = self._listing_record(path)
+                metadata = listing["metadata"]
+                summary = listing["summary"]
+                verbosity, approval_mode = _metadata_settings(metadata)
                 if (
                     search
                     and search
@@ -659,7 +831,7 @@ class EngagementStore:
                         verbosity=verbosity,
                         approval_mode=approval_mode,
                         summary=summary,
-                        message_count=max(0, line_count),
+                        message_count=listing["message_count"],
                         kind=metadata.get("kind", "conversation"),
                         parent_engagement_id=metadata.get("parent_engagement_id"),
                         agent_type=metadata.get("agent_type"),
@@ -677,7 +849,10 @@ class EngagementStore:
                 OSError,
                 ValidationError,
             ) as e:
-                logger.warning(f"Skipping malformed engagement file {path.name}: {e}")
+                logger.warning(
+                    f"Skipping malformed engagement file {path.name}: "
+                    f"{_describe_record_error(e)}"
+                )
                 continue
 
         engagements.sort(key=lambda s: s.updated_at, reverse=True)
@@ -685,8 +860,15 @@ class EngagementStore:
 
     def _load_metadata(self, firstLine: str) -> EngagementMetadata | None:
         try:
-            dictMetadata = json.loads(firstLine)
+            return self._metadata_from_dict(json.loads(firstLine))
+        except ValueError as e:
+            logger.error(
+                f"Engagement metadata is not valid JSON: {_describe_record_error(e)}"
+            )
+            return None
 
+    def _metadata_from_dict(self, dictMetadata: Any) -> EngagementMetadata | None:
+        try:
             if dictMetadata["type"] != "metadata":
                 return None
 
@@ -712,56 +894,82 @@ class EngagementStore:
             )
         except Exception as e:
             logger.error(
-                f"Exception occurred when trying to load EngagementMetadata: {e}"
+                "Exception occurred when trying to load EngagementMetadata: "
+                f"{_describe_record_error(e)}"
             )
             return None
 
     def delete_engagement(self, engagement_id: str) -> bool:
-        """Delete an engagement file and its share of the knowledge base."""
+        """Delete an engagement, the agent sub-runs beneath it and their KB share.
+
+        Knowledge-base cleanup runs first, and its failure (on Windows, an open
+        `.kb.sqlite` cannot be unlinked) raises before any transcript is
+        removed. Runs then go deepest first and the engagement itself last, each
+        one's sidecars before its transcript: a retry finds the subtree through
+        its transcripts, so one that still has files must keep its own.
+        """
         path = self._engagement_path(engagement_id)
         if not path.exists():
             return False
 
-        # Read the parent link before unlinking — it decides whether this
-        # engagement owns the knowledge base file or merely has rows in one.
         parent_id = self.parent_engagement_id_of(engagement_id)
-        path.unlink()
-        (self.store_dir / "usage" / f"{engagement_id}.jsonl").unlink(missing_ok=True)
-        self._delete_knowledge_base(engagement_id, parent_id)
+        doomed = [*self._descendants_of(engagement_id), engagement_id]
+        self._delete_knowledge_base(doomed, parent_id)
+        for doomed_id in doomed:
+            (self.store_dir / "usage" / f"{doomed_id}.jsonl").unlink(missing_ok=True)
+            self._listing_cache_path(doomed_id).unlink(missing_ok=True)
+            self._engagement_path(doomed_id).unlink(missing_ok=True)
+            if self._engagement_id == doomed_id:
+                self.detach()
 
-        logger.info(f"Deleted engagement: {engagement_id}")
-        if self._engagement_id == engagement_id:
-            self._engagement_id = None
-            self._message_count = 0
+        logger.info(
+            f"Deleted engagement: {engagement_id}"
+            + (f" and {len(doomed) - 1} agent sub-run(s)" if len(doomed) > 1 else "")
+        )
         return True
 
-    def _delete_knowledge_base(
-        self, engagement_id: str, parent_id: Optional[str]
-    ) -> None:
-        """Drop the deleted engagement's artifacts.
+    def _descendants_of(self, engagement_id: str) -> List[str]:
+        """Every agent sub-run below an engagement, deepest first."""
+        children: dict[str, List[str]] = {}
+        for path in self.store_dir.glob("*.jsonl"):
+            parent = self.parent_engagement_id_of(path.stem)
+            if parent is not None:
+                children.setdefault(parent, []).append(path.stem)
+        found: List[str] = []
+        frontier = [engagement_id]
+        while frontier:
+            level = [
+                child
+                for parent in frontier
+                for child in children.get(parent, [])
+                if child not in found and child != engagement_id
+            ]
+            found.extend(level)
+            frontier = level
+        return list(reversed(found))
 
-        A root owns its `.kb.sqlite` outright, so the file goes. An agent
-        sub-run only has rows inside its master's file — deleting that file
-        would take the master's whole engagement with it, so just its artifacts
-        go. Its ledger facts stay: the ledger is the tree's working memory, and
-        the master may have enriched or acted on what the agent recorded.
+    def _delete_knowledge_base(
+        self, engagement_ids: List[str], parent_id: Optional[str]
+    ) -> None:
+        """Drop the deleted engagements' artifacts, raising if that fails.
+
+        `engagement_ids` ends with the engagement being deleted, preceded by
+        its sub-runs. A root owns its `.kb.sqlite` outright, so the file goes.
+        An agent sub-run only has rows inside its master's file — deleting
+        that file would take the master's whole engagement with it, so just
+        the subtree's artifacts go. Ledger facts stay: the ledger is the
+        tree's working memory, and the master may have enriched or acted on
+        what the agents recorded.
         """
+        if parent_id is None:
+            delete_kb_for_root(self.store_dir, engagement_ids[-1])
+            return
+        root_id = resolve_root_engagement_id(parent_id, self.parent_engagement_id_of)
+        if not kb_path_for(self.store_dir, root_id).exists():
+            return
+        kb = EngagementKnowledgeBase(root_id, self.store_dir)
         try:
-            if parent_id is None:
-                delete_kb_for_root(self.store_dir, engagement_id)
-                return
-            # Walk from the parent, not from `engagement_id`: its own file is
-            # already unlinked, so a walk starting there would find no parent
-            # link and wrongly conclude it was a root.
-            root_id = resolve_root_engagement_id(
-                parent_id, self.parent_engagement_id_of
-            )
-            if not kb_path_for(self.store_dir, root_id).exists():
-                return
-            kb = EngagementKnowledgeBase(root_id, self.store_dir)
-            try:
+            for engagement_id in engagement_ids:
                 kb.delete_engagement_rows(engagement_id)
-            finally:
-                kb.close()
-        except Exception as e:
-            logger.warning(f"Could not clean knowledge base for {engagement_id}: {e}")
+        finally:
+            kb.close()

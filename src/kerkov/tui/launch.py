@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
@@ -46,6 +47,7 @@ def build_host(options: TuiLaunchOptions) -> "TuiHost":
 
 def run_tui(options: TuiLaunchOptions, console: Optional[Console] = None) -> int:
     """Run the app until it exits; returns the process exit code."""
+    from kerkov.core.process.supervisor import get_process_supervisor
     from kerkov.tui.app import SIDEBAR_SETTING, KerkovTui
     from kerkov.tui.themes import THEME_SETTING
 
@@ -60,9 +62,15 @@ def run_tui(options: TuiLaunchOptions, console: Optional[Console] = None) -> int
         key_overrides=load_user_setting(KEYBINDINGS_SETTING),
         sidebar_preference=load_user_setting(SIDEBAR_SETTING),
         theme=load_user_setting(THEME_SETTING),
+        splash=True,
         host=host,
     )
-    result = app.run(mouse=config.tui_mouse)
+    try:
+        result = app.run(mouse=config.tui_mouse)
+    finally:
+        # Quitting stops processes on the app's loop (`TuiHost.shutdown`); this
+        # catches an exit that skipped it, including the delayed force-kill.
+        asyncio.run(get_process_supervisor().shutdown())
     for notice in host.exit_notices():
         console.print(notice)
     console.print(f"[dim]{host.get_resume_command_message()}[/dim]")

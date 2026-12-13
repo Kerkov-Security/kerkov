@@ -122,6 +122,26 @@ def test_usage_breaks_out_cached_prompt_tokens(provider: str) -> None:
     assert response.usage.prompt_tokens == 100
     assert response.usage.total_tokens == 105
     assert response.usage.cache_read_tokens == 60
+    assert response.usage.cache_reported
+
+
+@pytest.mark.parametrize("provider", _PROVIDERS)
+def test_ledger_rides_the_tail_for_hosted_prefix_caches(provider: str) -> None:
+    assert _FACTORIES[provider]().caches_prompt_prefix is True
+
+
+@pytest.mark.parametrize("provider", _PROVIDERS)
+def test_usage_without_cache_details_is_unreported(provider: str) -> None:
+    response = _FACTORIES[provider]()._parse_completion_response(
+        {
+            "choices": [{"message": {"role": "assistant", "content": "hi"}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 5},
+        }
+    )
+
+    assert response.usage is not None
+    assert response.usage.cache_read_tokens == 0
+    assert not response.usage.cache_reported
 
 
 @pytest.mark.parametrize("provider", _PROVIDERS)
@@ -134,13 +154,25 @@ def test_api_errors_name_the_provider(provider: str) -> None:
         _FACTORIES[provider]()._raise_for_status(error)
 
 
-@pytest.mark.parametrize("provider", _PROVIDERS)
-def test_streaming_errors_read_the_body_before_raising(provider: str) -> None:
+@pytest.mark.parametrize(
+    "provider, status, message, expected",
+    [(provider, 429, "slow down", "slow down") for provider in _PROVIDERS]
+    + [
+        ("deepseek", 401, "Invalid key", "Invalid key"),
+        ("deepseek", 402, "Invalid key", "Insufficient balance"),
+    ],
+)
+def test_streaming_errors_read_the_body_before_raising(
+    provider: str, status: int, message: str, expected: str
+) -> None:
     requests: List[httpx.Request] = []
+    # Using json= would preload the body and hide a missing await response.aread().
+    error = json.dumps({"error": {"message": message}}).encode()
+    response = httpx.Response(status, stream=httpx.ByteStream(error))
 
     def respond(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        return httpx.Response(429, json={"error": {"message": "slow down"}})
+        return response
 
     client_type = httpx.AsyncClient
     with patch(
@@ -149,13 +181,16 @@ def test_streaming_errors_read_the_body_before_raising(provider: str) -> None:
             **kwargs, transport=httpx.MockTransport(respond)
         ),
     ):
-        with pytest.raises(ValueError, match="429: slow down"):
+        with pytest.raises(
+            ValueError, match=f"^{_LABELS[provider]} API error {status}: {expected}"
+        ):
             asyncio.run(
                 _FACTORIES[provider]().complete(
                     [Message(role="user", content="go")], on_delta=lambda _: None
                 )
             )
 
+    assert response.is_stream_consumed
     (request,) = requests
     assert request.url.path.endswith("/chat/completions")
     body = json.loads(request.content)

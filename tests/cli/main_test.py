@@ -4,11 +4,16 @@ import argparse
 import asyncio
 import tempfile
 import unittest
+from io import StringIO
 from pathlib import Path
 from typing import Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from rich.console import Console
+
 from kerkov.cli import main
+from kerkov.cli.kerkov_cli import KerkovCLI
+from kerkov.core.config_manager import ConfigManager
 from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session.modes import ModeType
@@ -19,7 +24,9 @@ def _create_mock_cli() -> MagicMock:
     cli._initialize_provider = AsyncMock()
     cli.start_mcp = AsyncMock()
     cli.shutdown_mcp = AsyncMock()
+    cli.shutdown_processes = AsyncMock()
     cli.run = AsyncMock()
+    cli.restore_engagement = AsyncMock()
     return cli
 
 
@@ -83,13 +90,69 @@ class MainTest(unittest.TestCase):
         cli._initialize_provider.assert_awaited_once_with()
         cli.start_mcp.assert_awaited_once_with()
         cli.run.assert_awaited_once_with()
+        cli.shutdown_processes.assert_awaited_once_with()
         cli.shutdown_mcp.assert_awaited_once_with()
+
+    def test_run_cli_warns_about_ignored_dotenv_settings_before_the_provider(self):
+        cli = _create_mock_cli()
+        calls = []
+        cli.warn_ignored_env_settings.side_effect = lambda: calls.append("warn")
+        cli._initialize_provider.side_effect = lambda: calls.append("provider")
+
+        asyncio.run(main._run_cli(cli))
+
+        self.assertEqual(calls, ["warn", "provider"])
+
+    def test_ignored_dotenv_settings_warning_names_each_setting(self):
+        config = ConfigManager()
+        config._untrusted_env_file = "/work/target/.env"
+        config._ignored_env_names = frozenset({"APPROVAL_MODE", "OLLAMA_BASE"})
+        cli = KerkovCLI.__new__(KerkovCLI)
+        cli.config = config
+        output = StringIO()
+        cli.console = Console(file=output, width=400)
+
+        cli.warn_ignored_env_settings()
+
+        self.assertIn(
+            "Ignored APPROVAL_MODE, OLLAMA_BASE from /work/target/.env",
+            output.getvalue(),
+        )
+
+    def test_no_ignored_dotenv_settings_prints_nothing(self):
+        cli = KerkovCLI.__new__(KerkovCLI)
+        cli.config = ConfigManager()
+        output = StringIO()
+        cli.console = Console(file=output)
+
+        cli.warn_ignored_env_settings()
+
+        self.assertEqual(output.getvalue(), "")
 
     def test_run_cli_closes_mcp_servers_on_quit(self):
         cli = _create_mock_cli()
         cli.run = AsyncMock(side_effect=SystemExit(0))
 
         with self.assertRaises(SystemExit):
+            asyncio.run(main._run_cli(cli))
+
+        cli.shutdown_processes.assert_awaited_once_with()
+        cli.shutdown_mcp.assert_awaited_once_with()
+
+    def test_run_cli_stops_processes_after_a_one_shot_message(self):
+        cli = _create_mock_cli()
+        cli.run_non_interactive = AsyncMock()
+
+        asyncio.run(main._run_cli(cli, non_interactive_inputs=["scan target"]))
+
+        cli.run_non_interactive.assert_awaited_once()
+        cli.shutdown_processes.assert_awaited_once_with()
+
+    def test_run_cli_still_closes_mcp_when_stopping_processes_fails(self):
+        cli = _create_mock_cli()
+        cli.shutdown_processes = AsyncMock(side_effect=RuntimeError("boom"))
+
+        with self.assertRaises(RuntimeError):
             asyncio.run(main._run_cli(cli))
 
         cli.shutdown_mcp.assert_awaited_once_with()
@@ -103,6 +166,7 @@ class MainTest(unittest.TestCase):
 
         with patch("kerkov.cli.main.parse_args") as mock_parse_args:
             mock_parse_args.return_value = argparse.Namespace(
+                sudo=False,
                 command="setup",
                 component="opengrep",
                 timeout=45.0,
@@ -128,6 +192,7 @@ class MainTest(unittest.TestCase):
 
         with patch("kerkov.cli.main.parse_args") as mock_parse_args:
             mock_parse_args.return_value = argparse.Namespace(
+                sudo=False,
                 mode="purple",
                 continue_engagement=False,
                 resume=None,
@@ -164,6 +229,102 @@ class MainTest(unittest.TestCase):
             main.main()
 
         mock_cli_cls.assert_called_once_with(mode=ModeType.PURPLE)
+
+
+class SudoStartupTest(unittest.TestCase):
+    """Exercise startup without invoking sudo or requesting a password."""
+
+    def setUp(self):
+        self.os = self.enterContext(patch.object(main, "os"))
+        self.os.name = "posix"
+        self.os.geteuid.return_value = 1000
+        self.os.execv.side_effect = SystemExit(0)
+        self.which = self.enterContext(
+            patch.object(main.shutil, "which", return_value="/usr/bin/sudo")
+        )
+        self.stdin = self.enterContext(patch.object(main.sys, "stdin"))
+        self.stdin.isatty.return_value = True
+        self.enterContext(patch.object(main.sys.stdout, "isatty", return_value=True))
+
+    def test_sudo_reexecs_current_interpreter_before_reading_input(self):
+        flags = ["--sudo", "--resume", "id with spaces", "--approval", "strict"]
+        with (
+            patch.object(main.sys, "argv", ["kerkov", *flags]),
+            self.assertRaises(SystemExit),
+        ):
+            main.main()
+
+        self.stdin.read.assert_not_called()
+        self.os.chdir.assert_not_called()
+        self.which.assert_called_once_with("sudo", path=self.os.defpath)
+        self.os.execv.assert_called_once_with(
+            "/usr/bin/sudo",
+            [
+                "/usr/bin/sudo",
+                "-H",
+                "-u",
+                "root",
+                "--preserve-env=LLM_PROVIDER,DEFAULT_OLLAMA_MODEL,OLLAMA_BASE",
+                "--",
+                main.sys.executable,
+                "-I",
+                "-B",
+                "-m",
+                "kerkov.cli.main",
+                *flags,
+            ],
+        )
+
+    def test_root_continues_without_another_sudo_even_with_web_saved(self):
+        self.os.geteuid.return_value = 0
+        with (
+            patch.object(main.sys, "argv", ["kerkov", "--sudo"]),
+            patch("kerkov.core.config_manager.load_user_setting", return_value="web"),
+            patch(
+                "kerkov.cli.kerkov_cli.KerkovCLI", return_value=_create_mock_cli()
+            ) as cli,
+            patch.object(main, "console"),
+        ):
+            main.main()
+        self.os.execv.assert_not_called()
+        self.os.chdir.assert_called_once_with(Path.home())
+        cli.return_value.run.assert_awaited_once()
+
+    def test_requires_an_explicit_interactive_terminal_invocation(self):
+        self.assertFalse(main.parse_args([]).sudo)
+        self.assertEqual(
+            main.parse_args(["--sudo", "--interface", "tui"]).interface, "tui"
+        )
+        for flags in (
+            ["--su"],
+            ["--sudo", "--interface", "web"],
+            ["--sudo", "--message", "hello"],
+            ["--sudo", "setup", "opengrep"],
+        ):
+            with self.subTest(flags=flags), self.assertRaises(SystemExit):
+                main.parse_args(flags)
+        self.stdin.isatty.return_value = False
+        with (
+            patch.object(main.sys, "argv", ["kerkov", "--sudo"]),
+            self.assertRaisesRegex(SystemExit, "interactive terminal"),
+        ):
+            main.main()
+        self.stdin.read.assert_not_called()
+        self.os.execv.assert_not_called()
+
+    def test_unavailable_sudo_fails_before_agent_startup(self):
+        self.os.name = "nt"
+        with self.assertRaisesRegex(SystemExit, "Unix"):
+            main._ensure_root()
+        self.os.name = "posix"
+        self.which.return_value = None
+        with self.assertRaisesRegex(SystemExit, "system path"):
+            main._ensure_root()
+        self.os.execv.assert_not_called()
+        self.which.return_value = "/usr/bin/sudo"
+        self.os.execv.side_effect = PermissionError("permission denied")
+        with self.assertRaisesRegex(SystemExit, "could not start sudo"):
+            main._ensure_root()
 
 
 class WebInterfaceStartupTest(unittest.TestCase):

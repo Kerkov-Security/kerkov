@@ -2,17 +2,21 @@
 
 import asyncio
 import contextlib
+import signal
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Callable, Coroutine, Iterator, Optional
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 from pydantic import Field
 
 from kerkov.cli.input_parser import GeneralMessage
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager
+from kerkov.core.run_workspace import get_current_workspace
+from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
@@ -280,6 +284,24 @@ class ConversationTurnTest(unittest.TestCase):
             body,
         )
 
+    def test_vulnhub_catalog_is_a_local_command(self):
+        from kerkov.core.vulnhub.catalog import Listing, Results
+
+        async def body(app, host, pilot):
+            listing = Listing("/entry/test,123/", "Test :bug: [red]", "", "")
+            with patch(
+                "kerkov.core.vulnhub.catalog.search",
+                return_value=Results([listing], False),
+            ) as search:
+                await host.submit("/vulnhub search Test Lab")
+                search.assert_awaited_once_with("Test Lab", 1)
+            notices = [str(r.body) for r in app.store.rows if isinstance(r, NoticeRow)]
+            self.assertIn(listing.name, "\n".join(notices))
+            self.assertFalse(any(isinstance(r, UserRow) for r in app.store.rows))
+            self.assertIsNone(host.engagement_store.engagement_id)
+
+        _run([], body)
+
     def test_slash_command_output_lands_as_notice_rows(self):
         async def body(app, host, pilot):
             await pilot.press(*"/approval", "enter")
@@ -337,6 +359,16 @@ class ConversationTurnTest(unittest.TestCase):
             body,
             prepare=block_mcp,
         )
+
+    def test_startup_warns_about_ignored_dotenv_settings(self):
+        def spy(host):
+            host.warn_ignored_env_settings = MagicMock()
+
+        async def body(app, host, pilot):
+            await _wait_idle(app, pilot)
+            host.warn_ignored_env_settings.assert_called_once_with()
+
+        _run([], body, prepare=spy)
 
     def test_double_escape_interrupts_a_running_turn(self):
         async def body(app, host, pilot):
@@ -412,6 +444,17 @@ class ConversationTurnTest(unittest.TestCase):
 
         host = _run([], body)
         self.assertTrue(host._closed)
+
+    def test_quit_stops_running_processes(self):
+        async def body(app, host, pilot):
+            await pilot.press("ctrl+c")
+            await pilot.pause()
+
+        def prepare(host):
+            host.shutdown_processes = AsyncMock()
+
+        host = _run([], body, prepare)
+        host.shutdown_processes.assert_awaited_once_with()
 
 
 if __name__ == "__main__":
@@ -516,6 +559,33 @@ class ResumeTest(unittest.TestCase):
 
             asyncio.run(scenario())
 
+    def test_a_resumed_conversation_shows_its_recorded_context_size(self):
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+            host = _create_mock_host(
+                Path(tmp), [LLMResponse(content="hi", model="m", usage=_usage(7))]
+            )
+
+            async def scenario() -> None:
+                app = KerkovTui(
+                    host=host, save_setting=MagicMock(), show_launch_notice=False
+                )
+                async with app.run_test(size=(140, 40)) as pilot:
+                    await _wait_idle(app, pilot)
+                    await pilot.press(*"hello", "enter")
+                    await _wait_idle(app, pilot)
+                    engagement_id = host.engagement_store.engagement_id
+                    app.active_prompt.text = "/clear"
+                    await pilot.press("enter")
+                    await _wait_idle(app, pilot)
+                    self.assertEqual(app.status.context_tokens, 0)
+                    app.active_prompt.text = f"/resume {engagement_id}"
+                    await pilot.press("enter")
+                    await _wait_idle(app, pilot)
+                    self.assertEqual(host.token_tracker.total_tokens, 0)
+                    self.assertEqual(app.status.context_tokens, 17)
+
+            asyncio.run(scenario())
+
     def test_unknown_engagement_reports_and_keeps_going(self):
         with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
             host = _create_mock_host(Path(tmp), [])
@@ -536,11 +606,139 @@ class ResumeTest(unittest.TestCase):
 
             asyncio.run(scenario())
 
-    def test_editor_command_is_refused_with_a_notice(self):
+    def test_prompt_from_a_file_is_sent_and_shown(self):
+        with TemporaryDirectory() as tmp:
+            brief = Path(tmp) / "brief.md"
+            brief.write_text("line one\nline two", encoding="utf-8")
+
+            async def body(app, host, pilot):
+                await host.submit(f"/prompt {brief}")
+                await _wait_idle(app, pilot)
+                users = [r.text for r in app.store.rows if isinstance(r, UserRow)]
+                self.assertEqual(users, ["line one\nline two"])
+                self.assertEqual(host.conversation_history[-1].content, "Read it.")
+
+            _run([LLMResponse(content="Read it.", model="m")], body)
+
+    def test_editor_runs_with_the_app_suspended(self):
+        def fake_editor(command: list[str], check: bool) -> None:
+            Path(command[-1]).write_text("composed\nin the editor", encoding="utf-8")
+
         async def body(app, host, pilot):
-            await pilot.press(*"/prompt x.md", "enter")
-            await _wait_idle(app, pilot)
-            self.assertEqual(app.store.rows[-1].level, "warning")
+            with (
+                patch.object(app, "suspend", side_effect=contextlib.nullcontext),
+                patch(
+                    "kerkov.cli.external_prompt_delegate._resolve_editor",
+                    return_value=["editor"],
+                ),
+                patch(
+                    "kerkov.tui.runtime.host.subprocess.run", side_effect=fake_editor
+                ) as run,
+            ):
+                await host.submit("/prompt")
+                await _wait_idle(app, pilot)
+                app.suspend.assert_called_once_with()
+            self.assertEqual(run.call_args.args[0][0], "editor")
+            users = [r.text for r in app.store.rows if isinstance(r, UserRow)]
+            self.assertEqual(users, ["composed\nin the editor"])
+
+        _run([LLMResponse(content="Got it.", model="m")], body)
+
+    def test_failed_editor_launch_resumes_the_terminal(self):
+        failures = {
+            "missing": FileNotFoundError("editor"),
+            "nonzero exit": subprocess.CalledProcessError(1, ["editor"]),
+        }
+        for label, failure in failures.items():
+            with self.subTest(label):
+
+                async def body(app, host, pilot, failure=failure):
+                    driver = app._driver
+                    with (
+                        patch.object(
+                            type(driver),
+                            "can_suspend",
+                            new_callable=PropertyMock,
+                            return_value=True,
+                        ),
+                        patch.object(driver, "suspend_application_mode") as suspend,
+                        patch.object(driver, "resume_application_mode") as resume,
+                        patch(
+                            "kerkov.cli.external_prompt_delegate._resolve_editor",
+                            return_value=["editor"],
+                        ),
+                        patch(
+                            "kerkov.tui.runtime.host.subprocess.run",
+                            side_effect=failure,
+                        ),
+                    ):
+                        await host.submit("/prompt")
+                        await _wait_idle(app, pilot)
+                        suspend.assert_called_once_with()
+                        resume.assert_called_once_with()
+                    self.assertTrue(
+                        any("Editor" in text for text in _notice_texts(app))
+                    )
+                    self.assertFalse(
+                        any(isinstance(r, UserRow) for r in app.store.rows)
+                    )
+
+                _run([], body)
+
+    def test_ctrl_c_in_the_editor_leaves_kerkov_running(self):
+        outer_interrupts: list[int] = []
+
+        def outer_handler(signum, frame):
+            outer_interrupts.append(signum)
+
+        def interrupted_editor(*args, **kwargs):
+            signal.raise_signal(signal.SIGINT)
+            raise subprocess.CalledProcessError(-signal.SIGINT, ["editor"])
+
+        async def body(app, host, pilot):
+            driver = app._driver
+            previous = signal.signal(signal.SIGINT, outer_handler)
+            try:
+                with (
+                    patch.object(
+                        type(driver),
+                        "can_suspend",
+                        new_callable=PropertyMock,
+                        return_value=True,
+                    ),
+                    patch.object(driver, "suspend_application_mode"),
+                    patch.object(driver, "resume_application_mode") as resume,
+                    patch(
+                        "kerkov.cli.external_prompt_delegate._resolve_editor",
+                        return_value=["editor"],
+                    ),
+                    patch(
+                        "kerkov.tui.runtime.host.subprocess.run",
+                        side_effect=interrupted_editor,
+                    ),
+                ):
+                    await host.submit("/prompt")
+                    await _wait_idle(app, pilot)
+                    resume.assert_called_once_with()
+                self.assertEqual([], outer_interrupts)
+                self.assertIs(outer_handler, signal.getsignal(signal.SIGINT))
+            finally:
+                signal.signal(signal.SIGINT, previous)
+            self.assertTrue(any("Editor" in text for text in _notice_texts(app)))
+            self.assertTrue(app.is_running)
+
+        _run([], body)
+
+    def test_editor_without_terminal_handoff_reports_and_sends_nothing(self):
+        async def body(app, host, pilot):
+            with patch("kerkov.tui.runtime.host.subprocess.run") as run:
+                await host.submit("/prompt")
+                await _wait_idle(app, pilot)
+            run.assert_not_called()
+            self.assertTrue(
+                any("/prompt <path>" in text for text in _notice_texts(app))
+            )
+            self.assertFalse(any(isinstance(r, UserRow) for r in app.store.rows))
 
         _run([], body)
 
@@ -718,6 +916,36 @@ class ApprovalModeTest(unittest.TestCase):
         _run([], body)
 
 
+def _create_mock_mcp(*states: str) -> MagicMock:
+    mcp = MagicMock()
+    mcp.start = AsyncMock()
+    mcp.warnings.return_value = []
+    mcp.load_error = None
+    mcp.tools.return_value = []
+    mcp.status.return_value = [
+        MagicMock(key=f"s{index}", state=state) for index, state in enumerate(states)
+    ]
+    return mcp
+
+
+class McpStartupNoticeTest(unittest.TestCase):
+    def _notices_after_start(self, mcp: MagicMock) -> list[str]:
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+            host = _create_mock_host(Path(tmp), [])
+            host.mcp = mcp
+            asyncio.run(host.start_mcp())
+            return [str(r.body) for r in host.store.rows if isinstance(r, NoticeRow)]
+
+    def test_connected_servers_leave_the_home_view_alone(self):
+        self.assertEqual(self._notices_after_start(_create_mock_mcp("connected")), [])
+
+    def test_a_failed_server_still_warns(self):
+        notices = self._notices_after_start(
+            _create_mock_mcp("connected", "failed: boom")
+        )
+        self.assertEqual(notices, ["MCP server s1: failed: boom"])
+
+
 class SidebarSummaryTest(unittest.TestCase):
     def test_summary_refreshes_after_a_turn(self):
         with TemporaryDirectory() as tmp, _isolated(Path(tmp), kb=True):
@@ -794,3 +1022,148 @@ class SidebarSummaryTest(unittest.TestCase):
                         host._knowledge_base.close()
 
             asyncio.run(scenario())
+
+
+def _stalled_stream(text: str) -> Callable[..., Coroutine[Any, Any, LLMResponse]]:
+    """A completion that streams `text` and then never finishes."""
+
+    async def complete(*args: Any, on_delta=None, **kwargs: Any) -> LLMResponse:
+        if on_delta is not None:
+            on_delta(text)
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    return complete
+
+
+class TurnContextTest(unittest.TestCase):
+    def test_tools_run_in_the_workspace_on_every_turn(self):
+        seen: list[Optional[Path]] = []
+
+        def record_workspace(host):
+            echo = host.tools[-1]
+
+            async def run(params):
+                seen.append(get_current_workspace())
+                return ToolResult(success=True, output="ok")
+
+            echo.run = run
+            host.approval_mode_manager.set(ApprovalMode.YOLO)
+
+        async def body(app, host, pilot):
+            await _wait_idle(app, pilot)
+            for text in ("first", "second"):
+                await pilot.press(*text, "enter")
+                await _wait_idle(app, pilot)
+            host.refresh_status()
+            expected = host.workspace_manager.path_for_engagement(
+                host.engagement_store.engagement_id
+            )
+            self.assertEqual(seen, [expected, expected])
+            self.assertEqual(app.status.workspace, str(expected))
+
+        _run([*_echo_turn(), *_echo_turn()], body, prepare=record_workspace)
+
+    def test_ctrl_c_interrupts_a_running_turn_instead_of_quitting(self):
+        async def body(app, host, pilot):
+            host.provder_manager.provider.complete = _stalled_stream("Scanning")
+            await _wait_idle(app, pilot)
+            await pilot.press(*"scan", "enter")
+            await pilot.pause(0.2)
+            self.assertTrue(app.busy)
+            await pilot.press("ctrl+c")
+            await _wait_idle(app, pilot)
+            self.assertTrue(app.is_running)
+            reply = next(r for r in app.store.rows if isinstance(r, AssistantRow))
+            self.assertTrue(reply.partial)
+            self.assertNotIn("Interrupted by user", " ".join(_notice_texts(app)))
+
+        _run([], body)
+
+    def test_quitting_mid_turn_saves_the_partial_reply(self):
+        async def body(app, host, pilot):
+            host.provder_manager.provider.complete = _stalled_stream("Half an ans")
+            await _wait_idle(app, pilot)
+            await pilot.press(*"scan", "enter")
+            await pilot.pause(0.2)
+            await pilot.press("ctrl+c", "ctrl+c")
+            await pilot.pause(0.5)
+
+        host = _run([], body)
+        last = host.conversation_history[-1]
+        self.assertEqual((last.role, last.content), ("assistant", "Half an ans"))
+        self.assertTrue(last.partial)
+        self.assertEqual(host.exit_notices(), [])
+
+    def test_the_first_message_leaves_startup_notices_on_home(self):
+        def startup_notice(host):
+            host.store.add_notice("[dim]Connected to the provider[/dim]")
+
+        async def body(app, host, pilot):
+            await _wait_idle(app, pilot)
+            self.assertTrue(_notice_texts(app))
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            notices = " ".join(_notice_texts(app))
+            self.assertNotIn("Connected to the provider", notices)
+            self.assertNotIn("Workspace:", notices)
+
+        _run(
+            [LLMResponse(content="hi", model="m", usage=_usage(1))],
+            body,
+            prepare=startup_notice,
+        )
+
+    def test_a_first_message_from_prompt_leaves_startup_notices_on_home(self):
+        def startup_notice(host):
+            host.store.add_notice("[dim]Connected to the provider[/dim]")
+
+        with TemporaryDirectory() as tmp:
+            brief = Path(tmp) / "brief.md"
+            brief.write_text("hello", encoding="utf-8")
+
+            async def body(app, host, pilot):
+                await _wait_idle(app, pilot)
+                self.assertTrue(_notice_texts(app))
+                await host.submit(f"/prompt {brief}")
+                await _wait_idle(app, pilot)
+                notices = " ".join(_notice_texts(app))
+                self.assertNotIn("Connected to the provider", notices)
+
+            _run(
+                [LLMResponse(content="hi", model="m", usage=_usage(1))],
+                body,
+                prepare=startup_notice,
+            )
+
+    def test_typing_during_an_approval_says_why_once(self):
+        async def body(app, host, pilot):
+            notify = MagicMock()
+            app.notify = notify  # type: ignore[method-assign]
+            await pilot.press(*"echo it", "enter")
+            await _wait_for_approval(app, pilot)
+            await pilot.press(*"abc")
+            hints = [c for c in notify.mock_calls if "waiting for approval" in str(c)]
+            self.assertEqual(len(hints), 1)
+            self.assertIsNotNone(app.store.pending_approval)
+            await pilot.press("escape")
+            await _wait_idle(app, pilot)
+
+        _run(_echo_turn(follow_up="Understood."), body)
+
+    def test_running_agents_are_announced_in_a_toast_not_a_row(self):
+        async def body(app, host, pilot):
+            await _wait_idle(app, pilot)
+            notify = MagicMock()
+            app.notify = notify  # type: ignore[method-assign]
+            with patch.object(host.agent_supervisor, "active", return_value=[object()]):
+                await pilot.press(*"hello", "enter")
+                await _wait_idle(app, pilot)
+            self.assertNotIn("still running", " ".join(_notice_texts(app)))
+            self.assertTrue(
+                any(
+                    "1 agent still running" in str(c.args[0]) for c in notify.mock_calls
+                )
+            )
+
+        _run([LLMResponse(content="hi", model="m", usage=_usage(1))], body)

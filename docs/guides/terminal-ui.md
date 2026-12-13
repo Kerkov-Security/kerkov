@@ -19,8 +19,20 @@ one-time notice.
 
 ## Layout
 
-- **Home**: the prompt, with provider, model and mode underneath. Startup
-  warnings, such as a provider that could not be reached, show here.
+- **Loading screen**: the Kerkov portrait draws in while the provider and MCP
+  servers connect, with the current startup step underneath. It closes once
+  startup finishes; typing, `esc` or a click skips it, and typed text stays in
+  the prompt.
+- **Home**: the portrait beside a briefing of the mode, provider and model,
+  approval mode and, when `mcp.json` lists servers, how many are connected and
+  the tools they expose, then your recent conversations. `↓` from the prompt
+  moves into that list and `enter` resumes the highlighted one (`↑` from the
+  top goes back). The circuit line in the active mode's colour is lit; the
+  other two are dimmed. Below 100 columns or 30 rows the portrait is hidden;
+  very short terminals also hide the recent list and the MCP line, and below 18
+  rows or 50 columns the logo goes too. Startup warnings, such as a provider
+  that could not be reached or an MCP server that failed, show under the
+  prompt. They stay on home and do not open the new conversation's transcript.
 - **Session**: the transcript on the left and the sidebar on the right. The
   sidebar shows the engagement, context use and cost, a ledger summary,
   services and the workspace. It appears from 110 columns; `ctrl+x b`
@@ -42,8 +54,9 @@ included. `F1` lists every command with its keys and id.
 | --- | --- |
 | `ctrl+p` | Command palette |
 | `ctrl+x` | Leader key; the next key picks a command |
+| `enter` / `ctrl+j` | Send the prompt / start a new line in it |
 | `esc` `esc` | Interrupt the running turn (the first press arms it) |
-| `ctrl+c` | Clear the prompt; quit when it is empty |
+| `ctrl+c` | Copy selected text, else clear the prompt, else interrupt the running turn, else quit |
 | `shift+tab` | Cycle approval mode: strict → normal → permissive |
 | `ctrl+x n` / `ctrl+x r` | New conversation / resume picker |
 | `ctrl+x a` | Activity drawer: agents and processes |
@@ -51,6 +64,12 @@ included. `F1` lists every command with its keys and id.
 | `ctrl+x y` / `ctrl+x c` | Copy last response / copy tool output |
 | `ctrl+x t` | Theme |
 | `pageup` `pagedown` `end` | Scroll the transcript; jump to latest |
+
+The prompt takes several lines: pasting a request, log or stack trace keeps
+every line, and `ctrl+j` (or `shift+enter`, where the terminal sends it)
+starts a new one. `ctrl+z` brings back a draft that `ctrl+c` cleared. While
+a turn runs, the first `ctrl+c` on an empty prompt interrupts it and a second
+one quits; quitting mid-turn still saves the reply streamed so far.
 
 On a focused tool row, `enter` expands it, `o` opens its full output and `c`
 copies it. Typing `/` in the prompt opens command completion: `tab`
@@ -71,24 +90,32 @@ choices are:
 - deny;
 - deny with a message to the model.
 
-Rule tiers and approval modes work exactly as in the
-[approvals guide](approvals.md). Turning on yolo always asks for
-confirmation first.
+The call's arguments are listed one per line as JSON, so strings are quoted
+(`"true"` is a string, `true` a boolean) and newlines and backslashes appear
+escaped, exactly as they will be sent. Rule tiers and approval modes
+work exactly as in the [approvals guide](approvals.md). Turning on yolo
+always asks for confirmation first.
 
 ## Copying and the mouse
 
-The TUI captures the mouse for scrolling and clicks. To select text with the
-terminal's own mouse handling, hold `Shift` while dragging (Windows Terminal
-and most others), or set `TUI_MOUSE=false`. The copy commands use the
-terminal clipboard (OSC 52) and, on Windows, the system clipboard as well,
-so they also work in the classic console window.
+The TUI captures the mouse for scrolling and clicks. Dragging over the
+transcript selects text, and `ctrl+c` copies the selection. To use the
+terminal's own selection and right-click menu instead, hold `Shift` while
+dragging (Windows Terminal and most others), or set `TUI_MOUSE=false`.
+
+Copying uses the terminal clipboard (OSC 52) and, on Windows, the system
+clipboard as well, so it also works in the classic console window. There,
+`ctrl+v` in the prompt pastes from the system clipboard too.
 
 ## Windows
 
-PowerShell 5.1 and 7 are supported in Windows Terminal and in the classic
-console window. Copying uses the system clipboard there too (see above).
+Kerkov targets PowerShell 5.1 and 7 in Windows Terminal and the classic
+console window. Manual testing across all four combinations is still pending.
 
-## Not in the TUI
+## Composing long messages
 
-`/prompt`, which opens an external editor, needs the legacy CLI
-(`--interface cli`).
+Use `ctrl+j` to insert a new line or `/prompt` to open an external editor.
+Kerkov uses `$VISUAL` or `$EDITOR`, then looks for Vim or Nano and falls back
+to Notepad on Windows or `vi` elsewhere. Running agents pause while the editor
+is open. When you close it, Kerkov sends the text you saved.
+`/prompt <path>` sends a file's contents instead.

@@ -61,6 +61,7 @@ class PromptMessageFileModeTest(unittest.TestCase):
         _run(msg.execute(cli))
 
         cli.get_response.assert_awaited_once_with("hello")
+        cli.show_composed_message.assert_called_once_with("hello")
         msg.external_prompt_delegate.load_prompt_from_file.assert_called_once_with(
             "/tmp/x.md"
         )
@@ -77,6 +78,7 @@ class PromptMessageFileModeTest(unittest.TestCase):
         _run(msg.execute(cli))
 
         cli.get_response.assert_not_called()
+        cli.show_composed_message.assert_not_called()
         self.assertTrue(_printed_contains(cli, "Not a file"))
 
     def test_prints_blank_message_when_load_returns_empty(self):
@@ -103,7 +105,10 @@ class PromptMessageEditorModeTest(unittest.TestCase):
         _run(msg.execute(cli))
 
         cli.get_response.assert_awaited_once_with("composed body")
-        msg.external_prompt_delegate.compose_prompt.assert_awaited_once_with()
+        cli.show_composed_message.assert_called_once_with("composed body")
+        msg.external_prompt_delegate.compose_prompt.assert_awaited_once_with(
+            cli.run_external_editor
+        )
 
     def test_prints_error_on_compose_failure(self):
         cli = _create_mock_cli()

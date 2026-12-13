@@ -37,6 +37,9 @@ from kerkov.tui.widgets.tools.registry import (
 )
 
 WINDOW_ROWS = 300
+# A rebuild (resume) mounts only this many newest rows: mounting a whole
+# window of Markdown takes seconds. Scrolling up loads the rest in batches.
+REBUILD_ROWS = 40
 LOAD_BATCH = 100
 SPINNER_INTERVAL = 0.1
 TOP_THRESHOLD = 1
@@ -99,7 +102,7 @@ class Transcript(VerticalScroll):
         self.remove_children()
         self._widgets.clear()
         rows = self.store.rows
-        self._first_index = max(0, len(rows) - self.window)
+        self._first_index = max(0, len(rows) - min(self.window, REBUILD_ROWS))
         widgets = [self._widget_for(row) for row in rows[self._first_index :]]
         if widgets:
             self.mount_all(widgets)
@@ -123,6 +126,9 @@ class Transcript(VerticalScroll):
     # Store events ---------------------------------------------------------
 
     def _on_store_event(self, event: StoreEvent) -> None:
+        if not self.is_attached:
+            # Teardown: a late write must not fail the turn that made it.
+            return
         if event.name == "transcript.cleared":
             self._rebuild()
             return

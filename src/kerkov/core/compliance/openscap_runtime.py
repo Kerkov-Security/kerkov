@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from kerkov.core.automation.ansible import bundled_playbook, ssh_inventory_host
 from kerkov.core.automation.profiles import local_file, read_document
 from kerkov.core.compliance.openscap import (
+    MAX_PROFILE_ID_CHARS,
+    PROFILE_ID_PATTERN,
     assessment_controls,
     datastream_bytes,
     import_report,
@@ -33,12 +35,12 @@ class OpenScapSettings(BaseModel):
         description="Exact target Ansible distribution fact, such as Ubuntu or RedHat.",
     )
     version: str = Field(
-        pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
-        description="Exact target Ansible distribution_version fact, such as 24.04.",
+        pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|[0-9]{1,3}\.\*)$",
+        description="Exact target Ansible distribution_version fact, such as 24.04, or a major release such as 9.*.",
     )
     profile_id: str = Field(
-        pattern=r"^xccdf_[A-Za-z0-9_.:-]+$",
-        max_length=1024,
+        pattern=PROFILE_ID_PATTERN,
+        max_length=MAX_PROFILE_ID_CHARS,
         description="Full XCCDF profile ID in the reviewed datastream.",
     )
     sha256: str = Field(
@@ -99,6 +101,15 @@ def _prepare(
     }
 
 
+def _matches_version(observed: Any, expected: str) -> bool:
+    if not isinstance(observed, str) or not observed:
+        return False
+    if expected.endswith(".*"):
+        major, _, minor = observed.partition(".")
+        return major == expected[:-2] and bool(minor) and minor[0] in "0123456789"
+    return observed == expected
+
+
 def _collect(
     workspace: Path,
     params: ComplianceScanParams,
@@ -110,13 +121,13 @@ def _collect(
     manifest = read_document(manifest_path)
     if (
         not isinstance(manifest, dict)
+        or not _matches_version(manifest.get("distribution_version"), settings.version)
         or any(
             manifest.get(key) != expected
             for key, expected in {
                 "inventory_alias": _HOST_ALIAS,
                 "inventory_address": params.host,
                 "distribution": settings.distribution,
-                "distribution_version": settings.version,
                 "content_sha256": settings.sha256,
                 "profile_id": settings.profile_id,
             }.items()
@@ -140,6 +151,10 @@ def _collect(
             if k not in {"counts", "rules", "rules_truncated"}
         },
         **summary,
+        "platform": {
+            "distribution": settings.distribution,
+            "version": manifest["distribution_version"],
+        },
         "scanner_version": str(manifest.get("scanner_version", "")).split("\n", 1)[0][
             :200
         ],

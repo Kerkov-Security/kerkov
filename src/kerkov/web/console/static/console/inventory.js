@@ -1,15 +1,16 @@
 /* The engagement ledger is authoritative; resource values are always plain text. */
 class InventoryPanel {
-  constructor({ send, requestId, useInConversation, startWorkflow, onPendingChange, onViewChange, onSnapshot = () => {}, onStatus = () => {} }) {
+  constructor({ send, requestId, useInConversation, startWorkflow, appendComplianceCard, onPendingChange, onViewChange, onSnapshot = () => {}, onStatus = () => {} }) {
     this.send = send;
     this.requestId = requestId;
     this.useInConversation = useInConversation;
     this.startWorkflow = startWorkflow;
+    this.appendComplianceCard = appendComplianceCard;
     this.onPendingChange = onPendingChange;
     this.onViewChange = onViewChange;
     this.onSnapshot = onSnapshot;
     this.onStatus = onStatus;
-    this.views = ["conversation", "inventory", "network", "compliance", "ctf", "scripts", "browser", "engagement", "settings"];
+    this.views = ["conversation", "inventory", "network", "compliance", "ctf", "proving-ground", "scripts", "browser", "engagement", "settings"];
     this.entries = new Map();
     this.rows = new Map();
     this.contextId = null;
@@ -33,12 +34,7 @@ class InventoryPanel {
     this.labels = { url: "URL", domain: "Domain", ip: "IP address", repository: "Repository" };
     this.elements = {};
     for (const id of [
-      "conversation-tab", "inventory-tab", "conversation-view", "inventory-view",
-      "compliance-tab", "compliance-view",
-      "ctf-tab", "ctf-view", "settings-tab", "settings-view",
-      "network-tab", "network-view", "scripts-tab", "scripts-view",
-      "browser-tab", "browser-view",
-      "engagement-tab", "engagement-view",
+      ...this.views.flatMap(name => [`${name}-tab`, `${name}-view`]),
       "inventory-count", "inventory-assets-count", "inventory-targets-count",
       "inventory-manage", "inventory-assets-link", "inventory-targets-link",
       "inventory-summary-status", "inventory-status", "inventory-add",
@@ -58,16 +54,16 @@ class InventoryPanel {
     ]) {
       this.elements[id] = document.getElementById(id);
     }
-    this.el("conversation-tab").addEventListener("click", () => this.showView("conversation"));
-    this.el("compliance-tab").addEventListener("click", () => this.showView("compliance"));
-    this.el("inventory-tab").addEventListener("click", () => this.showView("inventory"));
-    this.el("network-tab").addEventListener("click", () => this.showView("network"));
-    this.el("scripts-tab").addEventListener("click", () => this.showView("scripts"));
-    this.el("browser-tab").addEventListener("click", () => this.showView("browser"));
-    this.el("engagement-tab").addEventListener("click", () => this.showView("engagement"));
-    this.el("ctf-tab").addEventListener("click", () => this.showView("ctf"));
-    this.el("settings-tab").addEventListener("click", () => this.showView("settings"));
-    for (const [id, view] of Object.entries({ "engagement-switcher": "engagement", "ctf-targets": "inventory", "ctf-conversation": "conversation", "welcome-assets": "inventory", "welcome-ctf": "ctf" })) {
+    for (const [id, view] of Object.entries({
+      "engagement-switcher": "engagement",
+      "ctf-targets": "inventory",
+      "ctf-conversation": "conversation",
+      "proving-ground-targets": "inventory",
+      "proving-ground-conversation": "conversation",
+      "welcome-assets": "inventory",
+      "welcome-ctf": "ctf",
+      "welcome-proving-ground": "proving-ground",
+    })) {
       document.getElementById(id).addEventListener("click", () => this.showView(view));
     }
     this.el("inventory-manage").addEventListener("click", () => this.showView("inventory"));
@@ -78,7 +74,9 @@ class InventoryPanel {
         this.showView("inventory");
       });
     }
-    for (const tab of this.views.map((name) => this.el(`${name}-tab`))) {
+    for (const name of this.views) {
+      const tab = this.el(`${name}-tab`);
+      tab.addEventListener("click", () => this.showView(name));
       tab.addEventListener("keydown", (event) => {
         if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
@@ -110,6 +108,7 @@ class InventoryPanel {
     this.el("inventory-evidence-open").addEventListener("click", () => this.openEvidence());
     this.profile = new ResourceProfile(this);
     this.compliance = new HostCompliance(this);
+    this.provingGround = new ProvingGroundPanel(this);
     document.getElementById("inventory-profile-open").addEventListener("click", () => this.profile.openResource(this.selectedId));
   }
 
@@ -135,7 +134,7 @@ class InventoryPanel {
       this.el(`${name}-tab`).tabIndex = active ? 0 : -1;
     }
     if (focusTab) this.el(`${view}-tab`).focus();
-    if (["inventory", "network", "compliance"].includes(view)) this.refresh();
+    if (["inventory", "network", "compliance", "proving-ground"].includes(view)) this.refresh();
     this.onViewChange(view);
   }
 
@@ -153,8 +152,9 @@ class InventoryPanel {
       this.refreshAgain = false;
       this.evidenceRequest = null;
       if (this.pendingSave) {
+        const { onError } = this.pendingSave;
         this.pendingSave = null;
-        this.formError("Disconnected before the save was confirmed. Check the saved resource when you reopen the engagement.");
+        onError("Disconnected before the save was confirmed. Check the saved resource when you reopen the engagement.");
         this.onPendingChange();
       }
       this.setText("inventory-status", "Disconnected. Showing the last received inventory.");
@@ -199,8 +199,9 @@ class InventoryPanel {
     } else if (type === "inventory.error") {
       if (payload.context_id && payload.context_id !== this.contextId && this.contextId !== null) return;
       if (payload.request_id === this.pendingSave?.id) {
+        const { onError } = this.pendingSave;
         this.finishSave();
-        this.formError(payload.detail || "The resource could not be saved.");
+        onError(payload.detail || "The resource could not be saved.");
         this.refresh();
       } else if (payload.request_id === this.evidenceRequest?.id) {
         this.evidenceRequest = null;
@@ -235,7 +236,8 @@ class InventoryPanel {
     if (typeof payload.context_id !== "string" || !Array.isArray(payload.entries)
         || this.retiredContexts.has(payload.context_id)) return;
     const isList = payload.request_id === this.listRequest && this.listRequest !== null;
-    const isSave = payload.request_id === this.pendingSave?.id;
+    const save = payload.request_id === this.pendingSave?.id ? this.pendingSave : null;
+    const isSave = save !== null;
     if (!isList && !isSave && payload.request_id !== "") return;
     if (this.contextId && this.contextId !== payload.context_id) this.reset();
     this.contextId = payload.context_id;
@@ -247,7 +249,7 @@ class InventoryPanel {
     ).map((item) => [item.id, item]));
     if (isSave) {
       this.selectedId = this.pendingSave.entryId || this.selectedId;
-      this.editing = null;
+      if (save.closeForm) this.editing = null;
       this.finishSave();
       this.setText("inventory-status", "Resource saved to this engagement.");
     } else {
@@ -257,11 +259,13 @@ class InventoryPanel {
     this.renderRows();
     this.renderDetails();
     this.renderControls();
-    if (isSave) (this.rows.get(this.selectedId) || this.el("inventory-add")).focus();
+    if (save?.closeForm && this.view === "inventory") (this.rows.get(this.selectedId) || this.el("inventory-add")).focus();
     if (isList) this.finishList();
     this.onSnapshot(payload);
     this.profile.snapshot();
     this.compliance.snapshot();
+    this.provingGround.snapshot();
+    if (save?.entryId) save.onSaved?.(save.entryId);
   }
 
   reset() {
@@ -281,6 +285,7 @@ class InventoryPanel {
     this.available = false;
     this.availabilityDetail = "Loading inventory…";
     this.entries.clear();
+    this.provingGround.snapshot();
     this.selectedId = null;
     this.editing = null;
     this.evidence = null;
@@ -423,18 +428,20 @@ class InventoryPanel {
     this.renderControls();
   }
 
-  openForm(entry = null) {
+  openForm(entry = null, { section = "targets", kind = "url", defaults = {}, createOnly = false, onSaved = null } = {}) {
     if (!this.canWrite()) return;
     this.profile.close(false);
-    this.editing = { entryId: entry?.id ?? null, updatedAt: entry?.updated_at ?? null };
-    this.el("inventory-role").value = entry?.section || "targets";
-    this.el("inventory-kind").value = entry?.entry.kind || "url";
+    this.editing = { entryId: entry?.id ?? null, updatedAt: entry?.updated_at ?? null, createOnly, onSaved };
+    this.el("inventory-role").value = entry?.section || section;
+    this.el("inventory-kind").value = entry?.entry.kind || kind;
     this.el("inventory-value").value = entry?.entry.value || "";
-    this.el("inventory-name").value = entry?.entry.name || "";
+    const values = entry?.entry || defaults;
+    this.el("inventory-name").value = values.name || "";
     for (const field of ["environment", "tags", "notes"]) {
-      this.el(`inventory-${field}`).value = field === "tags" ? (entry?.entry.tags || []).join(", ") : entry?.entry[field] || "";
+      this.el(`inventory-${field}`).value = field === "tags" ? (values.tags || []).join(", ") : values[field] || "";
     }
-    this.el("inventory-more-details").open = !!(entry?.entry.environment || entry?.entry.tags?.length || entry?.entry.notes);
+    this.el("inventory-more-details").open = !!(values.environment || values.tags?.length || values.notes);
+    this.provingGround.syncProgress();
     this.el("inventory-form-error").hidden = true;
     this.setText("inventory-form-heading", entry ? "Edit resource" : "Add resource");
     this.renderValueHint();
@@ -478,23 +485,39 @@ class InventoryPanel {
     }
     if (tags.length) resource.tags = tags;
     if (!resource.value) { this.formError("Enter a resource value."); return; }
+    this.el("inventory-form-error").hidden = true;
+    this.saveEntry(this.el("inventory-role").value, resource, {
+      ...this.editing, closeForm: true, onError: detail => this.formError(detail),
+    });
+  }
+
+  saveEntry(section, resource, { entryId = null, updatedAt = null, createOnly = false, closeForm = false, onSaved, onError }) {
+    if (!this.canWrite()) {
+      onError("Wait for Kerkov to finish the current activity before saving a host.");
+      return;
+    }
+    if (createOnly && Array.from(this.entries.values()).some(item =>
+      item.section === section && item.entry.kind === resource.kind && item.entry.value === resource.value)) {
+      onError("An entry already exists at this address. Edit the existing entry instead.");
+      return;
+    }
     const id = this.requestId();
     const request = { type: "inventory.save", request_id: id, context_id: this.contextId,
-      entry_id: this.editing.entryId, section: this.el("inventory-role").value, resource };
-    if (this.editing.entryId !== null) request.expected_updated_at = this.editing.updatedAt;
-    this.el("inventory-form-error").hidden = true;
-    this.pendingSave = { id, entryId: this.editing.entryId };
+      entry_id: entryId, section, resource };
+    if (createOnly) request.create_only = true;
+    if (entryId !== null) request.expected_updated_at = updatedAt;
+    this.pendingSave = { id, entryId, closeForm, onSaved, onError };
     this.renderControls();
     this.onPendingChange();
     if (!this.send(request)) {
       this.finishSave();
-      this.formError("Unable to send the save request. Your draft is still here.");
+      onError("Unable to send the save request. Try again when connected.");
       return;
     }
     this.saveTimer = window.setTimeout(() => {
       if (this.pendingSave?.id !== id) return;
       this.finishSave();
-      this.formError("Save confirmation did not arrive. Check the inventory before trying again.");
+      onError("Save confirmation did not arrive. Check the inventory before trying again.");
       this.refresh();
     }, 15000);
   }
@@ -509,6 +532,7 @@ class InventoryPanel {
   renderControls() {
     this.profile?.setState();
     this.compliance?.setState();
+    this.provingGround?.setState();
     const writable = this.canWrite();
     this.el("inventory-add").disabled = !writable;
     this.el("inventory-edit").disabled = !writable;

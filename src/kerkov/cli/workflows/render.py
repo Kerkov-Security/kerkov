@@ -106,11 +106,11 @@ def controls_table(controls: List[Dict[str, Any]]) -> Table:
     table = Table(border_style="dim", show_edge=False)
     table.add_column("Control", style="cyan", overflow="fold")
     table.add_column("Title", overflow="fold")
-    table.add_column("Impact", justify="right")
+    table.add_column("Impact / severity", justify="right")
     table.add_column("Before")
     table.add_column("After")
     for control in controls:
-        impact = control.get("impact")
+        impact = control.get("severity", control.get("impact"))
         table.add_row(
             Text(str(control.get("control_id", ""))),
             Text(str(control.get("title") or control.get("profile") or "")),

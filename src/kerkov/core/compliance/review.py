@@ -6,7 +6,9 @@ import hashlib
 import json
 from html import escape
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from kerkov.core.compliance.cinc_report import (
     MAX_REPORT_BYTES,
@@ -164,6 +166,211 @@ def _remediation(record: dict[str, Any], profile: str, control_id: str) -> str:
     return "Manual review required: no saved control-to-fix mapping is available."
 
 
+class ControlQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    search: str = Field(default="", max_length=256)
+    outcome: Literal[
+        "all",
+        "unresolved",
+        "passed",
+        "failed",
+        "error",
+        "skipped",
+        "waived",
+        "no_tests",
+        "unassessed",
+        "outside_profile",
+    ] = "all"
+    impact: Literal["all", "high", "medium", "low", "info", "none", "unknown"] = "all"
+    sort: Literal["priority", "impact_desc", "impact_asc", "title", "control_id"] = (
+        "priority"
+    )
+    page: int = Field(default=1, ge=1, le=100_000)
+    page_size: Literal[25, 50, 100] = 50
+
+
+def _control_priority(control: dict[str, Any]) -> float | None:
+    severity = control.get("severity")
+    if severity is not None:
+        return {"info": 0, "low": 1, "medium": 2, "high": 3}.get(severity)
+    return control.get("impact")
+
+
+def browse_controls(
+    workspace: Path,
+    record: dict[str, Any],
+    query: ControlQuery,
+    *,
+    evidence: ReviewEvidence | None = None,
+) -> dict[str, Any]:
+    evidence = evidence or ReviewEvidence()
+    phases = {}
+    notice = None
+    for phase in ("after", "before"):
+        if not record.get(phase):
+            continue
+        try:
+            phases[phase] = evidence.load(workspace, record[phase])[0]
+        except (OSError, ValueError):
+            if (
+                phase != "before"
+                or not record["request"].get("assessment_of")
+                or not phases
+            ):
+                raise
+            notice = (
+                "Previous evidence is unavailable. Showing the verified reassessment."
+            )
+    controls = control_comparison(phases)
+    total = len(controls)
+    search = query.search.strip().casefold()
+    request = record["request"]
+    use_after = record.get("after") or (
+        request["action"] == "assess" and request.get("assessment_of")
+    )
+    phase = "after" if use_after else "before"
+    priority = {
+        status: index
+        for index, status in enumerate(
+            (
+                "error",
+                "failed",
+                "skipped",
+                "no_tests",
+                "waived",
+                "unassessed",
+                "passed",
+                "outside_profile",
+            )
+        )
+    }
+
+    def latest(control: dict[str, Any]) -> str:
+        if control.get(f"{phase}_xccdf_result") == "notselected":
+            return "outside_profile"
+        return control[phase]
+
+    def impact_band(control: dict[str, Any]) -> str:
+        if control.get("severity") is not None:
+            return control["severity"]
+        impact = control.get("impact")
+        if impact is None:
+            return "unknown"
+        if impact < 0.01:
+            return "none"
+        return "high" if impact >= 0.7 else "medium" if impact >= 0.4 else "low"
+
+    controls = [
+        control
+        for control in controls
+        if (
+            query.outcome == "all"
+            or (
+                query.outcome == "unresolved"
+                and latest(control) not in {"passed", "outside_profile"}
+            )
+            or latest(control) == query.outcome
+        )
+        and (query.impact == "all" or impact_band(control) == query.impact)
+        and search
+        in " ".join(
+            str(control.get(key, "")) for key in ("profile", "control_id", "title")
+        ).casefold()
+    ]
+
+    def sort_key(control: dict[str, Any]) -> tuple[Any, ...]:
+        impact = _control_priority(control)
+        identity = (control["profile"].casefold(), control["control_id"].casefold())
+        by_impact = (impact is None, -(impact or 0))
+        if query.sort == "priority":
+            return (priority.get(latest(control), 99), *by_impact, *identity)
+        if query.sort in {"impact_desc", "impact_asc"}:
+            return (
+                impact is None,
+                (impact or 0) * (-1 if query.sort == "impact_desc" else 1),
+                *identity,
+            )
+        return (
+            str(control.get(query.sort) or control["control_id"]).casefold(),
+            *identity,
+        )
+
+    controls.sort(key=sort_key)
+    matched = len(controls)
+    pages = max(1, (matched + query.page_size - 1) // query.page_size)
+    page = min(query.page, pages)
+    start = (page - 1) * query.page_size
+    return {
+        "controls": controls[start : start + query.page_size],
+        "total": total,
+        "matched": matched,
+        "notice": notice,
+        "page": page,
+        "pages": pages,
+        "page_size": query.page_size,
+    }
+
+
+def plan_fixes(
+    workspace: Path, record: dict[str, Any], *, evidence: ReviewEvidence | None = None
+) -> dict[str, Any]:
+    """Summarize confirmed failures and publisher guidance for a saved assessment."""
+    assessment = record.get("after") or record.get("before")
+    if record["status"] != "attention" or not assessment:
+        raise ValueError("Select a completed assessment with failed checks")
+    parsed, entries = (evidence or ReviewEvidence()).load(workspace, assessment)
+    failures = [
+        control for control in parsed["controls"] if control["status"] == "failed"
+    ]
+
+    def by_priority(control: dict[str, Any]) -> tuple[bool, float, str, str]:
+        priority = _control_priority(control)
+        return (
+            priority is None,
+            -(priority or 0),
+            control["profile"],
+            control["control_id"],
+        )
+
+    failures.sort(key=by_priority)
+    checks = []
+    for control in failures[:8]:
+        entry = entries[(control["profile"], control["control_id"])]
+        description = (
+            entry[0].get("description")
+            if isinstance(entry, list)
+            else entry.get("desc")
+        )
+        guidance = ""
+        if isinstance(entry, dict):
+            descriptions = entry.get("descriptions")
+            if isinstance(descriptions, list):
+                guidance = next(
+                    (
+                        _text(item.get("data"))
+                        for item in descriptions
+                        if isinstance(item, dict) and item.get("label") == "fix"
+                    ),
+                    "",
+                )
+        checks.append(
+            {
+                "title": control.get("title") or control["control_id"],
+                "control_id": control["control_id"],
+                "impact": control.get("impact"),
+                "severity": control.get("severity"),
+                "guidance": guidance or _text(description),
+                "publisher_fix": bool(guidance),
+            }
+        )
+    return {
+        "failed": len(failures),
+        "errors": parsed["counts"].get("error", 0),
+        "checks": checks,
+    }
+
+
 def review_control(
     workspace: Path,
     record: dict[str, Any],
@@ -313,8 +520,11 @@ def build_report(
             else None
         ),
         "plan": {
-            key: plan.get(key)
-            for key in ("fingerprint", "coverage", "changes", "profile_bundle")
+            **{
+                key: plan.get(key)
+                for key in ("fingerprint", "coverage", "changes", "profile_bundle")
+            },
+            **({"scap_source": plan["scap_source"]} if "scap_source" in plan else {}),
         },
         "assessments": assessments,
         "remediation": (
@@ -455,10 +665,15 @@ def export_report(
         rows = []
         for control in report["controls"]:
             rows.append(
-                '<tr><td data-label="Control / impact">'
+                '<tr><td data-label="Control / impact or severity">'
                 + "<br>".join(
                     escape("Unknown" if control.get(key) is None else str(control[key]))
-                    for key in ("profile", "control_id", "title", "impact")
+                    for key in (
+                        "profile",
+                        "control_id",
+                        "title",
+                        "severity" if control.get("severity") is not None else "impact",
+                    )
                 )
                 + "</td>"
                 + "".join(
@@ -491,7 +706,7 @@ def export_report(
             + "<details><summary>Full provenance and evidence references</summary>"
             f"<pre>{escape(json.dumps(metadata, indent=2, ensure_ascii=True))}</pre></details>"
             f'<h2>Control outcomes ({len(rows)})</h2><div class="controls"><table><thead><tr>'
-            "<th>Control / impact</th><th>Before</th><th>After</th><th>Remediation mapping</th>"
+            "<th>Control / impact or severity</th><th>Before</th><th>After</th><th>Remediation mapping</th>"
             "</tr></thead><tbody>"
             + "".join(rows)
             + "</tbody></table></div></body></html>"

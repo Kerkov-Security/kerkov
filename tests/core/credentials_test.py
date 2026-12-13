@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Optional
 from unittest.mock import AsyncMock
 
+import pytest
+
 from kerkov.core import credentials as credentials_module
 from kerkov.core.credentials import (
     GEMINI_API_KEY,
@@ -254,6 +256,23 @@ def test_save_falls_back_to_session_when_keyring_unavailable() -> None:
     assert manager.get(GEMINI_API_KEY) == "secret-value"
 
 
+def test_keyring_backend_is_discovered_on_first_use(monkeypatch) -> None:
+    import keyring
+
+    discovered = []
+
+    def get_keyring():
+        discovered.append(True)
+        return UnavailableKeyringBackend()
+
+    monkeypatch.setattr(keyring, "get_keyring", get_keyring)
+    store = KeyringSecretStore()
+    assert discovered == []
+    assert store.is_available is False
+    assert store.is_available is False
+    assert discovered == [True]
+
+
 def test_headless_auto_store_persists_to_user_only_file(tmp_path: Path) -> None:
     credential_path = tmp_path / "kerkov" / "credentials.json"
     keyring_store = KeyringSecretStore(UnavailableKeyringBackend())
@@ -270,8 +289,9 @@ def test_headless_auto_store_persists_to_user_only_file(tmp_path: Path) -> None:
     assert result.persisted is True
     assert result.storage == "local file"
     assert manager.source(GEMINI_API_KEY) == "session + local file"
-    assert stat.S_IMODE(credential_path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(credential_path.parent.stat().st_mode) == 0o700
+    if os.name != "nt":
+        assert stat.S_IMODE(credential_path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(credential_path.parent.stat().st_mode) == 0o700
 
     restarted_manager = CredentialManager(
         environment={},
@@ -285,40 +305,36 @@ def test_headless_auto_store_persists_to_user_only_file(tmp_path: Path) -> None:
     assert restarted_manager.source(GEMINI_API_KEY) == "local file"
 
 
-def test_local_file_store_preserves_existing_custom_parent_permissions(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "directory,expected_mode", [("shared", 0o755), (".kerkov", 0o700)]
+)
+def test_local_file_store_only_hardens_the_managed_parent(
+    tmp_path: Path, monkeypatch, directory: str, expected_mode: int
 ) -> None:
-    credential_path = tmp_path / "shared" / "credentials.json"
-    credential_path.parent.mkdir()
-    if os.name != "nt":
-        os.chmod(credential_path.parent, 0o755)
-
-    LocalFileSecretStore(credential_path).set(GEMINI_API_KEY.key, "secret")
-
-    if os.name != "nt":
-        assert stat.S_IMODE(credential_path.parent.stat().st_mode) == 0o755
-
-
-def test_local_file_store_hardens_existing_managed_parent_permissions(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    credential_path = tmp_path / ".kerkov" / "credentials.json"
+    credential_path = tmp_path / directory / "credentials.json"
     credential_path.parent.mkdir()
     monkeypatch.setattr(
         credentials_module,
         "DEFAULT_CREDENTIAL_FILE",
-        str(credential_path),
+        str(tmp_path / ".kerkov" / "credentials.json"),
     )
     if os.name != "nt":
         os.chmod(credential_path.parent, 0o755)
 
-    LocalFileSecretStore(credential_path).set(GEMINI_API_KEY.key, "secret")
+    store = LocalFileSecretStore(credential_path)
+    store.set(GEMINI_API_KEY.key, "secret")
 
+    assert store.get(GEMINI_API_KEY.key) == "secret"
     if os.name != "nt":
-        assert stat.S_IMODE(credential_path.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(credential_path.parent.stat().st_mode) == expected_mode
 
 
+_requires_posix_permissions = pytest.mark.skipif(
+    os.name == "nt", reason="Requires POSIX file permissions"
+)
+
+
+@_requires_posix_permissions
 def test_local_file_store_rejects_overly_broad_permissions(tmp_path: Path) -> None:
     credential_path = tmp_path / "credentials.json"
     credential_path.write_text('{"provider.gemini":"secret"}', encoding="utf-8")
@@ -326,25 +342,30 @@ def test_local_file_store_rejects_overly_broad_permissions(tmp_path: Path) -> No
 
     store = LocalFileSecretStore(credential_path)
 
-    try:
+    with pytest.raises(PermissionError, match="0600"):
         store.get(GEMINI_API_KEY.key)
-    except PermissionError as exc:
-        assert "0600" in str(exc)
-    else:
-        raise AssertionError("Expected broad credential-file permissions to fail")
 
 
-def test_manager_warns_when_credential_file_permissions_are_too_broad(
+@pytest.mark.parametrize(
+    "failure, detail",
+    [
+        ("invalid_json", "JSONDecodeError"),
+        pytest.param("permissions", "0600", marks=_requires_posix_permissions),
+    ],
+)
+def test_manager_warns_without_logging_unreadable_credentials(
     tmp_path: Path,
     caplog,
+    failure: str,
+    detail: str,
 ) -> None:
     credential_path = tmp_path / "credentials.json"
     secret = "must-not-appear-in-logs"
-    credential_path.write_text(
-        f'{{"{GEMINI_API_KEY.key}":"{secret}"}}',
-        encoding="utf-8",
-    )
-    os.chmod(credential_path, 0o644)
+    data = f'{{"{GEMINI_API_KEY.key}":"{secret}"}}'
+    if failure == "invalid_json":
+        data = data[:-1]
+    credential_path.write_text(data, encoding="utf-8")
+    os.chmod(credential_path, 0o644 if failure == "permissions" else 0o600)
     manager = CredentialManager(
         environment={},
         persistent_store=LocalFileSecretStore(credential_path),
@@ -355,7 +376,7 @@ def test_manager_warns_when_credential_file_permissions_are_too_broad(
 
     assert value is None
     assert "could not be read" in caplog.text
-    assert "0600" in caplog.text
+    assert detail in caplog.text
     assert secret not in caplog.text
     assert any(
         isinstance(handler, logging.StreamHandler)

@@ -8,14 +8,20 @@ from pathlib import Path
 from typing import Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from pydantic import ConfigDict
 from rich.console import Console
 
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper, ToolApprovalResult
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRule, ApprovalRulesEngine
+from kerkov.tools.base_tool import ToolParams
 from kerkov.tools.http_tool import HTTPTool
 from kerkov.tools.write_tool import WriteTool
+
+
+class _AnyParams(ToolParams):
+    model_config = ConfigDict(extra="allow")
 
 
 def _create_mock_tool(
@@ -27,6 +33,8 @@ def _create_mock_tool(
     # The prompt builds its save rungs from the tool's own scope, so a bare
     # MagicMock would hand it a mock where a pattern dict belongs.
     tool.approval_scope.return_value = scope or ApprovalScope.exact_only()
+    # Params that fail validation offer no save rungs, so they must validate.
+    tool.get_params_class.return_value = _AnyParams
     return tool
 
 
@@ -526,6 +534,35 @@ class PromptRenderingTest(unittest.TestCase):
             )
         )
         return console.file.getvalue().split("\x1b[2K")[-1]
+
+    def test_rule_denial_prints_a_verdict_without_asking(self):
+        console = self._patch_console()
+        engine = ApprovalRulesEngine(file_rules=[_deny_rule("exec", command="rm *")])
+        helper = _create_helper(engine)
+        helper._prompt_approval_box = AsyncMock()
+
+        result = asyncio.run(
+            helper.get_tool_usage_approval(
+                _create_mock_tool("exec"), {"command": "rm foo"}, ApprovalMode.NORMAL
+            )
+        )
+
+        self.assertFalse(result.approved)
+        self.assertTrue(result.denied_by_rule)
+        helper._prompt_approval_box.assert_not_called()
+        self.assertEqual(console.file.getvalue(), "  ✗ denied by rule\n")
+
+    def test_operator_denial_is_not_a_rule_denial(self):
+        helper = _create_helper()
+        self._mock_answers(helper, "2", "")
+        self._patch_console()
+
+        result = asyncio.run(
+            helper._prompt_approval_box(_create_mock_tool("exec"), {"command": "ls"})
+        )
+
+        self.assertFalse(result.approved)
+        self.assertFalse(result.denied_by_rule)
 
     def test_verdict_does_not_repeat_the_call(self):
         self.assertEqual(self._verdict("1"), "  ✓ approved\n")

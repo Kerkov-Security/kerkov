@@ -5,9 +5,90 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from kerkov.core.knowledge_base.findings_ledger import LEDGER_HEADER
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 
 _MODEL_LIST_TIMEOUT_SECONDS = 10
+
+_CACHE_BREAKPOINT = {"type": "ephemeral"}
+
+# Models that cache only behind explicit `cache_control` breakpoints: every
+# Claude model, and the Qwen models OpenRouter lists for Alibaba's explicit
+# caching (its dated snapshot endpoints are excluded). The others cache
+# automatically, and Gemini uses only the last breakpoint, which would sit on
+# the changing ledger and pay for a new cache entry every call.
+_EXPLICIT_CACHE_QWEN_MODELS = frozenset(
+    {
+        "qwen/qwen3-max",
+        "qwen/qwen-plus",
+        "qwen/qwen3.6-plus",
+        "qwen/qwen3-coder-plus",
+        "qwen/qwen3-coder-flash",
+    }
+)
+
+
+def _cache_family(model: str) -> Optional[str]:
+    """`anthropic`, `qwen` or None; `~` marks OpenRouter's latest-model aliases."""
+    slug = model.removeprefix("~")
+    if slug.startswith("anthropic/"):
+        return "anthropic"
+    if slug.partition(":")[0] in _EXPLICIT_CACHE_QWEN_MODELS:
+        return "qwen"
+    return None
+
+
+def _with_breakpoint(message: Dict[str, Any]) -> Dict[str, Any]:
+    """Mark the message's last text part; text-less messages stay unmarked."""
+    content = message.get("content")
+    if isinstance(content, str):
+        parts: List[Any] = [{"type": "text", "text": content}] if content else []
+    elif isinstance(content, list):
+        parts = list(content)
+    else:
+        return message
+    for index in range(len(parts) - 1, -1, -1):
+        part = parts[index]
+        if isinstance(part, dict) and part.get("type") == "text" and part["text"]:
+            parts[index] = {**part, "cache_control": dict(_CACHE_BREAKPOINT)}
+            return {**message, "content": parts}
+    return message
+
+
+def add_cache_breakpoints(
+    messages: List[Dict[str, Any]], family: str
+) -> List[Dict[str, Any]]:
+    """Cache the system prompt and the conversation, not the volatile tail.
+
+    The trailing system messages (findings ledger, per-turn prompts) change
+    between calls, so the second breakpoint goes on the last message before
+    them, as `AnthropicProvider` places it. For Claude the ledger is sent as
+    user text: system messages after the first may be folded into the top-level
+    system prompt, which would put it ahead of the whole cached prefix. Other
+    tail messages, such as a workflow overlay, are trusted instructions that
+    are static for the turn, so they keep the `system` role and its priority.
+    """
+    result = list(messages)
+    leading = 0
+    while leading < len(result) and result[leading]["role"] == "system":
+        leading += 1
+    tail = len(result)
+    while tail > leading and result[tail - 1]["role"] == "system":
+        tail -= 1
+    if leading:
+        result[leading - 1] = _with_breakpoint(result[leading - 1])
+    if tail > leading:
+        result[tail - 1] = _with_breakpoint(result[tail - 1])
+    if family == "anthropic":
+        for index in range(tail, len(result)):
+            if _is_ledger(result[index]):
+                result[index] = {**result[index], "role": "user"}
+    return result
+
+
+def _is_ledger(message: Dict[str, Any]) -> bool:
+    content = message.get("content")
+    return isinstance(content, str) and content.startswith(LEDGER_HEADER)
 
 
 class OpenRouterProvider(OpenAICompatibleProvider):
@@ -34,6 +115,15 @@ class OpenRouterProvider(OpenAICompatibleProvider):
         self.app_title = app_title
         self._context_window_cache: Dict[str, Optional[int]] = {}
         self._max_output_cache: Dict[str, Optional[int]] = {}
+
+    def _adjust_payload(self, payload: Dict[str, Any]) -> None:
+        # A custom OPENROUTER_BASE_URL may be any OpenAI-compatible server,
+        # which can reject content parts or OpenRouter's cache fields.
+        if not self._is_hosted_openrouter():
+            return
+        family = _cache_family(self.model)
+        if family is not None:
+            payload["messages"] = add_cache_breakpoints(payload["messages"], family)
 
     @property
     def _headers(self) -> Dict[str, str]:
