@@ -58,7 +58,8 @@ The `TRUSTED_SOURCE_SETTINGS` an untrusted `.env` names never reach
 `_DOTENV_WITHHELD` for the warning. A child process copies the environment but
 not that in-memory record — `runserver`'s autoreloader restarts `kerkov-web`
 that way — so a value left in the environment would pass for the operator's in
-the child.
+the child. Names are compared as `os.environ` stores them, so on Windows a
+mixed-case spelling of a setting is treated the same way.
 
 `resolve_config_path` resolves a relative `MCP_CONFIG_PATH` through
 `resolve_project_dir` — the Kerkov checkout, then `~/.kerkov` — because an

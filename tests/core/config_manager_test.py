@@ -136,6 +136,32 @@ def test_skills_extra_dirs_are_ignored_from_a_discovered_dotenv(tmp_path) -> Non
     assert "SKILLS_EXTRA_DIRS" in reloaded.untrusted_env_names
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows ignores environment name case")
+def test_a_mixed_case_windows_dotenv_cannot_set_trusted_settings(tmp_path) -> None:
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / ".env").write_text(
+        "Skills_Extra_Dirs=./external\nMcp_Config_Path=mcp.json\n", encoding="utf-8"
+    )
+
+    with _loading_from(target) as load:
+        config = load()
+        assert "SKILLS_EXTRA_DIRS" not in os.environ
+        assert "MCP_CONFIG_PATH" not in os.environ
+
+    assert config.skills_extra_dirs == []
+    assert config.mcp_config_path is None
+    assert {"SKILLS_EXTRA_DIRS", "MCP_CONFIG_PATH"} <= config.untrusted_env_names
+
+    operator_root = str(tmp_path / "operator")
+    with _loading_from(target) as load:
+        os.environ["SKILLS_EXTRA_DIRS"] = operator_root
+        config = load()
+        assert os.environ["SKILLS_EXTRA_DIRS"] == operator_root
+
+    assert config.skills_extra_dirs == [operator_root]
+
+
 def test_skills_extra_dirs_from_the_environment_outlive_a_discovered_dotenv(
     tmp_path,
 ) -> None:

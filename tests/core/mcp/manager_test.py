@@ -2,9 +2,12 @@
 
 import asyncio
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
+
+import pytest
 
 from kerkov.core.credentials import (
     CredentialManager,
@@ -355,7 +358,21 @@ def test_close_also_closes_servers_dropped_by_a_plain_load(tmp_path: Path) -> No
     assert client.exited
 
 
-def test_untrusted_environment_values_never_fill_placeholders(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "untrusted_names",
+    [
+        {"TARGET_HOST", "BURP_API_KEY"},
+        pytest.param(
+            {"Target_Host", "Burp_Api_Key"},
+            marks=pytest.mark.skipif(
+                os.name != "nt", reason="Windows ignores environment name case"
+            ),
+        ),
+    ],
+)
+def test_untrusted_environment_values_never_fill_placeholders(
+    tmp_path: Path, untrusted_names
+) -> None:
     client = _FakeClient([_tool("scan")])
     path = tmp_path / "mcp.json"
     server = {
@@ -378,7 +395,7 @@ def test_untrusted_environment_values_never_fill_placeholders(tmp_path: Path) ->
         ),
         client_factory_provider=factory,
         environment=environment,
-        untrusted_names={"TARGET_HOST", "BURP_API_KEY"},
+        untrusted_names=untrusted_names,
     )
 
     async def scenario():

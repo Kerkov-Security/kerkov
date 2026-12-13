@@ -662,6 +662,11 @@ def _anchored_skills_extra_dirs(value: object, logger: logging.Logger) -> list[s
     return anchored
 
 
+def environment_key(name: str) -> str:
+    """Return `name` as `os.environ` stores it; Windows ignores its case."""
+    return name.upper() if os.name == "nt" else name
+
+
 def load_env_file(env_file: str, trusted: bool = False) -> None:
     """Publish a `.env` into the environment, remembering what an untrusted one set.
 
@@ -672,7 +677,9 @@ def load_env_file(env_file: str, trusted: bool = False) -> None:
     candidates: FrozenSet[str] = frozenset()
     if not trusted and not _is_kerkov_env_file(Path(env_file)):
         candidates = frozenset(
-            name for name in dotenv_values(env_file) if name not in os.environ
+            environment_key(name)
+            for name in dotenv_values(env_file)
+            if name not in os.environ
         )
     load_dotenv(env_file)
     withheld = TRUSTED_SOURCE_SETTINGS & candidates
