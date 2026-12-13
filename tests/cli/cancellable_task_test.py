@@ -20,76 +20,60 @@ class RunCancellableTest(unittest.TestCase):
         result = self._run(run_cancellable(_work(), event))
         self.assertEqual(result, 42)
 
-    def test_raises_interrupted_when_event_set_before_start(self):
-        async def _slow():
-            await asyncio.sleep(10)
-
+    def test_raises_interrupted_when_event_set_before_start(self) -> None:
         event = asyncio.Event()
         event.set()
 
+        work = run_cancellable(asyncio.Event().wait(), event)
         with self.assertRaises(InterruptedByUser):
-            self._run(run_cancellable(_slow(), event))
+            self._run(asyncio.wait_for(work, timeout=5))
 
-    def test_raises_interrupted_when_event_set_during_work(self):
-        async def _slow():
-            await asyncio.sleep(10)
-
+    def test_interrupt_during_work_waits_for_cancellation_before_raising(self) -> None:
         event = asyncio.Event()
+        cleaned_up = asyncio.Event()
 
-        async def _interrupt_after_delay():
-            await asyncio.sleep(0.1)
+        async def _work() -> None:
+            await asyncio.sleep(0)
             event.set()
-
-        async def _run_both():
-            asyncio.create_task(_interrupt_after_delay())
-            return await run_cancellable(_slow(), event)
-
-        with self.assertRaises(InterruptedByUser):
-            self._run(_run_both())
-
-    def test_coroutine_is_cancelled_on_interrupt(self):
-        cancelled = False
-
-        async def _work():
-            nonlocal cancelled
             try:
-                await asyncio.sleep(10)
+                await asyncio.Event().wait()
             except asyncio.CancelledError:
-                cancelled = True
+                await asyncio.sleep(0)
+                cleaned_up.set()
                 raise
 
-        event = asyncio.Event()
-        event.set()
+        async def _scenario() -> None:
+            async with asyncio.timeout(5):
+                with self.assertRaises(InterruptedByUser):
+                    await run_cancellable(_work(), event)
+            # asyncio.run() cancels leftover tasks during shutdown.
+            self.assertTrue(cleaned_up.is_set())
 
-        with self.assertRaises(InterruptedByUser):
-            self._run(run_cancellable(_work(), event))
+        self._run(_scenario())
 
-        self.assertTrue(cancelled)
-
-    def test_caller_cancellation_takes_the_wrapped_coroutine_with_it(self):
+    def test_caller_cancellation_takes_the_wrapped_coroutine_with_it(self) -> None:
         """A hard cancel of the caller must not leave the operation running."""
-        cancelled = False
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
 
-        async def _work():
-            nonlocal cancelled
+        async def _work() -> None:
+            started.set()
             try:
-                await asyncio.sleep(10)
+                await asyncio.Event().wait()
             except asyncio.CancelledError:
-                cancelled = True
+                cancelled.set()
                 raise
 
-        async def _scenario():
-            event = asyncio.Event()
-            task = asyncio.create_task(run_cancellable(_work(), event))
-            # Let the helper create its child tasks before pulling the rug.
-            await asyncio.sleep(0.01)
+        async def _scenario() -> None:
+            task = asyncio.create_task(run_cancellable(_work(), asyncio.Event()))
+            await asyncio.wait_for(started.wait(), timeout=5)
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            return {t for t in asyncio.all_tasks() if t is not asyncio.current_task()}
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=5)
+            self.assertTrue(cancelled.is_set())
+            self.assertEqual(asyncio.all_tasks(), {asyncio.current_task()})
 
-        leftover = self._run(_scenario())
-        self.assertTrue(cancelled)
-        self.assertEqual(leftover, set())
+        self._run(_scenario())
 
     def test_propagates_exception_from_coroutine(self):
         async def _fail():

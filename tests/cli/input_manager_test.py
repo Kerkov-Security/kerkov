@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import os
 import signal
 import time
 import unittest
@@ -732,30 +733,37 @@ class PromptTakeoverTest(unittest.TestCase):
 class PromptTakeoverIntegrationTest(unittest.TestCase):
     """Two real prompt_toolkit applications trading one stdin, headlessly."""
 
-    def test_the_chat_prompt_steps_aside_and_comes_back_with_its_text(self):
-        async def _scenario():
+    # TERM=dumb makes prompt_toolkit run a separate fallback application.
+    @patch.dict(os.environ, {"TERM": "xterm-256color"})
+    def test_the_chat_prompt_steps_aside_and_comes_back_with_its_text(self) -> None:
+        async def _scenario() -> None:
             output = io.StringIO()
             with create_pipe_input() as pipe:
                 with create_app_session(input=pipe, output=PlainTextOutput(output)):
                     im = InputManager(_create_mock_console())
+                    draft_ready = asyncio.Event()
+
+                    def on_change(buffer: Buffer) -> None:
+                        if buffer.text == "half-written":
+                            draft_ready.set()
+
+                    im._session.default_buffer.on_text_changed += on_change
                     chat = asyncio.create_task(im.get_line("<b>You:</b> "))
-                    await asyncio.sleep(0.05)
                     pipe.send_text("half-written")
-                    await asyncio.sleep(0.05)
+                    await draft_ready.wait()
 
                     async with im.takeover():
                         pipe.send_text("1\n")
                         answer = await im.get_line("<b>Choice:</b> ", transient=True)
 
-                    await asyncio.sleep(0.05)
                     # The restored line is submitted with a bare Enter.
                     pipe.send_text("\n")
-                    line = await asyncio.wait_for(chat, timeout=5.0)
+                    line = await chat
 
             self.assertEqual(answer, "1")
             self.assertEqual(line, "half-written")
 
-        asyncio.run(_scenario())
+        asyncio.run(asyncio.wait_for(_scenario(), timeout=5.0))
 
 
 class StatusStripTest(unittest.TestCase):

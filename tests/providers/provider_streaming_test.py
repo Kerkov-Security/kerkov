@@ -56,8 +56,12 @@ class NvidiaStreamingTest(unittest.TestCase):
         lines = [
             'data: {"choices":[{"delta":{"content":"Hel"}}]}',
             'data: {"choices":[{"delta":{"content":"lo"}}]}',
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1",'
+            r'"function":{"name":"read","arguments":"{\"file_path\":"}}]}}]}',
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
+            r'"function":{"arguments":"\"README.md\"}"}}]}}]}',
             'data: {"model":"m","usage":{"prompt_tokens":7,"completion_tokens":2,'
-            '"total_tokens":9},"choices":[{"finish_reason":"stop","delta":{}}]}',
+            '"total_tokens":9},"choices":[{"finish_reason":"tool_calls","delta":{}}]}',
             "data: [DONE]",
         ]
         provider = NvidiaProvider(
@@ -77,6 +81,10 @@ class NvidiaStreamingTest(unittest.TestCase):
         self.assertEqual(deltas, ["Hel", "lo"])
         self.assertEqual(response.content, "Hello")
         self.assertEqual(response.usage.prompt_tokens, 7)
+        (call,) = response.tool_calls
+        self.assertEqual(call.call_id, "call_1")
+        self.assertEqual(call.tool_name, "read")
+        self.assertEqual(call.parameters, {"file_path": "README.md"})
 
 
 class OllamaStreamingTest(unittest.TestCase):

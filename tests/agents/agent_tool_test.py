@@ -618,11 +618,12 @@ class NestedDelegationTest(unittest.TestCase):
         # The master's own agent is still its to collect.
         self.assertEqual([s.id for s, _ in drained], ["a1"])
 
-    def test_a_cancelled_parent_takes_its_children_down_with_it(self):
-        never_finishes = asyncio.Event()
+    def test_a_cancelled_parent_takes_its_children_down_with_it(self) -> None:
+        started = asyncio.Event()
 
-        async def blocked_complete(**kwargs):
-            await never_finishes.wait()
+        async def blocked_complete(**kwargs) -> LLMResponse:
+            started.set()
+            await asyncio.Event().wait()
             return _report_response()
 
         provider = MagicMock()
@@ -634,20 +635,19 @@ class NestedDelegationTest(unittest.TestCase):
         master_tool, supervisor = _make_tool(provider=provider)
         nested = self._nested_tool(master_tool)
 
-        async def scenario():
+        async def scenario() -> List[AgentSession]:
             parent = asyncio.create_task(nested.run(_params("child task")))
-            while not supervisor.active():
-                await asyncio.sleep(0)
-            await asyncio.sleep(0)
+            await started.wait()
             parent.cancel()
-            await asyncio.gather(parent, return_exceptions=True)
+            await asyncio.wait({parent})
+            self.assertTrue(parent.cancelled())
             # Cancellation is requested, not awaited, by the collect path.
             await asyncio.gather(
                 *(s.task_handle for s in supervisor.list()), return_exceptions=True
             )
             return supervisor.list()
 
-        sessions = _run(scenario())
+        sessions = _run(asyncio.wait_for(scenario(), timeout=5))
 
         self.assertTrue(sessions)
         for session in sessions:
