@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import asdict
 from typing import Any
 
+from kerkov.core.lab_catalog import CatalogError
 from kerkov.core.vulhub import catalog as container_catalog
 from kerkov.core.vulnhub import catalog as vm_catalog
 from kerkov.web.runtime.events import WebEventBus
@@ -65,7 +66,7 @@ class LabCatalogs:
             if source == "vulnhub" and operation == "details" and fields == {"path"}:
                 path = content["path"]
                 if not isinstance(path, str):
-                    raise vm_catalog.CatalogError("Invalid VulnHub entry.")
+                    raise CatalogError("Invalid VulnHub entry.")
                 if path not in self._machines:
                     machine = await vm_catalog.details(path)
                     if len(self._machines) >= 32:
@@ -77,7 +78,7 @@ class LabCatalogs:
                 )
                 return
             detail = "Invalid catalog request."
-        except (container_catalog.CatalogError, vm_catalog.CatalogError) as exc:
+        except CatalogError as exc:
             detail = str(exc)
         except Exception:
             # HTTP errors can include the operator's query and remote response data.

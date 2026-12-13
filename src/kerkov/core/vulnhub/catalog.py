@@ -6,16 +6,12 @@ import asyncio
 import re
 from dataclasses import dataclass
 
-import httpx
 from bs4 import BeautifulSoup, Tag
+
+from kerkov.core.lab_catalog import CatalogError, fetch_catalog
 
 ORIGIN = "https://www.vulnhub.com"
 ENTRY = re.compile(r"/entry/[a-zA-Z0-9_-]{1,180},[1-9][0-9]{0,8}/")
-MAX_BYTES = 1024 * 1024
-
-
-class CatalogError(ValueError):
-    """A request or response that cannot be used as VulnHub metadata."""
 
 
 @dataclass(frozen=True)
@@ -43,20 +39,7 @@ class Machine:
 
 
 async def _fetch(path: str, params: dict[str, str]) -> bytes:
-    data = bytearray()
-    async with (
-        asyncio.timeout(12),
-        httpx.AsyncClient(
-            follow_redirects=False, timeout=8, headers={"User-Agent": "kerkov/0.1"}
-        ) as client,
-    ):
-        async with client.stream("GET", ORIGIN + path, params=params) as response:
-            response.raise_for_status()
-            async for chunk in response.aiter_bytes():
-                if len(data) + len(chunk) > MAX_BYTES:
-                    raise CatalogError("VulnHub page exceeds the size limit.")
-                data.extend(chunk)
-    return bytes(data)
+    return await fetch_catalog(ORIGIN + path, params)
 
 
 def _text(node: Tag | None) -> str:

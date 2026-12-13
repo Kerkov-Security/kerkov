@@ -13,21 +13,40 @@
 #   An empty dict {} matches all calls to that tool.
 #
 # Rule strings must be quoted because dict syntax contains ': ' characters.
-# Avoid backslash sequences in regex values; use [[:word:]] alternatives or
-# glob patterns where possible.
+# The dict is read as a Python literal. For a regex that needs backslashes,
+# quote the rule with single quotes (YAML keeps backslashes literal there,
+# and a literal ' is written '') and double each backslash, as in a normal
+# Python string: '\\s' reaches the regex as \s.
 #
 # Examples:
-#   - deny:  "exec({'command': 're:.*rm.*-[rRf].*'})"
+#   - deny:  "exec({'command': 're:(^|[^a-z])sudo($|[^a-z])'})"
+#   - deny:  'exec({"command": "re:^nmap\\s.*-iR"})'
 #   - allow: "exec({'command': 'ping *'})"
 #   - allow: "http({'method': 'GET'})"
 
 rules:
   # --- deny dangerous exec patterns first ---
-  - deny: "exec({'command': 're:.*rm.*-[rRf].*'})"
+  # `rm` with a recursive or force flag (-r, -R, -f, --recursive, --force,
+  # including clusters such as -rf) where `rm` is a command: at the start,
+  # after a newline, ; & | ( { ` or a quote, after a wrapper such as xargs or
+  # env, or as a path ending in /rm. `docker run --rm`, `docker rm -f` and
+  # words that merely contain "rm" do not match. Deny rules guard against
+  # accidents; they are not a sandbox (`find -delete` or a script still works).
+  - deny: 'exec({"command": "re:(^|[;&|(`''\"{\\n]|(sudo|doas|xargs|nohup|env|exec|command|nice|time|busybox|then|do|else)([ \\t]+-[^\\s;&|]*)*[ \\t])[ \\t]*([^\\s;&|''\"]*/)?rm([ \\t]+[^;&|\\s]+)*?[ \\t]+(-[a-zA-Z]*[rRf]|--[rf])"})'
   - deny: "exec({'command': 're:(^|[^a-z])sudo($|[^a-z])'})"
   - deny: "exec({'command': 're:.*(mkfs|shred).*'})"
 
-  # --- auto-approve low-risk read-only tools (previously NONE approval level) ---
+  # --- never hand Kerkov's own secrets to the model ---
+  # The credential fallback file, saved settings and Codex OAuth state at their
+  # default locations. A deny also binds delegated agents and PERMISSIVE mode,
+  # which a missing allow would not. Paths moved with KERKOV_CREDENTIAL_FILE or
+  # CODEX_STATE_PATH need their own rule in ~/.kerkov/approvals.yaml.
+  - deny: 'read({"file_path": "re:(?i)(^|/)\\.kerkov/(credentials|settings)\\.json$"})'
+  - deny: 'read({"file_path": "re:(?i)(^|/)data/providers/codex/auth\\.json$"})'
+
+  # --- auto-approve low-risk tools (previously NONE approval level) ---
+  # `read` covers any host path the process can open, not only the workspace,
+  # apart from the secrets denied above.
   - allow: "read({})"
   - allow: "process({'action': 'list'})"
   - allow: "process({'action': 'poll'})"

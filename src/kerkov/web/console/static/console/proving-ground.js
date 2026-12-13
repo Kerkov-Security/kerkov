@@ -1,6 +1,7 @@
 class ProvingGroundPanel {
   constructor(inventory) {
     this.inventory = inventory;
+    this.rows = new Map();
     this.catalogs = {
       vulnhub: new LabCatalog(this, "vh", "VulnHub"),
       vulhub: new LabCatalog(this, "vl", "Vulhub"),
@@ -38,6 +39,7 @@ class ProvingGroundPanel {
     this.inventory.showView("inventory", false);
     this.inventory.openForm(entry, {
       ...defaults,
+      createOnly: !entry,
       onSaved: () => {
         if (this.inventory.view === "inventory") this.inventory.showView("proving-ground");
       },
@@ -46,13 +48,24 @@ class ProvingGroundPanel {
 
   snapshot() {
     const list = document.getElementById("vh-machines");
-    list.replaceChildren();
-    for (const item of this.inventory.entries.values()) {
+    for (const [id, row] of this.rows) {
+      if (!this.source(this.inventory.entries.get(id)?.entry.tags)) {
+        row.remove();
+        this.rows.delete(id);
+      }
+    }
+    for (const [id, item] of this.inventory.entries) {
       const { tags, name, value, notes } = item.entry;
       const catalog = this.source(tags);
       if (!catalog) continue;
-      const edit = document.createElement("button");
-      edit.className = "inventory-button";
+      let edit = this.rows.get(id);
+      if (!edit) {
+        edit = document.createElement("button");
+        edit.className = "inventory-button";
+        edit.addEventListener("click", () => this.edit(this.inventory.entries.get(id)));
+        this.rows.set(id, edit);
+        list.append(edit);
+      }
       const source = document.createElement("span");
       source.className = "lab-kind";
       source.textContent = catalog.label + (catalog.isVM ? " · VM" : " · Container");
@@ -67,9 +80,7 @@ class ProvingGroundPanel {
       const status = document.createElement("span");
       status.className = "lab-progress";
       status.textContent = this.progressLabel(tags.find(tag => this.progressLabel(tag))) || "Untracked";
-      edit.append(source, identity, status);
-      edit.addEventListener("click", () => this.edit(item));
-      list.append(edit);
+      edit.replaceChildren(source, identity, status);
     }
     document.getElementById("vh-saved").hidden = !list.childElementCount;
     this.setState();
@@ -126,7 +137,7 @@ class LabCatalog {
     this.el("next").addEventListener("click", () => this.search(this.results.page + 1));
     this.el("back").addEventListener("click", () => {
       this.showList();
-      this.lastRow.focus();
+      (this.lastRow.disabled ? this.query : this.lastRow).focus();
     });
   }
 
@@ -176,6 +187,7 @@ class LabCatalog {
     if (this.pending || !this.connected) return;
     const { send, requestId } = this.panel.inventory;
     this.pending = { type: this.key + "." + action, request_id: requestId(), ...params };
+    this.requestFocus = this.browser.contains(document.activeElement) ? document.activeElement : null;
     this.status.textContent = "Loading " + this.label + "…";
     this.controls();
     if (!send(this.pending)) return this.finish("Unable to reach the console. Try again.");
@@ -187,6 +199,14 @@ class LabCatalog {
     this.pending = null;
     this.status.textContent = message;
     this.controls();
+    const focus = this.requestFocus;
+    this.requestFocus = null;
+    if (focus && document.activeElement === document.body && this.browser.getClientRects().length) {
+      if (!focus.disabled) focus.focus();
+      else if (!this.el("prev").disabled) this.el("prev").focus();
+      else if (!this.el("next").disabled) this.el("next").focus();
+      else this.query.focus();
+    }
   }
 
   handleEvent(event, payload) {
@@ -206,6 +226,7 @@ class LabCatalog {
   showList() {
     this.el("detail").hidden = true;
     this.el("list").hidden = false;
+    if (this.pending) return;
     const { entries, query, total } = this.results;
     if (!entries.length) {
       this.status.textContent = this.isVM ? "No machines found. Try a different name or author."

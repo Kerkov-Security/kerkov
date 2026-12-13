@@ -123,8 +123,11 @@ Browser-to-server messages currently include:
   `www.vulnhub.com`. Each connection caches up to 32 release details in memory.
   Replies use `vulnhub.results`, `vulnhub.machine` or `vulnhub.error`.
 - `vulhub.search` filters the Vulhub container lab index on the Kerkov server.
-  The connection caches metadata from the upstream `environments.toml` on
-  GitHub. Search terms stay local. Replies use `vulhub.results` or `vulhub.error`.
+  Each search word must appear in the lab's name, application, path, CVE IDs
+  or tags. Each connection caches GitHub's `environments.toml` for 15 minutes.
+  If a refresh fails, the server uses the last valid index and waits a minute
+  before retrying on a new request. Searches keep query text on the server.
+  Replies use `vulhub.results` or `vulhub.error`.
   Both catalogs echo valid request IDs, allow one pending lookup per source
   and cancel pending work on disconnect. Reads bypass the turn lock and stay
   outside the engagement transcript.

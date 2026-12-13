@@ -224,7 +224,11 @@ return when you resume the engagement. Saving requires `KB_ENABLED`. The
 address and notes stay in the engagement ledger and may appear in model
 context. Neither catalog receives these details.
 
-To include an existing resource in **My Labs**, add the `vulnhub` tag for a VM
+Each role can have one entry per address in an engagement. Registering another
+lab at the same address leaves the existing record unchanged. Use a separate
+engagement to keep independent notes and progress for labs that reuse an
+address. To include an existing resource in **My Labs**, edit it in
+**Assets & targets** and add the `vulnhub` tag for a VM
 or `vulhub` for a container lab. Entries added from a catalog also carry
 `vulnhub:<id>` or `vulhub:<path>`. Both sources use `ctf:planned`,
 `ctf:in-progress` and `ctf:completed` for progress. These tags leave the CTF
