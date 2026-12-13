@@ -135,11 +135,16 @@ def test_missing_dependencies_prevent_downloads():
     lab_setup.vm_disk.assert_not_called()
 
 
-def test_vm_uses_a_new_machine_and_an_internal_network_with_a_dhcp_reservation():
-    host = _host("7.1.2", *([""] * 8), VM_LINE)
+@pytest.mark.parametrize("version", ["7.0.20r1", "7.1.2", "7.2.0r1"])
+def test_vm_uses_a_new_machine_and_an_internal_network_with_a_dhcp_reservation(version):
+    host = _host(version, *([""] * 8), VM_LINE)
     asyncio.run(_setup(host, VM))
     commands = _commands(host)
     assert commands[1][1] == "createvm" and LAB.token in commands[1]
+    assert ("--platform-architecture=x86" in commands[1]) == (
+        not version.startswith("7.0.")
+    )
+    assert "--mac-address1" in commands[2] and "--cable-connected1" in commands[2]
     assert not any("import" in cmd for cmd in commands)
     assert commands[2][1] == "modifyvm" and "intnet" in commands[2]
     assert not any(

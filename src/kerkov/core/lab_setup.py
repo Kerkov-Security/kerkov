@@ -200,9 +200,9 @@ class LabRuntime(LabPower):
             "intnet",
             "--intnet1",
             lab.name,
-            "--macaddress1",
+            "--mac-address1",
             lab.mac,
-            "--cableconnected1",
+            "--cable-connected1",
             "on",
             "--graphicscontroller",
             "vmsvga",
@@ -252,9 +252,11 @@ class LabRuntime(LabPower):
     async def _vm(
         self, entry: Release, lab: Instance, report: Progress
     ) -> AsyncIterator[None]:
-        version = await self._run(VBOX, "--version")
-        if not re.match(r"7\.", version):
+        version = re.match(r"7\.(\d+)\.", await self._run(VBOX, "--version"))
+        if not version:
             raise LabPowerError("Automatic VM setup requires VirtualBox 7.")
+        # createvm acquired a platform selector in 7.1. Version 7.0 rejects it.
+        platform_args = ["--platform-architecture=x86"] if int(version[1]) >= 1 else []
         if entry.dhcp.lower() in ("no", "disabled", "off"):
             raise LabPowerError(
                 "This VM needs a static IP. Use Add existing VM instead."
@@ -273,6 +275,7 @@ class LabRuntime(LabPower):
                     "createvm",
                     "--name",
                     lab.name,
+                    *platform_args,
                     "--uuid",
                     lab.token,
                     "--ostype",
