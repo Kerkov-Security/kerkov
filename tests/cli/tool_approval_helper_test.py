@@ -527,6 +527,35 @@ class PromptRenderingTest(unittest.TestCase):
         )
         return console.file.getvalue().split("\x1b[2K")[-1]
 
+    def test_rule_denial_prints_a_verdict_without_asking(self):
+        console = self._patch_console()
+        engine = ApprovalRulesEngine(file_rules=[_deny_rule("exec", command="rm *")])
+        helper = _create_helper(engine)
+        helper._prompt_approval_box = AsyncMock()
+
+        result = asyncio.run(
+            helper.get_tool_usage_approval(
+                _create_mock_tool("exec"), {"command": "rm foo"}, ApprovalMode.NORMAL
+            )
+        )
+
+        self.assertFalse(result.approved)
+        self.assertTrue(result.denied_by_rule)
+        helper._prompt_approval_box.assert_not_called()
+        self.assertEqual(console.file.getvalue(), "  ✗ denied by rule\n")
+
+    def test_operator_denial_is_not_a_rule_denial(self):
+        helper = _create_helper()
+        self._mock_answers(helper, "2", "")
+        self._patch_console()
+
+        result = asyncio.run(
+            helper._prompt_approval_box(_create_mock_tool("exec"), {"command": "ls"})
+        )
+
+        self.assertFalse(result.approved)
+        self.assertFalse(result.denied_by_rule)
+
     def test_verdict_does_not_repeat_the_call(self):
         self.assertEqual(self._verdict("1"), "  ✓ approved\n")
 

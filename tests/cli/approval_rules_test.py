@@ -774,3 +774,89 @@ class DenyPrecedenceTest(unittest.TestCase):
         )
         self.assertEqual(engine.evaluate("exec", {"command": "curl x"}), "deny")
         self.assertEqual(engine.evaluate("exec", {"command": "ls"}), "allow")
+
+
+def _shipped_engines():
+    root = Path(__file__).resolve().parents[2]
+    return [
+        ApprovalRulesEngine.from_file(root / "config/approvals.yaml"),
+        ApprovalRulesEngine.from_file(root / "src/kerkov/config/approvals.yaml"),
+    ]
+
+
+class ShippedRmDenyTest(unittest.TestCase):
+    """The shipped rm deny names rm as a command, not as a substring."""
+
+    def test_routine_commands_are_not_denied(self):
+        for command in (
+            "docker run --rm -it kalilinux/kali-rolling bash",
+            "hydra -l admin -P pw.txt 10.0.0.5 http-post-form "
+            "'/login:u=^USER^&p=^PASS^:F=incorrect' -f",
+            "curl -sS http://10.0.0.5/firmware.bin -o fw.bin -f",
+            "docker rm -f web",
+            "rm notes.txt",
+            "rm notes.txt && curl -f http://10.0.0.5/",
+            "rm notes.txt\ncurl -f http://10.0.0.5/",
+            "rmdir -p a/b",
+        ):
+            for engine in _shipped_engines():
+                with self.subTest(command=command):
+                    self.assertIsNone(engine.evaluate("exec", {"command": command}))
+
+    def test_recursive_or_forced_deletions_are_denied(self):
+        for command in (
+            "rm -rf /",
+            "rm -fr /",
+            "rm -r -f build",
+            "rm -v -R build",
+            "rm build -rf",
+            "rm --recursive build",
+            "rm --force notes.txt",
+            "sudo rm -r x",
+            "cd x && rm -rf y",
+            "cd x;rm -rf y",
+            "ls\nrm -rf y",
+            "rm\t-rf y",
+            "echo $(rm -rf y)",
+            "/bin/rm -rf y",
+            "bash -c 'rm -rf y'",
+            "find . -print0 | xargs -0 rm -rf",
+            "for f in a b; do rm -rf $f; done",
+        ):
+            for engine in _shipped_engines():
+                with self.subTest(command=command):
+                    self.assertEqual(
+                        engine.evaluate("exec", {"command": command}), "deny"
+                    )
+
+
+class ShippedReadRulesTest(unittest.TestCase):
+    """Reads stay auto-approved except for Kerkov's own secrets."""
+
+    def test_kerkov_secrets_are_denied(self):
+        home = Path.home()
+        for path in (
+            home / ".kerkov" / "credentials.json",
+            home / ".kerkov" / "settings.json",
+            home / ".KERKOV" / "Credentials.json",
+            Path("/opt/kerkov/data/providers/codex/auth.json"),
+        ):
+            for engine in _shipped_engines():
+                with self.subTest(path=path):
+                    self.assertEqual(
+                        engine.evaluate("read", {"file_path": str(path)}), "deny"
+                    )
+
+    def test_other_reads_are_still_allowed(self):
+        home = Path.home()
+        for path in (
+            Path("/etc/passwd"),
+            home / ".kerkov" / "approvals.yaml",
+            home / "project" / "credentials.json",
+            home / "project" / "auth.json",
+        ):
+            for engine in _shipped_engines():
+                with self.subTest(path=path):
+                    self.assertEqual(
+                        engine.evaluate("read", {"file_path": str(path)}), "allow"
+                    )

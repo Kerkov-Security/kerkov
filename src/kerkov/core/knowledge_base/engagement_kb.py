@@ -1473,6 +1473,7 @@ class EngagementKnowledgeBase:
         dedup_key: str,
         entry_id: Optional[int] = None,
         expected_updated_at: Optional[str] = None,
+        create_only: bool = False,
     ) -> int:
         """Atomically save an inventory resource, replacing an edited row.
 
@@ -1483,6 +1484,8 @@ class EngagementKnowledgeBase:
         """
         if section not in RESOURCE_SECTIONS:
             raise ValueError("Only assets and targets can be saved as resources.")
+        if create_only and entry_id is not None:
+            raise ValueError("Cannot edit an entry in create-only mode.")
         payload = dict(entry)
 
         def _save() -> int:
@@ -1518,6 +1521,11 @@ class EngagementKnowledgeBase:
                         "AND dedup_key = ?",
                         (section.value, dedup_key),
                     ).fetchone()
+                    if create_only and destination is not None:
+                        role = section.value[:-1]
+                        raise ValueError(
+                            f"This {role} already exists. Edit the existing entry instead."
+                        )
                     target = destination if destination is not None else old
                     now = datetime.now(timezone.utc).isoformat()
                     kept_ref = None

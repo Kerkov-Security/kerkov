@@ -285,15 +285,18 @@ class ConversationTurnTest(unittest.TestCase):
         )
 
     def test_vulnhub_catalog_is_a_local_command(self):
-        from kerkov.core.vulnhub.catalog import Results
+        from kerkov.core.vulnhub.catalog import Listing, Results
 
         async def body(app, host, pilot):
+            listing = Listing("/entry/test,123/", "Test :bug: [red]", "", "")
             with patch(
-                "kerkov.core.vulnhub.catalog.search", return_value=Results([], False)
+                "kerkov.core.vulnhub.catalog.search",
+                return_value=Results([listing], False),
             ) as search:
                 await host.submit("/vulnhub search Test Lab")
                 search.assert_awaited_once_with("Test Lab", 1)
-            self.assertTrue(any(isinstance(r, NoticeRow) for r in app.store.rows))
+            notices = [str(r.body) for r in app.store.rows if isinstance(r, NoticeRow)]
+            self.assertIn(listing.name, "\n".join(notices))
             self.assertFalse(any(isinstance(r, UserRow) for r in app.store.rows))
             self.assertIsNone(host.engagement_store.engagement_id)
 

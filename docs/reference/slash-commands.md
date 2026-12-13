@@ -95,13 +95,22 @@ listing to see release metadata, published checksums and an official link.
 ```
 
 Use `--page N` after a search to request another page. Replace the sample IP
-with your local VM's address and `1` with its saved ID from `/vulnhub list`.
-Both the name and `--entry` are optional. Adding a machine stores a target
-in this engagement, requires `KB_ENABLED=true` and works offline. Progress
-can be `planned`, `in-progress`, `completed` or `untracked`. Notes replace
-the previous text, and `/vulnhub notes 1 ""` clears it. The ledger shares
-these records with the model and restores them on resume. Use `/target remove`
-with the saved target ID to remove the record.
+with your local VM's address. Both the name and `--entry` are optional.
+When you include a release, `/vulnhub list` prints its catalog ID in a
+command such as `/vulnhub show 216`.
+
+Adding a machine works offline and requires `KB_ENABLED=true`. If the IP
+already belongs to a target, `add` tags that record and preserves its name,
+environment, progress, notes, tags and connections. It refuses to replace
+an existing lab. The ledger shares these records with the model and restores
+them on resume.
+
+For progress and notes, replace `1` with the saved target ID from
+`/vulnhub list`. Progress can be `planned`, `in-progress`, `completed` or
+`untracked`. Notes and searches preserve apostrophes and backslashes and
+accept an optional pair of surrounding quotes. Notes replace the previous
+text, and `/vulnhub notes 1 ""` clears it. Use `/target remove` with the
+saved target ID to delete the entire target.
 
 These commands leave the CTF objective unchanged. They never download or
 start a VM. Keep community machines on an isolated network.

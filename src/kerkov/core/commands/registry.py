@@ -415,12 +415,13 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "/vulnhub show <entry>",
                 '/vulnhub add <ip> ["name"] [--entry <entry>]',
                 "/vulnhub progress <id> planned|in-progress|completed|untracked",
-                '/vulnhub notes <id> "text"',
+                "/vulnhub notes <id> <text>",
             ],
             details=(
-                "Browse, search and show contact www.vulnhub.com. Use the entry "
-                "key from the catalog for show and add. Local inventory requires "
-                "KB_ENABLED. Progress and notes use the saved ID from list. "
+                "Browse, search and show contact www.vulnhub.com. Show and add "
+                "accept a catalog key or release ID. Add tags an existing target "
+                "at the same IP and keeps its details. Local inventory requires "
+                "KB_ENABLED. Progress and notes use the saved target ID from list. "
                 "Notes replace the previous text. No VM is downloaded or started."
             ),
             examples=[
