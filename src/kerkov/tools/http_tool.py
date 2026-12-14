@@ -31,6 +31,7 @@ from kerkov.core.credentials import (
     credential_spec_for_env_var,
 )
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.tls import shared_tls_context
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tools.http_profile_loader import ResolvedProfile
 
@@ -239,7 +240,9 @@ class HTTPTool(BaseTool):
         self._log_request(method, url, merged_headers, toolParams.params)
 
         try:
-            async with httpx.AsyncClient(timeout=request_timeout) as client:
+            async with httpx.AsyncClient(
+                timeout=request_timeout, verify=await shared_tls_context()
+            ) as client:
                 response = await client.request(
                     method,
                     url,

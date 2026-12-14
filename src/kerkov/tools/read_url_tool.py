@@ -13,6 +13,7 @@ from kerkov.core.approval_scope import (
     split_approval_url,
 )
 from kerkov.core.config_manager import ConfigManager, get_config
+from kerkov.core.tls import shared_tls_context
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 
 
@@ -177,6 +178,7 @@ class ReadUrlTool(BaseTool):
             timeout=self.config.read_timeout_seconds,
             follow_redirects=False,
             headers={"Accept": "text/html,application/xhtml+xml"},
+            verify=await shared_tls_context(),
         ) as client:
             for _ in range(client.max_redirects + 1):
                 async with client.stream("GET", url) as response:

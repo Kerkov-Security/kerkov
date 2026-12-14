@@ -2,9 +2,12 @@
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
+
+import pytest
 
 from kerkov.core.credentials import (
     CredentialManager,
@@ -537,3 +540,31 @@ def test_trust_is_per_server_and_fixed_when_the_server_connects(
     assert unchanged == before
     assert after == {"mcp__burp__scan": True, "mcp__intel__q": True}
     assert rows == {"burp": False, "intel": False}
+
+
+def test_the_sdk_is_imported_off_the_event_loop_before_connecting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "mcp.json"
+    events: List[Any] = []
+
+    async def connect(self: McpManager, key: str) -> None:
+        events.append(key)
+
+    monkeypatch.setattr(McpManager, "connect", connect)
+    monkeypatch.setattr(
+        "kerkov.core.mcp.manager.preload_sdk",
+        lambda: events.append(threading.get_ident()),
+    )
+
+    def start(servers: Dict[str, Any]) -> None:
+        path.write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+        manager = McpManager(path, credentials=_credentials(), environment={})
+        asyncio.run(manager.start(frozenset()))
+
+    start({"off": {"command": "x", "enabled": False}})
+    assert events == []
+    start({"on": {"command": "x"}})
+    imported_on, connected = events
+    assert connected == "on"
+    assert imported_on != threading.get_ident()

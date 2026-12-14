@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from kerkov.core.knowledge_base.findings_ledger import LEDGER_HEADER
+from kerkov.core.tls import shared_tls_context
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 
 _MODEL_LIST_TIMEOUT_SECONDS = 10
@@ -246,6 +247,7 @@ class OpenRouterProvider(OpenAICompatibleProvider):
             base_url=self.base_url,
             headers=self._headers,
             timeout=self.timeout_seconds,
+            verify=await shared_tls_context(),
         ) as client:
             response = await client.get(f"/model/{author}/{slug}")
             self._raise_for_status(response)
