@@ -86,11 +86,15 @@ from kerkov.core.session.approval_rules import (
     ApprovalRulesEngine,
     default_approvals_source,
 )
-from kerkov.core.session.modes import ModeType
+from kerkov.core.session.modes import Mode, ModeType
+from kerkov.core.session.system_prompt import (
+    build_system_prompt,
+    end_mismatched_workflow,
+    mode_switch_message,
+    sync_mode_prompt,
+)
 from kerkov.core.session.verbosity_manager import Verbosity
 from kerkov.core.session.verbosity_prompts import (
-    VERBOSITY_MARKER,
-    VERBOSITY_PROMPTS,
     apply_verbosity_to_system_prompt,
 )
 from kerkov.models.basic_models import LLMResponse, Message
@@ -825,6 +829,31 @@ Type `/help` for commands · `/q` to exit
         self.console.print("[dim]Conversation history cleared[/dim]")
         self.console.print()
 
+    def switch_mode(self, mode_type: ModeType) -> Mode:
+        """Change the team role, keeping the current engagement."""
+        old = self.mode_manager.current_mode
+        new = self.mode_manager.switch_mode(mode_type)
+        if new.mode_type == old.mode_type or not self.conversation_history:
+            return new
+        self.tool_approval_helper.clear_session_rules()
+        self._sync_mode_prompt()
+        self.engagement_store.update_mode(new.name)
+        ended = end_mismatched_workflow(self.engagement_store, new)
+        if ended:
+            self.console.print(f"[dim]{ended} objective stopped.[/dim]")
+        if len(self.conversation_history) > 1:
+            self._append_message_to_conversation(mode_switch_message(old, new))
+        return new
+
+    def _sync_mode_prompt(self) -> None:
+        sync_mode_prompt(
+            self.conversation_history,
+            self.mode_manager.current_mode,
+            self.skill_manager.get_catalog_summary(),
+            self.agent_manager.get_index_summary(),
+            self.verbosity_manager.current,
+        )
+
     async def restore_engagement(
         self, engagement_id: str, *, clear_session_rules: bool = False
     ) -> Optional[Engangement]:
@@ -879,6 +908,7 @@ Type `/help` for commands · `/q` to exit
 
         self.conversation_history = engagement.messages
         apply_verbosity_to_system_prompt(self.conversation_history, verbosity)
+        self._sync_mode_prompt()
 
         workspace_path = self.workspace_manager.activate(engagement.metadata.id)
         self.tool_approval_helper.set_workspace(workspace_path)
@@ -1125,18 +1155,11 @@ Type `/help` for commands · `/q` to exit
         Also starts a new persistence engagement if needed.
         """
         if len(self.conversation_history) == 0:
-            system_prompt = self.mode_manager.current_mode.system_prompt
-
-            skill_index = self.skill_manager.get_catalog_summary()
-            if skill_index:
-                system_prompt += "\n\n" + skill_index
-
-            agent_index = self.agent_manager.get_index_summary()
-            if agent_index:
-                system_prompt += "\n\n" + agent_index
-
-            system_prompt += (
-                VERBOSITY_MARKER + VERBOSITY_PROMPTS[self.verbosity_manager.current]
+            system_prompt = build_system_prompt(
+                self.mode_manager.current_mode,
+                self.skill_manager.get_catalog_summary(),
+                self.agent_manager.get_index_summary(),
+                self.verbosity_manager.current,
             )
 
             system_message = Message(role="system", content=system_prompt)

@@ -69,6 +69,8 @@ class _RestoreFixture(unittest.TestCase):
         cli.engagement_store.parent_engagement_id_of.return_value = None
         cli.provder_manager = MagicMock(provider=None)
         cli.mode_manager = MagicMock()
+        cli.skill_manager = MagicMock()
+        cli.agent_manager = MagicMock()
         cli.verbosity_manager = MagicMock()
         cli.approval_mode_manager = MagicMock()
         cli.workspace_manager = MagicMock()

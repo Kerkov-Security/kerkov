@@ -131,7 +131,8 @@ async def test_engagement_switches_keep_connections_and_cancel_calls(
         await session.handle_user_message("/clear")
         await session.handle_user_message("/mode red")
 
-        assert cancel.call_count == 2
+        # A mode switch keeps the engagement, so only /clear cancels.
+        assert cancel.call_count == 1
         assert [row.state for row in session.mcp.status()] == ["connected"]
         names = [tool.name for tool in session.tools]
         assert names.count("mcp__demo__add") == 1

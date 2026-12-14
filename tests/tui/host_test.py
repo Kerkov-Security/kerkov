@@ -17,6 +17,7 @@ from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.run_workspace import get_current_workspace
 from kerkov.core.session.approval_mode_manager import ApprovalMode
+from kerkov.core.session.modes import ModeType
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
@@ -427,21 +428,20 @@ class ConversationTurnTest(unittest.TestCase):
 
         _run([LLMResponse(content="hi", model="m")], body)
 
-    def test_mode_switch_keeps_its_notices_after_clearing(self):
+    def test_mode_switch_keeps_the_conversation(self):
         async def body(app, host, pilot):
             await pilot.press(*"hello", "enter")
             await _wait_idle(app, pilot)
             await pilot.press(*"/mode red", "enter")
             await _wait_idle(app, pilot)
-            self.assertFalse(
-                any(isinstance(r, (UserRow, AssistantRow)) for r in app.store.rows)
-            )
-            notices = _notice_texts(app)
-            self.assertTrue(any("Mode switched" in text for text in notices))
+            self.assertTrue(any(isinstance(r, UserRow) for r in app.store.rows))
+            self.assertTrue(any("Mode switched" in text for text in _notice_texts(app)))
             self.assertTrue(
-                any("Conversation history cleared" in text for text in notices)
+                host.conversation_history[0].content.startswith(
+                    host.mode_manager.current_mode.system_prompt
+                )
             )
-            self.assertEqual(app.current_view, "home")
+            self.assertEqual(app.status.mode, ModeType.RED)
 
         _run([LLMResponse(content="hi", model="m")], body)
 

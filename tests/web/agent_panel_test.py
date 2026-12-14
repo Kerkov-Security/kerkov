@@ -199,7 +199,7 @@ async def test_close_unsubscribes_and_ignores_late_agent_callbacks(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("command", ["/clear", "clear", "/mode red"])
+@pytest.mark.parametrize("command", ["/clear", "clear"])
 async def test_conversation_reset_settles_agents_and_retires_old_callbacks_and_reports(
     tmp_path: Path, command: str
 ) -> None:
@@ -282,6 +282,7 @@ async def test_mode_info_and_invalid_mode_leave_current_agents_visible(
         await web.handle_user_message("/mode")
         await web.handle_user_message("/mode purple")
         await web.handle_user_message("/mode missing")
+        await web.handle_user_message("/mode red")
 
         assert web.agent_supervisor is supervisor
         assert web.agent_supervisor.get(agent.id) is agent

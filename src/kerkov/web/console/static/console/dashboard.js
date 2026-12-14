@@ -1383,24 +1383,15 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "mode.changed") {
-    setWorkflow(null);
-    finishAssistantStream();
-    engagementPanel.contextChanged();
-    agentsPanel.reset();
-    scriptsPanel.reset();
+    setWorkflow(payload.workflow);
     syncControls();
-    inventoryPanel.refresh();
     setMode(payload.to, payload.name);
-    resetTokenUsage();
-    resumedSavedHistory = false;
     if (welcomeShowing() && pendingSubmission?.preserveWelcome) {
-      welcomeState.querySelector(".welcome-description").textContent = `New conversation in ${payload.name} mode.`;
+      welcomeState.querySelector(".welcome-description").textContent = `Now in ${payload.name} mode.`;
       return;
     }
-    discardHeldActivity();
-    stream.replaceChildren();
     appendCommandReply(`Mode switched to ${payload.name}`, {
-      meta: "The previous conversation was cleared.",
+      meta: payload.ended_workflow ? `${payload.ended_workflow} objective stopped.` : "",
       body: payload.description,
     });
     return;

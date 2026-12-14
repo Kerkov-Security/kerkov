@@ -1,51 +1,38 @@
 import asyncio
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 from kerkov.cli.messages.switch_mode_message import SwitchModeMessage
 from kerkov.core.session.mode_manager import ModeManager
 from kerkov.core.session.modes import ModeType
 
 
-def _cli(order):
-    mode_manager = MagicMock()
-    mode_manager.parse_mode_string.return_value = ModeType.RED
-    mode_manager.current_mode = ModeManager().get_mode(ModeType.PURPLE)
-    mode_manager.switch_mode.return_value = ModeManager().get_mode(ModeType.RED)
+def _create_mock_cli():
     return SimpleNamespace(
-        mode_manager=mode_manager,
+        mode_manager=ModeManager(),
         console=MagicMock(),
-        settle_agents_for_conversation_switch=AsyncMock(
-            side_effect=lambda: order.append("settle")
-        ),
-        clear_history=MagicMock(side_effect=lambda: order.append("clear")),
+        switch_mode=MagicMock(return_value=ModeManager().get_mode(ModeType.RED)),
+        clear_history=MagicMock(),
     )
 
 
 class SwitchModeMessageTest(unittest.TestCase):
 
-    def test_mode_switch_settles_agents_before_wiping_history(self):
-        """A /mode switch tears down the conversation like /clear, so agents
-        must be settled first or their reports land in the new session."""
-        order: list = []
-        cli = _cli(order)
+    def test_mode_switch_keeps_the_conversation(self):
+        cli = _create_mock_cli()
 
         asyncio.run(SwitchModeMessage("red").execute(cli))
 
-        self.assertEqual(order, ["settle", "clear"])
-        cli.mode_manager.switch_mode.assert_called_once_with(ModeType.RED)
+        cli.switch_mode.assert_called_once_with(ModeType.RED)
+        cli.clear_history.assert_not_called()
 
-    def test_invalid_mode_neither_settles_nor_clears(self):
-        order: list = []
-        cli = _cli(order)
-        cli.mode_manager.parse_mode_string.return_value = None
+    def test_invalid_mode_does_not_switch(self):
+        cli = _create_mock_cli()
 
         asyncio.run(SwitchModeMessage("bogus").execute(cli))
 
-        self.assertEqual(order, [])
-        cli.clear_history.assert_not_called()
-        cli.settle_agents_for_conversation_switch.assert_not_awaited()
+        cli.switch_mode.assert_not_called()
 
 
 if __name__ == "__main__":

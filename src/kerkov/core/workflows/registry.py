@@ -123,12 +123,11 @@ def mode_mismatch_notice(
     definition: WorkflowDefinition, current: ModeType
 ) -> Optional[str]:
     """One advisory line naming a team-role mismatch, or None when they agree."""
-    # Advisory only: switching mode would retire the engagement and clear the
-    # conversation the workflow is running in.
+    # Advisory only: the operator chooses the role; starting a workflow does not.
     if current in definition.modes:
         return None
     return (
         f"{definition.name} targets {definition.mode_label}. "
         f"This engagement is in {current.value.capitalize()}. "
-        f"/mode {definition.modes[0].value} starts a new engagement."
+        f"/mode {definition.modes[0].value} switches to it."
     )

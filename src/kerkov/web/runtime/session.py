@@ -53,14 +53,18 @@ from kerkov.core.session.autonomy_manager import (
     AutonomyManager,
     preset_for,
 )
-from kerkov.core.session.modes import ModeType
+from kerkov.core.session.modes import Mode, ModeType
+from kerkov.core.session.system_prompt import (
+    build_system_prompt,
+    end_mismatched_workflow,
+    mode_switch_message,
+    sync_mode_prompt,
+)
 from kerkov.core.session.verbosity_manager import (
     VERBOSITY_DESCRIPTIONS,
     VerbosityManager,
 )
 from kerkov.core.session.verbosity_prompts import (
-    VERBOSITY_MARKER,
-    VERBOSITY_PROMPTS,
     apply_verbosity_to_system_prompt,
 )
 from kerkov.core.update_check import start_update_check
@@ -874,12 +878,8 @@ class WebKerkovSession:
                     },
                 )
                 return True
-            await self._retire_engagement()
             new_mode = self.mode_manager.switch_mode(mode_type)
-            self.conversation_history = []
-            self.token_tracker.reset()
-            self.approval_strategy.clear_session_rules()
-            self.workspace_path = None
+            ended = self._carry_engagement_into_mode(old_mode)
             bus.emit(
                 "mode.changed",
                 {
@@ -888,6 +888,8 @@ class WebKerkovSession:
                     "name": new_mode.name,
                     "description": new_mode.description,
                     "compliance": compliance_readiness(self),
+                    "workflow": self.engagement_store.workflow,
+                    "ended_workflow": ended,
                 },
             )
             return True
@@ -1102,21 +1104,34 @@ class WebKerkovSession:
             self._apply_system_prompt_if_needed()
         return self.workspace_path
 
+    def _carry_engagement_into_mode(self, old_mode: Mode) -> Optional[str]:
+        """Re-point the open engagement at the new mode; return a stopped workflow."""
+        if not self.conversation_history:
+            return None
+        new_mode = self.mode_manager.current_mode
+        self.approval_strategy.clear_session_rules()
+        sync_mode_prompt(
+            self.conversation_history,
+            new_mode,
+            self.skill_manager.get_catalog_summary(),
+            self.agent_manager.get_index_summary(),
+            self.verbosity_manager.current,
+        )
+        self.engagement_store.update_mode(new_mode.name)
+        ended = end_mismatched_workflow(self.engagement_store, new_mode)
+        if len(self.conversation_history) > 1:
+            self._append_message(mode_switch_message(old_mode, new_mode))
+        return ended
+
     def _apply_system_prompt_if_needed(self) -> None:
         if self.conversation_history:
             return
 
-        system_prompt = self.mode_manager.current_mode.system_prompt
-        skill_index = self.skill_manager.get_catalog_summary()
-        if skill_index:
-            system_prompt += "\n\n" + skill_index
-
-        agent_index = self.agent_manager.get_index_summary()
-        if agent_index:
-            system_prompt += "\n\n" + agent_index
-
-        system_prompt += (
-            VERBOSITY_MARKER + VERBOSITY_PROMPTS[self.verbosity_manager.current]
+        system_prompt = build_system_prompt(
+            self.mode_manager.current_mode,
+            self.skill_manager.get_catalog_summary(),
+            self.agent_manager.get_index_summary(),
+            self.verbosity_manager.current,
         )
 
         model = self.provider.model if self.provider else "unknown"

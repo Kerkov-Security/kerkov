@@ -37,7 +37,7 @@ logger = get_logger("EngagementStore")
 DEFAULT_STORE_DIR = Path.home() / ".kerkov" / "engagements"
 
 METADATA_UPDATE = "metadata_update"
-MUTABLE_METADATA_FIELDS = ("summary", "verbosity", "approval_mode", "workflow")
+MUTABLE_METADATA_FIELDS = ("summary", "mode", "verbosity", "approval_mode", "workflow")
 LISTING_CACHE_VERSION = 2
 
 
@@ -574,6 +574,10 @@ class EngagementStore:
         if summary:
             self._update_metadata(summary=summary)
             self._summary = summary
+
+    def update_mode(self, mode: str) -> None:
+        """Update the mode in metadata."""
+        self._update_metadata(mode=mode)
 
     def update_verbosity(self, verbosity: str) -> None:
         """Update the verbosity in metadata."""

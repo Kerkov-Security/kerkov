@@ -90,8 +90,10 @@ Press Escape to return. If a menu or dialog is open, Escape dismisses it first.
 The theme button in the header switches between light and dark themes.
 
 Use **Red**, **Purple**, or **Blue** in the header to switch operating modes.
-Switching modes starts a new conversation. The welcome shortcuts and pending
-notices stay visible if you switch before your first message. The accent color
+Switching keeps the engagement: the conversation, assets, findings, workspace
+and running agents all stay. It does reset approvals granted this session, and
+stops the CTF objective when leaving Red. Agents already running keep the
+instructions they started with. The accent color
 follows the active mode in both light and dark themes, including when you
 resume an engagement.
 
@@ -190,10 +192,9 @@ The same setup dialog is also available under **Settings → Integrations**.
 **Start CTF** on the same page (or typing `/workflow ctf start`) sets the
 capture-the-flag objective for the current engagement: every later turn carries
 the flag objective and lab-scope rules until **Stop CTF**, `/workflow ctf stop`,
-`/clear`, `/mode` or a new engagement. The objective is saved with the
+`/clear`, a switch away from Red or a new engagement. The objective is saved with the
 engagement and restored on resume. CTF targets Red mode; starting it in another
-mode only warns, because changing mode starts a new engagement. It does not
-start an HTB machine.
+mode only warns. It does not start an HTB machine.
 
 Setup requires working persistent credential storage because HTB helpers run in
 separate processes. If `HTB_API_TOKEN` is already set in the server environment,

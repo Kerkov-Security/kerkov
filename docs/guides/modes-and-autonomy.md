@@ -27,6 +27,12 @@ kerkov --mode red
 kerkov › /mode blue
 ```
 
+Switching keeps the engagement: the conversation, assets, findings, workspace and
+running agents stay, and the model is told the role changed. Approvals granted
+this session are reset, and leaving Red stops the CTF objective. Agents already
+running keep the instructions they started with. The switch is saved, so resuming
+restores the new mode.
+
 The pre-release mode names (`recon`, `audit`, `offensive`, `ctf`) are no longer
 accepted: `--mode` and `/mode` take only `red`, `purple`, and `blue`, and a saved
 engagement that recorded an old name fails to resume rather than being silently
