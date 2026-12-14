@@ -14,15 +14,7 @@ Three transports are supported:
   have not moved to streamable HTTP. Its URL is the server's SSE endpoint,
   usually ending in `/sse`. Headers, keys and OAuth work as they do for `http`.
 
-## Install
-
-MCP support is an optional extra:
-
-```bash
-uv sync --extra mcp            # in a checkout; or: pip install "kerkov[mcp]"
-```
-
-Without it, `/mcp` shows each server as failed with the install command.
+MCP support is included in every Kerkov install.
 
 ## Configure servers
 

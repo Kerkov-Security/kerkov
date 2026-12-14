@@ -18,7 +18,7 @@ server processes from outliving it. The operator-facing page is
 
 The adapter lives under `tools/` so the approval-scope coverage test, which walks
 `kerkov.tools`, checks it. The SDK is imported only inside the connection layer,
-so the adapter module imports and is tested without the `mcp` extra.
+so startup does not pay for the import unless a server is enabled.
 
 ## Approval and trust
 

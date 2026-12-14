@@ -10,7 +10,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import patch
 
+import httpx
+import httpx2
 import pytest
+from mcp.server.mcpserver import MCPServer
+from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
 from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.core.mcp.config import parse_server
@@ -23,13 +27,6 @@ from kerkov.core.mcp.oauth import (
     forget_login,
     free_loopback_port,
 )
-
-pytest.importorskip("mcp")
-
-import httpx  # noqa: E402
-import httpx2  # noqa: E402
-from mcp.server.mcpserver import MCPServer  # noqa: E402
-from mcp.shared.auth import OAuthClientInformationFull, OAuthToken  # noqa: E402
 
 _BASE = "http://127.0.0.1:8000"
 _URL = f"{_BASE}/mcp"

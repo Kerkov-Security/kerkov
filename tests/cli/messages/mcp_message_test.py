@@ -272,8 +272,6 @@ def test_remove_disconnects_and_edits_the_file(tmp_path: Path) -> None:
 
 
 def test_logout_reports_a_login_it_could_not_remove(tmp_path: Path) -> None:
-    # Only these two cases need the optional SDK, for its token model.
-    pytest.importorskip("mcp")
     from mcp.shared.auth import OAuthToken
 
     class _StuckStore(MemorySecretStore):
@@ -361,7 +359,6 @@ PNG = b"\x89PNG\r\n\x1a\n"
 
 
 def _prompt_cli(tmp_path: Path, answers, *, provider: bool = True):
-    pytest.importorskip("mcp")
     from mcp import Client
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.prompts.base import UserMessage

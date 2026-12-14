@@ -64,10 +64,12 @@ from kerkov.core.config_manager import ConfigManager
 from kerkov.core.credentials import CredentialManager, LocalFileSecretStore, credential_spec_for_env_var
 from kerkov.core.session.approval_rules import ApprovalRulesEngine, default_approvals_source
 from kerkov.core.install_support import seed_user_data
+from kerkov.core.mcp.connection import require_sdk
 from kerkov.core.project_paths import bundled_asset_path, resolve_project_dir
 from kerkov.core.session.state import build_session_state
 
 assert importlib.util.find_spec("django") is None
+require_sdk()
 assert importlib.util.find_spec("kerkov.core.install_support") is not None
 assert "bundled" in str(resolve_project_dir("skills"))
 assert "localhost-scan" in {skill.name for skill in SkillManager().list_skills()}

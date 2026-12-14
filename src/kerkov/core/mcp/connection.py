@@ -87,7 +87,7 @@ HttpClientFactory = Callable[[Dict[str, str]], Any]
 
 
 class McpUnavailableError(RuntimeError):
-    """The optional `mcp` dependency is not installed."""
+    """The `mcp` SDK is missing from this installation."""
 
 
 class McpCallError(RuntimeError):
@@ -112,13 +112,13 @@ class McpToolInfo:
 
 
 def require_sdk() -> None:
-    """Raise an actionable error when the optional MCP SDK is missing."""
+    """Raise an actionable error when the MCP SDK is missing."""
     try:
         import mcp  # noqa: F401
     except ImportError as exc:
         raise McpUnavailableError(
-            "MCP support is not installed. Install the 'mcp' extra: "
-            "`uv sync --extra mcp` in a checkout, or `pip install 'kerkov[mcp]'`."
+            "The MCP SDK is missing from this installation. Run `uv sync` in a "
+            "checkout, or reinstall Kerkov."
         ) from exc
 
 

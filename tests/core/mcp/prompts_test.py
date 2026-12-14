@@ -7,6 +7,13 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import pytest
+from mcp import Client
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.prompts.base import (
+    AssistantMessage,
+    UserMessage,
+)
+from mcp.types import ImageContent
 
 from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.core.mcp.manager import McpManager
@@ -16,16 +23,6 @@ from kerkov.core.mcp.prompts import (
     expand_prompt,
     parse_prompt_arguments,
 )
-
-pytest.importorskip("mcp")
-
-from mcp import Client  # noqa: E402
-from mcp.server.mcpserver import MCPServer  # noqa: E402
-from mcp.server.mcpserver.prompts.base import (  # noqa: E402
-    AssistantMessage,
-    UserMessage,
-)
-from mcp.types import ImageContent  # noqa: E402
 
 PNG_BASE64 = base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()
 

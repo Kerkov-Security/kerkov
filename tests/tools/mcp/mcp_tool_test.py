@@ -272,7 +272,6 @@ def test_anthropic_prefix_is_byte_stable_with_mcp_tools() -> None:
 
 
 def test_round_trip_against_a_real_sdk_server(tmp_path: Path) -> None:
-    pytest.importorskip("mcp")
     from mcp import Client
     from mcp.server.mcpserver import MCPServer
 
@@ -319,7 +318,6 @@ def test_round_trip_against_a_real_sdk_server(tmp_path: Path) -> None:
 def test_a_mid_call_input_request_is_declined_with_an_actionable_error(
     tmp_path: Path,
 ) -> None:
-    pytest.importorskip("mcp")
     from mcp import Client
     from mcp.server.mcpserver import Context, MCPServer
     from mcp_types import (
