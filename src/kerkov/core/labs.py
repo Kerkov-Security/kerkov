@@ -116,7 +116,7 @@ class ManagedLabs:
 
             async def save_removal(record: str) -> None:
                 if not await kb.begin_vm_removal(
-                    entry_id, token, lab.updated_at, record
+                    entry_id, token, lab.updated_at, record, previous=lab.vm_removal
                 ):
                     raise LabPowerError(STALE)
 
@@ -179,7 +179,7 @@ class ManagedLabs:
         except TimeoutError:
             pass
         links = []
-        running = set()
+        retain = set()
         for key, lab in labs.items():
             machine = present[key]
             network = networks.get(key, LabNetwork())
@@ -203,12 +203,16 @@ class ManagedLabs:
             ):
                 detail = f"Container exited with code {machine.exit_code}. Check its logs in Docker."
             bridge = None
-            if state == "running":
+            if lab.provider == "docker" and lab.provider in errors:
+                # Failed discovery says nothing about existing listeners.
+                retain.add(lab.ident)
+            elif state == "running":
                 if lab.provider == "docker":
-                    running.add(lab.ident)
-                    bridge = await self.connections.describe(
-                        Instance(lab.token), lab.ident, network
-                    )
+                    retain.add(lab.ident)
+                    if network.network != "unknown":
+                        bridge = await self.connections.describe(
+                            Instance(lab.token), lab.ident, network
+                        )
                 elif lab.ident == lab.token:
                     detail = "VirtualBox · Private IP reserved by DHCP"
                     bridge = vm_connection(lab.token, network)
@@ -236,5 +240,5 @@ class ManagedLabs:
                     "detail": detail,
                 }
             )
-        await self.connections.retain(running)
+        await self.connections.retain(retain)
         return links

@@ -62,6 +62,7 @@ from kerkov.core.knowledge_base.models import (
 from kerkov.core.knowledge_base.resources import resource_dedup_key
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.private_files import prepare_private_data_dir
+from kerkov.core.vulnhub import PROGRESS
 
 logger = get_logger("EngagementKB")
 
@@ -158,8 +159,7 @@ _SCHEMA = (
     CREATE TABLE IF NOT EXISTS lab_bindings (
         entry_id    INTEGER PRIMARY KEY,
         provider    TEXT NOT NULL,
-        machine_ids TEXT NOT NULL,
-        linked_vm   TEXT
+        machine_ids TEXT NOT NULL
     )
     """,
     # Ownership never comes from resource tags, a model, or browser input.
@@ -261,13 +261,34 @@ def lab_provider(entry: Dict[str, Any]) -> Optional[str]:
     return _LAB_PROVIDERS[sources.pop()] if len(sources) == 1 else None
 
 
-def _retire_changed_lab(
+def _reconcile_lab_binding(
     conn: sqlite3.Connection, row: sqlite3.Row, entry: Dict[str, Any], dedup_key: str
 ) -> None:
-    """Discard a link permanently if an edit changes the lab address or source."""
-    previous = _lab_tags(_decode_entry(row["entry"]))
-    if row["dedup_key"] != dedup_key or _lab_tags(entry) != previous:
+    """Preserve installed labs during enrichment and retire changed manual links."""
+    stored = _decode_entry(row["entry"])
+    previous, incoming = _lab_tags(stored), _lab_tags(entry)
+    if row["dedup_key"] == dedup_key and previous == incoming:
+        return
+    if not conn.execute(
+        "SELECT 1 FROM lab_installations WHERE entry_id = ?", (row["id"],)
+    ).fetchone():
         conn.execute("DELETE FROM lab_bindings WHERE entry_id = ?", (row["id"],))
+        return
+    if row["dedup_key"] != dedup_key or incoming - previous:
+        raise ValueError(
+            "Remove the managed lab in Proving Ground before changing its address or source."
+        )
+    tags = entry.get("tags") or []
+    keep = previous if PROGRESS.keys() & set(tags) else previous | PROGRESS.keys()
+    entry["tags"] = [tag for tag in stored["tags"] if tag in keep] + [
+        tag for tag in tags if tag not in previous
+    ]
+    try:
+        Resource.from_stored(entry)
+    except ValidationError:
+        raise ValueError(
+            "Use fewer tags to leave room for the managed lab tags."
+        ) from None
 
 
 def _merge_dicts(stored: Dict[str, Any], incoming: Dict[str, Any]) -> Dict[str, Any]:
@@ -416,9 +437,6 @@ class EngagementKnowledgeBase:
             columns = conn.execute("PRAGMA table_info(lab_installations)")
             if "vm_removal" not in {row[1] for row in columns}:
                 conn.execute("ALTER TABLE lab_installations ADD COLUMN vm_removal TEXT")
-            columns = conn.execute("PRAGMA table_info(lab_bindings)")
-            if "linked_vm" not in {row[1] for row in columns}:
-                conn.execute("ALTER TABLE lab_bindings ADD COLUMN linked_vm TEXT")
             if version < 4:
                 self._canonicalize_url_resources(conn)
             conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
@@ -1333,11 +1351,11 @@ class EngagementKnowledgeBase:
                                 dedup_key,
                                 rows,
                             )
+                        if section in RESOURCE_SECTIONS:
+                            _reconcile_lab_binding(conn, rows[0], merged, key)
                         result_id = self._fold_ledger_rows(
                             conn, rows, merged, key, artifact_ref, now
                         )
-                        if section in RESOURCE_SECTIONS:
-                            _retire_changed_lab(conn, rows[0], merged, key)
                     else:
                         cursor = conn.execute(
                             """
@@ -1660,7 +1678,7 @@ class EngagementKnowledgeBase:
                             _decode_entry(destination["entry"]), payload
                         )
                     if target is not None:
-                        _retire_changed_lab(conn, target, saved, dedup_key)
+                        _reconcile_lab_binding(conn, target, saved, dedup_key)
                         if old is not None and (
                             old["dedup_key"] != dedup_key or old["id"] != target["id"]
                         ):
@@ -1781,7 +1799,13 @@ class EngagementKnowledgeBase:
         return await asyncio.to_thread(_read)
 
     async def begin_vm_removal(
-        self, entry_id: int, token: str, expected_updated_at: str, record: str
+        self,
+        entry_id: int,
+        token: str,
+        expected_updated_at: str,
+        record: str,
+        *,
+        previous: Optional[str] = None,
     ) -> bool:
         """Commit verified file identities before VirtualBox drops its ownership marker."""
 
@@ -1791,7 +1815,7 @@ class EngagementKnowledgeBase:
                 with conn:
                     result = conn.execute(
                         "UPDATE lab_installations SET vm_removal = ? "
-                        "WHERE entry_id = ? AND token = ? AND vm_removal IS NULL "
+                        "WHERE entry_id = ? AND token = ? AND vm_removal IS ? "
                         "AND entry_id IN (SELECT l.id FROM ledger_entries l "
                         "JOIN lab_bindings b ON b.entry_id = l.id "
                         "WHERE l.engagement_id = ? AND l.updated_at = ? "
@@ -1800,6 +1824,7 @@ class EngagementKnowledgeBase:
                             record,
                             entry_id,
                             token,
+                            previous,
                             self.root_engagement_id,
                             expected_updated_at,
                             json.dumps([token]),

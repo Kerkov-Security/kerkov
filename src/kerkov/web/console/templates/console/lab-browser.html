@@ -18,7 +18,7 @@
     <div class="lab-actions lab-launch">
       <p id="{{ prefix }}-setup-help">
         {% if source == "VulnHub" %}
-          Download and run this third-party VM in VirtualBox 7. A dedicated host-only adapter lets the VM reach services on the Kerkov host.
+          Download and run this third-party VM in VirtualBox 7 on Linux or Windows. Automatic VM setup is unavailable on macOS. A dedicated host-only adapter lets the VM reach services on the Kerkov host.
         {% else %}
           Run this third-party image on an internal Docker bridge. If Kerkov needs a local forward, it uses a pinned BusyBox image to make TCP services available on 127.0.0.1 for this session.
         {% endif %}

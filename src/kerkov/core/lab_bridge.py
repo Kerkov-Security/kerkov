@@ -16,7 +16,7 @@ BRIDGE_IMAGE = (
     "docker.io/library/busybox@sha256:"
     "80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6"
 )
-_MAX_CLIENTS = 8
+MAX_CLIENTS = 8
 _LIFETIME = 300
 
 
@@ -119,7 +119,7 @@ class DockerBridge:
     def _accept(
         self, port: int, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        if port not in self.ports or len(self._clients) >= _MAX_CLIENTS:
+        if port not in self.ports or len(self._clients) >= MAX_CLIENTS:
             writer.close()
             return
         task = asyncio.create_task(self._relay(port, reader, writer))

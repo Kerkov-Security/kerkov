@@ -7,9 +7,11 @@ import json
 import os
 import re
 import stat
+import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import asdict, dataclass
+from ipaddress import IPv4Network
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, TypeVar
@@ -181,9 +183,8 @@ class LabRuntime(LabPower):
     ) -> AsyncIterator[tuple[Instance, str]]:
         catalog_tag(entry)
         if isinstance(entry, Lab):
-            lab = Instance(str(uuid4()))
-            async with self._container(entry, lab, report) as ident:
-                yield lab, ident
+            async with self._container(entry, report) as container:
+                yield container
         else:
             async with self._vm(entry, report) as lab:
                 yield lab, lab.token
@@ -196,8 +197,6 @@ class LabRuntime(LabPower):
         options = []
         activemq = image == "docker.io/vulhub/activemq:5.17.3"
         if activemq:
-            # The image launches a shell that ignores SIGTERM when it is PID 1.
-            options.append("--init")
             fmt += (
                 '{{range .Config.Env}}{{if eq . "JAVA_VERSION=11.0.16"}}'
                 " jdk11.0.16{{end}}{{end}}"
@@ -219,10 +218,34 @@ class LabRuntime(LabPower):
             raise LabPowerError("Docker did not return a valid image ID.")
         return info, options
 
+    async def _docker_instance(self) -> Instance:
+        """Avoid masking existing Linux routes when Docker adds a bridge route."""
+        if sys.platform != "linux":
+            return Instance(str(uuid4()))
+        output = await self._run("ip", "-j", "-4", "route", "show", "table", "all")
+        try:
+            routes = json.loads(output)
+            if not isinstance(routes, list):
+                raise ValueError
+            occupied = {
+                IPv4Network(route["dst"])
+                for route in routes
+                if route["dst"] != "default"
+            }
+        except (ValueError, KeyError, TypeError):
+            raise LabPowerError("Could not confirm the Linux IPv4 routes.") from None
+        occupied.discard(IPv4Network("0.0.0.0/0"))
+        for _ in range(256):
+            lab = Instance(str(uuid4()))
+            subnet = IPv4Network(lab.subnet + ".0/24")
+            if not any(subnet.overlaps(net) for net in occupied):
+                return lab
+        raise LabPowerError("No free Docker lab subnet. Review local routes.")
+
     @asynccontextmanager
     async def _container(
-        self, entry: Lab, lab: Instance, report: Progress
-    ) -> AsyncIterator[str]:
+        self, entry: Lab, report: Progress
+    ) -> AsyncIterator[tuple[Instance, str]]:
         image = await docker_image(entry)
         prefix = await self.local_docker()
         await self.check_docker(prefix)
@@ -235,6 +258,7 @@ class LabRuntime(LabPower):
             options.extend(["--expose", f"{port}/tcp"])
         if image.timezone is not None:
             options.extend(["--env", f"TZ={image.timezone}"])
+        lab = await self._docker_instance()
         report("Creating an internal network and starting the container…")
         network = ident = ""
         try:
@@ -259,6 +283,7 @@ class LabRuntime(LabPower):
                 *prefix,
                 "container",
                 "create",
+                "--init",
                 "--name",
                 lab.name,
                 "--label",
@@ -305,7 +330,7 @@ class LabRuntime(LabPower):
                 raise LabPowerError(
                     "Docker could not confirm the container's private IP address."
                 )
-            yield ident
+            yield lab, ident
         except BaseException:
             # Only this fresh operation may roll back a running machine.
             try:
@@ -397,6 +422,11 @@ class LabRuntime(LabPower):
 
     @asynccontextmanager
     async def _vm(self, entry: Release, report: Progress) -> AsyncIterator[Instance]:
+        if sys.platform == "darwin":
+            raise LabPowerError(
+                "Automatic VM setup requires VirtualBox 7 host-only adapters on Linux or Windows. "
+                "This setup is unavailable on macOS."
+            )
         if entry.dhcp.lower() in ("no", "disabled", "off"):
             raise LabPowerError("Automatic setup requires a VM that supports DHCP.")
         version = re.match(r"7\.(\d+)\.", await self._run(VBOX, "--version"))
@@ -499,12 +529,16 @@ class LabRuntime(LabPower):
             expected = record["files"]
         elif not registered:
             raise LabPowerError(NOT_OWNED)
-        files = await asyncio.to_thread(lab.vm_files, expected)
-        if vm_removal is None and save_removal is not None:
+        # VirtualBox can rewrite settings after a failed unregister. Refresh the
+        # checkpoint only while we can still verify the registered VM's owner.
+        if registered and save_removal is not None:
+            files = await asyncio.to_thread(lab.vm_files)
             checkpoint = {"token": lab.token, "files": files}
             if adapter:
                 checkpoint["adapter"] = asdict(adapter)
             await save_removal(json.dumps(checkpoint))
+        else:
+            files = await asyncio.to_thread(lab.vm_files, expected)
         if registered:
             await self._run(VBOX, "unregistervm", lab.token, timeout=30)
         if adapter:
@@ -728,7 +762,7 @@ class LabRuntime(LabPower):
                 await self._run(*prefix, "container", "start", ident, timeout=30)
             elif action == "stop" and state == "running":
                 await self._run(
-                    *prefix, "container", "stop", "-t", "-1", ident, timeout=20
+                    *prefix, "container", "stop", "-t", "10", ident, timeout=20
                 )
             return
         if provider != "virtualbox":

@@ -1,6 +1,7 @@
 """Only an operator's current, catalog-backed setup may register a managed lab."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import ANY, AsyncMock
@@ -11,10 +12,12 @@ pytest.importorskip("channels")
 pytest.importorskip("daphne")
 
 from kerkov.core.lab_diagnostics import LabNetwork
+from kerkov.core.lab_images import Progress
 from kerkov.core.lab_power import LabPowerError, Machine
 from kerkov.core.lab_setup import Instance, LabRuntime
 from kerkov.core.vulhub import catalog as containers
 from kerkov.core.vulnhub import catalog as vms
+from kerkov.web.runtime.session import WebKerkovSession
 from tests.web import inventory_transport_test
 from tests.web.inventory_transport_test import _communicator, _until
 
@@ -83,6 +86,20 @@ async def _open(runtime, monkeypatch, vm=False):
         }
     finally:
         await socket.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_unexpected_failure_logs_trace_without_private_details(
+    runtime: list[WebKerkovSession],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async with _open(runtime, monkeypatch) as (socket, web, fields):
+        web.lab_controls._perform = AsyncMock(side_effect=RuntimeError("private data"))
+        result = await _request(socket, "setup", fields, "error")
+        assert result["detail"] == "Could not confirm lab state. Refresh My Labs."
+        assert "RuntimeError" in caplog.text and "lab_controls.py" in caplog.text
+        assert "private data" not in caplog.text and "private data" not in str(result)
 
 
 @pytest.mark.asyncio
@@ -185,11 +202,13 @@ async def test_setup_saves_inventory_link_and_private_ownership_together(
 
 
 @pytest.mark.asyncio
-async def test_vm_removal_can_resume_only_after_verified_unregistration(
-    runtime, monkeypatch, tmp_path
-):
+async def test_vm_removal_recovers_before_and_after_unregistration(
+    runtime: list[WebKerkovSession], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     @asynccontextmanager
-    async def provision(self, entry, report):
+    async def provision(
+        self: LabRuntime, entry: vms.Machine, report: Progress
+    ) -> AsyncIterator[tuple[Instance, str]]:
         yield LAB, LAB.token
 
     monkeypatch.setattr(LabRuntime, "provision", provision)
@@ -197,6 +216,8 @@ async def test_vm_removal_can_resume_only_after_verified_unregistration(
     LAB.directory.mkdir(parents=True)
     disk = LAB.directory / "lab.vdi"
     disk.write_bytes(b"disk")
+    settings = LAB.directory / (LAB.name + ".vbox")
+    settings.write_bytes(b"settings")
     run = AsyncMock()
     monkeypatch.setattr(LabRuntime, "_run", run)
     async with _open(runtime, monkeypatch, vm=True) as (socket, web, fields):
@@ -215,7 +236,7 @@ async def test_vm_removal_can_resume_only_after_verified_unregistration(
         await _request(socket, "remove", selected, "error")
         [missing] = (await _request(socket, "status", ctx, "status"))["links"]
         assert not missing["removal_pending"] and disk.exists()
-        run.side_effect = [
+        registered = [
             f'"{LAB.name}" {{{LAB.token}}}',
             "Value: " + LAB.token,
             "",
@@ -228,11 +249,19 @@ async def test_vm_removal_can_resume_only_after_verified_unregistration(
                     f'"SATA-0-0"="{disk}"',
                 ]
             ),
-            "",
-            LabPowerError("interrupted"),
         ]
+        run.side_effect = [*registered, LabPowerError("VM locked")]
+        locked = await _request(socket, "remove", selected, "error")
+        assert "VM locked" in locked["detail"]
+        checkpoint = (await web.knowledge_base.lab_installations())[row.id].vm_removal
+        assert checkpoint and settings.exists()
+        settings.write_bytes(b"VirtualBox rewrote these settings")
+        run.side_effect = [*registered, "", LabPowerError("interrupted")]
         failure = await _request(socket, "remove", selected, "error")
         assert "private network" in failure["detail"] and disk.exists()
+        assert (await web.knowledge_base.lab_installations())[
+            row.id
+        ].vm_removal != checkpoint
         web.knowledge_base.close()
         run.side_effect = [LabPowerError("offline")]
         [offline] = (await _request(socket, "status", ctx, "status"))["links"]
@@ -249,7 +278,8 @@ async def test_vm_removal_can_resume_only_after_verified_unregistration(
         run.assert_not_awaited()
         run.side_effect = ["", "", ""]
         await _request(socket, "remove", selected)
-        assert not disk.exists() and not await web.knowledge_base.lab_installations()
+        assert not disk.exists() and not settings.exists()
+        assert not await web.knowledge_base.lab_installations()
         assert not await web.findings_ledger.list()
 
 

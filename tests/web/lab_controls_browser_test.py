@@ -165,6 +165,8 @@ def test_setup_power_and_removal_use_the_saved_lab(dashboard: Page, vm: bool) ->
     help_text = page.locator(f"#{prefix}-setup-help")
     expect(help_text).to_contain_text("host-only" if vm else "BusyBox")
     expect(help_text).to_contain_text("third-party")
+    if vm:
+        expect(help_text).to_contain_text("unavailable on macOS")
     assert not sent(page, "lab.setup")
     launch.click()
     request = last_request(page, "lab.setup")

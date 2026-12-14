@@ -78,12 +78,20 @@ class LabPower:
             and args[-1] in ("hostonlyifs", "bridgedifs", "dhcpservers")
         )
         limit = _VM_INFO_LIMIT if vm_info else MAX_COMMAND_OUTPUT_CHARS
-        if vm_info and isinstance(self._runner, SubprocessCommandRunner):
+        if args[0] == "ip":
+            limit = 256 * 1024
+        if limit != MAX_COMMAND_OUTPUT_CHARS and isinstance(
+            self._runner, SubprocessCommandRunner
+        ):
             result = await self._runner.run(
                 command, timeout_seconds=timeout, max_stdout_chars=limit
             )
         else:
             result = await self._runner.run(command, timeout_seconds=timeout)
+        if args[0] == "ip" and (not result.success or len(result.stdout) >= limit):
+            raise LabPowerError(
+                "Could not read the Linux IPv4 routing table. Check iproute2 and retry setup."
+            )
         if result.timed_out:
             raise LabPowerError(
                 "Operation timed out. Refresh to check the current state."

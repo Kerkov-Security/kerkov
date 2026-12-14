@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from kerkov.core.lab_bridge import DockerBridge
+from kerkov.core.lab_bridge import MAX_CLIENTS, DockerBridge
 from kerkov.core.lab_diagnostics import LabNetwork, host_route
 from kerkov.core.lab_hostonly import host_subnet
 from kerkov.core.lab_power import LabPowerError
@@ -51,9 +51,9 @@ class LabConnections:
         self._errors.clear()
         await self.retain(set())
 
-    async def retain(self, running: set[str]) -> None:
+    async def retain(self, identifiers: set[str]) -> None:
         known = self._bridges.keys() | self._errors.keys() | self._direct_ports.keys()
-        for ident in known - running:
+        for ident in known - identifiers:
             await self.disconnect(ident)
 
     async def disconnect(self, ident: str) -> None:
@@ -149,8 +149,13 @@ class LabConnections:
         )
         if not endpoints:
             return []
+        forwarding = (
+            f"Use the listed loopback forwards with at most {MAX_CLIENTS} concurrent "
+            "connections per lab across all forwarded ports. Excess connections are closed. "
+            if self._bridges
+            else ""
+        )
         return [
             "Proving Ground TCP endpoints on the Kerkov server for this session. "
-            "Use the loopback endpoint where a forward is listed. "
-            "Service readiness is unverified. " + ", ".join(endpoints)
+            f"{forwarding}Service readiness is unverified. " + ", ".join(endpoints)
         ]

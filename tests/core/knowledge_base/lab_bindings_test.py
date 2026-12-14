@@ -48,6 +48,8 @@ def test_v4_database_keeps_resources_and_adds_private_links(kb):
         finally:
             db.close()
         assert not await kb.lab_installations()
+        columns = kb._connect().execute("PRAGMA table_info(lab_bindings)")
+        assert [row[1] for row in columns] == ["entry_id", "provider", "machine_ids"]
         assert await ledger.list() == [row]
 
     asyncio.run(scenario())
@@ -101,12 +103,50 @@ def test_v6_upgrade_and_interrupted_vm_removal_survive_resume(kb):
         assert not await kb.begin_vm_removal(ident, "owner", "stale", "fake")
         assert await kb.begin_vm_removal(ident, "owner", row.updated_at, "private")
         assert not await kb.begin_vm_removal(ident, "owner", row.updated_at, "changed")
+        assert await kb.begin_vm_removal(
+            ident, "owner", row.updated_at, "refreshed", previous="private"
+        )
+        assert not await kb.begin_vm_removal(
+            ident, "owner", row.updated_at, "stale retry", previous="private"
+        )
         kb.close()
-        assert (await kb.lab_installations())[ident].vm_removal == "private"
-        assert "private" not in await ledger.serialize()
+        assert (await kb.lab_installations())[ident].vm_removal == "refreshed"
+        assert "refreshed" not in await ledger.serialize()
         assert await ledger.list() == [row]
         assert await kb.remove_ledger_entry(ident, installation_token="owner")
         assert not await kb.lab_installations()
+
+    asyncio.run(scenario())
+
+
+def test_managed_tags_fit_the_resource_limit_and_allow_progress_updates(
+    kb: EngagementKnowledgeBase,
+) -> None:
+    async def scenario() -> None:
+        ledger = FindingsLedger(kb)
+        ident = await ledger.save_resource(
+            TARGETS,
+            LAB,
+            create_only=True,
+            managed_lab=("vulhub:example/demo", "owner", IDS[0]),
+        )
+        update = {**LAB, "tags": ["vulhub", "ctf:completed", "web"]}
+        assert await ledger.add(TARGETS, update, engagement_id="agent") == ident
+        [row] = await ledger.list()
+        assert row.entry["tags"] == [
+            "vulhub",
+            "vulhub:example/demo",
+            "ctf:completed",
+            "web",
+        ]
+        with pytest.raises(ValueError, match="fewer tags"):
+            await ledger.add(
+                TARGETS,
+                {**LAB, "tags": [str(i) for i in range(20)]},
+                engagement_id="root",
+            )
+        assert await ledger.list() == [row]
+        assert (await kb.lab_installations())[ident].ident == IDS[0]
 
     asyncio.run(scenario())
 

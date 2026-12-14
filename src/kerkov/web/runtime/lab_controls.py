@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import traceback
 from typing import TYPE_CHECKING, Any
 
 from kerkov.core.lab_power import LabPowerError
@@ -12,6 +14,8 @@ from kerkov.web.runtime.providers import REQUEST_ID_PATTERN
 
 if TYPE_CHECKING:
     from kerkov.web.runtime.session import WebKerkovSession
+
+logger = logging.getLogger(__name__)
 
 LAB_REQUESTS = (
     "lab.setup",
@@ -125,8 +129,13 @@ class LabControls(ManagedLabs):
             }
         except LabPowerError as exc:
             event, payload = "lab.error", {"detail": str(exc)}
-        except Exception:
-            # Do not echo subprocess output, request fields or storage errors.
+        except Exception as exc:
+            # Exception messages can contain private request or subprocess data.
+            logger.error(
+                "Unexpected lab operation failure (%s)\n%s",
+                type(exc).__name__,
+                "".join(traceback.format_tb(exc.__traceback__)),
+            )
             event, payload = "lab.error", {
                 "detail": "Could not confirm lab state. Refresh My Labs."
             }

@@ -3,7 +3,7 @@
 import asyncio
 import json
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
 import pytest
@@ -58,6 +58,7 @@ SOCKET = "unix:///var/run/docker.sock"
 
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch, tmp_path):
+    monkeypatch.setattr(lab_setup, "sys", Mock(platform="win32"))
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(lab_setup, "uuid4", lambda: UUID(LAB.token))
     monkeypatch.setenv("DOCKER_HOST", SOCKET)
@@ -105,6 +106,7 @@ def test_container_uses_local_daemon_an_internal_network_and_no_published_ports(
     assert commands[1][-1] == IMAGE
     assert "--internal" in commands[3] and commands[3][-1] == LAB.name
     create = commands[4]
+    assert create.count("--init") == 1
     assert (
         create[-1] == DIGEST
         and LAB.address in create
@@ -120,6 +122,46 @@ def test_container_uses_local_daemon_an_internal_network_and_no_published_ports(
         "--pid",
     }
     assert commands[5][-2:] == ["start", CID]
+
+
+@pytest.mark.parametrize("route", ["10.129.0.0/16", "10.129.1.0/24", "10.129.1.9"])
+def test_docker_retries_overlapping_linux_routes_before_creating_the_bridge(
+    monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    lab_setup.sys.platform = "linux"
+    conflict = UUID("61017b5b-4355-44a4-a66f-2e8f4489a15c")
+    monkeypatch.setattr(
+        lab_setup, "uuid4", Mock(side_effect=[conflict, UUID(LAB.token)])
+    )
+    routes = json.dumps(
+        [{"dst": "default"}, {"dst": "0.0.0.0/0"}, {"dst": route, "table": 123}]
+    )
+    host = _host("20.10", IMAGE, DIGEST, routes, NET, CID, "", "true " + LAB.address)
+    asyncio.run(_setup(host, APP))
+    commands = _commands(host)
+    assert commands[3] == ["ip", "-j", "-4", "route", "show", "table", "all"]
+    assert commands[4][-3:] == ["--subnet", LAB.subnet + ".0/24", LAB.name]
+    assert LAB.address in commands[5]
+
+
+@pytest.mark.parametrize(
+    "routes",
+    [
+        '[{"dst":"10.0.0.0/8"}]',
+        '[{"dst":"invalid"}]',
+        "[{}]",
+        pytest.param("[]" + " " * (256 * 1024), id="truncated"),
+        CommandResult(None, error="missing"),
+    ],
+)
+def test_docker_skips_creation_if_no_safe_subnet_can_be_confirmed(
+    routes: str | CommandResult,
+) -> None:
+    lab_setup.sys.platform = "linux"
+    host = _host("20.10", IMAGE, DIGEST, routes)
+    with pytest.raises(LabPowerError, match="routes|routing table"):
+        asyncio.run(_setup(host, APP))
+    assert not any("create" in cmd for cmd in _commands(host))
 
 
 def test_container_sets_only_the_validated_timezone_on_creation(monkeypatch):
@@ -193,7 +235,7 @@ def test_activemq_uses_init_and_only_adjusts_the_affected_jdk(jdk):
     inspect, create = _commands(host)[2:5:2]
     assert 'eq . "JAVA_VERSION=11.0.16"' in inspect[-2]
     assert inspect[-1] == image and create[-1] == DIGEST
-    assert "--init" in create
+    assert create.count("--init") == 1
     assert ("--env" in create) is jdk
     if jdk:
         assert create[create.index("--env") + 1] == (
@@ -256,6 +298,16 @@ def test_roll_back_new_container_if_registration_or_start_fails(failure):
     remove, network = _commands(host)[-2:]
     assert remove[-4:] == ["rm", "--force", "--volumes", CID]
     assert network[-3:] == ["network", "rm", NET]
+
+
+def test_macos_refuses_vm_setup_before_running_virtualbox_or_downloading() -> None:
+    lab_setup.sys.platform = "darwin"
+    host = _host()
+    with pytest.raises(LabPowerError, match="macOS"):
+        asyncio.run(_setup(host, VM))
+    assert isinstance(lab_setup.vm_disk, AsyncMock)
+    lab_setup.vm_disk.assert_not_awaited()
+    host._runner.run.assert_not_awaited()
 
 
 def test_unavailable_runtimes_prevent_disk_downloads_and_image_pulls():
@@ -730,8 +782,10 @@ def test_vm_retry_preserves_a_replacement_disk():
     other.write_bytes(b"replaced")
     other.replace(disk)
     host = _host("", "")
+    save = AsyncMock()
     with pytest.raises(LabPowerError, match="original setup"):
-        _change_vm(host, "remove", vm_removal=record)
+        _change_vm(host, "remove", vm_removal=record, save_removal=save)
+    save.assert_not_awaited()
     assert disk.read_bytes() == b"replaced"
     assert all(cmd[1] == "list" for cmd in _commands(host))
 
@@ -820,7 +874,7 @@ def test_stop_only_signals_the_owned_running_vm():
     "action,state,expected",
     [
         ("start", "exited", ["start", CID]),
-        ("stop", "running", ["stop", "-t", "-1", CID]),
+        ("stop", "running", ["stop", "-t", "10", CID]),
         ("start", "running", []),
         ("stop", "exited", []),
     ],

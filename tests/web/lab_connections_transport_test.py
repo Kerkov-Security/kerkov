@@ -12,8 +12,9 @@ pytest.importorskip("daphne")
 from kerkov.core import lab_bridge, lab_connections
 from kerkov.core.cancellable_task import EventInterrupt
 from kerkov.core.lab_diagnostics import LabNetwork
-from kerkov.core.lab_power import Machine
+from kerkov.core.lab_power import LabPowerError, Machine
 from kerkov.core.lab_setup import Instance
+from kerkov.web.runtime.session import WebKerkovSession
 from tests.web import inventory_transport_test
 from tests.web.inventory_transport_test import _until
 from tests.web.lab_setup_transport_test import LAB, _open, _request, _save
@@ -88,6 +89,7 @@ async def test_native_route_uses_the_inventory_address_without_a_helper(
             web.lab_controls.power.container_network.assert_not_awaited()
         else:
             [overlay] = web.lab_controls.connections.prompts()
+            assert "concurrent connections" not in overlay
             assert (
                 f"{LAB.address}:80 directly" in overlay and "127.0.0.1" not in overlay
             )
@@ -111,6 +113,7 @@ async def test_docker_forwards_reach_the_current_turn_only(runtime, monkeypatch)
         [turn] = web.engine.run_loop.await_args.args
         [overlay] = turn.transient_prompts
         assert f"{LAB.address}:80 via {address}" in overlay
+        assert f"{lab_bridge.MAX_CLIENTS} concurrent connections per lab" in overlay
         assert CID not in overlay and PRIVATE.docker_host not in overlay
         assert address not in str(turn.history)
         assert address not in await web.findings_ledger.serialize()
@@ -163,7 +166,35 @@ async def test_no_ports_can_be_recovered_and_untrusted_requests_are_refused(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reason", ["context", "stop", "daemon", "address"])
+@pytest.mark.parametrize("reason", ["discovery", "inspection", "timeout"])
+async def test_inconclusive_status_preserves_the_same_local_ports(
+    runtime: list[WebKerkovSession], monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    async with _managed(runtime, monkeypatch) as (socket, web, selected):
+        controls = web.lab_controls
+        initial = (await _status(socket, selected))["bridge"]
+        prompts = controls.connections.prompts()
+        assert prompts and initial["kind"] == "loopback"
+        if reason == "discovery":
+            controls.power.discover.side_effect = LabPowerError("Discovery timed out")
+        elif reason == "inspection":
+            controls.power.inspect_network.return_value = LabNetwork()
+        else:
+            controls.power.inspect_network.side_effect = TimeoutError
+        link = await _status(socket, selected)
+        assert link["reachability"] == "unknown" and link["bridge"] is None
+        assert controls.connections.prompts() == prompts
+        controls.power.discover.side_effect = None
+        controls.power.inspect_network.side_effect = None
+        controls.power.inspect_network.return_value = PRIVATE
+        assert (await _status(socket, selected))["bridge"] == initial
+        controls.power.prepare_bridge.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reason", ["context", "stop", "missing", "daemon", "address", "network"]
+)
 async def test_retire_local_ports_on_external_change_or_switch(
     runtime, monkeypatch, reason
 ):
@@ -184,6 +215,12 @@ async def test_retire_local_ports_on_external_change_or_switch(
                 controls.power.discover.return_value = [
                     Machine(CID, LAB.name, "stopped")
                 ]
+            elif reason == "missing":
+                controls.power.discover.return_value = []
+            elif reason == "network":
+                controls.power.inspect_network.return_value = LabNetwork(
+                    "disconnected", "unreachable"
+                )
             else:
                 controls.power.inspect_network.return_value = (
                     replace(PRIVATE, docker_host="unix:///other")

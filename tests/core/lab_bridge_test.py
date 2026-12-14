@@ -113,7 +113,7 @@ def test_client_half_close_keeps_the_response_open(bridge, monkeypatch):
 
 
 def test_cancel_closes_listeners_and_reaps_a_live_helper(bridge, monkeypatch):
-    monkeypatch.setattr(lab_bridge, "_MAX_CLIENTS", 1)
+    monkeypatch.setattr(lab_bridge, "MAX_CLIENTS", 1)
     docker, children = _create_mock_docker(monkeypatch, "import time; time.sleep(15)")
 
     async def scenario():

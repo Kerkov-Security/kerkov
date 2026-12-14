@@ -3,10 +3,12 @@
 import asyncio
 import json
 import shutil
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Optional
+from unittest.mock import patch
 
 from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
@@ -76,6 +78,24 @@ class HappyPathTest(_LedgerToolTestCase):
 
 
 class ValidationTest(_LedgerToolTestCase):
+    def test_storage_conflicts_are_safe_failures_for_both_writes(self) -> None:
+        for op, params in (
+            ("add", {"section": "hosts", "entry": {"ip": "192.0.2.4"}}),
+            ("remove", {"entry_id": 1}),
+        ):
+            with (
+                self.subTest(op=op),
+                patch.object(
+                    self.ledger,
+                    op,
+                    side_effect=sqlite3.IntegrityError("private storage detail"),
+                ),
+            ):
+                result = self._execute(op=op, **params)
+                self.assertFalse(result.success)
+                self.assertIn("conflict", result.error)
+                self.assertNotIn("private storage detail", result.error)
+
     def test_add_without_section_errors(self):
         result = self._execute(op="add", entry={"ip": "10.0.0.5"})
         self.assertFalse(result.success)
