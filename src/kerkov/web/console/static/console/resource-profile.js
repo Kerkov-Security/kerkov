@@ -163,7 +163,7 @@ class ResourceProfile {
       this.render();
       this.text("profile-status", this.data.truncated
         ? "Showing up to 200 records per section. Use the ledger to read all records."
-        : "Saved resource details and exact-address records from this engagement.");
+        : "Saved resource details and linked records from this engagement.");
     } else if (type === "inventory.profile_evidence" && payload.request_id === this.evidencePending
         && payload.entry_id === this.entryId) {
       this.evidencePending = null;
@@ -305,7 +305,7 @@ class ResourceProfile {
     for (const [id, rows, empty] of [
       ["profile-hosts", data?.hosts || [], "No host details recorded for this exact address."],
       ["profile-services", data?.services || [], "No services recorded for this exact address."],
-      ["profile-findings", data?.findings || [], "No findings linked to this exact address. This does not establish that it is secure."],
+      ["profile-findings", data?.findings || [], "No findings linked to this resource. This does not establish that it is secure."],
     ]) {
       const container = this.el(id);
       container.replaceChildren(...rows.map(row => this.factCard(row)));

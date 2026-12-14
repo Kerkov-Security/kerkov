@@ -340,7 +340,7 @@ associations or open arbitrary files. Failures use `inventory.error` with
 `inventory.profile` accepts the selected resource `entry_id` with the current
 `context_id` and a correlated `request_id`. The shared
 `FindingsLedger.profile()` projects only resource, host, service, finding and
-connection sections into combined roles, exact-address facts, graph links and
+connection sections into combined roles, address-linked facts, graph links and
 current-record activity. Credential/flag sections and artifact bodies are never
 read for this projection. Sections are bounded, with counts and truncation flags.
 
