@@ -47,16 +47,35 @@ _FORM = {
 }
 
 
-def _request(mode: str = "form", url: str = "") -> ElicitationRequest:
+def _request(
+    mode: str = "form", url: str = "", schema: dict[str, Any] = _FORM
+) -> ElicitationRequest:
     if mode == "url":
         return ElicitationRequest(server="demo", mode="url", message="Go", url=url)
     return ElicitationRequest(
         server="demo",
         mode="form",
         message="Which host?",
-        fields=tuple(parse_form_schema(_FORM) or ()),
-        schema=_FORM,
+        fields=tuple(parse_form_schema(schema) or ()),
+        schema=schema,
     )
+
+
+async def _answer(
+    properties: dict[str, Any], answers: dict[str, Any], required: tuple[str, ...] = ()
+) -> tuple[Any, dict[str, str]]:
+    """Submit one form: the content the server gets, or the problem per field."""
+    bus = WebEventBus()
+    elicitor = WebElicitor(bus)
+    schema = {"type": "object", "properties": properties, "required": list(required)}
+    task, payload = await _open(elicitor, bus, _request(schema=schema))
+    elicitor.resolve(payload["elicitation_id"], "accept", answers)
+    (event,) = bus.drain_nowait()
+    if event["type"] == "elicitation.invalid":
+        elicitor.close()
+        await task
+        return None, event["payload"]["errors"]
+    return (await task).content, {}
 
 
 async def _open(elicitor: WebElicitor, bus: WebEventBus, request: ElicitationRequest):
@@ -101,6 +120,70 @@ async def test_a_bad_answer_is_refused_without_ending_the_request() -> None:
         "checks": ["a,b"],
     }
     assert _SECRET not in json.dumps(bus.drain_nowait())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("picked", ["1", "2"])
+async def test_a_dropdown_sends_the_value_picked_not_its_position(picked: str) -> None:
+    properties = {"slot": {"type": "string", "enum": ["2", "1"]}}
+
+    assert await _answer(properties, {"slot": picked}) == ({"slot": picked}, {})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unlisted", ["1", "Production"])
+async def test_a_dropdown_refuses_positions_and_labels(unlisted: str) -> None:
+    properties = {
+        "env": {"type": "string", "oneOf": [{"const": "prod", "title": "Production"}]}
+    }
+
+    _, errors = await _answer(properties, {"env": unlisted})
+
+    assert set(errors) == {"env"}
+
+
+_CHECKS = {"type": "array", "items": {"enum": ["tls", "dns"]}}
+
+
+@pytest.mark.asyncio
+async def test_cleared_checkboxes_do_not_get_their_default_back() -> None:
+    preset = {"checks": {**_CHECKS, "default": ["tls"]}}
+
+    assert await _answer(preset, {"checks": []}) == ({"checks": []}, {})
+    assert await _answer(preset, {}) == ({"checks": ["tls"]}, {})
+
+
+@pytest.mark.asyncio
+async def test_cleared_checkboxes_still_meet_min_items() -> None:
+    at_least_one = {**_CHECKS, "minItems": 1}
+
+    for field, required in (
+        ({**at_least_one, "default": ["tls"]}, ()),
+        (at_least_one, ("checks",)),
+    ):
+        _, errors = await _answer({"checks": field}, {"checks": []}, required)
+        assert "minItems" in errors["checks"]
+
+    # Optional with nothing preselected: the operator skipped it.
+    assert await _answer({"checks": at_least_one}, {"checks": []}) == ({}, {})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"type": "string", "default": "admin"},
+        {"type": "integer", "default": 443},
+        {"type": "boolean", "default": True},
+        {"type": "string", "enum": ["a", "b"], "default": "a"},
+    ],
+)
+async def test_other_cleared_answers_do_not_get_their_default_back(
+    field: dict[str, Any],
+) -> None:
+    assert await _answer({"value": field}, {"value": ""}) == ({}, {})
+    _, errors = await _answer({"value": field}, {"value": ""}, ("value",))
+    assert set(errors) == {"value"}
 
 
 @pytest.mark.asyncio

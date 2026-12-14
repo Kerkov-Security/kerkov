@@ -223,10 +223,17 @@ def answer_field(
         return item.default, None
     value, problem = coerce_answer(item, text)
     if problem is None and value is not None:
-        spec = request.schema.get("properties", {}).get(item.name, {})
-        single = {"type": "object", "properties": {item.name: spec}}
-        problem = check_content(single, {item.name: value})
+        problem = check_field(request, item, value)
     return value, problem
+
+
+def check_field(
+    request: ElicitationRequest, item: ElicitationField, value: Any
+) -> Optional[str]:
+    """Why one typed value breaks its field's own limits, naming no value."""
+    spec = request.schema.get("properties", {}).get(item.name, {})
+    single = {"type": "object", "properties": {item.name: spec}}
+    return check_content(single, {item.name: value})
 
 
 def check_content(

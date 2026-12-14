@@ -17,8 +17,8 @@ from kerkov.core.mcp.elicitation import (
     ElicitationRequest,
     ElicitationResponse,
     Elicitor,
-    answer_field,
-    check_content,
+    check_field,
+    coerce_answer,
 )
 from kerkov.web.runtime.events import WebEventBus
 
@@ -150,23 +150,43 @@ def _field(item: ElicitationField) -> Dict[str, Any]:
 def _read_answers(
     request: ElicitationRequest, answers: Any
 ) -> Tuple[Dict[str, Any], Dict[str, str]]:
-    """Typed content and the problem per field, checked exactly as the CLI does."""
+    """Typed content and the problem per field, under the request's own limits."""
     given: Mapping[str, Any] = answers if isinstance(answers, dict) else {}
     content: Dict[str, Any] = {}
     errors: Dict[str, str] = {}
     for item in request.fields:
-        raw = given.get(item.name, [] if item.kind == "choices" else "")
-        if item.kind == "choices":
-            value, problem = _read_choices(request, item, raw)
-        elif isinstance(raw, str) and len(raw) <= MAX_ANSWER_CHARS:
-            value, problem = answer_field(request, item, raw)
+        if item.name in given:
+            value, problem = _read_answer(request, item, given[item.name])
+        elif item.required and item.default is None:
+            value, problem = None, f"{item.label} is required"
         else:
-            value, problem = None, "that answer is too long or not text"
+            value, problem = item.default, None
         if problem:
             errors[item.name] = problem
         elif value is not None:
             content[item.name] = value
     return content, errors
+
+
+def _read_answer(
+    request: ElicitationRequest, item: ElicitationField, raw: Any
+) -> Tuple[Any, Optional[str]]:
+    # The form shows defaults already filled in, so a blank answer is one the
+    # operator cleared; `answer_field` would put the default back.
+    if item.kind == "choices":
+        return _read_choices(request, item, raw)
+    if not isinstance(raw, str) or len(raw) > MAX_ANSWER_CHARS:
+        return None, "that answer is too long or not text"
+    if item.kind == "choice" and raw:
+        # The option's own value: the CLI's menu numbers would misread "2".
+        if raw not in item.choices:
+            return None, "pick one of the listed options"
+        value, problem = raw, None
+    else:
+        value, problem = coerce_answer(item, raw)
+    if problem is None and value is not None:
+        problem = check_field(request, item, value)
+    return value, problem
 
 
 def _read_choices(
@@ -175,10 +195,8 @@ def _read_choices(
     # A list, not the CLI's comma-separated text: a choice may contain commas.
     if not isinstance(raw, list) or any(value not in item.choices for value in raw):
         return None, "pick from the listed options"
-    if not raw:
-        if item.required and item.default is None:
-            return None, f"{item.label} is required"
-        return item.default, None
-    spec = request.schema.get("properties", {}).get(item.name, {})
-    single = {"type": "object", "properties": {item.name: spec}}
-    return raw, check_content(single, {item.name: raw})
+    problem = check_field(request, item, raw)
+    if problem and not raw and not item.required and item.default is None:
+        # Nothing was ticked to begin with, so the optional field was skipped.
+        return None, None
+    return raw, problem

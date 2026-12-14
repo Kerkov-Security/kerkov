@@ -98,6 +98,35 @@ def test_a_form_is_answered_with_masked_secrets(dashboard: Page) -> None:
     expect(page.locator("#approval-tray")).to_be_hidden()
 
 
+def test_unticking_a_default_sends_an_empty_list(dashboard: Page) -> None:
+    emit(
+        dashboard,
+        "elicitation.request",
+        {
+            "elicitation_id": "e1",
+            "server": "demo",
+            "mode": "form",
+            "message": "Which checks?",
+            "fields": [
+                _field(
+                    "checks",
+                    "choices",
+                    default=["tls"],
+                    choices=[{"value": "tls", "label": "TLS"}],
+                )
+            ],
+        },
+    )
+    card = dashboard.locator(".elicitation")
+    expect(card.get_by_label("TLS")).to_be_checked()
+
+    card.get_by_label("TLS").uncheck()
+    card.get_by_role("button", name="Send answer").click()
+
+    (reply,) = sent(dashboard, "elicitation.response")
+    assert reply["answers"] == {"checks": []}
+
+
 @pytest.mark.parametrize(
     "button, action", [("Decline", "decline"), ("Cancel", "cancel")]
 )
