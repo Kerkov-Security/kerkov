@@ -9,10 +9,10 @@
     <script src="{% static 'console/theme.js' %}?v=2"></script>
     <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=14">
     <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=1">
-    <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=4">
+    <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=4">
     <link rel="stylesheet" href="{% static 'console/agents.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=9">
+    <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=7">
     <script src="{% static 'console/agents.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/resource-profile.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=18">
@@ -21,10 +21,10 @@
     <script src="{% static 'console/compliance-fixes.js' %}?v=1" defer></script>
     <script src="{% static 'console/host-compliance.js' %}?v=30" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
-    <script src="{% static 'console/inventory.js' %}?v=19" defer></script>
+    <script src="{% static 'console/inventory.js' %}?v=20" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=4" defer></script>
     <script src="{% static 'console/providers.js' %}?v=2" defer></script>
-    <script src="{% static 'console/network-map.js' %}?v=10" defer></script>
+    <script src="{% static 'console/network-map.js' %}?v=8" defer></script>
     <link rel="stylesheet" href="{% static 'console/engagements.css' %}?v=6">
     <script src="{% static 'console/engagements.js' %}?v=5" defer></script>
     <link rel="stylesheet" href="{% static 'console/scripts.css' %}?v=2">
@@ -34,12 +34,12 @@
     <script src="{% static 'console/browser.js' %}?v=4" defer></script>
     <script src="{% static 'console/command-suggestions.js' %}?v=3" defer></script>
     <script src="{% static 'console/htb.js' %}?v=2" defer></script>
-    <link rel="stylesheet" href="{% static 'console/proving-ground.css' %}?v=8">
-    <script src="{% static 'console/lab-controls.js' %}?v=7" defer></script>
-    <script src="{% static 'console/proving-ground.js' %}?v=7" defer></script>
+    <link rel="stylesheet" href="{% static 'console/proving-ground.css' %}?v=10">
+    <script src="{% static 'console/lab-controls.js' %}?v=9" defer></script>
+    <script src="{% static 'console/proving-ground.js' %}?v=8" defer></script>
     <link rel="stylesheet" href="{% static 'console/mcp.css' %}?v=2">
     <script src="{% static 'console/mcp.js' %}?v=3" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=46" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=47" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -166,7 +166,7 @@
           <section id="proving-ground-view" class="workflow-view" role="tabpanel" aria-labelledby="proving-ground-tab" hidden>
             <header class="workflow-heading">
               <h2 class="view-title">Proving Ground</h2>
-              <p>Choose a catalog entry to set up a private lab, or add one you already run.</p>
+              <p>Set up a private lab from a catalog or add one you already run.</p>
             </header>
             {% include "console/proving-ground.html" %}
             <div class="workflow-links">
@@ -607,7 +607,6 @@
           <section id="inventory-view" class="inventory-view" role="tabpanel" aria-labelledby="inventory-tab" hidden>
             <header class="inventory-header" id="inventory-header">
               <div><h2 class="view-title">Assets &amp; targets</h2><p>Saved to this engagement. Shared with its agents.</p></div>
-              {% include "console/inventory-sync.html" %}
               <button id="inventory-add" class="inventory-button inventory-primary" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg> Add resource</button>
             </header>
             <p id="inventory-status" class="inventory-status" role="status" aria-live="polite">Connecting to inventory…</p>
@@ -722,7 +721,6 @@
               <div class="network-actions">
                 <button id="network-add-resource" class="inventory-button inventory-primary" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg> Add resource</button>
                 <button id="network-refresh" class="inventory-button" type="button" title="Refresh network map" aria-label="Refresh network map"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg><span>Refresh</span></button>
-                {% include "console/inventory-sync.html" %}
               </div>
             </div>
             <p id="network-status" class="network-status" role="status" aria-live="polite">Connecting to network map…</p>

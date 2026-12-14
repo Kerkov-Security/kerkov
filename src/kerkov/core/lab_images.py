@@ -16,23 +16,25 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import IO
+from typing import IO, Any, TypeVar
 from zoneinfo import available_timezones
 
 import httpx
 import yaml  # type: ignore[import-untyped]
 from bs4 import BeautifulSoup
 
-from kerkov.core.lab_cache import MAX_DOWNLOAD, cached_archive, disk_work, release_files
 from kerkov.core.lab_catalog import fetch_catalog
+from kerkov.core.lab_diagnostics import MAX_PORTS
 from kerkov.core.lab_power import LabPowerError
 from kerkov.core.vulhub.catalog import LAB_PATH, Lab
 from kerkov.core.vulnhub.catalog import ENTRY, ORIGIN, Machine, _machine
 
 Progress = Callable[[str], None]
+_T = TypeVar("_T")
+MAX_DOWNLOAD = 4 * 1024**3
 MAX_DISK = 16 * 1024**3
 CHUNK = 1024**2
-INVALID_PACKAGE = "Kerkov could not read this OVA or ZIP safely. Try another release or add an existing VM."
+INVALID_PACKAGE = "Kerkov could not read this OVA or ZIP safely. Try another release."
 UNSUPPORTED_DISK = (
     "Kerkov could not verify a standalone VDI or sparse VMDK disk. "
     "Split disks, parent images and external devices require manual setup."
@@ -48,6 +50,37 @@ class UnsupportedLab(LabPowerError):
 class DockerImage:
     reference: str
     timezone: str | None = None
+    ports: tuple[int, ...] = ()
+
+
+def _tcp_ports(service: dict[str, object]) -> tuple[int, ...]:
+    """Keep literal TCP targets only. The manifest cannot select host bindings."""
+    ports: set[int] = set()
+    for key in ("ports", "expose"):
+        entries = service.get(key)
+        if not isinstance(entries, list):
+            continue
+        for item in entries:
+            if key == "ports" and isinstance(item, dict):
+                if item.get("protocol", "tcp") != "tcp":
+                    continue
+                item = item.get("target")
+            if isinstance(item, str):
+                match = re.fullmatch(
+                    r"(?:(?:(?:[0-9.]+|\[[0-9a-fA-F:]+\]):)?[0-9]{1,5}:)?"
+                    r"([1-9][0-9]{0,4})(?:/tcp)?",
+                    item,
+                )
+                if not match:
+                    continue
+                item = int(match[1])
+            if type(item) is int and 1 <= item <= 65535:
+                ports.add(item)
+                if len(ports) == MAX_PORTS:
+                    break
+        if len(ports) == MAX_PORTS:
+            break
+    return tuple(sorted(ports))
 
 
 class _ComposeLoader(yaml.SafeLoader):
@@ -102,7 +135,7 @@ def catalog_tag(entry: Machine | Lab) -> str:
 
 
 def _image(data: bytes) -> DockerImage:
-    # Never run Compose. Only a validated image reference and literal TZ pass through.
+    # Never run Compose. Extract only the supported literal settings.
     if len(data) > 64 * 1024:
         raise UnsupportedLab("The Compose file exceeds the 64 KiB setup limit.")
     try:
@@ -132,9 +165,9 @@ def _image(data: bytes) -> DockerImage:
     if not isinstance(service, dict):
         raise UnsupportedLab(INVALID_MANIFEST)
     if "build" in service:
-        raise UnsupportedLab("This lab requires an image build. Add an existing lab.")
+        raise UnsupportedLab("This lab requires an image build.")
     if "volumes" in service or "volumes_from" in service:
-        raise UnsupportedLab("This lab requires volume mounts. Add an existing lab.")
+        raise UnsupportedLab("This lab requires volume mounts.")
     if set(service) - {"image", "ports", "expose", "restart", "environment"}:
         raise UnsupportedLab("This lab uses unsupported Compose service settings.")
     image = service.get("image")
@@ -146,7 +179,7 @@ def _image(data: bytes) -> DockerImage:
             "Automatic setup requires a prebuilt vulhub/ image with a tag or digest."
         )
     timezone = _timezone(service["environment"]) if "environment" in service else None
-    return DockerImage("docker.io/" + image, timezone)
+    return DockerImage("docker.io/" + image, timezone, _tcp_ports(service))
 
 
 async def docker_image(entry: Lab) -> DockerImage:
@@ -169,7 +202,18 @@ def _mirror(entry: Machine, data: bytes) -> tuple[str, str, str]:
         raise LabPowerError("The release changed. Reopen the catalog and try again.")
     links = BeautifulSoup(data, "lxml").select("a[href]")
     choices = set()
-    for name, algorithm, digest in release_files(current):
+    for file in entry.files:
+        name = file.get("Filename", "")
+        if not re.fullmatch(
+            r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,159}\.(?:ova|zip)", name, re.I
+        ):
+            continue
+        algorithm = "SHA256" if file.get("SHA256") else "SHA1"
+        digest = file.get(algorithm, "").lower()
+        if len(digest) != (64 if algorithm == "SHA256" else 40) or not re.fullmatch(
+            r"[a-f0-9]+", digest
+        ):
+            continue
         for link in links:
             url = str(link["href"])
             if re.fullmatch(
@@ -177,7 +221,7 @@ def _mirror(entry: Machine, data: bytes) -> tuple[str, str, str]:
                 + re.escape(name),
                 url,
             ):
-                choices.add((url, algorithm, digest))
+                choices.add((url, algorithm.lower(), digest))
     if not choices:
         raise LabPowerError(
             "This release has no matching VulnHub OVA or ZIP mirror with a "
@@ -186,9 +230,19 @@ def _mirror(entry: Machine, data: bytes) -> tuple[str, str, str]:
     if len(choices) > 1:
         raise LabPowerError(
             "This release has multiple matching downloads. Choose a single-image "
-            "release or add an existing VM."
+            "release."
         )
     return choices.pop()
+
+
+async def _disk_work(function: Callable[..., _T], *args: Any) -> _T:
+    """Keep temporary files alive until their worker has finished."""
+    task = asyncio.create_task(asyncio.to_thread(function, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.gather(task, return_exceptions=True)
+        raise
 
 
 async def _download(
@@ -222,18 +276,18 @@ async def _download(
                 )
             stack = ExitStack()
             try:
-                output = await disk_work(start_file, stack)
+                output = await _disk_work(start_file, stack)
                 async for chunk in response.aiter_raw(CHUNK):
                     size += len(chunk)
                     if size > limit:
                         raise LabPowerError(
                             "The VM download is too large for automatic setup."
                         )
-                    await disk_work(write_chunk, chunk)
+                    await _disk_work(write_chunk, chunk)
                     if size % (32 * CHUNK) == 0:
                         report(f"Downloading VM · {size // CHUNK} MiB received")
             finally:
-                await disk_work(stack.close)
+                await _disk_work(stack.close)
     if not size or not hmac.compare_digest(checksum.hexdigest(), expected):
         raise LabPowerError("VM checksum mismatch. Nothing was imported.")
 
@@ -341,11 +395,11 @@ def _check_zip_directory(archive: Path) -> None:
         raise LabPowerError(INVALID_PACKAGE)
 
 
-def _appliance_disk(archive: Path, directory: Path | None = None) -> Path:
+def _appliance_disk(archive: Path) -> Path:
     """Copy one disk to a fixed filename. Never import the guest's host settings."""
     if archive.resolve() != archive:
         raise LabPowerError("The VulnHub archive location changed.")
-    directory = directory or archive.parent
+    directory = archive.parent
     if archive.suffix == ".zip":
         _check_zip_directory(archive)
         with zipfile.ZipFile(archive) as package:
@@ -390,9 +444,7 @@ def _appliance_disk(archive: Path, directory: Path | None = None) -> Path:
             suffix = Path(member.name).suffix.lower()
             if suffix in (".vdi", ".vmdk"):
                 if found:
-                    raise LabPowerError(
-                        "This OVA contains multiple disks. Add an existing VM."
-                    )
+                    raise LabPowerError("This OVA contains multiple disks.")
                 found = directory / ("disk" + suffix)
                 _copy(stream, member.size, found)
             elif suffix in (".ovf", ".mf", ".cert") and member.size < 4 * CHUNK:
@@ -408,30 +460,17 @@ def _appliance_disk(archive: Path, directory: Path | None = None) -> Path:
     return found
 
 
-async def vm_mirror(entry: Machine) -> tuple[str, str, str]:
-    """Check the selected release before opening an installer or downloading a disk."""
+async def vm_disk(entry: Machine, directory: Path, report: Progress) -> Path:
+    """Download and verify the selected release in the VM's temporary directory."""
     catalog_tag(entry)
     try:
         data = await fetch_catalog(ORIGIN + entry.path)
-        return await asyncio.to_thread(_mirror, entry, data)
-    except LabPowerError:
-        raise
-    except (httpx.HTTPError, TimeoutError, ValueError):
-        raise LabPowerError(
-            "Could not check the VulnHub release. Reopen the catalog and try again."
-        ) from None
-
-
-async def vm_disk(
-    entry: Machine, mirror: tuple[str, str, str], directory: Path, report: Progress
-) -> Path:
-    async def download(target: Path) -> None:
-        await _download(*mirror, target, report)
-
-    try:
-        async with cached_archive(entry, mirror, report, download) as archive:
-            report("Checksum matched. Preparing the virtual disk…")
-            return await disk_work(_appliance_disk, archive, directory)
+        mirror = await asyncio.to_thread(_mirror, entry, data)
+        archive = directory / ("archive" + Path(mirror[0]).suffix.lower())
+        report("Downloading the VM from VulnHub…")
+        await _download(*mirror, archive, report)
+        report("Checksum matched. Preparing the virtual disk…")
+        return await _disk_work(_appliance_disk, archive)
     except LabPowerError:
         raise
     except (httpx.HTTPError, TimeoutError):

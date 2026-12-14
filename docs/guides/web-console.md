@@ -203,144 +203,9 @@ checks whether HTB still accepts it.
 
 ## Proving Ground
 
-Open **Workflows → Proving Ground** to browse two catalogs, set up a private
-lab or control an existing one. Each catalog loads only when you browse it.
-Browsing leaves the machines alone and does not change the CTF objective.
-
-### Set up and start a new lab
-
-Choose **Browse machines** or **Browse labs** and open an entry. For a new
-container lab, Kerkov checks the configuration and Docker availability
-before offering setup. If the check fails, choose **Check again** to retry
-without starting anything. If the configuration is unsupported, the page
-explains why. You can still [register an existing lab](#my-labs).
-
-Review the setup panel before starting. It shows the platform running
-Kerkov and the network a new lab will use. Each new VM gets a dedicated
-VirtualBox internal network. Each new container gets a Docker internal
-bridge without published host ports. The platform label describes the
-server process, so a Windows browser can show **WSL** when the server runs
-there. It does not identify the machine hosting the Docker engine.
-
-Choose **Set up & Start** to download and run third-party software on the
-computer hosting Kerkov. Only run images you trust. Use a dedicated lab
-host with adequate disk space. The server needs `KB_ENABLED` and
-`EXECUTION_ENABLED`.
-
-On Windows, **Start Docker & set up** opens Docker Desktop if it is closed
-and waits up to two minutes for the local engine. If Docker Desktop is
-missing, **Install Docker & set up** opens WinGet for `Docker.DockerDesktop`.
-VM setup also uses WinGet for a missing `Oracle.VirtualBox`. Review any installer,
-license and administrator prompts on the computer running Kerkov. Kerkov
-checks the installed program and continues automatically. If Windows
-requires a restart, restart and retry setup. On other hosts, or if WinGet
-is unavailable, install the runtime first.
-
-The server uses the local Docker connection selected in its own environment.
-Windows Python normally uses a named pipe. Linux Python in WSL normally uses
-a Unix socket. With Docker Desktop's WSL integration, both can reach the same
-engine. Opening the console in another browser does not change that connection.
-
-Keep the tab connected. **My Labs** shows setup progress and offers
-**Cancel setup**. If setup fails, read the reason and choose **Retry setup**.
-If the search results have changed, reopen the entry to check it again.
-The message stays in this session until you dismiss it, replace it with
-a new attempt or switch engagements. Only successful setup adds the target
-to the inventory and network map. Its row in **My Labs** shows the private
-IP, power controls and **Map ↗**.
-
-Once the runtime reports **Running**, choose **Local access** in the
-completion notice or on the lab's row. **Copy name** copies the exact
-runtime name, which can differ from the catalog title.
-
-- In VirtualBox Manager, select the named VM and choose **Show** to view its console.
-- In Docker Desktop, open **Containers** and select the named container.
-  If you use another Docker client, select the same local engine as Kerkov.
-
-These steps use the runtime's local management interface. Opening the
-instructions does not change the network or give the runner a connection
-to guest services. Check **Direct runner access** separately.
-
-An open manual draft stays intact. **Resume draft** brings it back into
-view. If you cancel while VirtualBox is cloning a disk, Kerkov waits for
-the copy to finish before removing the partial lab.
-Canceling lab setup leaves any installed runtime in place. Check for a
-separate Windows installer window if you cancel during installation.
-
-- **VirtualBox 7** supports DHCP guests in selected VulnHub OVA and ZIP
-  releases with one standalone VDI or sparse VMDK disk. The download limit
-  is 4 GiB and the extracted disk file limit is 16 GiB. Kerkov checks the
-  published transfer checksum and clones the disk into a writable VDI.
-  This includes read-only stream-optimized VMDKs in VirtualBox exports.
-  Kerkov creates a new headless VM with 2 CPUs and
-  2 GiB RAM, and reserves its IP on a dedicated internal network. **My Labs**
-  shows the DHCP reservation as soon as VirtualBox starts the VM. A guest
-  can receive that address without an entry in the VirtualBox lease database.
-  Check the guest console in VirtualBox to confirm that the OS finished
-  booting. A VM that needs special firmware, drivers or network settings may
-  need manual setup.
-- **Docker** supports one service with a prebuilt `vulhub/` image identified
-  by a tag or digest. Setup reads and validates the manifest again. It
-  allows a single literal time zone such as `TZ=Asia/Shanghai` or `TZ: UTC`
-  and rejects variable substitution, other environment settings, builds
-  and mounts. Kerkov creates an internal bridge, starts the container with
-  no published ports and checks the assigned IP. It never runs the Compose
-  file or applies its port mappings.
-  For the Vulhub ActiveMQ 5.17.3 image, Kerkov uses Docker's init
-  process to forward shutdown signals. When the image includes OpenJDK
-  11.0.16, Kerkov also sets JVM sizing explicitly to work around a startup
-  failure on some cgroup v2 hosts. Docker still enforces 2 CPUs and 2 GiB RAM.
-
-After starting a managed container, stay in **Proving Ground** or **Network
-map** for a status check after 15 seconds, even with **Auto-sync** off.
-If the container exits with an error, check **My Labs** for its exit code
-and Docker for the logs. **Start** reuses the saved container. To apply new
-setup options to an older lab, save any work you need before removing it
-and setting it up again.
-
-**My Labs** and the **Network map** details show power, network attachment
-and **Direct runner access** separately. The runner here is the computer
-running the Kerkov server. **Running** means that the runtime reports the
-machine is on. A reserved IP does not guarantee that the guest has booted
-or that a service is ready.
-
-- A VM with only a VirtualBox internal adapter has no direct connection to
-  the host. On Windows, Docker Desktop keeps an internal bridge inside its
-  own VM. With no ports published, the host has no direct access to the lab.
-  Restarting a machine leaves its network settings in place.
-- **Unverified** means that local settings alone cannot establish access.
-  For example, an internal Docker bridge on a native Linux engine can behave
-  differently from Docker Desktop. A group of containers can also use
-  different networks. Kerkov does not contact guests or test their ports
-  when you refresh status.
-
-An internal network alone cannot guarantee that a third-party image is safe. See the
-[Docker internal network behavior](https://docs.docker.com/reference/cli/docker/network/create/#network-internal-mode---internal)
-and [VirtualBox networking guide](https://docs.oracle.com/en/virtualization/virtualbox/7.1/user/networkingdetails.html).
-
-To retire a lab created here, click **Stop**, wait for **Stopped**, then
-choose **Remove** and confirm. This permanently removes the managed VM and
-disk or container and its anonymous volumes, its private network setup and
-its inventory row. Docker may keep the downloaded image. Manually linked
-machines have **Unlink** instead.
-
-If VirtualBox saved the VM's memory, **My Labs** shows **Saved** and offers
-**Resume**. The guest is inactive until resumed. To retire a saved VM you
-own, choose **Remove** and confirm **Discard saved state and remove VM**.
-This permanently deletes both the saved session and the VM disk. If Kerkov
-cannot verify the saved file or finds additional snapshots, review the VM
-in VirtualBox.
-
-If Docker shows another container on the managed network, removal pauses.
-After that container leaves the network, try again. If a previous attempt
-already removed the lab container, **Retry removal** can finish removing
-the private network and its inventory entry.
-
-If removal stops after VirtualBox unregisters a VM, refresh **My Labs**
-and choose **Retry removal**. Kerkov checks the remaining disk and settings
-against the files it recorded before unregistering the VM. It leaves
-replaced files and unrelated disks alone. A VM that disappeared outside
-this removal process must be checked in VirtualBox.
+Open **Workflows → Proving Ground** to browse two catalogs and track local
+labs independently of the CTF objective. Each catalog loads only when you
+choose to browse it. Browsing alone leaves machines unchanged.
 
 ### Virtual Machines · VulnHub
 
@@ -349,36 +214,6 @@ Search by name or author, then choose a machine for its OS, format, DHCP
 setting and any published file sizes and checksums. **View on VulnHub** opens
 the original page, which may include spoilers. Kerkov leaves walkthroughs
 and release descriptions out of the console.
-
-#### Reuse a VM or create a fresh copy
-
-Opening a release checks for local VMs that Kerkov created for that release
-in other engagements. If there are several, select one by its private IP and
-power state.
-
-- **Use existing VM** links the selected machine to this engagement without
-  downloading anything or changing its power state. Both engagements share
-  the same disk and power controls. Changes in the guest are visible to
-  anyone using that VM. **Unlink** drops this connection. Only the original
-  engagement can remove the VM, which would leave other links unavailable.
-- **Create fresh copy** builds a separate VM with its own writable disk.
-  If there are no existing machines, **Set up & Start** creates the first
-  one. An engagement that already has this release linked can use its
-  **My Labs** controls.
-
-#### VM download cache
-
-Kerkov keeps the original OVA or ZIP under
-`~/.kerkov/cache/vulnhub/<release-id>/` for other engagements on the same
-server account. Setup checks the online release details, then verifies the
-cached archive against the published checksum before extracting it. A missing
-or mismatched archive requires another download. Existing VM disks under
-`~/.kerkov/labs/` can contain changes, so they never seed a fresh copy.
-
-**VM download cache** shows the archive count and disk usage.
-**Clear cache** asks for confirmation and removes the shared downloads and
-metadata. Installed machines, saved states and inventory records remain intact.
-If setup is using the cache, wait for it to finish before clearing it.
 
 Browsing sends search text and page or entry requests to
 [www.vulnhub.com](https://www.vulnhub.com/) from the Kerkov server. Avoid
@@ -397,14 +232,52 @@ from GitHub and caches the metadata for 15 minutes per connection. If a refresh
 fails, Kerkov keeps the previous index and retries on the first search after a
 minute. Search terms stay on the Kerkov server.
 
-With execution enabled, opening a new lab's details sends its catalog
-path to GitHub to fetch the public Compose file. If the file passes
-validation, Kerkov checks the local Docker engine version. The check
-never installs software, starts Docker Desktop or pulls a container image.
+### Start and connect to a lab
+
+Use a computer with VirtualBox 7 or a running local Docker engine. Enable
+`KB_ENABLED` and `EXECUTION_ENABLED`. Only run third-party images you trust.
+
+1. Open a catalog entry and choose **Set up & Start**. Kerkov downloads
+   the image, starts the lab and saves its private IP in this engagement.
+   Keep the tab open until setup finishes, or choose **Cancel setup**.
+2. Find the lab in **My Labs**. Use **Copy address** to copy the address
+   that works from the Kerkov server. **Running** describes power only.
+   Guest services may still be starting. **Refresh status** checks local
+   network settings without sending traffic to the guest.
+3. Choose **Stop** and later **Start** to reuse the installation. On a VM,
+   Stop requests a graceful shutdown. **Resume** restores a saved VM.
+   **Remove** deletes the stopped machine, its managed disk or anonymous
+   volumes, its private network and its inventory entry. Removing a saved
+   VM also discards its memory after confirmation.
+
+**VirtualBox** supports selected DHCP-enabled VulnHub OVA and ZIP releases
+with a single VDI or sparse VMDK disk. Kerkov verifies the published
+checksum, clones the disk, and reserves the guest IP on a dedicated
+host-only adapter. The guest can reach services listening on that host
+interface. Keep host routing and network sharing off. Older VMs created
+on internal-only networks keep their original settings.
+
+**Docker** supports one prebuilt `vulhub/` service without builds, mounts
+or custom environment settings apart from a literal time zone. Kerkov
+creates an internal bridge and uses the private IP when the server has a
+direct route. It reads TCP targets from the image and manifest without
+executing Compose or publishing its host ports.
+
+When the IP is inaccessible, as on Docker Desktop, Kerkov opens local
+forwards for up to 16 declared TCP ports. For **Container TCP 80 via
+127.0.0.1:49152**, use `127.0.0.1:49152` on the Kerkov server. Kerkov
+also includes current endpoints in chat context. Use **Connect** with
+a known container TCP port if none were declared, or **Add port** to
+forward another service. **Disconnect** closes the forwards. They also
+close on session exit or engagement switch. Choose **Connect** with a
+blank field to restore declared ports and check the new addresses.
+
+The terminal uses the same runtime. Use `/help lab` for syntax and
+`/lab list` for managed labs and their addresses.
 
 ### My Labs
 
-For a lab you already run, choose **Add local VM to engagement** or **Add local lab to engagement** from
+For inventory tracking only, choose **Add local VM to engagement** or **Add local lab to engagement** from
 a catalog entry. To skip the catalog, choose **Add existing VM** or
 **Add existing lab**. In **Assets & targets**, enter the address of your
 isolated environment, review the name and role, choose progress and add
@@ -427,56 +300,6 @@ or `vulhub` for a container lab. Entries added from a catalog also carry
 objective unchanged. The terminal command
 [`/vulnhub list`](../reference/slash-commands.md#vulnhub-labs) shows VulnHub
 VMs only.
-
-### Starting and stopping a saved lab
-
-Labs created with **Set up & Start** are already linked. When a lab is
-stopped, **Start** on its catalog page or in **My Labs** reuses the saved
-machine without downloading a second copy. For a manually
-registered lab in **My Labs**, link the saved row to existing machines on
-the computer running the Kerkov server.
-
-1. Choose **Link Docker** for a container lab or **Link VirtualBox** for a VM.
-2. Select the containers that belong to the lab (up to 16), or one registered
-   VirtualBox VM. Check the names and IDs, then choose **Link selected**.
-3. Click **Start** or **Stop** on the row. Kerkov checks the power state
-   again after the request. A partly running group offers both actions.
-   **Refresh status** checks for changes made outside Kerkov.
-
-The **Map ↗** shortcut on a running lab opens its saved address in
-**Network map**. The card shows **LAB RUNNING** or **LAB PARTIAL** for a
-partly running group. Selecting it shows the linked machine names and
-the latest local network status. When
-you stop or unlink the lab, the running label clears. Saved resources and
-connection records remain in the engagement.
-
-Turn on **Auto-sync** in **My Labs**, **Assets & targets** or **Network map**
-to refresh this engagement's inventory every 15 seconds. The same switch
-applies to all three views for this browser session. Proving Ground and the
-map also refresh linked machine states. Sync pauses in other views, in a
-hidden tab and during edits or pending operations. It never imports other
-machines or changes their power state.
-
-VirtualBox starts the VM headlessly. **Stop** requests a graceful shutdown.
-The console checks for up to three minutes while the guest stops its services.
-If the guest is still running, check it in VirtualBox. Docker controls
-use the local Docker socket or named pipe. Containers configured to remove
-themselves when stopped are unavailable. A running machine may still be
-starting its services.
-
-For manually linked labs, **Unlink** removes only the association. Closing the console, switching
-engagements and changing progress leave the machines alone. The link survives
-resume. If you change the address or catalog identity, or recreate a container,
-link the correct machine again.
-
-Controls require `EXECUTION_ENABLED=true` on the server. On Windows,
-**Start** can also reopen Docker Desktop or install a missing runtime
-through WinGet. It reuses the linked machine IDs. It cannot restore a
-deleted VM, container or disk. Browsing, refreshing status and auto-sync
-never install or launch a runtime. On other hosts, make sure the server
-user can access the local Docker daemon or run `VBoxManage` and see the
-registered VM. If one runtime is unavailable you can still use the other,
-browse catalogs and edit your notes.
 
 ## Approval mode
 
@@ -1038,11 +861,9 @@ last-known running/stopped/removed state, readiness basis, timestamp, and log
 artifact path. Saved endpoints link to their resource profiles for context,
 findings, and **Investigate**.
 Port mappings are not access routes and do not create observed-route arrows.
-The Docker lifecycle tool updates recorded container and port observations
-during startup, status or shutdown. Run its status action again to update
-those observations after external changes. [My Labs](#starting-and-stopping-a-saved-lab)
-also shows live power state on the saved host card. That indicator uses the
-linked machine IDs and makes no claim about ports, services or connectivity.
+Docker state refreshes when the lifecycle tool runs startup, status, or shutdown;
+changes made outside Kerkov require a new status call. Existing labs started
+before this feature need a status call in their engagement to populate the map.
 
 
 The **Network map** tab groups saved URLs and domains by their exact normalized

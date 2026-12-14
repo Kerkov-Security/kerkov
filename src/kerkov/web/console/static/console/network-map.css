@@ -205,8 +205,6 @@
 .network-node-name { fill: var(--text); font: 500 12px Arial, Helvetica, sans-serif; pointer-events: none; }
 .network-node-value { fill: var(--muted); font: 10px var(--mono); pointer-events: none; }
 .network-node-kind { fill: var(--muted); font: 9px var(--mono); letter-spacing: 0.09em; text-transform: uppercase; pointer-events: none; }
-.network-node[data-lab-state="running"] .network-node-kind { fill: var(--success); }
-.network-node[data-lab-state="mixed"] .network-node-kind { fill: var(--warning); }
 .network-node .network-role-asset { fill: var(--success); }
 .network-node .network-role-target { fill: var(--warning); }
 .network-node text.network-role-asset, .network-node text.network-role-target { font: 9px var(--mono); pointer-events: none; }
@@ -306,17 +304,6 @@
 .network-connection { display: block; width: 100%; margin: 0 0 7px; padding: 10px; border: 1px solid var(--soft-line); border-radius: 4px; background: var(--bg); color: var(--text); text-align: left; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 button.network-connection:hover { border-color: var(--accent); background: var(--accent-tint); }
 .network-connection > strong { display: block; font-weight: 500; }
-.network-connection .lab-connectivity {
-  display: grid;
-  gap: 4px;
-  border-top: 1px solid var(--soft-line);
-  padding-top: 8px;
-  margin-top: 8px;
-  font-size: 11px;
-}
-.network-connection .lab-connectivity > span { display: flex; justify-content: space-between; }
-.network-connection .lab-network-detail { margin-top: 3px; }
-.network-connection .lab-network-detail:empty { display: none; }
 .network-connection > span { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; }
 .network-connection-link, .network-neighbor { display: block; width: 100%; }
 .network-connection-link { margin-bottom: 5px; color: var(--muted); font-size: 10px; }

@@ -34,6 +34,8 @@ def test_vm_mirror_matches_the_selected_release_and_checksum():
     data = _release()
     entry = _machine(PATH, data)
     assert images._mirror(entry, data) == (LINK, "sha1", "a" * 40)
+    both = data.replace(b"</ul>", b"<li>SHA256: " + b"B" * 64 + b"</li></ul>")
+    assert images._mirror(_machine(PATH, both), both) == (LINK, "sha256", "b" * 64)
     for url in (
         LINK.replace("https:", "http:"),
         LINK.replace("vulnhub.com", "vulnhub.com.invalid"),
@@ -47,12 +49,12 @@ def test_vm_mirror_matches_the_selected_release_and_checksum():
         images._mirror(replace(entry, files=[]), data)
 
 
-def test_docker_uses_only_the_image_from_an_eligible_manifest():
+def test_docker_keeps_the_image_and_only_the_target_side_of_port_mappings():
     data = b"version: '2'\nservices:\n  app:\n    image: vulhub/demo:1.0\n    ports: ['8080:80']"
     with patch.object(images, "fetch_catalog", AsyncMock(return_value=data)) as fetch:
         entry = Lab("example/test", "Lab", "Demo", [], [])
         assert asyncio.run(images.docker_image(entry)) == images.DockerImage(
-            "docker.io/vulhub/demo:1.0"
+            "docker.io/vulhub/demo:1.0", ports=(80,)
         )
         fetch.assert_awaited_once_with(
             "https://raw.githubusercontent.com/vulhub/vulhub/master/example/test/docker-compose.yml"
@@ -60,6 +62,30 @@ def test_docker_uses_only_the_image_from_an_eligible_manifest():
         with pytest.raises(LabPowerError):
             asyncio.run(images.docker_image(replace(entry, path="../test")))
         assert fetch.await_count == 1
+
+
+def test_only_bounded_literal_tcp_targets_are_kept():
+    data = b"""
+services:
+  app:
+    image: vulhub/demo:1
+    ports:
+      - "127.0.0.1:8080:80/tcp"
+      - "0.0.0.0:8443:443"
+      - "[::1]:443:443"
+      - "9000:80"
+      - {target: 8081, published: 7001, host_ip: "anything"}
+      - {target: 123, protocol: udp}
+      - {target: false}
+      - "${INPUT}:1234"
+      - "1000-1010:1000-1010"
+      - "5000:5000/udp"
+      - "80 --privileged"
+    expose: [8082, 0, 65536, "7070/tcp", "5000/udp"]
+"""
+    image = images._image(data)
+    assert image.ports == (80, 443, 7070, 8081, 8082)
+    assert len(images._tcp_ports({"ports": list(range(1, 100))})) == 16
 
 
 @pytest.mark.parametrize(
@@ -232,12 +258,12 @@ def test_virtualbox_stream_export_is_verified_and_kept_read_only(tmp_path, monke
     )
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     entry = _machine(PATH, data)
-    mirror = asyncio.run(images.vm_mirror(entry))
     progress = []
-    target = asyncio.run(images.vm_disk(entry, mirror, tmp_path, progress.append))
+    target = asyncio.run(images.vm_disk(entry, tmp_path, progress.append))
     assert "Checksum matched" in progress[-1]
     assert target.name == "disk.vmdk"
     assert target.read_bytes() == disk
+    assert {path.name for path in tmp_path.iterdir()} == {"disk.vmdk", "archive.ova"}
 
 
 @pytest.mark.parametrize(

@@ -15,43 +15,15 @@
   <div id="{{ prefix }}-detail" hidden>
     <button class="inventory-link" id="{{ prefix }}-back">← Back to results</button>
     <h3 id="{{ prefix }}-name" tabindex="-1"></h3>
-    {% if source == "VulnHub" %}
-      <div id="vh-reuse-panel" class="lab-launch" hidden>
-        <div>
-          <strong>Existing VirtualBox VM</strong>
-          <p id="vh-reuse-help">Link without starting the VM. All linked engagements share its disk and power state. Only the original engagement can remove it.</p>
-        </div>
-        <select id="vh-candidates" aria-label="VM address and power state"></select>
-        <button type="button" class="inventory-button inventory-primary" id="vh-reuse" aria-describedby="vh-reuse-help" disabled>Use existing VM</button>
-      </div>
-    {% endif %}
-    <div class="lab-launch">
-      <div role="status" aria-atomic="true">
-        <strong>{% if source == "VulnHub" %}VirtualBox{% else %}Docker{% endif %} · Kerkov server ({{ server_platform }})</strong>
-        {% if source == "Vulhub" %}
-          <span class="lab-setup-state" id="vl-compatibility" hidden></span>
+    <div class="lab-actions lab-launch">
+      <p id="{{ prefix }}-setup-help">
+        {% if source == "VulnHub" %}
+          Download and run this third-party VM in VirtualBox 7. A dedicated host-only adapter lets the VM reach services on the Kerkov host.
         {% else %}
-          <span id="vh-archive"></span>
-          <p id="vh-lookup" hidden></p>
+          Run this third-party image on an internal Docker bridge. If Kerkov needs a local forward, it uses a pinned BusyBox image to make TCP services available on 127.0.0.1 for this session.
         {% endif %}
-        <p id="{{ prefix }}-setup-help"></p>
-        <div id="{{ prefix }}-setup-plan" class="lab-setup-plan" hidden>
-          {% if source == "VulnHub" %}
-            <p><strong>New VM network</strong> · Dedicated VirtualBox internal network. The host has no direct access to the guest IP.</p>
-            <p><strong>After startup</strong> · Choose Local access in My Labs to find the VM in VirtualBox Manager.</p>
-          {% else %}
-            <p><strong>New container network</strong> · Internal Docker bridge with no published host ports. Setup does not verify service access.</p>
-            <p><strong>After startup</strong> · Choose Local access in My Labs to identify the container on the selected Docker engine.</p>
-          {% endif %}
-        </div>
-      </div>
-      {% if source == "Vulhub" %}
-        <button type="button" class="inventory-button" id="vl-recheck" hidden>Check again</button>
-      {% else %}
-        <button type="button" class="inventory-button" id="vh-recheck" hidden>Retry lookup</button>
-      {% endif %}
-      <button type="button" class="inventory-button inventory-primary" id="{{ prefix }}-setup"
-              aria-describedby="{{ prefix }}-setup-help" disabled>Set up &amp; Start</button>
+      </p>
+      <button type="button" class="inventory-button inventory-primary" id="{{ prefix }}-setup" aria-describedby="{{ prefix }}-setup-help" disabled>Set up &amp; Start</button>
     </div>
     <dl id="{{ prefix }}-fields"></dl>
     {% if source == "VulnHub" %}
@@ -61,7 +33,7 @@
         <a id="vh-source" target="_blank" rel="noopener noreferrer">View on VulnHub ↗</a>
       </div>
     {% else %}
-      <p>Already running this lab? Save its address below to link existing containers.</p>
+      <p>Use the address of an existing, isolated lab. Kerkov saves the details without starting a container.</p>
       <div class="lab-actions">
         <button id="vl-register" class="inventory-button" disabled>Add local lab to engagement</button>
         <a id="vl-source" target="_blank" rel="noopener noreferrer">View on GitHub ↗</a>

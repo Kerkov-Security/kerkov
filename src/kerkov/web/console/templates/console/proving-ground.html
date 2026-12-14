@@ -11,13 +11,6 @@
       <button id="vh-open" class="inventory-button inventory-primary" aria-expanded="false" aria-controls="vh-browser" disabled>Browse machines</button>
       <button id="vh-add" class="inventory-button" disabled>Add existing VM</button>
     </div>
-    <div class="lab-actions lab-cache">
-      <span>VM download cache</span>
-      <span id="lab-cache-usage" role="status">Checking…</span>
-      <button id="lab-cache-retry" class="inventory-link" type="button" hidden>Retry lookup</button>
-      <button id="lab-cache-clear" class="inventory-link" type="button" disabled>Clear cache</button>
-      <span id="lab-cache-feedback" role="status"></span>
-    </div>
   </section>
   <section class="integration-row" id="vulhub" aria-labelledby="vulhub-title">
     <div>
@@ -25,7 +18,7 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></svg>
         Container Labs <span>Vulhub</span>
       </h3>
-      <p>Kerkov loads the index and selected lab details from GitHub. Searches stay on the Kerkov server.</p>
+      <p>Kerkov loads the public index from GitHub. Searches stay on the Kerkov server.</p>
     </div>
     <div class="lab-actions">
       <button id="vl-open" class="inventory-button inventory-primary" aria-expanded="false" aria-controls="vl-browser" disabled>Browse labs</button>
@@ -33,63 +26,39 @@
     </div>
   </section>
 </div>
-<div class="lab-actions lab-draft">
-  <p id="vh-access" class="inventory-hint" role="status" hidden></p>
-  <button type="button" class="inventory-link" id="lab-resume-edit" hidden>Resume draft →</button>
+<p id="vh-access" class="inventory-hint" role="status" hidden></p>
+<div class="lab-actions lab-launch" id="lab-operation" tabindex="-1" hidden>
+  <p id="lab-operation-detail" role="status"></p>
+  <button type="button" class="inventory-button" id="lab-setup-cancel" hidden>Cancel setup</button>
 </div>
 <section id="vh-saved" aria-labelledby="lab-list-title" hidden>
-  <div class="lab-actions lab-list-header">
+  <div class="lab-actions">
     <h3 id="lab-list-title">My Labs</h3>
-    {% include "console/inventory-sync.html" %}
-    <button id="lab-refresh" class="inventory-link" type="button">Refresh status</button>
+    <button type="button" class="inventory-link" id="lab-refresh">Refresh status</button>
   </div>
-  <div id="lab-operation" class="lab-actions" hidden tabindex="-1">
-    <div role="status" aria-atomic="true">
-      <strong id="lab-operation-name"></strong>
-      <span class="lab-setup-state" id="lab-operation-state"></span>
-      <p id="lab-operation-detail"></p>
-      <p id="lab-retry-hint" hidden>Reopen this lab in the catalog to check it again.</p>
-    </div>
-    <button id="lab-setup-cancel" class="inventory-button" type="button" hidden>Cancel setup</button>
-    <button id="lab-open-access" class="inventory-link" type="button" hidden>Local access</button>
-    <button id="lab-retry" class="inventory-button" type="button" aria-describedby="lab-operation-name" hidden>Retry setup</button>
-    <button id="lab-dismiss" class="inventory-link" type="button" hidden>Dismiss</button>
-  </div>
-  <p id="lab-power-status" class="inventory-hint" role="status"></p>
   <div id="vh-machines"></div>
 </section>
-<template id="lab-row">
-  <div class="lab-row">
-    <button type="button" class="inventory-button lab-entry"></button>
-    <div class="lab-power" role="group" hidden>
-      <div class="lab-state">
-        <span class="lab-state-label"></span>
-        <span class="lab-machine-names"></span>
-      </div>
-      <button type="button" class="inventory-button" data-lab="options">Link machine</button>
-      <button type="button" class="inventory-button inventory-primary" data-lab="start">Start</button>
+<template id="lab-controls">
+  <div class="lab-controls">
+    <div class="lab-actions">
+      <strong class="lab-state"></strong>
+      <button type="button" class="inventory-button" data-lab="start">Start</button>
       <button type="button" class="inventory-button" data-lab="stop">Stop</button>
-      <button type="button" class="inventory-link" data-lab="map" aria-label="View on Network Map">Map ↗</button>
-      <button type="button" class="inventory-link" data-lab="unlink">Unlink</button>
-      <button type="button" class="inventory-link" data-lab="remove" hidden>Remove</button>
+      <button type="button" class="inventory-link" data-lab="remove">Remove</button>
+      <span class="lab-detail"></span>
     </div>
+    <div class="lab-connection"></div>
+    <div class="lab-endpoints"></div>
+    <form class="lab-actions lab-bridge-controls" hidden>
+      <label>Container TCP port
+        <input type="number" inputmode="numeric" min="1" max="65535" step="1" autocomplete="off">
+      </label>
+      <button type="submit" class="inventory-button" data-lab="connect">Connect</button>
+      <button type="button" class="inventory-link" data-lab="disconnect">Disconnect</button>
+      <span class="lab-bridge-hint">Leave blank to use declared ports.</span>
+    </form>
   </div>
 </template>
-<template id="lab-network-summary">
-  <div class="lab-connectivity">
-    <span>Network <strong class="lab-network-state"></strong></span>
-    <span title="Direct access from the Kerkov host. Power and adapter settings alone cannot verify access.">Direct runner access <strong class="lab-runner-access"></strong></span>
-    <span class="lab-network-detail"></span>
-  </div>
-</template>
-<dialog id="lab-cache-dialog" aria-labelledby="lab-cache-title" aria-describedby="lab-cache-help">
-  <h3 id="lab-cache-title">Clear VM download cache?</h3>
-  <p id="lab-cache-help">Delete all cached VulnHub archives and their download metadata for every engagement on this server? Installed VMs, their disks and saved lab entries stay intact. New copies will need to download the archives again.</p>
-  <div class="lab-actions">
-    <button type="button" class="inventory-button" id="lab-cache-cancel" autofocus>Cancel</button>
-    <button type="button" class="inventory-button" id="lab-cache-confirm">Clear cache</button>
-  </div>
-</dialog>
 <dialog id="lab-remove-dialog" aria-labelledby="lab-remove-title" aria-describedby="lab-remove-help">
   <h3 id="lab-remove-title">Remove lab?</h3>
   <p id="lab-remove-help"></p>
@@ -98,16 +67,5 @@
     <button type="button" class="inventory-button" id="lab-remove-confirm">Remove lab</button>
   </div>
 </dialog>
-<dialog id="lab-picker" aria-labelledby="lab-picker-title" aria-describedby="lab-picker-help">
-  <form>
-    <h3 id="lab-picker-title"></h3>
-    <p id="lab-picker-help"></p>
-    <div id="lab-options"></div>
-    <div class="lab-actions">
-      <button type="button" class="inventory-button" id="lab-cancel">Cancel</button>
-      <button type="submit" class="inventory-button inventory-primary" id="lab-link" disabled>Link selected</button>
-    </div>
-  </form>
-</dialog>
-{% include "console/lab-browser.html" with prefix="vh" source="VulnHub" hint="machine name or author" server_platform=server_platform only %}
-{% include "console/lab-browser.html" with prefix="vl" source="Vulhub" hint="software, CVE or category" server_platform=server_platform only %}
+{% include "console/lab-browser.html" with prefix="vh" source="VulnHub" hint="machine name or author" only %}
+{% include "console/lab-browser.html" with prefix="vl" source="Vulhub" hint="software, CVE or category" only %}

@@ -1,4 +1,4 @@
-"""Prepare disposable, network-isolated local labs for the web operator."""
+"""Prepare disposable local labs on private networks for the web operator."""
 
 from __future__ import annotations
 
@@ -7,40 +7,47 @@ import json
 import os
 import re
 import stat
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any, TypeVar
 from uuid import UUID, uuid4
 
-from kerkov.core.lab_dependencies import install_runtime, open_desktop
+from kerkov.core.lab_bridge import BRIDGE_IMAGE
+from kerkov.core.lab_diagnostics import LabNetwork, docker_network
+from kerkov.core.lab_hostonly import (
+    HostAdapter,
+    host_subnet,
+    interfaces,
+    occupied_networks,
+    servers,
+)
 from kerkov.core.lab_images import (
     Progress,
     catalog_tag,
     docker_image,
     vm_disk,
-    vm_mirror,
 )
 from kerkov.core.lab_power import (
     _DOCKER_ID,
     _VM_ID,
-    DesktopStopped,
+    OWNER,
     LabPower,
     LabPowerError,
-    MissingRuntime,
 )
 from kerkov.core.private_files import prepare_private_data_dir
 from kerkov.core.vulhub.catalog import Lab
 from kerkov.core.vulnhub.catalog import Machine as Release
 
-OWNER = "org.kerkov.lab"
 NOT_OWNED = "This machine no longer matches the original setup. Check it locally."
 STOP_FIRST = "Stop the lab before removing it."
 CHECK_SNAPSHOTS = (
     "Review the VM's snapshots and saved state in VirtualBox before removing it."
 )
 VBOX = "VBoxManage"
+_Allocation = TypeVar("_Allocation")
 
 
 def _private_file(info: os.stat_result) -> bool:
@@ -57,6 +64,7 @@ class Instance:
     """Host names and reservations are derived only from a server-generated UUID."""
 
     token: str
+    host_only: bool = False
 
     def __post_init__(self) -> None:
         if not _VM_ID.fullmatch(self.token) or UUID(self.token).version != 4:
@@ -73,6 +81,8 @@ class Instance:
 
     @property
     def address(self) -> str:
+        if self.host_only:
+            return str(host_subnet(self.token)[3])
         return self.subnet + ".3"
 
     @property
@@ -140,79 +150,42 @@ class Instance:
             folder.rmdir()
 
 
+@asynccontextmanager
+async def _allocating(
+    operation: Coroutine[Any, Any, _Allocation],
+) -> AsyncIterator[_Allocation]:
+    """Record the identity of a new host resource before honoring cancellation."""
+    task = asyncio.create_task(operation)
+    try:
+        result = await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # The daemon can finish creating a machine after the CLI exits.
+        # Give the caller its ID so the outer rollback can remove it.
+        yield await task
+        raise
+    else:
+        yield result
+
+
 class LabRuntime(LabPower):
     """Keep setup rollback active until the inventory and link commit together."""
 
-    async def _ready_vbox(self, report: Progress) -> str:
-        try:
-            return await self._run(VBOX, "--version")
-        except MissingRuntime:
-            await install_runtime(VBOX, report)
-            return await self._run(VBOX, "--version")
-
-    async def _ready_docker(self, report: Progress) -> list[str]:
-        try:
-            return await self._docker_engine(report)
-        except MissingRuntime:
-            await install_runtime("docker", report)
-            return await self._docker_engine(report)
-
-    async def _docker_engine(self, report: Progress) -> list[str]:
-        prefix = await self.local_docker()
-        try:
-            await self.check_docker(prefix)
-            return prefix
-        except DesktopStopped:
-            report("Opening Docker Desktop. Complete any first-run prompts on Windows…")
-            await asyncio.to_thread(open_desktop)
-        try:
-            async with asyncio.timeout(120):
-                while True:
-                    await asyncio.sleep(2)
-                    try:
-                        await self.check_docker(prefix)
-                        return prefix
-                    except LabPowerError:
-                        # The pipe can exist before the engine accepts requests.
-                        continue
-        except TimeoutError:
-            raise LabPowerError(
-                "Docker Desktop is still starting. Check the Windows desktop and retry when the engine is ready."
-            ) from None
-
-    async def prepare_start(self, provider: str, report: Progress) -> None:
-        """Recover host prerequisites for a validated, previously linked lab."""
-        if os.name == "nt":
-            if provider == "docker":
-                await self._ready_docker(report)
-            elif provider == "virtualbox":
-                await self._ready_vbox(report)
-
-    @asynccontextmanager
-    async def _creating(self, *args: str, timeout: int = 30) -> AsyncIterator[str]:
-        """Record a host allocation before honoring cancellation."""
-        task = asyncio.create_task(self._run(*args, timeout=timeout))
-        try:
-            result = await asyncio.shield(task)
-        except asyncio.CancelledError:
-            # The daemon can finish creating a machine after the CLI exits.
-            # Give the caller its ID so the outer rollback can remove it.
-            yield await task
-            raise
-        else:
-            yield result
+    def _creating(
+        self, *args: str, timeout: int = 30
+    ) -> AbstractAsyncContextManager[str]:
+        return _allocating(self._run(*args, timeout=timeout))
 
     @asynccontextmanager
     async def provision(
         self, entry: Lab | Release, report: Progress
     ) -> AsyncIterator[tuple[Instance, str]]:
         catalog_tag(entry)
-        lab = Instance(str(uuid4()))
         if isinstance(entry, Lab):
+            lab = Instance(str(uuid4()))
             async with self._container(entry, lab, report) as ident:
                 yield lab, ident
         else:
-            async with self._vm(entry, lab, report):
+            async with self._vm(entry, report) as lab:
                 yield lab, lab.token
 
     async def _inspect_image(
@@ -251,12 +224,15 @@ class LabRuntime(LabPower):
         self, entry: Lab, lab: Instance, report: Progress
     ) -> AsyncIterator[str]:
         image = await docker_image(entry)
-        prefix = await self._ready_docker(report)
+        prefix = await self.local_docker()
+        await self.check_docker(prefix)
         report("Pulling the lab image into Docker…")
         await self._run(
             *prefix, "image", "pull", "--quiet", image.reference, timeout=900
         )
         digest, options = await self._inspect_image(prefix, image.reference)
+        for port in image.ports:
+            options.extend(["--expose", f"{port}/tcp"])
         if image.timezone is not None:
             options.extend(["--env", f"TZ={image.timezone}"])
         report("Creating an internal network and starting the container…")
@@ -362,13 +338,7 @@ class LabRuntime(LabPower):
             "--boot1",
             "disk",
             "--nic1",
-            "intnet",
-            "--intnet1",
-            lab.name,
-            "--mac-address1",
-            lab.mac,
-            "--cable-connected1",
-            "on",
+            "none",
             "--graphicscontroller",
             "vmsvga",
         )
@@ -424,31 +394,35 @@ class LabRuntime(LabPower):
                     await self._run(VBOX, "closemedium", "disk", str(target))
             finally:
                 await self._run(VBOX, "closemedium", "disk", str(disk))
-        await self._run(VBOX, "setextradata", lab.token, OWNER, lab.token)
 
     @asynccontextmanager
-    async def _vm(
-        self, entry: Release, lab: Instance, report: Progress
-    ) -> AsyncIterator[None]:
+    async def _vm(self, entry: Release, report: Progress) -> AsyncIterator[Instance]:
         if entry.dhcp.lower() in ("no", "disabled", "off"):
-            raise LabPowerError(
-                "This VM needs a static IP. Use Add existing VM instead."
-            )
-        mirror = await vm_mirror(entry)
-        version = re.match(r"7\.(\d+)\.", await self._ready_vbox(report))
+            raise LabPowerError("Automatic setup requires a VM that supports DHCP.")
+        version = re.match(r"7\.(\d+)\.", await self._run(VBOX, "--version"))
         if not version:
             raise LabPowerError("Automatic VM setup requires VirtualBox 7.")
         # createvm acquired a platform selector in 7.1. Version 7.0 rejects it.
         platform_args = ["--platform-architecture=x86"] if int(version[1]) >= 1 else []
+        occupied = await occupied_networks(self, await interfaces(self))
+        for _ in range(256):
+            lab = Instance(str(uuid4()), host_only=True)
+            if not any(host_subnet(lab.token).overlaps(net) for net in occupied):
+                break
+        else:
+            raise LabPowerError(
+                "No free VirtualBox host-only subnet. Review local networks."
+            )
         root = lab.directory.parent
         prepare_private_data_dir(root)
         if lab.directory.exists() or root.resolve() != root:
             raise LabPowerError("The local lab directory is unavailable.")
-        registered = dhcp = started = False
+        registered = started = False
+        adapter = None
         try:
             with TemporaryDirectory(dir=root) as staging:
-                disk = await vm_disk(entry, mirror, Path(staging), report)
-                report("Creating an isolated VirtualBox VM…")
+                disk = await vm_disk(entry, Path(staging), report)
+                report("Creating the VirtualBox VM…")
                 async with self._creating(
                     VBOX,
                     "createvm",
@@ -465,42 +439,37 @@ class LabRuntime(LabPower):
                 ):
                     registered = True
                 await self._new_vm(lab, disk)
-            async with self._creating(
-                VBOX,
-                "dhcpserver",
-                "add",
-                "--network=" + lab.name,
-                "--server-ip=" + lab.subnet + ".1",
-                "--netmask=255.255.255.0",
-                "--lower-ip=" + lab.subnet + ".10",
-                "--upper-ip=" + lab.subnet + ".20",
-                "--enable",
-                "--mac-address=" + lab.mac,
-                "--fixed-address=" + lab.address,
-            ):
-                dhcp = True
-            report("Starting the VM on its private network…")
+            report("Connecting the VM to a dedicated host-only adapter…")
+            async with _allocating(HostAdapter.create(self, lab)) as fresh:
+                adapter = fresh
+            await adapter.configure(self, lab)
+            marker = lab.token + " " + json.dumps(asdict(adapter))
+            await self._run(VBOX, "setextradata", lab.token, OWNER, marker)
+            config = await self._run(VBOX, "showvminfo", lab.token, "--machinereadable")
+            await adapter.verify(self, lab, config)
+            report("Starting the VM on its host-only network…")
             async with self._creating(
                 VBOX, "startvm", lab.token, "--type", "headless", timeout=60
             ):
                 started = True
             if lab.token not in await self._vms("runningvms"):
                 raise LabPowerError("VirtualBox could not confirm startup.")
-            yield
+            yield lab
         except BaseException:
             if registered:
                 if started and lab.token in await self._vms("runningvms"):
                     await self._run(
                         VBOX, "controlvm", lab.token, "poweroff", timeout=30
                     )
-                await self._discard_vm(lab, dhcp=dhcp)
+                await self._discard_vm(lab, adapter=adapter, rollback=True)
             raise
 
     async def _discard_vm(
         self,
         lab: Instance,
         *,
-        dhcp: bool,
+        adapter: HostAdapter | None,
+        rollback: bool = False,
         registered: bool = True,
         vm_removal: str | None = None,
         save_removal: Callable[[str], Awaitable[None]] | None = None,
@@ -519,19 +488,28 @@ class LabRuntime(LabPower):
                 or not isinstance(record.get("files"), dict)
             ):
                 raise LabPowerError(NOT_OWNED)
+            saved = (
+                HostAdapter.from_record(record["adapter"])
+                if "adapter" in record
+                else None
+            )
+            if registered and saved != adapter:
+                raise LabPowerError(NOT_OWNED)
+            adapter = saved
             expected = record["files"]
         elif not registered:
             raise LabPowerError(NOT_OWNED)
         files = await asyncio.to_thread(lab.vm_files, expected)
         if vm_removal is None and save_removal is not None:
-            await save_removal(json.dumps({"token": lab.token, "files": files}))
+            checkpoint = {"token": lab.token, "files": files}
+            if adapter:
+                checkpoint["adapter"] = asdict(adapter)
+            await save_removal(json.dumps(checkpoint))
         if registered:
             await self._run(VBOX, "unregistervm", lab.token, timeout=30)
-        else:
-            # The first attempt may have removed DHCP too, before the final
-            # inventory commit. A failed list must never count as absence.
-            dhcp = await self._has_lab_dhcp(lab)
-        if dhcp:
+        if adapter:
+            await adapter.remove(self, lab, rollback=rollback)
+        elif not rollback and (registered or await self._has_lab_dhcp(lab)):
             try:
                 await self._run(VBOX, "dhcpserver", "remove", "--network=" + lab.name)
             except LabPowerError:
@@ -542,21 +520,17 @@ class LabRuntime(LabPower):
         await asyncio.to_thread(lab.remove_vm_files, files)
 
     async def _has_lab_dhcp(self, lab: Instance) -> bool:
-        output = await self._run(VBOX, "list", "dhcpservers")
-        prefix, *servers = re.split(r"^NetworkName:[ \t]*", output, flags=re.M)
-        if prefix.strip():
-            raise LabPowerError("Could not verify the VirtualBox DHCP servers.")
-        for block in servers:
-            if block.partition("\n")[0].strip() == lab.name:
-                server = re.search(r"^Dhcpd IP:\s*(\S+)", block, re.M)
-                if not server or server[1] != lab.subnet + ".1":
-                    raise LabPowerError(NOT_OWNED)
-                return True
-        return False
+        block = (await servers(self)).get(lab.name)
+        if block is None:
+            return False
+        server = re.search(r"^Dhcpd IP:\s*(\S+)", block, re.M)
+        if not server or server[1] != lab.subnet + ".1":
+            raise LabPowerError(NOT_OWNED)
+        return True
 
     async def _check_vm(
         self, lab: Instance, ident: str, *, allow_absent: bool = False
-    ) -> bool:
+    ) -> tuple[bool, HostAdapter | None]:
         if ident != lab.token:
             raise LabPowerError(NOT_OWNED)
         registered = await self._vms("vms")
@@ -565,16 +539,25 @@ class LabRuntime(LabPower):
             and ident not in registered
             and lab.name not in registered.values()
         ):
-            return False
+            return False, None
         if registered.get(ident) != lab.name:
             raise LabPowerError(NOT_OWNED)
         value = await self._run(VBOX, "getextradata", ident, OWNER)
-        if value.strip() != "Value: " + lab.token:
+        prefix = "Value: " + lab.token
+        if value.strip() == prefix:
+            return True, None
+        if not value.startswith(prefix + " "):
             raise LabPowerError(NOT_OWNED)
-        return True
+        try:
+            adapter = HostAdapter.from_record(json.loads(value[len(prefix) :]))
+        except ValueError:
+            raise LabPowerError(NOT_OWNED) from None
+        return True, adapter
 
-    async def _vm_saved_state(self, lab: Instance) -> bool:
+    async def _vm_saved_state(self, lab: Instance, adapter: HostAdapter | None) -> bool:
         config = await self._run(VBOX, "showvminfo", lab.token, "--machinereadable")
+        if adapter:
+            await adapter.verify(self, lab, config)
         paths = {
             "CfgFile": lab.directory / (lab.name + ".vbox"),
             "SnapFldr": lab.directory / "Snapshots",
@@ -679,6 +662,36 @@ class LabRuntime(LabPower):
             raise LabPowerError(NOT_OWNED)
         return prefix, info[2], container[4]
 
+    async def container_network(self, lab: Instance, ident: str) -> LabNetwork:
+        """Only a running, still-private managed container may get a bridge."""
+        prefix, network_id, state = await self._check_container(lab, ident)
+        if state != "running":
+            raise LabPowerError("Start the lab before connecting to it.")
+        network = await docker_network(
+            ident, prefix, self._run, expected_network=network_id
+        )
+        if network.container_ip != lab.address:
+            raise LabPowerError(
+                "Could not confirm the container's private bridge and address."
+            )
+        return network
+
+    async def prepare_bridge(self, prefix: list[str]) -> None:
+        """Use the pinned local helper offline when already cached."""
+        try:
+            await self._run(
+                *prefix, "image", "inspect", "--format", "{{.Id}}", BRIDGE_IMAGE
+            )
+        except LabPowerError:
+            try:
+                await self._run(
+                    *prefix, "image", "pull", "--quiet", BRIDGE_IMAGE, timeout=35
+                )
+            except LabPowerError:
+                raise LabPowerError(
+                    "Could not download the BusyBox bridge helper. Check Docker and retry Connect."
+                ) from None
+
     async def managed_change(
         self,
         provider: str,
@@ -720,33 +733,41 @@ class LabRuntime(LabPower):
             return
         if provider != "virtualbox":
             raise LabPowerError(NOT_OWNED)
-        registered = await self._check_vm(
+        registered, adapter = await self._check_vm(
             lab, ident, allow_absent=action == "remove" and vm_removal is not None
         )
         if action == "remove":
             if ident in await self._vms("runningvms"):
                 raise LabPowerError(STOP_FIRST)
-            if registered and await self._vm_saved_state(lab):
+            if registered and await self._vm_saved_state(lab, adapter):
                 if discard_saved is not True or vm_removal is not None:
                     raise LabPowerError(
                         "This VM has a saved state. Refresh My Labs and confirm its removal."
                     )
                 await self._run(VBOX, "discardstate", ident, timeout=30)
-                await self._check_vm(lab, ident)
-                if await self._vm_saved_state(lab):
+                if await self._check_vm(lab, ident) != (True, adapter):
+                    raise LabPowerError(NOT_OWNED)
+                if await self._vm_saved_state(lab, adapter):
                     raise LabPowerError(CHECK_SNAPSHOTS)
             await self._discard_vm(
                 lab,
-                dhcp=True,
+                adapter=adapter,
                 registered=registered,
                 vm_removal=vm_removal,
                 save_removal=save_removal,
             )
-        else:
-            if action == "start" and ident not in await self._vms("runningvms"):
-                # Refuse an externally reconfigured adapter rather than booting
-                # this image on a bridged or NAT network.
-                config = await self._run(VBOX, "showvminfo", ident, "--machinereadable")
+            return
+        running = ident in await self._vms("runningvms")
+        if action == "stop":
+            if running:
+                await self._run(VBOX, "controlvm", ident, "acpipowerbutton", timeout=20)
+        elif not running:
+            # Refuse an externally reconfigured adapter rather than booting
+            # this image on a bridged or NAT network.
+            config = await self._run(VBOX, "showvminfo", ident, "--machinereadable")
+            if adapter:
+                await adapter.verify(self, lab, config)
+            else:
                 adapters = dict(
                     re.findall(r'^(nic\d+|intnet1)="([^"]+)"', config, re.M)
                 )
@@ -756,4 +777,4 @@ class LabRuntime(LabPower):
                     or any(mode != "none" for mode in adapters.values())
                 ):
                     raise LabPowerError(NOT_OWNED)
-            await self.change(provider, [ident], action)
+            await self._run(VBOX, "startvm", ident, "--type", "headless", timeout=20)

@@ -1067,7 +1067,10 @@ class WebKerkovSession:
                 compactor=self.compactor,
                 interrupt=interrupt,
                 interrupt_ends_turn=True,
-                transient_prompts=transient_prompts,
+                transient_prompts=[
+                    *transient_prompts,
+                    *self.lab_controls.connections.prompts(),
+                ],
                 compaction_warning_shown=self.compaction_warning_shown,
                 context_only=workflow_bus is not None,
             )

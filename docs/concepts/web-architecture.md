@@ -128,51 +128,21 @@ Browser-to-server messages currently include:
   If a refresh fails, the server uses the last valid index and waits a minute
   before retrying on a new request. Searches keep query text on the server.
   Replies use `vulhub.results` or `vulhub.error`.
-- `vulhub.check` accepts a path from the connection's latest search results.
-  With execution enabled, it validates the public Compose file and probes the
-  local Docker version only for supported configurations. It never opens
-  Docker Desktop, installs software or pulls an image. `vulhub.compatibility`
-  returns the path, state and detail. Temporary catalog failures use
-  `vulhub.error`. A newer check or a new results page cancels a pending check.
-  Both catalogs echo valid request IDs and cancel pending work on disconnect.
-  Catalog reads bypass the turn lock and stay outside the engagement transcript.
-- `lab.vm_info` reports shared archive usage. An optional previously displayed
-  VulnHub release adds its cached size and matching local VM candidates.
-  Reads are separate from power requests. New selections and engagement
-  retirement cancel pending lookups. With execution disabled the server
-  skips machine discovery.
-- `lab.reuse` rechecks a previously offered VM against the release and its
-  owner's local records before saving a target and non-owning binding in
-  one transaction. Start and Stop still verify the managed machine. Only
-  the owner has Remove. `lab.cache_clear` requires explicit confirmation
-  and clears the shared archive cache. Both actions require execution and
-  run under the existing lab control and session locks.
-- `lab.status` reports power independently from `network`, `reachability`
-  and `network_detail`. For each distinct single-machine link the server
-  reads local Docker or VirtualBox metadata with bounded concurrency.
-  Missing evidence leaves access unverified. No guest connection is made.
-  A saved VirtualBox guest reports `saved` in status and the VM reuse
-  picker. Resume uses `lab.start`.
-- `lab.options` lists local choices for a saved entry. `lab.link`, `lab.unlink`, `lab.start` and
-  `lab.stop` run under the session lock and reply with `lab.done` or `lab.error`.
-  Requests carry the inventory context and a request ID. Entry actions also
-  check the resource revision. Power changes require the exact machine IDs
-  linked in this engagement and recheck local state before
-  running. The connection accepts one lab control request at a time and cancels
-  outstanding work on disconnect. The controls never submit a conversation turn.
-- `lab.setup` takes a catalog key and a path from this connection's displayed
-  results or release cache. It revalidates container manifests independently
-  of the compatibility check. The server resolves download sources, runtime
-  arguments, names and addresses. It reports `lab.progress` until `lab.done`
-  or `lab.error`. A matching `lab.cancel` cancels preparation. The session lock
-  serializes changes. The inventory target, link and private ownership record
-  commit in one transaction. If registration fails, the runtime attempts to
-  unwind only resources created for that request. `lab.remove` checks the
-  link, ownership marker and power state before removing a managed instance.
-  Only the owning engagement can send `discard_saved: true` for a managed
-  VirtualBox VM. The server verifies the sole saved state and its location,
-  asks VirtualBox to discard it, then rechecks ownership and power before
-  recording the removal and unregistering the VM.
+  Both catalogs echo valid request IDs, allow one pending lookup per source
+  and cancel pending work on disconnect. Reads bypass the turn lock and stay
+  outside the engagement transcript.
+- `lab.setup` accepts a catalog entry shown on this connection and reports
+  `lab.progress` until `lab.done` or `lab.error`. A matching `lab.cancel`
+  cancels setup. Inventory, machine ID and ownership are saved atomically.
+  Failed registration unwinds only the new setup.
+- `lab.start`, `lab.stop`, `lab.remove`, `lab.connect` and `lab.disconnect`
+  check the engagement, row revision and runtime ID. Only managed labs
+  receive controls. Mutations share the turn lock and use the same
+  `ManagedLabs` service as the terminal. Removal verifies ownership and
+  records VM files and adapter identity before unregistering the guest.
+- `lab.status` returns power and connection details separately. A private
+  route or session-owned TCP forward means `configured`. Status never
+  probes guest services. Active endpoints enter chat as transient context.
 - `mcp.status` (read-only server status from memory; bypasses the message lock)
 - `provider.catalog`, `provider.models`, `provider.switch`
 - `provider.settings`, `provider.test`, `provider.configure`, `provider.default`

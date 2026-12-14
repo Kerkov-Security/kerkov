@@ -402,6 +402,34 @@ COMMAND_SPECS: List[CommandSpec] = [
     ),
     # --- Workflows ----------------------------------------------------------
     CommandSpec(
+        names=["/lab"],
+        intent=Intent.LAB,
+        help=HelpEntry(
+            category="Workflows",
+            summary="Start a Proving Ground VM or container and connect Kerkov.",
+            syntax=[
+                "/lab",
+                "/lab list",
+                "/lab start vm <VulnHub entry or release ID>",
+                "/lab start container <Vulhub path>",
+                "/lab start|stop <id>",
+                "/lab connect <id> [<TCP port>]",
+                "/lab disconnect <id>",
+                "/lab remove <id> --confirm",
+            ],
+            details=(
+                "Requires KB_ENABLED and EXECUTION_ENABLED. "
+                "Starting a catalog entry downloads and runs third-party software. "
+                "Use only trusted labs on a dedicated host. For a saved lab, use "
+                "its inventory ID from /lab list. Connect can add a Docker port. "
+                "Disconnect or exit closes this session's local forwards. Remove permanently "
+                "deletes a stopped lab and its inventory entry."
+            ),
+            examples=["/lab list", "/lab start 1", "/lab connect 1 8080"],
+            related=["/vulnhub", "/target", "/resume"],
+        ),
+    ),
+    CommandSpec(
         names=["/vulnhub"],
         intent=Intent.VULNHUB,
         help=HelpEntry(
@@ -430,7 +458,7 @@ COMMAND_SPECS: List[CommandSpec] = [
                 '/vulnhub add 192.0.2.1 "My lab" --entry basic-pentesting-1,216',
                 "/vulnhub progress 1 completed",
             ],
-            related=["/target", "/resume"],
+            related=["/lab", "/target", "/resume"],
         ),
     ),
     CommandSpec(

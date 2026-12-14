@@ -67,7 +67,6 @@ logger = get_logger("EngagementKB")
 
 SCHEMA_VERSION = 8
 _LAB_PROVIDERS = {"vulhub": "docker", "vulnhub": "virtualbox"}
-VULNHUB_TAG = re.compile(r"vulnhub:[1-9][0-9]{0,8}")
 
 # Keeps IPs, ports, paths, hashes and CVE ids intact as phrase queries; drops
 # the punctuation that would otherwise be read as FTS5 operator syntax.
@@ -248,22 +247,18 @@ class LabInstallation:
 
     catalog_tag: str
     token: str
-    vm_removal: Optional[str] = None
+    vm_removal: Optional[str]
+    provider: str
+    ident: str
+    updated_at: str
+    name: str
+    address: str
 
 
 def lab_provider(entry: Dict[str, Any]) -> Optional[str]:
     """Identify a saved lab only when its catalog tags are unambiguous."""
     sources = _LAB_PROVIDERS.keys() & _lab_tags(entry)
     return _LAB_PROVIDERS[sources.pop()] if len(sources) == 1 else None
-
-
-def vm_release_tag(entry: Dict[str, Any]) -> Optional[str]:
-    """Return a single, unambiguous VulnHub release tag."""
-    tags = _lab_tags(entry)
-    if len(tags) != 2 or "vulnhub" not in tags:
-        return None
-    tag = (tags - {"vulnhub"}).pop()
-    return tag if VULNHUB_TAG.fullmatch(tag) else None
 
 
 def _retire_changed_lab(
@@ -1563,7 +1558,6 @@ class EngagementKnowledgeBase:
         expected_updated_at: Optional[str] = None,
         create_only: bool = False,
         managed_lab: Optional[Tuple[str, str, str]] = None,
-        linked_vm: Optional[str] = None,
     ) -> int:
         """Atomically save an inventory resource, replacing an edited row.
 
@@ -1583,19 +1577,6 @@ class EngagementKnowledgeBase:
             or managed_lab[0] not in _lab_tags(payload)
         ):
             raise ValueError("Invalid lab setup.")
-        if linked_vm is not None:
-            from kerkov.core.lab_setup import Instance
-
-            if (
-                not create_only
-                or managed_lab is not None
-                or section != LedgerSection.TARGETS
-                or payload.get("kind") != "ip"
-                or not vm_release_tag(payload)
-                or not isinstance(linked_vm, str)
-                or payload.get("value") != Instance(linked_vm).address
-            ):
-                raise ValueError("Invalid lab link.")
 
         def _save() -> int:
             with self._lock:
@@ -1635,11 +1616,14 @@ class EngagementKnowledgeBase:
                         raise ValueError(
                             f"This {role} already exists. Edit the existing entry instead."
                         )
-                    if (managed_lab or linked_vm is not None) and conn.execute(
-                        "SELECT 1 FROM ledger_entries WHERE section IN ('assets', 'targets') "
-                        "AND dedup_key = ?",
-                        (dedup_key,),
-                    ).fetchone():
+                    if (
+                        managed_lab
+                        and conn.execute(
+                            "SELECT 1 FROM ledger_entries WHERE section IN ('assets', 'targets') "
+                            "AND dedup_key = ?",
+                            (dedup_key,),
+                        ).fetchone()
+                    ):
                         raise ValueError("The reserved lab address is already in use.")
                     if (
                         old is not None
@@ -1733,21 +1717,13 @@ class EngagementKnowledgeBase:
                         ),
                     )
                     result_id = int(cursor.lastrowid or 0)
-                    if managed_lab or linked_vm is not None:
-                        machine = managed_lab[2] if managed_lab else linked_vm
-                        conn.execute(
-                            "INSERT INTO lab_bindings "
-                            "(entry_id, provider, machine_ids, linked_vm) "
-                            "VALUES (?, ?, ?, ?)",
-                            (
-                                result_id,
-                                lab_provider(payload),
-                                json.dumps([machine]),
-                                linked_vm,
-                            ),
-                        )
                     if managed_lab:
-                        tag, token, _ = managed_lab
+                        tag, token, ident = managed_lab
+                        conn.execute(
+                            "INSERT INTO lab_bindings (entry_id, provider, machine_ids) "
+                            "VALUES (?, ?, ?)",
+                            (result_id, lab_provider(payload), json.dumps([ident])),
+                        )
                         conn.execute(
                             "INSERT INTO lab_installations (entry_id, catalog_tag, token) "
                             "VALUES (?, ?, ?)",
@@ -1759,37 +1735,48 @@ class EngagementKnowledgeBase:
         return await asyncio.to_thread(_save)
 
     async def lab_installations(self) -> Dict[int, LabInstallation]:
-        """Read private setup records belonging to this engagement."""
+        """Return only owned single-machine labs in the current engagement."""
 
         def _read() -> Dict[int, LabInstallation]:
             with self._lock:
                 rows = (
                     self._connect()
                     .execute(
-                        "SELECT i.entry_id, i.catalog_tag, i.token, i.vm_removal "
-                        "FROM lab_installations i JOIN ledger_entries l ON l.id = i.entry_id "
-                        "WHERE l.engagement_id = ?",
+                        "SELECT i.*, b.provider, b.machine_ids, l.entry, l.updated_at "
+                        "FROM lab_installations i JOIN lab_bindings b USING (entry_id) "
+                        "JOIN ledger_entries l ON l.id = i.entry_id "
+                        "WHERE l.engagement_id = ? AND l.section IN ('assets', 'targets')",
                         (self.root_engagement_id,),
                     )
                     .fetchall()
                 )
-                return {row[0]: LabInstallation(*row[1:]) for row in rows}
-
-        return await asyncio.to_thread(_read)
-
-    async def reused_vms(self) -> Dict[int, str]:
-        """Return non-owning VM links that still require managed power checks."""
-
-        def _read() -> Dict[int, str]:
-            with self._lock:
-                rows = self._connect().execute(
-                    "SELECT b.entry_id, b.linked_vm FROM lab_bindings b "
-                    "JOIN ledger_entries l ON l.id = b.entry_id "
-                    "WHERE l.engagement_id = ? AND l.section IN ('assets', 'targets') "
-                    "AND b.provider = 'virtualbox' AND b.linked_vm IS NOT NULL",
-                    (self.root_engagement_id,),
+            labs = {}
+            for row in rows:
+                resource = _decode_entry(row["entry"])
+                try:
+                    ids = json.loads(row["machine_ids"])
+                except (ValueError, TypeError):
+                    continue
+                if (
+                    not isinstance(ids, list)
+                    or len(ids) != 1
+                    or not isinstance(ids[0], str)
+                    or lab_provider(resource) != row["provider"]
+                    or row["catalog_tag"] not in _lab_tags(resource)
+                    or resource.get("kind") != "ip"
+                ):
+                    continue
+                labs[row["entry_id"]] = LabInstallation(
+                    row["catalog_tag"],
+                    row["token"],
+                    row["vm_removal"],
+                    row["provider"],
+                    ids[0],
+                    row["updated_at"],
+                    resource.get("name") or "",
+                    resource["value"],
                 )
-                return {row[0]: row[1] for row in rows}
+            return labs
 
         return await asyncio.to_thread(_read)
 
@@ -1821,70 +1808,6 @@ class EngagementKnowledgeBase:
                     return result.rowcount == 1
 
         return await asyncio.to_thread(_save)
-
-    async def lab_bindings(self) -> Dict[int, Tuple[str, List[str]]]:
-        """Read operator links for this engagement separately from the ledger."""
-
-        def _read() -> Dict[int, Tuple[str, List[str]]]:
-            with self._lock:
-                conn = self._connect()
-                rows = conn.execute(
-                    "SELECT l.id, l.entry, b.provider, b.machine_ids "
-                    "FROM lab_bindings b JOIN ledger_entries l ON l.id = b.entry_id "
-                    "WHERE l.engagement_id = ? AND l.section IN ('assets', 'targets')",
-                    (self.root_engagement_id,),
-                ).fetchall()
-            links = {}
-            for row in rows:
-                if lab_provider(_decode_entry(row["entry"])) != row["provider"]:
-                    continue
-                try:
-                    ids = json.loads(row["machine_ids"])
-                except json.JSONDecodeError:
-                    continue
-                if (
-                    isinstance(ids, list)
-                    and ids
-                    and all(isinstance(i, str) for i in ids)
-                ):
-                    links[row["id"]] = (row["provider"], ids)
-            return links
-
-        return await asyncio.to_thread(_read)
-
-    async def set_lab_binding(
-        self, entry_id: int, expected_updated_at: str, provider: str, ids: List[str]
-    ) -> None:
-        """Link a current lab to selected local machines, or unlink with an empty list."""
-
-        def _save() -> None:
-            with self._lock:
-                conn = self._connect()
-                with conn:
-                    conn.execute("BEGIN IMMEDIATE")
-                    row = conn.execute(
-                        "SELECT entry, updated_at FROM ledger_entries "
-                        "WHERE id = ? AND engagement_id = ? "
-                        "AND section IN ('assets', 'targets')",
-                        (entry_id, self.root_engagement_id),
-                    ).fetchone()
-                    if row is None or row["updated_at"] != expected_updated_at:
-                        raise ValueError(
-                            "Resource changed. Refresh before editing again."
-                        )
-                    if lab_provider(_decode_entry(row["entry"])) != provider:
-                        raise ValueError("Choose a matching lab in My Labs.")
-                    conn.execute(
-                        "DELETE FROM lab_bindings WHERE entry_id = ?", (entry_id,)
-                    )
-                    if ids:
-                        conn.execute(
-                            "INSERT INTO lab_bindings (entry_id, provider, machine_ids) "
-                            "VALUES (?, ?, ?)",
-                            (entry_id, provider, json.dumps(ids)),
-                        )
-
-        await asyncio.to_thread(_save)
 
     async def list_ledger_entries(
         self,

@@ -3,9 +3,23 @@
 from __future__ import annotations
 
 import re
+import socket
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from ipaddress import IPv4Address
 from typing import Literal
+
+MAX_PORTS = 16
+
+
+def host_route(address: str, gateway: str) -> bool:
+    """Check the OS source address for the lab route without sending any packets."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+            route.connect((address, 9))
+            return str(route.getsockname()[0]) == gateway
+    except OSError:
+        return False
 
 
 @dataclass(frozen=True)
@@ -14,6 +28,10 @@ class LabNetwork:
     reachability: Literal["unreachable", "unknown"] = "unknown"
     network_detail: str = "Local network settings could not be confirmed."
     saved: bool = False
+    host_only: bool = False
+    docker_host: str = ""
+    container_ip: str = ""
+    ports: tuple[int, ...] = ()
 
 
 def virtualbox_network(ident: str, output: str) -> LabNetwork:
@@ -52,7 +70,15 @@ def virtualbox_network(ident: str, output: str) -> LabNetwork:
             "Only VirtualBox internal networking is connected. The host has no direct access.",
             saved,
         )
-    if attached & {"bridged", "hostonly", "hostonlynet", "nat", "natnetwork"}:
+    if attached == {"hostonly"}:
+        return LabNetwork(
+            "connected",
+            "unknown",
+            "VirtualBox uses host-only networking. Guest services may still be starting.",
+            saved,
+            host_only=True,
+        )
+    if attached & {"bridged", "hostonlynet", "nat", "natnetwork"}:
         return LabNetwork(
             "connected",
             "unknown",
@@ -69,17 +95,40 @@ _CONTAINER_FORMAT = (
     "{{range .NetworkSettings.Networks}}{{.NetworkID}} {{end}}"
     "{{if or .HostConfig.PublishAllPorts .HostConfig.PortBindings}}bound{{else}}none{{end}}"
     "{{range .NetworkSettings.Ports}}{{if .}} bound{{end}}{{end}}"
+    "{{if .State.Running}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}"
+    "{{range $port, $_ := .Config.ExposedPorts}}{{$port}} {{end}}{{end}}"
 )
 
 
+def _services(data: str) -> tuple[str, tuple[int, ...]]:
+    fields = data.split()
+    if not fields:
+        return "", ()
+    try:
+        address = str(IPv4Address(fields[0]))
+    except ValueError:
+        return "", ()
+    ports = {
+        int(port[:-4])
+        for port in fields[1:]
+        if re.fullmatch(r"[1-9][0-9]{0,4}/tcp", port) and int(port[:-4]) <= 65535
+    }
+    return address, tuple(sorted(ports)[:MAX_PORTS])
+
+
 async def docker_network(
-    ident: str, prefix: list[str], run: Callable[..., Awaitable[str]]
+    ident: str,
+    prefix: list[str],
+    run: Callable[..., Awaitable[str]],
+    *,
+    expected_network: str | None = None,
 ) -> LabNetwork:
     """Inspect the exact container and its bridge on one pinned local engine."""
     data = await run(
         *prefix, "container", "inspect", "--format", _CONTAINER_FORMAT, ident
     )
-    fields = data.split()
+    settings, _, services = data.partition("|")
+    fields = settings.split()
     if len(fields) < 4 or fields[0] != ident:
         return LabNetwork()
     _, mode, count, *rest = fields
@@ -90,6 +139,8 @@ async def docker_network(
     if count != "1" or len(rest) < 2 or not re.fullmatch(r"[0-9a-f]{64}", rest[0]):
         return LabNetwork()
     network_id, binding, *published = rest
+    if expected_network is not None and network_id != expected_network:
+        return LabNetwork()
     if binding not in ("none", "bound") or set(published) - {"bound"}:
         return LabNetwork()
     if mode == "none" and binding == "none" and not published:
@@ -123,14 +174,16 @@ async def docker_network(
             *prefix, "info", "--format", '{{eq .OperatingSystem "Docker Desktop"}}'
         )
         desktop = platform.strip() == "true"
-    if desktop:
-        return LabNetwork(
-            "isolated",
-            "unreachable",
-            "Docker Desktop keeps this internal bridge inside its VM. No ports are published.",
-        )
+    address, ports = _services(services)
     return LabNetwork(
         "isolated",
-        "unknown",
-        "Docker uses an internal bridge with no published ports.",
+        "unreachable" if desktop else "unknown",
+        (
+            "Docker Desktop keeps this internal bridge inside its VM. No ports are published."
+            if desktop
+            else "Docker uses an internal bridge with no published ports."
+        ),
+        docker_host=endpoint,
+        container_ip=address,
+        ports=ports,
     )
