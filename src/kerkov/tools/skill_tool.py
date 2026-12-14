@@ -117,6 +117,13 @@ class SkillTool(BaseTool):
                 f"{_source_tag(entry)}"
             )
 
+        # The web console has no `/skill`; this listing is where its operator
+        # learns that an installed skill is not the one in use.
+        collisions = self._skill_manager.collisions()
+        if collisions:
+            lines.append("")
+            lines.extend(f"Shadowed: {c.describe()}" for c in collisions)
+
         return ToolResult(
             success=True,
             output="\n".join(lines),

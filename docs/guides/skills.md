@@ -111,8 +111,10 @@ Roots are scanned in this order, and the **first** one to define a name wins:
 
 So an installed skill can never silently replace a shipped playbook. `/skill`
 names the source of any skill that came from outside the main directory and
-lists every shadowed file; `skill_lookup` annotates them the same way. A
-missing or malformed root is logged and skipped — the other skills still load.
+lists every shadowed file. The web console has no `/skill`; there, ask for the
+list of skills, and the `skill_lookup` result shows the same sources and shadowed
+files. A missing or malformed root is logged and skipped — the other skills still
+load.
 
 New and removed skills are picked up at **startup**; restart Kerkov after
 installing one.

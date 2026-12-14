@@ -67,6 +67,13 @@ class SkillCollision(BaseModel):
     shadowed_source: str
     shadowed_path: str
 
+    def describe(self) -> str:
+        """One plain-text line naming the hidden file and the one in use."""
+        return (
+            f"'{self.name}' in {self.shadowed_path} ({self.shadowed_source}) is "
+            f"shadowed by {self.selected_path} ({self.selected_source})"
+        )
+
 
 class SkillEntry(BaseModel):
     """A parsed skill from a SKILL.md file."""

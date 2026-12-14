@@ -3,7 +3,9 @@ Skill slash command message types:
 /skill, /skill <id>, /skill <id> <args>, /skill search <query>
 """
 
+from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.context.skills.skill_manager import PRIMARY_ROOT_LABEL
@@ -47,7 +49,8 @@ class SkillListMessage(UserMessage):
                 missing = ", ".join(eligibility.missing_bins)
                 status = f"[yellow]missing: {missing}[/yellow]"
 
-            row = [entry.name, entry.description, difficulty, category, status]
+            description = Text(entry.description)
+            row = [entry.name, description, difficulty, category, status]
             if show_source:
                 row.append(entry.source)
             table.add_row(*row)
@@ -57,12 +60,8 @@ class SkillListMessage(UserMessage):
         console.print()
 
         for collision in cli.skill_manager.collisions():
-            console.print(
-                f"[yellow]Shadowed:[/yellow] '{collision.name}' in "
-                f"{collision.shadowed_path} ({collision.shadowed_source}) is "
-                f"shadowed by {collision.selected_path} "
-                f"({collision.selected_source})"
-            )
+            # `escape()` would drop the separator in a Windows path like `C:\[x]`.
+            console.print(Text.assemble(("Shadowed: ", "yellow"), collision.describe()))
         if cli.skill_manager.collisions():
             console.print()
 
@@ -168,7 +167,7 @@ class SkillSearchMessage(UserMessage):
             if entry.kerkov and entry.kerkov.difficulty:
                 difficulty = f" [{entry.kerkov.difficulty}]"
             console.print(
-                f"  [cyan]{entry.name}[/cyan]: {entry.description}{difficulty}"
+                f"  [cyan]{entry.name}[/cyan]: {escape(entry.description)}{difficulty}"
             )
 
         console.print()
