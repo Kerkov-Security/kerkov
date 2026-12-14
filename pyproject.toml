@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kerkov"
-version = "0.1.0"
+version = "0.2.0"
 description = "Security-focused conversational AI for penetration testing and security analysis"
 readme = "README.md"
 license = "Apache-2.0"

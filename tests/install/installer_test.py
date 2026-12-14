@@ -203,7 +203,7 @@ def test_supported_platforms(installer, system, arch):
 def test_release_failure_does_not_bootstrap_uv(installer):
     result, calls = installer(FAIL_RELEASE="1")
     assert result.returncode != 0
-    assert "first release" in result.stderr
+    assert "Could not resolve a release" in result.stderr
     assert not any(call[0] == "uv" for call in calls)
 
 
