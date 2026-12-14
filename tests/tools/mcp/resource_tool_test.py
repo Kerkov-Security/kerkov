@@ -7,18 +7,15 @@ from types import SimpleNamespace
 from typing import Any, Dict
 
 import pytest
+from mcp import Client, types
+from mcp.server.lowlevel import Server
+from mcp.server.mcpserver import MCPServer
 
 from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.core.mcp.manager import McpManager
 from kerkov.core.run_workspace import reset_current_workspace, set_current_workspace
 from kerkov.core.session.approval_rules import allow_rule_choices
 from kerkov.tools.mcp.resource_tool import McpResourceTool, TrustedMcpResourceTool
-
-pytest.importorskip("mcp")
-
-from mcp import Client, types  # noqa: E402
-from mcp.server.lowlevel import Server  # noqa: E402
-from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 
 def _server(with_resources: bool = True) -> MCPServer:

@@ -48,7 +48,6 @@ def _config(tmp_path: Path, **overrides: Any) -> ConfigManager:
 
 
 def _sdk_server() -> Any:
-    pytest.importorskip("mcp")
     from mcp.server.mcpserver import MCPServer
 
     server = MCPServer("demo")
@@ -240,7 +239,6 @@ async def _stalled_client() -> AsyncIterator[Any]:
 async def test_cancelled_startup_stops_servers_that_already_connected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pytest.importorskip("mcp")
     monkeypatch.setattr(mcp_connection, "CLOSE_TIMEOUT_SECONDS", 0.5)
     script = tmp_path / "pid_server.py"
     script.write_text(_PID_SERVER)
