@@ -3,14 +3,37 @@ Base provider interface for LLM integrations.
 """
 
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import copy
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional
 
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.models.basic_models import LLMResponse, Message
 
 if TYPE_CHECKING:
     from kerkov.tools.base_tool import BaseTool
+
+
+# Per call rather than per instance: one provider serves a conversation across
+# `/clear` and `/resume`, and a provider switch must not change the key.
+_CONVERSATION_ID: ContextVar[Optional[str]] = ContextVar(
+    "conversation_id", default=None
+)
+
+
+@contextmanager
+def conversation_scope(conversation_id: Optional[str]) -> Iterator[None]:
+    """Name the conversation that completions in this context belong to."""
+    token = _CONVERSATION_ID.set(conversation_id)
+    try:
+        yield
+    finally:
+        _CONVERSATION_ID.reset(token)
+
+
+def current_conversation_id() -> Optional[str]:
+    return _CONVERSATION_ID.get()
 
 
 _PROVIDER_NAMES = {

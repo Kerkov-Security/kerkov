@@ -1,0 +1,115 @@
+"""Codex requests carry the conversation's prompt cache key."""
+
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Optional
+from unittest.mock import MagicMock, patch
+
+from kerkov.core.config_manager import ConfigManager
+from kerkov.core.conversation_engine import ConversationEngine
+from kerkov.core.engagement.engagement_store import EngagementStore
+from kerkov.models.basic_models import Message
+from kerkov.providers import create_provider_from_name
+from kerkov.providers.base_provider import BaseLLMProvider
+
+
+class _FakeStreamResponse:
+    status_code = 200
+
+    async def __aenter__(self) -> "_FakeStreamResponse":
+        return self
+
+    async def __aexit__(self, *exc: object) -> bool:
+        return False
+
+    async def aiter_lines(self):
+        completed = {"type": "response.completed", "response": {"output": []}}
+        yield f"data: {json.dumps(completed)}"
+
+
+def _create_mock_client() -> MagicMock:
+    client = MagicMock()
+    client.__aenter__.return_value = client
+    client.stream.side_effect = lambda *args, **kwargs: _FakeStreamResponse()
+    return client
+
+
+def _codex(directory: str) -> BaseLLMProvider:
+    config = ConfigManager(
+        codex_access_token="test-token",
+        codex_state_path=str(Path(directory) / "auth.json"),
+    )
+    provider = create_provider_from_name(config, "codex")
+    assert provider is not None
+    provider._ensure_auth = lambda **kwargs: None  # type: ignore[attr-defined]
+    return provider
+
+
+def _store(directory: str) -> EngagementStore:
+    return EngagementStore(Path(directory) / "engagements")
+
+
+def _start(store: EngagementStore) -> str:
+    return store.start_engagement("purple", "model", "standard", "normal")
+
+
+class CodexCacheKeyTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = directory.name
+
+    def _request(
+        self, provider: BaseLLMProvider, store: Optional[EngagementStore]
+    ) -> tuple[Optional[str], Optional[str]]:
+        """The (body key, header) one engine completion sends."""
+        client = _create_mock_client()
+        session = SimpleNamespace(provider=provider, engagement_store=store)
+        with patch(
+            "kerkov.providers.codex.provider.httpx.AsyncClient", return_value=client
+        ):
+            asyncio.run(
+                ConversationEngine()._measured_complete(
+                    session,  # type: ignore[arg-type]
+                    messages=[Message(role="user", content="hi")],
+                )
+            )
+        sent = client.stream.call_args.kwargs
+        return sent["json"].get("prompt_cache_key"), sent["headers"].get("session_id")
+
+    def test_key_is_the_conversation_id_across_provider_switches_and_resume(
+        self,
+    ) -> None:
+        store = _store(self.directory)
+        engagement_id = _start(store)
+        expected = (engagement_id, engagement_id)
+
+        self.assertEqual(self._request(_codex(self.directory), store), expected)
+        switched = _codex(self.directory).fork("another-model")
+        self.assertEqual(self._request(switched, store), expected)
+
+        store.append_message(Message(role="user", content="hi"))
+        resumed = _store(self.directory)
+        self.assertIsNotNone(resumed.load_engagement(engagement_id))
+        self.assertEqual(self._request(_codex(self.directory), resumed), expected)
+
+    def test_each_conversation_and_agent_has_its_own_key(self) -> None:
+        provider = _codex(self.directory)
+        parent, child = _store(self.directory), _store(self.directory)
+        _start(parent)
+        _start(child)
+
+        self.assertNotEqual(
+            self._request(provider, parent), self._request(provider, child)
+        )
+
+    def test_no_conversation_sends_no_key(self) -> None:
+        self.assertEqual(self._request(_codex(self.directory), None), (None, None))
+
+
+if __name__ == "__main__":
+    unittest.main()

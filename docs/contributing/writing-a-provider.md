@@ -50,6 +50,11 @@ system-plus-tools-plus-history prefix; when false, the ledger is placed high,
 where it is most salient. It is a hint about placement, not a cache
 configuration — the provider relies on the API's automatic prefix caching.
 
+A backend that routes its cache by a caller-supplied key can read
+`current_conversation_id()`, which the engine sets to the engagement ID around
+each completion. It survives `/resume` and provider switches, and every agent has
+its own. Codex sends it as `prompt_cache_key`.
+
 ### Or extend `OpenAICompatibleProvider` for a chat-completions API
 
 If the backend speaks the OpenAI chat-completions format, subclass
