@@ -251,6 +251,7 @@ def test_conversation_switch_and_exit_close_session_forwards(cli, monkeypatch):
     cli.agent_attach = MagicMock()
     cli.mcp = None
     cli.shutdown_agents = AsyncMock()
+    cli.tools = []
     cli.agent_supervisor.discard_pending_reports.return_value = 0
     cli.labs.connections.close = AsyncMock()
     supervisor = MagicMock()
