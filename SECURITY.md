@@ -1,6 +1,6 @@
 # Security policy
 
-Kerkov is alpha software (`0.1.0`). Only the `main` branch receives fixes; there
+Kerkov is alpha software (`0.2.0`). Only the `main` branch receives fixes; there
 are no maintained release branches yet.
 
 ## Reporting a vulnerability
