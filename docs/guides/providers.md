@@ -68,7 +68,11 @@ Use a browser on the same computer as Kerkov to receive the local callback.
 
 - **Ollama** talks to a local server at `OLLAMA_BASE`
   (`http://localhost:11434` by default) and needs no key. Point it at a remote
-  Ollama by changing that URL.
+  Ollama by changing that URL. Kerkov requests a 32,768-token context window, or
+  the model's maximum if that is smaller; set `OLLAMA_NUM_CTX` to change it. The
+  tool definitions and system prompt alone take roughly 8,000–12,000 tokens, so
+  leave room above that. Larger windows use more memory. A prompt that does not
+  fit fails with an error instead of silently losing its tool definitions.
 - **NVIDIA NIM**, **OpenRouter**, and **DeepSeek** each have a `*_BASE_URL`
   override for self-hosted or proxied endpoints. OpenRouter also accepts
   `OPENROUTER_HTTP_REFERER` and `OPENROUTER_APP_TITLE` for app attribution.

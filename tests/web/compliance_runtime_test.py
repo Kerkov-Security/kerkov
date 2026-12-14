@@ -23,6 +23,8 @@ from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore
 from kerkov.core.docker_command import CommandResult
 from kerkov.core.knowledge_base.models import LedgerEntry
 from kerkov.core.session.modes import ModeType
+from kerkov.core.workflows.compliance import ComplianceRun
+from kerkov.providers.base_provider import ContextOverflowError
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.compliance_scan_tool import ComplianceScanParams, ComplianceScanTool
 from kerkov.web.runtime.compliance import (
@@ -828,6 +830,37 @@ async def test_structured_workflow_uses_shared_engine_tools_and_history(tmp_path
             and event["payload"]["event_type"] == "log.warning"
             and "/mode blue" in event["payload"]["payload"].get("message", "")
             for event in events
+        )
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_context_overflow_fails_the_workflow_with_its_guidance(tmp_path):
+    from kerkov.web.runtime.session import WebKerkovSession
+    from tests.web.web_runtime_test import _config, _FakeProvider
+
+    bus = WebEventBus()
+    provider = _FakeProvider([])
+    provider.complete = AsyncMock(side_effect=ContextOverflowError("Raise the window"))
+    session = WebKerkovSession(
+        bus, config=_config(tmp_path, execution_enabled=True), provider=provider
+    )
+    await session.initialize()
+    session._apply_system_prompt_if_needed()
+    try:
+        with patch.object(ComplianceRun, "prepare", new=AsyncMock()):
+            await session.handle_user_message(
+                "Run selected compliance plan",
+                workflow_id="workflow",
+                workflow_request=_create_mock_request(tmp_path).model_dump(),
+            )
+        record = WorkflowStore(session.workspace_path).list()[0]
+        assert (record["status"], record["detail"]) == ("failed", "Raise the window")
+        assert any(
+            event["type"] == "compliance.event"
+            and event["payload"]["event_type"] == "provider.error"
+            for event in bus.drain_nowait()
         )
     finally:
         await session.aclose()

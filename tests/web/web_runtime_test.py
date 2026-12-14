@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 from typing import Callable, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from pydantic import Field
 
@@ -20,6 +22,7 @@ from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRule, ApprovalRulesEngine
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.ollama_provider import OllamaProvider
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tools.browser import BrowserTool
 from kerkov.tools.exec_tool import ExecMode, ExecStdio, ExecTool, ExecToolParams
@@ -723,6 +726,44 @@ async def test_streamed_provider_failure_is_visible_and_next_turn_can_run(tmp_pa
         assert "No tool output" in error["payload"]["detail"]
         await session.handle_user_message("try again")
         assert any(event["type"] == "assistant.message" for event in bus.drain_nowait())
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.parametrize("status", [400, 200])
+@pytest.mark.asyncio
+async def test_ollama_overflow_shows_recovery_without_server_details(
+    tmp_path, monkeypatch, status
+):
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/show":
+            return httpx.Response(
+                200, json={"model_info": {"llama.context_length": 131072}}
+            )
+        error = "request exceeds the available context size (sentinel-detail)"
+        return httpx.Response(status, text=json.dumps({"error": error}) + "\n")
+
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr(
+        "kerkov.providers.ollama_provider.httpx.AsyncClient",
+        lambda **kwargs: client_type(**kwargs, transport=httpx.MockTransport(respond)),
+    )
+    bus = WebEventBus()
+    session = WebKerkovSession(
+        bus,
+        config=_config(tmp_path),
+        provider=OllamaProvider("http://sentinel-host:11434", "m"),
+    )
+    await session.initialize()
+    bus.drain_nowait()
+    try:
+        await session.handle_user_message("hello")
+        events = bus.drain_nowait()
+        (error,) = [event for event in events if event["type"] == "provider.error"]
+        for guidance in ("32,768-token", "OLLAMA_NUM_CTX", "larger", "/clear"):
+            assert guidance in error["payload"]["detail"]
+        assert not any(event["type"] == "error" for event in events)
+        assert "sentinel" not in json.dumps(events)
     finally:
         await session.aclose()
 

@@ -43,6 +43,10 @@ def provider_name(provider: "BaseLLMProvider") -> str:
     return normalize_provider_name(name)
 
 
+class ContextOverflowError(ValueError):
+    """A prompt too large for the model; the message is safe to show in the browser."""
+
+
 class BaseLLMProvider(ABC):
     """Abstract base class for LLM providers."""
 
