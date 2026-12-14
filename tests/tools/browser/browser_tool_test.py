@@ -533,6 +533,25 @@ class BrowserToolActionTest(unittest.TestCase):
         self.assertIn("may already have changed the page", hint)
         self.assertNotIn("Run browser snapshot", hint)
 
+    def test_evaluate_async_error_omits_internal_frames(self):
+        # What Chromium reports once the script has awaited: no UtilityScript frame.
+        message = "TypeError: Cannot read properties of null (reading 'click')"
+        script_frame = "\n    at eval (eval at evaluate (:302:30), <anonymous>:1:82)"
+        for stack in (
+            f"{script_frame}\n    at async <anonymous>:328:30",
+            script_frame,
+        ):
+            with self.subTest(stack=stack):
+                result = self._evaluate_raising(f"Page.evaluate: {message}{stack}")
+
+                self.assertEqual(result.error, f"Page script threw {message}")
+                self.assertNotIn("<anonymous>", result.output)
+                payload = json.loads(result.output)
+                self.assertEqual(
+                    (payload["script_line"], payload["script_column"]), (1, 82)
+                )
+                self.assertIn("may already have changed the page", payload["hint"])
+
     def test_evaluate_browser_failure_is_not_blamed_on_the_script(self):
         message = "Page.evaluate: Target page, context or browser has been closed"
         result = self._evaluate_raising(message)

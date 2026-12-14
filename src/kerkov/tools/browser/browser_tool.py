@@ -41,9 +41,10 @@ BrowserAction = Literal[
 
 SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
-# Playwright runs page scripts through `UtilityScript`, so only exceptions the
-# script raised carry this frame; navigation and closed-page failures do not.
-SCRIPT_STACK_FRAME = "at UtilityScript."
+# Only exceptions the script raised end in a JavaScript stack; navigation and
+# closed-page failures do not. Frame names cannot tell them apart: Playwright's
+# `UtilityScript` frames disappear once the script has awaited something.
+SCRIPT_STACK_PATTERN = re.compile(r"(?:\n\s+at [^\n]+)+\s*\Z")
 SCRIPT_LOCATION_PATTERN = re.compile(
     r"\(eval at evaluate \([^)]*\), <anonymous>:(\d+):(\d+)\)"
 )
@@ -688,7 +689,7 @@ class BrowserTool(BaseTool):
         try:
             result = await session.page.evaluate(params.script)
         except Exception as e:
-            if SCRIPT_STACK_FRAME not in str(e):
+            if not SCRIPT_STACK_PATTERN.search(str(e)):
                 raise
             return _script_error_result(str(e), metadata)
         return _json_result(True, {"result": result}, metadata=metadata)
@@ -919,7 +920,7 @@ def _unknown_ref_result(
 
 def _script_error_result(error: str, metadata: dict[str, Any]) -> ToolResult:
     """Report an exception the page script raised, without Playwright's stack."""
-    message = re.split(r"\n\s+at ", error, maxsplit=1)[0]
+    message = SCRIPT_STACK_PATTERN.sub("", error)
     message = message.removeprefix("Page.evaluate: ").strip()
     hint = (
         "The script stopped at this error, but statements before it may already "
