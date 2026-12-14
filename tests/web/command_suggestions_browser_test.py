@@ -152,6 +152,30 @@ def test_escape_closes_the_menu_without_exiting_fullscreen(console: Page) -> Non
     assert not expanded(page)
 
 
+def test_escape_keeps_suggestions_closed_on_refocus(console: Page) -> None:
+    field = message(console)
+    field.fill("/mo")
+    expect(menu(console)).to_be_visible()
+    field.press("Escape")
+    console.locator("#provider-picker").focus()
+    field.focus()
+    expect(menu(console)).to_be_hidden()
+    expect(field).to_have_attribute("aria-expanded", "false")
+    field.press("Enter")
+    assert [event["message"] for event in sent_messages(console)] == ["/mo"]
+
+
+def test_dismissed_suggestions_wait_for_the_next_edit(console: Page) -> None:
+    field = message(console)
+    field.fill("/mo")
+    field.press("Escape")
+    emit(console, "session.ready", {"provider_ready": True, "commands": COMMANDS})
+    expect(menu(console)).to_be_hidden()
+    field.press("d")
+    expect(menu(console)).to_be_visible()
+    expect(options(console).first).to_contain_text("/mode")
+
+
 def test_clicking_an_option_completes_and_keeps_focus(console: Page) -> None:
     page = console
     message(page).fill("/mode ")
@@ -220,4 +244,25 @@ def test_enter_completes_an_argument_the_user_chose(console: Page) -> None:
     message(page).fill("/mode re")
     message(page).press("Enter")
     expect(message(page)).to_have_value("/mode red")
+    assert sent_messages(page) == []
+
+
+def test_menu_aligns_to_composer_and_dismisses_on_blur(console: Page) -> None:
+    page = console
+    page.set_viewport_size({"width": 390, "height": 844})
+    message(page).fill("/mo")
+    expect(menu(page)).to_be_in_viewport(ratio=0.99)
+    field = page.locator(".composer-field").bounding_box()
+    popup = menu(page).bounding_box()
+    assert field and popup
+    assert abs(field["x"] - popup["x"]) < 1
+    assert abs(field["width"] - popup["width"]) < 1
+    assert popup["y"] + popup["height"] <= field["y"]
+
+    page.locator("#provider-picker").focus()
+    expect(menu(page)).to_be_hidden()
+    expect(message(page)).to_have_attribute("aria-expanded", "false")
+    message(page).focus()
+    expect(menu(page)).to_be_visible()
+    expect(message(page)).to_have_value("/mo")
     assert sent_messages(page) == []

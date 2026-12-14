@@ -65,24 +65,39 @@ Slash commands typed in the composer (`/help`, `/clear`, `/mode`,
 `/mcp prompt`, which sends the server's prompt as your message. Each of the
 others answers with a reply card under the command. The card has a coloured edge,
 red with ✗ when the command failed, so it is not mistaken for the model's
-answer. A change made with the approval or mode picker is noted in the activity
-feed instead, along with tool calls, warnings and other background events.
+answer. Approval picker changes appear in the activity feed with tool calls,
+warnings and other background events.
+
+Press Escape to dismiss slash-command suggestions until you edit the message
+again. If you switch windows and return, Enter still submits the text as typed.
 
 ## Workspace navigation
 
-The Workspace group contains **Conversation**, **Assets & targets**, and **Network map**.
-The Workflows group contains **Compliance**, **CTF**, and **Proving Ground**.
-Find **Scripts** and **Browser** under Tools, with **Engagements** and
-**Settings** at the bottom.
-On smaller screens the navigation wraps above the current view. Use the arrow
-keys, Home, or End to move between views.
-When the sidebar leaves less room for the network map, its details panel moves
-below the map.
+The left sidebar groups **Conversation**, **Assets & targets**, and **Network map**
+under Workspace. Workflows contains **Compliance**, **CTF**, and **Proving Ground**.
+Find **Scripts** and **Browser** under Tools, with **Engagements** and **Settings**
+at the bottom. On wide screens the **Engagements** shortcut in the header also
+opens saved engagements.
 
-The header's **Engagements** shortcut opens saved engagements. Operating mode
-controls remain above the workspace, and **Session Context** can be collapsed
-in the conversation's right panel. Opening a workflow only changes the view;
-it does not change the operating mode or start a run.
+On smaller screens, swipe the tab strip above the current view or use its
+scroll buttons to reveal more tabs. Scrolling keeps the current view open.
+With a tab focused, use the arrow keys, Home, or End to switch views.
+The conversation's side panel and the network map's details move below their
+respective views when space is limited.
+
+Choose **Expand console** beside the navigation to hide the header and footer.
+Press Escape to return. If a menu or dialog is open, Escape dismisses it first.
+The theme button in the header switches between light and dark themes.
+
+Use **Red**, **Purple**, or **Blue** in the header to switch operating modes.
+Switching modes starts a new conversation. The welcome shortcuts and pending
+notices stay visible if you switch before your first message. The accent color
+follows the active mode in both light and dark themes, including when you
+resume an engagement.
+
+Opening a workflow leaves the mode unchanged and waits for you to start a run.
+Select **Session context** to collapse or reopen the session details and
+approval controls.
 
 The welcome screen stays until the conversation starts. Background notices
 that arrive first, such as a provider that is not ready, wait behind a line
@@ -259,8 +274,10 @@ restart, or confirmation dialog is required.
 ## Stopping a run
 
 While Kerkov is working on your message, **Stop** appears in the workspace
-header. Select it to cancel the current model request, tool call, or pending approval. The button
-shows **Stopping…** until cancellation finishes, then the composer becomes
+header. In expanded view, it moves beside **Exit expanded console**. If **Stop**
+has keyboard focus, it keeps focus when you press Escape to return. Select
+**Stop** to cancel the current model request, tool call, or pending approval.
+The button shows **Stopping…** until cancellation finishes, then the composer becomes
 available for your next message in the same engagement. Conversation history,
 assets, findings, provider selection, and approval settings are preserved.
 A model response that completes after Stop is accepted is discarded instead of
@@ -274,7 +291,7 @@ are separate actions and do not offer Stop.
 
 ## Saved engagements
 
-The **Engagement** tab lists saved conversations,
+The **Engagements** tab lists saved conversations,
 most recently updated first. It uses the same local storage as CLI engagements;
 agent sub-runs are hidden. Search matches the session ID, summary (or first user
 message when no summary exists), operating mode, and saved model. **Load more
@@ -333,7 +350,7 @@ page and resume the saved engagement to continue.
 
 ## Providers and models
 
-Use the provider and model selector beside the message composer to choose a
+Use the provider and model selector inside the message composer to choose a
 configured provider, search its available models, and apply a selection to the
 next message. The console uses the same saved credentials and configured
 endpoints as the CLI. Providers that still need credentials are marked as
@@ -902,8 +919,9 @@ The **Agents** section below Session Context lists agents delegated in the
 current conversation. Each row shows the agent's name, live state, and current
 tool. Expand a row to see its task summary and iteration count. When a report
 arrives, **Open report** shows its findings and next steps in a wider panel below
-the conversation. Opening a report does not consume it or prevent delivery to
-the main conversation.
+the conversation. In short windows, scroll between the conversation and the
+report. The first pending approval comes into view without closing the report.
+Opening a report does not consume it or prevent delivery to the main conversation.
 
 Clearing the conversation or changing operating mode settles its agents and
 clears the panel. If the browser disconnects, active rows are marked

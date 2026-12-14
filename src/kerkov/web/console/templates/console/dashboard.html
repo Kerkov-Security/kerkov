@@ -1,49 +1,51 @@
 {% load static %}
 <!doctype html>
-<html lang="en">
+<html lang="en" data-workspace-mode="{{ default_mode.mode_type.value }}">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Kerkov Web Console</title>
     <link rel="icon" type="image/png" href="{% static 'console/brand/favicon.png' %}">
     <script src="{% static 'console/theme.js' %}?v=2"></script>
-    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=11">
-    <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=1">
-    <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/agents.css' %}?v=1">
-    <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=5">
+    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=14">
+    <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=1">
+    <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=3">
+    <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=4">
+    <link rel="stylesheet" href="{% static 'console/agents.css' %}?v=3">
+    <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=7">
     <script src="{% static 'console/agents.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/resource-profile.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=17">
+    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=18">
     <script src="{% static 'console/compliance-projects.js' %}?v=6" defer></script>
     <script src="{% static 'console/compliance-builder.js' %}?v=1" defer></script>
     <script src="{% static 'console/compliance-fixes.js' %}?v=1" defer></script>
     <script src="{% static 'console/host-compliance.js' %}?v=30" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
     <script src="{% static 'console/inventory.js' %}?v=17" defer></script>
-    <script src="{% static 'console/provider-settings.js' %}?v=3" defer></script>
+    <script src="{% static 'console/provider-settings.js' %}?v=4" defer></script>
     <script src="{% static 'console/providers.js' %}?v=2" defer></script>
     <script src="{% static 'console/network-map.js' %}?v=8" defer></script>
-    <link rel="stylesheet" href="{% static 'console/engagements.css' %}?v=5">
+    <link rel="stylesheet" href="{% static 'console/engagements.css' %}?v=6">
     <script src="{% static 'console/engagements.js' %}?v=5" defer></script>
-    <link rel="stylesheet" href="{% static 'console/scripts.css' %}?v=1">
+    <link rel="stylesheet" href="{% static 'console/scripts.css' %}?v=2">
     <script src="{% static 'console/scripts.js' %}?v=1" defer></script>
-    <link rel="stylesheet" href="{% static 'console/browser.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/navigation.css' %}?v=1">
+    <link rel="stylesheet" href="{% static 'console/browser.css' %}?v=4">
+    <link rel="stylesheet" href="{% static 'console/navigation.css' %}?v=3">
     <script src="{% static 'console/browser.js' %}?v=4" defer></script>
-    <script src="{% static 'console/command-suggestions.js' %}?v=1" defer></script>
+    <script src="{% static 'console/command-suggestions.js' %}?v=3" defer></script>
     <script src="{% static 'console/htb.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/proving-ground.css' %}?v=2">
     <script src="{% static 'console/proving-ground.js' %}?v=1" defer></script>
     <link rel="stylesheet" href="{% static 'console/mcp.css' %}?v=2">
     <script src="{% static 'console/mcp.js' %}?v=3" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=38" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=43" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
+    {% include "console/icons.html" %}
     <div class="app-shell">
       <header class="site-header">
-        <div class="header-inner">
+        <div class="header-brand">
           <a class="brand" href="https://kerkov.me" target="_blank" rel="noopener noreferrer" aria-label="Kerkov website (opens in a new tab)">
             <span class="brand-mark" aria-hidden="true">
               <img class="show-in-dark" src="{% static 'console/brand/kerkov-dark.png' %}" alt="" width="2012" height="782">
@@ -51,29 +53,18 @@
             </span>
             <span>kerkov</span>
           </a>
-          <span class="header-divider" aria-hidden="true"></span>
-          <button id="engagement-switcher" class="header-location header-engagement" type="button" aria-controls="engagement-view">Engagements</button>
-          <div class="header-actions">
-            <a class="docs-link" href="https://github.com/Kerkov-Security/kerkov#quick-start" target="_blank" rel="noopener noreferrer">
-              Docs <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span>
-            </a>
-            <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
-              <svg class="show-in-dark" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
-              <svg class="show-in-light" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 13.2A8.5 8.5 0 0 1 10.8 3.5a8.5 8.5 0 1 0 9.7 9.7Z"/></svg>
-            </button>
-          </div>
+          <span class="alpha-label">Alpha</span>
         </div>
-      </header>
-
-      <main class="workspace" id="main">
-        <header class="topbar">
-          <div>
-            <p class="eyebrow">YOUR LOCAL ENGAGEMENT</p>
-            <h1 id="workspace-title">Purple Workspace</h1>
+        <div class="topbar">
+          <div class="workspace-location">
+            <button id="engagement-switcher" class="header-engagement" type="button" aria-controls="engagement-view">
+              <svg class="icon" aria-hidden="true"><use href="#icon-folder"/></svg> Engagements
+            </button>
+            <svg class="icon breadcrumb-separator" aria-hidden="true"><use href="#icon-chevron"/></svg>
+            <h1 id="workspace-title">{{ default_mode.name }} Workspace</h1>
           </div>
           <div class="workspace-run-controls">
             <section class="header-mode" aria-label="Operating mode">
-              <span class="eyebrow">MODE</span>
               <div class="mode-list" role="group" aria-label="Operating mode">
                 {% for mode in modes %}
                   <button class="mode-chip{% if mode.mode_type == default_mode.mode_type %} active{% endif %}" type="button" data-mode="{{ mode.mode_type.value }}" title="{{ mode.description }}" aria-pressed="{% if mode.mode_type == default_mode.mode_type %}true{% else %}false{% endif %}" disabled>
@@ -85,8 +76,19 @@
             <button id="stop-button" type="button" aria-label="Stop main run" title="Stop the main run" disabled hidden>Stop</button>
             <span class="socket-state" id="socket-state" role="status" aria-live="polite">Connecting</span>
           </div>
-        </header>
+          <div class="header-actions">
+            <a class="docs-link" href="https://github.com/Kerkov-Security/kerkov#quick-start" target="_blank" rel="noopener noreferrer" aria-label="Docs (opens in a new tab)" title="Documentation">
+              <svg class="icon" aria-hidden="true"><use href="#icon-book"/></svg> <span>Docs</span>
+            </a>
+            <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
+              <svg class="show-in-dark" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+              <svg class="show-in-light" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 13.2A8.5 8.5 0 0 1 10.8 3.5a8.5 8.5 0 1 0 9.7 9.7Z"/></svg>
+            </button>
+          </div>
+        </div>
+      </header>
 
+      <main class="workspace" id="main">
         <aside id="provider-login-background" class="provider-login-background" aria-label="Codex sign-in" hidden>
           <span id="provider-login-background-status" role="status" aria-live="polite"></span>
           <div class="provider-settings-actions">
@@ -96,61 +98,73 @@
         </aside>
 
         <section class="console-panel" aria-label="Security workspace">
-          <div class="workspace-bar">
-            <div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div>
-            <span class="workspace-path"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 8 3 3-3 3m6 1h4"/></svg>kerkov / local session</span>
-            <span class="alpha-label">CURRENTLY IN ALPHA</span>
-            <button class="expand-toggle" id="expand-toggle" type="button" aria-label="Expand console" title="Expand console">
-              <svg class="expand-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
-              <svg class="collapse-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg>
-            </button>
-          </div>
           <div class="workspace-layout">
-          <nav class="workspace-tabs" role="tablist" aria-label="Workspace views" aria-orientation="vertical">
-            <span class="navigation-label" role="presentation">Workspace</span>
-            <button id="conversation-tab" class="workspace-tab" type="button" role="tab" aria-selected="true" aria-controls="conversation-view">
-              Conversation <span id="conversation-approval-indicator" class="inventory-count" hidden>Approval needed</span>
-            </button>
-            <button id="inventory-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="inventory-view" tabindex="-1">
-              Assets &amp; targets <span class="inventory-count" id="inventory-count">—</span>
-            </button>
-            <button id="network-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="network-view" tabindex="-1">
-              <svg class="network-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="6" rx="1.5"/><rect x="2" y="16" width="6" height="6" rx="1.5"/><rect x="16" y="16" width="6" height="6" rx="1.5"/><path d="M12 8v4M5 16v-4h14v4"/></svg>
-              Network map
-            </button>
-            <span class="navigation-label" role="presentation">Workflows</span>
-            <button id="compliance-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="compliance-view" tabindex="-1">Compliance</button>
-            <button id="ctf-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="ctf-view" tabindex="-1">CTF</button>
-            <button id="proving-ground-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="proving-ground-view" tabindex="-1">Proving Ground</button>
-            <span class="navigation-label" role="presentation">Tools</span>
-            <button id="scripts-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="scripts-view" tabindex="-1">
-              <svg class="scripts-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 6-5 6 5 6m8-12 5 6-5 6"/></svg>
-              Scripts <span class="inventory-count" id="scripts-count" hidden>—</span>
-            </button>
-            <button id="browser-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="browser-view" tabindex="-1">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/></svg>
-              Browser
-            </button>
-            <span class="navigation-label navigation-utility" role="presentation">Manage</span>
-            <button id="engagement-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="engagement-view" tabindex="-1">
-              Engagements
-            </button>
-            <button id="settings-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-view" tabindex="-1">Settings</button>
-          </nav>
+          <div class="workspace-navigation">
+            <div class="navigation-heading">
+              <span class="navigation-label">Workspace</span>
+              <button class="expand-toggle" id="expand-toggle" type="button" aria-label="Expand console" title="Expand console">
+                <svg class="expand-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+                <svg class="collapse-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg>
+              </button>
+            </div>
+            <button class="tab-scroll tab-scroll-back" type="button" aria-label="Scroll tabs left" aria-controls="workspace-tabs" aria-disabled="true" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#icon-chevron"/></svg></button>
+            <nav id="workspace-tabs" class="workspace-tabs" role="tablist" aria-label="Workspace views" aria-orientation="vertical" tabindex="-1">
+              <button id="conversation-tab" class="workspace-tab" type="button" role="tab" aria-selected="true" aria-controls="conversation-view" tabindex="0">
+                <svg class="icon" aria-hidden="true"><use href="#icon-chat"/></svg>
+                Conversation <span id="conversation-approval-indicator" class="inventory-count" hidden>Approval needed</span>
+              </button>
+              <button id="inventory-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="inventory-view" tabindex="-1">
+                <svg class="icon" aria-hidden="true"><use href="#icon-assets"/></svg>
+                Assets &amp; targets <span class="inventory-count" id="inventory-count">—</span>
+              </button>
+              <button id="network-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="network-view" tabindex="-1">
+                <svg class="icon" aria-hidden="true"><use href="#icon-map"/></svg>
+                Network map
+              </button>
+              <span class="navigation-label" role="presentation">Workflows</span>
+              <button id="compliance-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="compliance-view" tabindex="-1">
+                <svg class="icon" aria-hidden="true"><use href="#icon-shield"/></svg>
+                Compliance
+              </button>
+              <button id="ctf-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="ctf-view" tabindex="-1">
+                <svg class="icon" aria-hidden="true"><use href="#icon-flag"/></svg>
+                CTF
+              </button>
+              <button id="proving-ground-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="proving-ground-view" tabindex="-1">
+                <svg class="icon" aria-hidden="true"><use href="#icon-lab"/></svg>
+                Proving Ground
+              </button>
+              <span class="navigation-label" role="presentation">Tools</span>
+              <button id="scripts-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="scripts-view" tabindex="-1">
+                <svg class="icon" aria-hidden="true"><use href="#icon-code"/></svg>
+                Scripts <span class="inventory-count" id="scripts-count" hidden>—</span>
+              </button>
+              <button id="browser-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="browser-view" tabindex="-1">
+                <svg class="icon" aria-hidden="true"><use href="#icon-browser"/></svg>
+                Browser
+              </button>
+              <span class="navigation-divider" role="presentation"></span>
+              <button id="engagement-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="engagement-view" tabindex="-1">
+                <svg class="icon" aria-hidden="true"><use href="#icon-folder"/></svg>
+                Engagements
+              </button>
+              <button id="settings-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-view" tabindex="-1">
+                <svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg>
+                Settings
+              </button>
+            </nav>
+            <button class="tab-scroll tab-scroll-next" type="button" aria-label="Scroll tabs right" aria-controls="workspace-tabs"><svg class="icon" aria-hidden="true"><use href="#icon-chevron"/></svg></button>
+          </div>
           <div class="workspace-views">
           <section id="ctf-view" class="workflow-view" role="tabpanel" aria-labelledby="ctf-tab" hidden>
-            <p class="eyebrow">WORKFLOWS / CTF</p>
-            <header class="workflow-heading"><h2>Capture the flag</h2><p>Set the flag objective for this engagement, then name the challenge or target in the conversation.</p></header>
-            <h3>Objective</h3>
+            <header class="workflow-heading"><h2 class="view-title">Capture the flag</h2><p>Set the flag objective for this engagement, then name the challenge or target in the conversation.</p></header>
             <div class="integration-row"><div><h3>CTF objective</h3><p>Every turn carries the flag objective and lab-scope rules until you stop it. Designed for Red mode.</p><p id="ctf-objective-state" role="status" aria-live="polite">Not active in this engagement.</p></div><div class="ctf-objective-actions"><button id="ctf-start" class="inventory-button inventory-primary" type="button" disabled>Start CTF</button><button id="ctf-stop" class="inventory-button" type="button" disabled hidden>Stop CTF</button></div></div>
-            <h3>Lab platform</h3>
             <div class="integration-row"><div><h3>Hack The Box</h3><p>Connect with your HTB App Token.</p><p class="htb-connection-state" role="status" aria-live="polite">Connecting to the session…</p></div><button id="htb-open" class="inventory-button inventory-primary" type="button" disabled>Connect HTB</button></div>
             <div class="workflow-links"><p>Have a target already?</p><button id="ctf-targets" class="inventory-button" type="button">Open assets &amp; targets →</button><button id="ctf-conversation" class="inventory-button" type="button">Open conversation →</button></div>
           </section>
           <section id="proving-ground-view" class="workflow-view" role="tabpanel" aria-labelledby="proving-ground-tab" hidden>
-            <p class="eyebrow">WORKFLOWS / PROVING GROUND</p>
             <header class="workflow-heading">
-              <h2>Proving Ground</h2>
+              <h2 class="view-title">Proving Ground</h2>
               <p>Browse practice environments or add a local lab. Track progress and notes for this engagement.</p>
             </header>
             {% include "console/proving-ground.html" %}
@@ -160,9 +174,7 @@
             </div>
           </section>
           <section id="settings-view" class="workflow-view" role="tabpanel" aria-labelledby="settings-tab" hidden>
-            <p class="eyebrow">SETTINGS / INTEGRATIONS</p>
-            <header class="workflow-heading"><h2>Settings</h2><p>Manage the services Kerkov connects to.</p></header>
-            <h3>Integrations</h3>
+            <header class="workflow-heading"><h2 class="view-title">Settings</h2><p>Manage the services Kerkov connects to.</p></header>
             <div class="integration-row"><div><h3>Hack The Box</h3><p>App Token for HTB lab tools.</p><p class="htb-connection-state" role="status" aria-live="polite">Connecting to the session…</p></div><button id="htb-settings-open" class="inventory-button" type="button" disabled>Connect HTB</button></div>
             <section class="mcp-panel" aria-labelledby="mcp-heading">
               <div class="mcp-heading"><h3 id="mcp-heading">MCP servers</h3><button id="mcp-refresh" class="inventory-button" type="button" disabled>Refresh</button></div>
@@ -177,7 +189,7 @@
           {{ compliance_fixes|json_script:"compliance-fix-catalog" }}
           <section id="compliance-view" class="compliance-view" role="tabpanel" aria-labelledby="compliance-tab" hidden>
             <header class="compliance-hero">
-              <h2>Compliance</h2>
+              <h2 class="view-title">Compliance</h2>
               <div class="compliance-target-picker">
                 <div class="compliance-host-picker">
                   <label for="compliance-host">Host</label>
@@ -427,16 +439,18 @@
           </section>
           <div id="engagement-view" class="engagement-view" role="tabpanel" aria-labelledby="engagement-tab" hidden>
             <section class="engagement-workspace" id="engagement-panel" aria-labelledby="engagement-heading">
-              <div class="engagement-heading">
-                <h2 class="eyebrow" id="engagement-heading">ENGAGEMENTS</h2>
-                <button id="engagement-refresh" type="button" aria-label="Refresh engagements" disabled>↻</button>
-              </div>
-              <div class="engagement-actions"><button id="engagement-new" type="button" disabled>+ New engagement</button></div>
+              <header class="engagement-heading">
+                <h2 class="view-title" id="engagement-heading">Engagements</h2>
+                <div class="engagement-actions">
+                  <button id="engagement-refresh" class="inventory-button" type="button" aria-label="Refresh engagements" title="Refresh engagements" disabled><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg></button>
+                  <button id="engagement-new" class="inventory-button inventory-primary" type="button" disabled>+ New engagement</button>
+                </div>
+              </header>
               <label class="sr-only" for="engagement-search">Search saved engagements</label>
               <input id="engagement-search" type="search" maxlength="200" placeholder="Search sessions…" autocomplete="off" disabled>
               <p id="engagement-status" role="status" aria-live="polite">Loading saved engagements…</p>
               <ul id="engagement-list" class="engagement-list" aria-label="Saved engagements"></ul>
-              <button id="engagement-more" type="button" hidden>Load more sessions</button>
+              <button id="engagement-more" class="inventory-button" type="button" hidden>Load more sessions</button>
             </section>
           </div>
           <div id="conversation-view" class="conversation-view" role="tabpanel" aria-labelledby="conversation-tab">
@@ -444,20 +458,23 @@
               <section class="conversation" aria-label="Conversation">
                 <div class="message-stream" id="message-stream" role="log" aria-live="polite" aria-relevant="additions text" tabindex="0" aria-label="Conversation and tool activity">
                   <section class="welcome-state" id="welcome-state" aria-labelledby="welcome-title">
-                    <span class="brand-art" aria-hidden="true">
-                      <img class="show-in-dark" src="{% static 'console/brand/kerkov-dark.png' %}" alt="" width="2012" height="782">
-                      <img class="show-in-light" src="{% static 'console/brand/kerkov-light.png' %}" alt="" width="2384" height="917">
-                    </span>
-                    <p class="eyebrow">YOUR SECURITY WORKSPACE</p>
-                    <h2 id="welcome-title">What are we<br><span>investigating?</span></h2>
-                    <p class="welcome-description">Add your assets or targets, define the scope,<br>and start with a question.</p>
+                    {% include "console/welcome-art.html" %}
+                    <h2 id="welcome-title">What are we investigating?</h2>
+                    <p class="welcome-description" role="status">Ask a question or choose where to start.</p>
                     <div class="welcome-actions">
-                      <button id="welcome-assets" class="inventory-button" type="button">Add assets &amp; targets</button>
-                      <button id="compliance-welcome" class="inventory-button" type="button">Assess compliance</button>
-                      <button id="welcome-ctf" class="inventory-button" type="button">CTF labs</button>
-                      <button id="welcome-proving-ground" class="inventory-button" type="button">Proving Ground</button>
+                      <button id="welcome-assets" type="button">
+                        <svg class="icon shortcut-icon" aria-hidden="true"><use href="#icon-assets"/></svg> Add assets &amp; targets <svg class="icon shortcut-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
+                      </button>
+                      <button id="compliance-welcome" type="button">
+                        <svg class="icon shortcut-icon" aria-hidden="true"><use href="#icon-shield"/></svg> Assess compliance <svg class="icon shortcut-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
+                      </button>
+                      <button id="welcome-ctf" type="button">
+                        <svg class="icon shortcut-icon" aria-hidden="true"><use href="#icon-flag"/></svg> CTF labs <svg class="icon shortcut-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
+                      </button>
+                      <button id="welcome-proving-ground" type="button">
+                        <svg class="icon shortcut-icon" aria-hidden="true"><use href="#icon-lab"/></svg> Proving Ground <svg class="icon shortcut-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
+                      </button>
                     </div>
-                    <div class="welcome-note"><span class="note-mark" aria-hidden="true">✳</span>Ask a question below to get started.</div>
                     <button type="button" class="welcome-notices" id="welcome-notices" hidden></button>
                   </section>
                 </div>
@@ -469,19 +486,20 @@
                   </section>
                 </div>
                 <form class="composer" id="composer">
-                  <div class="provider-picker-row">
-                    <button id="provider-picker" class="provider-picker" type="button" aria-haspopup="dialog" aria-controls="provider-dialog" aria-label="Choose provider and model" disabled>
-                      <span class="provider-picker-dot" aria-hidden="true"></span><span id="provider-picker-label">Choose provider &amp; model</span><span aria-hidden="true">⌄</span>
-                    </button>
-                    <span id="provider-picker-status" role="status" aria-live="polite"></span>
-                  </div>
                   <div class="composer-field">
-                    <span class="prompt-marker" aria-hidden="true">❯</span>
                     <label class="sr-only" for="message-input">Message</label>
-                    <textarea id="message-input" name="message" rows="2" autocomplete="off" maxlength="32000" placeholder="Ask a question. Follow the evidence." aria-describedby="composer-hint" disabled></textarea>
-                    <button id="send-button" type="submit" disabled aria-label="Send message" title="Send message">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
-                    </button>
+                    <textarea id="message-input" name="message" rows="2" autocomplete="off" maxlength="32000" placeholder="Ask Kerkov or type / for commands" aria-describedby="composer-hint" disabled></textarea>
+                    <div class="composer-actions">
+                      <div class="provider-picker-row">
+                        <button id="provider-picker" class="provider-picker" type="button" aria-haspopup="dialog" aria-controls="provider-dialog" aria-label="Choose provider and model" disabled>
+                          <svg class="icon" aria-hidden="true"><use href="#icon-model"/></svg> <span id="provider-picker-label">Choose provider &amp; model</span> <svg class="icon picker-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg>
+                        </button>
+                        <span id="provider-picker-status" role="status" aria-live="polite"></span>
+                      </div>
+                      <button id="send-button" type="submit" disabled aria-label="Send message" title="Send message">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+                      </button>
+                    </div>
                   </div>
                   <div class="composer-footer" id="composer-hint"><span id="composer-start-hint">Give your target and scope to get started.</span><span><kbd>Enter</kbd> to send <i>·</i> <kbd>Shift + Enter</kbd> for a new line</span></div>
                 </form>
@@ -490,16 +508,22 @@
               <aside class="sidebar" aria-label="Engagement context">
                 <section class="context-section inventory-summary" aria-labelledby="inventory-heading">
                   <div class="inventory-summary-heading">
-                    <h2 class="eyebrow" id="inventory-heading">ASSETS &amp; TARGETS</h2>
-                    <button type="button" id="inventory-manage" class="inventory-link">Manage <span aria-hidden="true">↗</span></button>
+                    <h2 id="inventory-heading">Assets &amp; targets</h2>
+                    <button type="button" id="inventory-manage" class="inventory-link">Manage <svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></button>
                   </div>
-                  <button type="button" id="inventory-assets-link" class="inventory-summary-row"><span>Assets</span><span class="inventory-count" id="inventory-assets-count">—</span></button>
-                  <button type="button" id="inventory-targets-link" class="inventory-summary-row"><span>Targets</span><span class="inventory-count" id="inventory-targets-count">—</span></button>
+                  <div class="inventory-summary-counts">
+                    <button type="button" id="inventory-assets-link" class="inventory-summary-row">
+                      <svg class="icon" aria-hidden="true"><use href="#icon-assets"/></svg> Assets <span id="inventory-assets-count">—</span>
+                    </button>
+                    <button type="button" id="inventory-targets-link" class="inventory-summary-row">
+                      <svg class="icon" aria-hidden="true"><use href="#icon-target"/></svg> Targets <span id="inventory-targets-count">—</span>
+                    </button>
+                  </div>
                   <p id="inventory-summary-status" class="inventory-hint">Connecting to inventory…</p>
                 </section>
 
                 <details class="context-section session-details" open>
-                  <summary class="eyebrow">SESSION CONTEXT</summary>
+                  <summary><svg class="icon" aria-hidden="true"><use href="#icon-sliders"/></svg> Session context <svg class="icon session-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></summary>
                   <dl class="status-list">
                     <div><dt>Engine</dt><dd id="engine-state" role="status" aria-live="polite">Starting</dd></div>
                     <div><dt>Model</dt><dd id="provider-state">Waiting</dd></div>
@@ -517,7 +541,7 @@
 
                 <section class="context-section agents-section" aria-labelledby="agents-heading">
                   <div class="agents-heading">
-                    <h2 class="eyebrow" id="agents-heading">AGENTS <span id="agent-count">0</span></h2>
+                    <h2 id="agents-heading"><svg class="icon" aria-hidden="true"><use href="#icon-agents"/></svg> Agents <span id="agent-count">0</span></h2>
                     <span id="agents-status" role="status" aria-live="polite"></span>
                   </div>
                   <p class="agents-empty" id="agents-empty">Agents appear here when Kerkov delegates work.</p>
@@ -581,8 +605,8 @@
           </div>
           <section id="inventory-view" class="inventory-view" role="tabpanel" aria-labelledby="inventory-tab" hidden>
             <header class="inventory-header" id="inventory-header">
-              <div><h2>Assets &amp; targets</h2><p>Saved to this engagement. Shared with its agents.</p></div>
-              <button id="inventory-add" class="inventory-button inventory-primary" type="button" disabled><span aria-hidden="true">＋</span> Add resource</button>
+              <div><h2 class="view-title">Assets &amp; targets</h2><p>Saved to this engagement. Shared with its agents.</p></div>
+              <button id="inventory-add" class="inventory-button inventory-primary" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg> Add resource</button>
             </header>
             <p id="inventory-status" class="inventory-status" role="status" aria-live="polite">Connecting to inventory…</p>
             <div class="inventory-layout" id="inventory-layout">
@@ -674,8 +698,8 @@
           <section id="network-view" class="network-view" role="tabpanel" aria-labelledby="network-tab" hidden>
             <header class="network-header">
               <div class="network-heading">
-                <span class="network-heading-icon" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="6" rx="1.5"/><rect x="2" y="16" width="6" height="6" rx="1.5"/><rect x="16" y="16" width="6" height="6" rx="1.5"/><path d="M12 8v4M5 16v-4h14v4"/></svg></span>
-                <div><h2>Network map</h2><p>Hosts, containers, published ports, and recorded access routes.</p></div>
+                <h2 class="view-title">Network map</h2>
+                <p>Hosts, containers, published ports, and recorded access routes.</p>
               </div>
               <div class="network-metrics" aria-label="Map totals">
                 <div><strong id="network-node-count">—</strong><span>hosts / containers</span></div>
@@ -693,8 +717,10 @@
               <label class="sr-only" for="network-kind">Filter by resource type</label>
               <select id="network-kind"><option value="all">All types</option><option value="container">Containers</option><option value="repository">Repositories</option><option value="url">URLs</option><option value="domain">Domains</option><option value="ip">IP addresses</option></select>
               <label class="network-origin-field" for="network-origin"><span>View from</span><select id="network-origin"><option value="all">All origins</option></select></label>
-              <button id="network-add-resource" class="inventory-button inventory-primary" type="button"><span aria-hidden="true">＋</span> Add resource</button>
-              <button id="network-refresh" class="network-tool-button" type="button" title="Refresh network map" aria-label="Refresh network map"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 6.1a8.3 8.3 0 0 1 13.5 3.8M4.4 14.1a8.3 8.3 0 0 0 13.5 3.8"/></svg><span>Refresh</span></button>
+              <div class="network-actions">
+                <button id="network-add-resource" class="inventory-button inventory-primary" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg> Add resource</button>
+                <button id="network-refresh" class="inventory-button" type="button" title="Refresh network map" aria-label="Refresh network map"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg><span>Refresh</span></button>
+              </div>
             </div>
             <p id="network-status" class="network-status" role="status" aria-live="polite">Connecting to network map…</p>
             <div class="network-layout">
@@ -742,7 +768,7 @@
           </section>
           <section id="browser-view" class="browser-view" role="tabpanel" aria-labelledby="browser-tab" hidden>
             <header class="browser-toolbar">
-              <h2>Browser</h2>
+              <h2 class="view-title">Browser</h2>
               <label class="sr-only" for="browser-sessions">Browser session</label>
               <select id="browser-sessions" disabled></select>
               <button id="browser-refresh" type="button" disabled>Refresh</button>
@@ -752,7 +778,7 @@
               <select id="browser-session-mode"><option value="fresh">Fresh (private)</option><option value="persistent">Persistent profile</option></select>
               <label id="browser-profile-label" for="browser-profile" hidden>Profile</label>
               <input id="browser-profile" value="default" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" aria-label="Persistent profile name" hidden>
-              <button id="browser-start" type="submit" disabled>Open browser</button>
+              <button id="browser-start" class="inventory-primary" type="submit" disabled>Open browser</button>
             </form>
             <p id="browser-profile-hint" class="browser-hint">Fresh sessions discard browser data when closed.</p>
             <form id="browser-navigation" class="browser-controls">
@@ -761,7 +787,7 @@
               <button id="browser-forward" type="button" aria-label="Go forward" disabled>→</button>
               <button id="browser-reload" type="button" disabled>Reload</button>
               <input id="browser-location" type="text" aria-label="Page address" placeholder="https://example.com" maxlength="8192" disabled>
-              <button id="browser-go" type="submit" disabled>Go</button>
+              <button id="browser-go" class="inventory-primary" type="submit" disabled>Go</button>
               <button id="browser-close" type="button" disabled>Close session</button>
             </form>
             <p class="browser-hint">Take control to click or scroll the page. Click a field, then type below or use your keyboard on the preview. Return control when Kerkov should continue.</p>
@@ -783,10 +809,10 @@
           <section id="scripts-view" class="scripts-view" role="tabpanel" aria-labelledby="scripts-tab" hidden>
             <header class="scripts-header">
               <div class="scripts-heading">
-                <span class="scripts-heading-icon" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m8 6-5 6 5 6m8-12 5 6-5 6"/></svg></span>
-                <div><h2>Scripts</h2><p>Scripts written to this engagement’s workspace <code>scripts/</code> directory. Read-only.</p></div>
+                <h2 class="view-title">Scripts</h2>
+                <p>Read-only files from this engagement’s <code>scripts/</code> directory.</p>
               </div>
-              <button id="scripts-refresh" class="scripts-tool-button" type="button" title="Refresh scripts" aria-label="Refresh scripts" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 6.1a8.3 8.3 0 0 1 13.5 3.8M4.4 14.1a8.3 8.3 0 0 0 13.5 3.8"/></svg><span>Refresh</span></button>
+              <button id="scripts-refresh" class="inventory-button" type="button" title="Refresh scripts" aria-label="Refresh scripts" disabled><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg><span>Refresh</span></button>
             </header>
             <p id="scripts-status" class="scripts-status" role="status" aria-live="polite">Connecting to the workspace…</p>
             <div class="scripts-layout">
@@ -803,7 +829,7 @@
                   <header class="scripts-doc-header">
                     <div class="scripts-doc-title"><span class="scripts-lang-badge" id="scripts-doc-lang" hidden></span><h3 id="scripts-doc-name" tabindex="-1"></h3></div>
                     <div class="scripts-doc-meta"><span id="scripts-doc-path"></span><span id="scripts-doc-size"></span></div>
-                    <button id="scripts-copy" class="scripts-tool-button" type="button" disabled><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span id="scripts-copy-label">Copy</span></button>
+                    <button id="scripts-copy" class="inventory-button" type="button" disabled><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span id="scripts-copy-label">Copy</span></button>
                   </header>
                   <p id="scripts-doc-notice" class="scripts-hint" hidden></p>
                   <pre id="scripts-code" class="scripts-code" tabindex="0" aria-label="Script source"><code></code></pre>
@@ -817,19 +843,18 @@
 
         <footer class="workspace-footer">
           <section class="development-warning" aria-label="Security notice">
-            <span class="development-warning-icon" aria-hidden="true">!</span>
+            <svg class="icon" aria-hidden="true"><use href="#icon-shield"/></svg>
             <p><strong>Local-only.</strong> This web console is unauthenticated and binds to localhost; do not expose it to a network.</p>
           </section>
-          <span class="brand-colors" aria-hidden="true"><i></i><i></i><i></i></span>
         </footer>
       </main>
     </div>
     <dialog id="provider-dialog" class="provider-dialog" aria-labelledby="provider-heading" aria-describedby="provider-description">
       <header class="provider-dialog-header">
-        <div><p class="eyebrow">YOUR MODELS</p><h2 id="provider-heading">Choose your engine</h2></div>
+        <h2 id="provider-heading">Provider and model</h2>
         <button id="provider-close" class="provider-close" type="button" aria-label="Close provider selector">×</button>
       </header>
-      <p id="provider-description" class="provider-description">Use model changes this session. Save as default sets the model for future sessions.</p>
+      <p id="provider-description" class="provider-description">Choose a model for this session or save it as the default for future sessions.</p>
       <section id="provider-picker-view">
       <label for="provider-select" class="provider-label">Provider</label>
       <select id="provider-select" disabled><option value="">Loading providers…</option></select>
