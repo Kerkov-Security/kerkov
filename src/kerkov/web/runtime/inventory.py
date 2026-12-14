@@ -270,17 +270,22 @@ class WebInventory:
                     "The engagement knowledge base is unavailable."
                 )
             context_id = self.context_id
+            is_lab = not {"vulnhub", "vulhub"}.isdisjoint(resource.tags or ())
             try:
                 saved_id = await ledger.save_resource(
                     section,
                     resource.model_dump(exclude_none=True),
                     entry_id=entry_id,
                     expected_updated_at=expected,
+                    create_only=entry_id is None
+                    and (content.get("create_only") is True or is_lab),
                 )
             except ValueError as exc:
                 safe_details = {
                     "Resource no longer exists. Refresh and retry.",
                     "Resource changed. Refresh before editing again.",
+                    "This target already exists. Edit the existing entry instead.",
+                    "This asset already exists. Edit the existing entry instead.",
                 }
                 if str(exc) in safe_details:
                     raise InventoryRequestError(str(exc)) from None

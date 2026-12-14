@@ -623,10 +623,9 @@ class CompactionTest(unittest.TestCase):
 
     def test_compaction_forgets_the_cache_baseline(self):
         tracker = TokenTracker()
-        tracker.total_tokens = 800
         compactor = ContextCompactor(
             token_tracker=tracker,
-            max_context_tokens=1000,
+            max_context_tokens=10_000,
             threshold_pct=0.65,
             summary_reserve_tokens=200,
         )
@@ -640,7 +639,7 @@ class CompactionTest(unittest.TestCase):
                 LLMResponse(
                     content="final reply",
                     model="test",
-                    usage=_cached_usage(prompt=800, read=700),
+                    usage=_cached_usage(prompt=8_000, read=7_000),
                 ),
                 LLMResponse(content="SUMMARY-TEXT", model="test"),
             ]
@@ -651,7 +650,8 @@ class CompactionTest(unittest.TestCase):
 
         _run(ConversationEngine().run_loop(session))
 
-        # The post-compaction call reads far less cache by design: no miss.
+        self.assertEqual(session.history[1].summary_level, 1)
+        # A drop larger than normal cache noise is expected after compaction.
         model_key = f"{provider_name(provider)}/{provider.model}"
         self.assertEqual(tracker.record_cache_read(model_key, 0), 0)
 

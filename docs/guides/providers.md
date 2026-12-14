@@ -68,7 +68,11 @@ Use a browser on the same computer as Kerkov to receive the local callback.
 
 - **Ollama** talks to a local server at `OLLAMA_BASE`
   (`http://localhost:11434` by default) and needs no key. Point it at a remote
-  Ollama by changing that URL.
+  Ollama by changing that URL. Kerkov requests a 32,768-token context window, or
+  the model's maximum if that is smaller; set `OLLAMA_NUM_CTX` to change it. The
+  tool definitions and system prompt alone take roughly 8,000–12,000 tokens, so
+  leave room above that. Larger windows use more memory. A prompt that does not
+  fit fails with an error instead of silently losing its tool definitions.
 - **NVIDIA NIM**, **OpenRouter**, and **DeepSeek** each have a `*_BASE_URL`
   override for self-hosted or proxied endpoints. OpenRouter also accepts
   `OPENROUTER_HTTP_REFERER` and `OPENROUTER_APP_TITLE` for app attribution.
@@ -80,7 +84,8 @@ Use a browser on the same computer as Kerkov to receive the local callback.
   them, while workflow instructions keep the system role. Other OpenRouter models, including dated Qwen snapshots, are sent
   unchanged, and so is every request to a custom `OPENROUTER_BASE_URL`.
 - **Codex** uses OAuth rather than a key; static client configuration lives in
-  `config/codex.json` (copy from `config/codex.example.json`).
+  `config/codex.json` in the Kerkov checkout (copy from
+  `config/codex.example.json`), or in `~/.kerkov/` for an installed Kerkov.
 - **Anthropic**: Claude Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5 and
   the Fable and Mythos models reject a temperature, so Kerkov omits it for them,
   including on compaction calls. Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable and

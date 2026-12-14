@@ -186,14 +186,15 @@ class AgentDenyRulesTest(unittest.TestCase):
         engine = ApprovalRulesEngine()
         mode = ApprovalModeManager(initial=ApprovalMode.NORMAL)
         deny_rules = AgentDenyRules(engine, mode)
+        http = _create_mock_tool("http")
 
-        self.assertFalse(deny_rules.denies("http", {"url": "http://10.0.0.9"}))
+        self.assertFalse(deny_rules.denies(http, {"url": "http://10.0.0.9"}))
         engine.add_session_rule(
             parse_rules([{"deny": "http({'url': 'http://10.0.0.9*'})"}])[0]
         )
-        self.assertTrue(deny_rules.denies("http", {"url": "http://10.0.0.9"}))
+        self.assertTrue(deny_rules.denies(http, {"url": "http://10.0.0.9"}))
         mode.set(ApprovalMode.YOLO)
-        self.assertFalse(deny_rules.denies("http", {"url": "http://10.0.0.9"}))
+        self.assertFalse(deny_rules.denies(http, {"url": "http://10.0.0.9"}))
 
 
 if __name__ == "__main__":

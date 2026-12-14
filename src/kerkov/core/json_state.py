@@ -1,21 +1,6 @@
 import json
 from pathlib import Path
-from typing import Any, Optional
-
-
-def resolve_repo_path(path_value: str, start_dir: Optional[Path] = None) -> Path:
-    path = Path(path_value)
-    if path.is_absolute():
-        return path
-
-    current = start_dir or Path.cwd()
-    for _ in range(5):
-        candidate = current / path
-        if candidate.exists():
-            return candidate
-        current = current.parent
-
-    return (start_dir or Path.cwd()) / path
+from typing import Any
 
 
 def load_json_file(path: Path) -> dict[str, Any]:

@@ -19,6 +19,7 @@ def test_installed_assets_ignore_unrelated_project(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     project = tmp_path / "target"
     project.mkdir()
     (project / "pyproject.toml").write_text('[project]\nname = "target"\n')

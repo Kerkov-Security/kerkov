@@ -6,12 +6,14 @@ from kerkov.context.token_tracker import TokenTracker
 
 
 class RecordUsageTest(unittest.TestCase):
-    def test_replaces_total_with_api_numbers(self):
+    def test_replaces_context_size_and_accumulates_spend(self) -> None:
         tracker = TokenTracker()
 
         tracker.record_usage(prompt_tokens=1200, completion_tokens=300)
+        tracker.record_usage(prompt_tokens=700, completion_tokens=50)
 
-        self.assertEqual(tracker.total_tokens, 1500)
+        self.assertEqual(tracker.total_tokens, 750)
+        self.assertEqual(tracker.cumulative_tokens, 2250)
 
     def test_defaults_completion_to_zero(self):
         tracker = TokenTracker()
@@ -47,8 +49,8 @@ class RecordCacheReadTest(unittest.TestCase):
         tracker = TokenTracker()
         tracker.record_cache_read("anthropic/a", 50_000)
 
-        self.assertEqual(tracker.record_cache_read("anthropic/b", 0), 0)
-        self.assertEqual(tracker.record_cache_read("anthropic/b", 0), 0)
+        self.assertEqual(tracker.record_cache_read("anthropic/b", 20_000), 0)
+        self.assertEqual(tracker.record_cache_read("anthropic/b", 0), 20_000)
 
     def test_forget_and_reset_drop_the_baseline(self):
         tracker = TokenTracker()

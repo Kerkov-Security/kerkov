@@ -4,8 +4,10 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 import httpx
 
+from kerkov.core.config_manager import DEFAULT_OLLAMA_NUM_CTX
+from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import BaseLLMProvider, ContextOverflowError
 from kerkov.providers.model_catalog import ModelCatalogError, fetch_model_ids
 from kerkov.providers.replay import replay_tool_calls
 from kerkov.providers.tool_arguments import parse_tool_arguments
@@ -17,7 +19,13 @@ if TYPE_CHECKING:
 class OllamaProvider(BaseLLMProvider):
     """Ollama LLM provider."""
 
-    def __init__(self, base_url: str, model: str, timeout_seconds: int = 60):
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        timeout_seconds: int = 60,
+        num_ctx: int = DEFAULT_OLLAMA_NUM_CTX,
+    ):
         """
         Initialize the Ollama provider.
 
@@ -25,14 +33,17 @@ class OllamaProvider(BaseLLMProvider):
             base_url: Base URL for the Ollama server
             model: Model name (e.g., llama3)
             timeout_seconds: Request timeout in seconds
+            num_ctx: Context window to request, capped at the model's own
         """
         super().__init__(api_key="", model=model)
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
+        self.num_ctx = num_ctx
         self._context_window_cache: Dict[str, Optional[int]] = {}
         self.logger.info(
             f"Initialized OllamaProvider: model='{model}', "
-            f"base_url='{self.base_url}', timeout={timeout_seconds}s"
+            f"base_url='{self.base_url}', timeout={timeout_seconds}s, "
+            f"num_ctx={num_ctx}"
         )
 
     async def complete(
@@ -64,7 +75,7 @@ class OllamaProvider(BaseLLMProvider):
 
         ollama_messages = self._convert_messages_to_chat(messages)
 
-        options: Dict[str, Any] = {}
+        options: Dict[str, Any] = {"num_ctx": await self.get_max_context_tokens()}
         if temperature is not None:
             options["temperature"] = temperature
 
@@ -73,6 +84,9 @@ class OllamaProvider(BaseLLMProvider):
             "model": self.model,
             "messages": ollama_messages,
             "stream": streaming,
+            # Ollama otherwise fits an oversized prompt by silently dropping its
+            # start, which is where the tool definitions are.
+            "truncate": False,
             "options": options,
         }
 
@@ -84,6 +98,7 @@ class OllamaProvider(BaseLLMProvider):
         async with httpx.AsyncClient(
             base_url=self.base_url,
             timeout=self.timeout_seconds,
+            verify=await shared_tls_context(),
         ) as client:
             if streaming:
                 async with client.stream("POST", "/api/chat", json=payload) as response:
@@ -173,8 +188,23 @@ class OllamaProvider(BaseLLMProvider):
         self.logger.error(
             f"Ollama API error: status={response.status_code}, detail={detail}"
         )
+        self._raise_if_overflow(detail)
         raise ValueError(
-            f"Ollama API error {response.status_code} at {response.request.url}: {detail}"
+            f"Ollama API error {response.status_code} at {response.request.url}: "
+            f"{detail}"
+        )
+
+    def _raise_if_overflow(self, detail: Any) -> None:
+        text = str(detail).lower()
+        # Ollama's own errors say "length"; those it passes on from llama.cpp
+        # say "size".
+        if "context length" not in text and "context size" not in text:
+            return
+        raise ContextOverflowError(
+            "The conversation does not fit the "
+            f"{self._effective_num_ctx():,}-token context Kerkov requested from "
+            "Ollama. Raise OLLAMA_NUM_CTX, choose a model with a larger context "
+            "window, or start a new conversation with /clear."
         )
 
     async def _reconstruct_chat_stream(
@@ -196,6 +226,8 @@ class OllamaProvider(BaseLLMProvider):
             # `error` and no `message`/`done`; skipping it would return the
             # truncated content so far as a successful answer.
             if chunk.get("error"):
+                self.logger.error(f"Ollama streaming error: {chunk['error']}")
+                self._raise_if_overflow(chunk["error"])
                 raise ValueError(f"Ollama streaming error: {chunk['error']}")
             message = chunk.get("message") or {}
             fragment = message.get("content") or ""
@@ -221,14 +253,23 @@ class OllamaProvider(BaseLLMProvider):
     async def get_max_output_tokens(self) -> Optional[int]:
         return None
 
-    async def get_max_context_tokens(self) -> Optional[int]:
-        if self.model in self._context_window_cache:
-            return self._context_window_cache[self.model]
-        window: Optional[int] = None
+    async def get_max_context_tokens(self) -> int:
+        """The window each request asks for, not the most the model supports."""
+        if self.model not in self._context_window_cache:
+            self._context_window_cache[self.model] = await self._fetch_model_window()
+        return self._effective_num_ctx()
+
+    def _effective_num_ctx(self) -> int:
+        return min(
+            self.num_ctx, self._context_window_cache.get(self.model) or self.num_ctx
+        )
+
+    async def _fetch_model_window(self) -> Optional[int]:
         try:
             async with httpx.AsyncClient(
                 base_url=self.base_url,
                 timeout=self.timeout_seconds,
+                verify=await shared_tls_context(),
             ) as client:
                 response = await client.post("/api/show", json={"name": self.model})
                 response.raise_for_status()
@@ -237,13 +278,10 @@ class OllamaProvider(BaseLLMProvider):
             model_info = data.get("model_info", {})
             for key, value in model_info.items():
                 if "context_length" in key:
-                    window = int(value)
-                    break
+                    return int(value)
         except Exception as e:
             self.logger.warning(f"Failed to retrieve model context window: {e}")
-            window = None
-        self._context_window_cache[self.model] = window
-        return window
+        return None
 
     def validate_connection(self) -> bool:
         """Check server reachability without requiring the default chat model."""

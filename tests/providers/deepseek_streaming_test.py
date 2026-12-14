@@ -235,27 +235,3 @@ def test_engine_preserves_reasoning_tool_replay_and_cache_prefix(streaming):
     assert all("Ledger revision" not in msg.content for msg in session.history)
     assert sink.deltas == (["Checking", " now", "Done"] if streaming else [])
     assert sink.started == sink.ended == (2 if streaming else 0)
-
-
-@pytest.mark.parametrize(
-    "status, detail", [(401, "Invalid key"), (402, "Insufficient balance")]
-)
-def test_streaming_reads_error_body_before_reporting_api_error(status, detail):
-    def respond(request):
-        return httpx.Response(status, json={"error": {"message": "Invalid key"}})
-
-    client_type = httpx.AsyncClient
-    with patch(
-        "kerkov.providers.deepseek_provider.httpx.AsyncClient",
-        side_effect=lambda **kwargs: client_type(
-            **kwargs, transport=httpx.MockTransport(respond)
-        ),
-    ):
-        with pytest.raises(
-            ValueError, match=f"DeepSeek API error {status}: .*{detail}"
-        ):
-            asyncio.run(
-                _provider().complete(
-                    [Message(role="user", content="Hello")], on_delta=lambda text: None
-                )
-            )

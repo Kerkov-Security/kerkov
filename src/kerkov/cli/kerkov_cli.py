@@ -48,7 +48,7 @@ from kerkov.cli.provider_setup_extension import (
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.history_fit import measure_history_fit, saved_history_fits
-from kerkov.core.config_manager import MCP_CONFIG_PATH_KEY, get_config
+from kerkov.core.config_manager import get_config
 from kerkov.core.conversation_engine import (
     ApprovalStrategy,
     ConsoleSink,
@@ -293,16 +293,16 @@ class KerkovCLI(ProviderSetupExtension):
                 tool for tool in tools if tool.name != "web_search"
             ] + search_tools
 
+    def warn_ignored_env_settings(self) -> None:
+        """Name the settings a working-directory `.env` was not allowed to set."""
+        warning = self.config.ignored_env_warning()
+        if warning:
+            self.console.print(f"[yellow]{escape(warning)}[/yellow]")
+
     async def start_mcp(self) -> None:
         """Connect the configured MCP servers and register their tools."""
         if self.mcp is None:
             return
-        if MCP_CONFIG_PATH_KEY in self.config.untrusted_env_names:
-            self.console.print(
-                f"[yellow]Ignored {MCP_CONFIG_PATH_KEY} from "
-                f"{escape(str(self.config.untrusted_env_file))}: a .env outside the "
-                "Kerkov checkout cannot choose MCP servers.[/yellow]"
-            )
         reserved = {
             tool.name for tool in self.tools if not isinstance(tool, McpServerTool)
         }

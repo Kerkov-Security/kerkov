@@ -46,6 +46,7 @@ from kerkov.core.mcp.connection import (
     McpToolInfo,
     McpUnavailableError,
     list_all_tools,
+    preload_sdk,
     require_sdk,
 )
 from kerkov.core.mcp.naming import map_tool_names
@@ -272,6 +273,12 @@ class McpManager:
         """Load the file and connect every enabled server concurrently."""
         self._reserved = frozenset(reserved_names)
         self.load()
+        if self._client_factory_provider is None and any(
+            s.config.enabled for s in self._servers.values()
+        ):
+            # The SDK takes a second or more to import; `connect` then finds it
+            # loaded instead of freezing the interface.
+            await asyncio.to_thread(preload_sdk)
         keys = [key for key, s in self._servers.items() if s.config.enabled]
         if keys:
             await asyncio.gather(*(self.connect(key) for key in keys))

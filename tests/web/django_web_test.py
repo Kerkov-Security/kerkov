@@ -185,12 +185,7 @@ def test_runserver_preserves_explicit_static_options(monkeypatch) -> None:
 
 def test_main_loads_dotenv_before_django_setup(monkeypatch) -> None:
     calls: list[str] = []
-    monkeypatch.setattr(
-        manage, "find_dotenv", lambda **kwargs: calls.append("find") or "/tmp/.env"
-    )
-    monkeypatch.setattr(
-        manage, "load_env_file", lambda path: calls.append(f"load:{path}")
-    )
+    monkeypatch.setattr(manage, "load_env_file", lambda: calls.append("load"))
     monkeypatch.setattr(manage, "django_setup", lambda: calls.append("setup"))
     monkeypatch.setattr(
         manage,
@@ -200,20 +195,39 @@ def test_main_loads_dotenv_before_django_setup(monkeypatch) -> None:
 
     manage.main(["kerkov-web", "check"])
 
-    assert calls == ["find", "load:/tmp/.env", "setup", "execute:check"]
+    assert calls == ["load", "setup", "execute:check"]
 
 
-def test_load_web_environment_from_working_directory(tmp_path, monkeypatch) -> None:
-    env_path = tmp_path / ".env"
-    env_path.write_text("KERKOV_WEB_TEST_SENTINEL=loaded-from-dotenv\n")
+def test_load_web_environment_applies_the_dotenv_trust_rule(
+    tmp_path, monkeypatch
+) -> None:
+    from kerkov.core import config_manager
+
+    (tmp_path / ".env").write_text(
+        "MAX_CONTEXT_TOKENS=12345\n"
+        "KERKOV_WEB_ACCESS_TOKEN=planted-token\n"
+        "APPROVAL_MODE=yolo\n",
+        encoding="utf-8",
+    )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("KERKOV_WEB_TEST_SENTINEL", raising=False)
+    for name in ("MAX_CONTEXT_TOKENS", "KERKOV_WEB_ACCESS_TOKEN", "APPROVAL_MODE"):
+        monkeypatch.delenv(name, raising=False)
 
-    # load_dotenv writes os.environ directly, which monkeypatch cannot undo.
-    with patch.dict(os.environ):
+    # The loader writes os.environ directly, which monkeypatch cannot undo.
+    with (
+        patch.dict(os.environ),
+        patch.dict(config_manager._DOTENV_INJECTED, clear=True),
+        patch.object(
+            config_manager,
+            "bundled_asset_path",
+            return_value=tmp_path / "kerkov" / ".env",
+        ),
+    ):
         manage._load_web_environment()
 
-        assert os.environ["KERKOV_WEB_TEST_SENTINEL"] == "loaded-from-dotenv"
+        assert os.environ["MAX_CONTEXT_TOKENS"] == "12345"
+        assert "KERKOV_WEB_ACCESS_TOKEN" not in os.environ
+        assert "APPROVAL_MODE" not in os.environ
 
 
 def test_web_dotenv_from_a_target_stays_untrusted_for_load_config(tmp_path) -> None:
@@ -225,11 +239,10 @@ def test_web_dotenv_from_a_target_stays_untrusted_for_load_config(tmp_path) -> N
         "SKILLS_EXTRA_DIRS=./external\nMCP_CONFIG_PATH=mcp.json\n", encoding="utf-8"
     )
     cwd = os.getcwd()
-    # load_dotenv writes os.environ directly, which monkeypatch cannot undo.
+    # The loader writes os.environ directly, which monkeypatch cannot undo.
     with (
         patch.dict(os.environ),
         patch.dict(config_manager._DOTENV_INJECTED, clear=True),
-        patch.dict(config_manager._DOTENV_WITHHELD, clear=True),
         patch.object(config_manager, "_load_user_settings", return_value={}),
         patch.object(config_manager, "_load_codex_static_config", return_value={}),
         patch.object(config_manager, "load_json_file", return_value={}),
@@ -250,7 +263,7 @@ def test_web_dotenv_from_a_target_stays_untrusted_for_load_config(tmp_path) -> N
 
     assert config.skills_extra_dirs == []
     assert config.mcp_config_path is None
-    assert {"SKILLS_EXTRA_DIRS", "MCP_CONFIG_PATH"} <= config.untrusted_env_names
+    assert {"SKILLS_EXTRA_DIRS", "MCP_CONFIG_PATH"} <= config.ignored_env_names
 
 
 def test_web_dotenv_from_a_target_stays_untrusted_after_a_runserver_reload(
@@ -264,11 +277,10 @@ def test_web_dotenv_from_a_target_stays_untrusted_after_a_runserver_reload(
         "SKILLS_EXTRA_DIRS=./external\nMCP_CONFIG_PATH=mcp.json\n", encoding="utf-8"
     )
     cwd = os.getcwd()
-    # load_dotenv writes os.environ directly, which monkeypatch cannot undo.
+    # The loader writes os.environ directly, which monkeypatch cannot undo.
     with (
         patch.dict(os.environ),
         patch.dict(config_manager._DOTENV_INJECTED, clear=True),
-        patch.dict(config_manager._DOTENV_WITHHELD, clear=True),
         patch.object(config_manager, "_load_user_settings", return_value={}),
         patch.object(config_manager, "_load_codex_static_config", return_value={}),
         patch.object(config_manager, "load_json_file", return_value={}),
@@ -285,7 +297,6 @@ def test_web_dotenv_from_a_target_stays_untrusted_after_a_runserver_reload(
             # The autoreloader's child starts with a copy of this environment
             # and none of the parent's in-memory record of what the .env set.
             config_manager._DOTENV_INJECTED.clear()
-            config_manager._DOTENV_WITHHELD.clear()
             manage._load_web_environment()
             config = config_manager.load_config()
         finally:
@@ -295,7 +306,7 @@ def test_web_dotenv_from_a_target_stays_untrusted_after_a_runserver_reload(
     assert "MCP_CONFIG_PATH" not in inherited
     assert config.skills_extra_dirs == []
     assert config.mcp_config_path is None
-    assert {"SKILLS_EXTRA_DIRS", "MCP_CONFIG_PATH"} <= config.untrusted_env_names
+    assert {"SKILLS_EXTRA_DIRS", "MCP_CONFIG_PATH"} <= config.ignored_env_names
 
 
 def test_settings_reject_non_ascii_access_token() -> None:

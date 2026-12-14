@@ -39,13 +39,17 @@ def test_resource_normalizes_only_identity_components(kind, value, expected):
     assert Resource(kind=kind, value=value).value == expected
 
 
-def test_repository_resolves_symlinks_before_parent_traversal(tmp_path):
+def test_repository_resolution_matches_filesystem_parent_traversal(tmp_path):
     nested = tmp_path / "actual" / "nested"
     nested.mkdir(parents=True)
     alias = tmp_path / "alias"
     alias.symlink_to(nested, target_is_directory=True)
-    resource = Resource(kind="repository", value=str(alias / ".."))
-    assert resource.value == str(nested.parent.resolve())
+    parent = alias / ".."
+    resource = Resource(kind="repository", value=str(parent))
+    # Windows collapses ".." before following a symlink, POSIX follows it first.
+    resolved = Path(resource.value)
+    assert ".." not in resolved.parts
+    assert resolved.samefile(parent)
 
 
 @pytest.mark.parametrize(
@@ -121,7 +125,9 @@ def test_direct_ledger_writes_validate_before_persisting(ledger):
     assert asyncio.run(ledger.list()) == []
 
 
-def test_identity_dedup_separates_roles_kinds_and_case_sensitive_values(ledger):
+def test_identity_dedup_separates_roles_kinds_and_case_sensitive_values(
+    ledger, tmp_path
+):
     assets, targets = LedgerSection.ASSETS, LedgerSection.TARGETS
     first = add(ledger, assets, "domain", "Example.COM", name="API")
     assert add(ledger, assets, "domain", "example.com.") == first
@@ -131,8 +137,8 @@ def test_identity_dedup_separates_roles_kinds_and_case_sensitive_values(ledger):
     assert add(ledger, targets, "url", "https://example.com/Path?q=A") == upper
     assert add(ledger, targets, "url", "https://example.com/path?q=A") != upper
     assert add(ledger, targets, "url", "https://example.com/Path?q=a") != upper
-    assert add(ledger, assets, "repository", "/work/API") != add(
-        ledger, assets, "repository", "/work/api"
+    assert add(ledger, assets, "repository", str(tmp_path / "API")) != add(
+        ledger, assets, "repository", str(tmp_path / "api")
     )
     assert (
         next(e for e in asyncio.run(ledger.list()) if e.id == first).entry["name"]
@@ -152,7 +158,8 @@ def test_scheme_default_port_does_not_fork_url_identity(ledger):
 
 
 def test_inventory_persists_and_is_shared_but_not_owned_by_agent(ledger, tmp_path):
-    add(ledger, LedgerSection.ASSETS, "repository", "/work/API", name="Production API")
+    repo = str(tmp_path / "API")
+    add(ledger, LedgerSection.ASSETS, "repository", repo, name="Production API")
     add(ledger, LedgerSection.TARGETS, "ip", "2001:0DB8::1")
     peer_kb = EngagementKnowledgeBase("root", tmp_path)
     try:
@@ -161,7 +168,7 @@ def test_inventory_persists_and_is_shared_but_not_owned_by_agent(ledger, tmp_pat
         assert len(rows) == 2
         assert {e.engagement_id for e in rows} == {"root"}
         block = asyncio.run(peer.serialize())
-        assert "ASSETS\n  - repository /work/API — Production API" in block
+        assert f"ASSETS\n  - repository {repo} — Production API" in block
         assert "TARGETS\n  - ip 2001:db8::1" in block
         add(ledger, LedgerSection.ASSETS, "domain", "example.com")
         assert "example.com" in asyncio.run(peer.serialize())

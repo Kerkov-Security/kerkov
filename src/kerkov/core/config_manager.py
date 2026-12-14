@@ -7,7 +7,7 @@ import logging
 import os
 import threading
 from pathlib import Path, PurePath
-from typing import AbstractSet, Dict, FrozenSet, Mapping, Optional, Tuple
+from typing import Dict, FrozenSet, Mapping, Optional, Tuple
 
 from dotenv import dotenv_values, load_dotenv
 from pydantic import (
@@ -18,20 +18,19 @@ from pydantic import (
     model_validator,
 )
 
-from kerkov.core.json_state import load_json_file, resolve_repo_path
+from kerkov.core.json_state import load_json_file
 from kerkov.core.private_files import write_private_json
 from kerkov.core.project_paths import (
     bundled_asset_path,
-    find_project_root,
+    operator_data_dir,
     resolve_project_dir,
 )
 
 DEFAULT_CODEX_CONFIG_PATH = "config/codex.json"
 DEFAULT_CODEX_STATE_PATH = "data/providers/codex/auth.json"
+DEFAULT_OLLAMA_NUM_CTX = 32768
 DEFAULT_USER_SETTINGS_PATH = "~/.kerkov/settings.json"
-USER_CONFIG_SUBDIR = ".kerkov"
 SKILLS_EXTRA_DIRS_KEY = "SKILLS_EXTRA_DIRS"
-MCP_CONFIG_PATH_KEY = "MCP_CONFIG_PATH"
 USER_SETTINGS_FILE_ENV_VAR = "KERKOV_SETTINGS_FILE"
 _USER_SETTINGS_LOCK = threading.RLock()
 SUPPORTED_USER_SETTINGS = frozenset(
@@ -94,14 +93,6 @@ def _parse_dir_list(value: object) -> list[str]:
     return [part.strip() for part in parts if part.strip()]
 
 
-def _operator_config_dir() -> Path:
-    """Return the directory operator-relative paths resolve against."""
-    checkout = find_project_root()
-    if checkout is not None:
-        return checkout
-    return Path.home() / USER_CONFIG_SUBDIR
-
-
 def _anchor_operator_path(entry: str, base: PurePath) -> Optional[str]:
     """Anchor a relative configured path to trusted configuration, not the cwd.
 
@@ -117,20 +108,66 @@ def _anchor_operator_path(entry: str, base: PurePath) -> Optional[str]:
     return str(base / candidate)
 
 
-# Settings that choose what Kerkov executes or tells the model; a `.env` found in
-# the working directory may belong to the target under test, so only trusted
-# sources count. Extra skill roots put their SKILL.md text in the startup catalog.
-TRUSTED_SOURCE_SETTINGS = frozenset({MCP_CONFIG_PATH_KEY, SKILLS_EXTRA_DIRS_KEY})
+# A `.env` found in the working directory may belong to the target under test, so
+# it may set only these limits and cosmetic or safer-only settings. Everything
+# else it holds is ignored: approval, credentials, endpoints, file locations, and
+# any variable that a tool, subprocess or library reads from the environment.
+UNTRUSTED_DOTENV_SETTINGS = frozenset(
+    {
+        "LLM_PROVIDER",
+        "DEFAULT_ANTHROPIC_MODEL",
+        "DEFAULT_GEMINI_MODEL",
+        "DEFAULT_OLLAMA_MODEL",
+        "DEFAULT_NVIDIA_MODEL",
+        "DEFAULT_OPENROUTER_MODEL",
+        "DEFAULT_DEEPSEEK_MODEL",
+        "DEFAULT_CODEX_MODEL",
+        "OPENROUTER_HTTP_REFERER",
+        "OPENROUTER_APP_TITLE",
+        "MAX_CONTEXT_TOKENS",
+        "MAX_RESPONSE_TOKENS",
+        "COMPACTION_THRESHOLD_PCT",
+        "SUMMARY_RESERVE_TOKENS",
+        "MAX_TIMEOUT_SECONDS",
+        "SEARCH_PROVIDER",
+        "SEARCH_MAX_RESULTS",
+        "SEARCH_TIMEOUT_SECONDS",
+        "READ_MAX_CHARS",
+        "READ_TIMEOUT_SECONDS",
+        "SEARXNG_STARTUP_TIMEOUT_SECONDS",
+        "CVE_CACHE_TTL_HOURS",
+        "CVE_LOOKUP_TIMEOUT_SECONDS",
+        "ZAP_API_TIMEOUT_SECONDS",
+        "ZAP_STARTUP_TIMEOUT_SECONDS",
+        "KB_ENABLED",
+        "KB_CLIP_THRESHOLD_BYTES",
+        "MCP_ENABLED",
+        "TOOL_OUTPUT_MAX_CHARS",
+        "TOOL_OUTPUT_HEAD_CHARS",
+        "TOOL_OUTPUT_TAIL_CHARS",
+        "AGENT_TEMPERATURE",
+        "AGENT_MAX_DEPTH",
+        "AGENT_MAX_TOTAL",
+        "AGENT_MAX_BATCH",
+        "AGENT_MAX_ITERATIONS",
+        "AGENT_ROUTING_ENABLED",
+        "AGENT_ROUTING_SMALL_MODEL",
+        "AGENT_ROUTING_MEDIUM_MODEL",
+        "AGENT_ROUTING_LARGE_MODEL",
+        "EXECUTION_ENABLED",
+        "WRITE_TOOL_ENABLED",
+        "STREAM_OUTPUT",
+        "MAX_RATE_LIMIT",
+        "VERBOSITY",
+        "LOG_LEVEL",
+        "AUTO_SAVE_INTERVAL",
+    }
+)
 
-# `load_dotenv` leaves its values in `os.environ` for the life of the process, so
-# a later `load_config()` cannot tell them from the real environment any more.
-# Remember what an untrusted `.env` injected, for as long as the value is live.
+# Values from an untrusted `.env` stay in `os.environ` for the life of the
+# process, so a later `load_config()` cannot tell them from the real environment
+# any more. Remember what such a file injected, for as long as the value is live.
 _DOTENV_INJECTED: Dict[str, Tuple[str, str]] = {}
-
-# Trusted-source settings an untrusted `.env` tried to set, by source file. They
-# never reach `os.environ`: a child process (Django's autoreloader) inherits the
-# environment but not `_DOTENV_INJECTED`, so it would take them as the operator's.
-_DOTENV_WITHHELD: Dict[str, str] = {}
 
 
 class ConfigManager(BaseModel):
@@ -138,6 +175,7 @@ class ConfigManager(BaseModel):
 
     _untrusted_env_file: Optional[str] = PrivateAttr(None)
     _untrusted_env_names: FrozenSet[str] = PrivateAttr(frozenset())
+    _ignored_env_names: FrozenSet[str] = PrivateAttr(frozenset())
 
     @property
     def untrusted_env_file(self) -> Optional[str]:
@@ -148,6 +186,23 @@ class ConfigManager(BaseModel):
     def untrusted_env_names(self) -> FrozenSet[str]:
         """Names that `untrusted_env_file` put into the process environment."""
         return self._untrusted_env_names
+
+    @property
+    def ignored_env_names(self) -> FrozenSet[str]:
+        """Names `untrusted_env_file` set that only a trusted source may set."""
+        return self._ignored_env_names
+
+    def ignored_env_warning(self) -> Optional[str]:
+        """The operator-facing warning for `ignored_env_names`, if any."""
+        if not self._ignored_env_names:
+            return None
+        return (
+            f"Ignored {', '.join(sorted(self._ignored_env_names))} from "
+            f"{self._untrusted_env_file}: a .env outside the Kerkov checkout may "
+            "set only limits and display settings, not approval, credentials, "
+            "endpoints, file locations or other environment variables. Export "
+            "them in the shell or put them in Kerkov's own .env."
+        )
 
     # Legacy/non-interactive credential fallbacks. Interactive clients resolve
     # these through CredentialManager and the OS keyring first.
@@ -171,6 +226,7 @@ class ConfigManager(BaseModel):
         "https://api.deepseek.com", alias="DEEPSEEK_BASE_URL"
     )
     ollama_base: Optional[str] = Field("http://localhost:11434", alias="OLLAMA_BASE")
+    ollama_num_ctx: int = Field(DEFAULT_OLLAMA_NUM_CTX, alias="OLLAMA_NUM_CTX", gt=0)
     codex_access_token: Optional[str] = Field(None)
     codex_oauth_client_id: Optional[str] = Field(None)
     codex_oauth_client_secret: Optional[str] = Field(None)
@@ -481,29 +537,19 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
     from kerkov.core.logging.logger_factory import get_logger
 
     logger = get_logger("ConfigManager")
-    explicit_env_file = env_file is not None and Path(env_file).exists()
-
-    if env_file is None:
-        current_dir = Path.cwd()
-        # Check current directory and up to 3 parent directories
-        for _ in range(4):
-            env_path = current_dir / ".env"
-            if env_path.exists():
-                env_file = str(env_path)
-                break
-            current_dir = current_dir.parent
-    env_path = _find_env_path(env_file)
+    env_path, ignored_sources = load_env_file(env_file)
     if env_path is not None:
-        env_file = str(env_path)
-
-    if env_file and Path(env_file).exists():
-        logger.info(f"Loading .env from: {env_file}")
-        load_env_file(env_file, trusted=explicit_env_file)
+        logger.info(f"Loaded .env from: {env_path}")
     else:
-        _forget_stale_dotenv_injections()
-        logger.warning("No .env file found, using defaults and environment variables")
-    untrusted_sources = _untrusted_dotenv_sources()
-    untrusted_names: FrozenSet[str] = frozenset(untrusted_sources)
+        logger.warning("No .env file loaded, using defaults and environment variables")
+    if ignored_sources:
+        logger.warning(
+            f"Ignored {', '.join(sorted(ignored_sources))} from "
+            f"{next(iter(ignored_sources.values()))}: only the process environment "
+            "or Kerkov's own .env may set them"
+        )
+    injected_sources = _untrusted_dotenv_sources()
+    untrusted_sources = {**injected_sources, **ignored_sources}
 
     environment_config = {
         key: os.getenv(key)
@@ -520,6 +566,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "DEEPSEEK_API_KEY",
             "DEEPSEEK_BASE_URL",
             "OLLAMA_BASE",
+            "OLLAMA_NUM_CTX",
             "LLM_PROVIDER",
             "DEFAULT_ANTHROPIC_MODEL",
             "DEFAULT_GEMINI_MODEL",
@@ -594,25 +641,18 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
         ]
         if os.getenv(key) is not None
     }
-    for name in sorted(TRUSTED_SOURCE_SETTINGS & untrusted_names):
-        logger.warning(
-            f"Ignoring {name} from {untrusted_sources[name]}: only the process "
-            "environment or Kerkov's own .env may set it"
-        )
-        environment_config.pop(name, None)
     config_dict = _load_user_settings()
     config_dict.update(environment_config)
     config_dict[SKILLS_EXTRA_DIRS_KEY] = _anchored_skills_extra_dirs(
         environment_config.get(SKILLS_EXTRA_DIRS_KEY), logger
     )
 
-    codex_static_config = _load_codex_static_config(env_path)
+    codex_static_config = _load_codex_static_config()
     config_dict.update(codex_static_config)
 
     codex_state_path = str(
-        resolve_repo_path(
-            str(config_dict.get("codex_state_path", DEFAULT_CODEX_STATE_PATH)),
-            start_dir=Path(env_file).parent if env_file else Path.cwd(),
+        resolve_codex_state_path(
+            str(config_dict.get("codex_state_path", DEFAULT_CODEX_STATE_PATH))
         )
     )
     config_dict["codex_state_path"] = codex_state_path
@@ -631,11 +671,12 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
                 config_dict[_codex_runtime_field_name(env_key)] = str(value)
 
     config = ConfigManager(**config_dict)
-    if untrusted_names:
+    if untrusted_sources:
         # One working-directory `.env` in practice, so reporting any one of the
         # recorded sources names the file the operator has to look at.
-        config._untrusted_env_file = untrusted_sources[min(untrusted_names)]
-        config._untrusted_env_names = untrusted_names
+        config._untrusted_env_file = untrusted_sources[min(untrusted_sources)]
+        config._untrusted_env_names = frozenset(injected_sources)
+        config._ignored_env_names = frozenset(ignored_sources)
     logger.info(
         f"Config loaded: provider={config.llm_provider}, "
         f"log_level={config.log_level}, execution_enabled={config.execution_enabled}, "
@@ -647,7 +688,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
 
 def _anchored_skills_extra_dirs(value: object, logger: logging.Logger) -> list[str]:
     """Anchor each configured skill root, dropping ones only the cwd could place."""
-    base = _operator_config_dir()
+    base = operator_data_dir()
     anchored: list[str] = []
     for entry in _parse_dir_list(value):
         path = _anchor_operator_path(entry, base)
@@ -667,56 +708,65 @@ def environment_key(name: str) -> str:
     return name.upper() if os.name == "nt" else name
 
 
-def load_env_file(env_file: str, trusted: bool = False) -> None:
-    """Publish a `.env` into the environment, remembering what an untrusted one set.
+def load_env_file(
+    env_file: Optional[str] = None,
+) -> Tuple[Optional[Path], Dict[str, str]]:
+    """Load Kerkov's `.env` into the process environment under its trust rule.
 
-    Every `.env` load in the process must go through here: a value published by
-    a bare `load_dotenv` would later pass for the operator's own environment.
+    `env_file` and the `.env` at the root of the Kerkov checkout are trusted;
+    any other `.env` found in the working directory or its parents sets only
+    `UNTRUSTED_DOTENV_SETTINGS`. Returns the file loaded, if any, and the names
+    it was refused, mapped to that file. `PYTHON_DOTENV_DISABLED` skips both kinds.
     """
+    explicit_env_file = env_file is not None and Path(env_file).exists()
+    env_path = None if _dotenv_disabled() else _find_env_path(env_file)
     _forget_stale_dotenv_injections()
-    candidates: FrozenSet[str] = frozenset()
-    if not trusted and not _is_kerkov_env_file(Path(env_file)):
-        candidates = frozenset(
-            environment_key(name)
-            for name in dotenv_values(env_file)
-            if name not in os.environ
-        )
-    load_dotenv(env_file)
-    withheld = TRUSTED_SOURCE_SETTINGS & candidates
-    for name in withheld:
-        os.environ.pop(name, None)
-        _DOTENV_WITHHELD[name] = env_file
-    _record_dotenv_injection(env_file, candidates - withheld)
+    if env_path is None:
+        return None, {}
+    if explicit_env_file or _is_kerkov_env_file(env_path):
+        load_dotenv(env_path)
+        return env_path, {}
+    return env_path, _load_untrusted_dotenv(env_path)
+
+
+def _dotenv_disabled() -> bool:
+    """Match python-dotenv's opt-out, which only its `load_dotenv` checks."""
+    value = os.environ.get("PYTHON_DOTENV_DISABLED", "")
+    return value.casefold() in {"1", "true", "t", "yes", "y"}
+
+
+def _load_untrusted_dotenv(env_path: Path) -> Dict[str, str]:
+    """Apply the allowed settings of an untrusted `.env`; return the rest."""
+    source = str(env_path)
+    ignored: Dict[str, str] = {}
+    # Taken literally, so a value cannot copy an operator secret such as
+    # `${OPENROUTER_API_KEY}` into a setting the file may set.
+    for raw_name, value in dotenv_values(env_path, interpolate=False).items():
+        name = environment_key(raw_name)
+        if value is None or name in os.environ:
+            continue
+        if name in UNTRUSTED_DOTENV_SETTINGS:
+            os.environ[name] = value
+            _DOTENV_INJECTED[name] = (value, source)
+        else:
+            ignored[name] = source
+    return ignored
 
 
 def _forget_stale_dotenv_injections() -> None:
     """Drop records whose value has left the environment.
 
-    Called before `load_dotenv`, so a trusted source may later set the same name
+    Called before a `.env` loads, so a trusted source may later set the same name
     to the same value without inheriting the earlier value's provenance.
     """
     for name, (value, _) in list(_DOTENV_INJECTED.items()):
         if os.environ.get(name) != value:
             del _DOTENV_INJECTED[name]
-    for name in list(_DOTENV_WITHHELD):
-        if name in os.environ:
-            del _DOTENV_WITHHELD[name]
-
-
-def _record_dotenv_injection(env_file: str, names: AbstractSet[str]) -> None:
-    """Note which values an untrusted `.env` just put into the environment."""
-    for name in names:
-        value = os.environ.get(name)
-        if value is not None:
-            _DOTENV_INJECTED[name] = (value, env_file)
 
 
 def _untrusted_dotenv_sources() -> Dict[str, str]:
-    """Names an untrusted `.env` set or tried to set, by source file."""
-    _forget_stale_dotenv_injections()
-    sources = dict(_DOTENV_WITHHELD)
-    sources.update((name, source) for name, (_, source) in _DOTENV_INJECTED.items())
-    return sources
+    """Names an untrusted `.env` put into this process, by source file."""
+    return {name: source for name, (_, source) in _DOTENV_INJECTED.items()}
 
 
 def _is_kerkov_env_file(path: Path) -> bool:
@@ -850,10 +900,22 @@ def _load_user_settings() -> dict[str, str]:
     }
 
 
-def _load_codex_static_config(env_path: Optional[Path]) -> dict[str, str]:
-    start_dir = env_path.parent if env_path else Path.cwd()
-    config_path = resolve_repo_path(DEFAULT_CODEX_CONFIG_PATH, start_dir=start_dir)
-    static_config = load_json_file(config_path)
+def resolve_codex_state_path(value: str = DEFAULT_CODEX_STATE_PATH) -> Path:
+    """Anchor a relative token path to the Kerkov checkout or `~/.kerkov`.
+
+    The working directory may belong to the target, whose planted state file
+    would sign the operator in to someone else's account.
+    """
+    return operator_data_dir() / Path(value).expanduser()
+
+
+def _load_codex_static_config() -> dict[str, str]:
+    """Read Codex endpoints from the Kerkov checkout or `~/.kerkov`.
+
+    They decide where OAuth tokens are sent, so the file is never looked for in
+    the working directory, which may belong to the target.
+    """
+    static_config = load_json_file(resolve_project_dir(DEFAULT_CODEX_CONFIG_PATH))
     static_config.update(
         {
             env_key: value

@@ -6,7 +6,8 @@ Settings come from these places, in order of precedence:
 1. **The process environment** — any variable already exported in your shell.
 2. **A `.env` file** — searched for in the working directory and up to three
    parent directories. Values here do **not** override variables already set in
-   the environment.
+   the environment. Only the `.env` at the root of the Kerkov checkout is
+   trusted; see [`.env` files outside the Kerkov checkout](#env-files-outside-the-kerkov-checkout).
 3. **Saved user preferences** in `~/.kerkov/settings.json` (or
    `KERKOV_SETTINGS_FILE`) for supported settings, including the startup
    provider/model and Ollama endpoint. The web console's **Save as default**
@@ -27,6 +28,37 @@ defaults below.
     A working setup is one provider key and, optionally, `LLM_PROVIDER`.
     Everything else has a default. The tables below are the exhaustive
     reference, not a required checklist.
+
+## `.env` files outside the Kerkov checkout
+
+Operators often start Kerkov inside a checkout of the code under test, and a
+`.env` found there or in its parents may belong to the target. Kerkov therefore
+applies such a file only partly:
+
+- It may set limits, model choices and display settings: `LLM_PROVIDER`, the
+  `DEFAULT_*_MODEL` and `AGENT_ROUTING_*` settings, `OPENROUTER_HTTP_REFERER`,
+  `OPENROUTER_APP_TITLE`, `MAX_CONTEXT_TOKENS`, `MAX_RESPONSE_TOKENS`,
+  `COMPACTION_THRESHOLD_PCT`, `SUMMARY_RESERVE_TOKENS`, `MAX_TIMEOUT_SECONDS`,
+  `SEARCH_PROVIDER`, `SEARCH_MAX_RESULTS`, the `*_TIMEOUT_SECONDS` settings,
+  `READ_MAX_CHARS`, `CVE_CACHE_TTL_HOURS`, `KB_ENABLED`,
+  `KB_CLIP_THRESHOLD_BYTES`, `MCP_ENABLED`, the `TOOL_OUTPUT_*` settings,
+  `AGENT_TEMPERATURE`, the `AGENT_MAX_*` caps, `EXECUTION_ENABLED`,
+  `WRITE_TOOL_ENABLED`, `STREAM_OUTPUT`, `MAX_RATE_LIMIT`, `VERBOSITY`,
+  `LOG_LEVEL` and `AUTO_SAVE_INTERVAL`. Values are taken literally, without
+  `${VAR}` expansion.
+- Everything else in it is ignored and never enters the process environment:
+  approval settings (`APPROVAL_MODE`, `AUTONOMY_LEVEL`, `USER_APPROVALS_PATH`),
+  API keys, provider, search, ZAP and Codex endpoints, file and directory
+  locations, Docker images, `MCP_CONFIG_PATH`, `SKILLS_EXTRA_DIRS`, the
+  `KERKOV_*` settings below, and any other variable a tool or subprocess could
+  read.
+
+The CLI, TUI and web console warn at startup, naming each ignored setting and
+the file. The process environment, `~/.kerkov/settings.json` and the defaults
+still apply. To set an ignored value, export it in the shell or put it in the
+Kerkov checkout's own `.env`; an installed (non-checkout) Kerkov has no such
+file, so use the environment there. Export `PYTHON_DOTENV_DISABLED=1` to skip
+every `.env`, the checkout's own included.
 
 ## Provider credentials and endpoints
 
@@ -51,6 +83,7 @@ only saved keys are shared. New sessions prefer environment keys over stored key
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek API endpoint. |
 | `OPENAI_API_KEY` | _(unset)_ | OpenAI key, recognized as a stored credential. |
 | `OLLAMA_BASE` | `http://localhost:11434` | Base URL of your local Ollama server. |
+| `OLLAMA_NUM_CTX` | `32768` | Context window Kerkov requests from Ollama, capped at the model's maximum. Overrides the server's `OLLAMA_CONTEXT_LENGTH` and a Modelfile's `num_ctx`. |
 
 ### Codex OAuth
 
@@ -58,7 +91,10 @@ Codex authenticates over OAuth; sign-in starts automatically when you select the
 `codex` provider, and runtime tokens are written to `CODEX_STATE_PATH`. Static
 OAuth client configuration normally lives in `config/codex.json` (see
 [`config/codex.example.json`](https://github.com/Kerkov-Security/kerkov/blob/main/config/codex.example.json));
-these variables override it.
+these variables override it. Kerkov reads that file from its own checkout, or from
+`~/.kerkov/config/codex.json` if the checkout has none or Kerkov is installed. It
+never reads one from the working directory, because the file chooses where Codex
+tokens are sent.
 
 | Variable | Default | Effect |
 |---|---|---|
@@ -72,7 +108,7 @@ these variables override it.
 | `CODEX_OAUTH_CALLBACK_BIND_HOST` | _(unset)_ | `localhost`, an IPv4 loopback address, or `0.0.0.0` for containers; defaults to the redirect URI's host. IPv6 is not supported. |
 | `CODEX_OAUTH_SCOPE` | `openid profile email offline_access` | Requested OAuth scopes. |
 | `CODEX_BASE_URL` | `https://chatgpt.com/backend-api` | Codex API endpoint. |
-| `CODEX_STATE_PATH` | `data/providers/codex/auth.json` | Where runtime OAuth tokens are persisted. |
+| `CODEX_STATE_PATH` | `data/providers/codex/auth.json` | Where runtime OAuth tokens are persisted. A relative path resolves against the Kerkov checkout, or `~/.kerkov` when Kerkov is installed, never the working directory. |
 | `CODEX_ACCOUNT_ID` | _(unset)_ | Account ID sent with Codex requests. |
 | `CODEX_TOKEN_EXPIRES_AT` | _(unset)_ | Cached token expiry timestamp. |
 
@@ -154,15 +190,14 @@ only from operator-controlled configuration: your environment, or the `.env` at
 the root of the Kerkov checkout. A `.env` found anywhere else from the directory
 you launched `kerkov` or `kerkov-web` in — an engagement target's checkout, say,
 or a repository cloned inside the Kerkov checkout or a run workspace — cannot
-add skill roots; the value is ignored and logged, and stays ignored when the
-configuration is reloaded later in the same process. Relative entries resolve
-against the Kerkov checkout (or `~/.kerkov` when running from an installed
-package), not the working directory. On Windows a partly anchored entry —
-`D:skills` (drive, no root) or `\skills` (root, no drive) — would still depend on
-the launch drive or that drive's current directory, so it is logged and skipped; use a full
-`D:\skills` path. A root that cannot be expanded or read,
-such as `~unknown-user/skills` or a directory without permission, is logged and
-skipped; the remaining roots still load.
+add skill roots; Kerkov ignores the value and names it in the startup warning.
+Relative entries resolve against the Kerkov checkout (or `~/.kerkov` when
+running from an installed package), not the working directory. On Windows a
+partly anchored entry — `D:skills` (drive, no root) or `\skills` (root, no
+drive) — would still depend on the launch drive or that drive's current
+directory, so it is logged and skipped; use a full `D:\skills` path. A root that
+cannot be expanded or read, such as `~unknown-user/skills` or a directory without
+permission, is logged and skipped; the remaining roots still load.
 
 ## Tool execution
 

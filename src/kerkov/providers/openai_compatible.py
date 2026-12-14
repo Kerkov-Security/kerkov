@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Callable, ClassVar, Dict, List, Optional
 
 import httpx
 
+from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.providers.model_catalog import ModelCatalogError, fetch_model_ids
@@ -78,6 +79,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             base_url=self.base_url,
             headers=self._headers,
             timeout=self.timeout_seconds,
+            verify=await shared_tls_context(),
         ) as client:
             if streaming:
                 async with client.stream(

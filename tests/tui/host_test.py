@@ -284,6 +284,24 @@ class ConversationTurnTest(unittest.TestCase):
             body,
         )
 
+    def test_vulnhub_catalog_is_a_local_command(self):
+        from kerkov.core.vulnhub.catalog import Listing, Results
+
+        async def body(app, host, pilot):
+            listing = Listing("/entry/test,123/", "Test :bug: [red]", "", "")
+            with patch(
+                "kerkov.core.vulnhub.catalog.search",
+                return_value=Results([listing], False),
+            ) as search:
+                await host.submit("/vulnhub search Test Lab")
+                search.assert_awaited_once_with("Test Lab", 1)
+            notices = [str(r.body) for r in app.store.rows if isinstance(r, NoticeRow)]
+            self.assertIn(listing.name, "\n".join(notices))
+            self.assertFalse(any(isinstance(r, UserRow) for r in app.store.rows))
+            self.assertIsNone(host.engagement_store.engagement_id)
+
+        _run([], body)
+
     def test_slash_command_output_lands_as_notice_rows(self):
         async def body(app, host, pilot):
             await pilot.press(*"/approval", "enter")
@@ -341,6 +359,16 @@ class ConversationTurnTest(unittest.TestCase):
             body,
             prepare=block_mcp,
         )
+
+    def test_startup_warns_about_ignored_dotenv_settings(self):
+        def spy(host):
+            host.warn_ignored_env_settings = MagicMock()
+
+        async def body(app, host, pilot):
+            await _wait_idle(app, pilot)
+            host.warn_ignored_env_settings.assert_called_once_with()
+
+        _run([], body, prepare=spy)
 
     def test_double_escape_interrupts_a_running_turn(self):
         async def body(app, host, pilot):

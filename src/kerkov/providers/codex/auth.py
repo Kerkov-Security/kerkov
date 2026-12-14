@@ -10,8 +10,8 @@ from weakref import WeakValueDictionary
 
 import httpx
 
-from kerkov.core.config_manager import DEFAULT_CODEX_STATE_PATH
-from kerkov.core.json_state import load_json_file, resolve_repo_path
+from kerkov.core.config_manager import resolve_codex_state_path
+from kerkov.core.json_state import load_json_file
 from kerkov.core.private_files import write_private_json
 
 DEFAULT_CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
@@ -114,7 +114,7 @@ def persist_codex_state(
         write_private_json(
             state_path,
             {**existing, **updates},
-            managed_parent=resolve_repo_path(DEFAULT_CODEX_STATE_PATH).parent,
+            managed_parent=resolve_codex_state_path().parent,
             prefix=".codex-auth-",
         )
     return state_path

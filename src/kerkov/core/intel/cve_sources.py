@@ -22,6 +22,7 @@ from kerkov.core.config_manager import ConfigManager
 from kerkov.core.intel.cache import IntelCache
 from kerkov.core.intel.models import CveSummary, SourceRecord
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.tls import shared_tls_context
 
 logger = get_logger("CveSources")
 
@@ -93,8 +94,14 @@ class CveSource(ABC):
         """Fuzzy-search this source. Only NVD and CIRCL override this."""
         return []
 
-    def _client(self, headers: Optional[Dict[str, str]] = None) -> httpx.AsyncClient:
-        return httpx.AsyncClient(timeout=self._timeout_seconds, headers=headers)
+    async def _client(
+        self, headers: Optional[Dict[str, str]] = None
+    ) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            timeout=self._timeout_seconds,
+            headers=headers,
+            verify=await shared_tls_context(),
+        )
 
 
 class NvdSource(CveSource):
@@ -112,7 +119,7 @@ class NvdSource(CveSource):
             True if self._api_key else False,
         )
 
-        async with self._client(headers) as client:
+        async with await self._client(headers) as client:
             response = await client.get(NVD_API_URL, params={"cveId": cve_id})
             response.raise_for_status()
             data = response.json()
@@ -259,7 +266,7 @@ class KevSource(CveSource):
                 return cached
 
         logger.info("kev feed fetch snapshot=%s refresh=%s", key, refresh)
-        async with self._client() as client:
+        async with await self._client() as client:
             response = await client.get(KEV_FEED_URL)
             response.raise_for_status()
             data = response.json()
@@ -290,7 +297,7 @@ class EpssSource(CveSource):
         super().__init__("epss", timeout_seconds)
 
     async def fetch(self, cve_id: str, refresh: bool = False) -> Optional[SourceRecord]:
-        async with self._client() as client:
+        async with await self._client() as client:
             response = await client.get(EPSS_API_URL, params={"cve": cve_id})
             response.raise_for_status()
             data = response.json()

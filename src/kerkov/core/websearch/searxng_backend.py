@@ -16,6 +16,7 @@ from typing import List, Optional
 
 import httpx
 
+from kerkov.core.tls import shared_tls_context
 from kerkov.core.websearch.search_backend import SearchBackend, SearchResult
 
 SEARCH_PATH = "/search"
@@ -50,7 +51,9 @@ class SearxngBackend(SearchBackend):
         if recency is not None:
             params["time_range"] = recency
 
-        async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
+        async with httpx.AsyncClient(
+            timeout=self._timeout_seconds, verify=await shared_tls_context()
+        ) as client:
             response = await client.get(f"{self._base_url}{SEARCH_PATH}", params=params)
             response.raise_for_status()
             data = response.json()

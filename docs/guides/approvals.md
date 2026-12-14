@@ -62,7 +62,16 @@ rules:
 - `"tool_name({'field': 'pattern', ...})"` matches a call to that tool whose
   named fields match.
 - Values are **glob patterns** by default (`nmap *`, `http://127.0.0.1/*`).
+  Globs in `allow` rules are case-sensitive everywhere. Globs in `deny` rules
+  ignore case on Windows, where paths and commands do too, so a deny cannot be
+  sidestepped by changing case there. `re:` patterns are case-sensitive unless
+  they start with `(?i)`.
 - Prefix a value with `re:` to match it as a **regular expression** instead.
+- Leave a value **unquoted** to match a null, number, boolean or list by type:
+  `{'workdir': None}` matches a call with no working directory, not a directory
+  named `None`. In an `allow` rule, quoted text without a wildcard matches only
+  text, so write `30`, not `'30'`, for a number. `deny` rules compare everything
+  as text.
 - **Omit a field** to match any value for it — the match is partial.
 - An **empty dict** `{}` matches every call to that tool.
 - Quote every rule string: the dict syntax contains `': '`.
@@ -82,6 +91,13 @@ call only" to "any call to this tool" to a pattern drawn from a natural boundary
 in the arguments (a directory, a host, an HTTP method). Values that vary per
 call or would leak secrets into the rules file (a request body, headers, a
 timeout) are never written into a saved rule.
+
+"This exact call" also records the default of every parameter the call left
+out, so it matches only a call that would run the same way. For example, an
+`exec` approved with no `workdir` does not also allow the same command in
+another directory. MCP tools are the exception: their defaults belong to the
+server, so only the arguments sent are recorded. A call whose arguments fail
+validation offers no rule to save, because its defaults are unknown.
 
 ## What's approved by default
 

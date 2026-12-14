@@ -230,7 +230,7 @@ def test_trust_decides_whether_reads_prompt_and_can_be_saved(tmp_path: Path) -> 
     assert tool.prompts_every_call is False and plain.prompts_every_call is True
     assert [c.rule_string for c in allow_rule_choices(tool, {"action": "list"})] == [
         "mcp__notes__resources({})",
-        "mcp__notes__resources({'action': 'list'})",
+        "mcp__notes__resources({'action': 'list', 'uri': None})",
     ]
     assert allow_rule_choices(plain, {"action": "list"}) == []
 

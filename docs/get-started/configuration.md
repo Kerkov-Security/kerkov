@@ -32,7 +32,11 @@ Settings are read in this order of precedence:
 
 1. **The process environment** — anything already exported in your shell.
 2. **A `.env` file** — searched for in the working directory and up to three
-   parent directories.
+   parent directories. Unless it is the Kerkov checkout's own `.env`, it may set
+   only limits, model choices and display settings; Kerkov ignores the rest
+   (keys, endpoints, approval settings, paths) with a warning, because the file
+   may belong to the target. See the
+   [configuration reference](../reference/configuration.md#env-files-outside-the-kerkov-checkout).
 3. **Per-user settings** — supported interactive preferences saved in
    `~/.kerkov/settings.json` (`KERKOV_SETTINGS_FILE` overrides its location).
 4. **Built-in defaults.**
@@ -58,7 +62,8 @@ environment variable:
   tool, so requests can authenticate without secrets in the prompt. Point
   elsewhere with `HTTP_PROFILES_PATH`.
 - **`config/codex.json`** — static OAuth client configuration for the Codex
-  provider (untracked; copy from `config/codex.example.json`). Runtime tokens
+  provider (untracked; copy from `config/codex.example.json`). An installed
+  Kerkov reads `~/.kerkov/config/codex.json` instead. Runtime tokens
   are written separately, to the path in `CODEX_STATE_PATH`.
 
 ## Approval rules

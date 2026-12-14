@@ -23,11 +23,7 @@ from kerkov.core.cancellable_task import (
 )
 from kerkov.core.commands import Intent, parse
 from kerkov.core.compliance.profile_sources import ProfileSource
-from kerkov.core.config_manager import (
-    MCP_CONFIG_PATH_KEY,
-    ConfigManager,
-    get_config,
-)
+from kerkov.core.config_manager import ConfigManager, get_config
 from kerkov.core.conversation_engine import ConversationEngine
 from kerkov.core.credentials import get_credential_manager
 from kerkov.core.engagement.engagement_store import EngagementStore
@@ -69,7 +65,7 @@ from kerkov.core.session.verbosity_prompts import (
 from kerkov.core.workflows.compliance import ComplianceRun
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_notice
 from kerkov.models.basic_models import Message, ToolCall
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import BaseLLMProvider, ContextOverflowError
 from kerkov.providers.codex.provider import CodexResponseError
 from kerkov.tools.base_tool import BaseTool, ToolResult
 from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
@@ -186,6 +182,9 @@ class WebKerkovSession:
         self.browser = WebBrowser(bus)
 
         self._startup_warnings: list[str] = []
+        ignored_env_warning = self.config.ignored_env_warning()
+        if ignored_env_warning:
+            self._startup_warnings.append(ignored_env_warning)
         try:
             http_profiles = load_http_profiles(
                 self.config.http_profiles_path,
@@ -404,15 +403,6 @@ class WebKerkovSession:
         """Connect the configured MCP servers and register their tools."""
         if self.mcp is None:
             return
-        if MCP_CONFIG_PATH_KEY in self.config.untrusted_env_names:
-            self.bus.emit(
-                "log.warning",
-                {
-                    "message": f"Ignored {MCP_CONFIG_PATH_KEY} from "
-                    f"{self.config.untrusted_env_file}: a .env outside the Kerkov "
-                    "checkout cannot choose MCP servers."
-                },
-            )
         reserved = {
             tool.name for tool in self.tools if not isinstance(tool, McpServerTool)
         }
@@ -548,6 +538,11 @@ class WebKerkovSession:
             except InterruptedByUser:
                 event_bus.emit("log.info", {"message": "Run stopped by user"})
             except CodexResponseError as exc:
+                event_bus.emit("provider.error", {"detail": str(exc)})
+            except ContextOverflowError as exc:
+                if run is not None:
+                    run.failed = True
+                    run.record["detail"] = str(exc)
                 event_bus.emit("provider.error", {"detail": str(exc)})
             except Exception as exc:
                 if run is not None:

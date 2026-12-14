@@ -141,7 +141,7 @@ class WebApprovalStrategy(ApprovalStrategy):
             self._emit_auto(tool, params, approved=True, reason="yolo mode")
             return ToolApprovalResult(approved=True)
 
-        rule_result = self._rules_engine.evaluate(tool.name, params)
+        rule_result = self._rules_engine.evaluate_call(tool, params)
         if rule_result == "deny":
             self._emit_auto(tool, params, approved=False, reason="deny rule")
             return ToolApprovalResult(approved=False, denied_by_rule=True)

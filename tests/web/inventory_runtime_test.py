@@ -579,6 +579,70 @@ async def test_busy_saves_reject_and_lists_remain_available(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kind,address,alias,source,old_id,new_id",
+    [
+        ("ip", "2001:db8::1", "2001:0db8::1", "vulnhub", "123", "456"),
+        (
+            "url",
+            "http://localhost:8080/",
+            "http://LOCALHOST:8080/",
+            "vulhub",
+            "test/first",
+            "test/second",
+        ),
+    ],
+)
+@pytest.mark.parametrize("existing_lab", [False, True])
+async def test_new_lab_cannot_replace_an_existing_target(
+    session, kind, address, alias, source, old_id, new_id, existing_lab
+):
+    original = {
+        "kind": kind,
+        "value": address,
+        "name": "Original",
+        "notes": "Keep me",
+        "tags": (
+            [source, f"{source}:{old_id}", "ctf:completed"]
+            if existing_lab
+            else ["internal"]
+        ),
+    }
+    before = await _save(session, section="targets", resource=original)
+    events = await _request(
+        session,
+        "save",
+        section="targets",
+        resource={
+            "kind": kind,
+            "value": alias,
+            "name": "Replacement",
+            "tags": [source, f"{source}:{new_id}", "ctf:planned"],
+        },
+    )
+    assert events[-1]["type"] == "inventory.error"
+    assert "already exists" in events[-1]["payload"]["detail"]
+    after = (await _request(session, "list"))[-1]["payload"]
+    assert after["entries"] == before["entries"]
+
+
+@pytest.mark.asyncio
+async def test_registration_remains_create_only_when_tags_are_removed(session):
+    before = await _save(session)
+    events = await _request(
+        session,
+        "save",
+        section="assets",
+        create_only=True,
+        resource={"kind": "domain", "value": "example.com", "name": "Replacement"},
+    )
+    assert events[-1]["type"] == "inventory.error"
+    assert "asset already exists" in events[-1]["payload"]["detail"]
+    after = (await _request(session, "list"))[-1]["payload"]
+    assert after["entries"] == before["entries"]
+
+
+@pytest.mark.asyncio
 async def test_edits_clear_names_and_preserve_only_matching_evidence(
     session: WebKerkovSession,
 ) -> None:

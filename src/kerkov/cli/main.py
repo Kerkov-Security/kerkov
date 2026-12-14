@@ -176,7 +176,8 @@ def _ensure_root() -> None:
         "-H",
         "-u",
         "root",
-        "--preserve-env=LLM_PROVIDER,DEFAULT_OLLAMA_MODEL,OLLAMA_BASE",
+        "--preserve-env=LLM_PROVIDER,DEFAULT_OLLAMA_MODEL,OLLAMA_BASE,"
+        "OLLAMA_NUM_CTX",
         "--",
         sys.executable,
         "-I",
@@ -257,6 +258,7 @@ async def _run_cli(
     show_welcome: bool = True,
 ) -> None:
     """Bootstrap any resumed engagement and start the interactive loop."""
+    cli.warn_ignored_env_settings()
     await cli._initialize_provider()
     try:
         await _run_session(cli, engagement_id, non_interactive_inputs, show_welcome)

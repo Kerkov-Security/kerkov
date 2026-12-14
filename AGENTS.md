@@ -164,7 +164,9 @@ tool-execution loop with operator approval.
   CLI setup quietly; other providers resolve keys from config or `CredentialManager`.
 - Interactive provider selection saves the canonical name as `LLM_PROVIDER` in
   `~/.kerkov/settings.json`. Environment and `.env` win, then saved settings,
-  then defaults; credentials stay separate. Use canonical names (`anthropic`,
+  then defaults; credentials stay separate. A `.env` outside the Kerkov
+  checkout may set only `UNTRUSTED_DOTENV_SETTINGS` (limits, cosmetics); add
+  nothing affecting approval, credentials, endpoints or paths there. Use canonical names (`anthropic`,
   `gemini`) in model info and agent metadata.
 - Anthropic caching requires byte-identical tools, system and prior history.
   Keep timestamps, engagement IDs, targets and per-turn interpolation out of the

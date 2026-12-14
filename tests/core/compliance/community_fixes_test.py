@@ -4,6 +4,8 @@ import asyncio
 import io
 import json
 import tarfile
+import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -26,8 +28,14 @@ def _create_mock_devsec_archive():
     return artifact.getvalue()
 
 
-def test_import_one_devsec_role_exposes_all_pinned_roles_and_checks_bundle(tmp_path):
-    store = CommunityFixStore(tmp_path)
+@pytest.fixture
+def store() -> Iterator[CommunityFixStore]:
+    # The vendored role paths can exceed MAX_PATH under pytest's worker directories.
+    with tempfile.TemporaryDirectory() as directory:
+        yield CommunityFixStore(Path(directory))
+
+
+def test_import_one_devsec_role_exposes_all_pinned_roles_and_checks_bundle(store):
     archive = _create_mock_devsec_archive()
     source = next(
         item for item in community_fix_catalog() if item["id"] == "os_hardening"

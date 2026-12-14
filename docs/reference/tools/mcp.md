@@ -65,7 +65,8 @@ Kerkov reads the first of:
 
     For the same reason, a `.env` Kerkov finds in the working directory or its
     parents, other than the one at the root of the Kerkov checkout, cannot set
-    `MCP_CONFIG_PATH` (it is ignored with a warning) and cannot fill MCP
+    `MCP_CONFIG_PATH` or any other variable outside a short list of limits and
+    display settings (the rest is ignored with a warning), and cannot fill MCP
     placeholders, for as long as the process runs. Export those in the shell or
     store them with `/auth set`.
 
