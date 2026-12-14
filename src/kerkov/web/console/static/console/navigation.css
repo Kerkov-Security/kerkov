@@ -230,8 +230,9 @@
     color: var(--muted);
   }
 
-  .tab-scroll:disabled { opacity: .35; }
-  .tab-scroll:hover:enabled { color: var(--accent); }
+  .tab-scroll[aria-disabled="true"] { cursor: not-allowed; }
+  .tab-scroll[aria-disabled="true"] .icon { opacity: .35; }
+  .tab-scroll[aria-disabled="false"]:hover { color: var(--accent); }
   .tab-scroll:focus-visible { outline-offset: -3px; }
   .tab-scroll-back .icon { transform: rotate(90deg); }
   .tab-scroll-next .icon { transform: rotate(-90deg); }

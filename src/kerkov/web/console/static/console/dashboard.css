@@ -481,8 +481,7 @@ p, h1, h2 {
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  container-type: inline-size;
-  container-name: conversation;
+  container: conversation / size;
 }
 
 .message-stream {
@@ -1015,7 +1014,7 @@ p.command-reply-body {
   inset-inline: -1px;
   bottom: calc(100% + 9px);
   z-index: 20;
-  max-height: min(280px, 38dvh);
+  max-height: min(280px, 38dvh, 45cqh);
   margin: 0;
   padding: 6px;
   overflow: auto;

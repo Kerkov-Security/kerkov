@@ -122,6 +122,31 @@ def test_compact_tabs_scroll_without_switching_and_follow_keyboard_focus(
     assert sent(page, "user.message") == []
 
 
+def test_compact_scroll_buttons_keep_focus_at_the_ends(dashboard: Page) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": 390, "height": 844})
+    left = page.get_by_role("button", name="Scroll tabs left")
+    right = page.get_by_role("button", name="Scroll tabs right")
+    right.press("Enter")
+    expect(left).to_be_enabled()
+    left.press("Enter")
+    expect(left).to_be_disabled()
+    expect(left).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(page.locator("#conversation-tab")).to_be_focused()
+
+    page.keyboard.press("End")
+    expect(right).to_be_disabled()
+    left.press("Enter")
+    expect(right).to_be_enabled()
+    right.press("Enter")
+    expect(right).to_be_disabled()
+    expect(right).to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    expect(page.locator("#settings-tab")).to_be_focused()
+    expect(page.locator("#settings-view")).to_be_visible()
+
+
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_mode_picker_recolors_the_workspace_after_confirmation(
     dashboard: Page, theme: str
@@ -169,6 +194,44 @@ def test_mode_picker_recolors_the_workspace_after_confirmation(
         current = mode
     for component in zip(*colors.values()):
         assert len(set(component)) == 3
+
+
+def test_welcome_mode_switch_keeps_background_notices_and_shortcuts(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    emit(page, "log.warning", {"message": "Provider not ready"})
+    page.locator('.mode-chip[data-mode="blue"]').click()
+    message_id = last_request(page, "user.message")["message_id"]
+    emit(page, "user.message.accepted", {"message_id": message_id, "stoppable": False})
+    emit(page, "log.warning", {"message": "Connection interrupted"})
+    emit(page, "mode.changed", {"from": "purple", "to": "blue", "name": "Blue"})
+    emit(page, "user.message.complete", {"message_id": message_id})
+
+    expect(page.locator("#welcome-assets")).to_be_visible()
+    expect(page.locator(".welcome-description")).to_contain_text("Blue mode")
+    notices = page.locator("#welcome-notices")
+    expect(notices).to_have_text("2 warnings waiting · Show")
+    notices.click()
+    expect(page.locator(".activity-item")).to_have_text(
+        ["Provider not ready", "Connection interrupted"]
+    )
+
+
+def test_rejected_welcome_mode_switch_keeps_draft_and_current_mode(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    message = page.locator("#message-input")
+    message.fill("Unsent draft")
+    page.locator('.mode-chip[data-mode="blue"]').click()
+    message_id = last_request(page, "user.message")["message_id"]
+    emit(page, "user.message.rejected", {"message_id": message_id, "detail": "Busy"})
+    expect(page.locator("html")).to_have_attribute("data-workspace-mode", "purple")
+    expect(page.locator("#welcome-assets")).to_be_visible()
+    expect(message).to_have_value("Unsent draft")
+    page.locator("#welcome-notices").click()
+    expect(page.locator(".activity-item")).to_contain_text("Busy")
 
 
 def test_mode_picker_in_an_existing_conversation_keeps_the_reset_notice(

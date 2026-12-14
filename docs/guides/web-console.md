@@ -87,9 +87,10 @@ Press Escape to return. If a menu or dialog is open, Escape dismisses it first.
 The theme button in the header switches between light and dark themes.
 
 Use **Red**, **Purple**, or **Blue** in the header to switch operating modes.
-Switching modes starts a new conversation. The welcome shortcuts stay visible
-if you switch before your first message. The accent color follows the active
-mode in both light and dark themes, including when you resume an engagement.
+Switching modes starts a new conversation. The welcome shortcuts and pending
+notices stay visible if you switch before your first message. The accent color
+follows the active mode in both light and dark themes, including when you
+resume an engagement.
 
 Opening a workflow leaves the mode unchanged and waits for you to start a run.
 Select **Session context** to collapse or reopen the session details and
@@ -270,8 +271,10 @@ restart, or confirmation dialog is required.
 ## Stopping a run
 
 While Kerkov is working on your message, **Stop** appears in the workspace
-header. Select it to cancel the current model request, tool call, or pending approval. The button
-shows **Stopping…** until cancellation finishes, then the composer becomes
+header. In expanded view, it moves beside **Exit expanded console**. If **Stop**
+has keyboard focus, it keeps focus when you press Escape to return. Select
+**Stop** to cancel the current model request, tool call, or pending approval.
+The button shows **Stopping…** until cancellation finishes, then the composer becomes
 available for your next message in the same engagement. Conversation history,
 assets, findings, provider selection, and approval settings are preserved.
 A model response that completes after Stop is accepted is discarded instead of
@@ -285,7 +288,7 @@ are separate actions and do not offer Stop.
 
 ## Saved engagements
 
-The **Engagement** tab lists saved conversations,
+The **Engagements** tab lists saved conversations,
 most recently updated first. It uses the same local storage as CLI engagements;
 agent sub-runs are hidden. Search matches the session ID, summary (or first user
 message when no summary exists), operating mode, and saved model. **Load more
@@ -913,8 +916,9 @@ The **Agents** section below Session Context lists agents delegated in the
 current conversation. Each row shows the agent's name, live state, and current
 tool. Expand a row to see its task summary and iteration count. When a report
 arrives, **Open report** shows its findings and next steps in a wider panel below
-the conversation. Opening a report does not consume it or prevent delivery to
-the main conversation.
+the conversation. In short windows, scroll between the conversation and the
+report. The first pending approval comes into view without closing the report.
+Opening a report does not consume it or prevent delivery to the main conversation.
 
 Clearing the conversation or changing operating mode settles its agents and
 clears the panel. If the browser disconnects, active rows are marked

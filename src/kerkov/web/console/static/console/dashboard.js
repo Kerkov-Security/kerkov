@@ -533,8 +533,8 @@ function resetTokenUsage() {
 }
 
 function appendActivity(text, idle = false, detail = "", failed = false) {
-  // Anything during a submission is the conversation's own and shows at once.
-  if (welcomeShowing() && !pendingSubmission) {
+  // A mode picker request can overlap background notices before the first turn.
+  if (welcomeShowing() && (!pendingSubmission || pendingSubmission.preserveWelcome)) {
     heldActivity = [...heldActivity, [text, idle, detail, failed]].slice(-MAX_ACTIVITY_ITEMS);
     syncWelcomeNotices();
     return;
@@ -718,7 +718,13 @@ function appendApproval(payload) {
   approvalList.prepend(row);
   syncApprovalTray();
   approvalState.textContent = "Awaiting decision";
-  if (wasViewingInventory) title.focus();
+  if (wasViewingInventory) {
+    title.focus();
+  } else if (!workflowUsesCompliancePanel() && approvalList.childElementCount === 1) {
+    // A reader may have scrolled down to an agent report. Reveal the tray
+    // without moving focus or interrupting review of an existing queue.
+    approvalTray.parentElement.scrollIntoView({ block: "nearest" });
+  }
 }
 
 function resolveApproval(payload, accepted) {
@@ -910,15 +916,22 @@ function resizeInput() {
 }
 
 function updateTabScroll() {
-  scrollBack.disabled = workspaceTabs.scrollLeft <= 1;
-  scrollNext.disabled = workspaceTabs.scrollLeft + workspaceTabs.clientWidth >= workspaceTabs.scrollWidth - 1;
+  const atStart = workspaceTabs.scrollLeft <= 1;
+  const atEnd = workspaceTabs.scrollLeft + workspaceTabs.clientWidth >= workspaceTabs.scrollWidth - 1;
+  // Native disabled would drop focus on the keypress that reaches an edge.
+  for (const [button, atEdge] of [[scrollBack, atStart], [scrollNext, atEnd]]) {
+    if (button.getAttribute("aria-disabled") === String(atEdge)) continue;
+    button.setAttribute("aria-disabled", String(atEdge));
+    button.tabIndex = atEdge ? -1 : 0;
+  }
 }
 
 function revealActiveTab() {
-  if (workspaceTabs.getAttribute("aria-orientation") !== "horizontal") return;
   const active = workspaceTabs.querySelector('[aria-selected="true"]');
   const tab = active.getBoundingClientRect();
   const bounds = workspaceTabs.getBoundingClientRect();
+  if (tab.top < bounds.top) workspaceTabs.scrollBy({ top: tab.top - bounds.top });
+  if (tab.bottom > bounds.bottom) workspaceTabs.scrollBy({ top: tab.bottom - bounds.bottom });
   if (tab.left < bounds.left) workspaceTabs.scrollBy({ left: tab.left - bounds.left });
   if (tab.right > bounds.right) workspaceTabs.scrollBy({ left: tab.right - bounds.right });
 }
@@ -932,10 +945,12 @@ function refreshTabLayout() {
 
 function setConsoleExpanded(expanded) {
   const followLatest = isFollowingLatest();
+  const stopFocused = document.activeElement === stopButton;
   document.body.classList.toggle("console-expanded", expanded);
   // Keep the same Stop control reachable while the header is hidden.
   const stopAnchor = expanded ? expandToggle : socketState;
   stopAnchor.before(stopButton);
+  if (stopFocused) stopButton.focus();
   const label = expanded ? "Exit expanded console" : "Expand console";
   expandToggle.setAttribute("aria-label", label);
   expandToggle.title = expanded ? `${label} (Esc)` : label;
@@ -998,7 +1013,10 @@ function renderCommandHelp() {
   appendCommandReply("Commands", { meta: "Type these in the composer", body: list });
 }
 
-function submitUserMessage(message, { showInConversation = true, preserveDraft = false, workflow = false, workflowRequest = null, projectRequest = null, conversationWorkflow = false } = {}) {
+function submitUserMessage(message, {
+  showInConversation = true, preserveDraft = false, preserveWelcome = false,
+  workflow = false, workflowRequest = null, projectRequest = null, conversationWorkflow = false,
+} = {}) {
   const normalized = message.trim();
   if (!normalized || busy || engagementPanel.switching || inventoryPanel.saving || providerPanel.switching || providerPanel.saving || !sessionReady || !socketIsOpen()) {
     return false;
@@ -1017,6 +1035,7 @@ function submitUserMessage(message, { showInConversation = true, preserveDraft =
     message: normalized,
     showInConversation,
     preserveDraft,
+    preserveWelcome,
     workflow,
     conversationWorkflow,
     canStop: false,
@@ -1335,11 +1354,11 @@ function handleSocketEvent(data) {
     setMode(payload.to, payload.name);
     resetTokenUsage();
     resumedSavedHistory = false;
-    discardHeldActivity();
-    if (welcomeShowing() && pendingSubmission?.showInConversation === false) {
+    if (welcomeShowing() && pendingSubmission?.preserveWelcome) {
       welcomeState.querySelector(".welcome-description").textContent = `New conversation in ${payload.name} mode.`;
       return;
     }
+    discardHeldActivity();
     stream.replaceChildren();
     appendCommandReply(`Mode switched to ${payload.name}`, {
       meta: "The previous conversation was cleared.",
@@ -1485,6 +1504,7 @@ input.addEventListener("keydown", (event) => {
 
 for (const [button, direction] of [[scrollBack, -1], [scrollNext, 1]]) {
   button.addEventListener("click", () => {
+    if (button.getAttribute("aria-disabled") === "true") return;
     workspaceTabs.scrollBy({ left: direction * workspaceTabs.clientWidth * 0.8 });
   });
 }
@@ -1524,7 +1544,7 @@ for (const button of modeButtons) {
   button.addEventListener("click", () => {
     const mode = button.dataset.mode;
     if (mode && button.getAttribute("aria-pressed") !== "true") {
-      submitUserMessage(`/mode ${mode}`, { showInConversation: false });
+      submitUserMessage(`/mode ${mode}`, { showInConversation: false, preserveWelcome: true });
     }
   });
 }

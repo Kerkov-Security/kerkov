@@ -20,6 +20,22 @@
   max-height: min(490px, 57vh);
 }
 
+/* Keep approvals and the composer usable alongside a long report. Short
+   windows can scroll between the conversation and the agent workspace. */
+@media (min-width: 761px) {
+  .conversation-view:has(.agent-report:not([hidden])) {
+    overflow-y: auto;
+  }
+
+  .console-grid:has(+ .agent-report:not([hidden])) {
+    min-height: 420px;
+  }
+
+  .agent-report {
+    min-height: 240px;
+  }
+}
+
 .agent-report-header {
   padding-block: 12px;
 }
