@@ -18,6 +18,7 @@ from kerkov.core.session.approval_rules import (
     ApprovalRulesEngine,
     allow_rule_choices,
     append_rule_to_file,
+    permitted_without_prompt,
     render_call_string,
 )
 from kerkov.tools.base_tool import BaseTool
@@ -123,6 +124,14 @@ class ToolApprovalCliHelper:
         result = await self._prompt_approval_box(tool, parameters, requester)
         logger.info(f"Tool '{tool.name}' approval result: approved={result.approved}")
         return result
+
+    def permits_unprompted(
+        self, tool: BaseTool, parameters: Dict[str, Any], approval_mode: ApprovalMode
+    ) -> bool:
+        """Whether `get_tool_usage_approval` would approve without a prompt."""
+        return self.non_interactive_auto_approve or permitted_without_prompt(
+            self._rules_engine, approval_mode, tool, parameters
+        )
 
     def _show_rule_denial(self, requester: Optional[str]) -> None:
         """Answer the call line as a prompt would, though nobody was asked."""

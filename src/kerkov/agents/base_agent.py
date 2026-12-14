@@ -66,9 +66,18 @@ the task asks.
     + _SCOPE_RULE
     + """
 
+Establishing access is not a result: logging in, reaching a page, or opening
+a session is setup, not a finding. Keep going until you have confirmed a
+vulnerability with evidence (a response, output or artifact that shows it),
+or have genuinely exhausted what the task allows. For targets behind a login,
+use the `http` tool's `session` (cookie jar) and `follow_redirects` options
+with a distinct session name so the login carries across requests.
+
 You MUST call the `report` tool to finish. Use status="completed" when
 exploitation succeeded, status="partial" when you made progress but did
-not land the objective, and status="stuck" when blocked."""
+not land the objective, and status="stuck" when blocked. Do not report
+"partial" for lack of time or iterations unless a tool actually told you
+the budget is spent; say what remains untested instead."""
 )
 
 _GENERAL_PROMPT = (

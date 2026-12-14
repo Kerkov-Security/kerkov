@@ -773,6 +773,8 @@ class WebKerkovSession:
             self.engagements.reset()
             self.engagement_store.detach()
         finally:
+            for tool in self._master_tools_snapshot:
+                tool.reset_engagement_state()
             try:
                 await self.browser.close(reopen=not self._closed)
             finally:

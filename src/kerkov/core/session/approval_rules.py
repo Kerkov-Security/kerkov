@@ -40,6 +40,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from kerkov.core.approval_scope import exact_pattern, split_approval_url
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.run_workspace import get_current_workspace, resolve_file_path
+from kerkov.core.session.approval_mode_manager import ApprovalMode
 
 if TYPE_CHECKING:  # importing kerkov.tools eagerly would pull in the whole suite
     from kerkov.tools.base_tool import BaseTool
@@ -484,6 +485,21 @@ class ApprovalRulesEngine:
                 )
                 return rule.action
         return None
+
+
+def permitted_without_prompt(
+    engine: ApprovalRulesEngine,
+    mode: ApprovalMode,
+    tool: "BaseTool",
+    params: Dict[str, Any],
+) -> bool:
+    """Whether the rules and mode approve a call with nobody asked."""
+    if mode == ApprovalMode.YOLO:
+        return True
+    if mode == ApprovalMode.STRICT or tool.prompts_every_call:
+        return False
+    verdict = engine.evaluate_call(tool, params)
+    return verdict == "allow" or (verdict is None and mode == ApprovalMode.PERMISSIVE)
 
 
 def _approval_source_exists(source: Any) -> bool:

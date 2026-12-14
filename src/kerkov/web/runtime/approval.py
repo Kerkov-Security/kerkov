@@ -17,6 +17,7 @@ from kerkov.core.session.approval_rules import (
     ApprovalRulesEngine,
     allow_rule_choices,
     append_rule_to_file,
+    permitted_without_prompt,
     render_call_string,
 )
 from kerkov.tools.base_tool import BaseTool
@@ -177,6 +178,11 @@ class WebApprovalStrategy(ApprovalStrategy):
             return ToolApprovalResult(approved=True)
 
         return ToolApprovalResult(approved=False, user_message=user_message)
+
+    def permits_unprompted(self, tool: BaseTool, params: dict) -> bool:
+        return permitted_without_prompt(
+            self._rules_engine, self._mode_manager.current, tool, params
+        )
 
     def _emit_auto(
         self,

@@ -216,6 +216,24 @@ class IndexSummaryTest(unittest.TestCase):
         self.assertIn("fan them out in parallel", summary)
         self.assertIn("could just run yourself", summary)
 
+    def test_summary_tells_master_to_redispatch_short_reports(self):
+        with tempfile.TemporaryDirectory() as d:
+            mgr = AgentManager(agents_dir=d)
+        summary = mgr.get_index_summary()
+        self.assertIn("re-dispatch that target", summary)
+
+    def test_summary_keeps_operator_stops_and_denials_terminal(self):
+        with tempfile.TemporaryDirectory() as d:
+            summary = AgentManager(agents_dir=d).get_index_summary()
+        self.assertIn("stopped by the operator, cancelled, or blocked", summary)
+        self.assertIn("never re-dispatch it", summary)
+        self.assertIn("wait until the user asks you to continue", summary)
+
+    def test_exploit_prompt_says_access_is_not_a_finding(self):
+        prompt = BUILTIN_PROFILES["exploit"].system_prompt
+        self.assertIn("Establishing access is not a result", prompt)
+        self.assertIn("`session`", prompt)
+
 
 class BuiltinPromptDelegationTest(unittest.TestCase):
     def test_every_builtin_prompt_carries_the_do_it_yourself_rule(self):
