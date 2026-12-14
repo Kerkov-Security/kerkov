@@ -9,6 +9,7 @@ import pytest
 pytest.importorskip("channels")
 pytest.importorskip("daphne")
 
+from kerkov.core.lab_diagnostics import LabNetwork
 from kerkov.core.lab_power import DesktopStopped, LabPower, LabPowerError, Machine
 from kerkov.core.lab_setup import LabRuntime
 from tests.web.inventory_transport_test import _communicator, _until, runtime
@@ -48,6 +49,7 @@ async def _lab(runtime, tag: str = "vulhub", *, enabled: bool = True):
     change = AsyncMock(return_value=None)
     with (
         patch.object(LabPower, "discover", discover),
+        patch.object(LabPower, "inspect_network", AsyncMock(return_value=LabNetwork())),
         patch.object(LabPower, "change", change),
         patch.object(LabRuntime, "prepare_start", AsyncMock()),
     ):
@@ -91,6 +93,13 @@ async def test_link_control_and_unlink_local_lab(runtime, tag, provider, ids):
         assert link["entry_id"] == entry["entry_id"]
         assert link["ids"] == ids and link["state"] == "stopped"
         assert link["provider"] == provider
+        assert link["network"] == "unknown"
+        assert link["reachability"] == "unreachable"
+        inspection = runtime[0].lab_controls.power.inspect_network
+        if len(ids) > 1:
+            inspection.assert_not_awaited()
+        else:
+            inspection.assert_awaited_once_with(provider, ids[0])
         assert ids[0] not in await runtime[0].findings_ledger.serialize()
         change.assert_not_awaited()
         await _request(socket, "start", entry, ids=ids)
@@ -212,6 +221,7 @@ async def test_execution_disabled_never_probes_or_runs_local_programs(runtime):
         await _request(socket, "options", entry, "error")
         await _request(socket, "start", entry, "error", ids=CONTAINERS)
         discover.assert_not_awaited()
+        runtime[0].lab_controls.power.inspect_network.assert_not_awaited()
         change.assert_not_awaited()
 
 
@@ -250,6 +260,38 @@ async def test_missing_virtualbox_leaves_docker_status_available(runtime):
         assert "VBoxManage" in links["virtualbox"]["detail"]
         assert links["docker"]["state"] == "mixed"
         assert links["docker"]["names"] == ["Web", "Cache"]
+        assert links["docker"]["reachability"] == "unknown"
+        runtime[0].lab_controls.power.inspect_network.assert_not_awaited()
+        change.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_status_refresh_drops_old_network_evidence_and_deduplicates(runtime):
+    async with _lab(runtime) as (socket, entry, discover, change):
+        context = {"context_id": entry["context_id"]}
+        ident = CONTAINERS[0]
+        discover.return_value = [Machine(ident, "Guest", "running")]
+        await _request(socket, "link", entry, ids=[ident])
+        other = await _save(socket, entry["context_id"], "vulhub", "192.0.2.2")
+        await _request(socket, "link", other, ids=[ident])
+        inspection = runtime[0].lab_controls.power.inspect_network
+        inspection.side_effect = [
+            LabNetwork("isolated", "unreachable", "No published ports."),
+            LabNetwork(),
+        ]
+        first = await _request(socket, "status", context, "status")
+        inspection.assert_awaited_once_with("docker", ident)
+        assert len(first["links"]) == 2
+        for link in first["links"]:
+            assert link["state"] == "running"
+            assert link["network"] == "isolated"
+            assert link["reachability"] == "unreachable"
+            assert link["network_detail"] == "No published ports."
+        second = await _request(socket, "status", context, "status")
+        for link in second["links"]:
+            assert link["state"] == "running"
+            assert link["network"] == link["reachability"] == "unknown"
+            assert "published" not in link["network_detail"]
         change.assert_not_awaited()
 
 

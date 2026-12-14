@@ -14,6 +14,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
     vm_release_tag,
 )
 from kerkov.core.knowledge_base.models import LedgerSection
+from kerkov.core.lab_diagnostics import LabNetwork
 from kerkov.core.lab_power import DesktopStopped, LabPowerError, Machine, MissingRuntime
 from kerkov.core.lab_reuse import reusable_vms
 from kerkov.core.lab_setup import Instance, LabRuntime
@@ -238,6 +239,24 @@ class LabControls:
             ):
                 raise LabPowerError(message)
 
+    async def _networks(
+        self, machines: set[tuple[str, str]]
+    ) -> dict[tuple[str, str], LabNetwork]:
+        """Keep slow runtime inspections from holding up the entire status refresh."""
+        results: dict[tuple[str, str], LabNetwork] = {}
+        limit = asyncio.Semaphore(4)
+
+        async def inspect(key: tuple[str, str]) -> None:
+            async with limit:
+                results[key] = await self.power.inspect_network(*key)
+
+        try:
+            async with asyncio.timeout(6):
+                await asyncio.gather(*(inspect(key) for key in machines))
+        except TimeoutError:
+            pass
+        return results
+
     async def _vm_info(self, content: dict[str, Any]) -> dict[str, Any]:
         session = self.session
         context = content["context_id"]
@@ -268,6 +287,16 @@ class LabControls:
         except (LabPowerError, TimeoutError, OSError):
             info["detail"] = "Could not check existing VMs. Retry the lookup."
             return info
+        networks = await self._networks(
+            {
+                ("virtualbox", vm.token)
+                for vm in instances
+                if states.get(vm.token) == "stopped"
+            }
+        )
+        for (_, token), network in networks.items():
+            if network.saved:
+                states[token] = "saved"
         if session._closed or session.inventory.context_id != context:
             raise LabPowerError(STALE)
         for vm in instances:
@@ -400,6 +429,9 @@ class LabControls:
             "status": set(),
             "options": {"entry_id", "expected_updated_at"},
         }.get(action, {"entry_id", "expected_updated_at", "ids"})
+        discard_saved = action == "remove" and content.get("discard_saved") is True
+        if discard_saved:
+            expected.add("discard_saved")
         if fields != expected:
             raise LabPowerError("Invalid lab request.")
         session = self.session
@@ -447,6 +479,8 @@ class LabControls:
         current = (await kb.lab_bindings()).get(entry_id)
         installation = (await kb.lab_installations()).get(entry_id)
         shared = (await kb.reused_vms()).get(entry_id)
+        if discard_saved and (not installation or provider != "virtualbox"):
+            raise LabPowerError("Only a managed VM can discard a saved state.")
         if action == "link":
             if current:
                 raise LabPowerError("Unlink the current machine before changing it.")
@@ -499,6 +533,7 @@ class LabControls:
                     action,
                     vm_removal=installation.vm_removal,
                     save_removal=save_removal,
+                    discard_saved=discard_saved,
                 )
             else:
                 await self.power.managed_change(provider, ids[0], token, action)
@@ -537,6 +572,15 @@ class LabControls:
         providers = sorted({p for p, _ in bindings.values()})
         results = await asyncio.gather(*(read(p) for p in providers))
         machines = dict(zip(providers, results))
+        networks = await self._networks(
+            {
+                (provider, ids[0])
+                for provider, ids in bindings.values()
+                if len(ids) == 1
+                and (machine := machines[provider][0].get(ids[0])) is not None
+                and machine.state in ("running", "stopped")
+            }
+        )
         links = []
         for entry_id, (provider, ids) in bindings.items():
             choices, detail, recoverable = machines[provider]
@@ -559,6 +603,16 @@ class LabControls:
                 state = "busy"
             else:
                 state = states.pop() if len(states) == 1 else "mixed"
+            network = (
+                networks.get((provider, ids[0]), LabNetwork())
+                if len(ids) == 1
+                else LabNetwork(
+                    network_detail="Network settings can differ across containers in this group."
+                )
+            )
+            if provider == "virtualbox" and state == "stopped" and network.saved:
+                state = "saved"
+            offline = state in ("stopped", "saved")
             retry = pending and (missing or state == "stopped")
             if retry:
                 detail = "Removal interrupted. Retry removal to finish cleanup."
@@ -579,6 +633,9 @@ class LabControls:
                     "ids": ids,
                     "names": [m.name for m in present],
                     "state": state,
+                    "network": network.network,
+                    "reachability": "unreachable" if offline else network.reachability,
+                    "network_detail": network.network_detail,
                     "recoverable": recoverable and not pending,
                     "removal_pending": retry,
                     "detail": detail,

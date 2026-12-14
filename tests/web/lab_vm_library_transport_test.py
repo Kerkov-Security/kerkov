@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("channels")
 pytest.importorskip("daphne")
 
+from kerkov.core.lab_diagnostics import LabNetwork
 from kerkov.core.lab_power import Machine
 from kerkov.web.runtime import lab_controls
 from tests.web.inventory_transport_test import _until, runtime
@@ -86,6 +87,40 @@ async def test_vm_library_lookup_and_share_without_transferring_ownership(
         change.assert_awaited_once_with("virtualbox", LAB.token, LAB.token, "start")
         await _request(socket, "unlink", binding)
         assert not await kb.reused_vms() and not await kb.lab_bindings()
+
+
+@pytest.mark.asyncio
+async def test_saved_vm_reuse_preserves_power_state_and_removal_rights(
+    runtime, monkeypatch, library
+):
+    async with _open(runtime, monkeypatch, vm=True) as (socket, web, fields):
+        ctx = {"context_id": fields["context_id"]}
+        selected = {**ctx, "path": VM.path}
+        power = web.lab_controls.power
+        power.discover.return_value = [Machine(LAB.token, LAB.name, "stopped")]
+        network = LabNetwork("isolated", "unreachable", "Internal network.", True)
+        monkeypatch.setattr(power, "inspect_network", AsyncMock(return_value=network))
+        monkeypatch.setattr(power, "managed_change", AsyncMock())
+        info = await _request(socket, "vm_info", selected, "vm_info")
+        assert info["candidates"] == [
+            {"address": LAB.address, "id": LAB.token, "state": "saved"}
+        ]
+        await _request(socket, "reuse", selected, id=LAB.token)
+        [link] = (await _request(socket, "status", ctx, "status"))["links"]
+        assert link["state"] == "saved" and not link["managed"]
+        assert link["network"] == "isolated" and link["reachability"] == "unreachable"
+        [row] = await web.inventory._rows()
+        await _request(
+            socket,
+            "remove",
+            ctx,
+            "error",
+            entry_id=row.id,
+            expected_updated_at=row.updated_at,
+            ids=[LAB.token],
+            discard_saved=True,
+        )
+        power.managed_change.assert_not_awaited()
 
 
 @pytest.mark.asyncio

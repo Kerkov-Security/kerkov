@@ -74,6 +74,9 @@ def test_link_start_stop_and_unlink(
     picker = page.locator("#lab-picker")
     expect(picker).to_be_visible()
     expect(picker).to_contain_text("<b>Machine 0</b>")
+    expect(picker).to_contain_text(
+        "not running" if provider == "virtualbox" else "stopped"
+    )
     expect(picker.locator("b")).to_have_count(0)
     assert picker.evaluate("e => e.scrollWidth <= e.clientWidth")
     expect(page.locator("#lab-link")).to_be_disabled()
@@ -121,6 +124,46 @@ def test_link_start_stop_and_unlink(
     expect(page.locator("[data-lab=options]")).to_be_enabled()
     expect(page.locator(".lab-entry")).to_contain_text("Completed")
     assert not sent(page, "user.message") and not sent(page, "inventory.save")
+
+
+def test_saved_vm_resumes_or_requires_explicit_discard_for_removal(dashboard: Page):
+    page = dashboard
+    page.set_viewport_size({"width": 320, "height": 900})
+    vm = resource(8, entry={"kind": "ip", "value": "192.0.2.8", "tags": ["vulnhub"]})
+    link = {
+        "entry_id": vm["id"],
+        "provider": "virtualbox",
+        "managed": True,
+        "ids": VM,
+        "names": ["Training VM"],
+        "state": "saved",
+        "network": "disconnected",
+        "reachability": "unreachable",
+        "network_detail": "No VirtualBox adapter is connected.",
+    }
+    snapshot(page, [vm])
+    page.locator("#proving-ground-tab").click()
+    _status(page, link)
+    expect(page.locator(".lab-state-label")).to_contain_text("Saved")
+    expect(page.locator(".lab-network-state")).to_have_text("Disconnected")
+    expect(page.locator(".lab-runner-access")).to_have_text("Unavailable")
+    expect(page.locator("[data-lab=start]")).to_have_text("Resume")
+    expect(page.locator("[data-lab=stop]")).to_be_hidden()
+    expect(page.locator("[data-lab=map]")).to_be_hidden()
+    assert page.locator("#vh-machines").evaluate("e => e.scrollWidth <= e.clientWidth")
+    remove = page.locator("[data-lab=remove]")
+    remove.click()
+    dialog = page.locator("#lab-remove-dialog")
+    expect(dialog).to_contain_text("saved memory state")
+    expect(dialog).to_contain_text("permanently deletes its disk")
+    assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth")
+    page.locator("#lab-remove-cancel").click()
+    assert not sent(page, "lab.remove")
+    remove.click()
+    page.get_by_role("button", name="Discard saved state and remove VM").click()
+    request = last_request(page, "lab.remove")
+    assert request["ids"] == VM and request["discard_saved"] is True
+    assert not sent(page, "lab.start") and not sent(page, "lab.stop")
 
 
 def test_missing_link_can_be_removed_without_starting_another_machine(dashboard: Page):

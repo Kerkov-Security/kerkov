@@ -104,8 +104,11 @@ conversation and the actions listed above.
 Proving Ground stores the Docker container IDs or VirtualBox VM UUID selected
 in **My Labs** in a separate table in the engagement knowledge base. These
 links stay out of the model's ledger and conversation. The local browser sees
-machine names, IDs and power states when you open the picker. The controls
-use the server user's permissions and send no machine data to either catalog.
+machine names, IDs and power states when you open the picker. Status refreshes
+inspect local adapter and network settings for individual linked machines.
+The browser receives a network classification and a short explanation.
+Raw settings stay on the server. The controls use the server user's
+permissions and send no machine data to either catalog.
 
 For automatic setup, the engagement database also holds a private ownership
 record. The lab's name, address and progress are visible in inventory and

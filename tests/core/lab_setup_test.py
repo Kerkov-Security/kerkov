@@ -325,8 +325,185 @@ def test_cancel_during_clone_settles_the_clone_before_releasing_media():
     asyncio.run(scenario())
 
 
+def _vm_info(state="poweroff", **overrides):
+    fields = {
+        "UUID": LAB.token,
+        "VMState": state,
+        "CfgFile": LAB.directory / (LAB.name + ".vbox"),
+        "SnapFldr": LAB.directory / "Snapshots",
+        '"SATA-0-0"': LAB.directory / "lab.vdi",
+    }
+    if state == "saved":
+        fields["VMStateFile"] = LAB.directory / "Snapshots" / "test.sav"
+    fields.update(overrides)
+    lines = []
+    for key, value in fields.items():
+        text = str(value)
+        if key != "VMStateFile":
+            text = text.replace("\\", "\\\\")
+        lines.append(f'{key}="{text}"')
+    return "\n".join(lines)
+
+
+@pytest.fixture
+def saved_vm():
+    saved = LAB.directory / "Snapshots" / "test.sav"
+    saved.parent.mkdir(parents=True)
+    saved.write_bytes(b"memory")
+    (LAB.directory / "lab.vdi").write_bytes(b"disk")
+    (LAB.directory / (LAB.name + ".vbox")).write_bytes(b"settings")
+    return saved
+
+
+def test_saved_vm_requires_confirmation_before_discard_or_checkpoint(saved_vm):
+    for confirmation in (False, 1, "true"):
+        host = _host(VM_LINE, "Value: " + LAB.token, "", _vm_info("saved"))
+        save = AsyncMock()
+        with pytest.raises(LabPowerError, match="confirm"):
+            asyncio.run(
+                host.managed_change(
+                    "virtualbox",
+                    LAB.token,
+                    LAB.token,
+                    "remove",
+                    discard_saved=confirmation,
+                    save_removal=save,
+                )
+            )
+        save.assert_not_awaited()
+        assert saved_vm.read_bytes() == b"memory"
+        assert _commands(host)[-1][1] == "showvminfo"
+
+
+def test_confirmed_saved_vm_rechecks_ownership_and_state_before_checkpoint(saved_vm):
+    host = _host()
+    settings = LAB.directory / (LAB.name + ".vbox")
+    save = AsyncMock()
+
+    async def respond(command, **kwargs):
+        if command[1] == "discardstate":
+            save.assert_not_awaited()
+            saved_vm.unlink()
+            settings.write_bytes(b"updated")
+        if command[1] == "unregistervm":
+            save.assert_awaited_once()
+        output = {
+            "list": VM_LINE if command[2] == "vms" else "",
+            "getextradata": "Value: " + LAB.token,
+            "showvminfo": _vm_info("saved" if saved_vm.exists() else "poweroff"),
+        }
+        return CommandResult(0, stdout=output.get(command[1], ""))
+
+    host._runner.run.side_effect = respond
+    asyncio.run(
+        host.managed_change(
+            "virtualbox",
+            LAB.token,
+            LAB.token,
+            "remove",
+            discard_saved=True,
+            save_removal=save,
+        )
+    )
+    commands = _commands(host)
+    assert commands[4] == ["VBoxManage", "discardstate", LAB.token]
+    assert [cmd[1] for cmd in commands[5:]] == [
+        "list",
+        "getextradata",
+        "showvminfo",
+        "unregistervm",
+        "dhcpserver",
+    ]
+    assert not any("--delete" in cmd for cmd in commands)
+    assert not settings.exists() and not (LAB.directory / "lab.vdi").exists()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"UUID": "another-vm"},
+        {"VMState": "restoring"},
+        {"VMStateFile": "state.sav"},
+        {"VMStateFile": "/external/saved.sav"},
+        {"CfgFile": "/external/guest.vbox"},
+        {"SnapFldr": "/external/Snapshots"},
+        {'"SATA-0-0"': "/external/differencing.vdi"},
+        {"SnapshotUUID": "snapshot"},
+        {"CurrentSnapshotName": "snapshot"},
+    ],
+)
+def test_saved_vm_refuses_changed_configuration_before_discard(saved_vm, overrides):
+    host = _host(VM_LINE, "Value: " + LAB.token, "", _vm_info("saved", **overrides))
+    with pytest.raises(LabPowerError):
+        asyncio.run(
+            host.managed_change(
+                "virtualbox", LAB.token, LAB.token, "remove", discard_saved=True
+            )
+        )
+    assert _commands(host)[-1][1] == "showvminfo"
+    assert saved_vm.exists()
+
+
+@pytest.mark.parametrize("kind", ["hardlink", "symlink", "snapshot", "wrong_extension"])
+def test_saved_vm_refuses_untrusted_snapshot_files(saved_vm, tmp_path, kind):
+    other = tmp_path / "external.sav"
+    other.write_bytes(b"keep")
+    if kind == "hardlink":
+        saved_vm.unlink()
+        saved_vm.hardlink_to(other)
+    if kind == "symlink":
+        saved_vm.unlink()
+        try:
+            saved_vm.symlink_to(other)
+        except OSError:
+            pytest.skip("Creating symlinks is unavailable on this host")
+    if kind == "snapshot":
+        (saved_vm.parent / "delta.vdi").write_bytes(b"delta")
+    if kind == "wrong_extension":
+        saved_vm = saved_vm.rename(saved_vm.with_suffix(".vdi"))
+    config = _vm_info("saved", VMStateFile=saved_vm)
+    host = _host(VM_LINE, "Value: " + LAB.token, "", config)
+    with pytest.raises(LabPowerError):
+        asyncio.run(
+            host.managed_change(
+                "virtualbox", LAB.token, LAB.token, "remove", discard_saved=True
+            )
+        )
+    assert _commands(host)[-1][1] == "showvminfo"
+    assert saved_vm.exists() and other.read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("failure", ["command", "owner", "state", "leftover"])
+def test_failed_discard_keeps_vm_registered_and_ledger_intact(saved_vm, failure):
+    host = _host(
+        VM_LINE,
+        "Value: " + LAB.token,
+        "",
+        _vm_info("saved"),
+        CommandResult(1) if failure == "command" else "",
+        VM_LINE,
+        "Value: changed" if failure == "owner" else "Value: " + LAB.token,
+        _vm_info("saved" if failure == "state" else "poweroff"),
+    )
+    save = AsyncMock()
+    with pytest.raises(LabPowerError):
+        asyncio.run(
+            host.managed_change(
+                "virtualbox",
+                LAB.token,
+                LAB.token,
+                "remove",
+                discard_saved=True,
+                save_removal=save,
+            )
+        )
+    save.assert_not_awaited()
+    assert not any("unregistervm" in cmd for cmd in _commands(host))
+    assert saved_vm.exists() and (LAB.directory / "lab.vdi").exists()
+
+
 def test_virtualbox_will_not_remove_other_disks(tmp_path):
-    host = _host(VM_LINE, "Value: " + LAB.token, "", "", "")
+    host = _host(VM_LINE, "Value: " + LAB.token, "", _vm_info(), "", "")
     LAB.directory.mkdir(parents=True)
     other = LAB.directory / "keep.vdi"
     other.write_bytes(b"another user's data")
@@ -340,7 +517,7 @@ def test_virtualbox_will_not_remove_other_disks(tmp_path):
 def _interrupt_vm_removal():
     LAB.directory.mkdir(parents=True)
     (LAB.directory / "lab.vdi").write_bytes(b"original")
-    host = _host(VM_LINE, "Value: " + LAB.token, "", "", CommandResult(1))
+    host = _host(VM_LINE, "Value: " + LAB.token, "", _vm_info(), "", CommandResult(1))
     save = AsyncMock()
     with pytest.raises(LabPowerError, match="private network"):
         asyncio.run(
@@ -414,7 +591,7 @@ def test_vm_retry_preserves_a_replacement_disk():
 
 
 def test_vm_checkpoint_failure_prevents_unregister():
-    host = _host(VM_LINE, "Value: " + LAB.token, "")
+    host = _host(VM_LINE, "Value: " + LAB.token, "", _vm_info())
     with pytest.raises(OSError):
         asyncio.run(
             host.managed_change(

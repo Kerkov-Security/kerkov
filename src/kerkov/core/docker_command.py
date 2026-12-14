@@ -50,7 +50,10 @@ class SubprocessCommandRunner:
         *,
         timeout_seconds: float,
         input_data: Optional[bytes] = None,
+        max_stdout_chars: int = MAX_COMMAND_OUTPUT_CHARS,
     ) -> CommandResult:
+        if max_stdout_chars < 1:
+            raise ValueError("The stdout limit must be positive.")
         try:
             process = await asyncio.create_subprocess_exec(
                 *args,
@@ -87,13 +90,13 @@ class SubprocessCommandRunner:
             )
         return CommandResult(
             exit_code=process.returncode,
-            stdout=bounded_decode(stdout_bytes),
+            stdout=bounded_decode(stdout_bytes, max_stdout_chars),
             stderr=bounded_decode(stderr_bytes),
         )
 
 
-def bounded_decode(value: bytes) -> str:
-    return value.decode("utf-8", errors="replace")[-MAX_COMMAND_OUTPUT_CHARS:]
+def bounded_decode(value: bytes, limit: int = MAX_COMMAND_OUTPUT_CHARS) -> str:
+    return value.decode("utf-8", errors="replace")[-limit:]
 
 
 def command_failure(prefix: str, result: CommandResult) -> str:

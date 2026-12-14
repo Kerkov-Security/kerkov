@@ -117,11 +117,35 @@
 }
 
 .lab-state[data-state="running"] .lab-state-label { color: var(--success); }
+.lab-state[data-state="saved"] .lab-state-label { color: var(--accent); }
 .lab-state:is([data-state="mixed"], [data-state="unavailable"]) .lab-state-label { color: var(--warning); }
 .lab-machine-names { font-size: 11px; line-height: 1.4; }
 .lab-power .inventory-link { color: var(--muted); }
 .lab-power [data-lab="map"] { color: var(--accent); }
 .lab-power .inventory-button { min-width: 60px; }
+
+.lab-connectivity {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.lab-row .lab-connectivity {
+  flex-basis: 100%;
+  border-top: 1px solid var(--soft-line);
+  padding: 8px 14px;
+}
+
+.lab-connectivity strong { margin-left: 4px; font-weight: 500; color: var(--text); }
+.lab-runner-access[data-reachability="verified"] { color: var(--success); }
+.lab-runner-access[data-reachability="unreachable"] { color: var(--warning); }
+.lab-network-detail { flex: 1 1 250px; }
+.lab-network-detail:empty { display: none; }
+#lab-remove-confirm { white-space: normal; }
 
 @media (max-width: 900px) {
   .lab-power { flex-basis: 100%; border-top: 1px solid var(--soft-line); }

@@ -75,8 +75,10 @@ def test_vm_cache_is_lazy_global_and_cleared_only_after_confirmation(dashboard: 
     assert not sent(page, "lab.remove") and not sent(page, "inventory.save")
 
 
-@pytest.mark.parametrize("width", [320, 1440])
-def test_reuse_chooses_a_verified_vm_without_taking_ownership(dashboard: Page, width):
+@pytest.mark.parametrize("width,state", [(320, "stopped"), (1440, "saved")])
+def test_reuse_chooses_a_verified_vm_without_taking_ownership(
+    dashboard: Page, width: int, state: str
+):
     page = dashboard
     page.set_viewport_size({"width": width, "height": 920})
     snapshot(page, [])
@@ -90,7 +92,7 @@ def test_reuse_chooses_a_verified_vm_without_taking_ownership(dashboard: Page, w
     expect(setup).to_be_disabled()
     candidates = [
         {"id": "other", "address": "192.0.2.1", "state": "running"},
-        {"id": VM[0], "address": "192.0.2.2", "state": "stopped"},
+        {"id": VM[0], "address": "192.0.2.2", "state": state},
     ]
     _vm_info(page, count=1, bytes=1 << 29, cached_bytes=1 << 29, candidates=candidates)
     expect(page.locator("#vh-archive")).to_contain_text("512 MiB")
@@ -98,7 +100,7 @@ def test_reuse_chooses_a_verified_vm_without_taking_ownership(dashboard: Page, w
     expect(page.locator("#vh-reuse-help")).to_contain_text("share its disk")
     choices = page.locator("#vh-candidates")
     expect(choices.locator("option")).to_have_text(
-        ["192.0.2.1 · Running", "192.0.2.2 · Not running"]
+        ["192.0.2.1 · Running", "192.0.2.2 · " + state.capitalize()]
     )
     choices.select_option(value=VM[0])
     assert page.locator("#vh-browser").evaluate("e => e.scrollWidth <= e.clientWidth")
@@ -130,11 +132,11 @@ def test_reuse_chooses_a_verified_vm_without_taking_ownership(dashboard: Page, w
         "ids": VM,
         "names": ["Lab"],
         "managed": False,
-        "state": "stopped",
+        "state": state,
     }
     _status(page, link)
     expect(reuse).to_be_hidden()
-    expect(setup).to_have_text("Start")
+    expect(setup).to_have_text("Resume" if state == "saved" else "Start")
     expect(page.locator("[data-lab=unlink]")).to_be_visible()
     expect(page.locator("[data-lab=remove]")).to_be_hidden()
     assert not sent(page, "lab.start") and not sent(page, "lab.setup")
@@ -347,6 +349,7 @@ def test_setup_from_detail_and_remove_only_after_shutdown(dashboard: Page, width
     page.locator("#lab-remove-confirm").click()
     removal = last_request(page, "lab.remove")
     assert removal["ids"] == link["ids"] and removal["entry_id"] == 8
+    assert "discard_saved" not in removal
     checks = len(sent(page, "lab.status"))
     _reply(page, removal, "error", detail="Check the network and retry removal.")
     assert len(sent(page, "lab.status")) == checks + 1

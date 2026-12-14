@@ -12,7 +12,7 @@
     <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=4">
     <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=4">
     <link rel="stylesheet" href="{% static 'console/agents.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=8">
+    <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=9">
     <script src="{% static 'console/agents.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/resource-profile.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=18">
@@ -24,7 +24,7 @@
     <script src="{% static 'console/inventory.js' %}?v=19" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=4" defer></script>
     <script src="{% static 'console/providers.js' %}?v=2" defer></script>
-    <script src="{% static 'console/network-map.js' %}?v=9" defer></script>
+    <script src="{% static 'console/network-map.js' %}?v=10" defer></script>
     <link rel="stylesheet" href="{% static 'console/engagements.css' %}?v=6">
     <script src="{% static 'console/engagements.js' %}?v=5" defer></script>
     <link rel="stylesheet" href="{% static 'console/scripts.css' %}?v=2">
@@ -34,9 +34,9 @@
     <script src="{% static 'console/browser.js' %}?v=4" defer></script>
     <script src="{% static 'console/command-suggestions.js' %}?v=3" defer></script>
     <script src="{% static 'console/htb.js' %}?v=2" defer></script>
-    <link rel="stylesheet" href="{% static 'console/proving-ground.css' %}?v=6">
-    <script src="{% static 'console/lab-controls.js' %}?v=5" defer></script>
-    <script src="{% static 'console/proving-ground.js' %}?v=5" defer></script>
+    <link rel="stylesheet" href="{% static 'console/proving-ground.css' %}?v=7">
+    <script src="{% static 'console/lab-controls.js' %}?v=6" defer></script>
+    <script src="{% static 'console/proving-ground.js' %}?v=6" defer></script>
     <link rel="stylesheet" href="{% static 'console/mcp.css' %}?v=2">
     <script src="{% static 'console/mcp.js' %}?v=3" defer></script>
     <script src="{% static 'console/dashboard.js' %}?v=46" defer></script>
@@ -721,8 +721,8 @@
               <label class="network-origin-field" for="network-origin"><span>View from</span><select id="network-origin"><option value="all">All origins</option></select></label>
               <div class="network-actions">
                 <button id="network-add-resource" class="inventory-button inventory-primary" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg> Add resource</button>
-                {% include "console/inventory-sync.html" %}
                 <button id="network-refresh" class="inventory-button" type="button" title="Refresh network map" aria-label="Refresh network map"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg><span>Refresh</span></button>
+                {% include "console/inventory-sync.html" %}
               </div>
             </div>
             <p id="network-status" class="network-status" role="status" aria-live="polite">Connecting to network map…</p>

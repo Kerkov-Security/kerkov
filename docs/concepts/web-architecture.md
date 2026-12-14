@@ -147,8 +147,13 @@ Browser-to-server messages currently include:
   the owner has Remove. `lab.cache_clear` requires explicit confirmation
   and clears the shared archive cache. Both actions require execution and
   run under the existing lab control and session locks.
-- `lab.status` reads the power states of linked machines and `lab.options` lists
-  local choices for a saved entry. `lab.link`, `lab.unlink`, `lab.start` and
+- `lab.status` reports power independently from `network`, `reachability`
+  and `network_detail`. For each distinct single-machine link the server
+  reads local Docker or VirtualBox metadata with bounded concurrency.
+  Missing evidence leaves access unverified. No guest connection is made.
+  A saved VirtualBox guest reports `saved` in status and the VM reuse
+  picker. Resume uses `lab.start`.
+- `lab.options` lists local choices for a saved entry. `lab.link`, `lab.unlink`, `lab.start` and
   `lab.stop` run under the session lock and reply with `lab.done` or `lab.error`.
   Requests carry the inventory context and a request ID. Entry actions also
   check the resource revision. Power changes require the exact machine IDs
@@ -163,7 +168,11 @@ Browser-to-server messages currently include:
   serializes changes. The inventory target, link and private ownership record
   commit in one transaction. If registration fails, the runtime attempts to
   unwind only resources created for that request. `lab.remove` checks the
-  link, ownership marker and stopped state before removing a managed instance.
+  link, ownership marker and power state before removing a managed instance.
+  Only the owning engagement can send `discard_saved: true` for a managed
+  VirtualBox VM. The server verifies the sole saved state and its location,
+  asks VirtualBox to discard it, then rechecks ownership and power before
+  recording the removal and unregistering the VM.
 - `mcp.status` (read-only server status from memory; bypasses the message lock)
 - `provider.catalog`, `provider.models`, `provider.switch`
 - `provider.settings`, `provider.test`, `provider.configure`, `provider.default`

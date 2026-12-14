@@ -189,9 +189,8 @@ class VmLibrary {
     this.usage.textContent = info
       ? info.count + (info.count === 1 ? " archive · " : " archives · ") + this.size(info.bytes)
       : "Unavailable";
-    const labels = { running: "Running", stopped: "Not running", saved: "Saved" };
     this.options.replaceChildren(...(info?.candidates || []).map(vm =>
-      new Option(vm.address + " · " + labels[vm.state], vm.id)
+      new Option(vm.address + " · " + LabControls.powerLabel(vm.state), vm.id)
     ));
     this.lookupError = error;
     this.catalog.controls();
@@ -363,8 +362,10 @@ class LabCatalog {
       detail = this.selected.compatibility?.detail || "";
     }
     if (installed) {
-      action = restart ? "Start" : "View in My Labs";
-      detail = restart ? "Starts the saved lab without downloading another copy. On Windows, WinGet can install a missing runtime."
+      const saved = restart && installed.link.state === "saved";
+      action = saved ? "Resume" : restart ? "Start" : "View in My Labs";
+      detail = saved ? "Resumes the existing VM from its saved memory state."
+        : restart ? "Starts the saved lab without downloading another copy. On Windows, WinGet can install a missing runtime."
         : "Already set up for this engagement. Use My Labs to check the machine or change its power state.";
     }
     const help = this.el("setup-help");

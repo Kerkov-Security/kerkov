@@ -397,6 +397,24 @@ def test_filter_rows_keep_selects_aligned_and_in_bounds(
             assert len({box["y"] for box in boxes}) == 1
 
 
+def test_network_buttons_stay_together_when_auto_sync_wraps(dashboard: Page) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": 320, "height": 850})
+    page.locator("#network-tab").click()
+    page.add_style_tag(content=".network-actions .inventory-sync { min-width: 65% }")
+    add, refresh, sync = [
+        page.locator(selector).bounding_box()
+        for selector in (
+            "#network-add-resource",
+            "#network-refresh",
+            ".network-actions .inventory-sync",
+        )
+    ]
+    assert add and refresh and sync
+    assert add["y"] == refresh["y"] < sync["y"]
+    assert sync["x"] >= 0 and sync["x"] + sync["width"] <= 320
+
+
 def test_open_network_picker_tracks_its_field_and_consumes_escape(
     dashboard: Page,
 ) -> None:

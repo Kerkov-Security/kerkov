@@ -37,6 +37,71 @@ def _link(entry_id: int, state: str = "running", *, vm: bool = False) -> dict:
     }
 
 
+@pytest.mark.parametrize(
+    "vm,detail",
+    [
+        (
+            True,
+            "Only VirtualBox internal networking is connected. The host has no direct access.",
+        ),
+        (
+            False,
+            "Docker Desktop keeps this internal bridge inside its VM. No ports are published.",
+        ),
+    ],
+)
+def test_runner_access_is_separate_from_power_and_recorded_routes(
+    dashboard: Page, vm: bool, detail: str
+) -> None:
+    page = dashboard
+    entries, graph = access_fixture()
+    _tag_lab(entries, graph, 2, "vulnhub" if vm else "vulhub")
+    load_network(page, entries, graph)
+    link = {
+        **_link(2, vm=vm),
+        "network": "isolated",
+        "reachability": "unreachable",
+        "network_detail": detail,
+    }
+    _status(page, link)
+    portal = node(page, "host:portal.example.com")
+    portal.press("Enter")
+    details = page.locator("#network-details")
+    expect(portal.locator(".network-node-kind")).to_have_text("LAB RUNNING")
+    expect(portal.locator(".network-node-status")).to_have_text(
+        "2 recorded incoming routes"
+    )
+    expect(details.locator(".lab-network-state")).to_have_text("Isolated")
+    expect(details).to_contain_text("Direct runner access")
+    expect(details.locator(".lab-runner-access")).to_have_text("Unreachable")
+    expect(details.locator(".lab-network-detail")).to_have_text(detail)
+    page.locator("#proving-ground-tab").click()
+    _status(page, link)
+    labs = page.locator("#vh-machines")
+    expect(labs.locator(".lab-state-label")).to_contain_text("Running")
+    expect(labs.locator(".lab-network-state")).to_have_text("Isolated")
+    expect(labs.locator(".lab-runner-access")).to_have_text("Unreachable")
+    expect(labs.locator(".lab-network-detail")).to_have_text(detail)
+    expect(labs.locator("[data-lab=map]")).to_be_enabled()
+    page.locator("#lab-refresh").click()
+    connected = {**_link(2, vm=vm), "network": "connected"}
+    _status(page, connected)
+    expect(labs.locator(".lab-network-state")).to_have_text("Connected")
+    expect(labs.locator(".lab-runner-access")).to_have_text("Unverified")
+    expect(labs.locator(".lab-network-detail")).to_contain_text("not been verified")
+    page.locator("#lab-refresh").click()
+    _status(page, {**connected, "reachability": "verified"})
+    expect(labs.locator(".lab-runner-access")).to_have_text("Verified")
+    page.locator("#network-tab").click()
+    _status(page, _link(2, "saved" if vm else "stopped", vm=vm))
+    expect(portal.locator(".network-node-kind")).to_have_text("HOST")
+    expect(details).to_contain_text("Saved" if vm else "Stopped")
+    expect(details.locator(".lab-network-state")).to_have_text("Unknown")
+    expect(details.locator(".lab-runner-access")).to_have_text("Unverified")
+    assert not sent(page, "lab.start") and not sent(page, "lab.stop")
+    assert not sent(page, "user.message") and not sent(page, "inventory.save")
+
+
 @pytest.mark.parametrize("entry_id", [2, 4])
 def test_lab_uses_exact_url_or_domain_record_and_preserves_host_routes(
     dashboard: Page, entry_id: int

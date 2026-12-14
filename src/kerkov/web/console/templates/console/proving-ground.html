@@ -74,6 +74,13 @@
     </div>
   </div>
 </template>
+<template id="lab-network-summary">
+  <div class="lab-connectivity">
+    <span>Network <strong class="lab-network-state"></strong></span>
+    <span title="Direct access from the Kerkov host. Power and adapter settings alone cannot verify access.">Direct runner access <strong class="lab-runner-access"></strong></span>
+    <span class="lab-network-detail"></span>
+  </div>
+</template>
 <dialog id="lab-cache-dialog" aria-labelledby="lab-cache-title" aria-describedby="lab-cache-help">
   <h3 id="lab-cache-title">Clear VM download cache?</h3>
   <p id="lab-cache-help">Delete all cached VulnHub archives and their download metadata for every engagement on this server? Installed VMs, their disks and saved lab entries stay intact. New copies will need to download the archives again.</p>

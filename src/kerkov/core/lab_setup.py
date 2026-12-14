@@ -37,7 +37,19 @@ from kerkov.core.vulnhub.catalog import Machine as Release
 OWNER = "org.kerkov.lab"
 NOT_OWNED = "This machine no longer matches the original setup. Check it locally."
 STOP_FIRST = "Stop the lab before removing it."
+CHECK_SNAPSHOTS = (
+    "Review the VM's snapshots and saved state in VirtualBox before removing it."
+)
 VBOX = "VBoxManage"
+
+
+def _private_file(info: os.stat_result) -> bool:
+    return (
+        stat.S_ISREG(info.st_mode)
+        and info.st_nlink == 1
+        and not getattr(info, "st_file_attributes", 0)
+        & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
 
 
 @dataclass(frozen=True)
@@ -84,13 +96,41 @@ class Instance:
                 info = (folder / name).lstat()
             except FileNotFoundError:
                 continue
-            if not stat.S_ISREG(info.st_mode):
+            if not _private_file(info):
                 raise LabPowerError(NOT_OWNED)
             stamp = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
             if expected is not None and expected.get(name) != stamp:
                 raise LabPowerError(NOT_OWNED)
             files[name] = stamp
         return files
+
+    def check_snapshots(self, saved: Path | None) -> None:
+        """Only VirtualBox may discard the single verified state file."""
+        folder = self.directory / "Snapshots"
+        if self.directory.resolve() != self.directory:
+            raise LabPowerError(NOT_OWNED)
+        try:
+            info = folder.lstat()
+        except FileNotFoundError:
+            if saved is None:
+                return
+            raise LabPowerError(CHECK_SNAPSHOTS) from None
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or getattr(info, "st_file_attributes", 0)
+            & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or folder.resolve() != folder
+            or any(child != saved for child in folder.iterdir())
+        ):
+            raise LabPowerError(CHECK_SNAPSHOTS)
+        if saved is not None and (
+            saved.parent != folder
+            or not re.fullmatch(r"[A-Za-z0-9_{][A-Za-z0-9_.{}-]*\.sav", saved.name)
+            or not _private_file(saved.lstat())
+            or saved.resolve() != saved
+            or not {"lab.vdi", self.name + ".vbox"} <= self.vm_files().keys()
+        ):
+            raise LabPowerError(CHECK_SNAPSHOTS)
 
     def remove_vm_files(self, expected: dict[str, list[int]]) -> None:
         folder = self.directory
@@ -533,6 +573,40 @@ class LabRuntime(LabPower):
             raise LabPowerError(NOT_OWNED)
         return True
 
+    async def _vm_saved_state(self, lab: Instance) -> bool:
+        config = await self._run(VBOX, "showvminfo", lab.token, "--machinereadable")
+        paths = {
+            "CfgFile": lab.directory / (lab.name + ".vbox"),
+            "SnapFldr": lab.directory / "Snapshots",
+            "SATA-0-0": lab.directory / "lab.vdi",
+        }
+        fields = {}
+        for line in config.splitlines():
+            key, _, value = line.partition("=")
+            key = key.strip('"')
+            if key.startswith(("SnapshotName", "SnapshotUUID", "CurrentSnapshot")):
+                raise LabPowerError(CHECK_SNAPSHOTS)
+            if key not in paths and key not in ("UUID", "VMState", "VMStateFile"):
+                continue
+            if key in fields or not re.fullmatch(r'"[^"]+"', value):
+                raise LabPowerError(NOT_OWNED)
+            fields[key] = value[1:-1]
+        if fields.get("UUID", "").lower() != lab.token or any(
+            Path(fields.get(key, "")) != expected for key, expected in paths.items()
+        ):
+            raise LabPowerError(NOT_OWNED)
+        state = fields.get("VMState")
+        if state not in ("saved", "poweroff"):
+            raise LabPowerError(STOP_FIRST)
+        saved = fields.get("VMStateFile")
+        if (state == "saved") != bool(saved):
+            raise LabPowerError(CHECK_SNAPSHOTS)
+        try:
+            await asyncio.to_thread(lab.check_snapshots, Path(saved) if saved else None)
+        except (OSError, RuntimeError):
+            raise LabPowerError(CHECK_SNAPSHOTS) from None
+        return state == "saved"
+
     async def _check_container(
         self, lab: Instance, ident: str, *, removing: bool = False
     ) -> tuple[list[str], str, str]:
@@ -614,6 +688,7 @@ class LabRuntime(LabPower):
         *,
         vm_removal: str | None = None,
         save_removal: Callable[[str], Awaitable[None]] | None = None,
+        discard_saved: bool = False,
     ) -> None:
         lab = Instance(token)
         if action not in ("start", "stop", "remove"):
@@ -651,6 +726,15 @@ class LabRuntime(LabPower):
         if action == "remove":
             if ident in await self._vms("runningvms"):
                 raise LabPowerError(STOP_FIRST)
+            if registered and await self._vm_saved_state(lab):
+                if discard_saved is not True or vm_removal is not None:
+                    raise LabPowerError(
+                        "This VM has a saved state. Refresh My Labs and confirm its removal."
+                    )
+                await self._run(VBOX, "discardstate", ident, timeout=30)
+                await self._check_vm(lab, ident)
+                if await self._vm_saved_state(lab):
+                    raise LabPowerError(CHECK_SNAPSHOTS)
             await self._discard_vm(
                 lab,
                 dhcp=True,

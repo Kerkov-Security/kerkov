@@ -11,6 +11,7 @@ pytest.importorskip("channels")
 pytest.importorskip("daphne")
 
 from kerkov.core import lab_images, lab_power
+from kerkov.core.lab_diagnostics import LabNetwork
 from kerkov.core.lab_power import DesktopStopped, LabPowerError, Machine, MissingRuntime
 from kerkov.core.lab_setup import Instance, LabRuntime
 from kerkov.core.vulhub import catalog as containers
@@ -204,9 +205,9 @@ async def test_disconnect_reaps_pending_docker_version_probe(runtime, monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("vm", [False, True])
+@pytest.mark.parametrize("vm,saved", [(False, False), (True, False), (True, True)])
 async def test_setup_saves_inventory_link_and_private_ownership_together(
-    runtime, monkeypatch, vm
+    runtime, monkeypatch, vm, saved
 ):
     ident = LAB.token if vm else "a" * 64
     calls = []
@@ -221,8 +222,15 @@ async def test_setup_saves_inventory_link_and_private_ownership_together(
     monkeypatch.setattr(
         LabRuntime,
         "discover",
-        AsyncMock(return_value=[Machine(ident, "Local lab", "running")]),
+        AsyncMock(
+            return_value=[
+                Machine(ident, "Local lab", "stopped" if saved else "running")
+            ]
+        ),
     )
+    network = LabNetwork("isolated", "unreachable", "Internal network.", saved)
+    inspect = AsyncMock(return_value=network)
+    monkeypatch.setattr(LabRuntime, "inspect_network", inspect)
     change = AsyncMock()
     monkeypatch.setattr(LabRuntime, "managed_change", change)
     async with _open(runtime, monkeypatch, vm) as (socket, web, fields):
@@ -252,8 +260,12 @@ async def test_setup_saves_inventory_link_and_private_ownership_together(
         assert LAB.token not in await web.findings_ledger.serialize()
         [link] = (await _request(socket, "status", ctx, "status"))["links"]
         assert link["managed"] and link["ids"] == [ident]
+        inspect.assert_awaited_once_with(link["provider"], ident)
+        assert link["state"] == ("saved" if saved else "running")
+        assert link["network"] == "isolated" and link["reachability"] == "unreachable"
+        assert link["network_detail"] == network.network_detail
         assert link["detail"] == (
-            "VirtualBox · Private IP reserved by DHCP" if vm else ""
+            "VirtualBox · Private IP reserved by DHCP" if vm and not saved else ""
         )
         await _request(socket, "setup", fields, "error")
         assert calls == [VM if vm else CONTAINER]
@@ -266,9 +278,20 @@ async def test_setup_saves_inventory_link_and_private_ownership_together(
         await _request(socket, "unlink", selected, "error")
         await _request(socket, "remove", selected, "error", expected_updated_at="stale")
         await _request(socket, "remove", selected, "error", ids=["b" * 64])
+        for invalid in (False, 1, "true", None):
+            await _request(socket, "remove", selected, "error", discard_saved=invalid)
+        await _request(socket, "start", selected, "error", discard_saved=True)
+        if not vm:
+            await _request(socket, "remove", selected, "error", discard_saved=True)
         change.assert_not_awaited()
-        await _request(socket, "remove", selected)
-        options = {"vm_removal": None, "save_removal": ANY} if vm else {}
+        await _request(
+            socket, "remove", selected, **({"discard_saved": True} if saved else {})
+        )
+        options = (
+            {"vm_removal": None, "save_removal": ANY, "discard_saved": saved}
+            if vm
+            else {}
+        )
         change.assert_awaited_once_with(
             link["provider"], ident, LAB.token, "remove", **options
         )
@@ -312,6 +335,15 @@ async def test_vm_removal_can_resume_only_after_verified_unregistration(
             f'"{LAB.name}" {{{LAB.token}}}',
             "Value: " + LAB.token,
             "",
+            "\n".join(
+                [
+                    f'UUID="{LAB.token}"',
+                    'VMState="poweroff"',
+                    f'CfgFile="{LAB.directory / (LAB.name + ".vbox")}"',
+                    f'SnapFldr="{LAB.directory / "Snapshots"}"',
+                    f'"SATA-0-0"="{disk}"',
+                ]
+            ),
             "",
             LabPowerError("interrupted"),
         ]
@@ -354,11 +386,15 @@ async def test_managed_container_reports_failed_exits_without_showing_logs(
         "discover",
         AsyncMock(return_value=[Machine(ident, LAB.name, "stopped", code)]),
     )
+    monkeypatch.setattr(
+        LabRuntime, "inspect_network", AsyncMock(return_value=LabNetwork())
+    )
     async with _open(runtime, monkeypatch) as (socket, _, fields):
         await _request(socket, "setup", fields)
         context = {"context_id": fields["context_id"]}
         [link] = (await _request(socket, "status", context, "status"))["links"]
         assert link["state"] == "stopped"
+        assert link["reachability"] == "unreachable"
         if code in (0, 143):
             assert link["detail"] == ""
         else:

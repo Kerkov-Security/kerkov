@@ -13,11 +13,13 @@ from kerkov.core.docker_command import (
     CommandRunner,
     SubprocessCommandRunner,
 )
+from kerkov.core.lab_diagnostics import LabNetwork, docker_network, virtualbox_network
 
 _DOCKER_ID = re.compile(r"[a-f0-9]{64}")
 _VM_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", re.I)
 _UNREADABLE = "Could not read the local machine list. Refresh and try again."
 _MISSING = "The linked machine is no longer available. Check the link in My Labs."
+_VM_INFO_LIMIT = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -87,7 +89,20 @@ class LabPower:
         command = list(args)
         if os.name == "nt" and isinstance(self._runner, SubprocessCommandRunner):
             command[0] = await asyncio.to_thread(_windows_executable, args[0])
-        result = await self._runner.run(command, timeout_seconds=timeout)
+        # Machine-readable VM settings can exceed the standard command limit.
+        # Both diagnostics and the pre-start adapter check need complete output.
+        vm_info = (
+            len(args) == 4
+            and args[:2] == ("VBoxManage", "showvminfo")
+            and args[-1] == "--machinereadable"
+        )
+        limit = _VM_INFO_LIMIT if vm_info else MAX_COMMAND_OUTPUT_CHARS
+        if vm_info and isinstance(self._runner, SubprocessCommandRunner):
+            result = await self._runner.run(
+                command, timeout_seconds=timeout, max_stdout_chars=limit
+            )
+        else:
+            result = await self._runner.run(command, timeout_seconds=timeout)
         if result.timed_out:
             raise LabPowerError(
                 "Operation timed out. Refresh to check the current state."
@@ -125,7 +140,7 @@ class LabPower:
             raise LabPowerError(
                 "VBoxManage command failed. Check the VM in VirtualBox and refresh."
             )
-        if len(result.stdout) >= MAX_COMMAND_OUTPUT_CHARS:
+        if len(result.stdout) >= limit:
             raise LabPowerError("The local machine list is too large to read safely.")
         return result.stdout
 
@@ -227,6 +242,31 @@ class LabPower:
     async def discover(self, provider: str) -> list[Machine]:
         _, machines = await self._snapshot(provider)
         return machines
+
+    async def inspect_network(self, provider: str, ident: str) -> LabNetwork:
+        """Read local runtime metadata without contacting the guest."""
+        try:
+            async with asyncio.timeout(5):
+                if (
+                    provider == "virtualbox"
+                    and isinstance(ident, str)
+                    and _VM_ID.fullmatch(ident)
+                ):
+                    output = await self._run(
+                        "VBoxManage", "showvminfo", ident, "--machinereadable"
+                    )
+                    return virtualbox_network(ident, output)
+                if (
+                    provider == "docker"
+                    and isinstance(ident, str)
+                    and _DOCKER_ID.fullmatch(ident)
+                ):
+                    return await docker_network(
+                        ident, await self.local_docker(), self._run
+                    )
+        except (LabPowerError, OSError, TimeoutError):
+            pass
+        return LabNetwork()
 
     async def change(self, provider: str, ids: list[str], action: str) -> None:
         pattern = _DOCKER_ID if provider == "docker" else _VM_ID

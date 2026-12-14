@@ -25,11 +25,17 @@ class LabControls {
       }
     });
     this.removal = document.getElementById("lab-remove-dialog");
+    this.removal.addEventListener("close", () => this.schedulePoll());
     document.getElementById("lab-remove-cancel").addEventListener("click", () => this.removal.close());
     document.getElementById("lab-remove-confirm").addEventListener("click", () => {
-      const { item, ids } = this.removing;
+      const { item, ids, discardSaved } = this.removing;
       this.removal.close();
-      this.request("remove", item, ids);
+      const link = this.links.get(item.id);
+      if (!this.canRemove(link) || discardSaved !== (link.state === "saved")) {
+        this.status.textContent = "The lab state changed. Review My Labs before removing it.";
+        return;
+      }
+      this.request("remove", item, ids, { discardSaved });
     });
     this.refreshButton = document.getElementById("lab-refresh");
     this.refreshButton.addEventListener("click", () => this.refresh());
@@ -56,6 +62,26 @@ class LabControls {
 
   get vm() { return this.inventory.provingGround.vm; }
 
+  static powerLabel(state) {
+    const labels = { running: "Running", stopped: "Stopped", saved: "Saved", mixed: "Partly running", busy: "Busy", unavailable: "Unavailable" };
+    return labels[state] || "Unknown";
+  }
+
+  static networkSummary(link) {
+    const summary = document.getElementById("lab-network-summary").content.firstElementChild.cloneNode(true);
+    const networks = { isolated: "Isolated", connected: "Connected", disconnected: "Disconnected" };
+    const inactive = ["saved", "stopped"].includes(link.state);
+    const access = { unreachable: inactive ? "Unavailable" : "Unreachable", verified: "Verified" };
+    summary.querySelector(".lab-network-state").textContent = networks[link.network] || "Unknown";
+    const runner = summary.querySelector(".lab-runner-access");
+    runner.textContent = access[link.reachability] || "Unverified";
+    runner.dataset.reachability = link.reachability || "unknown";
+    summary.querySelector(".lab-network-detail").textContent = link.network_detail ||
+      (["running", "mixed"].includes(link.state) && !access[link.reachability]
+        ? "Power is on. Direct access from the Kerkov host has not been verified." : "");
+    return summary;
+  }
+
   bind(row, id) {
     for (const button of row.querySelectorAll("[data-lab]")) {
       button.addEventListener("click", () => {
@@ -65,11 +91,14 @@ class LabControls {
         if (action === "remove") {
           const link = this.links.get(id);
           if (!this.canRemove(link)) return;
-          this.removing = { item, ids: link.ids };
+          const discardSaved = link.state === "saved";
+          this.removing = { item, ids: link.ids, discardSaved };
           const machine = link.provider === "docker" ? "container and its anonymous volumes" : "VM and its disk";
+          document.getElementById("lab-remove-confirm").textContent = discardSaved ? "Discard saved state and remove VM" : "Remove lab";
           document.getElementById("lab-remove-help").textContent =
             "Permanently remove “" + (item.entry.name || item.entry.value) + "” and its saved inventory entry? " +
-            "This deletes the " + machine + " that Kerkov created. Changes inside the lab will be lost.";
+            (discardSaved ? "This discards the VM’s saved memory state and permanently deletes its disk. You cannot resume this session."
+              : "This deletes the " + machine + " that Kerkov created. Changes inside the lab will be lost.");
           return this.removal.showModal();
         }
         this.request(action, item, action === "options" ? null : this.links.get(id)?.ids);
@@ -79,13 +108,14 @@ class LabControls {
 
   canRemove(link) {
     return !!link?.managed && (link.state === "stopped" ||
+      (link.provider === "virtualbox" && link.state === "saved") ||
       (link.state === "unavailable" && !link.recoverable &&
         (link.provider === "docker" || link.removal_pending)));
   }
 
   canStart(link) {
     if (link?.removal_pending) return false;
-    return ["stopped", "mixed"].includes(link?.state) ||
+    return ["stopped", "mixed", "saved"].includes(link?.state) ||
       (link?.state === "unavailable" && link.recoverable);
   }
 
@@ -96,8 +126,8 @@ class LabControls {
     this.pending = this.revision = null;
     this.transitions.clear();
     this.links.clear();
-    this.inventory.onLabStatus(this.links);
     this.enabled = null;
+    this.render();
     this.status.textContent = "";
     this.picker.close();
     this.removal.close();
@@ -152,8 +182,8 @@ class LabControls {
   }
 
   refresh(quiet = false) {
-    if (["proving-ground", "network"].includes(this.inventory.view) && this.rows.size && !this.pending) {
-      this.request("status", null, null, quiet);
+    if (["proving-ground", "network"].includes(this.inventory.view) && this.rows.size && !this.pending && !this.removal.open) {
+      this.request("status", null, null, { quiet });
     }
   }
 
@@ -232,13 +262,14 @@ class LabControls {
     this.sendRequest();
   }
 
-  request(action, item, ids, quiet = false) {
+  request(action, item, ids, { quiet = false, discardSaved = false } = {}) {
     const inv = this.inventory;
     if (!inv.connected || this.pending || !inv.contextId) return;
     if (action !== "status" && (!inv.canWrite() || !item)) return;
     if (inv.editing && (inv.editing.entryId === item?.id || ["options", "link", "unlink"].includes(action))) return;
     clearTimeout(this.poll);
     const request = { type: "lab." + action, request_id: inv.requestId(), context_id: inv.contextId };
+    if (action === "remove" && discardSaved) request.discard_saved = true;
     if (item) {
       request.entry_id = item.id;
       request.expected_updated_at = item.updated_at;
@@ -276,7 +307,7 @@ class LabControls {
     }
     if (action === "start" || action === "stop") {
       const link = this.links.get(item.id);
-      if (link) link.state = "unavailable";
+      if (link) Object.assign(link, { state: "unavailable", network: "unknown", reachability: "unknown", network_detail: "", detail: "" });
     }
     this.pending = null;
     this.schedulePoll();
@@ -392,17 +423,19 @@ class LabControls {
       button("remove").hidden = !this.canRemove(link);
       button("remove").textContent = link?.state === "unavailable" || link?.removal_pending ? "Retry removal" : "Remove";
       button("start").hidden = !this.canStart(link);
+      button("start").textContent = link?.state === "saved" ? "Resume" : "Start";
       button("stop").hidden = !["running", "mixed"].includes(link?.state);
       button("map").hidden = button("stop").hidden || item.kind === "repository";
       const state = panel.querySelector(".lab-state");
       state.hidden = !link;
+      row.querySelector(".lab-connectivity")?.remove();
       if (link) {
-        const labels = { running: "Running", stopped: "Stopped", mixed: "Partly running", busy: "Busy", unavailable: "Unavailable" };
         state.dataset.state = link.state;
-        state.querySelector(".lab-state-label").textContent = labels[link.state];
+        state.querySelector(".lab-state-label").textContent = "Power · " + LabControls.powerLabel(link.state);
         state.querySelector(".lab-machine-names").textContent = link.detail || (link.managed
-          ? (link.provider === "docker" ? "Docker" : "VirtualBox") + " · Private network"
+          ? (link.provider === "docker" ? "Docker" : "VirtualBox") + " · Managed by Kerkov"
           : link.names.join(", "));
+        if (this.enabled) row.append(LabControls.networkSummary(link));
       }
     }
   }
@@ -429,7 +462,8 @@ class LabControls {
       const name = document.createElement("span");
       name.textContent = machine.name;
       const detail = document.createElement("small");
-      detail.textContent = machine.id.slice(0, 12) + " · " + machine.state;
+      const state = !docker && machine.state === "stopped" ? "not running" : machine.state;
+      detail.textContent = machine.id.slice(0, 12) + " · " + state;
       name.append(detail);
       option.append(input, name);
       return option;

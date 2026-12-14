@@ -279,9 +279,23 @@ and Docker for the logs. **Start** reuses the saved container. To apply new
 setup options to an older lab, save any work you need before removing it
 and setting it up again.
 
-The map reflects local runtime data. It does not imply that a service is
-ready or reachable from your browser. An internal network alone cannot
-guarantee that a third-party image is safe. See the
+**My Labs** and the **Network map** details show power, network attachment
+and **Direct runner access** separately. The runner here is the computer
+running the Kerkov server. **Running** means that the runtime reports the
+machine is on. A reserved IP does not guarantee that the guest has booted
+or that a service is ready.
+
+- A VM with only a VirtualBox internal adapter has no direct connection to
+  the host. On Windows, Docker Desktop keeps an internal bridge inside its
+  own VM. With no ports published, the host has no direct access to the lab.
+  Restarting a machine leaves its network settings in place.
+- **Unverified** means that local settings alone cannot establish access.
+  For example, an internal Docker bridge on a native Linux engine can behave
+  differently from Docker Desktop. A group of containers can also use
+  different networks. Kerkov does not contact guests or test their ports
+  when you refresh status.
+
+An internal network alone cannot guarantee that a third-party image is safe. See the
 [Docker internal network behavior](https://docs.docker.com/reference/cli/docker/network/create/#network-internal-mode---internal)
 and [VirtualBox networking guide](https://docs.oracle.com/en/virtualization/virtualbox/7.1/user/networkingdetails.html).
 
@@ -290,6 +304,13 @@ choose **Remove** and confirm. This permanently removes the managed VM and
 disk or container and its anonymous volumes, its private network setup and
 its inventory row. Docker may keep the downloaded image. Manually linked
 machines have **Unlink** instead.
+
+If VirtualBox saved the VM's memory, **My Labs** shows **Saved** and offers
+**Resume**. The guest is inactive until resumed. To retire a saved VM you
+own, choose **Remove** and confirm **Discard saved state and remove VM**.
+This permanently deletes both the saved session and the VM disk. If Kerkov
+cannot verify the saved file or finds additional snapshots, review the VM
+in VirtualBox.
 
 If Docker shows another container on the managed network, removal pauses.
 After that container leaves the network, try again. If a previous attempt
@@ -405,7 +426,8 @@ the computer running the Kerkov server.
 
 The **Map ↗** shortcut on a running lab opens its saved address in
 **Network map**. The card shows **LAB RUNNING** or **LAB PARTIAL** for a
-partly running group. Selecting it shows the linked machine names. When
+partly running group. Selecting it shows the linked machine names and
+the latest local network status. When
 you stop or unlink the lab, the running label clears. Saved resources and
 connection records remain in the engagement.
 

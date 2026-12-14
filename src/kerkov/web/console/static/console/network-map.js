@@ -231,9 +231,8 @@ class NetworkMap {
   show() { if (this.needsFit) window.requestAnimationFrame(() => this.fit()); }
 
   setLabs(links) {
-    const active = new Map([...links].filter(([, link]) => ["running", "mixed"].includes(link.state)));
-    if (!this.labs.size && !active.size) return;
-    this.labs = active;
+    if (!this.labs.size && !links.size) return;
+    this.labs = new Map(links);
     if (this.drag) this.labsChanged = true;
     else this.render();
   }
@@ -473,11 +472,15 @@ class NetworkMap {
     // A power state belongs to a saved entry, never to a DNS neighbour or route.
     for (const host of this.hosts.values()) {
       host.labs = [];
+      host.linkedLabs = [];
       if (host.kind !== "host" || !this.labs.size) continue;
       for (const member of host.members) {
         for (const record of member.records) {
           const lab = this.labs.get(record.entry_id);
-          if (lab) host.labs.push({ ...lab, name: record.name || member.value });
+          if (!lab) continue;
+          const link = { ...lab, name: record.name || member.value };
+          host.linkedLabs.push(link);
+          if (["running", "mixed"].includes(lab.state)) host.labs.push(link);
         }
       }
     }
@@ -910,15 +913,15 @@ class NetworkMap {
       const roles = this.element("div", "network-detail-roles");
       for (const role of host.roles) roles.append(this.element("span", `network-badge network-role-${role}`, role));
       details.append(roles);
-      if (host.labs.length) {
+      if (host.linkedLabs.length) {
         const labs = this.section("PROVING GROUND");
-        for (const lab of host.labs) {
+        for (const lab of host.linkedLabs) {
           const item = this.element("div", "network-connection");
           const provider = lab.provider === "docker" ? "Docker" : "VirtualBox";
-          const state = lab.state === "mixed" ? "Partly running" : "Running";
           item.append(this.element("strong", "", lab.name),
-            this.element("p", "network-resource-value", provider + " · " + state),
-            this.element("p", "inventory-hint", lab.detail || (lab.managed ? "Private network · Managed by Kerkov" : lab.names.join(", "))));
+            this.element("p", "network-resource-value", provider + " · Power · " + LabControls.powerLabel(lab.state)),
+            this.element("p", "inventory-hint", lab.detail || (lab.managed ? "Managed by Kerkov" : lab.names.join(", "))),
+            LabControls.networkSummary(lab));
           labs.append(item);
         }
         details.append(labs);
