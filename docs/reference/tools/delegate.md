@@ -165,6 +165,10 @@ returns `success=false` with `error: "One or more agents returned status=stuck"`
 output. Running out of iterations is therefore an error to the master, not a
 `partial` result.
 
+A run the operator stopped is marked `Run stopped by the operator.` whatever its
+status. The master is told to re-dispatch unfinished work, but not work that was
+stopped, cancelled or denied: that waits until you ask for it.
+
 The report also prints the agent's **engagement id**. Pass that to
 [`recall`](recall.md)'s `engagement` filter to read the raw tool output behind a
 summary that was too thin.

@@ -212,7 +212,10 @@ class AgentManager:
             + "stopped before the delegated goal was met and the blocker is "
             + "fixable (an unfinished test, a wrong approach), re-dispatch that "
             + "target with sharper instructions instead of summarizing it as "
-            + "final.",
+            + "final. Work that was stopped by the operator, cancelled, or "
+            + "blocked by a denied call or a deny rule IS over: never "
+            + "re-dispatch it or route around the denial. Summarize what it "
+            + "found and wait until the user asks you to continue.",
             "",
             "Available profiles:",
         ]

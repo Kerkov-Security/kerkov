@@ -537,6 +537,8 @@ class KerkovCLI(ProviderSetupExtension):
             # Connections persist across engagements; only in-flight work stops.
             self.mcp.cancel_inflight()
         await self.shutdown_agents()
+        for tool in self.tools:
+            tool.reset_engagement_state()
         discarded = self.agent_supervisor.discard_pending_reports()
         if discarded:
             self.console.print(

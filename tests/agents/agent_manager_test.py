@@ -222,6 +222,13 @@ class IndexSummaryTest(unittest.TestCase):
         summary = mgr.get_index_summary()
         self.assertIn("re-dispatch that target", summary)
 
+    def test_summary_keeps_operator_stops_and_denials_terminal(self):
+        with tempfile.TemporaryDirectory() as d:
+            summary = AgentManager(agents_dir=d).get_index_summary()
+        self.assertIn("stopped by the operator, cancelled, or blocked", summary)
+        self.assertIn("never re-dispatch it", summary)
+        self.assertIn("wait until the user asks you to continue", summary)
+
     def test_exploit_prompt_says_access_is_not_a_finding(self):
         prompt = BUILTIN_PROFILES["exploit"].system_prompt
         self.assertIn("Establishing access is not a result", prompt)

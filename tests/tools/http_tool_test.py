@@ -5,16 +5,31 @@ import json
 import logging
 import unittest
 from typing import Any, Callable, Dict, List, Optional
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 
+from kerkov.agents.agent_approval import AgentDenyRules, SupervisedAgentApproval
+from kerkov.agents.agent_session import AgentSession
+from kerkov.core.approval_types import authorizing_followups
+from kerkov.core.conversation_engine import (
+    ApprovalStrategy,
+    ConversationEngine,
+    QuietSink,
+    format_tool_result,
+)
 from kerkov.core.credentials import (
     CredentialInput,
     CredentialManager,
     MemorySecretStore,
     credential_spec_for_env_var,
 )
+from kerkov.core.session.approval_mode_manager import (
+    ApprovalMode,
+    ApprovalModeManager,
+)
+from kerkov.core.session.approval_rules import ApprovalRulesEngine, parse_rules
+from kerkov.models.basic_models import ToolCall
 from kerkov.tools.http_profile_loader import ResolvedProfile
 from kerkov.tools.http_tool import HTTPTool
 
@@ -22,7 +37,7 @@ _REAL_ASYNC_CLIENT = httpx.AsyncClient
 
 
 def _build_mock_async_client(
-    handler: Callable[[httpx.Request], httpx.Response],
+    handler: Callable[[httpx.Request], Any],
 ) -> Callable[..., httpx.AsyncClient]:
     """Return a factory that wraps the real AsyncClient with a MockTransport."""
 
@@ -510,7 +525,8 @@ class ErrorPathTest(unittest.TestCase):
 class SessionAndRedirectTest(unittest.TestCase):
     def _run(self, tool: HTTPTool, handler: Any, *calls: Dict[str, Any]) -> List[Any]:
         async def go() -> List[Any]:
-            return [await tool.execute(call) for call in calls]
+            with authorizing_followups(lambda params: True):
+                return [await tool.execute(call) for call in calls]
 
         with patch("httpx.AsyncClient", side_effect=_build_mock_async_client(handler)):
             return _run(go())
@@ -577,6 +593,148 @@ class SessionAndRedirectTest(unittest.TestCase):
             {**base, "url": "https://two.example/"},
         )
         self.assertEqual(seen, [None, None])
+
+    def test_host_only_cookie_is_not_sent_to_a_subdomain(self) -> None:
+        seen: Dict[str, Optional[str]] = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen[str(request.url)] = request.headers.get("cookie")
+            if request.url.path != "/login":
+                return httpx.Response(200)
+            return httpx.Response(
+                200,
+                headers=[
+                    ("set-cookie", "host=a; Path=/"),
+                    ("set-cookie", "wide=b; Path=/; Domain=t.example"),
+                ],
+            )
+
+        base = {"method": "GET", "session": "s"}
+        self._run(
+            HTTPTool({}),
+            handler,
+            {**base, "url": "https://t.example/login"},
+            {**base, "url": "https://t.example/"},
+            {**base, "url": "https://sub.t.example/"},
+        )
+        self.assertEqual(
+            set((seen["https://t.example/"] or "").split("; ")), {"host=a", "wide=b"}
+        )
+        self.assertEqual(seen["https://sub.t.example/"], "wide=b")
+
+    def test_session_cookie_values_never_reach_the_result(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                headers=[
+                    ("set-cookie", "sid=MARKER-1; Path=/; HttpOnly"),
+                    ("set-cookie", "MARKER-2; Path=/"),
+                ],
+            )
+
+        call = {"method": "GET", "url": "https://t.example/"}
+        named, stateless = self._run(
+            HTTPTool({}), handler, {**call, "session": "s"}, call
+        )
+        self.assertNotIn("MARKER", str(named.metadata))
+        self.assertNotIn("MARKER", format_tool_result("http", named))
+        self.assertIn(
+            "sid=[redacted]; Path=/; HttpOnly", named.metadata["headers"]["set-cookie"]
+        )
+        self.assertIn("MARKER-1", stateless.metadata["headers"]["set-cookie"])
+
+    def test_pending_call_does_not_restore_a_deleted_cookie(self) -> None:
+        seen: List[Optional[str]] = []
+
+        async def go() -> None:
+            tool = HTTPTool({})
+            slow_started, release = asyncio.Event(), asyncio.Event()
+
+            async def handler(request: httpx.Request) -> httpx.Response:
+                path = request.url.path
+                if path == "/login":
+                    return httpx.Response(200, headers={"set-cookie": "sid=a; Path=/"})
+                if path == "/slow":
+                    slow_started.set()
+                    await release.wait()
+                if path == "/logout":
+                    return httpx.Response(
+                        200, headers={"set-cookie": "sid=; Path=/; Max-Age=0"}
+                    )
+                if path == "/check":
+                    seen.append(request.headers.get("cookie"))
+                return httpx.Response(200)
+
+            async def get(path: str) -> None:
+                await tool.execute(
+                    {
+                        "method": "GET",
+                        "url": f"https://t.example{path}",
+                        "session": "s",
+                    }
+                )
+
+            with patch(
+                "httpx.AsyncClient", side_effect=_build_mock_async_client(handler)
+            ):
+                await get("/login")
+                slow = asyncio.create_task(get("/slow"))
+                await slow_started.wait()
+                await get("/logout")
+                release.set()
+                await slow
+                await get("/check")
+
+        _run(go())
+        self.assertEqual(seen, [None])
+
+    def test_concurrent_new_sessions_cannot_exceed_the_limit(self) -> None:
+        async def go() -> Any:
+            tool = HTTPTool({})
+
+            async def handler(request: httpx.Request) -> httpx.Response:
+                await asyncio.sleep(0)
+                return httpx.Response(200, headers={"set-cookie": "sid=a; Path=/"})
+
+            def call(name: str) -> Any:
+                return tool.execute(
+                    {"method": "GET", "url": "https://t.example/", "session": name}
+                )
+
+            with patch(
+                "httpx.AsyncClient", side_effect=_build_mock_async_client(handler)
+            ):
+                for index in range(HTTPTool.MAX_SESSIONS - 1):
+                    await call(f"s{index}")
+                return tool, await asyncio.gather(call("x"), call("y"))
+
+        tool, results = _run(go())
+        self.assertEqual([r.success for r in results], [True, False])
+        self.assertIn("Too many cookie sessions", results[1].error)
+        self.assertEqual(len(tool._sessions), HTTPTool.MAX_SESSIONS)
+
+    def test_a_session_without_cookies_frees_its_slot(self) -> None:
+        tool = HTTPTool({})
+        self._run(
+            tool,
+            lambda request: httpx.Response(200),
+            {"method": "GET", "url": "https://t.example/", "session": "s"},
+        )
+        self.assertEqual(tool._sessions, {})
+
+    def test_reset_forgets_sessions_even_for_a_call_in_flight(self) -> None:
+        tool = HTTPTool({})
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            tool.reset_engagement_state()
+            return httpx.Response(200, headers={"set-cookie": "sid=a; Path=/"})
+
+        self._run(
+            tool,
+            handler,
+            {"method": "GET", "url": "https://t.example/", "session": "s"},
+        )
+        self.assertEqual(tool._sessions, {})
 
     def test_follow_redirects_carries_cookie_and_reports_hops(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
@@ -689,6 +847,185 @@ class SessionAndRedirectTest(unittest.TestCase):
         )
         self.assertIn("session", scope.volatile_params)
         self.assertIn("follow_redirects", scope.volatile_params)
+
+
+class RedirectApprovalTest(unittest.TestCase):
+    """Every hop passes the live policy exactly as a direct call would."""
+
+    def _execute(
+        self,
+        approval: ApprovalStrategy,
+        locations: Dict[str, str],
+        params: Dict[str, Any],
+        *,
+        tool: Optional[HTTPTool] = None,
+        status: int = 302,
+    ) -> Any:
+        requests: List[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(f"{request.method} {request.url}")
+            location = locations.get(request.url.path)
+            if location is None:
+                return httpx.Response(200, text="landed")
+            return httpx.Response(status, headers={"location": location})
+
+        async def go() -> Any:
+            return await ConversationEngine().execute_tool_call(
+                tool or HTTPTool({}),
+                ToolCall(
+                    tool_name="http",
+                    parameters={"follow_redirects": True, **params},
+                    call_id="c1",
+                ),
+                approval=approval,
+                output=QuietSink(),
+                interrupt=None,
+                stop_sensitive=False,
+            )
+
+        with patch("httpx.AsyncClient", side_effect=_build_mock_async_client(handler)):
+            _, result = _run(go())
+        return requests, result
+
+    @staticmethod
+    def _agent(*rules: Dict[str, str]) -> SupervisedAgentApproval:
+        return SupervisedAgentApproval(
+            AgentSession(id="a1", agent_run_id="r", profile="exploit", task="t"),
+            deny_rules=AgentDenyRules(
+                ApprovalRulesEngine(parse_rules(list(rules))),
+                ApprovalModeManager(ApprovalMode.NORMAL),
+            ),
+        )
+
+    @staticmethod
+    def _web(mode: ApprovalMode, *rules: Dict[str, str]) -> Any:
+        from kerkov.web.runtime.approval import WebApprovalStrategy
+
+        return WebApprovalStrategy(
+            bus=MagicMock(),
+            controller=MagicMock(
+                request=AsyncMock(return_value={"decision": "approve_once"})
+            ),
+            rules_engine=ApprovalRulesEngine(parse_rules(list(rules))),
+            mode_manager=ApprovalModeManager(mode),
+        )
+
+    def test_denied_hop_never_reaches_the_transport(self) -> None:
+        approval = self._agent({"deny": "http({'url': 'https://t.example/admin*'})"})
+        for location in (
+            "/admin",
+            "/admin#section",
+            "https://t.example/public/../admin",
+            "https://T.EXAMPLE:443/admin",
+        ):
+            with self.subTest(location=location):
+                requests, result = self._execute(
+                    approval,
+                    {"/start": location},
+                    {"method": "GET", "url": "https://t.example/start"},
+                )
+                self.assertEqual(requests, ["GET https://t.example/start"])
+                self.assertEqual(result.metadata["status"], 302)
+                self.assertIn("redirect_not_followed", result.metadata)
+
+    def test_agent_follows_hops_no_rule_denies(self) -> None:
+        requests, result = self._execute(
+            self._agent({"deny": "http({'url': 'https://t.example/admin*'})"}),
+            {"/start": "/portal"},
+            {"method": "GET", "url": "https://t.example/start"},
+        )
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(result.output, "landed")
+
+    def test_exact_grant_does_not_cover_another_path(self) -> None:
+        requests, _ = self._execute(
+            self._web(
+                ApprovalMode.NORMAL,
+                {"allow": "http({'method': 'GET', 'url': 'https://t.example/start'})"},
+            ),
+            {"/start": "/portal"},
+            {"method": "GET", "url": "https://t.example/start"},
+        )
+        self.assertEqual(requests, ["GET https://t.example/start"])
+
+    def test_post_grant_does_not_cover_the_get_it_becomes(self) -> None:
+        post = {"allow": "http({'method': 'POST', 'url': 'https://t.example/*'})"}
+        get = {"allow": "http({'method': 'GET', 'url': 'https://t.example/*'})"}
+        params = {"method": "POST", "url": "https://t.example/login", "data": "u=a"}
+        for rules, expected in (((post,), 1), ((post, get), 2)):
+            with self.subTest(rules=rules):
+                requests, _ = self._execute(
+                    self._web(ApprovalMode.NORMAL, *rules),
+                    {"/login": "/portal"},
+                    params,
+                )
+                self.assertEqual(len(requests), expected)
+
+    def test_approval_mode_decides_unmatched_hops(self) -> None:
+        for mode, expected in (
+            (ApprovalMode.STRICT, 1),
+            (ApprovalMode.NORMAL, 1),
+            (ApprovalMode.PERMISSIVE, 2),
+            (ApprovalMode.YOLO, 2),
+        ):
+            with self.subTest(mode=mode):
+                requests, _ = self._execute(
+                    self._web(mode),
+                    {"/start": "/portal"},
+                    {"method": "GET", "url": "https://t.example/start"},
+                )
+                self.assertEqual(len(requests), expected)
+
+    def test_redirect_is_returned_without_a_policy_to_ask(self) -> None:
+        calls: List[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(request.url.path)
+            return httpx.Response(302, headers={"location": "/next"})
+
+        with patch("httpx.AsyncClient", side_effect=_build_mock_async_client(handler)):
+            result = _run(
+                HTTPTool({}).execute(
+                    {
+                        "method": "GET",
+                        "url": "https://t.example/",
+                        "follow_redirects": True,
+                    }
+                )
+            )
+        self.assertEqual(calls, ["/"])
+        self.assertEqual(result.metadata["status"], 302)
+
+    def test_profile_hops_are_checked_by_profile_path(self) -> None:
+        tool = HTTPTool({"api": _make_profile(name="api", base_url="https://t/v1")})
+        approval = self._agent({"deny": "http({'profile': 'api', 'path': '/admin*'})"})
+        for location, expected in (
+            ("/v1/portal?x=1", 2),
+            ("/v1/admin", 1),
+            ("/v1/x/../admin", 1),
+            ("/other", 1),
+            ("/v10", 1),
+        ):
+            with self.subTest(location=location):
+                requests, _ = self._execute(
+                    approval,
+                    {"/v1/start": location},
+                    {"method": "GET", "profile": "api", "path": "/start"},
+                    tool=tool,
+                )
+                self.assertEqual(len(requests), expected)
+
+    def test_body_deny_rule_applies_to_a_hop_that_keeps_the_body(self) -> None:
+        requests, _ = self._execute(
+            self._agent(
+                {"deny": "http({'url': 'https://t.example/b', 'data': '*drop*'})"}
+            ),
+            {"/a": "/b"},
+            {"method": "POST", "url": "https://t.example/a", "data": "drop"},
+            status=307,
+        )
+        self.assertEqual(requests, ["POST https://t.example/a"])
 
 
 if __name__ == "__main__":

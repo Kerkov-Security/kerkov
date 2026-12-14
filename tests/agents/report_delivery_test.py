@@ -19,6 +19,7 @@ from kerkov.agents.models import AgentRunReport
 from kerkov.agents.report_format import (
     build_report_result,
     format_report_for_injection,
+    format_report_section,
 )
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.agents_message import AgentReportWakeMessage
@@ -109,6 +110,39 @@ def _create_mock_cli() -> KerkovCLI:
     )
     cli.kernel = SessionKernel(cli.state)
     return cli
+
+
+class StoppedReportTest(unittest.TestCase):
+    def test_both_report_shapes_mark_a_run_the_operator_stopped(self):
+        """An agent's own `partial` report does not mention the stop."""
+        session = AgentSession(id="a1", agent_run_id="r", profile="recon", task="t")
+        report = AgentRunReport(
+            status="partial",
+            findings="two ports left",
+            next_steps="",
+            agent_type="recon",
+            agent_run_id="r",
+        )
+        for render in (format_report_section, format_report_for_injection):
+            session.cancel_requested = False
+            self.assertNotIn("stopped by the operator", render(session, report))
+            session.cancel_requested = True
+            self.assertIn("Run stopped by the operator.", render(session, report))
+
+
+class ConversationSwitchTest(unittest.TestCase):
+    def test_settling_for_a_switch_resets_tools_after_agents_stop(self):
+        cli = _create_mock_cli()
+        order = []
+        cli.agent_attach = MagicMock()
+        cli.shutdown_agents = AsyncMock(side_effect=lambda: order.append("agents"))
+        tool = MagicMock()
+        tool.reset_engagement_state.side_effect = lambda: order.append("tools")
+        cli.tools = [tool]
+
+        asyncio.run(cli.settle_agents_for_conversation_switch())
+
+        self.assertEqual(order, ["agents", "tools"])
 
 
 class ReportDeliveryTest(unittest.TestCase):

@@ -16,6 +16,7 @@ from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.knowledge_base.models import LedgerSection
 from kerkov.models.basic_models import LLMResponse, Message
 from kerkov.tools.base_tool import ToolResult
+from kerkov.tools.http_tool import _CookieSession
 from kerkov.web.runtime import engagements as engagement_runtime
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.session import WebKerkovSession
@@ -47,6 +48,13 @@ def saved(session, *, kind="conversation", approval="normal", messages=None):
     ]:
         store.append_message(message)
     return store, ident
+
+
+def open_cookie_session(session):
+    """Leave one login in the http tool; returns the names it still holds."""
+    tool = next(t for t in session.tools if t.name == "http")
+    tool._sessions["login"] = _CookieSession()
+    return tool._sessions
 
 
 async def request(session, operation, **fields):
@@ -107,6 +115,22 @@ async def test_resume_keeps_provider_raw_history_workspace_and_ledger(session):
     rows = await session.findings_ledger.list(sections=(LedgerSection.ASSETS,))
     assert rows[0].entry["value"] == "example.com"
     assert (store.store_dir / f"{ident}.jsonl").read_bytes() == original
+
+
+@pytest.mark.asyncio
+async def test_switching_engagements_forgets_http_logins(session):
+    await session.initialize()
+    _, ident = saved(session)
+
+    sessions = open_cookie_session(session)
+    await request(session, "resume", engagement_id="missing")
+    assert list(sessions) == ["login"]
+    await request(session, "resume", engagement_id=ident)
+    assert not sessions
+
+    sessions = open_cookie_session(session)
+    await session.handle_user_message("/clear")
+    assert not sessions
 
 
 @pytest.mark.asyncio

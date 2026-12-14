@@ -31,6 +31,11 @@ def _spend(report: AgentRunReport) -> str:
     return f", {report.tokens_used:,} tokens" if report.tokens_used else ""
 
 
+def _stop_lines(session: AgentSession) -> List[str]:
+    """Mark a stopped run: an agent's own report does not say it was cut short."""
+    return ["Run stopped by the operator."] if session.cancel_requested else []
+
+
 def _routing_metadata(session: AgentSession) -> Dict[str, str]:
     return {
         key: value
@@ -68,6 +73,7 @@ def format_report_section(session: AgentSession, report: AgentRunReport) -> str:
     ]
     if report.engagement_id:
         lines.append(f"(engagement: {report.engagement_id})")
+    lines.extend(_stop_lines(session))
     lines.extend(_routing_lines(session))
     lines.extend(_report_body(report))
     return "\n".join(line for line in lines if line != "")
@@ -85,6 +91,7 @@ def format_report_for_injection(session: AgentSession, report: AgentRunReport) -
     ]
     if report.engagement_id:
         lines.append(f"(engagement: {report.engagement_id})")
+    lines.extend(_stop_lines(session))
     lines.extend(_routing_lines(session))
     lines.extend(_report_body(report))
     return "\n".join(line for line in lines if line != "")

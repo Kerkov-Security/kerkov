@@ -37,18 +37,28 @@ By default every call is stateless: a fresh client, no cookies, and redirects
 returned as-is. Cookie-authenticated targets need two opt-ins.
 
 - `session` names a cookie jar held by the tool instance. A login response's
-  `Set-Cookie` is stored and replayed to the same host on later calls that use
-  the same name. Metadata reports the session's cookie *names* in
-  `session_cookies`, never their values. At most 32 sessions are kept, in
-  memory only, and they end with the connection.
+  `Set-Cookie` is stored and replayed to the host that set it on later calls that
+  use the same name; only a cookie that names a `Domain` also goes to subdomains.
+  Metadata reports the session's cookie *names* in `session_cookies`, and values
+  in the response's `Set-Cookie` header are redacted. A target that repeats a
+  cookie in its response body still puts it in the output. At most 32 sessions
+  holding cookies are kept, in memory only. They end with the connection and when
+  you start, clear, resume or switch mode into another conversation.
 - `follow_redirects` walks `301`/`302`/`303`/`307`/`308` responses, carrying the
   session's cookies, and records the hops in `redirects` and the landing URL in
   `final_url`. A `303`, or a `301`/`302` after `POST`, becomes a bodiless `GET`.
 
-A redirect to a different scheme, host or port is **never** followed: an
-approval covers one origin, so following it would send the request somewhere
-nobody approved. The redirect response is returned instead, with its `Location`
-header, and the next call needs its own approval.
+Each hop is checked against the live approval policy as if it were a direct call
+with the resolved URL (or profile path) and the method it would use. It is
+followed only when the policy approves it without a prompt: an allow rule covers
+it, or the approval mode auto-approves it. Agents follow hops that no deny rule
+matches, unless you are reviewing their calls. Approving one call once does not
+cover where it redirects.
+
+A hop that fails the check, or that leads to a different scheme, host or port, is
+**never** followed. The redirect response is returned instead, with its
+`Location` header and the reason in `redirect_not_followed`, and the model can
+request the location in a separate call with its own approval.
 
 Agents share the tool instance they inherit, so give each agent a distinct
 session name (for example `dvwa`) the same way outputs are namespaced in the

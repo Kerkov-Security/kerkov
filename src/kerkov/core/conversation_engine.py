@@ -42,7 +42,11 @@ from rich.text import Text
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.token_tracker import TokenTracker
-from kerkov.core.approval_types import RULE_DENIAL_MESSAGE, ToolApprovalResult
+from kerkov.core.approval_types import (
+    RULE_DENIAL_MESSAGE,
+    ToolApprovalResult,
+    authorizing_followups,
+)
 from kerkov.core.cancellable_task import (
     InterruptedByUser,
     InterruptHandle,
@@ -749,6 +753,15 @@ class ApprovalStrategy(ABC):
     async def approve(self, tool: BaseTool, params: dict) -> ToolApprovalResult:
         pass
 
+    def permits_unprompted(self, tool: BaseTool, params: dict) -> bool:
+        """Whether the live policy approves a call with nobody asked.
+
+        A running tool checks the further calls its own call leads to here, such
+        as a redirect hop. Refusing is the safe default: the model can still
+        make that call itself and have it approved.
+        """
+        return False
+
 
 class InteractiveApproval(ApprovalStrategy):
     """Master strategy: defer to the CLI approval helper + current mode."""
@@ -766,6 +779,9 @@ class InteractiveApproval(ApprovalStrategy):
             tool, params, self._mode_manager.current
         )
 
+    def permits_unprompted(self, tool: BaseTool, params: dict) -> bool:
+        return self._helper.permits_unprompted(tool, params, self._mode_manager.current)
+
 
 class WhitelistAutoApproval(ApprovalStrategy):
     """Agent strategy: a tool that reaches the loop is already whitelisted.
@@ -776,6 +792,9 @@ class WhitelistAutoApproval(ApprovalStrategy):
 
     async def approve(self, tool: BaseTool, params: dict) -> ToolApprovalResult:
         return ToolApprovalResult(approved=True)
+
+    def permits_unprompted(self, tool: BaseTool, params: dict) -> bool:
+        return True
 
 
 @dataclass
@@ -1265,7 +1284,10 @@ class ConversationEngine:
         async def execute() -> ToolResult:
             # Stop can arrive before the scheduled execution gets its first turn.
             check_stop()
-            return await tool.execute(params, call_id=tool_call.call_id)
+            with authorizing_followups(
+                lambda followup: approval.permits_unprompted(tool, followup)
+            ):
+                return await tool.execute(params, call_id=tool_call.call_id)
 
         check_stop()
         output.tool_pending_approval(tool.name, params)
