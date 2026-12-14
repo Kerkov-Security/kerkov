@@ -32,6 +32,10 @@
   <a href="#documentation">Documentation</a>
 </p>
 
+<p align="center">
+  <img src="docs/assets/kerkov-demo.gif" alt="Kerkov demo: the operator picks a model, switches to Red mode, turns on YOLO mode and sends one prompt scoping three local training apps. Three agents run in parallel and report two findings and one blocker, including a command injection finding linked to its evidence." width="900">
+</p>
+
 Kerkov brings security tools, specialist agents, and engagement evidence into a shared
 CLI and local web workspace. Investigate targets, validate findings, and automate
 reviewed workflows with your choice of model and approval policy.
