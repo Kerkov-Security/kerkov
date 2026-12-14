@@ -199,6 +199,24 @@ def test_origin_target_includes_endpoint_findings_without_crossing_boundaries():
     assert origin["findings"][1]["artifact_ref"] == 13
 
 
+def test_origin_matching_applies_to_a_finding_host_but_not_its_ip():
+    rows = [
+        row(1, "targets", {"kind": "url", "value": "https://example.org"}),
+        row(
+            2,
+            "findings",
+            {
+                "title": "Other host",
+                "host": "https://other.example.com/login",
+                "ip": "https://example.org/admin",
+            },
+        ),
+        row(3, "findings", {"title": "Same", "host": "https://example.org/admin"}),
+    ]
+    profile = project_resource_profile(rows, 1)
+    assert [item["id"] for item in profile["findings"]] == [3]
+
+
 def test_profile_bounds_records_and_text_without_hiding_counts():
     rows = [row(1, "targets", {"kind": "domain", "value": "example.com"})]
     rows.extend(

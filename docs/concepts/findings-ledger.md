@@ -248,7 +248,7 @@ Asset and target entries with the same normalized kind/value share an
 identity-based resource ID and profile. Each role keeps its own editable name,
 environment, tags, and notes. Host records match their explicit `ip` or `hostname`;
 service and finding records match `host` or `ip`. Domain and IP normalization is
-preserved. An origin-only URL profile includes findings on endpoints with the same
+preserved. An origin-only URL profile includes findings whose `host` has the same
 scheme, host, and port. URL profiles with paths and repository paths still match
 exactly, preserving path case.
 A related resource is a navigation link, not a reason to inherit its findings:
