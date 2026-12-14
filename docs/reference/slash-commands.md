@@ -79,7 +79,9 @@ approvals.
 ## Proving Ground
 
 Use `/lab` in either terminal interface with `KB_ENABLED=true` and
-`EXECUTION_ENABLED=true`. Install VirtualBox 7 or Docker locally first.
+`EXECUTION_ENABLED=true`. VM setup requires VirtualBox 7 on Linux or Windows.
+Automatic VM setup is unavailable on macOS. Container setup requires a
+running local Docker engine and, on Linux, `ip` from iproute2.
 Starting a new lab downloads and runs third-party software. Use trusted
 images on a dedicated host. The [web console guide](../guides/web-console.md#proving-ground)
 describes supported images and networking.
@@ -92,12 +94,13 @@ describes supported images and networking.
 | `/lab start <id>` | Start a saved lab and configure access. |
 | `/lab connect <id> [<port>]` | Reconnect to a running Docker lab or add a TCP service port. |
 | `/lab disconnect <id>` | Close this session's local forwards for a Docker lab. Direct private routes remain available. |
-| `/lab stop <id>` | Request shutdown. Check `/lab list` for completion. |
+| `/lab stop <id>` | Request VM shutdown or stop a container with a 10-second grace period. Check `/lab list` for completion. |
 | `/lab remove <id> --confirm` | Permanently delete the stopped lab, its managed storage and its inventory entry. |
 
 Use the private IP or the listed `127.0.0.1` endpoint on the Kerkov host.
 The guest service may still be starting. Other local processes can use
-open forwards. Kerkov provides current mappings to the model during chat
+open forwards. Each lab allows eight simultaneous connections across all
+forwarded TCP ports. Kerkov provides current mappings to the model during chat
 and closes forwards when you switch engagements or quit. With `--message`,
 forwards last only until the command exits. After `/resume`, use
 `/lab connect <id>` to reopen forwards for a running container.

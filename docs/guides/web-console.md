@@ -244,14 +244,17 @@ Use a computer with VirtualBox 7 or a running local Docker engine. Enable
    that works from the Kerkov server. **Running** describes power only.
    Guest services may still be starting. **Refresh status** checks local
    network settings without sending traffic to the guest.
-3. Choose **Stop** and later **Start** to reuse the installation. On a VM,
-   Stop requests a graceful shutdown. **Resume** restores a saved VM.
+3. Choose **Stop** and later **Start** to reuse the installation. Docker gives
+   the container 10 seconds to exit before forcing it to stop. For VMs,
+   **Stop** requests a graceful shutdown. **Resume** restores a saved VM.
    **Remove** deletes the stopped machine, its managed disk or anonymous
    volumes, its private network and its inventory entry. Removing a saved
    VM also discards its memory after confirmation.
 
-**VirtualBox** supports selected DHCP-enabled VulnHub OVA and ZIP releases
-with a single VDI or sparse VMDK disk. Kerkov verifies the published
+**VirtualBox** setup requires VirtualBox 7 on Linux or Windows. Automatic
+VM setup is unavailable on macOS because it requires a host-only adapter.
+Kerkov supports selected DHCP-enabled VulnHub OVA and ZIP releases with
+a single VDI or sparse VMDK disk. Kerkov verifies the published
 checksum, clones the disk, and reserves the guest IP on a dedicated
 host-only adapter. The guest can reach services listening on that host
 interface. Keep host routing and network sharing off. Older VMs created
@@ -260,11 +263,13 @@ on internal-only networks keep their original settings.
 **Docker** supports one prebuilt `vulhub/` service without builds, mounts
 or custom environment settings apart from a literal time zone. Kerkov
 creates an internal bridge and uses the private IP when the server has a
-direct route. It reads TCP targets from the image and manifest without
-executing Compose or publishing its host ports.
+direct route. On Linux, Kerkov uses `ip` from iproute2 to avoid overlapping
+existing IPv4 routes, including VPN routes. Kerkov reads TCP targets from
+the image and manifest without executing Compose or publishing host ports.
 
 When the IP is inaccessible, as on Docker Desktop, Kerkov opens local
-forwards for up to 16 declared TCP ports. For **Container TCP 80 via
+forwards for up to 16 declared TCP ports. Each lab accepts up to eight
+simultaneous connections across all its forwarded ports. For **Container TCP 80 via
 127.0.0.1:49152**, use `127.0.0.1:49152` on the Kerkov server. Kerkov
 also includes current endpoints in chat context. Use **Connect** with
 a known container TCP port if none were declared, or **Add port** to
