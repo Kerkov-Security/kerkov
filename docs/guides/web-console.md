@@ -68,6 +68,9 @@ red with ✗ when the command failed, so it is not mistaken for the model's
 answer. Approval picker changes appear in the activity feed with tool calls,
 warnings and other background events.
 
+Press Escape to dismiss slash-command suggestions until you edit the message
+again. If you switch windows and return, Enter still submits the text as typed.
+
 ## Workspace navigation
 
 The left sidebar groups **Conversation**, **Assets & targets**, and **Network map**

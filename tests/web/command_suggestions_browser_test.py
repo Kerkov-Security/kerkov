@@ -152,6 +152,30 @@ def test_escape_closes_the_menu_without_exiting_fullscreen(console: Page) -> Non
     assert not expanded(page)
 
 
+def test_escape_keeps_suggestions_closed_on_refocus(console: Page) -> None:
+    field = message(console)
+    field.fill("/mo")
+    expect(menu(console)).to_be_visible()
+    field.press("Escape")
+    console.locator("#provider-picker").focus()
+    field.focus()
+    expect(menu(console)).to_be_hidden()
+    expect(field).to_have_attribute("aria-expanded", "false")
+    field.press("Enter")
+    assert [event["message"] for event in sent_messages(console)] == ["/mo"]
+
+
+def test_dismissed_suggestions_wait_for_the_next_edit(console: Page) -> None:
+    field = message(console)
+    field.fill("/mo")
+    field.press("Escape")
+    emit(console, "session.ready", {"provider_ready": True, "commands": COMMANDS})
+    expect(menu(console)).to_be_hidden()
+    field.press("d")
+    expect(menu(console)).to_be_visible()
+    expect(options(console).first).to_contain_text("/mode")
+
+
 def test_clicking_an_option_completes_and_keeps_focus(console: Page) -> None:
     page = console
     message(page).fill("/mode ")

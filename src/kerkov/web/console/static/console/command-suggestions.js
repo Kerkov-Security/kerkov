@@ -10,6 +10,7 @@ class CommandSuggestions {
     // leaving the default highlight.
     this.navigated = false;
     this.open = false;
+    this.dismissed = false;
 
     this.listbox = document.createElement("ul");
     this.listbox.className = "command-suggestions";
@@ -24,7 +25,10 @@ class CommandSuggestions {
     input.setAttribute("aria-expanded", "false");
     input.setAttribute("aria-controls", this.listbox.id);
 
-    input.addEventListener("input", () => this.refresh());
+    input.addEventListener("input", () => {
+      this.dismissed = false;
+      this.refresh();
+    });
     input.addEventListener("focus", () => this.refresh());
     input.addEventListener("blur", () => this.close());
     // mousedown over the textarea's selection so a click keeps the caret there.
@@ -85,6 +89,7 @@ class CommandSuggestions {
   }
 
   refresh() {
+    if (this.dismissed) return;
     this.navigated = false;
     this.matches = this.computeMatches();
     if (!this.matches.length) {
@@ -183,6 +188,7 @@ class CommandSuggestions {
     }
     if (event.key === "Escape") {
       event.preventDefault();
+      this.dismissed = true;
       this.close();
       return true;
     }
