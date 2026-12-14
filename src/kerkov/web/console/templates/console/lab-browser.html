@@ -27,7 +27,7 @@
     {% endif %}
     <div class="lab-launch">
       <div role="status" aria-atomic="true">
-        <strong>{% if source == "VulnHub" %}VirtualBox{% else %}Docker{% endif %} · Private network</strong>
+        <strong>{% if source == "VulnHub" %}VirtualBox{% else %}Docker{% endif %} · Kerkov server ({{ server_platform }})</strong>
         {% if source == "Vulhub" %}
           <span class="lab-setup-state" id="vl-compatibility" hidden></span>
         {% else %}
@@ -35,6 +35,15 @@
           <p id="vh-lookup" hidden></p>
         {% endif %}
         <p id="{{ prefix }}-setup-help"></p>
+        <div id="{{ prefix }}-setup-plan" class="lab-setup-plan" hidden>
+          {% if source == "VulnHub" %}
+            <p><strong>New VM network</strong> · Dedicated VirtualBox internal network. The host has no direct access to the guest IP.</p>
+            <p><strong>After startup</strong> · Choose Local access in My Labs to find the VM in VirtualBox Manager.</p>
+          {% else %}
+            <p><strong>New container network</strong> · Internal Docker bridge with no published host ports. Setup does not verify service access.</p>
+            <p><strong>After startup</strong> · Choose Local access in My Labs to identify the container on the selected Docker engine.</p>
+          {% endif %}
+        </div>
       </div>
       {% if source == "Vulhub" %}
         <button type="button" class="inventory-button" id="vl-recheck" hidden>Check again</button>

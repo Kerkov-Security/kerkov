@@ -51,6 +51,7 @@
       <p id="lab-retry-hint" hidden>Reopen this lab in the catalog to check it again.</p>
     </div>
     <button id="lab-setup-cancel" class="inventory-button" type="button" hidden>Cancel setup</button>
+    <button id="lab-open-access" class="inventory-link" type="button" hidden>Local access</button>
     <button id="lab-retry" class="inventory-button" type="button" aria-describedby="lab-operation-name" hidden>Retry setup</button>
     <button id="lab-dismiss" class="inventory-link" type="button" hidden>Dismiss</button>
   </div>
@@ -108,5 +109,5 @@
     </div>
   </form>
 </dialog>
-{% include "console/lab-browser.html" with prefix="vh" source="VulnHub" hint="machine name or author" only %}
-{% include "console/lab-browser.html" with prefix="vl" source="Vulhub" hint="software, CVE or category" only %}
+{% include "console/lab-browser.html" with prefix="vh" source="VulnHub" hint="machine name or author" server_platform=server_platform only %}
+{% include "console/lab-browser.html" with prefix="vl" source="Vulhub" hint="software, CVE or category" server_platform=server_platform only %}

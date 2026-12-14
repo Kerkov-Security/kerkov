@@ -8,6 +8,14 @@ class LabControls {
     this.status = document.getElementById("lab-power-status");
     this.saved = document.getElementById("vh-saved");
     this.operation = document.getElementById("lab-operation");
+    this.openAccess = document.getElementById("lab-open-access");
+    this.openAccess.addEventListener("click", () => {
+      const guide = this.setupGuide();
+      if (!guide) return;
+      guide.open = true;
+      guide.querySelector("summary").focus({ preventScroll: true });
+      guide.scrollIntoView({ block: "nearest" });
+    });
     this.abort = document.getElementById("lab-setup-cancel");
     this.retry = document.getElementById("lab-retry");
     this.retryHint = document.getElementById("lab-retry-hint");
@@ -80,6 +88,62 @@ class LabControls {
       (["running", "mixed"].includes(link.state) && !access[link.reachability]
         ? "Power is on. Direct access from the Kerkov host has not been verified." : "");
     return summary;
+  }
+
+  static machineName(name) {
+    const line = document.createElement("div");
+    line.className = "lab-actions";
+    const label = document.createElement("code");
+    label.dir = "auto";
+    label.textContent = name;
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "inventory-link";
+    copy.textContent = "Copy name";
+    copy.setAttribute("aria-label", "Copy name for " + name);
+    const feedback = document.createElement("span");
+    feedback.setAttribute("role", "status");
+    let timer;
+    copy.addEventListener("click", async () => {
+      clearTimeout(timer);
+      try {
+        await navigator.clipboard.writeText(name);
+        feedback.textContent = "Copied";
+        timer = setTimeout(() => { feedback.textContent = ""; }, 2000);
+      } catch {
+        feedback.textContent = "Copy failed. Select the name and copy it manually.";
+      }
+    });
+    line.append(label, copy, feedback);
+    return line;
+  }
+
+  static localAccess(row, link) {
+    const previous = row.querySelector(".lab-local-access");
+    const names = link?.names?.filter(name => typeof name === "string" && name.trim());
+    if (link?.state !== "running" || !names?.length || !["docker", "virtualbox"].includes(link.provider)) {
+      previous?.remove();
+      return;
+    }
+    // Keep the open disclosure and keyboard focus across status refreshes.
+    const key = JSON.stringify([link.provider, names]);
+    if (previous?.dataset.machines === key) return;
+    previous?.remove();
+    const guide = document.createElement("details");
+    guide.className = "lab-local-access";
+    guide.dataset.machines = key;
+    const summary = document.createElement("summary");
+    summary.textContent = "Local access";
+    const instructions = document.createElement("p");
+    instructions.textContent = link.provider === "virtualbox"
+      ? "On the computer running Kerkov, open VirtualBox Manager, select the VM by name and choose Show."
+      : "On the computer running Kerkov, open Docker Desktop → Containers and select the container by name. If you use another Docker client, choose the same local daemon.";
+    guide.append(summary, instructions, ...names.map(LabControls.machineName));
+    row.append(guide);
+  }
+
+  setupGuide() {
+    return this.rows.get(this.setupEntryId)?.querySelector(".lab-local-access");
   }
 
   bind(row, id) {
@@ -196,6 +260,7 @@ class LabControls {
 
   updateList() {
     this.saved.hidden = !this.rows.size && this.operation.hidden;
+    this.openAccess.hidden = !this.setupGuide();
     this.refreshButton.hidden = !this.rows.size;
     this.saved.querySelector(".inventory-sync").hidden = !this.rows.size;
   }
@@ -435,9 +500,11 @@ class LabControls {
         state.querySelector(".lab-machine-names").textContent = link.detail || (link.managed
           ? (link.provider === "docker" ? "Docker" : "VirtualBox") + " · Managed by Kerkov"
           : link.names.join(", "));
-        if (this.enabled) row.append(LabControls.networkSummary(link));
+        if (this.enabled) panel.after(LabControls.networkSummary(link));
       }
+      LabControls.localAccess(row, this.enabled ? link : null);
     }
+    this.openAccess.hidden = !this.setupGuide();
   }
 
   choose(item, { provider, machines }) {

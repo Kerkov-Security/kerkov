@@ -71,6 +71,33 @@ def test_health_endpoint() -> None:
     assert response.json() == {"status": "ok", "service": "kerkov-web"}
 
 
+@pytest.mark.parametrize(
+    "system,release,distro,label",
+    [
+        ("Windows", "11", True, "Windows"),
+        ("Linux", "6.8.0", False, "Linux"),
+        ("Linux", "6.6.87.2-microsoft-standard-WSL2", False, "WSL"),
+        ("Linux", "custom", True, "WSL"),
+        ("Darwin", "24.0.0", False, "macOS"),
+        ("PrivateOS", "sensitive", False, "Other"),
+    ],
+)
+def test_setup_preview_uses_server_environment_without_host_details(
+    monkeypatch, system, release, distro, label
+) -> None:
+    monkeypatch.delenv("WSL_INTEROP", raising=False)
+    monkeypatch.delenv("WSL_DISTRO_NAME", raising=False)
+    if distro:
+        monkeypatch.setenv("WSL_DISTRO_NAME", "personal-distro")
+    with patch("kerkov.web.console.views.platform") as host:
+        host.system.return_value = system
+        host.release.return_value = release
+        html = Client().get("/", HTTP_HOST="localhost").content.decode()
+    assert f"VirtualBox · Kerkov server ({label})" in html
+    assert f"Docker · Kerkov server ({label})" in html
+    assert "personal-distro" not in html and "PrivateOS" not in html
+
+
 def test_runserver_defaults_to_less_common_local_port(monkeypatch) -> None:
     captured: dict[str, list[str]] = {}
 

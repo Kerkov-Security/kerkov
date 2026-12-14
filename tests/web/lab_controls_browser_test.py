@@ -46,6 +46,109 @@ def _done(page: Page, action: str, entry: dict, ids: list[str]) -> None:
     )
 
 
+@pytest.mark.parametrize("vm", [False, True])
+def test_local_access_copies_exact_names_and_survives_auto_sync(
+    dashboard: Page, vm: bool
+):
+    page = dashboard
+    page.set_viewport_size({"width": 320, "height": 900})
+    page.clock.install()
+    page.evaluate("""() => {
+      window.copied = [];
+      Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async text => window.copied.push(text)}
+      });
+    }""")
+    tag = "vulnhub" if vm else "vulhub"
+    lab = resource(7, entry={**LAB["entry"], "tags": [tag], "name": "Catalog title"})
+    names = ["VM  <b>example</b>"] if vm else ["demo-web", "demo-" + "x" * 100]
+    link = {
+        "entry_id": lab["id"],
+        "provider": "virtualbox" if vm else "docker",
+        "ids": VM if vm else CONTAINERS,
+        "names": names,
+        "managed": vm,
+        "state": "running",
+        "detail": "Local machine",
+    }
+    snapshot(page, [lab])
+    page.locator("#proving-ground-tab").click()
+    _status(page, link)
+    page.locator("#vh-saved .inventory-sync input").check()
+    guide = page.locator("#vh-machines .lab-local-access")
+    expect(guide.locator("code").first).to_be_hidden()
+    offset = page.evaluate("window.testSocket.sent.length")
+    guide.locator("summary").click()
+    expect(guide).to_contain_text("computer running Kerkov")
+    terms = (
+        ("VirtualBox Manager", "Show")
+        if vm
+        else ("Docker Desktop", "Containers", "local daemon")
+    )
+    for term in terms:
+        expect(guide).to_contain_text(term)
+    assert guide.locator("code").all_text_contents() == names
+    expect(guide.locator("b, a, [data-lab]")).to_have_count(0)
+    buttons = guide.get_by_role("button", name="Copy name")
+    expect(buttons).to_have_count(len(names))
+    for index, button in enumerate(buttons.all()):
+        button.click()
+        feedback = guide.locator(".lab-actions").nth(index).get_by_role("status")
+        expect(feedback).to_have_text("Copied")
+        assert page.evaluate("window.copied") == names[: index + 1]
+    events = page.evaluate(
+        "n => window.testSocket.sent.slice(n).map(e => e.type)", offset
+    )
+    assert set(events) <= {"inventory.list"}
+    assert page.locator("#vh-machines").evaluate("e => e.scrollWidth <= e.clientWidth")
+    page.clock.fast_forward(15000)
+    assert len(sent(page, "lab.status")) == 2
+    snapshot(page, [lab])
+    _status(page, {**link, "network_detail": "Updated network status"})
+    expect(buttons.last).to_be_focused()
+    page.clock.fast_forward(15000)
+    _status(page, {**link, "state": "saved" if vm else "mixed"})
+    expect(guide).to_have_count(0)
+
+
+def test_local_access_drops_old_names_and_keeps_text_when_copy_fails(dashboard: Page):
+    page = dashboard
+    page.evaluate("""() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async () => { throw new Error("Denied"); }}
+      });
+    }""")
+    snapshot(page, [LAB])
+    page.locator("#proving-ground-tab").click()
+    link = {
+        "entry_id": LAB["id"],
+        "provider": "docker",
+        "ids": CONTAINERS[:1],
+        "names": ["old-lab"],
+        "state": "running",
+    }
+    _status(page, link)
+    guide = page.locator("#vh-machines .lab-local-access")
+    guide.locator("summary").click()
+    guide.get_by_role("button", name="Copy name for old-lab").click()
+    expect(guide.get_by_role("status")).to_contain_text("copy it manually")
+    expect(guide.locator("code")).to_have_text("old-lab")
+    page.locator("#lab-refresh").click()
+    _status(page, {**link, "names": ["replacement"]})
+    expect(guide.locator("code")).to_be_hidden()
+    guide.locator("summary").click()
+    expect(guide.locator("code")).to_have_text("replacement")
+    expect(guide.get_by_role("button", name="Copy name for old-lab")).to_have_count(0)
+    page.locator("#lab-refresh").click()
+    _status(page, {**link, "names": []})
+    expect(guide).to_have_count(0)
+    page.locator("#lab-refresh").click()
+    _status(page, link)
+    expect(guide).to_be_visible()
+    snapshot(page, [LAB], context_id="new")
+    expect(guide).to_have_count(0)
+
+
 @pytest.mark.parametrize(
     "tag,provider,ids,control,width",
     [
@@ -118,6 +221,7 @@ def test_link_start_stop_and_unlink(
         assert len(sent(page, "lab.stop")) == 1
     _status(page, {**link, "state": "stopped"})
     expect(start).to_be_enabled()
+    expect(page.locator("#vh-machines .lab-local-access")).to_have_count(0)
     page.locator("[data-lab=unlink]").click()
     _done(page, "unlink", lab, ids)
     _status(page)

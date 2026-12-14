@@ -245,7 +245,9 @@ def _compatibility(
     )
 
 
-@pytest.mark.parametrize("width,vm", [(320, False), (1118, True), (1440, False)])
+@pytest.mark.parametrize(
+    "width,vm", [(320, False), (320, True), (1118, True), (1440, False)]
+)
 def test_setup_from_detail_and_remove_only_after_shutdown(dashboard: Page, width, vm):
     page = dashboard
     page.set_viewport_size({"width": width, "height": 920})
@@ -266,6 +268,16 @@ def test_setup_from_detail_and_remove_only_after_shutdown(dashboard: Page, width
     if vm:
         expect(help_text).to_contain_text("WinGet")
     expect(help_text).to_contain_text("VirtualBox" if vm else "Docker")
+    plan = page.locator("#vh-setup-plan" if vm else "#vl-setup-plan")
+    expect(plan).to_be_visible()
+    expect(plan).to_contain_text(
+        "VirtualBox internal network" if vm else "Internal Docker bridge"
+    )
+    expect(plan).to_contain_text(
+        "no direct access" if vm else "no published host ports"
+    )
+    expect(plan).to_contain_text("Local access")
+    assert plan.get_attribute("id") in launch.get_attribute("aria-describedby").split()
     assert launch.evaluate(
         "e => e.parentElement.scrollWidth <= e.parentElement.clientWidth"
     )
@@ -286,6 +298,7 @@ def test_setup_from_detail_and_remove_only_after_shutdown(dashboard: Page, width
     expect(page.locator("#lab-operation")).to_contain_text("Starting lab…")
     _reply(page, request, "done", action="setup", entry_id=8, address="10.60.2.3")
     expect(page.locator("#lab-operation")).to_contain_text("10.60.2.3")
+    expect(page.locator("#lab-open-access")).to_be_hidden()
     item = resource(
         8,
         entry={
@@ -313,6 +326,12 @@ def test_setup_from_detail_and_remove_only_after_shutdown(dashboard: Page, width
     }
     _status(page, link)
     expect(page.locator("#vh-machines")).to_contain_text("10.60.2.3")
+    expect(plan).to_be_hidden()
+    assert launch.get_attribute("aria-describedby") == help_text.get_attribute("id")
+    page.locator("#lab-open-access").click()
+    expect(page.locator("#vh-machines .lab-local-access code")).to_have_text("example")
+    assert len(sent(page, "lab.setup")) == 1 and not sent(page, "lab.start")
+    assert not sent(page, "user.message")
     expect(page.get_by_role("button", name="View in My Labs")).to_be_visible()
     expect(page.locator("[data-lab=map]")).to_be_visible()
     page.locator("[data-lab=map]").click()
@@ -459,10 +478,12 @@ def test_docker_checks_leave_manual_registration_available(dashboard, state, act
     launch = page.locator("#vl-setup")
     if action:
         expect(launch).to_have_text(action)
+        expect(page.locator("#vl-setup-plan")).to_be_visible()
         launch.click()
         assert last_request(page, "lab.setup")["path"] == LAB["path"]
     else:
         expect(launch).to_be_hidden()
+        expect(page.locator("#vl-setup-plan")).to_be_hidden()
         expect(launch).to_be_disabled()
         page.locator("#vl-register").click()
         expect(page.locator("#inventory-name")).to_have_value(LAB["name"])

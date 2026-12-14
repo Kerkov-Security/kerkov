@@ -370,6 +370,9 @@ class LabCatalog {
     }
     const help = this.el("setup-help");
     if (help.textContent !== detail) help.textContent = detail;
+    const plan = this.el("setup-plan");
+    plan.hidden = !!installed || adding || !action || (this.isVM && this.panel.vm.info?.enabled === false);
+    this.setup.setAttribute("aria-describedby", plan.hidden ? help.id : help.id + " " + plan.id);
     this.setup.hidden = !action;
     this.setup.disabled = !action || adding || !!this.pending || !!power.pending || !inventory.canWrite() ||
       (this.isVM && !installed && (!!this.panel.vm.pending || this.panel.vm.info?.enabled === false)) ||

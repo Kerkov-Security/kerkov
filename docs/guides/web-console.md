@@ -215,6 +215,13 @@ before offering setup. If the check fails, choose **Check again** to retry
 without starting anything. If the configuration is unsupported, the page
 explains why. You can still [register an existing lab](#my-labs).
 
+Review the setup panel before starting. It shows the platform running
+Kerkov and the network a new lab will use. Each new VM gets a dedicated
+VirtualBox internal network. Each new container gets a Docker internal
+bridge without published host ports. The platform label describes the
+server process, so a Windows browser can show **WSL** when the server runs
+there. It does not identify the machine hosting the Docker engine.
+
 Choose **Set up & Start** to download and run third-party software on the
 computer hosting Kerkov. Only run images you trust. Use a dedicated lab
 host with adequate disk space. The server needs `KB_ENABLED` and
@@ -241,6 +248,18 @@ The message stays in this session until you dismiss it, replace it with
 a new attempt or switch engagements. Only successful setup adds the target
 to the inventory and network map. Its row in **My Labs** shows the private
 IP, power controls and **Map ↗**.
+
+Once the runtime reports **Running**, choose **Local access** in the
+completion notice or on the lab's row. **Copy name** copies the exact
+runtime name, which can differ from the catalog title.
+
+- In VirtualBox Manager, select the named VM and choose **Show** to view its console.
+- In Docker Desktop, open **Containers** and select the named container.
+  If you use another Docker client, select the same local engine as Kerkov.
+
+These steps use the runtime's local management interface. Opening the
+instructions does not change the network or give the runner a connection
+to guest services. Check **Direct runner access** separately.
 
 An open manual draft stays intact. **Resume draft** brings it back into
 view. If you cancel while VirtualBox is cloning a disk, Kerkov waits for
