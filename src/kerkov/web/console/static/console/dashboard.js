@@ -1390,8 +1390,13 @@ function handleSocketEvent(data) {
       welcomeState.querySelector(".welcome-description").textContent = `Now in ${payload.name} mode.`;
       return;
     }
+    const stopped = payload.stopped_agents || [];
+    const ended = [
+      payload.ended_workflow ? `${payload.ended_workflow} objective stopped.` : "",
+      stopped.length ? `Stopped ${stopped.join(", ")}; findings arrive with your next message.` : "",
+    ];
     appendCommandReply(`Mode switched to ${payload.name}`, {
-      meta: payload.ended_workflow ? `${payload.ended_workflow} objective stopped.` : "",
+      meta: ended.filter(Boolean).join(" "),
       body: payload.description,
     });
     return;

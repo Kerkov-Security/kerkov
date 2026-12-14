@@ -20,7 +20,10 @@ class SwitchModeMessage(UserMessage):
             return
 
         old_mode = cli.mode_manager.current_mode
-        new_mode = cli.switch_mode(new_mode_type)
+        new_mode = await cli.switch_mode(new_mode_type)
+        if new_mode is None:
+            cli.console.print()
+            return
 
         cli.console.print()
         cli.console.print(

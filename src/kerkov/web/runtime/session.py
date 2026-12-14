@@ -58,6 +58,7 @@ from kerkov.core.session.system_prompt import (
     build_system_prompt,
     end_mismatched_workflow,
     mode_switch_message,
+    mode_switch_refusal,
     sync_mode_prompt,
 )
 from kerkov.core.session.verbosity_manager import (
@@ -878,6 +879,15 @@ class WebKerkovSession:
                     },
                 )
                 return True
+            # Agents run under the old role's instructions, so they end before the
+            # new mode shows; one that will not stop keeps the old mode in place.
+            agents = await self.agent_supervisor.stop_all()
+            if self._closed:
+                return True
+            if agents.still_running:
+                names = [agent.display_name() for agent in agents.still_running]
+                bus.emit("error", {"detail": mode_switch_refusal(old_mode, names)})
+                return True
             new_mode = self.mode_manager.switch_mode(mode_type)
             ended = self._carry_engagement_into_mode(old_mode)
             bus.emit(
@@ -890,6 +900,7 @@ class WebKerkovSession:
                     "compliance": compliance_readiness(self),
                     "workflow": self.engagement_store.workflow,
                     "ended_workflow": ended,
+                    "stopped_agents": [a.display_name() for a in agents.stopped],
                 },
             )
             return True

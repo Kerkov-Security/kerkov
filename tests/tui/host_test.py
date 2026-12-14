@@ -12,6 +12,10 @@ from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 from pydantic import Field
 
+from kerkov.agents.agent_runner import AgentRunner
+from kerkov.agents.agent_session import AgentSession, AgentState
+from kerkov.agents.agent_supervisor import AgentSpawnSpec
+from kerkov.agents.models import AgentRunReport
 from kerkov.cli.input_parser import GeneralMessage
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager
@@ -182,6 +186,35 @@ async def _wait_for_confirm(app: KerkovTui, pilot: Any) -> None:
 
 def _notice_texts(app: KerkovTui) -> list[str]:
     return [str(r.body) for r in app.store.rows if isinstance(r, NoticeRow)]
+
+
+def _spawn_fake_agent(host: TuiHost, ignore_stop: asyncio.Event) -> AgentSession:
+    """An inert agent that ends when told to, or only once `ignore_stop` is set."""
+
+    def build_runner(session: AgentSession, _workspace: Optional[Path]) -> Any:
+        async def run() -> AgentRunReport:
+            await session.interrupt.interrupt_requested.wait()
+            while not ignore_stop.is_set():
+                try:
+                    await ignore_stop.wait()
+                except asyncio.CancelledError:
+                    pass
+            return AgentRunReport(
+                status="partial",
+                findings="one open port",
+                agent_type=session.profile,
+                agent_run_id=session.agent_run_id,
+            )
+
+        runner = MagicMock(spec=AgentRunner)
+        runner.effective_max_iterations.return_value = 5
+        runner.run = run
+        return runner
+
+    spec = AgentSpawnSpec(
+        profile="recon", task="scan", name="host-enum", build_runner=build_runner
+    )
+    return host.agent_supervisor.spawn([spec], parent_depth=0)[0]
 
 
 def _echo_turn(text: str = "hi", follow_up: str = "Done.") -> list[LLMResponse]:
@@ -425,6 +458,55 @@ class ConversationTurnTest(unittest.TestCase):
                 [r for r in app.store.rows if not isinstance(r, NoticeRow)], []
             )
             self.assertEqual(host.conversation_history, [])
+
+        _run([LLMResponse(content="hi", model="m")], body)
+
+    def test_mode_switch_stops_agents_and_keeps_their_findings(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            stops = asyncio.Event()
+            stops.set()
+            agent = _spawn_fake_agent(host, stops)
+            await pilot.pause()
+
+            await pilot.press(*"/mode red", "enter")
+            await _wait_idle(app, pilot)
+
+            self.assertEqual(agent.state, AgentState.CANCELLED)
+            self.assertEqual(app.status.mode, ModeType.RED)
+            notices = _notice_texts(app)
+            self.assertTrue(any("Stopped host-enum" in text for text in notices))
+            await pilot.press(*"go on", "enter")
+            await _wait_idle(app, pilot)
+            self.assertTrue(
+                any("one open port" in m.content for m in host.conversation_history)
+            )
+
+        _run([LLMResponse(content="hi", model="m")] * 3, body)
+
+    def test_mode_stays_when_an_agent_will_not_stop(self):
+        async def body(app, host, pilot):
+            release = asyncio.Event()
+            agent = _spawn_fake_agent(host, release)
+            before = host.mode_manager.current_mode_type
+            await pilot.pause()
+            stop_all = host.agent_supervisor.stop_all
+            with patch.object(
+                host.agent_supervisor,
+                "stop_all",
+                new=lambda: stop_all(timeout=0.05),
+            ):
+                await pilot.press(*"/mode red", "enter")
+                await _wait_idle(app, pilot)
+
+            self.assertEqual(host.mode_manager.current_mode_type, before)
+            self.assertEqual(app.status.mode, before)
+            notices = _notice_texts(app)
+            self.assertTrue(any("Mode not switched" in text for text in notices))
+            self.assertFalse(any("Mode switched" in text for text in notices))
+            release.set()
+            await asyncio.gather(agent.task_handle)
 
         _run([LLMResponse(content="hi", model="m")], body)
 

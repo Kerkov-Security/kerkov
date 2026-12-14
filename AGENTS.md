@@ -276,7 +276,9 @@ tool-execution loop with operator approval.
 
 ## Modes, commands and approvals
 
-- `/mode` keeps the engagement and agents (`core/session/system_prompt.py`).
+- `/mode` keeps the engagement (`core/session/system_prompt.py`) but first stops
+  running agents with `AgentSupervisor.stop_all()`, and refuses the switch if one
+  outlives it. Their reports still reach this conversation; do not discard them.
   Modes shape the prompt only; do not gate tools or approvals on them.
 - Operational modes are security-team roles: `RED`, `PURPLE` (default) and
   `BLUE` (`core/session/modes.py`); the internal enum is still `ModeType`. There

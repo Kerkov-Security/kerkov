@@ -91,6 +91,7 @@ from kerkov.core.session.system_prompt import (
     build_system_prompt,
     end_mismatched_workflow,
     mode_switch_message,
+    mode_switch_refusal,
     sync_mode_prompt,
 )
 from kerkov.core.session.verbosity_manager import Verbosity
@@ -829,11 +830,17 @@ Type `/help` for commands · `/q` to exit
         self.console.print("[dim]Conversation history cleared[/dim]")
         self.console.print()
 
-    def switch_mode(self, mode_type: ModeType) -> Mode:
-        """Change the team role, keeping the current engagement."""
+    async def switch_mode(self, mode_type: ModeType) -> Optional[Mode]:
+        """Change the team role, keeping the engagement; None if it was refused."""
         old = self.mode_manager.current_mode
+        if mode_type == old.mode_type:
+            return old
+        # Agents run under the old role's instructions, so they end before the
+        # new mode shows; one that will not stop keeps the old mode in place.
+        if not await self._stop_agents_for_mode_switch(old):
+            return None
         new = self.mode_manager.switch_mode(mode_type)
-        if new.mode_type == old.mode_type or not self.conversation_history:
+        if not self.conversation_history:
             return new
         self.tool_approval_helper.clear_session_rules()
         self._sync_mode_prompt()
@@ -844,6 +851,25 @@ Type `/help` for commands · `/q` to exit
         if len(self.conversation_history) > 1:
             self._append_message_to_conversation(mode_switch_message(old, new))
         return new
+
+    async def _stop_agents_for_mode_switch(self, current: Mode) -> bool:
+        if not self.agent_supervisor.active():
+            return True
+        self.agent_attach.detach()
+        self.console.print("[dim]Stopping running agents…[/dim]")
+        outcome = await self.agent_supervisor.stop_all()
+        if outcome.stopped:
+            names = ", ".join(escape(s.display_name()) for s in outcome.stopped)
+            self.console.print(
+                f"[dim]Stopped {names}; what they found arrives at your next turn.[/dim]"
+            )
+        if outcome.still_running:
+            refusal = mode_switch_refusal(
+                current, [s.display_name() for s in outcome.still_running]
+            )
+            self.console.print(f"[bold red]{escape(refusal)}[/bold red]")
+            return False
+        return True
 
     def _sync_mode_prompt(self) -> None:
         sync_mode_prompt(

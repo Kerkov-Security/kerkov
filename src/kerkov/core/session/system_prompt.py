@@ -1,6 +1,6 @@
 """The conversation's system message: how it is built and how a mode change edits it."""
 
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session.modes import Mode
@@ -48,6 +48,15 @@ def mode_switch_message(old: Mode, new: Mode) -> Message:
             f"behaved under {old.name} no longer applies.]"
         ),
         context_only=True,
+    )
+
+
+def mode_switch_refusal(current: Mode, agents: Sequence[str]) -> str:
+    """Say why the mode did not change: agents of the old role outlived the stop."""
+    verb = "is" if len(agents) == 1 else "are"
+    return (
+        f"Mode not switched: {', '.join(agents)} {verb} still running after being "
+        f"told to stop. Still in {current.name}. Try /mode again."
     )
 
 

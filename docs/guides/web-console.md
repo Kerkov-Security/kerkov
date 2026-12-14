@@ -90,10 +90,11 @@ Press Escape to return. If a menu or dialog is open, Escape dismisses it first.
 The theme button in the header switches between light and dark themes.
 
 Use **Red**, **Purple**, or **Blue** in the header to switch operating modes.
-Switching keeps the engagement: the conversation, assets, findings, workspace
-and running agents all stay. It does reset approvals granted this session, and
-stops the CTF objective when leaving Red. Agents already running keep the
-instructions they started with. The accent color
+Switching keeps the engagement: the conversation, assets, findings and workspace
+all stay. It does reset approvals granted this session, and stops the CTF
+objective when leaving Red. Running agents are stopped first, and what they found
+arrives with your next message. If an agent does not stop, the console reports
+that the mode did not change. The accent color
 follows the active mode in both light and dark themes, including when you
 resume an engagement.
 

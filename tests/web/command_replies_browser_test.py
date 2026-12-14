@@ -280,13 +280,17 @@ def test_mode_change_adds_a_card_to_the_conversation(dashboard: Page) -> None:
             "description": "Offense.",
             "workflow": None,
             "ended_workflow": "CTF",
+            "stopped_agents": ["host-enum", "web-probe"],
         },
     )
     _complete(page, message_id)
 
     reply = page.locator(".command-reply")
     expect(reply.locator(".command-reply-title")).to_have_text("Mode switched to Red")
-    expect(reply.locator(".command-reply-meta")).to_have_text("CTF objective stopped.")
+    expect(reply.locator(".command-reply-meta")).to_have_text(
+        "CTF objective stopped. Stopped host-enum, web-probe; "
+        "findings arrive with your next message."
+    )
     expect(reply.locator(".command-reply-body")).to_have_text("Offense.")
 
 
