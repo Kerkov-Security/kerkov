@@ -27,9 +27,45 @@
   </section>
 </div>
 <p id="vh-access" class="inventory-hint" role="status" hidden></p>
+<div class="lab-actions lab-launch" id="lab-operation" tabindex="-1" hidden>
+  <p id="lab-operation-detail" role="status"></p>
+  <button type="button" class="inventory-button" id="lab-setup-cancel" hidden>Cancel setup</button>
+</div>
 <section id="vh-saved" aria-labelledby="lab-list-title" hidden>
-  <h3 id="lab-list-title">My Labs</h3>
+  <div class="lab-actions">
+    <h3 id="lab-list-title">My Labs</h3>
+    <button type="button" class="inventory-link" id="lab-refresh">Refresh status</button>
+  </div>
   <div id="vh-machines"></div>
 </section>
+<template id="lab-controls">
+  <div class="lab-controls">
+    <div class="lab-actions">
+      <strong class="lab-state"></strong>
+      <button type="button" class="inventory-button" data-lab="start">Start</button>
+      <button type="button" class="inventory-button" data-lab="stop">Stop</button>
+      <button type="button" class="inventory-link" data-lab="remove">Remove</button>
+      <span class="lab-detail"></span>
+    </div>
+    <div class="lab-connection"></div>
+    <div class="lab-endpoints"></div>
+    <form class="lab-actions lab-bridge-controls" hidden>
+      <label>Container TCP port
+        <input type="number" inputmode="numeric" min="1" max="65535" step="1" autocomplete="off">
+      </label>
+      <button type="submit" class="inventory-button" data-lab="connect">Connect</button>
+      <button type="button" class="inventory-link" data-lab="disconnect">Disconnect</button>
+      <span class="lab-bridge-hint">Leave blank to use declared ports.</span>
+    </form>
+  </div>
+</template>
+<dialog id="lab-remove-dialog" aria-labelledby="lab-remove-title" aria-describedby="lab-remove-help">
+  <h3 id="lab-remove-title">Remove lab?</h3>
+  <p id="lab-remove-help"></p>
+  <div class="lab-actions">
+    <button type="button" class="inventory-button" id="lab-remove-cancel" autofocus>Cancel</button>
+    <button type="button" class="inventory-button" id="lab-remove-confirm">Remove lab</button>
+  </div>
+</dialog>
 {% include "console/lab-browser.html" with prefix="vh" source="VulnHub" hint="machine name or author" only %}
 {% include "console/lab-browser.html" with prefix="vl" source="Vulhub" hint="software, CVE or category" only %}

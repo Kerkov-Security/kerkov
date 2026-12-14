@@ -35,6 +35,7 @@ tool-execution loop with operator approval.
 | `src/kerkov/core/process/` | Supervisor, session registry, POSIX/Windows PTY adapters, command runner |
 | `src/kerkov/core/compliance/` | Cinc Docker assessments, profile snapshots, evidence imports and outcome parsing |
 | `src/kerkov/core/automation/` | Ansible invocation and immutable engagement profile snapshots |
+| `src/kerkov/core/labs.py`, `core/lab_*.py` | Proving Ground setup, power, private networking and cleanup |
 | `src/kerkov/core/knowledge_base/` | SQLite/FTS5 artifacts, embeddings and findings ledger |
 | `src/kerkov/core/engagement/` | `EngagementStore` transcript persistence and resume/restore |
 | `src/kerkov/core/proxy/`, `core/intel/`, `core/websearch/`, `core/browser/` | ZAP adapter/runtime, CVE sources/cache, search backends, browser automation |
@@ -101,14 +102,19 @@ tool-execution loop with operator approval.
   SearXNG, including the `search.formats: json` entry a stock instance omits
   (without it every request gets 403). Setup/start/stop reload search tools for
   the CLI and future agents; running agents keep theirs.
-- The CLI and web runtimes then add `SkillTool`, `SpawnAgentTool` (`delegate`)
-  and `AgentWaitTool` (`agent_wait`), plus `RecallTool` and `LedgerTool` when
-  `KB_ENABLED`. `recall` and `ledger` live at front-end level, not in
-  `ToolSuite`, because they bind to the live `engagement_id` through late-bound
-  getters. Check both runtimes when changing registration.
-- Use `ExecTool` + `ProcessTool` for commands and ongoing sessions, and
-  `ContainerLifecycleTool` for Docker Compose lifecycle/readiness. Do not
-  reintroduce the deleted legacy shell stack (`shell_tool.py`, `core/shell/`).
+- CLI and web add `SkillTool`, `SpawnAgentTool` (`delegate`) and `AgentWaitTool`
+  (`agent_wait`). With `KB_ENABLED`, both register `RecallTool` and `LedgerTool`
+  outside `ToolSuite` to bind the live engagement through late-bound getters.
+- Use `ExecTool` and `ProcessTool` for commands and sessions, and
+  `ContainerLifecycleTool` for Compose lifecycle and readiness. Keep the
+  legacy `shell_tool.py` and `core/shell/` deleted.
+- Proving Ground controls are operator-only in `/lab` and
+  `web/runtime/lab_controls.py`.
+  Both use `ManagedLabs` and require `KB_ENABLED` and `EXECUTION_ENABLED`.
+  Save the target and private ownership records atomically. Verify runtime IDs
+  and owner markers before acting. Tags, model writes and browser fields grant
+  no ownership. Keep runtime IDs, tokens and removal checkpoints private.
+  Preserve catalog tags on enrichment. Close session forwards on switch or exit.
 - The supply-chain and SAST tools — `sbom_generate` (Syft/CycloneDX/SPDX),
   `vulnerability_scan` (Grype) and `sast_scan` (OpenGrep) — all require
   separately installed binaries on `PATH` and respect `EXECUTION_ENABLED`, and
@@ -343,68 +349,39 @@ tool-execution loop with operator approval.
 - `RunWorkspaceManager` manages `~/.kerkov/workspaces/<root-engagement-id>/`
   (`WORKSPACE_DIR` overrides the root). Use its context-local helpers and path
   validation when touching artifacts from concurrent runs.
-- `EngagementKnowledgeBase` stores artifacts in `<root-engagement-id>.kb.sqlite`
-  alongside the transcripts. **One store per engagement *tree***: an agent has
-  its own `engagement_id`, so a per-id file would be a private database its
-  master could never read. `engagement_id` is a column and spawn passes the
-  master's store down. `recall` searches the whole tree by default (optional
-  `engagement` filter), so a master can drill into a delegate's raw output.
-- `ConversationEngine` indexes the original tool output before normalizing it
-  for history — in every front end and for agents, including when the KB is off
-  or ingestion fails — and the output sink always receives the original result.
-  The JSONL stores the **normalized** result, so with the KB off, omitted raw
-  output is unrecoverable. Results above `KB_CLIP_THRESHOLD_BYTES` (output *and*
-  metadata, since both render) gain an `artifact#N` reference and have oversized
-  metadata elided. `recall` is exempt so an expanded artifact is complete, and
-  `read_url` pages stay inline under `READ_MAX_CHARS` via `KB_CLIP_EXEMPT_TOOLS`,
-  because a second normalization would hide part of the head before
-  `next_offset`.
-- `recall(source=...)` matches a substring against the tool name *and* the
-  artifact title (`http: <url>`, `read: <path>`); the source column holds only
-  the tool name, so a host or URL filter would otherwise return nothing.
-  `ArtifactKind` holds only kinds something produces, since an unreachable
-  member is a `recall(kind=...)` filter that is always empty. `credential` and
-  `note` are deliberately absent — those facts belong in the ledger.
-- `FindingsLedger` (`core/knowledge_base/findings_ledger.py`) is the model's
-  structured working memory — assets, targets, connections, containers, hosts,
-  services, credentials, findings, flags, next steps — written through the
-  `ledger` tool and **re-injected every turn**, so it survives compaction
-  verbatim. It lives in the same `.kb.sqlite` with the same root-keying,
-  concurrency and lifecycle. Injection is transient — never written into
-  `history`, so `ContextCompactor` never sees it. Since compaction cannot
-  reclaim it, `serialize()` trims to `max_injected_bytes` by dropping entries
-  from the lowest-priority sections first, oldest first within a section
-  (credentials, flags and findings outlive host and service enumeration) and
-  notes what it omitted; `ledger op=list` still reads
-  everything.
-- Ledger identity is required, not guessed: `identity_error()` rejects an `add`
-  that cannot be identified, because a hash-fallback row never merges with its
-  own later enrichment and host-less services would all collapse onto one port.
-  Identity firms up over time, so `ledger_identity()` also returns alias keys and
-  `add_ledger_entry` folds duplicates into the oldest row, whose `engagement_id`
-  records the first contributor. Deleting an agent sub-run never removes ledger
-  rows: the master may have enriched or acted on what the agent recorded. DNS
-  and deployment relationships are never inferred; connections follow the
-  typed assertion rules in `docs/concepts/findings-ledger.md`.
-- The knowledge base and ledger are **plaintext on local disk and hold whatever
-  the tools returned, harvested credentials included**. Nothing is redacted,
-  nothing is masked on re-injection, and nothing leaves the machine. Treat them
-  as working memory, not an audit log.
-- Both front ends wire the ledger beside the knowledge base and pass `ledger=`
-  into their `LoopSession`: the mode prompt tells the model to record facts, so a
-  front end without the tool would advertise something it does not have. The
-  ledger shares `KB_ENABLED`; there is no separate flag.
-- `WebInventory` (`web/runtime/inventory.py`) is the browser's view of the same
-  ledger. Resource roles are engagement context, **not** tool permissions, and
-  resource rows always belong to the root engagement, including agent writes.
-- **Engagement retirement ordering** (web `/clear`, `/mode`, and Engagement-tab
-  new/resume): detach KB, ledger and workspace; reset inventory, scripts and
-  browser contexts; cancel MCP calls; settle agents and drain in-flight
-  inventory/scripts reads; then release the engagement claim, rotate its
-  context and `engagement_store.detach()`. In `finally`, drain the browser
-  action/preview lock and close browser sessions, even if agent reset fails or
-  is cancelled; close the detached KB in a nested `finally` so browser cleanup
-  failure cannot skip it. See `docs/concepts/web-architecture.md`.
+- Share one `EngagementKnowledgeBase` per tree in `<root-engagement-id>.kb.sqlite`
+  beside transcripts. Pass it to agents and store `engagement_id` per row.
+  `recall` searches the tree unless filtered by `engagement`. `source` matches
+  substrings of tool names and titles. Keep `ArtifactKind` limited to produced
+  kinds. Credentials and notes belong in the ledger.
+- `ConversationEngine` indexes original tool output before normalization in
+  every runtime. Sinks always receive originals. JSONL stores normalized
+  results even with the KB off or ingestion failures, losing omitted data.
+  When output plus metadata exceeds `KB_CLIP_THRESHOLD_BYTES`, include an
+  `artifact#N` reference and elide oversized metadata. Exempt `recall` and paginated
+  `read_url` (`KB_CLIP_EXEMPT_TOOLS`) to preserve full results and page offsets
+  within `READ_MAX_CHARS`.
+- Both front ends pass `ledger=` to `LoopSession` under `KB_ENABLED`.
+  `FindingsLedger` shares the KB and survives compaction. Reinject it every
+  turn outside `history`. `serialize()` trims to `max_injected_bytes` by
+  section priority then oldest first, retaining credentials, flags and findings
+  over hosts and services. Report omissions. `ledger op=list` reads everything.
+- Require `identity_error()` validation on add. `ledger_identity()` returns
+  aliases so `add_ledger_entry` folds duplicates into the oldest row, retaining
+  the first contributor's `engagement_id`. Deleting a sub-run preserves ledger
+  rows. Never infer DNS or deployments. Follow `docs/concepts/findings-ledger.md`
+  for typed connections.
+- The KB and ledger are local plaintext working memory, including returned
+  credentials. Storage and reinjection do not mask them. Keep files local.
+- `WebInventory` exposes the ledger. Resource rows belong to the root even
+  for agent writes. Roles provide context and grant no tool permissions.
+- **Engagement retirement ordering** for web `/clear`, `/mode` and new/resume
+  starts by detaching KB, ledger and workspace. Reset inventory, scripts and
+  browser contexts. Cancel MCP calls, await `lab_controls.close()`, then settle
+  agents and drain inventory/scripts reads. Release the claim, rotate context
+  and call `engagement_store.detach()`. In `finally` drain the browser action
+  and preview lock and close browsers even on cancellation. Close the detached
+  KB in a nested `finally`. See `docs/concepts/web-architecture.md`.
 - `core/config_manager.py` and `.env.example` document every setting, and
   `docs/reference/configuration.md` is the user-facing reference. Read defaults
   there rather than copying them into this file. `CredentialManager` handles API

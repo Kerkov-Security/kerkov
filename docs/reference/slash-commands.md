@@ -76,6 +76,35 @@ or names containing spaces. Records belong to the current engagement, survive
 starts an engagement. Both require `KB_ENABLED=true`, and neither role changes tool
 approvals.
 
+## Proving Ground
+
+Use `/lab` in either terminal interface with `KB_ENABLED=true` and
+`EXECUTION_ENABLED=true`. VM setup requires VirtualBox 7 on Linux or Windows.
+Automatic VM setup is unavailable on macOS. Container setup requires a
+running local Docker engine and, on Linux, `ip` from iproute2.
+Starting a new lab downloads and runs third-party software. Use trusted
+images on a dedicated host. The [web console guide](../guides/web-console.md#proving-ground)
+describes supported images and networking.
+
+| Command | What it does |
+|---|---|
+| `/lab start vm <entry>` | Set up a VM using the key or release ID from `/vulnhub search`. |
+| `/lab start container <path>` | Use an exact `path` from the [Vulhub catalog](https://github.com/vulhub/vulhub/blob/master/environments.toml). |
+| `/lab` or `/lab list` | Show managed labs, inventory IDs, power state and connection details. |
+| `/lab start <id>` | Start a saved lab and configure access. |
+| `/lab connect <id> [<port>]` | Reconnect to a running Docker lab or add a TCP service port. |
+| `/lab disconnect <id>` | Close this session's local forwards for a Docker lab. Direct private routes remain available. |
+| `/lab stop <id>` | Request VM shutdown or stop a container with a 10-second grace period. Check `/lab list` for completion. |
+| `/lab remove <id> --confirm` | Permanently delete the stopped lab, its managed storage and its inventory entry. |
+
+Use the private IP or the listed `127.0.0.1` endpoint on the Kerkov host.
+The guest service may still be starting. Other local processes can use
+open forwards. Each lab allows eight simultaneous connections across all
+forwarded TCP ports. Kerkov provides current mappings to the model during chat
+and closes forwards when you switch engagements or quit. With `--message`,
+forwards last only until the command exits. After `/resume`, use
+`/lab connect <id>` to reopen forwards for a running container.
+
 ## VulnHub labs
 
 Both terminal interfaces support `/vulnhub`. Only `browse`, `search` and
@@ -110,7 +139,8 @@ For progress and notes, replace `1` with the saved target ID from
 `untracked`. Notes and searches preserve apostrophes and backslashes and
 accept an optional pair of surrounding quotes. Notes replace the previous
 text, and `/vulnhub notes 1 ""` clears it. Use `/target remove` with the
-saved target ID to delete the entire target.
+saved ID for a manually registered target. For a VM created by Kerkov,
+use the [Proving Ground controls](#proving-ground).
 
 These commands leave the CTF objective unchanged. They never download or
 start a VM. Keep community machines on an isolated network.

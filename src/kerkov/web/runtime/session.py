@@ -87,6 +87,7 @@ from kerkov.web.runtime.compliance import (
 from kerkov.web.runtime.engagements import WebEngagements
 from kerkov.web.runtime.events import CommandReplyBus, WebEventBus, WorkflowEventBus
 from kerkov.web.runtime.inventory import WebInventory
+from kerkov.web.runtime.lab_controls import LabControls
 from kerkov.web.runtime.mcp import (
     apply_tool_changes,
     expand_prompt_command,
@@ -252,6 +253,7 @@ class WebKerkovSession:
         self.engine = ConversationEngine()
         self._lock = asyncio.Lock()
         self.inventory = WebInventory(self)
+        self.lab_controls = LabControls(self)
         self.scripts = WebScripts(self)
         self.providers = WebProviders(self)
         self.agents = WebAgents(self)
@@ -764,6 +766,7 @@ class WebKerkovSession:
             # Connections persist across engagements; only in-flight calls stop.
             self.mcp.cancel_inflight()
         try:
+            await self.lab_controls.close()
             await self._reset_agents()
             await self.inventory.settle()
             await self.scripts.settle()
@@ -780,6 +783,7 @@ class WebKerkovSession:
 
     def close(self) -> None:
         self._closed = True
+        self.lab_controls.cancel()
         self.providers.codex_login.cancel()
         self.browser.reset(notify=False)
         self.credentials.clear_session()
@@ -796,6 +800,7 @@ class WebKerkovSession:
         if not self._closed:
             self.close()
         try:
+            await self.lab_controls.close()
             await self.agent_supervisor.cancel_all()
         finally:
             # No server process may outlive the connection that started it.
@@ -1064,7 +1069,10 @@ class WebKerkovSession:
                 compactor=self.compactor,
                 interrupt=interrupt,
                 interrupt_ends_turn=True,
-                transient_prompts=transient_prompts,
+                transient_prompts=[
+                    *transient_prompts,
+                    *self.lab_controls.connections.prompts(),
+                ],
                 compaction_warning_shown=self.compaction_warning_shown,
                 context_only=workflow_bus is not None,
             )

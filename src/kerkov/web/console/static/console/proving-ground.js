@@ -2,6 +2,7 @@ class ProvingGroundPanel {
   constructor(inventory) {
     this.inventory = inventory;
     this.rows = new Map();
+    this.power = new LabControls(inventory, this.rows);
     this.catalogs = {
       vulnhub: new LabCatalog(this, "vh", "VulnHub"),
       vulhub: new LabCatalog(this, "vl", "Vulhub"),
@@ -58,13 +59,16 @@ class ProvingGroundPanel {
       const { tags, name, value, notes } = item.entry;
       const catalog = this.source(tags);
       if (!catalog) continue;
-      let edit = this.rows.get(id);
-      if (!edit) {
-        edit = document.createElement("button");
-        edit.className = "inventory-button";
+      let row = this.rows.get(id);
+      if (!row) {
+        row = document.createElement("div");
+        row.className = "lab-row";
+        const edit = document.createElement("button");
+        edit.className = "inventory-button lab-entry";
         edit.addEventListener("click", () => this.edit(this.inventory.entries.get(id)));
-        this.rows.set(id, edit);
-        list.append(edit);
+        row.append(edit);
+        this.rows.set(id, row);
+        list.append(row);
       }
       const source = document.createElement("span");
       source.className = "lab-kind";
@@ -80,17 +84,19 @@ class ProvingGroundPanel {
       const status = document.createElement("span");
       status.className = "lab-progress";
       status.textContent = this.progressLabel(tags.find(tag => this.progressLabel(tag))) || "Untracked";
-      edit.replaceChildren(source, identity, status);
+      row.querySelector(".lab-entry").replaceChildren(source, identity, status);
     }
     document.getElementById("vh-saved").hidden = !list.childElementCount;
+    this.power.snapshot();
     this.setState();
   }
 
   setState() {
     const { connected, editing, available, availabilityDetail } = this.inventory;
     const blocked = !this.inventory.canWrite() || !!editing;
+    this.power.setState(blocked);
     for (const catalog of Object.values(this.catalogs)) catalog.setState(connected, blocked);
-    for (const button of document.getElementById("vh-machines").children) button.disabled = blocked;
+    for (const row of this.rows.values()) row.querySelector(".lab-entry").disabled = blocked;
     this.progress.disabled = !this.inventory.canWrite();
     const hint = document.getElementById("vh-access");
     hint.textContent = !available ? availabilityDetail : editing ? "Save or cancel the open inventory edit first." : "";
@@ -117,6 +123,12 @@ class LabCatalog {
     this.browser = this.el("browser");
     this.query = this.el("query");
     this.status = this.el("status");
+    this.setup = this.el("setup");
+    this.setup.addEventListener("click", () => {
+      const row = this.installed();
+      if (row) row.querySelector(".lab-entry").focus();
+      else this.panel.power.request("setup", { source: this.key, path: this.selected.path });
+    });
     this.el("add").addEventListener("click", () => this.register());
     this.el("register").addEventListener("click", () => this.register(this.selected));
     this.open.addEventListener("click", () => {
@@ -149,12 +161,21 @@ class LabCatalog {
     this.open.textContent = show ? "Hide catalog" : this.openLabel;
   }
 
+  tag(entry) {
+    return this.key + ":" + (this.isVM ? entry.path.split(",")[1].slice(0, -1) : entry.path);
+  }
+
+  installed() {
+    if (!this.selected) return;
+    const tag = this.tag(this.selected);
+    for (const id of this.panel.power.links.keys()) {
+      if (this.panel.inventory.entries.get(id)?.entry.tags?.includes(tag)) return this.panel.rows.get(id);
+    }
+  }
+
   register(entry) {
     const tags = [this.key, "ctf:planned"];
-    if (entry) {
-      const id = this.isVM ? entry.path.split(",")[1].slice(0, -1) : entry.path;
-      tags.push(this.key + ":" + id);
-    }
+    if (entry) tags.push(this.tag(entry));
     this.panel.edit(null, {
       kind: this.isVM ? "ip" : "url",
       defaults: { name: entry?.name, environment: "Lab", tags },
@@ -164,6 +185,7 @@ class LabCatalog {
   setState(connected, blocked) {
     this.el("add").disabled = blocked;
     this.el("register").disabled = blocked;
+    this.blocked = blocked;
     this.connected = connected;
     if (!connected && this.pending) this.finish("Disconnected. Retry when connected.");
     this.controls();
@@ -172,6 +194,12 @@ class LabCatalog {
   controls() {
     this.open.disabled = !this.connected && this.browser.hidden;
     const disabled = !this.connected || !!this.pending;
+    const installed = !!this.installed();
+    this.setup.textContent = installed ? "View in My Labs" : "Set up & Start";
+    const help = this.el("setup-help");
+    help.hidden = installed;
+    this.setup.setAttribute("aria-describedby", installed ? "lab-list-title" : help.id);
+    this.setup.disabled = disabled || this.blocked || !!this.panel.power.pending || this.panel.power.enabled === false;
     this.el("search").querySelector("button").disabled = disabled;
     this.el("prev").disabled = disabled || !(this.results?.page > 1);
     this.el("next").disabled = disabled || !this.results?.has_next;
@@ -262,6 +290,7 @@ class LabCatalog {
   showDetail(entry) {
     this.status.textContent = "";
     this.selected = entry;
+    this.controls();
     this.el("detail").hidden = false;
     this.el("list").hidden = true;
     this.el("name").textContent = entry.name;

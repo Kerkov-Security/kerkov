@@ -34,6 +34,7 @@ from kerkov.core.conversation_engine import (
     build_clipped_metadata,
     extract_raw_blocks,
     format_tool_result,
+    formatted_tool_result_success,
     history_footprint_bytes,
     looks_like_deferred_execution,
 )
@@ -1837,6 +1838,49 @@ class KnowledgeBaseIngestionTest(unittest.TestCase):
         # The default KB path already retained ~2000 output characters before
         # normalization. Keep that budget plus room for annotations and status.
         self.assertLess(len(content), 2500)
+
+    def test_managed_lab_ledger_writes_leave_a_result_for_every_call(self) -> None:
+        ledger = FindingsLedger(self.kb)
+        address = {"kind": "ip", "value": "192.0.2.3"}
+        tags = ["vulhub", "ctf:in-progress", "vulhub:example/demo"]
+        entry_id = _run(
+            ledger.save_resource(
+                LedgerSection.TARGETS,
+                {**address, "tags": tags},
+                create_only=True,
+                managed_lab=(tags[-1], "private-owner", "a" * 64),
+            )
+        )
+        add = {"op": "add", "section": "targets"}
+        update = {**address, "tags": ["web"], "notes": "New detail"}
+        conflict = {**address, "tags": ["vulnhub"], "notes": "Rejected"}
+        provider = _make_provider(
+            [
+                _tool_response("ledger", {**add, "entry": update}),
+                _tool_response("ledger", {**add, "entry": conflict}),
+                _tool_response("ledger", {"op": "remove", "entry_id": entry_id}),
+                LLMResponse(content="done", model="test"),
+            ]
+        )
+        session = self._session(
+            provider, [LedgerTool(lambda: ledger, lambda: "root-1")]
+        )
+        _run(ConversationEngine().run_loop(session))
+        results = [m.content for m in session.history if m.role == "tool"]
+        self.assertEqual(
+            [formatted_tool_result_success(text) for text in results],
+            [True, False, False],
+        )
+        self.assertEqual(session.history[-1].content, "done")
+        for error in results[1:]:
+            self.assertIn("managed lab", error)
+            self.assertNotIn("private-owner", error)
+        [row] = _run(ledger.list())
+        self.assertEqual(row.id, entry_id)
+        self.assertEqual(row.entry, {**update, "tags": [*tags, "web"]})
+        self.assertEqual(
+            _run(self.kb.lab_installations())[entry_id].token, "private-owner"
+        )
 
     def test_ledger_graph_pages_stay_complete_in_history(self):
         ledger = FindingsLedger(self.kb)

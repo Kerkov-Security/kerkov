@@ -77,6 +77,11 @@ Kerkov also contacts the network when you use these features.
   to `www.vulnhub.com` from the terminal or the web server. For Vulhub
   container labs, the server fetches the public index from
   `raw.githubusercontent.com` and keeps search terms on the Kerkov server.
+- **Lab setup** downloads eligible VM archives from `download.vulnhub.com`.
+  For container labs, Kerkov fetches the public manifest from
+  `raw.githubusercontent.com` and pulls the image from Docker Hub. Setup,
+  Start and Connect can also pull a digest-pinned BusyBox image when local
+  forwarding is needed.
 - **Docker image pulls** happen the first time Kerkov manages OWASP ZAP or
   SearXNG.
 - **`kerkov setup opengrep`** downloads the OpenGrep release from GitHub (and
@@ -90,6 +95,24 @@ such code in the source. It goes one step further for its bundled scanner: a
 sets `SEMGREP_SEND_METRICS=off` and `SEMGREP_ENABLE_VERSION_CHECK=0`, so
 OpenGrep does not phone home either. Outbound traffic is limited to the provider
 conversation and the actions listed above.
+
+## Proving Ground
+
+The engagement database stores private machine IDs and ownership records.
+The lab name and IP appear in inventory. Current endpoints enter model
+context and may appear in tool calls and conversation history. VirtualBox
+stores cloned disks under `~/.kerkov/labs/`. Downloads and extraction use
+temporary storage. Docker manages its own image cache and volumes.
+
+Host-only guests can reach services listening on the host adapter. Restrict
+those services and keep network sharing disabled. For Docker labs without
+a direct route, Kerkov binds forwards to `127.0.0.1`. Other local processes
+can use them. Each connection uses a temporary read-only helper in the
+container's network namespace with no host mounts or Docker logging.
+It connects to the container's loopback, so the service must listen there
+or on all interfaces. Each lab supports eight concurrent connections of up
+to five minutes each. Closing the session closes its forwards and leaves
+the lab running. Remove unwanted labs before retiring their engagement.
 
 ## The web console
 
