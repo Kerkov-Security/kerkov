@@ -26,6 +26,16 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+def _script_error(message):
+    """Render an exception the way Playwright reports one raised by a page script."""
+    return (
+        f"Page.evaluate: {message}\n"
+        "    at eval (eval at evaluate (:302:30), <anonymous>:1:244)\n"
+        "    at UtilityScript.evaluate (<anonymous>:309:18)\n"
+        "    at UtilityScript.<anonymous> (<anonymous>:1:44)"
+    )
+
+
 class _FakeResource:
     def __init__(self):
         self.closed = False
@@ -484,6 +494,51 @@ class BrowserToolActionTest(unittest.TestCase):
 
         self.assertTrue(result.success)
         self.assertEqual(result.metadata["risk"], "arbitrary_page_javascript")
+
+    def _evaluate_raising(self, message):
+        with patch.object(
+            self.session.page, "evaluate", AsyncMock(side_effect=RuntimeError(message))
+        ):
+            return _run(
+                self.tool.execute(
+                    {"action": "evaluate", "session_id": "abc123", "script": "run()"}
+                )
+            )
+
+    def test_evaluate_missing_element_suggests_snapshot(self):
+        result = self._evaluate_raising(
+            _script_error("TypeError: Cannot read properties of null (reading 'click')")
+        )
+
+        self.assertFalse(result.success)
+        self.assertEqual(
+            result.error,
+            "Page script threw TypeError: Cannot read properties of null "
+            "(reading 'click')",
+        )
+        payload = json.loads(result.output)
+        self.assertEqual((payload["script_line"], payload["script_column"]), (1, 244))
+        self.assertIn("may already have changed the page", payload["hint"])
+        self.assertIn("Run browser snapshot", payload["hint"])
+        self.assertEqual(result.metadata["risk"], "arbitrary_page_javascript")
+        self.assertTrue(result.metadata["recoverable"])
+
+    def test_evaluate_other_script_error_omits_snapshot_hint(self):
+        result = self._evaluate_raising(_script_error("Error: first line\nsecond line"))
+
+        self.assertEqual(
+            result.error, "Page script threw Error: first line\nsecond line"
+        )
+        hint = json.loads(result.output)["hint"]
+        self.assertIn("may already have changed the page", hint)
+        self.assertNotIn("Run browser snapshot", hint)
+
+    def test_evaluate_browser_failure_is_not_blamed_on_the_script(self):
+        message = "Page.evaluate: Target page, context or browser has been closed"
+        result = self._evaluate_raising(message)
+
+        self.assertFalse(result.success)
+        self.assertEqual(result.error, f"Browser tool error: {message}")
 
     def test_screenshot_rejects_path_outside_screenshot_dir(self):
         with TemporaryDirectory() as tmp_dir:

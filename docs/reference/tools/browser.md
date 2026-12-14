@@ -80,6 +80,10 @@ nobody has looked at is how a browser session wastes ten turns.
 Refs from a snapshot, legacy refs such as `button:1`, and plain CSS selectors are
 all accepted, in that order of preference.
 
+Prefer `click` and `type` over scripting the same interaction with `evaluate`:
+they wait for the element to be ready, while a script that looks it up too early
+gets `null`.
+
 ## Approval
 
 An approval saved from a `browser` prompt widens to **the action, not the
@@ -102,6 +106,10 @@ JSON as output for the structured actions (`snapshot`, `storage`, `sources`,
 `network`, `list`), a confirmation for the rest. Metadata carries `session_id`
 throughout, plus `risk` on `evaluate` and `recoverable` on a failure that leaves
 the session usable.
+
+When an `evaluate` script throws, the error reads `Page script threw …` and the
+output gives a recovery hint, with the line and column in the script when known.
+Statements before the error may already have changed the page.
 
 `sources` output is capped before it reaches the model. The `screenshot` action
 writes to disk and returns a path. Separately, the console's Browser tab receives
