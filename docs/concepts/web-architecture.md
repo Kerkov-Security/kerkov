@@ -131,6 +131,21 @@ Browser-to-server messages currently include:
   Both catalogs echo valid request IDs, allow one pending lookup per source
   and cancel pending work on disconnect. Reads bypass the turn lock and stay
   outside the engagement transcript.
+- `lab.setup` accepts a catalog entry shown on this connection and reports
+  `lab.progress` until `lab.done` or `lab.error`. A matching `lab.cancel`
+  cancels setup. Inventory, machine ID and ownership are saved atomically.
+  Failed registration unwinds only the new setup.
+- `lab.start`, `lab.stop`, `lab.remove`, `lab.connect` and `lab.disconnect`
+  check the engagement, row revision and runtime ID. Only managed labs
+  receive controls. Mutations share the turn lock and use the same
+  `ManagedLabs` service as the terminal. Removal verifies ownership and
+  records VM files and adapter identity before unregistering the guest.
+  A retry can refresh the file records only while VirtualBox still confirms
+  the registered VM's ownership. After unregistration the records are fixed.
+- `lab.status` returns power and connection details separately. A private
+  route or session-owned TCP forward means `configured`. Status never
+  probes guest services. Inconclusive refreshes leave existing forwards open.
+  Active endpoints and the forwarding limit enter chat as transient context.
 - `mcp.status` (read-only server status from memory; bypasses the message lock)
 - `provider.catalog`, `provider.models`, `provider.switch`
 - `provider.settings`, `provider.test`, `provider.configure`, `provider.default`
@@ -357,7 +372,8 @@ cancellation and preserves report delivery. Controls remain available during a
 master turn; stop tasks run separately so approval responses remain responsive.
 Retirement and disconnect invalidate controls and discard late responses.
 
-Clearing a conversation or changing mode settles the old agents, discards
+Clearing a conversation or changing mode first awaits `lab_controls.close()`
+to finish setup cleanup and close session forwards. It then settles the old agents, discards
 pending reports, and replaces the supervisor and its delegate/wait tools before
 emitting `agents.reset`. The lifetime spawn budget is retained. Retired
 supervisors cannot publish updates into the new conversation. Disconnecting

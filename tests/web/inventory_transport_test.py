@@ -18,6 +18,7 @@ from channels.testing import WebsocketCommunicator
 from django.conf import settings
 
 from kerkov.core.config_manager import ConfigManager
+from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.core.knowledge_base.models import LedgerSection
 from kerkov.web.project.asgi import application
 from kerkov.web.runtime.session import WebKerkovSession
@@ -41,8 +42,14 @@ def _communicator() -> WebsocketCommunicator:
 
 
 @pytest.fixture
-def runtime(tmp_path: Path):
+def runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     sessions: list[WebKerkovSession] = []
+    # Building the session also resolves optional tool credentials. A desktop
+    # keyring can block the WebSocket handshake even for a local inventory read.
+    manager = CredentialManager(environment={}, persistent_store=MemorySecretStore())
+    monkeypatch.setattr(
+        "kerkov.web.runtime.session.get_credential_manager", lambda: manager
+    )
 
     def build(bus):
         session = WebKerkovSession(

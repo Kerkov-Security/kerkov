@@ -9,6 +9,7 @@ from kerkov.cli.messages.credentials_message import CredentialsMessage
 from kerkov.cli.messages.engagements_message import EngagementsMessage
 from kerkov.cli.messages.general_message import GeneralMessage
 from kerkov.cli.messages.help_message import HelpMessage
+from kerkov.cli.messages.lab_message import LabMessage
 from kerkov.cli.messages.logout_message import LogoutMessage
 from kerkov.cli.messages.mcp_message import McpMessage
 from kerkov.cli.messages.mode_info_message import ModeInfoMessge
@@ -286,6 +287,7 @@ _BUILDERS: Dict[Intent, CommandBuilder] = {
     Intent.ZAP: _build_zap,
     Intent.SEARXNG: _build_searxng,
     Intent.MCP: _build_mcp,
+    Intent.LAB: lambda parts, raw_input: LabMessage(parts[1:]),
     Intent.VULNHUB: lambda parts, raw_input: VulnHubMessage(raw_input),
     Intent.WORKFLOW: lambda parts, raw_input: WorkflowMessage(raw_input),
     Intent.AUTH: _build_auth,

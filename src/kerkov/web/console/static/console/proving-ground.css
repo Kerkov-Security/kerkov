@@ -44,12 +44,55 @@
   gap: 6px;
 }
 
-#vh-machines button {
+.lab-entry {
+  width: 100%;
   flex-wrap: wrap;
   text-align: left;
   justify-content: flex-start;
   gap: 8px 14px;
   min-width: 0;
+}
+
+.lab-launch {
+  padding: 12px;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--accent-tint);
+}
+.lab-launch p { flex: 1 1 250px; margin: 0; font-size: 13px; }
+.lab-row:has(.lab-controls) { border: 1px solid var(--line); border-radius: 8px; }
+.lab-row:has(.lab-controls) .lab-entry { border: 0; }
+.lab-controls {
+  padding: 10px 14px;
+  border-top: 1px solid var(--soft-line);
+  color: var(--muted);
+  font: 12px/1.6 var(--sans);
+}
+.lab-state { font-weight: 500; color: var(--text); }
+.lab-state[data-state="running"] { color: var(--success); }
+.lab-connection:not(:empty), .lab-bridge-controls { margin-top: 8px; }
+.lab-endpoints code { color: var(--text); font: 12px/1.5 var(--mono); }
+.lab-bridge-service { flex-basis: 152px; }
+.lab-bridge-controls input { width: 92px; margin-inline-start: 6px; }
+#lab-remove-dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 22px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+#lab-remove-dialog::backdrop { background: #0008; }
+#lab-remove-dialog h3 { margin: 0; }
+#lab-remove-dialog .lab-actions { justify-content: flex-end; }
+#lab-remove-confirm { color: var(--warning); white-space: normal; }
+
+@media (max-width: 460px) {
+  .lab-bridge-service { flex-basis: 100%; }
+  .lab-endpoints .lab-actions { row-gap: 0; }
+  .lab-endpoints .lab-actions + .lab-actions { margin-top: 8px; }
 }
 
 .lab-kind { flex: 0 0 19ch; }
