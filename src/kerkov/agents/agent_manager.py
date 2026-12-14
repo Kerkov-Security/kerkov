@@ -207,7 +207,12 @@ class AgentManager:
             + "background and returns their ids immediately — it does NOT "
             + 'return their findings. Call "agent_wait" with those ids when '
             + "you need the results before continuing; otherwise keep working "
-            + "and each report is delivered to you as soon as it is ready.",
+            + "and each report is delivered to you as soon as it is ready. "
+            + 'A "partial" or "stuck" report is not the end of the task: if it '
+            + "stopped before the delegated goal was met and the blocker is "
+            + "fixable (an unfinished test, a wrong approach), re-dispatch that "
+            + "target with sharper instructions instead of summarizing it as "
+            + "final.",
             "",
             "Available profiles:",
         ]

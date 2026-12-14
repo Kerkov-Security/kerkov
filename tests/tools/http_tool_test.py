@@ -507,5 +507,189 @@ class ErrorPathTest(unittest.TestCase):
         self.assertIn("401", result.error or "")
 
 
+class SessionAndRedirectTest(unittest.TestCase):
+    def _run(self, tool: HTTPTool, handler: Any, *calls: Dict[str, Any]) -> List[Any]:
+        async def go() -> List[Any]:
+            return [await tool.execute(call) for call in calls]
+
+        with patch("httpx.AsyncClient", side_effect=_build_mock_async_client(handler)):
+            return _run(go())
+
+    def test_session_replays_cookie_on_later_calls(self) -> None:
+        seen: List[Optional[str]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request.headers.get("cookie"))
+            if request.url.path == "/login":
+                return httpx.Response(200, headers={"set-cookie": "sid=abc; Path=/"})
+            return httpx.Response(200, text="ok")
+
+        base = {"method": "GET", "session": "bee"}
+        first, second = self._run(
+            HTTPTool({}),
+            handler,
+            {**base, "url": "https://t.example/login"},
+            {**base, "url": "https://t.example/portal"},
+        )
+        self.assertEqual(seen, [None, "sid=abc"])
+        self.assertEqual(first.metadata["session_cookies"], ["sid"])
+        self.assertNotIn("abc", str(second.metadata.get("session_cookies")))
+
+    def test_no_session_keeps_calls_stateless(self) -> None:
+        seen: List[Optional[str]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request.headers.get("cookie"))
+            return httpx.Response(200, headers={"set-cookie": "sid=abc; Path=/"})
+
+        call = {"method": "GET", "url": "https://t.example/"}
+        self._run(HTTPTool({}), handler, call, call)
+        self.assertEqual(seen, [None, None])
+
+    def test_sessions_are_isolated_by_name(self) -> None:
+        seen: List[Optional[str]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request.headers.get("cookie"))
+            return httpx.Response(200, headers={"set-cookie": "sid=abc; Path=/"})
+
+        url = "https://t.example/"
+        self._run(
+            HTTPTool({}),
+            handler,
+            {"method": "GET", "url": url, "session": "a"},
+            {"method": "GET", "url": url, "session": "b"},
+        )
+        self.assertEqual(seen, [None, None])
+
+    def test_cookie_is_not_sent_to_another_host(self) -> None:
+        seen: List[Optional[str]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request.headers.get("cookie"))
+            return httpx.Response(200, headers={"set-cookie": "sid=abc; Path=/"})
+
+        base = {"method": "GET", "session": "s"}
+        self._run(
+            HTTPTool({}),
+            handler,
+            {**base, "url": "https://one.example/"},
+            {**base, "url": "https://two.example/"},
+        )
+        self.assertEqual(seen, [None, None])
+
+    def test_follow_redirects_carries_cookie_and_reports_hops(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/login":
+                return httpx.Response(
+                    302,
+                    headers={"location": "/portal", "set-cookie": "sid=abc; Path=/"},
+                )
+            if request.headers.get("cookie") == "sid=abc":
+                return httpx.Response(200, text="welcome")
+            return httpx.Response(403, text="no session")
+
+        (result,) = self._run(
+            HTTPTool({}),
+            handler,
+            {
+                "method": "POST",
+                "url": "https://t.example/login",
+                "data": "login=bee",
+                "session": "bee",
+                "follow_redirects": True,
+            },
+        )
+        self.assertTrue(result.success)
+        self.assertEqual(result.output, "welcome")
+        self.assertEqual(result.metadata["final_url"], "https://t.example/portal")
+        self.assertEqual(result.metadata["redirects"][0]["status"], 302)
+
+    def test_redirects_not_followed_by_default(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(302, headers={"location": "/portal"})
+
+        (result,) = self._run(
+            HTTPTool({}), handler, {"method": "GET", "url": "https://t.example/"}
+        )
+        self.assertEqual(result.metadata["status"], 302)
+        self.assertNotIn("redirects", result.metadata)
+
+    def test_cross_origin_redirect_is_not_followed(self) -> None:
+        hosts: List[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            hosts.append(request.url.host)
+            return httpx.Response(302, headers={"location": "https://evil.example/x"})
+
+        (result,) = self._run(
+            HTTPTool({}),
+            handler,
+            {"method": "GET", "url": "https://t.example/", "follow_redirects": True},
+        )
+        self.assertEqual(hosts, ["t.example"])
+        self.assertEqual(result.metadata["status"], 302)
+        self.assertEqual(
+            result.metadata["headers"]["location"], "https://evil.example/x"
+        )
+
+    def test_post_redirected_with_302_becomes_bodiless_get(self) -> None:
+        requests: List[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            if request.method == "POST":
+                return httpx.Response(302, headers={"location": "/done"})
+            return httpx.Response(200, text="done")
+
+        self._run(
+            HTTPTool({}),
+            handler,
+            {
+                "method": "POST",
+                "url": "https://t.example/form",
+                "json": {"a": 1},
+                "follow_redirects": True,
+            },
+        )
+        self.assertEqual([r.method for r in requests], ["POST", "GET"])
+        self.assertEqual(requests[1].content, b"")
+        self.assertNotIn("content-type", requests[1].headers)
+
+    def test_redirect_loop_is_bounded(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(302, headers={"location": "/again"})
+
+        (result,) = self._run(
+            HTTPTool({}),
+            handler,
+            {"method": "GET", "url": "https://t.example/", "follow_redirects": True},
+        )
+        self.assertFalse(result.success)
+        self.assertIn("redirects", result.error or "")
+
+    def test_invalid_session_name_rejected(self) -> None:
+        tool = HTTPTool({})
+        result = _run(
+            tool.execute(
+                {"method": "GET", "url": "https://t.example/", "session": "a b"}
+            )
+        )
+        self.assertFalse(result.success)
+        self.assertIn("session", result.error or "")
+
+    def test_session_and_redirect_params_stay_out_of_saved_rules(self) -> None:
+        scope = HTTPTool({}).approval_scope(
+            {
+                "method": "GET",
+                "url": "https://t.example/a",
+                "session": "bee",
+                "follow_redirects": True,
+            }
+        )
+        self.assertIn("session", scope.volatile_params)
+        self.assertIn("follow_redirects", scope.volatile_params)
+
+
 if __name__ == "__main__":
     unittest.main()
