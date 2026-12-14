@@ -6,6 +6,7 @@ resource's normalized identity. The graph supplies navigation to related resourc
 """
 
 from typing import Any, Optional, Sequence
+from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
@@ -62,6 +63,22 @@ def _matches(resource: Resource, value: Any) -> bool:
         )
     except (ValidationError, ValueError):
         return False
+
+
+def _matches_finding(resource: Resource, value: Any) -> bool:
+    if _matches(resource, value):
+        return True
+    if resource.kind != "url" or not isinstance(value, str):
+        return False
+    target = urlsplit(resource.value)
+    if target.path not in ("", "/") or target.query or target.fragment:
+        return False
+    try:
+        finding = Resource.from_stored({"kind": "url", "value": value})
+    except (ValidationError, ValueError):
+        return False
+    observed = urlsplit(finding.value)
+    return (observed.scheme, observed.netloc) == (target.scheme, target.netloc)
 
 
 def _fact(row: LedgerEntry) -> dict[str, Any]:
@@ -121,7 +138,10 @@ def project_resource_profile(
         selectors = (
             ("ip", "hostname") if row.section is LedgerSection.HOSTS else ("host", "ip")
         )
-        if any(_matches(resource, row.entry.get(field)) for field in selectors):
+        matches = (
+            _matches_finding if row.section is LedgerSection.FINDINGS else _matches
+        )
+        if any(matches(resource, row.entry.get(field)) for field in selectors):
             facts.append(row)
     facts.sort(key=lambda row: (row.updated_at, row.id or 0), reverse=True)
     edges = [

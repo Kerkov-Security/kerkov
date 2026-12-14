@@ -446,10 +446,11 @@ environments, tags, or notes. **Edit this role’s details** edits that role's r
   or a version history: overwritten or retracted entries are not retained here,
   and scans without linked ledger records do not appear.
 
-Host details, services, and findings match an explicitly recorded `host`, `ip`,
-or `hostname` to the resource's exact normalized address. A URL or repository
-finding uses its complete URL or absolute path in `host`; URL paths and repository
-paths remain case-sensitive when matching. A domain does not inherit an IP's
+Host details and services match an explicitly recorded `host`, `ip`, or `hostname`
+to the resource's exact normalized address. Findings also match an origin-only
+URL resource when their `host` is an endpoint on the same scheme, host, and port.
+URL resources with a path and repository resources still match exact addresses;
+path case is preserved. A domain does not inherit an IP's
 findings through DNS, and a URL does not inherit every finding on its host.
 Unassigned findings stay in the ledger without being guessed into a profile.
 

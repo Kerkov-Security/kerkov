@@ -296,7 +296,7 @@ one coherent snapshot of the engagement ledger. This is the same projection used
 by the web console; it is available to CLI conversations and delegated agents.
 
 The JSON includes `resource` (with an identity-based graph ID), role-specific
-`records`, exact-address `hosts`, `services`, `findings`, incident `connections`,
+`records`, exact-address `hosts` and `services`, linked `findings`, incident `connections`,
 `related_resources`, current-record `activity`, full section `counts`, and a
 `truncated` flag. Sections are limited to 200 records and individual fact fields
 to 8,192 characters, with `truncated_fields` identifying clipped text. Model-facing
@@ -311,9 +311,12 @@ omitted to avoid repeating role context. Oversized fields are marked in
 arguments and conversation transcripts are excluded.
 
 Observations match explicit `ip`/`hostname` fields on hosts and `host`/`ip` on
-services or findings. Domains and IPs normalize normally; URL paths and absolute
-repository paths match exactly, preserving case. For a URL or repository finding,
-record its full address in `host`. Profiles do not propagate facts across DNS,
+services or findings. Domains and IPs normalize normally. An origin-only URL
+resource (with no path or `/`, query, or fragment) includes findings whose `host`
+is an endpoint on the same normalized scheme, host, and port. URL resources with
+a path, query, or fragment and repository paths still match exactly, preserving
+case. Record the tested endpoint in a URL finding's `host`, or the full path for a
+repository finding. Profiles do not propagate facts across DNS,
 deployment or URL-host edges and do not attach findings without an address.
 Finding fields such as `description`, `status` and `remediation`, and host/service
 `technologies`, are shown when recorded. Missing fields remain unknown. In the

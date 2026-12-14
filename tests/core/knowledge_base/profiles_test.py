@@ -151,6 +151,54 @@ def test_exact_normalization_preserves_path_case(
     assert [finding["id"] for finding in profile["findings"]] == [2]
 
 
+def test_origin_target_includes_endpoint_findings_without_crossing_boundaries():
+    rows = [
+        row(1, "targets", {"kind": "url", "value": "http://127.0.0.1:3000"}),
+        row(2, "targets", {"kind": "url", "value": "http://127.0.0.1:3000/admin"}),
+        row(3, "targets", {"kind": "url", "value": "http://127.0.0.1:8080"}),
+        row(
+            4,
+            "findings",
+            {
+                "title": "Endpoint",
+                "host": "http://127.0.0.1:3000/rest/products/search?q=%25",
+            },
+            13,
+        ),
+        row(
+            5,
+            "findings",
+            {
+                "title": "Other port",
+                "host": "http://127.0.0.1:8080/vulnerabilities/sqli/",
+            },
+        ),
+        row(
+            6,
+            "findings",
+            {"title": "Other scheme", "host": "https://127.0.0.1:3000/admin"},
+        ),
+        row(
+            7,
+            "findings",
+            {"title": "Other host", "host": "http://localhost:3000/admin"},
+        ),
+        row(8, "findings", {"title": "Host only", "host": "127.0.0.1"}),
+        row(
+            9,
+            "findings",
+            {"title": "Exact path", "host": "http://127.0.0.1:3000/admin"},
+        ),
+    ]
+    origin = project_resource_profile(rows, 1)
+    path = project_resource_profile(rows, 2)
+    other_port = project_resource_profile(rows, 3)
+    assert {item["id"] for item in origin["findings"]} == {4, 9}
+    assert [item["id"] for item in path["findings"]] == [9]
+    assert [item["id"] for item in other_port["findings"]] == [5]
+    assert origin["findings"][1]["artifact_ref"] == 13
+
+
 def test_profile_bounds_records_and_text_without_hiding_counts():
     rows = [row(1, "targets", {"kind": "domain", "value": "example.com"})]
     rows.extend(

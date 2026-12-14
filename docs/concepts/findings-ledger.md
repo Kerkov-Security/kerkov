@@ -84,7 +84,7 @@ more than the write's own keys:
   both names, services on the same port and findings recording the same fact
   (see below) that were already split across those names fold into the oldest.
 - **A fold keeps every name.** [Resource profiles](#resource-profiles) select
-  services and findings by an exact `host` or `ip`, so a merged service or finding
+  services and findings by `host` or `ip`, so a merged service or finding
   keeps the hostname in `host` and the address in `ip` instead of letting the newest
   write's form replace the other; both profiles still show it. A finding that gains
   an `ip` this way also answers to that address. A fold through another name that
@@ -240,7 +240,7 @@ The field-level contract is in the [`ledger` reference](../reference/tools/ledge
 `FindingsLedger.profile(entry_id)` is another read-only projection of the shared
 ledger. It reads resource, host, service, finding, connection, and container
 sections in one snapshot, then assembles the selected asset or target's context,
-exact-address observations, incident graph connections, evidence references, and
+address-linked observations, incident graph connections, evidence references, and
 current-record activity. It does not create a profile table or change stored data.
 The GUI and the `ledger` tool's `op=profile` use this same projection.
 
@@ -248,7 +248,9 @@ Asset and target entries with the same normalized kind/value share an
 identity-based resource ID and profile. Each role keeps its own editable name,
 environment, tags, and notes. Host records match their explicit `ip` or `hostname`;
 service and finding records match `host` or `ip`. Domain and IP normalization is
-preserved, while URL paths and repository paths match with their original case.
+preserved. An origin-only URL profile includes findings on endpoints with the same
+scheme, host, and port. URL profiles with paths and repository paths still match
+exactly, preserving path case.
 A related resource is a navigation link, not a reason to inherit its findings:
 DNS, deployment, and URL-host edges do not propagate observations into a profile.
 
