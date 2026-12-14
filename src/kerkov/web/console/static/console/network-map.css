@@ -13,47 +13,13 @@
   --map-edge: #758595;
 }
 
-.network-tab-icon { flex-shrink: 0; }
-
 .network-header {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  padding: 22px 26px;
-}
-
-.network-heading {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-}
-
-.network-heading-icon {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 42px;
-  height: 42px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--panel-soft);
-  color: var(--accent);
-}
-
-.network-heading h2 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 500;
-  letter-spacing: -0.025em;
-}
-
-.network-heading p {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
+  padding: var(--gutter) var(--gutter) 20px;
 }
 
 .network-metrics {
@@ -69,18 +35,43 @@
 .network-metrics span { color: var(--muted); font-size: 11px; }
 
 .network-toolbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(194px, 1fr) 110px 144px minmax(182px, .85fr) auto;
   flex-shrink: 0;
   align-items: center;
+  gap: 10px;
+  padding: 0 var(--gutter) 19px;
+}
+
+.network-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.network-origin-field {
+  display: flex;
+  align-items: center;
   gap: 8px;
-  padding: 0 26px 19px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.network-origin-field span { white-space: nowrap; }
+.network-origin-field select { flex: 1; width: 0; }
+
+@container workspace-content (max-width: 990px) {
+  .network-toolbar {
+    grid-template-columns: minmax(0, 1fr) 110px 144px minmax(0, .9fr);
+  }
+  .network-actions { grid-column: 1 / -1; justify-content: flex-end; }
 }
 
 .network-search-field {
   position: relative;
-  flex: 1;
-  min-width: 140px;
-  max-width: 340px;
+  min-width: 0;
 }
 
 .network-search-field > svg {
@@ -92,22 +83,7 @@
   pointer-events: none;
 }
 
-.network-search-field input,
-.network-toolbar select {
-  height: 35px;
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text);
-  font: 11px/1.5 Arial, Helvetica, sans-serif;
-}
-
-.network-search-field input { width: 100%; padding: 8px 10px 8px 35px; }
-.network-search-field input::placeholder { color: var(--muted); }
-.network-toolbar select { padding: 7px 28px 7px 11px; }
-.network-search-field input:focus-visible,
-.network-toolbar select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.network-search-field input { width: 100%; padding-inline-start: 35px; }
 
 .network-tool-button {
   display: inline-flex;
@@ -126,7 +102,6 @@
 
 .network-tool-button:hover:not(:disabled) { color: var(--text); background: var(--panel-soft); }
 .network-tool-button:disabled { opacity: 0.45; }
-#network-refresh { margin-left: auto; }
 
 .network-status {
   flex-shrink: 0;
@@ -366,13 +341,11 @@ button.network-connection:hover { border-color: var(--accent); background: var(-
 @media (max-width: 760px) {
   .network-view { flex: auto; }
   .network-header { padding: 20px; gap: 16px; }
-  .network-heading-icon { display: none; }
-  .network-heading h2 { font-size: 19px; }
   .network-metrics { gap: 14px; padding-left: 16px; }
   .network-metrics strong { font-size: 18px; }
   .network-metrics span { font-size: 10px; }
-  .network-toolbar { flex-wrap: wrap; padding: 0 20px 16px; }
-  .network-search-field { flex-basis: 100%; max-width: none; }
+  .network-toolbar { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); padding: 0 20px 16px; }
+  .network-search-field, .network-origin-field { grid-column: 1 / -1; }
   .network-layout { display: flex; flex-direction: column; }
   .network-stage, .network-canvas { height: 580px; min-height: 580px; }
   .network-map-area { flex-shrink: 0; }
@@ -388,16 +361,14 @@ button.network-connection:hover { border-color: var(--accent); background: var(-
 }
 
 @media (max-width: 460px) {
-  .workspace-tabs { gap: 15px; }
-  .network-tab-icon { display: none; }
-  .network-header { padding: 18px 16px; }
-  .network-heading p { max-width: 155px; font-size: 11px; }
-  .network-metrics { gap: 10px; padding-left: 12px; }
-  .network-metrics strong { font-size: 17px; }
-  .network-metrics span { font-size: 9px; }
+  .network-header { flex-direction: column; align-items: stretch; padding: 18px 16px; gap: 10px; }
+  .network-metrics { gap: 16px; border: 0; padding: 0; flex-wrap: wrap; }
+  .network-metrics > div { flex-direction: row; align-items: baseline; }
+  .network-metrics strong { font-size: 15px; }
+  .network-metrics span { font-size: 11px; }
+  .network-actions { gap: 6px; }
   .network-toolbar { padding-inline: 16px; gap: 6px; }
-  .network-toolbar select { flex: 1; padding-right: 18px; }
-  #network-refresh { width: 35px; padding: 0; }
+  #network-refresh { width: var(--field-height); padding: 0; }
   #network-refresh > span { display: none; }
   .network-stage-caption { left: 16px; font-size: 8px; }
   .network-stage, .network-canvas { height: 580px; min-height: 580px; }
@@ -411,7 +382,6 @@ button.network-connection:hover { border-color: var(--accent); background: var(-
 }
 
 @media (pointer: coarse) {
-  .network-toolbar input, .network-toolbar select { height: 42px; font-size: 16px; }
   .network-tool-button, .network-map-controls .network-tool-button { min-width: 40px; height: 40px; }
   .network-toolbar { gap: 8px; }
 }
@@ -421,10 +391,6 @@ button.network-connection:hover { border-color: var(--accent); background: var(-
 }
 
 /* Host projection: one card per exact hostname, routes carry access evidence. */
-.network-toolbar { flex-wrap: wrap; }
-.network-origin-field { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: 11px; }
-.network-origin-field > span { white-space: nowrap; }
-.network-origin-field select { max-width: 185px; }
 .network-node.kind-vantage { --node-color: var(--violet); }
 .network-node-name { font-size: 13px; }
 .network-node-divider { stroke: var(--soft-line); stroke-width: 1; }
@@ -439,8 +405,6 @@ button.network-connection:hover { border-color: var(--accent); background: var(-
 .network-repositories > summary { margin-bottom: 12px; color: var(--muted); cursor: pointer; font-size: 11px; }
 .network-legend-note { margin-left: auto; color: var(--subtle); }
 @media (max-width: 760px) {
-  .network-origin-field { order: 1; flex-basis: 100%; }
-  .network-origin-field select { flex: 1; max-width: none; }
   .network-legend-note { margin-left: 0; }
 }
 

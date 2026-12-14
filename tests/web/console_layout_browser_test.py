@@ -8,9 +8,12 @@ pytest.importorskip("playwright.sync_api")
 
 from playwright.sync_api import Page, expect
 
+from kerkov.web.runtime.commands import command_catalog
+from tests.web.agent_panel_browser_test import agent_snapshot
 from tests.web.inventory_panel_browser_test import emit
 from tests.web.network_map_browser_test import load_network, network_fixture, node
 from tests.web.provider_panel_browser_test import catalog, open_picker
+from tests.web.stop_controls_browser_test import requests, submit
 
 
 def fill_stream(page: Page) -> None:
@@ -199,41 +202,76 @@ def test_reader_scrolled_back_keeps_their_place_across_views(
     assert page.locator("#message-stream").evaluate("s => s.scrollTop") == 0
 
 
+def open_agent_report(page: Page, findings: str) -> None:
+    agent = agent_snapshot(
+        state="done",
+        current_tool=None,
+        report={"status": "completed", "findings": findings},
+    )
+    emit(page, "agent.updated", {"agent": agent})
+    page.locator(".agent-toggle").click()
+    page.get_by_role(
+        "button", name="Open report from config-review", exact=True
+    ).click()
+    expect(page.locator("#agent-report")).to_be_visible()
+
+
+@pytest.mark.parametrize("viewport", [(761, 560), (850, 640), (1280, 720)])
+def test_long_report_keeps_approval_actions_reachable(
+    dashboard: Page, viewport: tuple[int, int]
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": viewport[0], "height": viewport[1]})
+    open_agent_report(page, "Review notes.\n" * 48)
+    submit(page)
+    report = page.locator("#agent-report-view")
+    report.focus()
+    report.scroll_into_view_if_needed()
+    request_approval(page, 1)
+
+    expect(report).to_be_focused()
+    tray = page.locator("#approval-list")
+    expect(tray.get_by_role("button", name="Approve", exact=True)).to_be_in_viewport(
+        ratio=0.99
+    )
+    deny = tray.get_by_role("button", name="Deny", exact=True)
+    expect(deny).to_be_in_viewport(ratio=0.99)
+    deny.press("Enter")
+    assert requests(page, "approval.response") == [
+        {"type": "approval.response", "approval_id": "approval-1", "decision": "deny"}
+    ]
+    expect(page.locator("#agent-report")).to_be_visible()
+
+
+def test_long_report_leaves_room_for_drafts_and_command_suggestions(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": 1280, "height": 720})
+    emit(page, "session.ready", {"provider_ready": True, "commands": command_catalog()})
+    open_agent_report(page, "Review notes.\n" * 48)
+    message = page.locator("#message-input")
+    message.fill("Draft line\n" * 12)
+    assert page.evaluate("""() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      return box("#composer").bottom <= box("#agent-report").top + 1;
+    }""")
+    message.fill("/")
+    expect(page.locator(".command-suggestion.active")).to_be_in_viewport(ratio=0.99)
+
+
 def test_escape_closes_an_open_agent_report_before_leaving_expanded_view(
     dashboard: Page,
 ) -> None:
     page = dashboard
-    emit(
-        page,
-        "agent.updated",
-        {
-            "agent": {
-                "id": "agent-config",
-                "name": "config-review",
-                "task": "Review authentication configuration.",
-                "profile": "research",
-                "state": "done",
-                "current_tool": None,
-                "iteration": 4,
-                "max_iterations": 12,
-                "report": {"status": "completed", "findings": "No issues."},
-            }
-        },
-    )
     expand(page)
-    page.locator(".agent-toggle").click()
-    open_report = page.get_by_role(
-        "button", name="Open report from config-review", exact=True
-    )
-    open_report.click()
-    report = page.locator("#agent-report")
-    expect(report).to_be_visible()
+    open_agent_report(page, "No issues.")
 
     page.get_by_role("button", name="Close agent report").press("Escape")
-    expect(report).to_be_hidden()
+    expect(page.locator("#agent-report")).to_be_hidden()
     expect(page.locator(".site-header")).to_be_hidden()
 
-    open_report.press("Escape")
+    page.keyboard.press("Escape")
     expect(page.locator(".site-header")).to_be_visible()
 
 
@@ -265,4 +303,122 @@ def test_escape_clears_a_network_selection_before_leaving_expanded_view(
     expect(page.locator(".site-header")).to_be_hidden()
 
     gateway.press("Escape")
+    expect(page.locator(".site-header")).to_be_visible()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_stop_remains_reachable_when_the_header_is_hidden(
+    dashboard: Page, width: int
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 844})
+    message_id = submit(page)
+    expand(page)
+    page.locator("#inventory-tab").click()
+    stop = page.get_by_role("button", name="Stop main run", exact=True)
+    expect(stop).to_be_in_viewport(ratio=0.99)
+    stop.click()
+    assert requests(page, "user.message.stop") == [
+        {"type": "user.message.stop", "message_id": message_id}
+    ]
+    expect(page.locator("#stop-button")).to_be_disabled()
+    collapse(page)
+    expect(page.locator(".site-header #stop-button")).to_be_in_viewport(ratio=0.99)
+
+
+def test_escape_preserves_keyboard_focus_on_stop(dashboard: Page) -> None:
+    page = dashboard
+    message_id = submit(page)
+    expand(page)
+    stop = page.get_by_role("button", name="Stop main run", exact=True)
+    stop.press("Escape")
+    expect(page.locator(".site-header")).to_be_visible()
+    expect(stop).to_be_focused()
+    page.keyboard.press("Enter")
+    assert requests(page, "user.message.stop") == [
+        {"type": "user.message.stop", "message_id": message_id}
+    ]
+
+
+@pytest.mark.parametrize(
+    "width,height", [(1280, 720), (768, 900), (390, 844), (320, 640)]
+)
+def test_welcome_actions_and_composer_fit_together(
+    dashboard: Page, width: int, height: int
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": height})
+    logo = page.locator(".welcome-art img:visible")
+    expect(logo).to_be_in_viewport(ratio=0.99)
+    assert logo.evaluate("""img => {
+      const logo = img.getBoundingClientRect();
+      const title = document.getElementById('welcome-title').getBoundingClientRect();
+      return img.naturalWidth > 0 && logo.bottom < title.top &&
+        Math.abs((logo.left + logo.right) - (title.left + title.right)) < 2;
+    }""")
+    for button in page.locator(
+        ".welcome-actions button, #provider-picker, #send-button"
+    ).all():
+        expect(button).to_be_in_viewport(ratio=0.99)
+    if width == 1280:
+        for selector in ("#settings-tab", "#approval-picker", "#agents-heading"):
+            expect(page.locator(selector)).to_be_in_viewport(ratio=0.99)
+    assert page.locator(".composer-actions").evaluate("""row => {
+      const [picker, send] = [...row.querySelectorAll('button')].map(b => b.getBoundingClientRect());
+      return Math.abs((picker.top + picker.bottom) - (send.top + send.bottom)) < 2;
+    }""")
+
+
+@pytest.mark.parametrize("width", [320, 1024, 1440])
+def test_filter_rows_keep_selects_aligned_and_in_bounds(
+    dashboard: Page, width: int
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 850})
+    for view, selectors in (
+        (
+            "network",
+            "#network-search, #network-role, #network-kind, #network-origin, "
+            "#network-add-resource, #network-refresh",
+        ),
+        ("compliance", "#compliance-profile-search, #compliance-profile-source"),
+    ):
+        page.locator(f"#{view}-tab").click()
+        boxes = page.locator(selectors).evaluate_all("""fields => fields.map(field => {
+          const {x, y, right, height} = field.getBoundingClientRect();
+          return {x, y, right, height};
+        })""")
+        assert all(0 <= box["x"] < box["right"] <= width for box in boxes)
+        assert all(abs(box["height"] - boxes[0]["height"]) <= 1 for box in boxes)
+        if view == "network":
+            assert boxes[1]["y"] == boxes[2]["y"]
+            assert boxes[-1]["y"] == boxes[-2]["y"]
+        if width == 1440:
+            assert len({box["y"] for box in boxes}) == 1
+
+
+def test_open_network_picker_tracks_its_field_and_consumes_escape(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    expand(page)
+    page.locator("#network-tab").click()
+    kind = page.locator("#network-kind")
+    kind.click()
+    # Only the customizable native picker exposes option geometry to the page.
+    if kind.evaluate("field => getComputedStyle(field).appearance === 'base-select'"):
+        expect(kind.locator("option").first).to_be_visible()
+        assert kind.evaluate("""field => {
+          const button = field.getBoundingClientRect();
+          const options = [...field.options].map(option => option.getBoundingClientRect());
+          return options.every(box =>
+            box.left >= button.left && box.right <= button.right &&
+            Math.abs(box.left - button.left - (button.right - box.right)) < 1 &&
+            box.height === options[0].height
+          );
+        }""")
+    page.keyboard.press("Escape")
+    expect(page.locator(".site-header")).to_be_hidden()
+    expect(kind).to_have_value("all")
+    page.keyboard.press("Escape")
     expect(page.locator(".site-header")).to_be_visible()

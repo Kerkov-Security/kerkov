@@ -316,8 +316,8 @@ class ProviderSettings {
     const locked = this.locked || !!this.pending || !!this.settingsRequest;
     this.el("provider-picker-view").hidden = this.opened;
     this.el("provider-settings-view").hidden = !this.opened;
-    this.text("provider-heading", this.opened ? "Manage providers" : "Choose your engine");
-    this.text("provider-description", this.opened ? "Connect a provider, test access, and choose whether to save its setup for future sessions." : "Use model changes this session. Save as default sets the model for future sessions.");
+    this.text("provider-heading", this.opened ? "Manage providers" : "Provider and model");
+    this.text("provider-description", this.opened ? "Connect a provider, test access, and choose whether to save its setup for future sessions." : "Choose a model for this session or save it as the default for future sessions.");
     this.el("provider-manage").disabled = this.locked || this.saving;
     this.el("provider-settings-back").disabled = this.saving && this.pending?.operation !== "login";
     this.el("provider-settings-select").disabled = locked || !this.providers.length;

@@ -1,0 +1,25 @@
+{% load static %}
+<div class="welcome-art" aria-hidden="true">
+  <svg viewBox="0 0 360 112" fill="none">
+    <defs>
+      <linearGradient id="welcome-trace">
+        <stop stop-color="currentColor" stop-opacity="0"/>
+        <stop offset="1" stop-color="currentColor" stop-opacity=".52"/>
+      </linearGradient>
+      <g id="welcome-circuit">
+        <path stroke="url(#welcome-trace)" stroke-width="1.5" d="M0 56h105M22 23h43l18 18h27M36 88h33l17-17h20"/>
+        <g fill="currentColor">
+          <circle cx="65" cy="23" r="2" opacity=".4"/>
+          <circle cx="54" cy="56" r="2" opacity=".5"/>
+          <circle cx="110" cy="41" r="2.5" opacity=".7"/>
+          <circle cx="106" cy="71" r="2.5" opacity=".7"/>
+        </g>
+        <circle cx="105" cy="56" r="3" fill="var(--panel)" stroke="currentColor" stroke-width="1.5"/>
+      </g>
+    </defs>
+    <use href="#welcome-circuit"/>
+    <use href="#welcome-circuit" transform="translate(360 0) scale(-1 1)"/>
+  </svg>
+  <img class="show-in-dark" src="{% static 'console/brand/kerkov-dark.png' %}" alt="" width="2012" height="782">
+  <img class="show-in-light" src="{% static 'console/brand/kerkov-light.png' %}" alt="" width="2384" height="917">
+</div>

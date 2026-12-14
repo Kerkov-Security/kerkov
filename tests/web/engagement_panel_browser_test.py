@@ -3,7 +3,7 @@
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import expect
+from playwright.sync_api import Page, expect
 
 from kerkov.web.runtime.markdown_html import render_markdown
 from tests.web.inventory_panel_browser_test import emit, last_request, sent
@@ -82,13 +82,31 @@ def test_resume_replaces_transcript_restores_mode_and_keeps_provider(dashboard):
     select(page)
     page.get_by_role("button", name="Resume engagement", exact=True).click()
     expect(page.locator("#message-input")).to_be_disabled()
-    resumed(page)
+    resumed(page, mode="blue", mode_name="Blue")
     expect(page.locator("#message-stream")).not_to_contain_text("current conversation")
     expect(page.locator("#message-stream")).to_contain_text("old answer")
     expect(page.locator("#message-input")).to_be_enabled()
     expect(page.locator("#approval-state")).to_have_text("strict")
-    expect(page.locator("#workspace-title")).to_have_text("Purple Workspace")
+    expect(page.locator("#workspace-title")).to_have_text("Blue Workspace")
+    expect(page.locator("html")).to_have_attribute("data-workspace-mode", "blue")
+    expect(page.locator('.mode-chip[data-mode="blue"]')).to_have_attribute(
+        "aria-pressed", "true"
+    )
     expect(page.locator("#provider-state")).to_have_text("current-model")
+
+
+def test_resume_reveals_conversation_in_scrolled_sidebar(dashboard: Page) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": 1000, "height": 588})
+    page.locator("#engagement-tab").press("End")
+    page.keyboard.press("ArrowUp")
+    conversation = page.locator("#conversation-tab")
+    expect(conversation).not_to_be_in_viewport()
+    select(page)
+    page.get_by_role("button", name="Resume engagement", exact=True).click()
+    resumed(page)
+    expect(conversation).to_be_in_viewport(ratio=0.99)
+    expect(page.locator("#message-input")).to_be_focused()
 
 
 def test_search_discards_stale_results_and_empty_search_state(dashboard):
