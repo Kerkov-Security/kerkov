@@ -959,6 +959,39 @@ class ProviderGetterTest(unittest.TestCase):
         self.assertIn("No LLM provider", result.error)
 
 
+class DisabledToolSpawnTest(unittest.TestCase):
+    def _tool(self) -> SpawnAgentTool:
+        registry = AgentRegistry(max_depth=2, max_total=10)
+        return SpawnAgentTool(
+            agent_manager=_agent_manager(),
+            master_tools=[_NoopTool("read")],
+            provider_getter=lambda: None,
+            registry=registry,
+            supervisor=AgentSupervisor(registry),
+            disabled_tools={"exec", "container_lifecycle"},
+        )
+
+    def _validate(self, **task: object) -> Optional[str]:
+        return self._tool().validate_params(
+            SpawnAgentParams(tasks=[AgentTaskSpec(instruction="x", **task)])
+        )
+
+    def test_profile_naming_a_disabled_tool_still_spawns(self) -> None:
+        self.assertIsNone(self._validate(agent_type="recon"))
+        notice = self._tool()._disabled_notice(
+            [AgentTaskSpec(agent_type="recon", instruction="x")]
+        )
+        self.assertIn("disabled by configuration: exec.", notice)
+
+    def test_task_with_only_disabled_tools_is_rejected(self) -> None:
+        error = self._validate(agent_type="recon", allowed_tools=["exec"])
+        self.assertIn("disabled by configuration: exec", error or "")
+
+    def test_profile_that_needs_a_disabled_tool_is_rejected(self) -> None:
+        error = self._validate(agent_type="container-operator")
+        self.assertIn("'container_lifecycle' is disabled", error or "")
+
+
 if __name__ == "__main__":
     unittest.main()
 

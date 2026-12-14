@@ -206,6 +206,15 @@ class IndexSummaryTest(unittest.TestCase):
             self.assertIn(name, summary)
         self.assertIn("AGENT PROFILES", summary)
 
+    def test_summary_omits_disabled_tools_and_profiles_that_need_them(self):
+        with tempfile.TemporaryDirectory() as d:
+            mgr = AgentManager(agents_dir=d)
+        summary = mgr.get_index_summary({"exec", "container_lifecycle", "write"})
+        self.assertNotIn("container-operator", summary)
+        self.assertNotIn("exec,", summary)
+        self.assertIn("some of its tools are disabled by configuration", summary)
+        self.assertIn("- exploit:", summary)
+
     def test_summary_states_when_to_delegate(self):
         with tempfile.TemporaryDirectory() as d:
             mgr = AgentManager(agents_dir=d)

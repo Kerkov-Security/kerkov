@@ -11,6 +11,7 @@ with a mode-specific overlay that defines the persona and approach.
 
 from dataclasses import dataclass
 from enum import Enum
+from typing import Collection
 
 
 class ModeType(Enum):
@@ -39,6 +40,20 @@ class Mode:
     system_prompt: str
     color: str
     description: str
+
+    def prompt_for(self, tool_names: Collection[str]) -> str:
+        """The system prompt without instructions for tools that are not offered."""
+        execution = "exec" in tool_names
+        write = "write" in tool_names
+        prompt = self.system_prompt
+        if not execution:
+            for line in _EXECUTION_LINES:
+                prompt = prompt.replace(line, "")
+            prompt = prompt.replace(_BEHAVIOR_HEADER, _NO_EXECUTION_HEADER)
+            prompt = prompt.replace(_EVIDENCE_WORKSPACE, _EVIDENCE_LEDGER)
+        if not (execution and write):
+            prompt = prompt.replace(_SCRIPT_LINE, "")
+        return prompt
 
 
 # ---------------------------------------------------------------------------
@@ -142,4 +157,39 @@ BOUNDARIES:
 - Confirm before applying changes to a live system; prefer the least-disruptive fix that resolves the finding.
 - Stay within defined scope — flag if remediation would affect out-of-scope systems.
 """,
+)
+
+
+def _line(prompt: str, start: str) -> str:
+    """The one line of `prompt` beginning with `start`, newline included."""
+    (line,) = [x for x in prompt.splitlines(keepends=True) if x.startswith(start)]
+    return line
+
+
+# ---------------------------------------------------------------------------
+# Prompt text that only holds when the tools it describes are offered
+# ---------------------------------------------------------------------------
+
+_BEHAVIOR_HEADER = "BEHAVIORAL RULES:\n"
+_NO_EXECUTION_HEADER = (
+    _BEHAVIOR_HEADER
+    + "- Command execution is disabled by configuration (EXECUTION_ENABLED=false). "
+    "You cannot run commands, scripts or scanners; say so when a task needs one.\n"
+)
+_EVIDENCE_WORKSPACE = "to the `ledger` and the engagement workspace."
+_EVIDENCE_LEDGER = "to the `ledger`."
+_SCRIPT_LINE = _line(BASE_PROMPT, "- Put multi-line or reusable scripts")
+_EXECUTION_LINES = tuple(
+    _line(prompt, start)
+    for prompt, start in (
+        (BASE_PROMPT, "- WRITE and RUN code"),
+        (BASE_PROMPT, "- Execute each command only ONCE"),
+        (BASE_PROMPT, "- Install missing tools"),
+        (BASE_PROMPT, "- Default to Python"),
+        (BASE_PROMPT, "- Delegate Docker Compose"),
+        (BLUE_MODE.system_prompt, "- Harden and assess compliance"),
+        (BLUE_MODE.system_prompt, "- Manage vulnerabilities end to end"),
+        (BLUE_MODE.system_prompt, "- Preview before you apply"),
+        (BLUE_MODE.system_prompt, "- Verify after you apply"),
+    )
 )

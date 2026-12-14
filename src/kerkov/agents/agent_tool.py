@@ -23,7 +23,7 @@ This tool owns *how* to build an agent (profile → tool set → nested delegate
 import asyncio
 import copy
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Literal, Optional, Type
+from typing import Any, Callable, Collection, Dict, List, Literal, Optional, Type
 
 from pydantic import BaseModel, Field
 
@@ -185,6 +185,7 @@ class SpawnAgentTool(BaseTool):
         review_gate: Optional[AgentReviewGate] = None,
         routing_getter: Optional[RoutingGetter] = None,
         deny_rules: Optional[AgentDenyRules] = None,
+        disabled_tools: Collection[str] = (),
     ):
         super().__init__(
             name=SPAWN_TOOL_NAME,
@@ -213,6 +214,7 @@ class SpawnAgentTool(BaseTool):
         # The operator's deny rules bind agents as they bind the master; the
         # whitelist only stands in for the prompt on calls nothing forbids.
         self._deny_rules = deny_rules
+        self._disabled_tools = frozenset(disabled_tools)
 
     def get_params_class(self) -> Type[ToolParams]:
         return SpawnAgentParams
@@ -255,6 +257,17 @@ class SpawnAgentTool(BaseTool):
                         f"Task {i}: allowed_tools leaves profile "
                         f"'{task.agent_type}' with no usable tools."
                     )
+            if profile.required_tool in self._disabled_tools:
+                return (
+                    f"Task {i}: profile '{task.agent_type}' is unavailable because "
+                    f"'{profile.required_tool}' is disabled by configuration."
+                )
+            effective = set(profile.effective_tools(task.allowed_tools))
+            if effective and effective <= self._disabled_tools:
+                return (
+                    f"Task {i}: every tool it would use is disabled by "
+                    f"configuration: {', '.join(sorted(effective))}."
+                )
             if self._parent_depth > 0:
                 error = self._inheritance_error(task, profile)
                 if error:
@@ -306,8 +319,29 @@ class SpawnAgentTool(BaseTool):
             return ToolResult(success=False, output="", error=str(e))
 
         if self._detached:
-            return self._detached_result(sessions)
-        return await self._collect(sessions)
+            result = self._detached_result(sessions)
+        else:
+            result = await self._collect(sessions)
+        notice = self._disabled_notice(toolParams.tasks)
+        if notice:
+            result.output = f"{result.output}\n{notice}"
+        return result
+
+    def _disabled_notice(self, tasks: List[AgentTaskSpec]) -> str:
+        """Which of these tasks' tools configuration has switched off."""
+        missing: set[str] = set()
+        for task in tasks:
+            profile = self._agent_manager.get_profile(task.agent_type)
+            assert profile is not None  # validate_params already checked
+            missing |= self._disabled_tools & set(
+                profile.effective_tools(task.allowed_tools)
+            )
+        if not missing:
+            return ""
+        return (
+            "Not given to these agents, disabled by configuration: "
+            f"{', '.join(sorted(missing))}."
+        )
 
     def _drain_hint(self) -> str:
         """What to do about a full pool — which differs by who is asking.
@@ -491,6 +525,7 @@ class SpawnAgentTool(BaseTool):
                 review_gate=self._review_gate,
                 routing_getter=lambda: routing_policy,
                 deny_rules=self._deny_rules,
+                disabled_tools=self._disabled_tools,
             )
             agent_tools.append(nested_spawn)
 

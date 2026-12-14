@@ -420,12 +420,12 @@ async def test_web_rejects_save_decisions_that_were_not_offered() -> None:
 def test_web_sessions_isolate_process_tools(tmp_path: Path) -> None:
     first = WebKerkovSession(
         WebEventBus(),
-        config=_config(tmp_path),
+        config=_config(tmp_path, execution_enabled=True),
         provider=_FakeProvider([]),
     )
     second = WebKerkovSession(
         WebEventBus(),
-        config=_config(tmp_path),
+        config=_config(tmp_path, execution_enabled=True),
         provider=_FakeProvider([]),
     )
 

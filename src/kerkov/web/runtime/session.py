@@ -74,7 +74,7 @@ from kerkov.tools.ledger_tool import LedgerTool
 from kerkov.tools.mcp.mcp_tool import McpServerTool
 from kerkov.tools.recall_tool import RecallTool
 from kerkov.tools.skill_tool import SkillTool
-from kerkov.tools.tool_suite import ToolSuite
+from kerkov.tools.tool_suite import ToolSuite, disabled_tools
 from kerkov.web.runtime.agents import WebAgents
 from kerkov.web.runtime.approval import WebApprovalController, WebApprovalStrategy
 from kerkov.web.runtime.browser import WebBrowser
@@ -283,6 +283,7 @@ class WebKerkovSession:
         self.tools = list(self._master_tools_snapshot)
         self.tools.append(
             SpawnAgentTool(
+                disabled_tools=disabled_tools(self.tools),
                 agent_manager=self.agent_manager,
                 master_tools=self._master_tools_snapshot,
                 provider_getter=lambda: self.provider_manager.provider,
@@ -1092,12 +1093,14 @@ class WebKerkovSession:
         if self.conversation_history:
             return
 
-        system_prompt = self.mode_manager.current_mode.system_prompt
+        system_prompt = self.mode_manager.current_mode.prompt_for(
+            {tool.name for tool in self.tools}
+        )
         skill_index = self.skill_manager.get_catalog_summary()
         if skill_index:
             system_prompt += "\n\n" + skill_index
 
-        agent_index = self.agent_manager.get_index_summary()
+        agent_index = self.agent_manager.get_index_summary(disabled_tools(self.tools))
         if agent_index:
             system_prompt += "\n\n" + agent_index
 
