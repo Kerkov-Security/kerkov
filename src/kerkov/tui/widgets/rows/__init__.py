@@ -142,9 +142,16 @@ class AssistantMessageRow(Vertical):
         except asyncio.TimeoutError:
             pass
 
+    @property
+    def _removed(self) -> bool:
+        """Whether the row was dropped from the window or cleared mid-reply.
+
+        Textual detaches the children first, so an attached row may be empty.
+        """
+        return not self.is_attached or not self.markdown_widgets
+
     async def _append(self, batch: str) -> None:
-        if not self.is_attached:
-            # Dropped from the window or cleared while the reply streamed.
+        if self._removed:
             return
         text = self._tail + batch
         split = stream_split(text, len(self._tail))
@@ -186,6 +193,8 @@ class AssistantMessageRow(Vertical):
         self._shown = text
         self._tail = text
         self._divided = False
+        if self._removed:
+            return
         first, *rest = self.markdown_widgets
         if rest:
             await self.remove_children(rest)

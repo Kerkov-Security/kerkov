@@ -3,7 +3,7 @@
 import asyncio
 import time
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.runtime.store import AssistantRow
@@ -164,3 +164,38 @@ class StreamPacingTest(unittest.TestCase):
                 await asyncio.wait_for(row.wait_idle(), 10)
 
         asyncio.run(scenario())
+
+    def test_a_reply_cleared_before_its_final_render_still_finishes(self):
+        async def scenario() -> tuple[bool, bool]:
+            app = KerkovTui(
+                StatusState(), save_setting=MagicMock(), show_launch_notice=False
+            )
+            async with app.run_test(size=(120, 40)) as pilot:
+                app.show_view("session")
+                stream = app.store.begin_stream()
+                await pilot.pause()
+                row = app.session_view.transcript.widget_for_row(stream.id)
+                assert isinstance(row, AssistantMessageRow)
+                drawing = asyncio.Event()
+                cleared = asyncio.Event()
+
+                async def draw() -> None:
+                    drawing.set()
+                    await cleared.wait()
+
+                with patch.object(row, "_wait_until_drawn", draw):
+                    app.store.stream_delta("one")
+                    app.store.end_stream()
+                    app.store.assistant_message("one, completed")
+                    await asyncio.wait_for(drawing.wait(), 10)
+                    final_pending = row._pending_final is not None
+                    app.store.clear()
+                    while row.markdown_widgets:
+                        await pilot.pause(0.01)
+                    cleared.set()
+                    await asyncio.wait_for(row.wait_idle(), 10)
+                return final_pending, row.is_attached
+
+        final_pending, attached = asyncio.run(scenario())
+        self.assertTrue(final_pending)
+        self.assertFalse(attached)
