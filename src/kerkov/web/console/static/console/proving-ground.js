@@ -7,6 +7,7 @@ class ProvingGroundPanel {
       vulnhub: new LabCatalog(this, "vh", "VulnHub"),
       vulhub: new LabCatalog(this, "vl", "Vulhub"),
     };
+    this.vm = new VmLibrary(this.catalogs.vulnhub);
     this.progress = document.getElementById("vh-progress");
     this.resume = document.getElementById("lab-resume-edit");
     this.resume.addEventListener("click", () => {
@@ -88,8 +89,9 @@ class ProvingGroundPanel {
       status.textContent = this.progressLabel(tags.find(tag => this.progressLabel(tag))) || "Untracked";
       row.querySelector(".lab-entry").replaceChildren(source, identity, status);
     }
-    document.getElementById("vh-saved").hidden = !list.childElementCount;
+    const changed = this.power.context !== this.inventory.contextId;
     this.power.snapshot();
+    if (changed && this.inventory.view === "proving-ground") this.vm.refresh();
     this.setState();
   }
 
@@ -112,7 +114,127 @@ class ProvingGroundPanel {
   }
 }
 
+class VmLibrary {
+  constructor(catalog) {
+    this.catalog = catalog;
+    this.inventory = catalog.panel.inventory;
+    this.power = catalog.panel.power;
+    this.usage = document.getElementById("lab-cache-usage");
+    this.feedback = document.getElementById("lab-cache-feedback");
+    this.clear = document.getElementById("lab-cache-clear");
+    this.retry = document.getElementById("lab-cache-retry");
+    this.retry.addEventListener("click", () => this.refresh());
+    this.recheck = catalog.el("recheck");
+    this.recheck.addEventListener("click", () => this.refresh());
+    this.dialog = document.getElementById("lab-cache-dialog");
+    this.confirm = document.getElementById("lab-cache-confirm");
+    this.clear.addEventListener("click", () => this.dialog.showModal());
+    document.getElementById("lab-cache-cancel").addEventListener("click", () => this.dialog.close());
+    this.confirm.addEventListener("click", () => {
+      this.dialog.close();
+      this.power.requestVM("cache_clear");
+    });
+    this.options = catalog.el("candidates");
+    this.reuse = catalog.el("reuse");
+    this.reuse.addEventListener("click", () => {
+      const candidate = this.info?.candidates.find(vm => vm.id === this.options.value);
+      if (candidate && this.info.path === catalog.selected?.path && !catalog.managedLab()) {
+        this.power.requestVM("reuse", catalog.selected, candidate.id);
+      }
+    });
+  }
+
+  size(bytes) {
+    const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let unit = 0;
+    while (bytes >= 1024 && unit < units.length - 1) {
+      bytes /= 1024;
+      unit++;
+    }
+    return Number(bytes.toFixed(1)) + " " + units[unit];
+  }
+
+  reset() {
+    clearTimeout(this.timer);
+    this.pending = this.info = null;
+    this.dialog.close();
+    this.lookupError = "";
+    this.feedback.textContent = "";
+    this.usage.textContent = "Checking…";
+    this.options.replaceChildren();
+  }
+
+  refresh() {
+    const inv = this.inventory;
+    if (!inv.connected || !inv.contextId) return;
+    const request = { type: "lab.vm_info", request_id: inv.requestId(), context_id: inv.contextId };
+    if (this.catalog.selected) request.path = this.catalog.selected.path;
+    clearTimeout(this.timer);
+    this.pending = request;
+    this.catalog.controls();
+    if (!inv.send(request)) return this.finish(null, "Could not reach Kerkov.");
+    this.timer = setTimeout(() => this.finish(null, "VM lookup timed out. You can still create a new copy."), 12000);
+  }
+
+  handleEvent(type, payload) {
+    if (payload.context_id !== this.inventory.contextId) return;
+    if (type === "lab.error") this.finish(null, payload.detail);
+    else if (type === "lab.vm_info" && payload.path === (this.pending.path ?? null)) this.finish(payload);
+  }
+
+  finish(info, error = "") {
+    clearTimeout(this.timer);
+    this.pending = null;
+    this.info = info;
+    this.usage.textContent = info
+      ? info.count + (info.count === 1 ? " archive · " : " archives · ") + this.size(info.bytes)
+      : "Unavailable";
+    const labels = { running: "Running", stopped: "Not running", saved: "Saved" };
+    this.options.replaceChildren(...(info?.candidates || []).map(vm =>
+      new Option(vm.address + " · " + labels[vm.state], vm.id)
+    ));
+    this.lookupError = error;
+    this.catalog.controls();
+  }
+
+  controls() {
+    const inv = this.inventory;
+    const blocked = !!this.pending || !!this.power.pending || !inv.connected || !inv.contextId || inv.busy || inv.saving;
+    this.retry.hidden = !this.lookupError || (!!this.catalog.selected && !this.catalog.browser.hidden);
+    this.retry.disabled = this.recheck.disabled = blocked;
+    this.clear.disabled = this.confirm.disabled = blocked || !this.info?.enabled || !this.info.count;
+    this.reuse.disabled = this.options.disabled = blocked || !inv.canWrite() || !!this.catalog.pending;
+  }
+
+  render(known) {
+    const info = this.info?.path === this.catalog.selected.path ? this.info : null;
+    const reuse = !known && info?.enabled && !!info.candidates.length && !this.pending;
+    this.catalog.el("reuse-panel").hidden = !reuse;
+    const archive = this.catalog.el("archive");
+    const size = info?.cached_bytes ? "Cached archive · " + this.size(info.cached_bytes) : "";
+    if (archive.textContent !== size) archive.textContent = size;
+    const hint = this.catalog.el("lookup");
+    const message = this.pending ? "Checking local VMs and downloads…" : this.lookupError || info?.detail ||
+      (info?.enabled === false ? "Automatic setup requires EXECUTION_ENABLED on the Kerkov server." : "");
+    if (hint.textContent !== message) hint.textContent = message;
+    hint.hidden = !message;
+    this.recheck.hidden = !!this.pending || !(this.lookupError || info?.detail);
+    return { reuse, cached: !!info?.cached_bytes };
+  }
+}
+
 class LabCatalog {
+  static compatibility = {
+    checking: { label: "Checking compatibility…" },
+    ready: { label: "Supported", action: "Set up & Start" },
+    stopped: { label: "Docker Desktop stopped", action: "Start Docker & set up" },
+    missing: { label: "Docker Desktop missing", action: "Install Docker & set up" },
+    unsupported: { label: "Unsupported configuration" },
+    disabled: { label: "Setup disabled" },
+    unavailable: { label: "Docker unavailable" },
+    error: { label: "Check failed" },
+  };
+
   constructor(panel, prefix, label) {
     this.panel = panel;
     this.prefix = prefix;
@@ -129,6 +251,11 @@ class LabCatalog {
     this.el("add").addEventListener("click", () => this.register());
     this.el("register").addEventListener("click", () => this.register(this.selected));
     this.setup = this.el("setup");
+    if (!this.isVM) {
+      this.checkLabel = this.el("compatibility");
+      this.recheck = this.el("recheck");
+      this.recheck.addEventListener("click", () => this.checkCompatibility());
+    }
     this.setup.addEventListener("click", () => {
       const installed = this.managedLab();
       if (installed) {
@@ -171,6 +298,7 @@ class LabCatalog {
     this.browser.hidden = !show;
     this.open.setAttribute("aria-expanded", String(show));
     this.open.textContent = show ? "Hide catalog" : this.openLabel;
+    if (this.isVM) this.panel.vm.controls();
   }
 
   tag(entry) {
@@ -183,7 +311,8 @@ class LabCatalog {
     for (const [id, link] of this.panel.power.links) {
       const item = this.panel.inventory.entries.get(id);
       const row = this.panel.rows.get(id);
-      if (row && link.managed && item?.entry.tags?.includes(tag)) return { row, item, link };
+      if (row && (link.managed || (this.isVM && link.provider === "virtualbox")) &&
+          item?.entry.tags?.includes(tag)) return { row, item, link };
     }
     return null;
   }
@@ -205,23 +334,68 @@ class LabCatalog {
     this.controls();
   }
 
-  controls() {
-    this.open.disabled = !this.connected && this.browser.hidden;
-    const disabled = !this.connected || !!this.pending;
-    const power = this.panel.power;
+  checkCompatibility() {
+    this.selected.compatibility = { state: "checking", detail: "Checking the lab configuration and local Docker engine." };
+    this.request("check", { path: this.selected.path });
+  }
+
+  renderLaunch() {
+    const { power, inventory } = this.panel;
     const installed = this.managedLab();
     const restart = installed && power.canStart(installed.link);
-    if (this.selected) {
-      this.el("setup-help").textContent = restart
-        ? "Starts the saved lab without downloading another copy. On Windows, WinGet can install a missing runtime."
-        : installed ? "Already set up for this engagement. Use My Labs to check the machine or change its power state."
-          : this.setupHelp;
+    let action = "Set up & Start";
+    let detail = this.setupHelp;
+    const adding = power.justAdded?.path === this.selected.path;
+    if (this.isVM) {
+      const { reuse, cached } = this.panel.vm.render(installed || adding);
+      if (reuse) action = "Create fresh copy";
+      if (cached) detail = "Verifies the cached archive and starts a new VirtualBox 7 VM with a separate disk. On Windows, WinGet can install VirtualBox if missing.";
+    } else {
+      const state = this.selected.compatibility?.state;
+      const check = LabCatalog.compatibility[state];
+      this.checkLabel.hidden = !!installed;
+      this.checkLabel.dataset.state = state || "";
+      const label = check?.label || "Check required";
+      if (this.checkLabel.textContent !== label) this.checkLabel.textContent = label;
+      this.recheck.hidden = !!installed || ["checking", "ready", "disabled"].includes(state);
+      this.recheck.disabled = !this.connected || !!this.pending || !!power.pending;
+      action = check?.action;
+      detail = this.selected.compatibility?.detail || "";
     }
-    this.setup.disabled = disabled || !!power.pending || !this.panel.inventory.canWrite() || !this.selected ||
+    if (installed) {
+      action = restart ? "Start" : "View in My Labs";
+      detail = restart ? "Starts the saved lab without downloading another copy. On Windows, WinGet can install a missing runtime."
+        : "Already set up for this engagement. Use My Labs to check the machine or change its power state.";
+    }
+    const help = this.el("setup-help");
+    if (help.textContent !== detail) help.textContent = detail;
+    this.setup.hidden = !action;
+    this.setup.disabled = !action || adding || !!this.pending || !!power.pending || !inventory.canWrite() ||
+      (this.isVM && !installed && (!!this.panel.vm.pending || this.panel.vm.info?.enabled === false)) ||
       !!(restart && (!power.enabled || power.transitions.has(installed.item.id) ||
-        this.panel.inventory.editing?.entryId === installed.item.id));
-    this.setup.textContent = restart ? "Start" : installed ? "View in My Labs" :
-      power.pending?.selection?.path === this.selected?.path && this.selected ? "Setting up…" : "Set up & Start";
+        inventory.editing?.entryId === installed.item.id));
+    this.setup.textContent = power.pending?.action === "setup" && power.pending.selection.path === this.selected.path
+      ? "Setting up…" : action || "";
+  }
+
+  controls() {
+    this.open.disabled = !this.connected && this.browser.hidden;
+    const disabled = !this.connected || (!!this.pending && this.pending.type !== "vulhub.check");
+    if (this.isVM) this.panel.vm.controls();
+    if (this.selected) this.renderLaunch();
+    const { power } = this.panel;
+    const failed = power.failedSetup;
+    if (failed?.request.source === this.key) {
+      const check = LabCatalog.compatibility[failed.selection.compatibility?.state];
+      const expired = this.isVM
+        ? !this.results.entries.some(entry => entry.path === failed.request.path) ||
+          (this.selected && this.selected.path !== failed.request.path) || this.panel.vm.info?.enabled === false ||
+          !!this.managedLab()
+        : !this.results.entries.includes(failed.selection) || !check?.action;
+      const checking = !!this.pending || (this.isVM && !!this.panel.vm.pending);
+      power.retry.hidden = expired || checking;
+      power.retryHint.hidden = !expired || checking;
+    }
     this.el("search").querySelector("button").disabled = disabled;
     this.el("prev").disabled = disabled || !(this.results?.page > 1);
     this.el("next").disabled = disabled || !this.results?.has_next;
@@ -229,6 +403,7 @@ class LabCatalog {
   }
 
   search(page = 1) {
+    if (this.pending?.type === "vulhub.check") this.showList();
     const query = this.query.value.trim();
     this.request("search", { query, page: query === this.results?.query ? page : 1 });
   }
@@ -238,14 +413,18 @@ class LabCatalog {
     const { send, requestId } = this.panel.inventory;
     this.pending = { type: this.key + "." + action, request_id: requestId(), ...params };
     this.requestFocus = this.browser.contains(document.activeElement) ? document.activeElement : null;
-    this.status.textContent = "Loading " + this.label + "…";
+    this.status.textContent = action === "check" ? "" : "Loading " + this.label + "…";
     this.controls();
     if (!send(this.pending)) return this.finish("Unable to reach the console. Try again.");
-    this.timer = setTimeout(() => this.finish(this.label + " did not respond. Try again."), 16000);
+    this.timer = setTimeout(() => this.finish(this.label + " did not respond. Try again."), action === "check" ? 32000 : 16000);
   }
 
   finish(message) {
     clearTimeout(this.timer);
+    if (this.pending?.type === "vulhub.check" && message) {
+      this.selected.compatibility = { state: "error", detail: message };
+      message = "";
+    }
     this.pending = null;
     this.status.textContent = message;
     this.controls();
@@ -263,6 +442,10 @@ class LabCatalog {
     const request = this.pending;
     if (!request || payload.request_id !== request.request_id) return;
     if (event === "error") return this.finish(payload.detail);
+    if (event === "compatibility" && request.type === "vulhub.check" && request.path === payload.path) {
+      this.selected.compatibility = payload;
+      return this.finish("");
+    }
     if (event === "results" && request.type === this.key + ".search") {
       this.results = { ...request, ...payload };
       this.finish("");
@@ -274,6 +457,9 @@ class LabCatalog {
   }
 
   showList() {
+    this.selected = null;
+    if (this.isVM) this.panel.vm.controls();
+    if (this.pending?.type === "vulhub.check") this.finish("");
     this.el("detail").hidden = true;
     this.el("list").hidden = false;
     if (this.pending) return;
@@ -318,7 +504,9 @@ class LabCatalog {
     const size = this.isVM && entry.files.find(file => file["File size"])?.["File size"];
     this.setupHelp = this.isVM
       ? "Downloads and starts this third-party VM" + (size ? " (" + size + ")" : "") + " in VirtualBox 7. On Windows, WinGet installs VirtualBox if missing. Review any Windows prompts."
-      : "Downloads and starts a supported single-image lab without publishing host ports. On Windows, Kerkov opens Docker Desktop or installs it with WinGet if missing. Review any Windows prompts.";
+      : "";
+    if (this.isVM) this.panel.vm.refresh();
+    else if (!this.managedLab()) this.checkCompatibility();
     this.controls();
     const fields = this.el("fields");
     fields.replaceChildren();

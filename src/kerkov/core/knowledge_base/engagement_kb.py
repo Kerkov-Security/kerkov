@@ -65,8 +65,9 @@ from kerkov.core.private_files import prepare_private_data_dir
 
 logger = get_logger("EngagementKB")
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 _LAB_PROVIDERS = {"vulhub": "docker", "vulnhub": "virtualbox"}
+VULNHUB_TAG = re.compile(r"vulnhub:[1-9][0-9]{0,8}")
 
 # Keeps IPs, ports, paths, hashes and CVE ids intact as phrase queries; drops
 # the punctuation that would otherwise be read as FTS5 operator syntax.
@@ -158,7 +159,8 @@ _SCHEMA = (
     CREATE TABLE IF NOT EXISTS lab_bindings (
         entry_id    INTEGER PRIMARY KEY,
         provider    TEXT NOT NULL,
-        machine_ids TEXT NOT NULL
+        machine_ids TEXT NOT NULL,
+        linked_vm   TEXT
     )
     """,
     # Ownership never comes from resource tags, a model, or browser input.
@@ -253,6 +255,15 @@ def lab_provider(entry: Dict[str, Any]) -> Optional[str]:
     """Identify a saved lab only when its catalog tags are unambiguous."""
     sources = _LAB_PROVIDERS.keys() & _lab_tags(entry)
     return _LAB_PROVIDERS[sources.pop()] if len(sources) == 1 else None
+
+
+def vm_release_tag(entry: Dict[str, Any]) -> Optional[str]:
+    """Return a single, unambiguous VulnHub release tag."""
+    tags = _lab_tags(entry)
+    if len(tags) != 2 or "vulnhub" not in tags:
+        return None
+    tag = (tags - {"vulnhub"}).pop()
+    return tag if VULNHUB_TAG.fullmatch(tag) else None
 
 
 def _retire_changed_lab(
@@ -410,6 +421,9 @@ class EngagementKnowledgeBase:
             columns = conn.execute("PRAGMA table_info(lab_installations)")
             if "vm_removal" not in {row[1] for row in columns}:
                 conn.execute("ALTER TABLE lab_installations ADD COLUMN vm_removal TEXT")
+            columns = conn.execute("PRAGMA table_info(lab_bindings)")
+            if "linked_vm" not in {row[1] for row in columns}:
+                conn.execute("ALTER TABLE lab_bindings ADD COLUMN linked_vm TEXT")
             if version < 4:
                 self._canonicalize_url_resources(conn)
             conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
@@ -1549,6 +1563,7 @@ class EngagementKnowledgeBase:
         expected_updated_at: Optional[str] = None,
         create_only: bool = False,
         managed_lab: Optional[Tuple[str, str, str]] = None,
+        linked_vm: Optional[str] = None,
     ) -> int:
         """Atomically save an inventory resource, replacing an edited row.
 
@@ -1568,6 +1583,19 @@ class EngagementKnowledgeBase:
             or managed_lab[0] not in _lab_tags(payload)
         ):
             raise ValueError("Invalid lab setup.")
+        if linked_vm is not None:
+            from kerkov.core.lab_setup import Instance
+
+            if (
+                not create_only
+                or managed_lab is not None
+                or section != LedgerSection.TARGETS
+                or payload.get("kind") != "ip"
+                or not vm_release_tag(payload)
+                or not isinstance(linked_vm, str)
+                or payload.get("value") != Instance(linked_vm).address
+            ):
+                raise ValueError("Invalid lab link.")
 
         def _save() -> int:
             with self._lock:
@@ -1607,14 +1635,11 @@ class EngagementKnowledgeBase:
                         raise ValueError(
                             f"This {role} already exists. Edit the existing entry instead."
                         )
-                    if (
-                        managed_lab
-                        and conn.execute(
-                            "SELECT 1 FROM ledger_entries WHERE section IN ('assets', 'targets') "
-                            "AND dedup_key = ?",
-                            (dedup_key,),
-                        ).fetchone()
-                    ):
+                    if (managed_lab or linked_vm is not None) and conn.execute(
+                        "SELECT 1 FROM ledger_entries WHERE section IN ('assets', 'targets') "
+                        "AND dedup_key = ?",
+                        (dedup_key,),
+                    ).fetchone():
                         raise ValueError("The reserved lab address is already in use.")
                     if (
                         old is not None
@@ -1708,13 +1733,21 @@ class EngagementKnowledgeBase:
                         ),
                     )
                     result_id = int(cursor.lastrowid or 0)
-                    if managed_lab:
-                        tag, token, machine = managed_lab
+                    if managed_lab or linked_vm is not None:
+                        machine = managed_lab[2] if managed_lab else linked_vm
                         conn.execute(
-                            "INSERT INTO lab_bindings (entry_id, provider, machine_ids) "
-                            "VALUES (?, ?, ?)",
-                            (result_id, lab_provider(payload), json.dumps([machine])),
+                            "INSERT INTO lab_bindings "
+                            "(entry_id, provider, machine_ids, linked_vm) "
+                            "VALUES (?, ?, ?, ?)",
+                            (
+                                result_id,
+                                lab_provider(payload),
+                                json.dumps([machine]),
+                                linked_vm,
+                            ),
                         )
+                    if managed_lab:
+                        tag, token, _ = managed_lab
                         conn.execute(
                             "INSERT INTO lab_installations (entry_id, catalog_tag, token) "
                             "VALUES (?, ?, ?)",
@@ -1741,6 +1774,22 @@ class EngagementKnowledgeBase:
                     .fetchall()
                 )
                 return {row[0]: LabInstallation(*row[1:]) for row in rows}
+
+        return await asyncio.to_thread(_read)
+
+    async def reused_vms(self) -> Dict[int, str]:
+        """Return non-owning VM links that still require managed power checks."""
+
+        def _read() -> Dict[int, str]:
+            with self._lock:
+                rows = self._connect().execute(
+                    "SELECT b.entry_id, b.linked_vm FROM lab_bindings b "
+                    "JOIN ledger_entries l ON l.id = b.entry_id "
+                    "WHERE l.engagement_id = ? AND l.section IN ('assets', 'targets') "
+                    "AND b.provider = 'virtualbox' AND b.linked_vm IS NOT NULL",
+                    (self.root_engagement_id,),
+                )
+                return {row[0]: row[1] for row in rows}
 
         return await asyncio.to_thread(_read)
 

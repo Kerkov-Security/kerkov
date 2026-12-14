@@ -7,8 +7,9 @@ from uuid import UUID
 
 import pytest
 
-from kerkov.core import lab_setup
+from kerkov.core import lab_images, lab_setup
 from kerkov.core.docker_command import CommandResult
+from kerkov.core.lab_images import DockerImage
 from kerkov.core.lab_power import LabPowerError, MissingRuntime
 from kerkov.core.lab_setup import Instance, LabRuntime
 from kerkov.core.vulhub.catalog import Lab
@@ -31,7 +32,9 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(lab_setup, "uuid4", lambda: UUID(LAB.token))
     monkeypatch.setenv("DOCKER_HOST", SOCKET)
     monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
-    monkeypatch.setattr(lab_setup, "docker_image", AsyncMock(return_value=IMAGE))
+    monkeypatch.setattr(
+        lab_setup, "docker_image", AsyncMock(return_value=DockerImage(IMAGE))
+    )
     monkeypatch.setattr(
         lab_setup, "vm_mirror", AsyncMock(return_value=("mirror", "sha1", "a" * 40))
     )
@@ -85,10 +88,31 @@ def test_container_uses_local_daemon_an_internal_network_and_no_published_ports(
     assert commands[5][-2:] == ["start", CID]
 
 
+def test_container_sets_only_the_validated_timezone_on_creation(monkeypatch):
+    manifest = b"""services:
+  app:
+    image: vulhub/demo:example
+    environment:
+      - TZ=Asia/Shanghai
+    ports: ["8080:80"]
+"""
+    monkeypatch.setattr(lab_setup, "docker_image", lab_images.docker_image)
+    monkeypatch.setattr(lab_images, "fetch_catalog", AsyncMock(return_value=manifest))
+    host = _host("20.10", IMAGE, DIGEST, NET, CID, "", "true " + LAB.address)
+    asyncio.run(_setup(host, APP))
+    commands = _commands(host)
+    assert [cmd for cmd in commands if "--env" in cmd] == [commands[4]]
+    create = commands[4]
+    assert create[-3:] == ["--env", "TZ=Asia/Shanghai", DIGEST]
+    assert create.count("--env") == 1
+    assert "--internal" in commands[3] and "--publish" not in create
+    assert "no-new-privileges=true" in create
+
+
 @pytest.mark.parametrize("jdk", [True, False])
 def test_activemq_uses_init_and_only_adjusts_the_affected_jdk(jdk):
     image = "docker.io/vulhub/activemq:5.17.3"
-    lab_setup.docker_image.return_value = image
+    lab_setup.docker_image.return_value = DockerImage(image)
     info = DIGEST + (" jdk11.0.16" if jdk else "")
     host = _host("29", image, info, NET, CID, "", "true " + LAB.address)
     asyncio.run(_setup(host, APP))

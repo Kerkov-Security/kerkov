@@ -128,9 +128,25 @@ Browser-to-server messages currently include:
   If a refresh fails, the server uses the last valid index and waits a minute
   before retrying on a new request. Searches keep query text on the server.
   Replies use `vulhub.results` or `vulhub.error`.
-  Both catalogs echo valid request IDs, allow one pending lookup per source
-  and cancel pending work on disconnect. Reads bypass the turn lock and stay
-  outside the engagement transcript.
+- `vulhub.check` accepts a path from the connection's latest search results.
+  With execution enabled, it validates the public Compose file and probes the
+  local Docker version only for supported configurations. It never opens
+  Docker Desktop, installs software or pulls an image. `vulhub.compatibility`
+  returns the path, state and detail. Temporary catalog failures use
+  `vulhub.error`. A newer check or a new results page cancels a pending check.
+  Both catalogs echo valid request IDs and cancel pending work on disconnect.
+  Catalog reads bypass the turn lock and stay outside the engagement transcript.
+- `lab.vm_info` reports shared archive usage. An optional previously displayed
+  VulnHub release adds its cached size and matching local VM candidates.
+  Reads are separate from power requests. New selections and engagement
+  retirement cancel pending lookups. With execution disabled the server
+  skips machine discovery.
+- `lab.reuse` rechecks a previously offered VM against the release and its
+  owner's local records before saving a target and non-owning binding in
+  one transaction. Start and Stop still verify the managed machine. Only
+  the owner has Remove. `lab.cache_clear` requires explicit confirmation
+  and clears the shared archive cache. Both actions require execution and
+  run under the existing lab control and session locks.
 - `lab.status` reads the power states of linked machines and `lab.options` lists
   local choices for a saved entry. `lab.link`, `lab.unlink`, `lab.start` and
   `lab.stop` run under the session lock and reply with `lab.done` or `lab.error`.
@@ -140,7 +156,8 @@ Browser-to-server messages currently include:
   running. The connection accepts one lab control request at a time and cancels
   outstanding work on disconnect. The controls never submit a conversation turn.
 - `lab.setup` takes a catalog key and a path from this connection's displayed
-  results or release cache. The server resolves download sources, runtime
+  results or release cache. It revalidates container manifests independently
+  of the compatibility check. The server resolves download sources, runtime
   arguments, names and addresses. It reports `lab.progress` until `lab.done`
   or `lab.error`. A matching `lab.cancel` cancels preparation. The session lock
   serializes changes. The inventory target, link and private ownership record

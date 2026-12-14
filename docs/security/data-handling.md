@@ -20,6 +20,7 @@ All paths are defaults; the environment variables in parentheses override them.
 | Session logs | `~/.kerkov/logs/kerkov_<timestamp>.log`, newest 20 kept (`KERKOV_LOGGING_DIR`) |
 | MCP server stderr | `~/.kerkov/logs/mcp/<server>.log` (`KERKOV_LOGGING_DIR`) |
 | CVE cache | `~/.kerkov/cache/intel` (`INTEL_CACHE_DIR`) |
+| VulnHub download cache | `~/.kerkov/cache/vulnhub/<release-id>/` (original VM archives and release metadata, shared by engagements) |
 | Approval overrides | `~/.kerkov/approvals.yaml` (`USER_APPROVALS_PATH`) |
 | OpenGrep binary | `~/.kerkov/tools/opengrep/` |
 | Managed SearXNG config | `~/.kerkov/searxng/` |
@@ -77,9 +78,11 @@ Kerkov also contacts the network when you use these features.
   to `www.vulnhub.com` from the terminal or the web server. For Vulhub
   container labs, the server fetches the public index from
   `raw.githubusercontent.com` and keeps search terms on the Kerkov server.
+  With execution enabled, opening a new container lab's details sends the
+  selected catalog path to the same host for a compatibility check.
 - **Set up & Start** contacts VulnHub and its HTTPS download mirror
-  `download.vulnhub.com` for eligible VMs. For container labs Kerkov reads
-  the selected public manifest from `raw.githubusercontent.com` and asks
+  `download.vulnhub.com` for eligible VMs. For container labs Kerkov fetches
+  the public manifest again from `raw.githubusercontent.com` and asks
   the local Docker daemon to pull the selected Vulhub image from Docker Hub.
   Browsing alone does not download or run these images.
 - **Docker image pulls** also happen the first time Kerkov manages OWASP ZAP
@@ -107,8 +110,16 @@ use the server user's permissions and send no machine data to either catalog.
 For automatic setup, the engagement database also holds a private ownership
 record. The lab's name, address and progress are visible in inventory and
 can appear in model context. Docker stores its own images and volumes.
-VirtualBox disk files live under `~/.kerkov/labs/` on the server. Downloads
-use a temporary directory. Closing a tab or deleting an engagement does not
+VirtualBox disk files live under `~/.kerkov/labs/` on the server. Extraction
+uses a temporary directory. **Clear cache** removes cached downloads across
+engagements and leaves installed disks alone.
+
+Opening a VM release can read matching installation and binding records from
+other local engagement databases and check VirtualBox ownership. The picker
+shows the machine's reserved address and power state. Reuse shares the actual
+VM, including changes inside the guest. The new engagement gets a link and
+its own inventory entry. The original engagement retains removal rights.
+Closing a tab or deleting an engagement does not
 uninstall a running lab. Use **Stop** and **Remove** before retiring its
 engagement.
 

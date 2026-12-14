@@ -15,11 +15,32 @@
   <div id="{{ prefix }}-detail" hidden>
     <button class="inventory-link" id="{{ prefix }}-back">← Back to results</button>
     <h3 id="{{ prefix }}-name" tabindex="-1"></h3>
+    {% if source == "VulnHub" %}
+      <div id="vh-reuse-panel" class="lab-launch" hidden>
+        <div>
+          <strong>Existing VirtualBox VM</strong>
+          <p id="vh-reuse-help">Link without starting the VM. All linked engagements share its disk and power state. Only the original engagement can remove it.</p>
+        </div>
+        <select id="vh-candidates" aria-label="VM address and power state"></select>
+        <button type="button" class="inventory-button inventory-primary" id="vh-reuse" aria-describedby="vh-reuse-help" disabled>Use existing VM</button>
+      </div>
+    {% endif %}
     <div class="lab-launch">
-      <div>
+      <div role="status" aria-atomic="true">
         <strong>{% if source == "VulnHub" %}VirtualBox{% else %}Docker{% endif %} · Private network</strong>
+        {% if source == "Vulhub" %}
+          <span class="lab-setup-state" id="vl-compatibility" hidden></span>
+        {% else %}
+          <span id="vh-archive"></span>
+          <p id="vh-lookup" hidden></p>
+        {% endif %}
         <p id="{{ prefix }}-setup-help"></p>
       </div>
+      {% if source == "Vulhub" %}
+        <button type="button" class="inventory-button" id="vl-recheck" hidden>Check again</button>
+      {% else %}
+        <button type="button" class="inventory-button" id="vh-recheck" hidden>Retry lookup</button>
+      {% endif %}
       <button type="button" class="inventory-button inventory-primary" id="{{ prefix }}-setup"
               aria-describedby="{{ prefix }}-setup-help" disabled>Set up &amp; Start</button>
     </div>

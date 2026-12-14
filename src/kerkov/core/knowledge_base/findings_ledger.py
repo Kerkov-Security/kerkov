@@ -180,6 +180,7 @@ class FindingsLedger:
         expected_updated_at: Optional[str] = None,
         create_only: bool = False,
         managed_lab: Optional[tuple[str, str, str]] = None,
+        linked_vm: Optional[str] = None,
     ) -> int:
         """Save an inventory resource, optionally refusing an existing identity."""
         if section not in RESOURCE_SECTIONS:
@@ -194,6 +195,7 @@ class FindingsLedger:
             expected_updated_at=expected_updated_at,
             create_only=create_only,
             managed_lab=managed_lab,
+            linked_vm=linked_vm,
         )
 
     async def remove(

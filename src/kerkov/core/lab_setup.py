@@ -119,9 +119,8 @@ class LabRuntime(LabPower):
 
     async def _docker_engine(self, report: Progress) -> list[str]:
         prefix = await self.local_docker()
-        probe = [*prefix, "version", "--format", "{{.Server.Version}}"]
         try:
-            await self._run(*probe)
+            await self.check_docker(prefix)
             return prefix
         except DesktopStopped:
             report("Opening Docker Desktop. Complete any first-run prompts on Windows…")
@@ -131,7 +130,7 @@ class LabRuntime(LabPower):
                 while True:
                     await asyncio.sleep(2)
                     try:
-                        await self._run(*probe)
+                        await self.check_docker(prefix)
                         return prefix
                     except LabPowerError:
                         # The pipe can exist before the engine accepts requests.
@@ -214,8 +213,12 @@ class LabRuntime(LabPower):
         image = await docker_image(entry)
         prefix = await self._ready_docker(report)
         report("Pulling the lab image into Docker…")
-        await self._run(*prefix, "image", "pull", "--quiet", image, timeout=900)
-        digest, options = await self._inspect_image(prefix, image)
+        await self._run(
+            *prefix, "image", "pull", "--quiet", image.reference, timeout=900
+        )
+        digest, options = await self._inspect_image(prefix, image.reference)
+        if image.timezone is not None:
+            options.extend(["--env", f"TZ={image.timezone}"])
         report("Creating an internal network and starting the container…")
         network = ident = ""
         try:
@@ -404,7 +407,7 @@ class LabRuntime(LabPower):
         registered = dhcp = started = False
         try:
             with TemporaryDirectory(dir=root) as staging:
-                disk = await vm_disk(mirror, Path(staging), report)
+                disk = await vm_disk(entry, mirror, Path(staging), report)
                 report("Creating an isolated VirtualBox VM…")
                 async with self._creating(
                     VBOX,

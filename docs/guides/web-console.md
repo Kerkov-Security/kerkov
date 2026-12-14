@@ -209,28 +209,42 @@ Browsing leaves the machines alone and does not change the CTF objective.
 
 ### Set up and start a new lab
 
-Choose **Browse machines** or **Browse labs**, open an entry, then click
-**Set up & Start**. This downloads and runs third-party software on the
+Choose **Browse machines** or **Browse labs** and open an entry. For a new
+container lab, Kerkov checks the configuration and Docker availability
+before offering setup. If the check fails, choose **Check again** to retry
+without starting anything. If the configuration is unsupported, the page
+explains why. You can still [register an existing lab](#my-labs).
+
+Choose **Set up & Start** to download and run third-party software on the
 computer hosting Kerkov. Only run images you trust. Use a dedicated lab
 host with adequate disk space. The server needs `KB_ENABLED` and
 `EXECUTION_ENABLED`.
 
-On Windows, **Set up & Start** checks for VirtualBox or Docker Desktop.
-If the required program is missing, Kerkov opens WinGet for the matching
-package (`Oracle.VirtualBox` or `Docker.DockerDesktop`). Review any installer,
+On Windows, **Start Docker & set up** opens Docker Desktop if it is closed
+and waits up to two minutes for the local engine. If Docker Desktop is
+missing, **Install Docker & set up** opens WinGet for `Docker.DockerDesktop`.
+VM setup also uses WinGet for a missing `Oracle.VirtualBox`. Review any installer,
 license and administrator prompts on the computer running Kerkov. Kerkov
 checks the installed program and continues automatically. If Windows
-requires a restart, restart and choose **Set up & Start** again. If Docker
-Desktop is closed, Kerkov opens it and waits up to two minutes for the
-local engine. On other hosts, or if WinGet is unavailable, install the
-runtime first.
+requires a restart, restart and retry setup. On other hosts, or if WinGet
+is unavailable, install the runtime first.
 
-Kerkov shows progress and offers **Cancel setup** while preparing the lab.
-Keep the tab connected. After startup, the lab appears in **My Labs** with
-its private IP, power controls and **Map ↗**. Kerkov creates and links the
-inventory target automatically. An open manual draft stays intact. **Resume
-draft** brings it back into view. If you cancel while VirtualBox is cloning
-a disk, Kerkov waits for the copy to finish before removing the partial lab.
+The server uses the local Docker connection selected in its own environment.
+Windows Python normally uses a named pipe. Linux Python in WSL normally uses
+a Unix socket. With Docker Desktop's WSL integration, both can reach the same
+engine. Opening the console in another browser does not change that connection.
+
+Keep the tab connected. **My Labs** shows setup progress and offers
+**Cancel setup**. If setup fails, read the reason and choose **Retry setup**.
+If the search results have changed, reopen the entry to check it again.
+The message stays in this session until you dismiss it, replace it with
+a new attempt or switch engagements. Only successful setup adds the target
+to the inventory and network map. Its row in **My Labs** shows the private
+IP, power controls and **Map ↗**.
+
+An open manual draft stays intact. **Resume draft** brings it back into
+view. If you cancel while VirtualBox is cloning a disk, Kerkov waits for
+the copy to finish before removing the partial lab.
 Canceling lab setup leaves any installed runtime in place. Check for a
 separate Windows installer window if you cancel during installation.
 
@@ -246,12 +260,14 @@ separate Windows installer window if you cancel during installation.
   Check the guest console in VirtualBox to confirm that the OS finished
   booting. A VM that needs special firmware, drivers or network settings may
   need manual setup.
-- **Docker** supports single-service Vulhub entries with a prebuilt
-  `vulhub/` image and no required custom configuration. Kerkov creates an
-  internal bridge, starts the container with no published ports and checks
-  the assigned IP. It does not run downloaded Compose files or use their
-  port mappings. Builds, mounts and multi-service definitions require manual
-  setup. For the Vulhub ActiveMQ 5.17.3 image, Kerkov uses Docker's init
+- **Docker** supports one service with a prebuilt `vulhub/` image identified
+  by a tag or digest. Setup reads and validates the manifest again. It
+  allows a single literal time zone such as `TZ=Asia/Shanghai` or `TZ: UTC`
+  and rejects variable substitution, other environment settings, builds
+  and mounts. Kerkov creates an internal bridge, starts the container with
+  no published ports and checks the assigned IP. It never runs the Compose
+  file or applies its port mappings.
+  For the Vulhub ActiveMQ 5.17.3 image, Kerkov uses Docker's init
   process to forward shutdown signals. When the image includes OpenJDK
   11.0.16, Kerkov also sets JVM sizing explicitly to work around a startup
   failure on some cgroup v2 hosts. Docker still enforces 2 CPUs and 2 GiB RAM.
@@ -294,6 +310,36 @@ setting and any published file sizes and checksums. **View on VulnHub** opens
 the original page, which may include spoilers. Kerkov leaves walkthroughs
 and release descriptions out of the console.
 
+#### Reuse a VM or create a fresh copy
+
+Opening a release checks for local VMs that Kerkov created for that release
+in other engagements. If there are several, select one by its private IP and
+power state.
+
+- **Use existing VM** links the selected machine to this engagement without
+  downloading anything or changing its power state. Both engagements share
+  the same disk and power controls. Changes in the guest are visible to
+  anyone using that VM. **Unlink** drops this connection. Only the original
+  engagement can remove the VM, which would leave other links unavailable.
+- **Create fresh copy** builds a separate VM with its own writable disk.
+  If there are no existing machines, **Set up & Start** creates the first
+  one. An engagement that already has this release linked can use its
+  **My Labs** controls.
+
+#### VM download cache
+
+Kerkov keeps the original OVA or ZIP under
+`~/.kerkov/cache/vulnhub/<release-id>/` for other engagements on the same
+server account. Setup checks the online release details, then verifies the
+cached archive against the published checksum before extracting it. A missing
+or mismatched archive requires another download. Existing VM disks under
+`~/.kerkov/labs/` can contain changes, so they never seed a fresh copy.
+
+**VM download cache** shows the archive count and disk usage.
+**Clear cache** asks for confirmation and removes the shared downloads and
+metadata. Installed machines, saved states and inventory records remain intact.
+If setup is using the cache, wait for it to finish before clearing it.
+
 Browsing sends search text and page or entry requests to
 [www.vulnhub.com](https://www.vulnhub.com/) from the Kerkov server. Avoid
 including private engagement details in searches. Browsing requires no token.
@@ -310,6 +356,11 @@ lab's directory in a new tab. Some labs have no listed CVE. Kerkov fetches the p
 from GitHub and caches the metadata for 15 minutes per connection. If a refresh
 fails, Kerkov keeps the previous index and retries on the first search after a
 minute. Search terms stay on the Kerkov server.
+
+With execution enabled, opening a new lab's details sends its catalog
+path to GitHub to fetch the public Compose file. If the file passes
+validation, Kerkov checks the local Docker engine version. The check
+never installs software, starts Docker Desktop or pulls a container image.
 
 ### My Labs
 

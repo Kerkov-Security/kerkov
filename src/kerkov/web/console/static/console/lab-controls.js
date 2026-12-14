@@ -6,10 +6,16 @@ class LabControls {
     this.links = new Map();
     this.transitions = new Map();
     this.status = document.getElementById("lab-power-status");
+    this.saved = document.getElementById("vh-saved");
     this.operation = document.getElementById("lab-operation");
     this.abort = document.getElementById("lab-setup-cancel");
+    this.retry = document.getElementById("lab-retry");
+    this.retryHint = document.getElementById("lab-retry-hint");
+    this.retry.addEventListener("click", () => {
+      if (this.failedSetup && !this.retry.hidden) this.setup(this.failedSetup.request.source, this.failedSetup.selection);
+    });
     this.dismiss = document.getElementById("lab-dismiss");
-    this.dismiss.addEventListener("click", () => { this.operation.hidden = true; });
+    this.dismiss.addEventListener("click", () => this.clearNotice());
     this.abort.addEventListener("click", () => {
       if (this.pending?.action !== "setup" && !this.pending?.preparing) return;
       const { request_id, context_id } = this.pending.request;
@@ -47,6 +53,8 @@ class LabControls {
   get mutating() {
     return !!this.pending && !["status", "options"].includes(this.pending.action);
   }
+
+  get vm() { return this.inventory.provingGround.vm; }
 
   bind(row, id) {
     for (const button of row.querySelectorAll("[data-lab]")) {
@@ -93,8 +101,8 @@ class LabControls {
     this.status.textContent = "";
     this.picker.close();
     this.removal.close();
-    this.operation.hidden = true;
-    this.setupEntryId = null;
+    this.vm.reset();
+    this.clearNotice();
     this.justAdded = null;
     this.options.replaceChildren();
   }
@@ -104,6 +112,7 @@ class LabControls {
       this.reset();
       this.context = this.inventory.contextId;
     }
+    this.updateList();
     if (!this.rows.size) {
       this.revision = null;
       this.links.clear();
@@ -113,8 +122,8 @@ class LabControls {
       if (this.removal.open) this.removal.close();
       return;
     }
-    if (this.justAdded && this.rows.has(this.justAdded)) {
-      if (this.inventory.view === "proving-ground") this.rows.get(this.justAdded).scrollIntoView({ block: "nearest" });
+    if (this.justAdded && this.rows.has(this.justAdded.id)) {
+      if (this.inventory.view === "proving-ground") this.rows.get(this.justAdded.id).scrollIntoView({ block: "nearest" });
       this.justAdded = null;
     }
     const revision = JSON.stringify(Array.from(this.rows.keys(), id => [id, this.inventory.entries.get(id).updated_at]));
@@ -132,6 +141,7 @@ class LabControls {
       this.context = null;
     }
     this.refreshButton.disabled = blocked || !!this.pending;
+    this.retry.disabled = blocked || !!this.pending;
     for (const [id, row] of this.rows) {
       for (const button of row.querySelectorAll("[data-lab]")) {
         const draft = this.inventory.editing;
@@ -154,14 +164,32 @@ class LabControls {
     }
   }
 
-  notice(name, message, state, setupEntryId = null) {
+  updateList() {
+    this.saved.hidden = !this.rows.size && this.operation.hidden;
+    this.refreshButton.hidden = !this.rows.size;
+    this.saved.querySelector(".inventory-sync").hidden = !this.rows.size;
+  }
+
+  clearNotice() {
+    this.operation.hidden = true;
+    this.setupEntryId = this.failedSetup = null;
+    this.updateList();
+  }
+
+  notice(name, message, state, { entryId = null, failedSetup = null } = {}) {
     const wasHidden = this.operation.hidden;
-    this.setupEntryId = setupEntryId;
+    this.setupEntryId = entryId;
+    this.failedSetup = failedSetup;
     this.operation.hidden = false;
+    this.updateList();
     this.operation.dataset.state = state;
     this.abort.hidden = state !== "pending";
-    this.dismiss.hidden = state === "pending";
+    this.retry.hidden = !failedSetup;
+    this.retryHint.hidden = true;
+    this.dismiss.hidden = state === "pending" || state === "linking";
     document.getElementById("lab-operation-name").textContent = name;
+    const labels = { pending: "Setting up", linking: "Linking", done: "Complete", canceled: "Canceled", error: "Failed" };
+    document.getElementById("lab-operation-state").textContent = labels[state];
     document.getElementById("lab-operation-detail").textContent = message;
     if ((wasHidden || state === "error") && this.inventory.view === "proving-ground") {
       this.operation.scrollIntoView({ block: "nearest" });
@@ -171,6 +199,7 @@ class LabControls {
   setup(source, selection) {
     const inv = this.inventory;
     if (this.pending || !inv.canWrite()) return;
+    if (source === "vulnhub") this.vm.feedback.textContent = "";
     this.abort.disabled = false;
     const request = {
       type: "lab.setup", request_id: inv.requestId(), context_id: inv.contextId,
@@ -182,6 +211,25 @@ class LabControls {
     inv.onPendingChange();
     if (!inv.send(request)) return this.fail("Could not reach the console. Reconnect and retry.");
     this.timer = setTimeout(() => this.fail("Setup timed out. Refresh My Labs before trying again."), 1810000);
+  }
+
+  requestVM(action, selection, id) {
+    const inv = this.inventory;
+    if (this.pending || this.vm.pending || !inv.connected || !inv.contextId || inv.busy || inv.saving ||
+        !this.vm.info?.enabled) return;
+    const request = { type: "lab." + action, request_id: inv.requestId(), context_id: inv.contextId };
+    if (action === "cache_clear") {
+      request.confirmed = true;
+      this.vm.feedback.textContent = "Clearing cached archives…";
+    } else {
+      if (!inv.canWrite()) return;
+      request.path = selection.path;
+      request.id = id;
+      this.notice(selection.name, "Adding this VM to My Labs without changing its power state…", "linking");
+      this.operation.focus();
+    }
+    this.pending = { action, selection, request };
+    this.sendRequest();
   }
 
   request(action, item, ids, quiet = false) {
@@ -198,8 +246,7 @@ class LabControls {
     }
     this.pending = { action, item, request, revision: this.revision };
     if (item && item.id === this.setupEntryId && ["start", "stop", "remove"].includes(action)) {
-      this.operation.hidden = true;
-      this.setupEntryId = null;
+      this.clearNotice();
     }
     const messages = {
       options: "Looking for local machines…", start: "Starting lab…", stop: "Stopping lab…",
@@ -207,15 +254,22 @@ class LabControls {
       remove: "Removing lab…",
     };
     if (!quiet && (!this.transitions.size || action !== "status")) this.status.textContent = messages[action];
+    this.sendRequest();
+  }
+
+  sendRequest() {
+    const inv = this.inventory;
+    const { action, request } = this.pending;
     inv.onPendingChange();
     if (!inv.send(request)) return this.fail("Could not reach the console. Reconnect and refresh status.");
     this.timer = setTimeout(() => this.fail("No response. Refresh status before retrying."),
       action === "start" ? 1810000 : 65000);
   }
 
-  fail(detail) {
+  fail(detail, canceled = false) {
     clearTimeout(this.timer);
-    const { item, action, selection, preparing } = this.pending;
+    const pending = this.pending;
+    const { item, action, selection, preparing } = pending;
     if (action === "status") {
       this.enabled = null;
       this.transitions.clear();
@@ -226,21 +280,26 @@ class LabControls {
     }
     this.pending = null;
     this.schedulePoll();
-    if (action === "setup") this.notice(selection.name, detail, "error");
+    const state = canceled ? "canceled" : "error";
+    if (action === "cache_clear") this.vm.feedback.textContent = detail;
+    else if (action === "reuse") this.notice(selection.name, detail, state);
+    else if (action === "setup") this.notice(selection.name, detail, state, { failedSetup: pending });
     else if (preparing || action === "remove") {
       this.status.textContent = "";
-      this.notice(item.entry.name || item.entry.value, detail, "error");
+      this.notice(item.entry.name || item.entry.value, detail, state);
       if (action === "remove") this.refresh(true);
     } else this.status.textContent = detail;
+    if (action === "reuse" || pending.request.source === "vulnhub") this.vm.refresh();
     this.render();
     this.inventory.onPendingChange();
   }
 
   handleEvent(type, payload) {
+    if (this.vm.pending && payload.request_id === this.vm.pending.request_id) return this.vm.handleEvent(type, payload);
     const pending = this.pending;
     if (!pending || pending.request.request_id !== payload.request_id ||
         payload.context_id !== this.inventory.contextId) return;
-    if (type === "lab.error") return this.fail(payload.detail);
+    if (type === "lab.error") return this.fail(payload.detail, payload.canceled);
     if (type === "lab.progress") {
       if (pending.action === "start" && !pending.preparing) {
         pending.preparing = true;
@@ -253,13 +312,18 @@ class LabControls {
       }
       return;
     }
-    if (pending.preparing) this.operation.hidden = true;
+    if (pending.preparing) this.clearNotice();
     clearTimeout(this.timer);
     this.pending = null;
     this.inventory.onPendingChange();
     const { item, action } = pending;
     if (type === "lab.done") {
       const link = item && this.links.get(item.id);
+      if (action === "cache_clear") {
+        this.vm.feedback.textContent = "VM download cache cleared.";
+        this.vm.refresh();
+        return;
+      }
       if ((action === "setup" && pending.request.source === "vulhub") ||
           (action === "start" && link?.managed && link.provider === "docker")) {
         // A container may exit just after Docker accepts the start request.
@@ -267,12 +331,15 @@ class LabControls {
         clearTimeout(this.startupCheck);
         this.startupCheck = setTimeout(() => this.refresh(true), 15000);
       }
-      if (action === "setup" || action === "remove") {
-        const added = action === "setup";
-        this.justAdded = added ? payload.entry_id : null;
+      if (action === "setup" || action === "reuse" || action === "remove") {
+        const added = action !== "remove";
+        this.justAdded = added ? { id: payload.entry_id, path: pending.request.path } : null;
+        if (action === "reuse" || pending.request.source === "vulnhub" || link?.provider === "virtualbox") this.vm.refresh();
         this.status.textContent = "";
-        this.notice(added ? pending.selection.name : item.entry.name || item.entry.value,
-          added ? "Started · " + payload.address + " · Added to My Labs and Network map." : "Lab removed.", "done", this.justAdded);
+        const message = action === "reuse" ? "Linked " + payload.address + " to My Labs. Power state unchanged."
+          : added ? "Started · " + payload.address + " · Added to My Labs and Network map." : "Lab removed.";
+        this.notice(added ? pending.selection.name : item.entry.name || item.entry.value, message, "done",
+          { entryId: action === "setup" ? payload.entry_id : null });
         this.inventory.refresh();
         return;
       }
@@ -292,8 +359,7 @@ class LabControls {
       this.enabled = payload.enabled;
       this.links = new Map(payload.links.map(link => [link.entry_id, link]));
       if (this.setupEntryId && this.links.get(this.setupEntryId)?.state !== "running") {
-        this.operation.hidden = true;
-        this.setupEntryId = null;
+        this.clearNotice();
       }
       this.render();
       this.status.textContent = this.enabled ? "" : "Local controls require EXECUTION_ENABLED on the Kerkov server.";

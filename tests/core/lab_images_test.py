@@ -7,6 +7,7 @@ import struct
 import tarfile
 import zipfile
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -50,13 +51,96 @@ def test_docker_uses_only_the_image_from_an_eligible_manifest():
     data = b"version: '2'\nservices:\n  app:\n    image: vulhub/demo:1.0\n    ports: ['8080:80']"
     with patch.object(images, "fetch_catalog", AsyncMock(return_value=data)) as fetch:
         entry = Lab("example/test", "Lab", "Demo", [], [])
-        assert asyncio.run(images.docker_image(entry)) == "docker.io/vulhub/demo:1.0"
+        assert asyncio.run(images.docker_image(entry)) == images.DockerImage(
+            "docker.io/vulhub/demo:1.0"
+        )
         fetch.assert_awaited_once_with(
             "https://raw.githubusercontent.com/vulhub/vulhub/master/example/test/docker-compose.yml"
         )
         with pytest.raises(LabPowerError):
             asyncio.run(images.docker_image(replace(entry, path="../test")))
         assert fetch.await_count == 1
+
+
+@pytest.mark.parametrize(
+    "environment,timezone",
+    [
+        ("[TZ=Asia/Shanghai]", "Asia/Shanghai"),
+        ("{TZ: UTC}", "UTC"),
+        ("{TZ: America/New_York}", "America/New_York"),
+    ],
+)
+def test_docker_accepts_only_an_explicit_timezone(environment, timezone):
+    data = (
+        f"services:\n  app:\n    image: vulhub/demo:1.0\n    environment: {environment}"
+    )
+    assert images._image(data.encode()) == images.DockerImage(
+        "docker.io/vulhub/demo:1.0", timezone
+    )
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [
+        "null",
+        "[]",
+        "{}",
+        "[TZ]",
+        "[TZ=]",
+        "{TZ: null}",
+        "[TZ=UTC, TZ=Asia/Shanghai]",
+        "{TZ: Asia/Shanghai, TZ: UTC}",
+        "[TZ=UTC, HOST]",
+        "{TZ: UTC, OTHER: value}",
+        "{OTHER: secret}",
+        "{TZ: '$TZ'}",
+        "['TZ=${TZ:-UTC}']",
+        "[TZ=Asia/Unknown]",
+        "['TZ=UTC --privileged']",
+        "['TZ=:/etc/localtime']",
+        "{TZ: ../Asia/Shanghai}",
+        "{TZ: /usr/share/zoneinfo/Asia/Shanghai}",
+        "{TZ: Asia/Shanghai}\n    environment: [TZ=UTC]",
+        "{<<: {TZ: UTC}}",
+    ],
+)
+def test_docker_rejects_ambiguous_or_untrusted_environment(environment):
+    data = (
+        f"services:\n  app:\n    image: vulhub/demo:1.0\n    environment: {environment}"
+    )
+    with pytest.raises(images.UnsupportedLab) as exc:
+        images._image(data.encode())
+    assert "secret" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "data,reason",
+    [
+        (b"services: {app: {}, db: {}}", "one Compose service"),
+        (b"services: {app: {build: .}}", "image build"),
+        (b"services: {app: {volumes: [private]}}", "volume mounts"),
+        (b"services: {app: {image: private}}", "prebuilt"),
+        (b"services: {app: {command: private}}", "service settings"),
+        (b"services: {app: {image: vulhub/app:1, environment: [private]}}", "TZ"),
+    ],
+)
+def test_docker_reports_the_incompatible_feature_without_manifest_values(data, reason):
+    entry = Lab("example/test", "Lab", "Demo", [], [])
+    with patch.object(images, "fetch_catalog", AsyncMock(return_value=data)):
+        with pytest.raises(images.UnsupportedLab, match=reason) as exc:
+            asyncio.run(images.docker_image(entry))
+    assert "private" not in str(exc.value)
+
+
+def test_manifest_download_error_is_retryable():
+    entry = Lab("example/test", "Lab", "Demo", [], [])
+    with patch.object(
+        images, "fetch_catalog", AsyncMock(side_effect=httpx.ReadTimeout("private"))
+    ):
+        with pytest.raises(LabPowerError, match="Retry later") as exc:
+            asyncio.run(images.docker_image(entry))
+    assert not isinstance(exc.value, images.UnsupportedLab)
+    assert "private" not in str(exc.value)
 
 
 @pytest.mark.parametrize(
@@ -80,7 +164,7 @@ def test_docker_uses_only_the_image_from_an_eligible_manifest():
     ],
 )
 def test_untrusted_manifests_are_rejected(manifest):
-    with pytest.raises(LabPowerError):
+    with pytest.raises(images.UnsupportedLab):
         images._image(manifest.encode())
 
 
@@ -146,9 +230,11 @@ def test_virtualbox_stream_export_is_verified_and_kept_read_only(tmp_path, monke
         "AsyncClient",
         lambda **kw: client(transport=httpx.MockTransport(serve), **kw),
     )
-    mirror = asyncio.run(images.vm_mirror(_machine(PATH, data)))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    entry = _machine(PATH, data)
+    mirror = asyncio.run(images.vm_mirror(entry))
     progress = []
-    target = asyncio.run(images.vm_disk(mirror, tmp_path, progress.append))
+    target = asyncio.run(images.vm_disk(entry, mirror, tmp_path, progress.append))
     assert "Checksum matched" in progress[-1]
     assert target.name == "disk.vmdk"
     assert target.read_bytes() == disk

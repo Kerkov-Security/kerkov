@@ -39,6 +39,22 @@
   background: var(--accent-tint);
 }
 
+.lab-cache {
+  flex-basis: 100%;
+  padding-top: 12px;
+  border-top: 1px solid var(--soft-line);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#lab-cache-usage { font: 11px var(--mono); }
+#lab-cache-clear { margin-inline-start: auto; }
+#lab-cache-feedback:empty { display: none; }
+#lab-cache-feedback { flex-basis: 100%; }
+#vh-archive { margin-inline-start: 8px; color: var(--success); }
+#vh-reuse-panel { background: var(--panel-soft); }
+#vh-candidates { width: 225px; }
+
 #vh-machines {
   display: grid;
   gap: 6px;
@@ -90,7 +106,7 @@
   color: var(--muted);
 }
 
-.lab-state-label::before {
+.lab-state-label::before, .lab-setup-state::before {
   content: "";
   display: inline-block;
   margin-right: 6px;
@@ -136,11 +152,18 @@
 #lab-operation[hidden] { display: none; }
 .lab-launch > div, #lab-operation > div { flex: 1 1 250px; min-width: 0; }
 .lab-launch p, #lab-operation p { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+#vl-compatibility, #lab-operation-state {
+  display: inline-block;
+  margin-inline-start: 10px;
+  color: var(--warning);
+  font-size: 12px;
+}
+#vl-compatibility[data-state="checking"], #lab-operation[data-state="pending"] .lab-setup-state { color: var(--accent); }
+#vl-compatibility[data-state="ready"], #lab-operation[data-state="done"] .lab-setup-state { color: var(--success); }
 #lab-operation[data-state="error"] { border-color: var(--warning); background: var(--panel); }
-#lab-operation[data-state="error"] strong, #lab-remove-confirm { color: var(--warning); }
-#lab-operation[data-state="done"] strong { color: var(--success); }
+#lab-remove-confirm, #lab-cache-confirm { color: var(--warning); }
 .lab-draft > p { margin: 10px 0; }
-#lab-picker, #lab-remove-dialog {
+#lab-picker, #lab-remove-dialog, #lab-cache-dialog {
   width: min(440px, calc(100vw - 32px));
   max-height: 90vh;
   padding: 22px;
@@ -152,11 +175,11 @@
   overflow-wrap: anywhere;
 }
 
-#lab-picker::backdrop, #lab-remove-dialog::backdrop { background: #0008; }
-#lab-picker h3, #lab-remove-dialog h3 { margin: 0; font-size: 17px; }
-#lab-picker-help, #lab-remove-help { margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
-#lab-picker .lab-actions, #lab-remove-dialog .lab-actions { justify-content: flex-end; }
-#lab-remove-dialog .lab-actions { margin-top: 18px; }
+#proving-ground-view dialog::backdrop { background: #0008; }
+#proving-ground-view dialog h3 { margin: 0; font-size: 17px; }
+#lab-picker-help, #lab-remove-help, #lab-cache-help { margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+#proving-ground-view dialog .lab-actions { justify-content: flex-end; }
+#lab-remove-dialog .lab-actions, #lab-cache-dialog .lab-actions { margin-top: 18px; }
 #lab-options { max-height: 45vh; overflow-y: auto; margin: 16px 0; }
 #lab-options label {
   display: flex;

@@ -12,6 +12,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
 )
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
 from kerkov.core.knowledge_base.models import LedgerSection
+from kerkov.core.lab_setup import Instance
 
 TARGETS = LedgerSection.TARGETS
 LAB = {
@@ -20,6 +21,8 @@ LAB = {
     "tags": ["vulhub", "vulhub:example/demo", "ctf:planned"],
 }
 IDS = ["a" * 64, "b" * 64]
+VM = Instance("12cf889a-fc22-4bc8-93a8-60b8533f1ff6")
+VM_RESOURCE = {"kind": "ip", "value": VM.address, "tags": ["vulnhub", "vulnhub:7"]}
 
 
 @pytest.fixture
@@ -232,5 +235,86 @@ def test_managed_identity_cannot_be_replaced_or_reused_by_a_second_setup(kb):
         assert await kb.lab_bindings() == {ident: ("docker", [IDS[0]])}
         assert await kb.remove_ledger_entry(ident, installation_token="owner")
         assert not await kb.lab_bindings() and not await kb.lab_installations()
+
+    asyncio.run(scenario())
+
+
+def test_reused_vm_link_survives_resume_but_never_owns_the_installation(kb):
+    async def scenario():
+        ledger = FindingsLedger(kb)
+        ident = await ledger.save_resource(
+            TARGETS, VM_RESOURCE, create_only=True, linked_vm=VM.token
+        )
+        kb.close()
+        assert not await kb.lab_installations()
+        assert await kb.reused_vms() == {ident: VM.token}
+        assert await kb.lab_bindings() == {ident: ("virtualbox", [VM.token])}
+        assert VM.token not in await ledger.serialize()
+        assert not await kb.remove_ledger_entry(ident, installation_token=VM.token)
+        await ledger.save_resource(
+            TARGETS, {**VM_RESOURCE, "name": "New name"}, entry_id=ident
+        )
+        assert await kb.reused_vms() == {ident: VM.token}
+        [row] = await ledger.list()
+        await kb.set_lab_binding(ident, row.updated_at, "virtualbox", [])
+        assert not await kb.reused_vms() and not await kb.lab_bindings()
+
+    asyncio.run(scenario())
+
+
+def test_reused_vm_requires_a_fresh_matching_ip_target_and_rolls_back_on_failure(kb):
+    async def scenario():
+        ledger = FindingsLedger(kb)
+        params = {"create_only": True, "linked_vm": VM.token}
+        for extra in (
+            {"create_only": False},
+            {"linked_vm": "bad"},
+            {"managed_lab": ("vulnhub:7", VM.token, VM.token)},
+        ):
+            with pytest.raises(ValueError):
+                await ledger.save_resource(TARGETS, VM_RESOURCE, **{**params, **extra})
+        for section, resource in (
+            (LedgerSection.ASSETS, VM_RESOURCE),
+            (TARGETS, LAB),
+            (TARGETS, {**VM_RESOURCE, "value": "192.0.2.1"}),
+            (TARGETS, {**VM_RESOURCE, "tags": ["vulnhub"]}),
+            (TARGETS, {**VM_RESOURCE, "tags": ["vulnhub", "vulnhub:7", "vulhub"]}),
+        ):
+            with pytest.raises(ValueError):
+                await ledger.save_resource(section, resource, **params)
+        assert not await ledger.list()
+        asset = await ledger.save_resource(LedgerSection.ASSETS, VM_RESOURCE)
+        with pytest.raises(ValueError, match="already in use"):
+            await ledger.save_resource(TARGETS, VM_RESOURCE, **params)
+        await ledger.remove(asset)
+        kb._connect().execute(
+            "CREATE TRIGGER fail BEFORE INSERT ON lab_bindings "
+            "BEGIN SELECT RAISE(ABORT, 'interrupted'); END"
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            await ledger.save_resource(TARGETS, VM_RESOURCE, **params)
+        assert not await ledger.list() and not await kb.reused_vms()
+
+    asyncio.run(scenario())
+
+
+def test_v7_upgrade_does_not_change_manual_vm_links(kb):
+    async def scenario():
+        ledger = FindingsLedger(kb)
+        ident = await ledger.save_resource(TARGETS, VM_RESOURCE)
+        [row] = await ledger.list()
+        await kb.set_lab_binding(ident, row.updated_at, "virtualbox", [VM.token])
+        kb.close()
+        db = sqlite3.connect(kb.path)
+        try:
+            db.executescript("""
+                ALTER TABLE lab_bindings DROP COLUMN linked_vm;
+                PRAGMA user_version=7;
+            """)
+        finally:
+            db.close()
+        assert not await kb.reused_vms() and not await kb.lab_installations()
+        assert await kb.lab_bindings() == {ident: ("virtualbox", [VM.token])}
+        assert await ledger.list() == [row]
 
     asyncio.run(scenario())

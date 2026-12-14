@@ -149,6 +149,10 @@ class LabPower:
         # Pin the verified endpoint even if the current Docker context changes.
         return ["docker", "--host", endpoint]
 
+    async def check_docker(self, prefix: list[str]) -> None:
+        """Check the selected local engine without starting Docker Desktop."""
+        await self._run(*prefix, "version", "--format", "{{.Server.Version}}")
+
     async def _docker(self) -> tuple[list[str], list[Machine]]:
         prefix = [*await self.local_docker(), "container"]
         ids = (

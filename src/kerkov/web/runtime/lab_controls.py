@@ -7,11 +7,18 @@ import os
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
-from kerkov.core.knowledge_base.engagement_kb import LabInstallation, lab_provider
+from kerkov.core import lab_cache, lab_images
+from kerkov.core.knowledge_base.engagement_kb import (
+    LabInstallation,
+    lab_provider,
+    vm_release_tag,
+)
 from kerkov.core.knowledge_base.models import LedgerSection
-from kerkov.core.lab_images import Progress, catalog_tag
 from kerkov.core.lab_power import DesktopStopped, LabPowerError, Machine, MissingRuntime
-from kerkov.core.lab_setup import LabRuntime
+from kerkov.core.lab_reuse import reusable_vms
+from kerkov.core.lab_setup import Instance, LabRuntime
+from kerkov.core.vulhub.catalog import Lab
+from kerkov.core.vulnhub.catalog import Machine as Release
 from kerkov.web.runtime.lab_catalogs import LabCatalogs
 from kerkov.web.runtime.providers import REQUEST_ID_PATTERN
 
@@ -20,6 +27,9 @@ if TYPE_CHECKING:
 
 LAB_REQUESTS = (
     "lab.setup",
+    "lab.vm_info",
+    "lab.reuse",
+    "lab.cache_clear",
     "lab.cancel",
     "lab.remove",
     "lab.status",
@@ -35,26 +45,71 @@ STALE = "This lab has changed. Refresh My Labs and try again."
 class LabControls:
     def __init__(self, session: WebKerkovSession) -> None:
         self.session = session
-        self.catalogs = LabCatalogs(session.bus)
         self.power = LabRuntime()
+        self.catalogs = LabCatalogs(session.bus, self._check_container)
         self._task: asyncio.Task[None] | None = None
         self._setup_request: str | None = None
+        self._lookups: set[asyncio.Task[None]] = set()
+        self._offered: set[tuple[str, str, str]] = set()
+
+    async def _check_container(self, entry: Lab) -> tuple[str, str]:
+        if not self.session.config.execution_enabled:
+            return (
+                "disabled",
+                "Automatic setup requires EXECUTION_ENABLED on the Kerkov server.",
+            )
+        try:
+            await lab_images.docker_image(entry)
+        except lab_images.UnsupportedLab as exc:
+            return "unsupported", str(exc)
+        try:
+            prefix = await self.power.local_docker()
+            await self.power.check_docker(prefix)
+        except DesktopStopped:
+            return (
+                "stopped",
+                "Opens Docker Desktop, then downloads and starts the lab. "
+                "Review any Windows prompts.",
+            )
+        except MissingRuntime:
+            return (
+                "missing",
+                "Installs Docker Desktop with WinGet, then downloads and starts the lab. "
+                "Review any Windows prompts.",
+            )
+        except LabPowerError as exc:
+            return "unavailable", str(exc)
+        return (
+            "ready",
+            "Downloads the lab image and starts it without publishing host ports.",
+        )
+
+    def _cancel_lookups(self) -> None:
+        for task in self._lookups:
+            if not task.cancelling():
+                task.cancel()
 
     def cancel(self) -> None:
+        self._cancel_lookups()
+        self._offered.clear()
         if self._task is not None and not self._task.cancelling():
             self._task.cancel()
 
     async def close(self) -> None:
-        if self._task is not None:
-            self.cancel()
+        self.cancel()
+        if self._task is not None or self._lookups:
             # Daphne may cancel disconnect while VBoxSVC is still cloning.
             # Never forward that second cancellation into the rollback.
-            await asyncio.shield(asyncio.gather(self._task, return_exceptions=True))
+            tasks = [*self._lookups]
+            if self._task is not None:
+                tasks.append(self._task)
+            await asyncio.shield(asyncio.gather(*tasks, return_exceptions=True))
             self._task = None
 
     def _cancel_setup(self, task: asyncio.Task[None], request_id: str) -> None:
         if task is self._task and self._setup_request == request_id:
-            self.cancel()
+            if not task.cancelling():
+                task.cancel()
 
     def request(self, content: dict[str, Any], *, busy: bool) -> None:
         request_id = content.get("request_id")
@@ -66,6 +121,15 @@ class LabControls:
             detail = "Invalid lab request ID."
         elif content.get("context_id") != context:
             detail = STALE
+        elif content["type"] == "lab.vm_info":
+            # Inspection must not block status polling or borrow a setup's
+            # cancellation slot. A new selection supersedes the last one.
+            self._cancel_lookups()
+            self._offered.clear()
+            task = asyncio.create_task(self._handle(content))
+            self._lookups.add(task)
+            task.add_done_callback(self._lookups.discard)
+            return
         elif content["type"] == "lab.cancel":
             # A late cancel must never cancel the next operation or finish an
             # in-progress inventory commit as though it had failed.
@@ -98,7 +162,7 @@ class LabControls:
             return
         try:
             async with asyncio.timeout(1800 if action in ("setup", "start") else 60):
-                if action in ("status", "options"):
+                if action in ("status", "options", "vm_info"):
                     event = content["type"]
                     payload = await self._perform(action, content)
                 else:
@@ -115,7 +179,7 @@ class LabControls:
             detail = "Setup canceled."
             if os.name == "nt":
                 detail += " Check any open Windows installer separately."
-            event, payload = "lab.error", {"detail": detail}
+            event, payload = "lab.error", {"detail": detail, "canceled": True}
         except TimeoutError:
             event, payload = "lab.error", {
                 "detail": "Lab operation timed out. Check My Labs before retrying."
@@ -133,7 +197,7 @@ class LabControls:
                 {"request_id": content["request_id"], "context_id": context, **payload},
             )
 
-    def _progress(self, content: dict[str, Any]) -> Progress:
+    def _progress(self, content: dict[str, Any]) -> lab_images.Progress:
         session = self.session
         request_id, context = content["request_id"], content["context_id"]
 
@@ -150,6 +214,143 @@ class LabControls:
 
         return report
 
+    def _release(self, path: Any) -> Release:
+        if isinstance(path, str):
+            entry = self.catalogs.selected("vulnhub", path)
+            if isinstance(entry, Release):
+                return entry
+        raise LabPowerError("Reopen the VM in the catalog and try again.")
+
+    async def _require_unbound(self, tag: str) -> None:
+        kb = self.session.knowledge_base
+        if kb is None:
+            return
+        message = "This lab is already set up. Open it in My Labs."
+        if any(
+            tag == lab.catalog_tag for lab in (await kb.lab_installations()).values()
+        ):
+            raise LabPowerError(message)
+        if tag.startswith("vulnhub:"):
+            bindings = await kb.lab_bindings()
+            if bindings and any(
+                row.id in bindings and vm_release_tag(row.entry) == tag
+                for row in await self.session.inventory._rows()
+            ):
+                raise LabPowerError(message)
+
+    async def _vm_info(self, content: dict[str, Any]) -> dict[str, Any]:
+        session = self.session
+        context = content["context_id"]
+        entry = self._release(content["path"]) if "path" in content else None
+        info: dict[str, Any] = {
+            **await lab_cache.cache_info(entry),
+            "path": entry.path if entry else None,
+            "enabled": session.config.execution_enabled,
+            "detail": "",
+            "candidates": [],
+        }
+        if not entry or not info["enabled"] or not session.config.kb_enabled:
+            return info
+        try:
+            async with asyncio.timeout(10):
+                instances = await reusable_vms(
+                    self.power,
+                    session.engagement_store.store_dir,
+                    lab_images.catalog_tag(entry),
+                )
+                if not instances:
+                    return info
+                states = {
+                    vm.id: vm.state
+                    for vm in await self.power.discover("virtualbox")
+                    if vm.state in ("running", "stopped")
+                }
+        except (LabPowerError, TimeoutError, OSError):
+            info["detail"] = "Could not check existing VMs. Retry the lookup."
+            return info
+        if session._closed or session.inventory.context_id != context:
+            raise LabPowerError(STALE)
+        for vm in instances:
+            if vm.token in states:
+                self._offered.add((context, entry.path, vm.token))
+                info["candidates"].append(
+                    {"id": vm.token, "address": vm.address, "state": states[vm.token]}
+                )
+        return info
+
+    async def _reuse(self, content: dict[str, Any]) -> dict[str, Any]:
+        session = self.session
+        entry = self._release(content["path"])
+        ident = content["id"]
+        context = content["context_id"]
+        if (
+            not isinstance(ident, str)
+            or (context, entry.path, ident) not in self._offered
+        ):
+            raise LabPowerError(STALE)
+        available, detail = session.inventory._availability()
+        if not available:
+            raise LabPowerError(detail)
+        tag = lab_images.catalog_tag(entry)
+        await self._require_unbound(tag)
+        instances = await reusable_vms(
+            self.power, session.engagement_store.store_dir, tag
+        )
+        vm = next((item for item in instances if item.token == ident), None)
+        if (
+            not vm
+            or session._closed
+            or not session.config.execution_enabled
+            or session.inventory.context_id != context
+            or self.catalogs.selected("vulnhub", entry.path) != entry
+        ):
+            raise LabPowerError(STALE)
+        session._apply_system_prompt_if_needed()
+        entry_id = await self._save_lab("vulnhub", entry, vm, managed_id=None)
+        self._offered.clear()
+        return {"action": "reuse", "entry_id": entry_id, "address": vm.address}
+
+    async def _save_lab(
+        self,
+        source: str,
+        entry: Lab | Release,
+        instance: Instance,
+        managed_id: str | None,
+    ) -> int:
+        ledger = self.session.findings_ledger
+        if ledger is None:
+            raise LabPowerError("The engagement inventory is unavailable.")
+        tag = lab_images.catalog_tag(entry)
+        # Settle the SQLite write before deciding whether to roll back a VM.
+        save = asyncio.create_task(
+            ledger.save_resource(
+                LedgerSection.TARGETS,
+                {
+                    "kind": "ip",
+                    "value": instance.address,
+                    "name": entry.name,
+                    "environment": "Lab",
+                    "tags": [source, "ctf:in-progress", tag],
+                },
+                create_only=True,
+                managed_lab=(
+                    (tag, instance.token, managed_id)
+                    if managed_id is not None
+                    else None
+                ),
+                linked_vm=instance.token if managed_id is None else None,
+            )
+        )
+        try:
+            try:
+                return await asyncio.shield(save)
+            except asyncio.CancelledError:
+                return await save
+        except ValueError:
+            raise LabPowerError(
+                "Could not add this lab without changing existing inventory. Check My Labs and retry."
+            ) from None
+
     async def _setup(self, content: dict[str, Any]) -> dict[str, Any]:
         session = self.session
         source, path = content.get("source"), content.get("path")
@@ -160,7 +361,7 @@ class LabControls:
             raise LabPowerError(
                 "This selection expired. Reopen the catalog and try again."
             )
-        tag = catalog_tag(entry)
+        tag = lab_images.catalog_tag(entry)
         available, detail = session.inventory._availability()
         if not available:
             raise LabPowerError(detail)
@@ -170,11 +371,7 @@ class LabControls:
             raise LabPowerError("The engagement inventory is unavailable.")
         self._setup_request = content["request_id"]
         try:
-            if any(
-                tag == lab.catalog_tag
-                for lab in (await kb.lab_installations()).values()
-            ):
-                raise LabPowerError("This lab is already set up. Open it in My Labs.")
+            await self._require_unbound(tag)
             report = self._progress(content)
             report("Checking local requirements…")
             async with self.power.provision(entry, report) as (instance, ident):
@@ -185,41 +382,24 @@ class LabControls:
                 ):
                     raise LabPowerError(STALE)
                 report("Adding the lab to My Labs and Network map…")
-                # SQLite commits in a worker. Once started, settle the write
-                # before deciding whether to roll back this new machine.
-                save = asyncio.create_task(
-                    ledger.save_resource(
-                        LedgerSection.TARGETS,
-                        {
-                            "kind": "ip",
-                            "value": instance.address,
-                            "name": entry.name,
-                            "environment": "Lab",
-                            "tags": [source, "ctf:in-progress", tag],
-                        },
-                        create_only=True,
-                        managed_lab=(tag, instance.token, ident),
-                    )
-                )
-                try:
-                    entry_id = await asyncio.shield(save)
-                except asyncio.CancelledError:
-                    entry_id = await save
-                except ValueError:
-                    raise LabPowerError(
-                        "Could not add this lab without changing existing inventory. Check My Labs and retry."
-                    ) from None
+                entry_id = await self._save_lab(source, entry, instance, ident)
         finally:
             self._setup_request = None
         return {"action": "setup", "entry_id": entry_id, "address": instance.address}
 
     async def _perform(self, action: str, content: dict[str, Any]) -> dict[str, Any]:
         fields = set(content) - {"type", "request_id", "context_id"}
-        expected = set() if action == "status" else {"entry_id", "expected_updated_at"}
-        if action == "setup":
-            expected = {"source", "path"}
-        elif action not in ("status", "options"):
-            expected.add("ids")
+        if action == "vm_info":
+            if fields - {"path"}:
+                raise LabPowerError("Invalid VM lookup.")
+            return await self._vm_info(content)
+        expected = {
+            "setup": {"source", "path"},
+            "reuse": {"path", "id"},
+            "cache_clear": {"confirmed"},
+            "status": set(),
+            "options": {"entry_id", "expected_updated_at"},
+        }.get(action, {"entry_id", "expected_updated_at", "ids"})
         if fields != expected:
             raise LabPowerError("Invalid lab request.")
         session = self.session
@@ -236,6 +416,13 @@ class LabControls:
             )
         if action == "setup":
             return await self._setup(content)
+        if action == "reuse":
+            return await self._reuse(content)
+        if action == "cache_clear":
+            if content["confirmed"] is not True:
+                raise LabPowerError("Confirm clearing the VM download cache.")
+            await lab_cache.clear_cache()
+            return {"action": action}
         entry_id = content["entry_id"]
         if type(entry_id) is not int or kb is None or ledger is None:
             raise LabPowerError(STALE)
@@ -259,6 +446,7 @@ class LabControls:
             raise LabPowerError("Choose the local machines for this lab.")
         current = (await kb.lab_bindings()).get(entry_id)
         installation = (await kb.lab_installations()).get(entry_id)
+        shared = (await kb.reused_vms()).get(entry_id)
         if action == "link":
             if current:
                 raise LabPowerError("Unlink the current machine before changing it.")
@@ -291,6 +479,7 @@ class LabControls:
                 or not session.config.execution_enabled
                 or (await kb.lab_bindings()).get(entry_id) != current
                 or (await kb.lab_installations()).get(entry_id) != installation
+                or (await kb.reused_vms()).get(entry_id) != shared
             ):
                 raise LabPowerError(STALE)
         if installation:
@@ -319,6 +508,10 @@ class LabControls:
                 raise LabPowerError(STALE)
         elif action == "remove":
             raise LabPowerError("Only labs set up by Kerkov can be removed.")
+        elif shared and action in ("start", "stop"):
+            if provider != "virtualbox" or ids != [shared]:
+                raise LabPowerError(STALE)
+            await self.power.managed_change(provider, shared, shared, action)
         elif action in ("link", "unlink"):
             try:
                 await kb.set_lab_binding(
