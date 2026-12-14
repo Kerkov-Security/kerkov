@@ -150,6 +150,24 @@ const scriptsPanel = new ScriptsPanel({
 
 const browserPanel = new BrowserPanel({ send: sendSocketEvent, requestId: createMessageId });
 
+const elicitationPanel = new ElicitationPanel({
+  send: sendSocketEvent,
+  list: approvalList,
+  sync: () => {
+    syncApprovalTray();
+    approvalState.textContent = approvalTray.hidden ? idleApprovalState : "Awaiting decision";
+  },
+  reveal: (title) => {
+    const wasViewingInventory = inventoryPanel.view !== "conversation";
+    inventoryPanel.showView("conversation", false);
+    syncApprovalTray();
+    approvalState.textContent = "Awaiting decision";
+    if (wasViewingInventory) title.focus();
+    else approvalTray.parentElement.scrollIntoView({ block: "nearest" });
+  },
+  notice: (label, detail) => appendActivity(label, false, detail),
+});
+
 const engagementPanel = new EngagementPanel({
   send: sendSocketEvent,
   requestId: createMessageId,
@@ -170,6 +188,7 @@ const engagementPanel = new EngagementPanel({
     stream.replaceChildren();
     discardHeldActivity();
     approvalList.replaceChildren();
+    elicitationPanel.reset();
     syncApprovalTray();
     agentsPanel.reset();
     inventoryPanel.showView("conversation", false);
@@ -1316,6 +1335,11 @@ function handleSocketEvent(data) {
     return;
   }
 
+  if (data.type.startsWith("elicitation.")) {
+    elicitationPanel.handleEvent(data.type, payload);
+    return;
+  }
+
   if (data.type === "approval.auto") {
     const action = payload.approved ? "Auto-approved" : "Auto-denied";
     if (!workflowUsesCompliancePanel()) appendActivity(`${action}: ${payload.tool}`, !payload.approved, payload.reason || "");
@@ -1459,6 +1483,7 @@ function connectSocket() {
     sessionReady = false;
     busy = false;
     inventoryPanel.compliance.disconnected();
+    elicitationPanel.expire();
     expireApprovals();
     pendingSubmission = null;
     requestedApprovalMode = null;

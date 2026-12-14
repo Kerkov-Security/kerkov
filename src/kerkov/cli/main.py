@@ -301,6 +301,8 @@ async def _run_session(
         console.print(f"[dim]Workspace: {get_current_workspace()}[/dim]")
 
     await cli.start_mcp()
+    if not non_interactive_inputs:
+        await cli.prompt_missing_mcp_keys()
     if non_interactive_inputs:
         await cli.run_non_interactive(non_interactive_inputs, show_welcome=show_welcome)
     else:

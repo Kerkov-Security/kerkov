@@ -57,6 +57,7 @@ def _create_mock_cli(tmp_path: Path, servers=None, credentials=None, width: int 
         credentials=credentials,
         mcp=manager,
         register_mcp_tools=MagicMock(),
+        _non_interactive=False,
     )
 
 
@@ -483,3 +484,63 @@ def test_turn_boundary_re_registers_only_changed_servers(changed) -> None:
     assert cli.register_mcp_tools.called is bool(changed)
     output = cli.console.export_text()
     assert ("MCP tools changed on lab" in output) is bool(changed)
+
+
+_KEYED = {"intel": {"command": "x", "env": {"A": "${INTEL_KEY}", "B": "${OTHER_KEY}"}}}
+
+
+def _keyed_cli(tmp_path: Path, *answers):
+    cli = _create_mock_cli(tmp_path, _KEYED)
+    cli.prompt_for_credential = AsyncMock(
+        side_effect=[
+            CredentialInput(value=a, persist=False) if a else None for a in answers
+        ]
+    )
+    asyncio.run(cli.mcp.start(set()))
+    return cli
+
+
+def _state(cli) -> str:
+    (row,) = cli.mcp.status()
+    return row.state
+
+
+def test_connect_prompts_for_every_missing_key_then_starts(tmp_path: Path) -> None:
+    cli = _keyed_cli(tmp_path, "one", "two")
+
+    asyncio.run(McpMessage(action="connect").execute(cli))
+
+    asked = [call.args[0].env_var for call in cli.prompt_for_credential.await_args_list]
+    assert asked == ["INTEL_KEY", "OTHER_KEY"]
+    assert _state(cli) == "connected"
+    assert "one" not in cli.console.export_text()
+    asyncio.run(cli.mcp.close())
+
+
+def test_a_cancelled_key_prompt_leaves_the_server_unstarted(tmp_path: Path) -> None:
+    cli = _keyed_cli(tmp_path, None)
+
+    asyncio.run(McpMessage(action="connect").execute(cli))
+
+    assert cli.prompt_for_credential.await_count == 1
+    assert cli.mcp.status()[0].auth == "missing key"
+    assert "missing key" in cli.console.export_text()
+
+
+def test_a_message_run_is_never_prompted(tmp_path: Path) -> None:
+    cli = _keyed_cli(tmp_path)
+    cli._non_interactive = True
+
+    asyncio.run(McpMessage(action="connect").execute(cli))
+
+    cli.prompt_for_credential.assert_not_awaited()
+
+
+def test_startup_prompts_for_missing_keys(tmp_path: Path) -> None:
+    cli = _keyed_cli(tmp_path, "one", "two")
+
+    asyncio.run(KerkovCLI.prompt_missing_mcp_keys(cli))
+
+    assert _state(cli) == "connected"
+    cli.register_mcp_tools.assert_called_once_with()
+    asyncio.run(cli.mcp.close())

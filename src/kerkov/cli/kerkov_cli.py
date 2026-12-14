@@ -38,6 +38,7 @@ from kerkov.cli.input_manager import (
 from kerkov.cli.input_parser import GeneralMessage, InputParser
 from kerkov.cli.mcp_elicitation import CliElicitor
 from kerkov.cli.messages.agents_message import AgentReportWakeMessage, AgentsMessage
+from kerkov.cli.messages.mcp_message import connect_with_missing_keys
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.cli.provider_setup_extension import (
     DEFAULT_OLLAMA_BASE_URL,
@@ -326,6 +327,21 @@ class KerkovCLI(ProviderSetupExtension):
             self.console.print(
                 f"[yellow]MCP server {escape(row.key)}: {escape(row.state)}[/yellow]"
             )
+
+    async def prompt_missing_mcp_keys(self) -> None:
+        """Ask for the keys that kept servers from starting, then connect them."""
+        if self.mcp is None:
+            return
+        keys = [row.key for row in self.mcp.status()]
+        results = await connect_with_missing_keys(self, keys)
+        if not results:
+            return
+        self.register_mcp_tools()
+        for key, error in results.items():
+            if error:
+                self.console.print(f"[red]{escape(key)}: {escape(error)}[/red]")
+            else:
+                self.console.print(f"[green]✓[/green] Connected {escape(key)}")
 
     def _announce_mcp_connected(self, servers: int, tools: int) -> None:
         self.console.print(
