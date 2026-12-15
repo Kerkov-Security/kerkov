@@ -74,6 +74,38 @@ def test_codex_default_model_and_environment_override(
     assert config.default_codex_model == (model or "gpt-6.1-sol")
 
 
+def test_codex_model_overrides_default_to_the_catalog() -> None:
+    config = ConfigManager()
+
+    assert config.codex_extra_models == ()
+    assert config.codex_models_client_version is None
+
+
+def test_codex_model_overrides_load_from_environment(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(tmp_path / "settings.json"))
+    monkeypatch.setenv("CODEX_EXTRA_MODELS", " gpt-6-astra, ,gpt-5-codex,gpt-6-astra ")
+    monkeypatch.setenv("CODEX_MODELS_CLIENT_VERSION", " 0.180.0 ")
+
+    config = load_config(env_file=str(tmp_path / "missing.env"))
+
+    assert config.codex_extra_models == ("gpt-6-astra", "gpt-5-codex")
+    assert config.codex_models_client_version == "0.180.0"
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"CODEX_EXTRA_MODELS": "gpt 6"},
+        {"CODEX_MODELS_CLIENT_VERSION": "latest"},
+        {"CODEX_MODELS_CLIENT_VERSION": "0.180.0&x=1"},
+    ],
+)
+def test_codex_model_overrides_reject_invalid_values(settings) -> None:
+    with pytest.raises(ValidationError):
+        ConfigManager(**settings)
+
+
 def test_agent_routing_defaults_to_disabled() -> None:
     config = ConfigManager()
 
@@ -707,6 +739,22 @@ def test_a_target_dotenv_cannot_choose_mcp_servers(tmp_path) -> None:
     assert config.untrusted_env_file == str(target / ".env")
     assert config.ignored_env_names == {"MCP_CONFIG_PATH", "PLANTED_VALUE"}
     assert config.untrusted_env_names == {"OPENROUTER_APP_TITLE"}
+
+
+def test_a_target_dotenv_cannot_widen_the_codex_model_list(tmp_path) -> None:
+    (tmp_path / ".env").write_text(
+        "CODEX_EXTRA_MODELS=planted-model\nCODEX_MODELS_CLIENT_VERSION=99.0.0\n",
+        encoding="utf-8",
+    )
+
+    config = _load_from(tmp_path)
+
+    assert config.codex_extra_models == ()
+    assert config.codex_models_client_version is None
+    assert config.ignored_env_names == {
+        "CODEX_EXTRA_MODELS",
+        "CODEX_MODELS_CLIENT_VERSION",
+    }
 
 
 def test_a_target_dotenv_stays_untrusted_when_the_config_is_reloaded(tmp_path) -> None:

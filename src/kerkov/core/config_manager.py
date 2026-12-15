@@ -5,6 +5,7 @@ Configuration management for Kerkov
 import json
 import logging
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Dict, FrozenSet, Mapping, Optional, Tuple
@@ -229,6 +230,10 @@ class ConfigManager(BaseModel):
         "deepseek-flash", alias="DEFAULT_DEEPSEEK_MODEL"
     )
     default_codex_model: str = Field("gpt-6.1-sol", alias="DEFAULT_CODEX_MODEL")
+    codex_extra_models: Tuple[str, ...] = Field((), alias="CODEX_EXTRA_MODELS")
+    codex_models_client_version: Optional[str] = Field(
+        None, alias="CODEX_MODELS_CLIENT_VERSION"
+    )
     max_context_tokens: int = Field(50000, alias="MAX_CONTEXT_TOKENS")
     max_response_tokens: Optional[int] = Field(None, alias="MAX_RESPONSE_TOKENS")
     compaction_threshold_pct: float = Field(0.65, alias="COMPACTION_THRESHOLD_PCT")
@@ -429,6 +434,36 @@ class ConfigManager(BaseModel):
             raise ValueError(f"MAX_RESPONSE_TOKENS must be positive, got {tokens}")
         return tokens
 
+    @field_validator("codex_extra_models", mode="before")
+    @classmethod
+    def validate_codex_extra_models(cls, v):
+        """Parse a comma-separated list of Codex model slugs."""
+        if v is None:
+            return ()
+        items = v.split(",") if isinstance(v, str) else v
+        slugs = tuple(dict.fromkeys(str(item).strip() for item in items))
+        slugs = tuple(slug for slug in slugs if slug)
+        invalid = [slug for slug in slugs if any(char.isspace() for char in slug)]
+        if invalid:
+            raise ValueError(
+                f"CODEX_EXTRA_MODELS entries must not contain whitespace: {invalid}"
+            )
+        return slugs
+
+    @field_validator("codex_models_client_version", mode="before")
+    @classmethod
+    def validate_codex_models_client_version(cls, v):
+        """Validate a dotted Codex client version; empty means the pinned default."""
+        if v is None or (isinstance(v, str) and v.strip() == ""):
+            return None
+        version = str(v).strip()
+        if not re.fullmatch(r"\d+(\.\d+){1,3}", version):
+            raise ValueError(
+                "CODEX_MODELS_CLIENT_VERSION must be a dotted version such as "
+                f"0.177.1, got {v!r}"
+            )
+        return version
+
     @field_validator("agent_temperature", mode="before")
     @classmethod
     def validate_agent_temperature(cls, v):
@@ -529,6 +564,8 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "DEFAULT_OPENROUTER_MODEL",
             "DEFAULT_DEEPSEEK_MODEL",
             "DEFAULT_CODEX_MODEL",
+            "CODEX_EXTRA_MODELS",
+            "CODEX_MODELS_CLIENT_VERSION",
             "MAX_CONTEXT_TOKENS",
             "MAX_RESPONSE_TOKENS",
             "COMPACTION_THRESHOLD_PCT",

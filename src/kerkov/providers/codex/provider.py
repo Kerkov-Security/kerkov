@@ -2,7 +2,7 @@ import asyncio
 import json
 import platform
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence
 
 import httpx
 
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 # The catalog gates models by Codex wire-protocol capability, not Kerkov's
 # package version. Keep this pinned to the response/tool contract implemented
 # by this provider; advancing it can expose models that need newer semantics.
+# CODEX_MODELS_CLIENT_VERSION overrides it per deployment at the operator's risk.
 CODEX_MODELS_CLIENT_VERSION = "0.177.1"
 
 
@@ -72,11 +73,17 @@ class CodexProvider(BaseLLMProvider):
         session_id: Optional[str] = None,
         timeout_seconds: int = 60,
         config: Optional[ConfigManager] = None,
+        extra_models: Sequence[str] = (),
+        models_client_version: Optional[str] = None,
     ):
         super().__init__(api_key=access_token or "", model=model)
         self.base_url = base_url.rstrip("/")
         self.access_token = access_token
         self.timeout_seconds = timeout_seconds
+        self.extra_models = tuple(dict.fromkeys(extra_models))
+        self.models_client_version = (
+            models_client_version or CODEX_MODELS_CLIENT_VERSION
+        )
         self.session_id = session_id
         self.account_id = account_id or extract_account_id_from_jwt(access_token or "")
         self._temperature_warned = False
@@ -342,7 +349,7 @@ class CodexProvider(BaseLLMProvider):
                 headers["accept"] = "application/json"
                 response = client.get(
                     url,
-                    params={"client_version": CODEX_MODELS_CLIENT_VERSION},
+                    params={"client_version": self.models_client_version},
                     headers=headers,
                 )
                 if (
@@ -370,14 +377,22 @@ class CodexProvider(BaseLLMProvider):
         for item in raw_models:
             if not isinstance(item, dict):
                 continue
-            if str(item.get("visibility", "list")).lower() != "list":
-                continue
             slug = item.get("slug") or item.get("id")
-            if isinstance(slug, str) and slug and slug not in models:
+            if not isinstance(slug, str) or not slug:
+                continue
+            if str(item.get("visibility", "list")).lower() == "list":
+                if slug in models:
+                    continue
                 models.append(slug)
-                window = item.get("context_window")
-                if type(window) is int and window > 0:
-                    context_windows[slug] = window
+            elif slug not in self.extra_models:
+                continue
+            # Hidden entries still describe the window of an operator-added model.
+            window = item.get("context_window")
+            if type(window) is int and window > 0:
+                context_windows.setdefault(slug, window)
+        # Operator-added slugs bypass the catalog; the backend still decides
+        # whether the account may use them.
+        models.extend(slug for slug in self.extra_models if slug not in models)
 
         self._available_models = models
         self._model_context_windows = context_windows

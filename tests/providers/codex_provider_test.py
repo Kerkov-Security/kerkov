@@ -5,7 +5,9 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
+from kerkov.core.config_manager import ConfigManager
 from kerkov.models.basic_models import Message
+from kerkov.providers import create_provider_from_name
 from kerkov.providers.codex.provider import (
     CodexModelNotAvailableError,
     CodexProvider,
@@ -734,6 +736,77 @@ class CodexProviderTest(unittest.TestCase):
             "refreshed-token",
             client.get.call_args_list[1].kwargs["headers"]["Authorization"],
         )
+
+    @patch("kerkov.providers.codex.provider.httpx.Client")
+    def test_extra_models_extend_the_catalog_and_client_version_overrides(
+        self, client_class
+    ):
+        response = MagicMock(status_code=200)
+        response.json.return_value = {
+            "models": [
+                {"slug": "gpt-6.1-sol", "context_window": 272000},
+                {
+                    "slug": "codex-auto-review",
+                    "visibility": "hide",
+                    "context_window": 64000,
+                },
+                {"slug": "gpt-6-luna", "visibility": "hide", "context_window": 1},
+            ]
+        }
+        client = client_class.return_value.__enter__.return_value
+        client.get.return_value = response
+        provider = CodexProvider(
+            model="gpt-6.1-sol",
+            base_url="https://chatgpt.com/backend-api",
+            access_token="test-token",
+            account_id="test-account",
+            extra_models=["codex-auto-review", "gpt-6-astra", "gpt-6.1-sol"],
+            models_client_version="0.180.0",
+        )
+
+        models = provider.list_models()
+
+        self.assertEqual(models, ["gpt-6.1-sol", "codex-auto-review", "gpt-6-astra"])
+        self.assertEqual(
+            client.get.call_args.kwargs["params"], {"client_version": "0.180.0"}
+        )
+        provider.set_model("codex-auto-review")
+        self.assertEqual(asyncio.run(provider.get_max_context_tokens()), 64000)
+        provider.set_model("gpt-6-astra")
+        self.assertIsNone(asyncio.run(provider.get_max_context_tokens()))
+        self.assertNotIn("gpt-6-luna", provider._model_context_windows)
+        with self.assertRaises(CodexModelNotAvailableError):
+            provider.set_model("gpt-6-luna")
+
+    @patch("kerkov.providers.codex.provider.httpx.Client")
+    def test_validation_keeps_an_extra_model_the_catalog_omits(self, client_class):
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"models": [{"slug": "gpt-6-luna"}]}
+        client_class.return_value.__enter__.return_value.get.return_value = response
+        provider = CodexProvider(
+            model="gpt-6-astra",
+            base_url="https://chatgpt.com/backend-api",
+            access_token="test-token",
+            account_id="test-account",
+            extra_models=["gpt-6-astra"],
+        )
+
+        self.assertTrue(provider.validate_connection())
+        self.assertEqual(provider.model, "gpt-6-astra")
+        self.assertIsNone(provider.model_selection_notice)
+
+    def test_factory_passes_model_overrides_from_config(self):
+        config = ConfigManager(
+            codex_access_token="test-token",
+            codex_account_id="test-account",
+            CODEX_EXTRA_MODELS="gpt-6-astra",
+            CODEX_MODELS_CLIENT_VERSION="0.180.0",
+        )
+
+        provider = create_provider_from_name(config, "codex")
+
+        self.assertEqual(provider.extra_models, ("gpt-6-astra",))
+        self.assertEqual(provider.models_client_version, "0.180.0")
 
     def test_validation_keeps_configured_model_when_available(self):
         provider = self._provider()
