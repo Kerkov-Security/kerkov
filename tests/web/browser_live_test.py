@@ -73,6 +73,18 @@ async def test_real_chromium_browsing_and_preview() -> None:
                 {"action": "click", "session_id": "local-test", "ref": button["ref"]}
             )
         ).success
+        for script in (
+            "document.querySelector('#missing').click()",
+            "async () => { await 1; document.querySelector('#missing').click(); }",
+        ):
+            failed = await owner.tool.execute(
+                {"action": "evaluate", "session_id": "local-test", "script": script}
+            )
+            assert failed.error == (
+                "Page script threw TypeError: "
+                "Cannot read properties of null (reading 'click')"
+            )
+            assert json.loads(failed.output)["script_line"] == 1
         session = owner.tool.registry.get("local-test")
         assert await session.page.locator("#result").inner_text() == "Hello Kerkov"
         owner.controlled_id = session.id

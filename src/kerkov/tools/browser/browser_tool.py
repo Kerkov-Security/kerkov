@@ -41,6 +41,17 @@ BrowserAction = Literal[
 
 SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
+# Only exceptions the script raised end in a JavaScript stack; navigation and
+# closed-page failures do not. Frame names cannot tell them apart: Playwright's
+# `UtilityScript` frames disappear once the script has awaited something.
+SCRIPT_STACK_PATTERN = re.compile(r"(?:\n\s+at [^\n]+)+\s*\Z")
+SCRIPT_LOCATION_PATTERN = re.compile(
+    r"\(eval at evaluate \([^)]*\), <anonymous>:(\d+):(\d+)\)"
+)
+MISSING_VALUE_PATTERN = re.compile(
+    r"Cannot (?:read|set|destructure) propert.*\b(?:null|undefined)\b"
+)
+
 
 SNAPSHOT_SCRIPT = r"""
 () => {
@@ -250,7 +261,9 @@ class BrowserTool(BaseTool):
                 "Interact with a Playwright browser session. Actions: start, list, "
                 "navigate, snapshot, click, type, key, storage, sources, network, "
                 "screenshot, evaluate, close. Use snapshot to get stable element refs "
-                "like [ref=e1] before click/type/screenshot. Use storage for "
+                "like [ref=e1] before click/type/screenshot. Interact through click "
+                "and type, which wait for the element; keep evaluate for what the "
+                "other actions cannot do. Use storage for "
                 "localStorage/sessionStorage/cookies, sources for loaded JS/CSS "
                 "files, and network for recent requests."
             ),
@@ -672,12 +685,14 @@ class BrowserTool(BaseTool):
     async def _handle_evaluate(
         self, session: BrowserSession, params: BrowserToolParams
     ) -> ToolResult:
-        result = await session.page.evaluate(params.script)
-        return _json_result(
-            True,
-            {"result": result},
-            metadata={"session_id": session.id, "risk": "arbitrary_page_javascript"},
-        )
+        metadata = {"session_id": session.id, "risk": "arbitrary_page_javascript"}
+        try:
+            result = await session.page.evaluate(params.script)
+        except Exception as e:
+            if not SCRIPT_STACK_PATTERN.search(str(e)):
+                raise
+            return _script_error_result(str(e), metadata)
+        return _json_result(True, {"result": result}, metadata=metadata)
 
     def _get_required_session(
         self, session_id: str
@@ -900,6 +915,33 @@ def _unknown_ref_result(
             "hint": "Run browser snapshot again, then retry with one of the returned refs.",
         },
         metadata={"session_id": session.id, "recoverable": True},
+    )
+
+
+def _script_error_result(error: str, metadata: dict[str, Any]) -> ToolResult:
+    """Report an exception the page script raised, without Playwright's stack."""
+    message = SCRIPT_STACK_PATTERN.sub("", error)
+    message = message.removeprefix("Page.evaluate: ").strip()
+    hint = (
+        "The script stopped at this error, but statements before it may already "
+        "have changed the page. Check the page state before running it again."
+    )
+    if MISSING_VALUE_PATTERN.search(message):
+        hint += (
+            " If an element lookup matched nothing, the selector may be wrong, the "
+            "element may not have rendered yet, or it may be inside an iframe or "
+            "shadow root. Run browser snapshot, then use click or type with a "
+            "returned ref."
+        )
+    payload: dict[str, Any] = {"action": "evaluate", "hint": hint}
+    location = SCRIPT_LOCATION_PATTERN.search(error)
+    if location:
+        payload["script_line"] = int(location.group(1))
+        payload["script_column"] = int(location.group(2))
+    return _error_result(
+        f"Page script threw {message}",
+        payload,
+        metadata={**metadata, "recoverable": True},
     )
 
 
