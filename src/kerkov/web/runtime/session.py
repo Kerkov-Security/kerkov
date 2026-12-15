@@ -62,6 +62,7 @@ from kerkov.core.session.verbosity_prompts import (
     VERBOSITY_PROMPTS,
     apply_verbosity_to_system_prompt,
 )
+from kerkov.core.update_check import start_update_check
 from kerkov.core.workflows.compliance import ComplianceRun
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_notice
 from kerkov.models.basic_models import Message, ToolCall
@@ -152,6 +153,7 @@ class WebKerkovSession:
         self.conversation_history: list[Message] = []
         self._provider_override = provider
         self._closed = False
+        self._update_check: asyncio.Task[None] | None = None
         self._cleanup: Optional["asyncio.Future[None]"] = None
         self._agent_events_enabled = True
         self._agent_snapshots: dict[str, dict[str, Any]] = {}
@@ -381,6 +383,10 @@ class WebKerkovSession:
             await asyncio.shield(self._cleanup)
             raise
         self._emit_ready(provider_ready=provider_ready, error=error)
+        self._update_check = start_update_check(
+            self.config.update_check,
+            lambda text: self.bus.emit("update.available", {"message": text}),
+        )
 
     async def _initialize_provider(self) -> tuple[bool, Optional[str]]:
         if self._provider_override is not None:
@@ -783,6 +789,8 @@ class WebKerkovSession:
 
     def close(self) -> None:
         self._closed = True
+        if self._update_check is not None:
+            self._update_check.cancel()
         self.lab_controls.cancel()
         self.providers.codex_login.cancel()
         self.browser.reset(notify=False)

@@ -193,6 +193,7 @@ approval gating — either of which can be pinned on its own. See the
 | `AUTONOMY_LEVEL` | `2` | Preset: `1` guided, `2` standard, `3` aggressive, `4` autonomous. |
 | `VERBOSITY` | _(unset)_ | Pin verbosity (`guided`/`standard`/`aggressive`/`silent`), overriding the autonomy preset. |
 | `STREAM_OUTPUT` | `true` | Stream the assistant's reply as raw text in the CLI and web console. Set `false` to wait for the completed reply; the CLI then renders it as Markdown. Delegated agents do not stream. |
+| `UPDATE_CHECK` | `true` | Installed interactive sessions check [GitHub Releases](../security/data-handling.md#other-outbound-traffic) in the background at most once every 24 hours. Export `UPDATE_CHECK=false` before launching to disable checks and notices. Source checkouts, `--message` and piped runs skip the request. |
 | `APPROVAL_MODE` | _(unset)_ | Pin approval gating (`strict`/`normal`/`permissive`/`yolo`), overriding the autonomy preset. |
 | `USER_APPROVALS_PATH` | `~/.kerkov/approvals.yaml` | Per-user overrides for the packaged approval rules. |
 

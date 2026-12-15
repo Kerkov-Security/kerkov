@@ -177,7 +177,7 @@ def _ensure_root() -> None:
         "-u",
         "root",
         "--preserve-env=LLM_PROVIDER,DEFAULT_OLLAMA_MODEL,OLLAMA_BASE,"
-        "OLLAMA_NUM_CTX",
+        "OLLAMA_NUM_CTX,UPDATE_CHECK",
         "--",
         sys.executable,
         "-I",
@@ -221,6 +221,8 @@ def _launch_web_console(args: argparse.Namespace) -> int:
         return 1
 
     environment = web_startup_environment(args.approval, args.verbosity, args.yolo)
+    if args.message:
+        environment["UPDATE_CHECK"] = "false"
     approval = environment.get("APPROVAL_MODE")
     if approval == ApprovalMode.YOLO.value:
         console.print(
@@ -280,6 +282,7 @@ async def _run_session(
     from kerkov.cli.agent_transcript import show_agent_run_if_agent
     from kerkov.core.engagement.engagement_restore import EngagementRestoreError
     from kerkov.core.run_workspace import get_current_workspace
+    from kerkov.core.update_check import start_update_check
 
     if engagement_id:
         if show_agent_run_if_agent(console, cli.engagement_store, engagement_id):
@@ -304,7 +307,17 @@ async def _run_session(
     if non_interactive_inputs:
         await cli.run_non_interactive(non_interactive_inputs, show_welcome=show_welcome)
     else:
-        await cli.run()
+        check = start_update_check(
+            cli.config.update_check,
+            lambda text: cli.console.print(
+                text, markup=False, highlight=False, soft_wrap=True
+            ),
+        )
+        try:
+            await cli.run()
+        finally:
+            if check is not None:
+                check.cancel()
 
 
 def main() -> None:

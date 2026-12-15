@@ -613,6 +613,18 @@ p, h1, h2 {
   text-decoration: underline;
 }
 
+.update-notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 8px var(--gutter);
+  background: var(--accent-tint);
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 #mcp-context-state[data-degraded="true"] {
   color: var(--warning);
 }

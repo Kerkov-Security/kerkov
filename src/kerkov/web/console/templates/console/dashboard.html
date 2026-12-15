@@ -457,6 +457,10 @@
           <div id="conversation-view" class="conversation-view" role="tabpanel" aria-labelledby="conversation-tab">
             <div class="console-grid">
               <section class="conversation" aria-label="Conversation">
+                <div class="update-notice" id="update-notice" hidden>
+                  <span role="status"></span>
+                  <button type="button" class="inventory-link" aria-label="Dismiss update notice">Dismiss</button>
+                </div>
                 <div class="message-stream" id="message-stream" role="log" aria-live="polite" aria-relevant="additions text" tabindex="0" aria-label="Conversation and tool activity">
                   <section class="welcome-state" id="welcome-state" aria-labelledby="welcome-title">
                     {% include "console/welcome-art.html" %}

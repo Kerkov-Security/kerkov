@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import socket
 import subprocess
@@ -15,6 +14,9 @@ from rich.console import Console
 from rich.prompt import Confirm, Prompt
 
 from kerkov.core.config_manager import save_user_setting
+from kerkov.core.install_support import (
+    web_dependencies_available as _web_dependencies_available,
+)
 
 INTERFACE_SETTING = "INTERFACE"
 VALID_INTERFACES = ("cli", "tui", "web")
@@ -109,13 +111,6 @@ def web_startup_environment(
     if verbosity:
         environment["VERBOSITY"] = verbosity
     return environment
-
-
-def _web_dependencies_available() -> bool:
-    return (
-        importlib.util.find_spec("django") is not None
-        and importlib.util.find_spec("daphne") is not None
-    )
 
 
 def _split_addrport(addrport: str) -> tuple[str, int]:
