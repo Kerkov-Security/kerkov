@@ -15,7 +15,7 @@ from typing import Callable, List, Optional
 
 from kerkov.agents.models import AgentRunReport
 from kerkov.agents.report_tool import REPORT_TOOL_NAME
-from kerkov.context.token_tracker import TokenTracker
+from kerkov.context.token_tracker import TokenTracker, format_session_tokens
 from kerkov.core.cancellable_task import EventInterrupt, InterruptHandle
 from kerkov.core.conversation_engine import QuietSink
 from kerkov.core.logging.logger_factory import get_logger
@@ -209,6 +209,14 @@ class AgentSession:
         if self.token_tracker is not None:
             return self.token_tracker.cumulative_tokens
         return self.report.tokens_used if self.report is not None else 0
+
+    def formatted_tokens(self) -> str:
+        """Show a known subtotal if any request lacked usage."""
+        tokens = self.tokens_used()
+        complete = self.token_tracker is None or self.token_tracker.complete
+        return (
+            format_session_tokens(tokens, complete) if tokens or not complete else "—"
+        )
 
     def display_name(self) -> str:
         """What the user is shown — the colloquial name, never the raw id."""

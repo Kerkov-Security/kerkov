@@ -33,7 +33,7 @@ and non-interactive terminals always use the CLI.
   that could not be reached or an MCP server that failed, show under the
   prompt. They stay on home and do not open the new conversation's transcript.
 - **Session**: the transcript on the left and the sidebar on the right. The
-  sidebar shows the engagement, context use and cost, a ledger summary,
+  sidebar shows the engagement, token usage and cost, a ledger summary,
   services and the workspace. It appears from 110 columns; `ctrl+x b`
   toggles it, and the choice is saved.
 - **Agent**: one delegated agent's output. Open it from the activity drawer
@@ -43,6 +43,19 @@ and non-interactive terminals always use the CLI.
 The prompt bar takes the colour of the mode (RED, PURPLE, BLUE). The line
 under it shows the turn state on the left; on the right it shows running
 agents and processes, context use, cost and `ctrl+p commands`.
+
+## Token usage
+
+**Context** shows the current conversation size in tokens and the percentage
+of the model's context window it uses. **Session total (main only)** counts
+input and output across calls, including repeated history and compaction.
+This total carries over on resume and resets when you start a new
+conversation. If usage is missing, the sidebar marks the known count as
+**partial** or shows **unknown** when no count is available.
+
+The activity drawer and each agent's header show that agent's own
+**Session total**. Use `/usage` for the combined count. The sidebar's cost
+estimate also includes agent calls when you configure `MODEL_PRICING_FILE`.
 
 ## Keys
 

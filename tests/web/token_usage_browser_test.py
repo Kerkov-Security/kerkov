@@ -1,4 +1,4 @@
-"""The session panel shows cached prompt tokens and flags drops in cached tokens."""
+"""The session panel distinguishes context, cumulative usage, and cache reads."""
 
 import os
 
@@ -20,6 +20,8 @@ from tests.web.browser_support import emit, start_conversation  # noqa: E402
 def test_cached_tokens_show_count_and_share(dashboard: Page):
     page = dashboard
     expect(page.locator("#cache-state")).to_have_text("—")
+    expect(page.locator(".status-list")).to_contain_text("Context")
+    expect(page.locator(".status-list")).to_contain_text("Session total (main only)")
 
     emit(
         page,
@@ -28,6 +30,9 @@ def test_cached_tokens_show_count_and_share(dashboard: Page):
             "prompt_tokens": 10000,
             "completion_tokens": 200,
             "total_tokens": 10200,
+            "context_tokens": 10200,
+            "session_tokens": 14217,
+            "complete": True,
             "cache_read_tokens": 9600,
             "cache_creation_tokens": 0,
             "cache_reported": True,
@@ -35,7 +40,27 @@ def test_cached_tokens_show_count_and_share(dashboard: Page):
     )
 
     expect(page.locator("#token-state")).to_have_text("10,200")
+    expect(page.locator("#session-total-state")).to_have_text("14,217")
     expect(page.locator("#cache-state")).to_have_text("9,600 (96%)")
+
+
+def test_missing_usage_is_never_displayed_as_a_complete_count(dashboard: Page):
+    page = dashboard
+    emit(
+        page,
+        "token.usage",
+        {"context_tokens": None, "session_tokens": 0, "complete": False},
+    )
+    expect(page.locator("#token-state")).to_have_text("unknown")
+    expect(page.locator("#session-total-state")).to_have_text("unknown")
+
+    emit(
+        page,
+        "token.usage",
+        {"context_tokens": 300, "session_tokens": 1200, "complete": False},
+    )
+    expect(page.locator("#token-state")).to_have_text("300")
+    expect(page.locator("#session-total-state")).to_have_text("1,200 (partial)")
 
 
 def test_provider_without_cache_reporting_says_so(dashboard: Page):
@@ -47,17 +72,25 @@ def test_provider_without_cache_reporting_says_so(dashboard: Page):
     expect(page.locator("#cache-state")).to_have_text("Not reported")
 
 
-def test_clearing_the_session_resets_the_cache_figure(dashboard: Page):
+def test_clearing_the_session_resets_the_counts(dashboard: Page):
     page = dashboard
     emit(
         page,
         "token.usage",
-        {"prompt_tokens": 100, "total_tokens": 100, "cache_reported": True},
+        {
+            "prompt_tokens": 100,
+            "total_tokens": 100,
+            "cache_reported": True,
+            "context_tokens": 100,
+            "session_tokens": 4200,
+            "complete": True,
+        },
     )
 
     emit(page, "session.cleared", {})
 
     expect(page.locator("#token-state")).to_have_text("0")
+    expect(page.locator("#session-total-state")).to_have_text("0")
     expect(page.locator("#cache-state")).to_have_text("—")
 
 

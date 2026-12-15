@@ -112,12 +112,22 @@ class SectionTest(unittest.TestCase):
             model="m",
             context_tokens=48_210,
             context_limit=200_000,
+            session_tokens=1_298_669,
             summary=EngagementSummary(cost="$0.41 spent"),
         )
         self.assertIn("3f9c  PURPLE", engagement_section(status).plain)
         context = _plain(context_section(status))
-        self.assertIn("48,210 tokens · 24%", context)
-        self.assertIn("$0.41 spent", context)
+        self.assertIn("Context\n 48,210 · 24%", context)
+        self.assertIn("Session total (main only)\n 1,298,669", context)
+        self.assertIn("$0.41 spent (including agents)", context)
+
+    def test_missing_usage_shows_unknown_context_and_a_partial_total(self):
+        status = StatusState(session_tokens=1_200, usage_complete=False)
+        context = _plain(context_section(status))
+        self.assertIn("Context\n unknown", context)
+        self.assertIn("Session total (main only)\n 1,200 (partial)", context)
+        missing = _plain(context_section(status.with_changes(session_tokens=0)))
+        self.assertIn("Session total (main only)\n unknown", missing)
 
     def test_status_line_carries_cost_when_priced(self):
         from kerkov.tui.features.prompt_status import status_right

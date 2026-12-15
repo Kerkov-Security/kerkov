@@ -10,12 +10,14 @@ from unittest.mock import MagicMock
 from kerkov.agents.agent_session import AgentSession, AgentState
 from kerkov.agents.models import AgentRunReport
 from kerkov.cli.input_parser import InputParser
+from kerkov.context.token_tracker import TokenTracker
 from kerkov.models.basic_models import LLMResponse
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.runtime.agents import send_to_agent
 from kerkov.tui.runtime.history import report_header, rows_from_history
 from kerkov.tui.runtime.store import ReportRow, TranscriptStore
 from kerkov.tui.views.agent import agent_header
+from kerkov.tui.widgets.drawer import agent_option
 from tests.tui.host_test import _create_mock_host, _isolated, _wait_idle
 
 
@@ -68,6 +70,17 @@ def _log_text(log) -> str:
 
 
 class AgentViewTest(unittest.TestCase):
+    def test_header_and_drawer_show_the_agents_own_session_total(self):
+        session = AgentSession(id="a1", agent_run_id="r", profile="p", task="t")
+        session.token_tracker = TokenTracker()
+        session.token_tracker.record_usage(1_000, 20)
+        session.token_tracker.record_usage(1_500, 10)
+        for render in (agent_header, agent_option):
+            self.assertIn("Session total 2,530", render(session).plain)
+        session.token_tracker.record_call(None)
+        for render in (agent_header, agent_option):
+            self.assertIn("Session total 2,530 (partial)", render(session).plain)
+
     def test_view_replays_output_follows_new_lines_and_esc_detaches(self):
         async def body(app, host, pilot):
             session = _create_mock_session(host)
