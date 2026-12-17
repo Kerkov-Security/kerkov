@@ -9,10 +9,12 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from kerkov.core.config_manager import USER_SETTINGS_FILE_ENV_VAR
+from kerkov.core.config_manager import USER_SETTINGS_FILE_ENV_VAR, ConfigManager
+from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.core.custom_endpoint import custom_credential_spec
+from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.session import WebKerkovSession
-from tests.web.provider_runtime_test import request, session
+from tests.web.provider_runtime_test import FakeProvider, request, session
 
 _URL = "https://api.example.com/v1"
 _OTHER_URL = "https://other.example.com/v1"
@@ -198,6 +200,61 @@ async def test_another_server_never_receives_the_stored_key(
     await request(session, "test", **_SETUP, context_tokens=8_000)
     assert {sent.headers["Authorization"] for sent in server.requests} == {
         "Bearer sk-private"
+    }
+
+
+@pytest.fixture
+def env_key_session(tmp_path, monkeypatch):
+    """A session whose environment sets `CUSTOM_API_KEY` for `_URL`."""
+    credentials = CredentialManager(
+        environment={"CUSTOM_API_KEY": "env-key"},
+        persistent_store=MemorySecretStore(),
+    )
+    monkeypatch.setattr(
+        "kerkov.web.runtime.session.get_credential_manager", lambda: credentials
+    )
+    web = WebKerkovSession(
+        WebEventBus(),
+        config=ConfigManager(
+            CUSTOM_BASE_URL=_URL,
+            CUSTOM_API_KEY="env-key",
+            DEFAULT_CUSTOM_MODEL="model-a",
+            KB_ENABLED=False,
+            EXECUTION_ENABLED=False,
+            WORKSPACE_DIR=str(tmp_path / "workspaces"),
+            USER_APPROVALS_PATH=str(tmp_path / "approvals.yaml"),
+            HTTP_PROFILES_PATH=str(tmp_path / "missing-http-profiles.yaml"),
+            codex_state_path=str(tmp_path / "codex-auth.json"),
+        ),
+    )
+    web.provider_manager.set_provider(FakeProvider())
+    yield web
+    web.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["test", "configure"])
+async def test_a_blank_key_field_never_sends_the_environment_key_elsewhere(
+    env_key_session: WebKerkovSession, server: _Server, operation: str
+) -> None:
+    other = {**_SETUP, "base_url": _OTHER_URL}
+
+    event = await request(env_key_session, operation, **other, context_tokens=8_000)
+
+    assert event["type"] in {"provider.tested", "provider.configured"}
+    assert server.requests
+    assert all("Authorization" not in sent.headers for sent in server.requests)
+    assert (
+        env_key_session.credentials.get(
+            custom_credential_spec(_OTHER_URL), environment=False
+        )
+        is None
+    )
+
+    server.requests.clear()
+    await request(env_key_session, "test", **_SETUP, context_tokens=8_000)
+    assert {sent.headers["Authorization"] for sent in server.requests} == {
+        "Bearer env-key"
     }
 
 

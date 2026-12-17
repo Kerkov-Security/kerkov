@@ -20,7 +20,11 @@ from kerkov.core.credentials import (
     MemorySecretStore,
     credential_storage_description,
 )
-from kerkov.core.custom_endpoint import CUSTOM_PROVIDER, normalize_custom_base_url
+from kerkov.core.custom_endpoint import (
+    CUSTOM_PROVIDER,
+    custom_endpoint_key,
+    normalize_custom_base_url,
+)
 from kerkov.providers import create_provider_from_name
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.providers.labels import PROVIDER_LABELS, provider_label
@@ -322,6 +326,8 @@ class WebProviderSettings:
         return payload
 
     def _credential(self, provider_id: str, config: ConfigManager) -> Optional[str]:
+        if provider_id == CUSTOM_PROVIDER:
+            return _custom_key(config, self.session.credentials)
         spec = credential_spec(provider_id, config)
         if spec is None:
             return None
@@ -442,7 +448,12 @@ class WebProviderSettings:
         # or implicitly persisting a temporary key or endpoint.
         spec = credential_spec(provider_id, self.session.config)
         if spec is not None:
-            durable = self.session.credentials.new_session().get(spec)
+            durable_credentials = self.session.credentials.new_session()
+            durable = (
+                _custom_key(self.session.config, durable_credentials)
+                if provider_id == CUSTOM_PROVIDER
+                else durable_credentials.get(spec)
+            )
             matches = durable == result.credential
             if provider_id == CUSTOM_PROVIDER:
                 matches = matches and self._custom_url_is_durable()
@@ -646,3 +657,13 @@ class WebProviderSettings:
         if warning:
             payload["warning"] = warning
         self.providers._emit("provider.default_saved", payload)
+
+
+def _custom_key(config: ConfigManager, credentials: CredentialManager) -> Optional[str]:
+    """The key `config`'s custom endpoint receives; never another origin's."""
+    if not config.custom_base_url:
+        return None
+    try:
+        return custom_endpoint_key(config.custom_base_url, config, credentials)
+    except ValueError:
+        return None

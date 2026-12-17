@@ -423,7 +423,8 @@ never returned to the browser or placed in browser storage.
 
 To use any other OpenAI-compatible server, choose **Custom** and enter its URL,
 model ID, context window and, if it needs one, API key. Keys are kept per
-server, so changing the URL never sends the previous server's key. Leave the
+server, so changing the URL never sends the previous server's key, and a blank
+key field sends `CUSTOM_API_KEY` only to its own `CUSTOM_BASE_URL`. Leave the
 context window blank to use the size the server reports. In the model picker,
 type a model ID that is not listed to use it. See
 [Custom endpoints](providers.md#custom-endpoints).
