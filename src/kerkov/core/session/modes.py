@@ -50,10 +50,20 @@ class Mode:
             for line in _EXECUTION_LINES:
                 prompt = prompt.replace(line, "")
             prompt = prompt.replace(_BEHAVIOR_HEADER, _NO_EXECUTION_HEADER)
-            prompt = prompt.replace(_EVIDENCE_WORKSPACE, _EVIDENCE_LEDGER)
         if not (execution and write):
             prompt = prompt.replace(_SCRIPT_LINE, "")
-        return prompt
+        destinations = [
+            name
+            for name, offered in (
+                ("the `ledger`", "ledger" in tool_names),
+                ("the engagement workspace", execution or write),
+            )
+            if offered
+        ]
+        evidence = (
+            f"to {' and '.join(destinations)}." if destinations else _EVIDENCE_IN_REPLY
+        )
+        return prompt.replace(_EVIDENCE_DESTINATIONS, evidence)
 
 
 # ---------------------------------------------------------------------------
@@ -176,8 +186,8 @@ _NO_EXECUTION_HEADER = (
     + "- Command execution is disabled by configuration (EXECUTION_ENABLED=false). "
     "You cannot run commands, scripts or scanners; say so when a task needs one.\n"
 )
-_EVIDENCE_WORKSPACE = "to the `ledger` and the engagement workspace."
-_EVIDENCE_LEDGER = "to the `ledger`."
+_EVIDENCE_DESTINATIONS = "to the `ledger` and the engagement workspace."
+_EVIDENCE_IN_REPLY = "in your reply to the operator."
 _SCRIPT_LINE = _line(BASE_PROMPT, "- Put multi-line or reusable scripts")
 _EXECUTION_LINES = tuple(
     _line(prompt, start)

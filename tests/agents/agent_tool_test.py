@@ -214,7 +214,7 @@ class ValidationTest(unittest.TestCase):
 
     def test_report_may_be_named_in_allowed_tools(self):
         """It is the tool an agent must call to finish, and no profile lists it."""
-        tool, _ = _make_tool(provider=MagicMock())
+        tool, _ = _make_tool(provider=MagicMock(), master_tools=[_NoopTool("read")])
         params = SpawnAgentParams(
             tasks=[
                 {
@@ -743,7 +743,7 @@ class NestedToolInheritanceTest(unittest.TestCase):
 
     def test_the_master_level_is_unchanged(self):
         """The master's pool is the operator's own; no inheritance rule applies."""
-        master = self._master(["exec", "write"])
+        master = self._master(["exec", "write", "read"])
 
         self.assertIsNone(master.validate_params(_child_params("analysis")))
 
@@ -990,6 +990,34 @@ class DisabledToolSpawnTest(unittest.TestCase):
     def test_profile_that_needs_a_disabled_tool_is_rejected(self) -> None:
         error = self._validate(agent_type="container-operator")
         self.assertIn("'container_lifecycle' is disabled", error or "")
+
+    def test_task_whose_tools_the_session_lacks_spends_no_spawn(self) -> None:
+        """Execution off, the knowledge base off (no `recall`) and depth 1."""
+        registry = AgentRegistry(max_depth=1, max_total=10)
+        tool = SpawnAgentTool(
+            agent_manager=_agent_manager(),
+            master_tools=[_NoopTool("read")],
+            provider_getter=lambda: MagicMock(),
+            registry=registry,
+            supervisor=AgentSupervisor(registry),
+            disabled_tools={"exec"},
+        )
+        params = SpawnAgentParams(
+            tasks=[
+                AgentTaskSpec(
+                    agent_type="general",
+                    instruction="x",
+                    allowed_tools=["exec", "recall"],
+                )
+            ]
+        )
+
+        result = _run(tool.execute(params.model_dump(), call_id="c1"))
+
+        self.assertFalse(result.success)
+        self.assertIn("none of the tools it would use is available", result.error)
+        self.assertIn("exec disabled by configuration", result.error)
+        self.assertEqual(registry.total_spawned, 0)
 
 
 if __name__ == "__main__":

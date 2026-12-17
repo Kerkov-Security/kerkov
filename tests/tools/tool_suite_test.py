@@ -250,12 +250,29 @@ class DisabledToolsTest(unittest.TestCase):
             [name for name in default if name != "write"],
         )
 
+    def _prompt_names(self, **settings: object) -> set[str]:
+        """What the front ends offer: `ledger` joins the suite's tools with the KB."""
+        return set(self._names(**settings)) | {"ledger"}
+
     def test_default_prompts_are_unchanged(self) -> None:
         for mode in (RED_MODE, PURPLE_MODE, BLUE_MODE):
-            self.assertEqual(mode.prompt_for(set(self._names())), mode.system_prompt)
+            self.assertEqual(mode.prompt_for(self._prompt_names()), mode.system_prompt)
+
+    def test_evidence_goes_only_where_the_session_can_put_it(self) -> None:
+        cases = {
+            "to the `ledger`.": self._prompt_names(EXECUTION_ENABLED=False) - {"write"},
+            "to the engagement workspace.": set(self._names(EXECUTION_ENABLED=False)),
+            "in your reply to the operator.": set(
+                self._names(EXECUTION_ENABLED=False, WRITE_TOOL_ENABLED=False)
+            ),
+        }
+        for destination, names in cases.items():
+            with self.subTest(destination=destination):
+                prompt = BLUE_MODE.prompt_for(names)
+                self.assertIn(f"how to revert it — {destination}", prompt)
 
     def test_prompts_do_not_refer_to_omitted_tools(self) -> None:
-        names = set(self._names(EXECUTION_ENABLED=False, WRITE_TOOL_ENABLED=False))
+        names = self._prompt_names(EXECUTION_ENABLED=False, WRITE_TOOL_ENABLED=False)
         for mode in (RED_MODE, PURPLE_MODE, BLUE_MODE):
             prompt = mode.prompt_for(names)
             for omitted in EXECUTION_TOOLS - {"process"} | WRITE_TOOLS:
@@ -264,7 +281,7 @@ class DisabledToolsTest(unittest.TestCase):
             self.assertIn("EXECUTION_ENABLED=false", prompt)
 
     def test_script_guidance_needs_write_but_execution_guidance_does_not(self) -> None:
-        prompt = PURPLE_MODE.prompt_for(set(self._names(WRITE_TOOL_ENABLED=False)))
+        prompt = PURPLE_MODE.prompt_for(self._prompt_names(WRITE_TOOL_ENABLED=False))
         self.assertNotIn("`write`", prompt)
         self.assertIn("WRITE and RUN code", prompt)
 

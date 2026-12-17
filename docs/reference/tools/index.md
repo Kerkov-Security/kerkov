@@ -83,8 +83,10 @@ model to use it. The tool's own runtime check remains as a safety net.
 | [`WRITE_TOOL_ENABLED`](../configuration.md#tool-execution) | `true` | `write` is not offered |
 
 Agent profiles that name a disabled tool still load and run without it, and the
-`delegate` result says which tools were withheld. A task left with no usable
-tools is refused, as is `container-operator`, which needs `container_lifecycle`.
+`delegate` result says which tools were withheld. A task that would receive none
+of its tools, because they are disabled or absent from the session (`recall`
+without the knowledge base, say), is refused before it uses a spawn, as is
+`container-operator`, which needs `container_lifecycle`.
 
 The system prompt is fixed when a conversation starts, so resuming one recorded
 with different settings keeps its original prompt.
