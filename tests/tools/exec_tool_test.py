@@ -42,6 +42,7 @@ def _create_mock_managed_run(
     reason: TerminationReason = TerminationReason.EXIT,
     timed_out: bool = False,
     no_output_timed_out: bool = False,
+    output_incomplete: bool = False,
     pending: bool = False,
 ) -> ManagedRun:
     run_exit = RunExit(
@@ -53,6 +54,7 @@ def _create_mock_managed_run(
         stderr="",
         timed_out=timed_out,
         no_output_timed_out=no_output_timed_out,
+        output_incomplete=output_incomplete,
     )
 
     async def wait_forever() -> None:
@@ -552,6 +554,35 @@ def test_real_process_sees_tty_only_under_pty(stdio: ExecStdio, expected) -> Non
 
     assert result.success is True
     assert expected in result.output.lower()
+
+
+def test_real_command_output_is_complete_to_the_last_line() -> None:
+    # Line-by-line shell output is what a Windows terminal delivers slowest.
+    command = (
+        "for /L %i in (1,1,400) do @echo line-%i."
+        if sys.platform == "win32"
+        else "for i in $(seq 1 400); do echo line-$i.; done"
+    )
+    tool = _create_exec_tool(
+        registry=SessionRegistry(job_ttl_s=60), supervisor=ProcessSupervisor()
+    )
+
+    result = asyncio.run(tool.run(_params(command=command, timeout=30)))
+
+    assert result.success is True
+    assert result.metadata["stdio"] == "pty"
+    assert result.output.split() == [f"line-{i}." for i in range(1, 401)]
+
+
+@pytest.mark.parametrize(
+    "reason", [TerminationReason.EXIT, TerminationReason.OVERALL_TIMEOUT]
+)
+def test_incomplete_output_is_never_passed_off_as_complete(reason) -> None:
+    result, _, _ = _run_exec(
+        _params(), _create_mock_managed_run(reason=reason, output_incomplete=True)
+    )
+
+    assert exec_tool_module.OUTPUT_INCOMPLETE_NOTE in result.output
 
 
 def test_custom_workdir() -> None:

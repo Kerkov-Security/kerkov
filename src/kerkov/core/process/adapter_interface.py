@@ -60,6 +60,8 @@ class RunExit:
     no_output_timed_out: bool = False
     # Whether `stdout`/`stderr` hold only the newest output of a longer stream.
     output_truncated: bool = False
+    # Whether reading stopped while the terminal was still delivering output.
+    output_incomplete: bool = False
 
 
 class AdapterStdin(ABC):
@@ -105,6 +107,13 @@ class ProcessAdapter(ABC):
     async def wait(self) -> WaitResult:
         """Wait for the process to exit. Returns exit code and signal."""
         raise NotImplementedError()
+
+    async def drain(self) -> bool:
+        """Collect output still arriving after `wait()`; False if it was cut off.
+
+        Adapters whose `wait()` already ends with the last output keep this default.
+        """
+        return True
 
     @abstractmethod
     def kill(self, mode: KillMode = KillMode.FORCE) -> None:

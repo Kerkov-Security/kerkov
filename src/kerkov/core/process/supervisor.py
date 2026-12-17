@@ -243,6 +243,7 @@ class ProcessSupervisor:
         # Mutable state shared by closures
         forced_reason: list[Optional[TerminationReason]] = [None]
         settled = [False]
+        exited = [False]
         stdout_buf = _OutputTail(max_output_chars)
         stderr_buf = _OutputTail(max_output_chars)
 
@@ -274,7 +275,7 @@ class ProcessSupervisor:
 
         def _reset_no_output_timer() -> None:
             """Reset the no-output idle timer. Must run on the event loop thread."""
-            if no_output_timeout_ms is None or settled[0]:
+            if no_output_timeout_ms is None or settled[0] or exited[0]:
                 return
             if no_output_handle[0] is not None:
                 no_output_handle[0].cancel()
@@ -385,6 +386,17 @@ class ProcessSupervisor:
             nonlocal settled
             try:
                 result: WaitResult = await adapter.wait()
+                # The timeouts bound the process, not the delivery of its output.
+                exited[0] = True
+                clear_timers()
+                duration_ms = time.time() * 1000 - started_at_ms
+                output_incomplete = not await adapter.drain()
+                if output_incomplete:
+                    logger.warning(
+                        "Stopped reading output that kept arriving after the "
+                        "process exited: run_id=%s",
+                        run_id,
+                    )
             except asyncio.CancelledError:
                 request_cancel(TerminationReason.MANUAL_CANCEL)
                 settled[0] = True
@@ -407,10 +419,11 @@ class ProcessSupervisor:
                     reason=reason,
                     exit_code=result.code,
                     exit_signal=result.signal,
-                    duration_ms=time.time() * 1000 - started_at_ms,
+                    duration_ms=duration_ms,
                     stdout=stdout_buf.text(),
                     stderr=stderr_buf.text(),
                     output_truncated=stdout_buf.truncated or stderr_buf.truncated,
+                    output_incomplete=output_incomplete,
                     timed_out=_is_timeout_reason(reason),
                     no_output_timed_out=reason == TerminationReason.NO_OUTPUT_TIMEOUT,
                 )
@@ -431,10 +444,11 @@ class ProcessSupervisor:
                 reason=reason,
                 exit_code=result.code,
                 exit_signal=result.signal,
-                duration_ms=time.time() * 1000 - started_at_ms,
+                duration_ms=duration_ms,
                 stdout=stdout_buf.text(),
                 stderr=stderr_buf.text(),
                 output_truncated=stdout_buf.truncated or stderr_buf.truncated,
+                output_incomplete=output_incomplete,
                 timed_out=_is_timeout_reason(reason),
                 no_output_timed_out=reason == TerminationReason.NO_OUTPUT_TIMEOUT,
             )

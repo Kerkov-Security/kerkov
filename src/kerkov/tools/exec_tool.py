@@ -50,6 +50,10 @@ DEFAULT_ONE_SHOT_TIMEOUT_SECONDS = 120
 DEFAULT_NO_OUTPUT_TIMEOUT_SECONDS = 60
 STARTUP_WAIT_SECONDS = 3.0
 STARTUP_QUIET_SECONDS = 1.0
+OUTPUT_INCOMPLETE_NOTE = (
+    "(Output may be incomplete: more was still arriving long after the command "
+    "exited, possibly from a background process it started.)"
+)
 
 _BACKGROUND_WAIT_TASKS: set[asyncio.Task[None]] = set()
 
@@ -362,6 +366,8 @@ class ExecTool(BaseTool):
             )
 
         aggregated = strip_ansi(session.aggregated).strip()
+        if run_exit.output_incomplete:
+            aggregated = f"{aggregated}\n\n{OUTPUT_INCOMPLETE_NOTE}".strip()
 
         # Determine status
         is_normal_exit = run_exit.reason == TerminationReason.EXIT
