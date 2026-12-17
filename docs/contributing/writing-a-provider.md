@@ -51,9 +51,11 @@ where it is most salient. It is a hint about placement, not a cache
 configuration — the provider relies on the API's automatic prefix caching.
 
 A backend that routes its cache by a caller-supplied key can read
-`current_conversation_id()`, which the engine sets to the engagement ID around
-each completion. It survives `/resume` and provider switches, and every agent has
-its own. Codex sends it as `prompt_cache_key`.
+`current_conversation_id()`, which the engine sets to the engagement ID its
+transcript header records around each completion. It survives `/resume` (by ID or
+by path) and provider switches, and every agent has its own. An ID that is not a
+short ASCII token arrives as a 32-character hex digest, so it is safe in a request
+header. Codex sends it as `prompt_cache_key` and the `session_id` header.
 
 ### Or extend `OpenAICompatibleProvider` for a chat-completions API
 

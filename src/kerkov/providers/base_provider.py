@@ -2,6 +2,8 @@
 Base provider interface for LLM integrations.
 """
 
+import hashlib
+import re
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -22,6 +24,21 @@ _CONVERSATION_ID: ContextVar[Optional[str]] = ContextVar(
 )
 
 
+_SENDABLE_CONVERSATION_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def _sendable_conversation_id(conversation_id: Optional[str]) -> Optional[str]:
+    """`conversation_id` itself when it is a short ASCII token, else a digest.
+
+    Providers send the id in request headers, which must be ASCII, and in
+    bodies, where a hand-edited transcript header must not carry anything long.
+    """
+    if conversation_id is None or _SENDABLE_CONVERSATION_ID.fullmatch(conversation_id):
+        return conversation_id
+    digest = hashlib.sha256(conversation_id.encode("utf-8", "surrogatepass"))
+    return digest.hexdigest()[:32]
+
+
 @contextmanager
 def conversation_scope(conversation_id: Optional[str]) -> Iterator[None]:
     """Name the conversation that completions in this context belong to."""
@@ -33,7 +50,7 @@ def conversation_scope(conversation_id: Optional[str]) -> Iterator[None]:
 
 
 def current_conversation_id() -> Optional[str]:
-    return _CONVERSATION_ID.get()
+    return _sendable_conversation_id(_CONVERSATION_ID.get())
 
 
 _PROVIDER_NAMES = {

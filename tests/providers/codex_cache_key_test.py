@@ -97,6 +97,48 @@ class CodexCacheKeyTest(unittest.TestCase):
         self.assertIsNotNone(resumed.load_engagement(engagement_id))
         self.assertEqual(self._request(_codex(self.directory), resumed), expected)
 
+    def test_resuming_by_path_or_renamed_file_keeps_the_recorded_id(self) -> None:
+        store = _store(self.directory)
+        engagement_id = _start(store)
+        store.append_message(Message(role="user", content="hi"))
+        transcript = store.store_dir / f"{engagement_id}.jsonl"
+        renamed = store.store_dir / "résumé-ü.jsonl"
+        renamed.write_bytes(transcript.read_bytes())
+        expected = (engagement_id, engagement_id)
+
+        for resumed_with in (
+            engagement_id,
+            str(transcript.with_suffix("")),
+            renamed.stem,
+        ):
+            with self.subTest(resumed_with=resumed_with):
+                resumed = _store(self.directory)
+                self.assertIsNotNone(resumed.load_engagement(resumed_with))
+                self.assertEqual(
+                    self._request(_codex(self.directory), resumed), expected
+                )
+
+    def test_an_id_unfit_for_a_header_is_sent_as_an_ascii_digest(self) -> None:
+        store = _store(self.directory)
+        transcript = store.store_dir / "edited.jsonl"
+        header = {
+            "type": "metadata",
+            "id": "résumé " + "x" * 100,
+            "created_at": "2026-12-01T00:00:00+00:00",
+            "updated_at": "2026-12-01T00:00:00+00:00",
+            "mode": "purple",
+            "model": "model",
+            "verbosity": "standard",
+            "approval_mode": "normal",
+        }
+        transcript.write_text(json.dumps(header) + "\n", encoding="utf-8")
+        self.assertIsNotNone(store.load_engagement("edited"))
+
+        key, header_value = self._request(_codex(self.directory), store)
+
+        self.assertEqual(key, header_value)
+        self.assertRegex(key or "", r"^[0-9a-f]{32}$")
+
     def test_each_conversation_and_agent_has_its_own_key(self) -> None:
         provider = _codex(self.directory)
         parent, child = _store(self.directory), _store(self.directory)

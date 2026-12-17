@@ -1084,7 +1084,7 @@ class ConversationEngine:
         response = None
         status = "failed"
         try:
-            with conversation_scope(session.engagement_store.engagement_id):
+            with conversation_scope(session.engagement_store.recorded_id):
                 response = await provider.complete(**kwargs)
             status = "completed"
             return response
