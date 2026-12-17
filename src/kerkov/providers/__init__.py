@@ -8,7 +8,7 @@ from kerkov.core.credentials import (
 )
 from kerkov.core.custom_endpoint import (
     CUSTOM_PROVIDER,
-    custom_credential_spec,
+    custom_endpoint_key,
     is_custom_provider,
     normalize_custom_base_url,
 )
@@ -202,14 +202,12 @@ def _create_custom_provider(
         raise CustomEndpointConfigError(f"CUSTOM_BASE_URL: {exc}") from exc
 
     # Local servers often need no key, so a missing one is not an error.
-    stored = None
-    if credentials is not None:
-        stored = credentials.get(custom_credential_spec(base_url))
+    api_key = custom_endpoint_key(base_url, config, credentials)
 
     from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 
     return OpenAICompatibleProvider(
-        api_key=stored or config.custom_api_key or "",
+        api_key=api_key or "",
         base_url=base_url,
         model=config.default_custom_model,
         timeout_seconds=config.max_timeout_seconds,

@@ -684,12 +684,13 @@ class CredentialManager:
     def _persistent_storage_name(self) -> str:
         return str(getattr(self._persistent, "storage_name", "keyring"))
 
-    def get(self, spec: CredentialSpec) -> Optional[str]:
+    def get(self, spec: CredentialSpec, *, environment: bool = True) -> Optional[str]:
+        """The session, environment (unless `environment` is False), then stored value."""
         session_value = self._session.get(spec.key)
         if session_value:
             return session_value
 
-        environment_value = self._environment.get(spec.env_var)
+        environment_value = self._environment.get(spec.env_var) if environment else None
         if environment_value:
             return environment_value
 

@@ -15,6 +15,7 @@ from kerkov.core.credentials import CredentialManager
 from kerkov.core.custom_endpoint import (
     CUSTOM_PROVIDER,
     custom_credential_spec,
+    custom_endpoint_key,
     endpoint_origin,
     normalize_custom_base_url,
 )
@@ -154,7 +155,9 @@ class CustomEndpointSetup:
 
     async def _ask_key(self, base_url: str, origin: str) -> Optional[str]:
         spec = custom_credential_spec(base_url)
-        known = self._entered_keys.get(origin) or self._credentials.get(spec)
+        known = self._entered_keys.get(origin) or custom_endpoint_key(
+            base_url, self._config, self._credentials
+        )
         hint = "Enter keeps the current key" if known else "Enter if none is needed"
         value = await self._input.get_secret(
             f"<b>{escape_html(spec.label)}</b> ({hint}): "

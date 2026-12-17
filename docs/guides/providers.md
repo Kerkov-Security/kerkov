@@ -62,6 +62,8 @@ Kerkov asks for four things and checks them before switching:
    requests carry engagement data, including captured credentials.
 2. **API key**. Press Enter if the server needs none. Keys are stored per
    endpoint, so changing the URL never sends one service's key to another.
+   `CUSTOM_API_KEY` from the environment belongs to the `CUSTOM_BASE_URL` set
+   beside it, and no other endpoint receives it.
 3. **Model**, chosen from the server's list or typed if it has none. Kerkov sends
    a one-word test request to confirm the model answers.
 4. **Context window**. Kerkov offers the size the server reports, if any. Enter a

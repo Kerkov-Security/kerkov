@@ -1,10 +1,13 @@
 """URL and credential rules for an operator-supplied OpenAI-compatible endpoint."""
 
 import ipaddress
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from urllib.parse import SplitResult, urlsplit
 
-from kerkov.core.credentials import CredentialSpec
+from kerkov.core.credentials import CredentialManager, CredentialSpec
+
+if TYPE_CHECKING:
+    from kerkov.core.config_manager import ConfigManager
 
 CUSTOM_PROVIDER = "custom"
 CUSTOM_PROVIDER_ALIAS = "openai-compatible"
@@ -65,6 +68,33 @@ def custom_credential_spec(base_url: str) -> CredentialSpec:
         env_var=CUSTOM_API_KEY_ENV_VAR,
         label=f"API key for {endpoint_host(base_url)}",
     )
+
+
+def custom_endpoint_key(
+    base_url: str,
+    config: "ConfigManager",
+    credentials: Optional[CredentialManager],
+) -> Optional[str]:
+    """The key to send to `base_url`, or None if it has none.
+
+    `CUSTOM_API_KEY` goes only to the origin of `config.custom_api_key_url`; any
+    other origin receives a key entered or stored for it, or no key at all.
+    """
+    bound = _same_origin(base_url, config.custom_api_key_url)
+    if credentials is not None:
+        key = credentials.get(custom_credential_spec(base_url), environment=bound)
+        if key:
+            return key
+    return config.custom_api_key if bound else None
+
+
+def _same_origin(base_url: str, other: Optional[str]) -> bool:
+    if not other:
+        return False
+    try:
+        return endpoint_origin(base_url) == endpoint_origin(other)
+    except ValueError:
+        return False
 
 
 def _host_with_port(parsed: SplitResult, port: Optional[int]) -> str:

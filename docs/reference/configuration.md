@@ -81,7 +81,7 @@ only saved keys are shared. New sessions prefer environment keys over stored key
 | `DEEPSEEK_API_KEY` | _(unset)_ | API key for the `deepseek` provider. |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek API endpoint. |
 | `CUSTOM_BASE_URL` | _(unset)_ | API base URL of the `custom` provider, usually ending in `/v1`. Must use `https://` unless the server is on this computer. |
-| `CUSTOM_API_KEY` | _(unset)_ | API key for the `custom` provider; leave unset if the server needs none. Keys entered at a prompt are stored per endpoint. |
+| `CUSTOM_API_KEY` | _(unset)_ | API key for the `custom` provider; leave unset if the server needs none. Sent only to the origin of the `CUSTOM_BASE_URL` set in the same environment, never to a URL saved by setup. Keys entered at a prompt are stored per endpoint. |
 | `CUSTOM_CONTEXT_TOKENS` | _(unset)_ | Context window for the `custom` provider. A smaller window reported by the server wins. If neither is known, `MAX_CONTEXT_TOKENS` applies. |
 | `CUSTOM_CACHES_PROMPT_PREFIX` | `false` | Set to `true` if the endpoint caches an unchanged prompt prefix, so Kerkov sends the findings ledger last. |
 | `CUSTOM_REPLAYS_REASONING` | `false` | Set to `true` if the model requires its `reasoning_content` sent back on later requests. |

@@ -7,7 +7,7 @@ import logging
 import os
 import threading
 from pathlib import Path
-from typing import Dict, FrozenSet, Mapping, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from dotenv import dotenv_values, load_dotenv
 from pydantic import (
@@ -150,6 +150,19 @@ class ConfigManager(BaseModel):
     _untrusted_env_file: Optional[str] = PrivateAttr(None)
     _untrusted_env_names: FrozenSet[str] = PrivateAttr(frozenset())
     _ignored_env_names: FrozenSet[str] = PrivateAttr(frozenset())
+    _custom_api_key_url: Optional[str] = PrivateAttr(None)
+
+    def model_post_init(self, context: Any) -> None:
+        self._custom_api_key_url = self.custom_base_url
+
+    @property
+    def custom_api_key_url(self) -> Optional[str]:
+        """The endpoint `CUSTOM_API_KEY` was configured for; no other receives it.
+
+        `load_config()` takes it from the environment's own `CUSTOM_BASE_URL`, so
+        a URL saved by setup, or applied to a copy, does not inherit the key.
+        """
+        return self._custom_api_key_url
 
     @property
     def untrusted_env_file(self) -> Optional[str]:
@@ -640,6 +653,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
                 config_dict[_codex_runtime_field_name(env_key)] = str(value)
 
     config = ConfigManager(**config_dict)
+    config._custom_api_key_url = environment_config.get("CUSTOM_BASE_URL")
     if untrusted_sources:
         # One working-directory `.env` in practice, so reporting any one of the
         # recorded sources names the file the operator has to look at.

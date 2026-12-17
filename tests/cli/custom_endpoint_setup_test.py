@@ -25,6 +25,7 @@ from kerkov.core import config_manager
 from kerkov.core.config_manager import USER_SETTINGS_FILE_ENV_VAR, ConfigManager
 from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.core.custom_endpoint import custom_credential_spec
+from kerkov.providers import create_provider_from_name
 from kerkov.providers.provider_manager import ProviderManager
 
 _URL = "https://api.example.com/v1"
@@ -252,6 +253,74 @@ def test_new_url_never_receives_the_previous_endpoint_key_or_model() -> None:
     assert requests
     assert all("Authorization" not in request.headers for request in requests)
     assert answers.defaults == [_URL, "", ""]
+
+
+def _create_credentials_with_environment_key(
+    stored: Optional[str],
+) -> CredentialManager:
+    """`CUSTOM_API_KEY` in the environment, plus a key kept for `_OTHER_URL`."""
+    store = MemorySecretStore()
+    if stored:
+        store.set(custom_credential_spec(_OTHER_URL).key, stored)
+    return CredentialManager(
+        environment={"CUSTOM_API_KEY": "env-key"}, persistent_store=store
+    )
+
+
+@pytest.mark.parametrize(
+    "url, stored, expected",
+    [
+        (_URL, None, {"Bearer env-key"}),
+        (_OTHER_URL, None, None),
+        (_OTHER_URL, "other-key", {"Bearer other-key"}),
+    ],
+)
+def test_the_environment_key_reaches_only_its_configured_origin(
+    url, stored, expected
+) -> None:
+    credentials = _create_credentials_with_environment_key(stored)
+    config = ConfigManager(CUSTOM_BASE_URL=_URL, CUSTOM_API_KEY="env-key")
+    requests: List[httpx.Request] = []
+
+    _run_setup(
+        _Answers(url, "", "n", "8000"),
+        _server(httpx.Response(404)),
+        credentials=credentials,
+        config=config,
+        requests=requests,
+    )
+
+    assert requests
+    sent = {request.headers.get("Authorization") for request in requests}
+    assert sent == (expected or {None})
+
+
+@pytest.mark.parametrize(
+    "environment, settings, stored, expected",
+    [
+        ({"CUSTOM_BASE_URL": _URL}, {}, None, "env-key"),
+        # Setup saved another URL; the environment's key stays with its own.
+        ({}, {"CUSTOM_BASE_URL": _OTHER_URL}, None, ""),
+        ({}, {"CUSTOM_BASE_URL": _OTHER_URL}, "other-key", "other-key"),
+    ],
+)
+def test_startup_sends_the_environment_key_only_to_its_configured_origin(
+    monkeypatch, user_settings_path, environment, settings, stored, expected
+) -> None:
+    environment = {**environment, "CUSTOM_API_KEY": "env-key"}
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    user_settings_path.write_text(
+        json.dumps({**settings, "DEFAULT_CUSTOM_MODEL": "m"}), encoding="utf-8"
+    )
+    credentials = _create_credentials_with_environment_key(stored)
+
+    provider = create_provider_from_name(
+        config_manager.load_config(), "custom", credentials
+    )
+
+    assert provider is not None
+    assert provider.api_key == expected
 
 
 def test_missing_usage_is_reported_during_setup() -> None:
