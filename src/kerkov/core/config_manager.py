@@ -469,9 +469,9 @@ class ConfigManager(BaseModel):
     @field_validator("skills_extra_dirs", mode="before")
     @classmethod
     def parse_skills_extra_dirs(cls, v):
-        """Parse a comma-separated directory list from the environment."""
+        """Parse and anchor the skill roots, however the configuration was built."""
         try:
-            return _parse_dir_list(v)
+            return _anchored_skills_extra_dirs(v)
         except ValueError as e:
             raise ValueError(f"{SKILLS_EXTRA_DIRS_KEY} {e}")
 
@@ -643,9 +643,8 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
     }
     config_dict = _load_user_settings()
     config_dict.update(environment_config)
-    config_dict[SKILLS_EXTRA_DIRS_KEY] = _anchored_skills_extra_dirs(
-        environment_config.get(SKILLS_EXTRA_DIRS_KEY), logger
-    )
+    # Only the trusted environment may name skill roots, never saved settings.
+    config_dict[SKILLS_EXTRA_DIRS_KEY] = environment_config.get(SKILLS_EXTRA_DIRS_KEY)
 
     codex_static_config = _load_codex_static_config()
     config_dict.update(codex_static_config)
@@ -686,14 +685,14 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
     return config
 
 
-def _anchored_skills_extra_dirs(value: object, logger: logging.Logger) -> list[str]:
+def _anchored_skills_extra_dirs(value: object) -> list[str]:
     """Anchor each configured skill root, dropping ones only the cwd could place."""
     base = operator_data_dir()
     anchored: list[str] = []
     for entry in _parse_dir_list(value):
         path = _anchor_operator_path(entry, base)
         if path is None:
-            logger.warning(
+            logging.getLogger(__name__).warning(
                 f"Ignoring {SKILLS_EXTRA_DIRS_KEY} entry {entry!r}: give a full "
                 "path with both a drive and a root, or a path relative to "
                 f"{base}"

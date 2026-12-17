@@ -275,10 +275,26 @@ def test_skills_extra_dirs_skip_partly_anchored_entries_and_keep_the_rest(
     assert config.skills_extra_dirs == ["anchored:external"]
 
 
-def test_skills_extra_dirs_accept_a_list() -> None:
-    config = ConfigManager(SKILLS_EXTRA_DIRS=["/a", " /b "])
+def test_skills_extra_dirs_accept_a_list(tmp_path) -> None:
+    a, b = str(tmp_path / "a"), str(tmp_path / "b")
 
-    assert config.skills_extra_dirs == ["/a", "/b"]
+    config = ConfigManager(SKILLS_EXTRA_DIRS=[a, f" {b} "])
+
+    assert config.skills_extra_dirs == [a, b]
+
+
+def test_an_injected_configuration_anchors_skill_dirs_like_load_config(
+    tmp_path, monkeypatch
+) -> None:
+    checkout = tmp_path / "kerkov"
+    launch_dir = tmp_path / "target"
+    launch_dir.mkdir()
+    monkeypatch.chdir(launch_dir)
+    monkeypatch.setattr(config_manager, "operator_data_dir", lambda: checkout)
+
+    config = ConfigManager(SKILLS_EXTRA_DIRS="extra,~/skills")
+
+    assert config.skills_extra_dirs == [str(checkout / "extra"), "~/skills"]
 
 
 def test_skills_extra_dirs_reject_unsupported_values() -> None:
