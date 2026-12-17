@@ -42,7 +42,10 @@ class CodexModelNotAvailableError(ValueError):
         available_models: Optional[List[str]] = None,
     ) -> None:
         self.model = model
-        self.available_models = available_models or []
+        # Operator-added slugs stay in the catalog, so the rejected one can be there.
+        self.available_models = [
+            slug for slug in available_models or [] if slug != model
+        ]
         message = (
             f"Codex model '{model}' is not available for this ChatGPT account. "
             "Run /models to see available models, then switch with /model <name>."

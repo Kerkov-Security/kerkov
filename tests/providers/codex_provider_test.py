@@ -18,9 +18,10 @@ from kerkov.providers.codex.provider import (
 class _FakeStreamResponse:
     """Async-context stub replaying a scripted SSE line sequence."""
 
-    def __init__(self, lines, status_code=200):
+    def __init__(self, lines, status_code=200, body=b""):
         self._lines = lines
         self.status_code = status_code
+        self._body = body
 
     async def __aenter__(self):
         return self
@@ -33,7 +34,7 @@ class _FakeStreamResponse:
             yield line
 
     async def aread(self):
-        return b""
+        return self._body
 
 
 class _FakeAsyncClient:
@@ -777,6 +778,42 @@ class CodexProviderTest(unittest.TestCase):
         self.assertNotIn("gpt-6-luna", provider._model_context_windows)
         with self.assertRaises(CodexModelNotAvailableError):
             provider.set_model("gpt-6-luna")
+
+    @patch("kerkov.providers.codex.provider.httpx.Client")
+    def test_rejected_extra_model_is_left_out_of_the_suggestions(self, client_class):
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"models": [{"slug": "gpt-6.1-sol"}]}
+        client_class.return_value.__enter__.return_value.get.return_value = response
+        provider = CodexProvider(
+            model="gpt-6.1-sol",
+            base_url="https://chatgpt.com/backend-api",
+            access_token="test-token",
+            account_id="test-account",
+            extra_models=["gpt-6-astra"],
+        )
+        self.assertEqual(provider.list_models(), ["gpt-6.1-sol", "gpt-6-astra"])
+        provider.set_model("gpt-6-astra")
+        rejection = _FakeStreamResponse(
+            [],
+            status_code=400,
+            body=json.dumps(
+                {
+                    "detail": "The model is not supported when using Codex "
+                    "with a ChatGPT account."
+                }
+            ).encode(),
+        )
+
+        with patch(
+            "kerkov.providers.codex.provider.httpx.AsyncClient",
+            return_value=_FakeAsyncClient(rejection),
+        ):
+            with self.assertRaises(CodexModelNotAvailableError) as context:
+                asyncio.run(provider.complete(messages=[]))
+
+        self.assertEqual(context.exception.available_models, ["gpt-6.1-sol"])
+        self.assertIn("Available: gpt-6.1-sol.", str(context.exception))
+        self.assertEqual(provider.list_models(), ["gpt-6.1-sol", "gpt-6-astra"])
 
     @patch("kerkov.providers.codex.provider.httpx.Client")
     def test_validation_keeps_an_extra_model_the_catalog_omits(self, client_class):
