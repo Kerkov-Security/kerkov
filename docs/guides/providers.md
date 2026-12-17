@@ -91,8 +91,8 @@ Kerkov's own `.env`:
 - `CUSTOM_CACHES_PROMPT_PREFIX=true` if the service caches prompts, so the
   changing findings ledger goes after the part it can cache.
 
-The web console can select a custom endpoint that is already set up; use the CLI
-to set one up.
+In the web console, choose **Custom** under **Manage providers** and fill in the
+same four values.
 
 ## Credentials
 
@@ -109,7 +109,7 @@ Environment variables remain available for CI and non-interactive use: set
 Remove a stored credential with [`/logout`](../reference/slash-commands.md#auth).
 
 In the [web console](web-console.md#providers-and-models), **Manage providers**
-offers API-key entry, connection testing, and Ollama endpoint settings. Use
+offers API-key entry, connection testing, and Ollama and custom endpoint settings. Use
 **Save as default** in the model picker to persist a startup provider/model.
 For Codex, choose **Sign in with ChatGPT** and follow **Continue to ChatGPT**.
 Use a browser on the same computer as Kerkov to receive the local callback.

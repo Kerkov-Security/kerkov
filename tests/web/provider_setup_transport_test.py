@@ -143,7 +143,7 @@ async def test_setup_test_save_default_then_activate(runtime, tmp_path, monkeypa
             }
         )
         changed = await _until(communicator, "provider.changed")
-        assert changed["active"] == saved["default"]
+        assert changed["active"] == {**saved["default"], "label": "Gemini"}
         assert runtime[0].provider is candidates[-1]
         assert not any(candidate.requests for candidate in candidates)
     finally:
