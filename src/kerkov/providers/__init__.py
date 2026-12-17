@@ -6,6 +6,12 @@ from kerkov.core.credentials import (
     CredentialSpec,
     provider_credential_spec,
 )
+from kerkov.core.custom_endpoint import (
+    CUSTOM_PROVIDER,
+    custom_credential_spec,
+    is_custom_provider,
+    normalize_custom_base_url,
+)
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.providers.base_provider import BaseLLMProvider
 
@@ -19,6 +25,7 @@ SUPPORTED_PROVIDERS = [
     "deepseek",
     "ollama",
     "codex",
+    CUSTOM_PROVIDER,
 ]
 
 
@@ -37,6 +44,12 @@ class MissingCodexAuthError(ValueError):
     """Raised when Codex needs interactive browser sign-in."""
 
     provider_name = "codex"
+
+
+class CustomEndpointConfigError(ValueError):
+    """Raised when the custom endpoint is missing a setting or has an unsafe one."""
+
+    provider_name = CUSTOM_PROVIDER
 
 
 def list_providers() -> list[str]:
@@ -168,8 +181,44 @@ def _create_provider(
             config=config,
         )
 
+    if is_custom_provider(provider_name):
+        return _create_custom_provider(config, credentials)
+
     logger.warning(f"Unsupported provider name: '{provider_name}'")
     return None
+
+
+def _create_custom_provider(
+    config: ConfigManager, credentials: Optional[CredentialManager]
+) -> BaseLLMProvider:
+    if not config.custom_base_url or not config.default_custom_model:
+        raise CustomEndpointConfigError(
+            "The custom endpoint needs a URL and a model. Run `/provider custom`, "
+            "or set CUSTOM_BASE_URL and DEFAULT_CUSTOM_MODEL."
+        )
+    try:
+        base_url = normalize_custom_base_url(config.custom_base_url)
+    except ValueError as exc:
+        raise CustomEndpointConfigError(f"CUSTOM_BASE_URL: {exc}") from exc
+
+    # Local servers often need no key, so a missing one is not an error.
+    stored = None
+    if credentials is not None:
+        stored = credentials.get(custom_credential_spec(base_url))
+
+    from kerkov.providers.openai_compatible import OpenAICompatibleProvider
+
+    return OpenAICompatibleProvider(
+        api_key=stored or config.custom_api_key or "",
+        base_url=base_url,
+        model=config.default_custom_model,
+        timeout_seconds=config.max_timeout_seconds,
+        provider_name=CUSTOM_PROVIDER,
+        context_tokens=config.custom_context_tokens,
+        caches_prompt_prefix=config.custom_caches_prompt_prefix,
+        replays_reasoning=config.custom_replays_reasoning,
+        unverified_endpoint=True,
+    )
 
 
 def _resolve_api_key(

@@ -2,7 +2,8 @@
 
 A provider adapts one LLM backend to the single interface the
 [conversation engine](../concepts/conversation-loop.md) drives, so the engine
-never knows which model it is talking to. Kerkov ships seven; adding an eighth is
+never knows which model it is talking to. Kerkov ships seven named ones and a
+generic `custom` endpoint; adding another is
 a base class, a factory branch, a credential spec, and config fields.
 
 ## 1. Subclass `BaseLLMProvider`
@@ -60,9 +61,11 @@ instead, as DeepSeek, OpenRouter and NVIDIA do. It is constructed with
 parsing with the shared malformed-argument check, history replay, usage, and
 API error messages. What remains is the backend's own surface:
 
-- `validate_connection` and `list_models`, plus `validate_model` and the
-  `get_max_*_tokens` coroutines (which default to `None`) if the backend can
+- The `get_max_*_tokens` coroutines (which default to `None`) if the backend can
   answer them.
+- `validate_model`, if something cheaper than the inherited one-token completion
+  proves access to the model. `validate_connection` and `list_models` read
+  `/models` and rarely need overriding.
 - `api_label`, the service name used in API error messages.
 - Quirks through the existing hooks rather than a copied `complete`:
   `_headers`, `_adjust_payload` (request changes, such as DeepSeek disabling
@@ -72,9 +75,15 @@ API error messages. What remains is the backend's own surface:
   when the backend does not report cache reads, so the usage line shows them as
   unknown rather than zero.
 
+The class also works without subclassing: the `custom` provider is an instance
+created with `provider_name`, `context_tokens`, `caches_prompt_prefix`,
+`replays_reasoning` and `unverified_endpoint` arguments. Subclass only when the
+API behaves differently.
+
 ## 2. Register it in the factory
 
-Two edits in `src/kerkov/providers/__init__.py`:
+Add the display name to `PROVIDER_LABELS` in `src/kerkov/providers/labels.py`,
+then make two edits in `src/kerkov/providers/__init__.py`:
 
 First, add the canonical name to `SUPPORTED_PROVIDERS`. Then add a branch to
 `_create_provider` (reached by both `create_initial_provider` and
@@ -158,7 +167,7 @@ the environment or `.env`.
 ## Related
 
 - [Providers and models guide](../guides/providers.md) — the operator's view of
-  the seven shipped providers.
+  the shipped providers.
 - [Architecture](../concepts/architecture.md) — where the provider sits in a turn.
 - [Context and compaction](../concepts/context-and-compaction.md) — what the
   token-budget methods feed.

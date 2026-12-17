@@ -6,25 +6,24 @@ from pathlib import Path
 from typing import Optional
 
 from kerkov.cli.messages.credentials_message import (
-    DISPLAY_CREDENTIALS,
     canonical_credential_target,
     disconnect_active_provider,
+    display_credentials,
+    find_credential_spec,
 )
 from kerkov.cli.messages.user_message import UserMessage
-from kerkov.core.credentials import CredentialSpec, credential_spec_from_name
+from kerkov.core.credentials import CredentialSpec
+from kerkov.core.custom_endpoint import CUSTOM_PROVIDER
 from kerkov.providers.codex.auth import (
     clear_codex_auth_state,
     codex_auth_state_is_configured,
 )
+from kerkov.providers.labels import PROVIDER_LABELS
 
 CREDENTIAL_DISPLAY_NAMES = {
-    "anthropic": "Anthropic",
-    "gemini": "Gemini",
-    "nvidia": "NVIDIA",
-    "openrouter": "OpenRouter",
-    "deepseek": "DeepSeek",
+    **PROVIDER_LABELS,
+    CUSTOM_PROVIDER: "Custom endpoint",
     "tavily": "Tavily",
-    "codex": "Codex",
 }
 
 
@@ -44,7 +43,7 @@ class LogoutMessage(UserMessage):
                 target = "codex"
                 source = self._codex_source(cli)
             else:
-                spec = credential_spec_from_name(self.target)
+                spec = find_credential_spec(self.target)
                 if spec is None:
                     self._print_unknown_target(cli)
                     return
@@ -58,7 +57,7 @@ class LogoutMessage(UserMessage):
             if target == "codex":
                 source = self._codex_source(cli)
             else:
-                spec = credential_spec_from_name(target)
+                spec = find_credential_spec(target)
                 if spec is not None:
                     source = cli.credentials.source(spec)
 
@@ -107,7 +106,7 @@ class LogoutMessage(UserMessage):
 
     async def _choose_credential(self, cli) -> Optional[str]:
         options: list[tuple[str, str]] = []
-        for target, spec in DISPLAY_CREDENTIALS:
+        for target, spec in display_credentials():
             source = cli.credentials.source(spec)
             if source:
                 options.append(
@@ -177,7 +176,7 @@ class LogoutMessage(UserMessage):
         cli.console.print()
         cli.console.print(
             "[bold red]Unknown credential target.[/bold red] Use anthropic, "
-            "gemini, nvidia, openrouter, deepseek, tavily, zap, codex, or an uppercase "
-            "profile variable such as HTB_API_TOKEN."
+            "gemini, nvidia, openrouter, deepseek, custom (once set up), tavily, zap, "
+            "codex, or an uppercase profile variable such as HTB_API_TOKEN."
         )
         cli.console.print()

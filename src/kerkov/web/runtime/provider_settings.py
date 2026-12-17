@@ -21,13 +21,14 @@ from kerkov.core.credentials import (
     credential_storage_description,
     provider_credential_spec,
 )
+from kerkov.core.custom_endpoint import CUSTOM_PROVIDER
 from kerkov.providers import create_provider_from_name
 from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.labels import PROVIDER_LABELS
 from kerkov.providers.workers import run_provider_worker
 from kerkov.web.runtime import providers as selection
 from kerkov.web.runtime.providers import (
     API_KEY_FIELDS,
-    PROVIDER_LABELS,
     ProviderSelectionError,
     WebProviders,
     catalog_exposes_credential,
@@ -117,6 +118,10 @@ class WebProviderSettings:
         provider_id = content.get("provider")
         if not isinstance(provider_id, str) or provider_id not in PROVIDER_LABELS:
             raise ProviderSelectionError("Unsupported provider selection.")
+        if provider_id == CUSTOM_PROVIDER:
+            raise ProviderSelectionError(
+                "Set up the custom endpoint with /provider custom in the CLI."
+            )
         if operation == "default":
             self._check_fields(content, {"type", "request_id", "provider", "model"})
             model = content.get("model")
@@ -207,6 +212,8 @@ class WebProviderSettings:
         rows = []
         warning = None
         for provider_id, label in PROVIDER_LABELS.items():
+            if provider_id == CUSTOM_PROVIDER:
+                continue  # Set up from the CLI; the form has no fields for it.
             row = {
                 "id": provider_id,
                 "label": label,

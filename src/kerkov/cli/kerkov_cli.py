@@ -41,7 +41,6 @@ from kerkov.cli.messages.agents_message import AgentReportWakeMessage, AgentsMes
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.cli.provider_setup_extension import (
     DEFAULT_OLLAMA_BASE_URL,
-    PROVIDER_DISPLAY_NAMES,
     SETUP_LATER_PROVIDER,
     ProviderSetupExtension,
     _normalize_ollama_base_url,

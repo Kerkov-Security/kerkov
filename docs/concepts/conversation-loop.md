@@ -117,7 +117,8 @@ Where the ledger block lands depends on `provider.caches_prompt_prefix`:
   OpenRouter) get the ledger at
   the **tail**, after the history, so a ledger update never invalidates the cached
   system + tools + history prefix. Only the small ledger tail is re-sent uncached.
-- **Ollama and Gemini** get it **high**, just under the base system prompt,
+- **Ollama, Gemini and, by default, custom endpoints** get it **high**, just under
+  the base system prompt,
   where it is most salient.
 
 This is the one place the loop adapts to a provider capability, and it is a

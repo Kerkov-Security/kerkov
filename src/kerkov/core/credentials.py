@@ -838,6 +838,7 @@ SENSITIVE_CHILD_ENV_VARS = frozenset(
     {
         *(spec.env_var for spec in CREDENTIAL_ALIASES.values()),
         "OPENAI_API_KEY",
+        "CUSTOM_API_KEY",
         "CODEX_ACCESS_TOKEN",
         "CODEX_OAUTH_REFRESH_TOKEN",
         "CODEX_OAUTH_CLIENT_SECRET",

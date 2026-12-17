@@ -1,7 +1,7 @@
 # Providers and Models
 
-Kerkov works with the model you prefer. Seven providers are supported, and you
-switch between them — and between models within a provider — at runtime without
+Kerkov works with the model you prefer. Seven named providers are supported, plus
+any other OpenAI-compatible endpoint, and you switch between them — and between models within a provider — at runtime without
 changing anything else about the workflow.
 
 | Provider | Aliases | Authentication |
@@ -13,6 +13,7 @@ changing anything else about the workflow.
 | `deepseek` | — | API key |
 | `ollama` | — | Local server URL; no key by default |
 | `codex` | `openai-codex` | Browser-based OAuth sign-in |
+| `custom` | `openai-compatible` | Your endpoint's URL; API key if it needs one |
 
 ## Choosing a provider
 
@@ -43,6 +44,53 @@ kerkov › /model claude-sonnet-4-5-20250929
 
 The picker lists what the current provider offers; switching provider resets the
 model to that provider's default unless you pick another.
+
+## Custom endpoints
+
+The `custom` provider talks to any server that implements the OpenAI
+chat-completions API: a hosted service without its own entry above, a gateway, or
+a local server.
+
+```text
+kerkov › /provider custom
+```
+
+Kerkov asks for four things and checks them before switching:
+
+1. **Endpoint URL**, the address before `/chat/completions`. It usually ends in
+   `/v1`. `http://` is accepted only for a server on this computer, because
+   requests carry engagement data, including captured credentials.
+2. **API key**. Press Enter if the server needs none. Keys are stored per
+   endpoint, so changing the URL never sends one service's key to another.
+3. **Model**, chosen from the server's list or typed if it has none. Kerkov sends
+   a one-word test request to confirm the model answers.
+4. **Context window**. Kerkov offers the size the server reports, if any. Enter a
+   smaller number to compact sooner and spend less per call.
+
+The URL, model and context window are saved in `~/.kerkov/settings.json`; the key
+goes to your credential store. Run `/provider custom` again to change them.
+
+| Server | Typical URL |
+|---|---|
+| vLLM | `http://localhost:8000/v1` |
+| LM Studio | `http://localhost:1234/v1` |
+| llama.cpp server | `http://localhost:8080/v1` |
+| LiteLLM proxy | `http://localhost:4000/v1` |
+
+The server must support tool calls for the selected model, or Kerkov can only
+chat. If it does not report token usage, Kerkov cannot show token counts or
+compact the conversation, and setup says so.
+
+Two settings cover differences between servers. Set them in the environment or
+Kerkov's own `.env`:
+
+- `CUSTOM_REPLAYS_REASONING=true` if the model rejects follow-up requests that
+  omit its `reasoning_content`, as DeepSeek's thinking models do.
+- `CUSTOM_CACHES_PROMPT_PREFIX=true` if the service caches prompts, so the
+  changing findings ledger goes after the part it can cache.
+
+The web console can select a custom endpoint that is already set up; use the CLI
+to set one up.
 
 ## Credentials
 

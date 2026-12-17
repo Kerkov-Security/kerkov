@@ -162,10 +162,11 @@ tool-execution loop with operator approval.
 - Keep tool adapters thin: CVE intelligence belongs in `core/intel/`, search in
   `core/websearch/`, and ZAP integration behind the vendor-neutral
   `core/proxy/adapter.py`. Preserve process ownership and cancellation cleanup.
-- Supported provider names are `anthropic`, `gemini`, `nvidia`, `openrouter`,
-  `deepseek`, `ollama` and `codex`. Anthropic's alias is `claude`. Read the
-  factory in `providers/__init__.py` for all aliases and `ConfigManager` for
-  default models instead of copying model IDs into this guide.
+- Provider names are `anthropic` (alias `claude`), `gemini`, `nvidia`, `openrouter`,
+  `deepseek`, `ollama`, `codex` and `custom`. Read other aliases in
+  `providers/__init__.py` and default models in `ConfigManager`.
+- `custom` uses `OpenAICompatibleProvider` directly; subclass only for API quirks.
+  Store its keys per URL origin. Labels live in `providers/labels.py`.
 - CLI setup and web Manage providers share Codex OAuth. Missing sign-in enters
   CLI setup quietly; other providers resolve keys from config or `CredentialManager`.
 - Interactive provider selection saves the canonical name as `LLM_PROVIDER` in
@@ -180,7 +181,7 @@ tool-execution loop with operator approval.
   both ephemeral breakpoints (stable prelude and last block of the recent turn).
   Run `tests/providers/anthropic_caching_test.py` after prompt/schema changes.
 - Mutable ledger state follows stable history for
-  `BaseLLMProvider.caches_prompt_prefix` providers (all but Ollama and Gemini),
+  `caches_prompt_prefix` providers (not Ollama, Gemini or, by default, `custom`),
   after Anthropic's last breakpoint; others keep it at the front. Preserve this
   ordering in `ConversationEngine._messages_for_provider`.
 - Anthropic prompt totals include uncached input plus cache reads and creations;

@@ -38,12 +38,13 @@ below.
 
 ## Providers
 
-Kerkov talks to seven LLM backends, all behind one `BaseLLMProvider` interface, so
-the engine never knows which one it is driving:
+Kerkov talks to seven named LLM backends and any other OpenAI-compatible
+endpoint, all behind one `BaseLLMProvider` interface, so the engine never knows
+which one it is driving:
 
 `anthropic` (alias `claude`), `gemini` (`google`, `google-gemini`), `nvidia`
-(`nim`, `nvidia-nim`), `openrouter` (`open-router`), `deepseek`, `ollama`, and
-`codex` (`openai-codex`).
+(`nim`, `nvidia-nim`), `openrouter` (`open-router`), `deepseek`, `ollama`,
+`codex` (`openai-codex`), and `custom` (`openai-compatible`).
 
 `SUPPORTED_PROVIDERS` and the `create_provider_from_name` factory
 (`src/kerkov/providers/__init__.py`) define the set; `ProviderManager`
@@ -56,7 +57,7 @@ Providers are not quite interchangeable to the engine in one respect: a provider
 declares `caches_prompt_prefix`, and the engine uses that to decide where to place
 the mutable [findings ledger](findings-ledger.md) in the request. Every hosted
 provider except Gemini caches a stable prefix; Ollama and Gemini are treated as
-not caching. That is the one provider
+not caching, and so is a custom endpoint unless configured otherwise. That is the one provider
 capability the loop reads directly.
 
 An in-flight agent runs against a *shallow copy* of the provider, so a `/model` or

@@ -439,11 +439,13 @@ def test_provider_override_notice(user_settings_path, monkeypatch) -> None:
 def test_real_provider_classes_have_supported_canonical_names() -> None:
     from kerkov.providers import SUPPORTED_PROVIDERS
     from kerkov.providers.anthrophic_provider import AnthropicProvider
+    from kerkov.providers.base_provider import provider_name
     from kerkov.providers.codex import CodexProvider
     from kerkov.providers.deepseek_provider import DeepSeekProvider
     from kerkov.providers.gemini_provider import GeminiProvider
     from kerkov.providers.nvidia_provider import NvidiaProvider
     from kerkov.providers.ollama_provider import OllamaProvider
+    from kerkov.providers.openai_compatible import OpenAICompatibleProvider
     from kerkov.providers.openrouter_provider import OpenRouterProvider
 
     classes = [
@@ -462,7 +464,10 @@ def test_real_provider_classes_have_supported_canonical_names() -> None:
         cli = _build_cli(provider)
         cli.provder_manager.provider = provider
         names.add(cli.current_provider_name())
-    assert names == set(SUPPORTED_PROVIDERS)
+    custom = OpenAICompatibleProvider(
+        api_key="", base_url="https://api.example", model="m", provider_name="custom"
+    )
+    assert names | {provider_name(custom)} == set(SUPPORTED_PROVIDERS)
 
 
 def test_missing_codex_auth_enters_startup_setup_quietly() -> None:

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from kerkov.cli.messages.user_message import UserMessage
+from kerkov.core.config_manager import get_config
 from kerkov.core.credentials import (
     ANTHROPIC_API_KEY,
     DEEPSEEK_API_KEY,
@@ -17,6 +18,11 @@ from kerkov.core.credentials import (
     CredentialSpec,
     credential_spec_from_name,
     credential_storage_description,
+)
+from kerkov.core.custom_endpoint import (
+    CUSTOM_PROVIDER,
+    custom_credential_spec,
+    is_custom_provider,
 )
 from kerkov.providers.codex.auth import codex_auth_state_is_configured
 
@@ -31,9 +37,36 @@ DISPLAY_CREDENTIALS = [
 ]
 
 
+def custom_endpoint_spec() -> Optional[CredentialSpec]:
+    """The key for the configured custom endpoint, or None if there is none."""
+
+    base_url = get_config(reload=True).custom_base_url
+    if not base_url:
+        return None
+    try:
+        return custom_credential_spec(base_url)
+    except ValueError:
+        return None
+
+
+def display_credentials() -> list[tuple[str, CredentialSpec]]:
+    """Every credential to list, with the custom endpoint's if it is set up."""
+
+    custom = custom_endpoint_spec()
+    return DISPLAY_CREDENTIALS + ([(CUSTOM_PROVIDER, custom)] if custom else [])
+
+
+def find_credential_spec(name: str) -> Optional[CredentialSpec]:
+    if is_custom_provider(name):
+        return custom_endpoint_spec()
+    return credential_spec_from_name(name)
+
+
 def canonical_credential_target(spec: CredentialSpec, fallback: str) -> str:
     """Return the provider/tool name used for active-provider comparisons."""
 
+    if is_custom_provider(fallback):
+        return CUSTOM_PROVIDER
     for target, known_spec in DISPLAY_CREDENTIALS:
         if spec == known_spec:
             return target
@@ -77,12 +110,19 @@ class CredentialsMessage(UserMessage):
             cli.console.print()
             return
 
-        spec = credential_spec_from_name(self.target)
+        spec = find_credential_spec(self.target)
+        if spec is None and is_custom_provider(self.target):
+            cli.console.print(
+                "[yellow]No custom endpoint is set up. Run `/provider custom` "
+                "first.[/yellow]"
+            )
+            cli.console.print()
+            return
         if spec is None:
             cli.console.print(
                 f"[bold red]Error:[/bold red] Unknown credential target "
                 f"'{self.target}'. Use anthropic, gemini, nvidia, openrouter, "
-                "deepseek, tavily, zap, or an uppercase profile variable such as "
+                "deepseek, custom, tavily, zap, or an uppercase profile variable such as "
                 "HTB_API_TOKEN."
             )
             cli.console.print()
@@ -133,7 +173,7 @@ class CredentialsMessage(UserMessage):
     def _show_status(cli) -> None:
         cli.console.print()
         cli.console.print("[bold]Credentials:[/bold]")
-        for name, spec in DISPLAY_CREDENTIALS:
+        for name, spec in display_credentials():
             source = cli.credentials.source(spec)
             status = f"configured ({source})" if source else "not configured"
             cli.console.print(f"  - {name}: {status}")

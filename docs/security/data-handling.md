@@ -58,10 +58,10 @@ the LLM provider you chose, and the conversation includes:
 - the injected findings ledger — **credentials and flags included**.
 
 So against a hosted provider (Anthropic, Gemini, NVIDIA NIM, OpenRouter,
-DeepSeek, Codex), every turn transmits the ledger's secrets in cleartext to that
+DeepSeek, Codex, or a remote custom endpoint), every turn transmits the ledger's secrets in cleartext to that
 provider, and expanding an artifact that contains harvested credentials
 transmits them too. The control is **which provider you point Kerkov at** — a
-local Ollama endpoint keeps the conversation on your machine; a hosted API does
+local Ollama or custom endpoint keeps the conversation on your machine; a hosted API does
 not. This is inherent to a model-driven tool, not a Kerkov choice, but it is
 easy to forget when a page says "nothing leaves the machine" about storage.
 
