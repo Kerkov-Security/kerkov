@@ -1,6 +1,6 @@
 # Providers and Models
 
-Kerkov works with the model you prefer. Seven named providers are supported, plus
+Kerkov works with the model you prefer. Eight named providers are supported, plus
 any other OpenAI-compatible endpoint, and you switch between them — and between models within a provider — at runtime without
 changing anything else about the workflow.
 
@@ -13,6 +13,7 @@ changing anything else about the workflow.
 | `deepseek` | — | API key |
 | `ollama` | — | Local server URL; no key by default |
 | `codex` | `openai-codex` | Browser-based OAuth sign-in |
+| `hinoki` | — | API key |
 | `custom` | `openai-compatible` | Your endpoint's URL; API key if it needs one |
 
 ## Choosing a provider
@@ -103,7 +104,7 @@ your OS keyring (or a user-only file on headless systems).
 
 Environment variables remain available for CI and non-interactive use: set
 `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `NVIDIA_API_KEY`, `OPENROUTER_API_KEY`,
-`DEEPSEEK_API_KEY`, and the rest as listed in the
+`DEEPSEEK_API_KEY`, `HINOKI_API_KEY`, and the rest as listed in the
 [configuration reference](../reference/configuration.md#provider-credentials-and-endpoints).
 
 Remove a stored credential with [`/logout`](../reference/slash-commands.md#auth).
@@ -133,6 +134,12 @@ Use a browser on the same computer as Kerkov to receive the local callback.
   conversation; for Claude it sends the findings ledger as user text after
   them, while workflow instructions keep the system role. Other OpenRouter models, including dated Qwen snapshots, are sent
   unchanged, and so is every request to a custom `OPENROUTER_BASE_URL`.
+- **Hinoki** serves a model tuned for offensive security through a fixed
+  endpoint. Kerkov uses its full 1,048,576-token window, so compaction starts
+  late and long conversations can cost more per call; set up the same URL as a
+  [custom endpoint](#custom-endpoints) to choose a smaller one. Kerkov does not
+  enable Hinoki's own web search and email tools, which would run outside its
+  approvals. Review Hinoki's data retention settings before client work.
 - **Codex** uses OAuth rather than a key; static client configuration lives in
   `config/codex.json` in the Kerkov checkout (copy from
   `config/codex.example.json`), or in `~/.kerkov/` for an installed Kerkov.
