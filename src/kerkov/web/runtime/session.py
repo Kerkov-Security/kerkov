@@ -34,6 +34,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.mcp.config import resolve_config_path
+from kerkov.core.mcp.elicitation import answered_by
 from kerkov.core.mcp.manager import McpManager
 from kerkov.core.process.session_registry import SessionRegistry
 from kerkov.core.process.supervisor import ProcessSupervisor
@@ -84,6 +85,7 @@ from kerkov.web.runtime.compliance import (
     compliance_readiness,
     recommend_for_host,
 )
+from kerkov.web.runtime.elicitation import WebElicitor
 from kerkov.web.runtime.engagements import WebEngagements
 from kerkov.web.runtime.events import CommandReplyBus, WebEventBus, WorkflowEventBus
 from kerkov.web.runtime.inventory import WebInventory
@@ -243,6 +245,7 @@ class WebKerkovSession:
             )
 
         self.approvals = WebApprovalController(bus)
+        self.elicitations = WebElicitor(bus)
         self.approval_strategy = WebApprovalStrategy(
             bus=bus,
             controller=self.approvals,
@@ -762,6 +765,7 @@ class WebKerkovSession:
         self.inventory.reset()
         self.scripts.reset()
         self.browser.reset()
+        self.elicitations.cancel_all(reason="The engagement was closed.")
         if self.mcp is not None:
             # Connections persist across engagements; only in-flight calls stop.
             self.mcp.cancel_inflight()
@@ -790,6 +794,7 @@ class WebKerkovSession:
         self.engagements.release()
         self.agent_supervisor.unsubscribe(self._agent_listener)
         self.approvals.cancel_all()
+        self.elicitations.close()
         self.agent_supervisor.request_cancel_all()
         self.process_supervisor.cancel_all()
         if self.mcp is not None:
@@ -1076,7 +1081,8 @@ class WebKerkovSession:
                 compaction_warning_shown=self.compaction_warning_shown,
                 context_only=workflow_bus is not None,
             )
-            await self.engine.run_loop(session)
+            with answered_by(self.elicitations):
+                await self.engine.run_loop(session)
             self.compaction_warning_shown = session.compaction_warning_shown
         finally:
             if token is not None:

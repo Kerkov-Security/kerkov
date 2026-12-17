@@ -23,6 +23,7 @@ def _create_mock_cli() -> MagicMock:
     cli = MagicMock()
     cli._initialize_provider = AsyncMock()
     cli.start_mcp = AsyncMock()
+    cli.prompt_missing_mcp_keys = AsyncMock()
     cli.shutdown_mcp = AsyncMock()
     cli.shutdown_processes = AsyncMock()
     cli.run = AsyncMock()

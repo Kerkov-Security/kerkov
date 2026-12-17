@@ -1561,6 +1561,33 @@ p.command-reply-body {
   opacity: 0.5;
 }
 
+.elicitation form,
+.elicitation-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.elicitation form { gap: 10px; margin-top: 8px; }
+.elicitation .approval-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.elicitation fieldset { display: grid; gap: 4px; margin: 0; padding: 0; border: 0; min-width: 0; }
+
+.elicitation input:not([type="checkbox"]),
+.elicitation select {
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+
+.elicitation-origin { font-weight: 500; overflow-wrap: anywhere; }
+.elicitation-note { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.elicitation-error { margin: 0; color: var(--danger); overflow-wrap: anywhere; }
+.elicitation-error:empty { display: none; }
+
 .workspace-footer {
   flex: none;
   padding: 9px 22px;

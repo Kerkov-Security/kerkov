@@ -207,6 +207,8 @@ class TuiHost(KerkovCLI):
             await self.resume_at_start(self.startup_engagement_id)
         self.startup_phase = "starting MCP servers"
         await self.start_mcp()
+        self.startup_phase = "asking for MCP server keys"
+        await self.prompt_missing_mcp_keys()
         if self.provder_manager.provider is None:
             self.startup_phase = "setting up a provider"
             await self._offer_provider_setup()
