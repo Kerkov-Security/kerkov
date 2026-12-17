@@ -527,6 +527,37 @@ class ConversationTurnTest(unittest.TestCase):
 
         _run([LLMResponse(content="hi", model="m")], body)
 
+    def test_a_mode_switch_that_cannot_be_saved_changes_nothing(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            await pilot.press(*"/mode red", "enter")
+            await _wait_idle(app, pilot)
+            host.engagement_store.update_workflow("ctf")
+            with patch.object(
+                host.engagement_store,
+                "_append_record",
+                side_effect=OSError("disk full"),
+            ):
+                await pilot.press(*"/mode blue", "enter")
+                await _wait_idle(app, pilot)
+
+            self.assertEqual(host.mode_manager.current_mode_type, ModeType.RED)
+            self.assertEqual(app.status.mode, ModeType.RED)
+            self.assertEqual(host.engagement_store.workflow, "ctf")
+            self.assertTrue(any("disk full" in text for text in _notice_texts(app)))
+
+            await pilot.press(*"/mode blue", "enter")
+            await _wait_idle(app, pilot)
+
+            self.assertEqual(host.mode_manager.current_mode_type, ModeType.BLUE)
+            self.assertIsNone(host.engagement_store.workflow)
+            self.assertTrue(
+                any("CTF objective stopped" in text for text in _notice_texts(app))
+            )
+
+        _run([LLMResponse(content="hi", model="m")], body)
+
     def test_clear_keeps_its_confirmation(self):
         async def body(app, host, pilot):
             await pilot.press(*"hello", "enter")

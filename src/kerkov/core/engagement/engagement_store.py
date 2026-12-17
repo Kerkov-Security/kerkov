@@ -575,9 +575,20 @@ class EngagementStore:
             self._update_metadata(summary=summary)
             self._summary = summary
 
-    def update_mode(self, mode: str) -> None:
-        """Update the mode in metadata."""
-        self._update_metadata(mode=mode)
+    def update_mode(self, mode: str, *, end_workflow: bool = False) -> None:
+        """Update the mode in metadata.
+
+        With `end_workflow` the workflow is cleared in the same record, so a
+        failed write leaves neither changed; that write raises rather than
+        being skipped.
+        """
+        if not end_workflow:
+            self._update_metadata(mode=mode)
+            return
+        if not self._engagement_id:
+            raise ValueError("No engagement is selected.")
+        self._append_metadata_update(mode=mode, workflow=None)
+        self._workflow = None
 
     def update_verbosity(self, verbosity: str) -> None:
         """Update the verbosity in metadata."""

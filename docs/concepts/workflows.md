@@ -46,7 +46,9 @@ ends apply it without their own state. The store tracks the selected engagement:
 starting one clears the workflow, loading one restores it, and `detach()` drops
 it. `/clear` and resume need no extra reset (the CLI's `clear_history()`
 detaches the store for that reason). `/mode` keeps the engagement, so it calls
-`end_mismatched_workflow()` to stop a workflow the new mode does not run. Resume validates the saved name and fails
+`record_mode_switch()`, which saves the new mode and ends a workflow it does not
+run in one metadata record. If that write fails, the old mode stays live, so
+retrying `/mode` switches again. Resume validates the saved name and fails
 with `EngagementRestoreError` if it names no engagement-scoped workflow. Agents
 build their own `LoopSession`s and do not receive the overlay.
 

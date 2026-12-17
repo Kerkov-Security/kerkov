@@ -60,10 +60,22 @@ def mode_switch_refusal(current: Mode, agents: Sequence[str]) -> str:
     )
 
 
-def end_mismatched_workflow(store: EngagementStore, mode: Mode) -> Optional[str]:
-    """Stop an engagement workflow that does not run in `mode`; return its title."""
+def record_mode_switch(store: EngagementStore, mode: Mode) -> Optional[str]:
+    """Save `mode`, ending a workflow it does not run; return that workflow's title.
+
+    Both land in one metadata record. Raises `OSError`, or `ValueError` with no
+    engagement selected, when it cannot be written: the caller must then keep
+    the old mode live, or a retry would see nothing left to switch.
+    """
     definition = engagement_workflow(store.workflow)
-    if definition is None or mode.mode_type in definition.modes:
-        return None
-    store.update_workflow(None)
-    return definition.title
+    ends = definition is not None and mode.mode_type not in definition.modes
+    store.update_mode(mode.name, end_workflow=ends)
+    return definition.title if definition is not None and ends else None
+
+
+def mode_switch_save_failure(current: Mode, error: Exception) -> str:
+    """Say why the mode did not change: the engagement could not record it."""
+    return (
+        f"Mode not switched: the engagement could not be saved ({error}). "
+        f"Still in {current.name}."
+    )

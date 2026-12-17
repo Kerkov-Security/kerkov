@@ -19,8 +19,10 @@ from kerkov.core.engagement.engagement_store import (
     Engangement,
 )
 from kerkov.core.session.approval_mode_manager import ApprovalMode
-from kerkov.core.session.modes import ModeType
+from kerkov.core.session.mode_manager import ModeManager
+from kerkov.core.session.modes import BLUE_MODE, PURPLE_MODE, ModeType
 from kerkov.core.session.verbosity_manager import Verbosity
+from kerkov.core.session.verbosity_prompts import VERBOSITY_MARKER
 from kerkov.models.basic_models import Message
 
 
@@ -348,6 +350,34 @@ class RestoreChecksTheContextWindowTest(_RestoreFixture):
 
         self.assertIsNotNone(result)
         cli.engagement_store.load_engagement.assert_called_once_with("abc123")
+
+    def test_the_check_measures_the_prompt_resuming_will_send(self):
+        """A transcript switched to Blue still records its Purple system prompt."""
+        cli = self._create_sized_cli(_create_mock_provider())
+        cli.mode_manager = ModeManager()
+        cli.skill_manager.get_catalog_summary.return_value = ""
+        cli.agent_manager.get_index_summary.return_value = ""
+        self._save(
+            _create_engagement(
+                [
+                    Message(role="system", content=PURPLE_MODE.system_prompt),
+                    Message(role="user", content="harden it"),
+                ],
+                mode="blue",
+            )
+        )
+        measured = []
+
+        async def fits(engagement, **kwargs):
+            measured.append(engagement.messages[0].content)
+            return True
+
+        with patch("kerkov.cli.kerkov_cli.saved_history_fits", side_effect=fits):
+            asyncio.run(cli.restore_engagement("abc123"))
+
+        self.assertEqual(len(measured), 1)
+        self.assertTrue(measured[0].startswith(BLUE_MODE.system_prompt))
+        self.assertIn(VERBOSITY_MARKER, measured[0])
 
     def test_without_a_provider_the_check_waits_for_one(self):
         cli = self._create_sized_cli(None)

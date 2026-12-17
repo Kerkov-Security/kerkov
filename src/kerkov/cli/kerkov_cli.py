@@ -89,9 +89,10 @@ from kerkov.core.session.approval_rules import (
 from kerkov.core.session.modes import Mode, ModeType
 from kerkov.core.session.system_prompt import (
     build_system_prompt,
-    end_mismatched_workflow,
     mode_switch_message,
     mode_switch_refusal,
+    mode_switch_save_failure,
+    record_mode_switch,
     sync_mode_prompt,
 )
 from kerkov.core.session.verbosity_manager import Verbosity
@@ -839,13 +840,19 @@ Type `/help` for commands · `/q` to exit
         # new mode shows; one that will not stop keeps the old mode in place.
         if not await self._stop_agents_for_mode_switch(old):
             return None
-        new = self.mode_manager.switch_mode(mode_type)
         if not self.conversation_history:
-            return new
+            return self.mode_manager.switch_mode(mode_type)
+        try:
+            ended = record_mode_switch(
+                self.engagement_store, self.mode_manager.get_mode(mode_type)
+            )
+        except (OSError, ValueError) as exc:
+            failure = mode_switch_save_failure(old, exc)
+            self.console.print(f"[bold red]{escape(failure)}[/bold red]")
+            return None
+        new = self.mode_manager.switch_mode(mode_type)
         self.tool_approval_helper.clear_session_rules()
         self._sync_mode_prompt()
-        self.engagement_store.update_mode(new.name)
-        ended = end_mismatched_workflow(self.engagement_store, new)
         if ended:
             self.console.print(f"[dim]{ended} objective stopped.[/dim]")
         if len(self.conversation_history) > 1:
@@ -872,12 +879,23 @@ Type `/help` for commands · `/q` to exit
         return True
 
     def _sync_mode_prompt(self) -> None:
-        sync_mode_prompt(
+        self._sync_prompt(
             self.conversation_history,
             self.mode_manager.current_mode,
+            self.verbosity_manager.current,
+        )
+
+    def _sync_prompt(
+        self, history: List[Message], mode: Mode, verbosity: Verbosity
+    ) -> None:
+        """Rebuild `history`'s system message for `mode` and `verbosity`."""
+        apply_verbosity_to_system_prompt(history, verbosity)
+        sync_mode_prompt(
+            history,
+            mode,
             self.skill_manager.get_catalog_summary(),
             self.agent_manager.get_index_summary(),
-            self.verbosity_manager.current,
+            verbosity,
         )
 
     async def restore_engagement(
@@ -915,6 +933,11 @@ Type `/help` for commands · `/q` to exit
             ApprovalMode, metadata.approval_mode, engagement_id, "approval mode"
         )
         restored_workflow(metadata.workflow, engagement_id)
+        # Check the prompt resuming will send, not the one the file recorded:
+        # a mode switch after the transcript began leaves the old one saved.
+        self._sync_prompt(
+            engagement.messages, self.mode_manager.get_mode(mode_type), verbosity
+        )
         await self._check_saved_history_fits(engagement)
 
         # Validated before anything is mutated, so a bad value cannot leave the
@@ -933,8 +956,6 @@ Type `/help` for commands · `/q` to exit
         self.approval_mode_manager.set(approval_mode)
 
         self.conversation_history = engagement.messages
-        apply_verbosity_to_system_prompt(self.conversation_history, verbosity)
-        self._sync_mode_prompt()
 
         workspace_path = self.workspace_manager.activate(engagement.metadata.id)
         self.tool_approval_helper.set_workspace(workspace_path)

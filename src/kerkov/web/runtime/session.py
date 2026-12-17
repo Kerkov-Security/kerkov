@@ -56,9 +56,10 @@ from kerkov.core.session.autonomy_manager import (
 from kerkov.core.session.modes import Mode, ModeType
 from kerkov.core.session.system_prompt import (
     build_system_prompt,
-    end_mismatched_workflow,
     mode_switch_message,
     mode_switch_refusal,
+    mode_switch_save_failure,
+    record_mode_switch,
     sync_mode_prompt,
 )
 from kerkov.core.session.verbosity_manager import (
@@ -888,8 +889,12 @@ class WebKerkovSession:
                 names = [agent.display_name() for agent in agents.still_running]
                 bus.emit("error", {"detail": mode_switch_refusal(old_mode, names)})
                 return True
-            new_mode = self.mode_manager.switch_mode(mode_type)
-            ended = self._carry_engagement_into_mode(old_mode)
+            try:
+                ended = self._switch_mode_keeping_engagement(mode_type)
+            except (OSError, ValueError) as exc:
+                bus.emit("error", {"detail": mode_switch_save_failure(old_mode, exc)})
+                return True
+            new_mode = self.mode_manager.current_mode
             bus.emit(
                 "mode.changed",
                 {
@@ -1115,11 +1120,19 @@ class WebKerkovSession:
             self._apply_system_prompt_if_needed()
         return self.workspace_path
 
-    def _carry_engagement_into_mode(self, old_mode: Mode) -> Optional[str]:
-        """Re-point the open engagement at the new mode; return a stopped workflow."""
+    def _switch_mode_keeping_engagement(self, mode_type: ModeType) -> Optional[str]:
+        """Switch mode and re-point the open engagement; return a stopped workflow.
+
+        The engagement records the change first; if it cannot, nothing changes.
+        """
+        old_mode = self.mode_manager.current_mode
         if not self.conversation_history:
+            self.mode_manager.switch_mode(mode_type)
             return None
-        new_mode = self.mode_manager.current_mode
+        ended = record_mode_switch(
+            self.engagement_store, self.mode_manager.get_mode(mode_type)
+        )
+        new_mode = self.mode_manager.switch_mode(mode_type)
         self.approval_strategy.clear_session_rules()
         sync_mode_prompt(
             self.conversation_history,
@@ -1128,8 +1141,6 @@ class WebKerkovSession:
             self.agent_manager.get_index_summary(),
             self.verbosity_manager.current,
         )
-        self.engagement_store.update_mode(new_mode.name)
-        ended = end_mismatched_workflow(self.engagement_store, new_mode)
         if len(self.conversation_history) > 1:
             self._append_message(mode_switch_message(old_mode, new_mode))
         return ended
