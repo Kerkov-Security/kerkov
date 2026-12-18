@@ -475,6 +475,7 @@ class ScriptsPanel {
   receiveError(payload) {
     if (payload.context_id && payload.context_id !== this.contextId) return;
     if (payload.operation === "read") {
+      if (payload.request_id !== this.readRequest) return;
       this.el("scripts-doc-size").textContent = payload.detail || "Unable to open this script.";
       this.readRequest = null;
       return;

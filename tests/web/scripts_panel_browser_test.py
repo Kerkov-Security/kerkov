@@ -162,6 +162,85 @@ def test_refresh_reloads_a_selected_script_that_changed(dashboard: Page):
     ]
 
 
+def test_stale_read_error_leaves_the_new_selection_loading(dashboard: Page):
+    page = dashboard
+    open_script(page, "probe.py", binary=False, content="print('old')\n")
+    _refresh(
+        page,
+        [
+            {"path": "probe.py", "name": "probe.py", "size": 44},
+            {"path": "blob.bin", "name": "blob.bin", "size": 17},
+        ],
+    )
+    stale_read = last_request(page, "scripts.read")
+    assert stale_read["path"] == "probe.py"
+
+    page.locator(".scripts-item", has_text="blob.bin").click()
+    current_read = last_request(page, "scripts.read")
+    assert current_read["path"] == "blob.bin"
+    emit(
+        page,
+        "scripts.error",
+        {
+            "request_id": stale_read["request_id"],
+            "context_id": "context-1",
+            "operation": "read",
+            "detail": "probe.py could not be read.",
+        },
+    )
+    expect(page.locator("#scripts-doc-size")).to_have_text("Loading…")
+
+    emit(
+        page,
+        "scripts.content",
+        {
+            "request_id": current_read["request_id"],
+            "context_id": "context-1",
+            "path": "blob.bin",
+            "size": 5,
+            "language": None,
+            "binary": False,
+            "truncated": False,
+            "content": "blob\n",
+        },
+    )
+    expect(page.locator("#scripts-doc-size")).to_have_text("5 B")
+    expect(page.locator("#scripts-code")).to_contain_text("blob")
+    expect(page.locator("#scripts-copy")).to_be_enabled()
+
+
+def test_read_error_for_the_current_selection_is_shown(dashboard: Page):
+    page = dashboard
+    page.locator("#scripts-tab").click()
+    emit(
+        page,
+        "scripts.snapshot",
+        {
+            "request_id": last_request(page, "scripts.list")["request_id"],
+            "context_id": "context-1",
+            "engagement_id": "engagement-1",
+            "available": True,
+            "detail": "",
+            "truncated": False,
+            "files": [{"path": "probe.py", "name": "probe.py", "size": 20}],
+        },
+    )
+    page.locator(".scripts-item", has_text="probe.py").click()
+    emit(
+        page,
+        "scripts.error",
+        {
+            "request_id": last_request(page, "scripts.read")["request_id"],
+            "context_id": "context-1",
+            "operation": "read",
+            "detail": "probe.py could not be read.",
+        },
+    )
+    expect(page.locator("#scripts-doc-size")).to_have_text(
+        "probe.py could not be read."
+    )
+
+
 def test_refresh_keeps_an_unchanged_selected_script(dashboard: Page):
     page = dashboard
     open_script(page, "probe.py", binary=False, content="print('probe')\n")
