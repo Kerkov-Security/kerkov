@@ -122,7 +122,10 @@ class OllamaProvider(BaseLLMProvider):
         content = (message.get("content") or "") if isinstance(message, dict) else ""
 
         usage = None
-        if "prompt_eval_count" in data or "eval_count" in data:
+        if isinstance(data, dict) and (
+            data.get("prompt_eval_count") is not None
+            or data.get("eval_count") is not None
+        ):
             prompt_tokens = int(data.get("prompt_eval_count", 0) or 0)
             completion_tokens = int(data.get("eval_count", 0) or 0)
             usage = TokenUsage(

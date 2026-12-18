@@ -475,6 +475,33 @@ class CodexProviderTest(unittest.TestCase):
         ):
             return asyncio.run(self._provider().complete(messages=[]))
 
+    def test_unreported_usage_counters_stay_unknown(self):
+        for usage in (
+            {},
+            {"input_tokens": None, "output_tokens": None, "total_tokens": None},
+        ):
+            with self.subTest(usage=usage):
+                response = self._complete_with_events(
+                    [
+                        {"type": "response.output_text.delta", "delta": "hi"},
+                        {
+                            "type": "response.completed",
+                            "response": {"output": [], "usage": usage},
+                        },
+                    ]
+                )
+
+                self.assertEqual(response.content, "hi")
+                self.assertIsNone(response.usage)
+
+    def test_explicit_zero_usage_counters_are_known(self):
+        usage = self._provider()._extract_usage(
+            {"usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}}
+        )
+
+        self.assertIsNotNone(usage)
+        self.assertEqual(usage.total_tokens, 0)
+
     def test_malformed_terminal_arguments_replace_empty_placeholder(self):
         cases = {
             '{"command":"p': "arguments were not valid JSON",
