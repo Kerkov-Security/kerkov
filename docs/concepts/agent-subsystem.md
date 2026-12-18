@@ -237,7 +237,11 @@ An agent has two handles and they do different jobs:
 - **`name`** (`google-pinger`) — what the **user** sees. `delegate` takes an
   optional `name` per task; the master writes it in the same tool call as the
   instruction, so a good name costs no extra LLM round-trip. It is slugified to
-  kebab-case and made unique within the session (`port-scan-2`).
+  kebab-case and made unique within the session (`port-scan-2`). A name that
+  would read as another handle — anything shaped like an id (`a2`, allocated
+  yet or not) or an `/agents` keyword (`master`, `stop`, `review`) — is
+  suffixed the same way (`a2-2`, `master-2`), so a name never changes which
+  agent it selects.
 
 When the master does not supply one, `slugify_agent_name` derives it from the
 instruction, then from the profile — a name always exists, because it is the
