@@ -42,6 +42,21 @@ class MainTest(unittest.TestCase):
         self.assertEqual(args.message, ["/provider codex", "scan target"])
         self.assertFalse(args.no_welcome)
 
+    def test_resume_and_continue_are_mutually_exclusive(self) -> None:
+        for flags in (
+            ["--resume", "abc", "--continue"],
+            ["--continue", "--resume", "abc"],
+        ):
+            with self.subTest(flags=flags), self.assertRaises(SystemExit) as caught:
+                main.parse_args([*flags, "--message", "hello"])
+            self.assertEqual(caught.exception.code, 2)
+
+    def test_blank_resume_id_cannot_start_a_fresh_conversation(self) -> None:
+        for value in ("", "  \t"):
+            with self.subTest(value=value), self.assertRaises(SystemExit) as caught:
+                main.parse_args(["--resume", value, "--message", "hello"])
+            self.assertEqual(caught.exception.code, 2)
+
     def test_parse_args_accepts_team_role_modes(self):
         for mode in ("red", "purple", "blue"):
             self.assertEqual(main.parse_args(["--mode", mode]).mode, mode)
@@ -409,6 +424,23 @@ class WebInterfaceStartupTest(unittest.TestCase):
             ["--interface", "web", "--approval", "strict", "--mode", "red"]
         )
 
+        self.assertEqual(code, 1)
+        launch.assert_not_called()
+        cli_cls.assert_not_called()
+
+    def test_web_refuses_session_flags_before_launch(self) -> None:
+        for flags in (["--message", "hello"], ["--resume", "abc"], ["--continue"]):
+            with self.subTest(flags=flags):
+                code, launch, cli_cls = self._run_main(["--interface", "web", *flags])
+                self.assertEqual(code, 1)
+                launch.assert_not_called()
+                cli_cls.assert_not_called()
+
+    def test_web_refuses_piped_prompts_before_launch(self) -> None:
+        with patch.object(
+            main, "collect_non_interactive_inputs", return_value=["hello"]
+        ):
+            code, launch, cli_cls = self._run_main(["--interface", "web"])
         self.assertEqual(code, 1)
         launch.assert_not_called()
         cli_cls.assert_not_called()

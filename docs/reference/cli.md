@@ -36,6 +36,12 @@ model, mode, autonomy, and approvals can all be changed at runtime with
 | `--interface` | `cli`, `tui`, `web` | saved / prompt | Start the terminal CLI, the experimental full-screen TUI, or the web console. Overrides the saved `INTERFACE` preference; `web` requires the `web` extra. `tui` falls back to the CLI for one-shot and non-TTY runs. The web console honors `--approval`, `--verbosity`, and `--yolo` for that server run. |
 | `--version` | — | — | Print the installed version and exit. |
 
+Choose either `--continue` or `--resume <id>`. Both support `--message`.
+An empty or whitespace-only ID stops startup before any message is sent.
+Explicit `--interface web` rejects both engagement selectors,
+`--message`, and piped prompts. These inputs select the CLI automatically
+when the web console is only a saved preference.
+
 There is deliberately no `--autonomy` flag: autonomy is a preset over the two
 independent axes above. Set the starting level with `AUTONOMY_LEVEL`, or change
 it at runtime with [`/autonomy`](slash-commands.md#modes-and-autonomy).
