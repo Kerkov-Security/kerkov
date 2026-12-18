@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import binascii
 import uuid
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
@@ -22,6 +24,30 @@ def _const_as_enum(node: Dict[str, Any]) -> Dict[str, Any]:
     rewritten = {key: value for key, value in node.items() if key != "const"}
     rewritten["enum"] = [node["const"]]
     return rewritten
+
+
+# Gemini 3 rejects a replayed step whose first function call lacks the opaque
+# signature returned with it. Stored base64 so transcripts stay JSON.
+_SIGNATURE_KEY = "thought_signature"
+
+
+def _call_signatures(raw_blocks: Any) -> Dict[str, bytes]:
+    """Signatures this provider saved on its own function_call blocks, by call id."""
+    signatures: Dict[str, bytes] = {}
+    if not isinstance(raw_blocks, list):
+        return signatures
+    for block in raw_blocks:
+        if not isinstance(block, dict) or block.get("type") != "function_call":
+            continue
+        encoded = block.get(_SIGNATURE_KEY)
+        call_id = block.get("id")
+        if not isinstance(encoded, str) or not isinstance(call_id, str):
+            continue
+        try:
+            signatures[call_id] = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError):
+            continue
+    return signatures
 
 
 class GeminiProvider(BaseLLMProvider):
@@ -108,14 +134,16 @@ class GeminiProvider(BaseLLMProvider):
                         call_id=call_id,
                     )
                 )
-                raw_blocks.append(
-                    {
-                        "type": "function_call",
-                        "id": call_id,
-                        "name": function_call.name,
-                        "args": args,
-                    }
-                )
+                block: Dict[str, Any] = {
+                    "type": "function_call",
+                    "id": call_id,
+                    "name": function_call.name,
+                    "args": args,
+                }
+                signature = getattr(part, "thought_signature", None)
+                if signature:
+                    block[_SIGNATURE_KEY] = base64.b64encode(signature).decode("ascii")
+                raw_blocks.append(block)
             elif getattr(part, "text", ""):
                 content += part.text
                 raw_blocks.append({"type": "text", "text": part.text})
@@ -358,6 +386,7 @@ class GeminiProvider(BaseLLMProvider):
     ) -> List[Any]:
         """Rebuild an assistant turn's parts, including any function_call parts."""
         parts: List[Any] = [types.Part(text=msg.content)] if msg.content else []
+        signatures = _call_signatures(msg.raw_blocks)
         for call in replay_tool_calls(msg.raw_blocks):
             call_id_to_name[call.call_id] = call.name
             parts.append(
@@ -365,7 +394,8 @@ class GeminiProvider(BaseLLMProvider):
                     function_call=types.FunctionCall(
                         name=call.name,
                         args=call.arguments_dict(),
-                    )
+                    ),
+                    thought_signature=signatures.get(call.call_id),
                 )
             )
 
