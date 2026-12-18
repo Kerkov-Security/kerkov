@@ -81,14 +81,15 @@ Examples:
         help="Operational mode (default: purple); terminal CLI only",
     )
 
-    parser.add_argument(
+    engagement = parser.add_mutually_exclusive_group()
+    engagement.add_argument(
         "--continue",
         dest="continue_engagement",
         action="store_true",
         help="Resume the most recent engagement",
     )
 
-    parser.add_argument(
+    engagement.add_argument(
         "--resume",
         type=str,
         metavar="ENGAGEMENT_ID",
@@ -211,14 +212,6 @@ def _launch_web_console(args: argparse.Namespace) -> int:
         web_startup_environment,
     )
     from kerkov.core.session.approval_mode_manager import ApprovalMode
-
-    if args.mode is not None:
-        console.print(
-            "[bold red]Error:[/bold red] --mode applies to the terminal CLI; "
-            "choose the mode in the web console, or start with --interface cli.",
-            style="bold red",
-        )
-        return 1
 
     environment = web_startup_environment(args.approval, args.verbosity, args.yolo)
     approval = environment.get("APPROVAL_MODE")
@@ -346,7 +339,7 @@ def main() -> None:
         wants_cli_session = bool(
             non_interactive_inputs
             or args.continue_engagement
-            or args.resume
+            or args.resume is not None
             or args.mode is not None
         )
         interface = resolve_interface(
@@ -362,6 +355,13 @@ def main() -> None:
                 interface = "cli"
 
         if interface == "web":
+            if wants_cli_session:
+                console.print(
+                    "[bold red]Error:[/bold red] --interface web cannot accept "
+                    "--mode, --resume, --continue, --message or piped prompts. "
+                    "Use --interface cli or select the conversation and mode in the browser."
+                )
+                sys.exit(1)
             sys.exit(_launch_web_console(args))
 
         if interface == "tui":
