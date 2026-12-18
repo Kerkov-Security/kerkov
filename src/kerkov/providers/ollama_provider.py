@@ -7,7 +7,11 @@ import httpx
 from kerkov.core.config_manager import DEFAULT_OLLAMA_NUM_CTX
 from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
-from kerkov.providers.base_provider import BaseLLMProvider, ContextOverflowError
+from kerkov.providers.base_provider import (
+    BaseLLMProvider,
+    ContextOverflowError,
+    IncompleteStreamError,
+)
 from kerkov.providers.model_catalog import ModelCatalogError, fetch_model_ids
 from kerkov.providers.replay import replay_tool_calls
 from kerkov.providers.tool_arguments import parse_tool_arguments
@@ -239,6 +243,12 @@ class OllamaProvider(BaseLLMProvider):
             if chunk.get("done"):
                 final = chunk
 
+        # A connection closed cleanly mid-answer ends the iterator like a finished
+        # stream; only the `done` object marks the text as the whole response.
+        if not final:
+            raise IncompleteStreamError(
+                "Ollama stream ended before the response completed"
+            )
         data = dict(final)
         aggregated: Dict[str, Any] = {
             "role": "assistant",
