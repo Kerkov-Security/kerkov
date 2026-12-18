@@ -187,7 +187,14 @@ class GeminiProvider(BaseLLMProvider):
     @staticmethod
     def _usage_from(response: Any) -> Optional[TokenUsage]:
         meta = getattr(response, "usage_metadata", None)
-        if not meta:
+        if not meta or all(
+            getattr(meta, field, None) is None
+            for field in (
+                "prompt_token_count",
+                "candidates_token_count",
+                "total_token_count",
+            )
+        ):
             return None
         prompt = meta.prompt_token_count or 0
         candidates = meta.candidates_token_count or 0

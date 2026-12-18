@@ -126,6 +126,35 @@ def test_usage_breaks_out_cached_prompt_tokens(provider: str) -> None:
 
 
 @pytest.mark.parametrize("provider", _PROVIDERS)
+def test_null_usage_counters_stay_unknown(provider: str) -> None:
+    response = _FACTORIES[provider]()._parse_completion_response(
+        {
+            "choices": [{"message": {"role": "assistant", "content": "hi"}}],
+            "usage": {
+                "prompt_tokens": None,
+                "completion_tokens": None,
+                "total_tokens": None,
+            },
+        }
+    )
+
+    assert response.usage is None
+
+
+@pytest.mark.parametrize("provider", _PROVIDERS)
+def test_explicit_zero_usage_counters_are_known(provider: str) -> None:
+    response = _FACTORIES[provider]()._parse_completion_response(
+        {
+            "choices": [{"message": {"role": "assistant", "content": "hi"}}],
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        }
+    )
+
+    assert response.usage is not None
+    assert response.usage.total_tokens == 0
+
+
+@pytest.mark.parametrize("provider", _PROVIDERS)
 def test_ledger_rides_the_tail_for_hosted_prefix_caches(provider: str) -> None:
     assert _FACTORIES[provider]().caches_prompt_prefix is True
 

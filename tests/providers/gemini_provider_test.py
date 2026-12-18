@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Literal, Optional, Union
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from google.genai.types import GenerateContentResponseUsageMetadata
 from pydantic import Field
 
 from kerkov.core.approval_scope import ApprovalScope
@@ -281,6 +282,25 @@ def test_usage_without_thinking_keeps_candidate_count():
     assert usage.completion_tokens == 20
     assert usage.total_tokens == 120
     assert usage.cache_read_tokens == 0
+
+
+def test_empty_usage_metadata_stays_unknown():
+    response = SimpleNamespace(usage_metadata=GenerateContentResponseUsageMetadata())
+
+    assert GeminiProvider._usage_from(response) is None
+
+
+def test_explicit_zero_usage_metadata_is_known():
+    usage = GeminiProvider._usage_from(
+        SimpleNamespace(
+            usage_metadata=GenerateContentResponseUsageMetadata(
+                prompt_token_count=0, candidates_token_count=0, total_token_count=0
+            )
+        )
+    )
+
+    assert usage is not None
+    assert usage.total_tokens == 0
 
 
 class _UnionParams(ToolParams):
