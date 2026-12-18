@@ -493,6 +493,11 @@ class KerkovCLI(ProviderSetupExtension):
         self, session: AgentSession, report: AgentRunReport, content: str
     ) -> None:
         """Tell the operator a report reached the conversation."""
+        if self._non_interactive:
+            # No later prompt can show the conversation, so a one-shot caller
+            # reading stdout needs the findings themselves.
+            self.console.print(Markdown(content))
+            return
         self.output_sink.info(
             f"{escape(session.display_name())} finished "
             f"({report.status}) — report added to the conversation."
@@ -739,7 +744,7 @@ class KerkovCLI(ProviderSetupExtension):
         for session, report in outcome.reports:
             content = format_report_for_injection(session, report)
             self._append_message_to_conversation(Message(role="user", content=content))
-            self.console.print(Markdown(content))
+            self._announce_report(session, report, content)
         await self.agent_supervisor.cancel_all()
 
     async def _execute_user_message_safely(self, user_message: UserMessage) -> None:
