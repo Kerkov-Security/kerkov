@@ -192,6 +192,7 @@ class GeminiProvider(BaseLLMProvider):
             for field in (
                 "prompt_token_count",
                 "candidates_token_count",
+                "thoughts_token_count",
                 "total_token_count",
             )
         ):
