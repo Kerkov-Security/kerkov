@@ -62,6 +62,10 @@ class TokenTracker:
 
     def update_context(self, prompt_tokens: int, completion_tokens: int = 0) -> None:
         """Only accepted conversation completions determine the context size."""
+        # A cache hit can report only output. Keep the last compaction baseline.
+        if not prompt_tokens:
+            self.invalidate_context()
+            return
         self.total_tokens = prompt_tokens + completion_tokens
         self._display_context = self.total_tokens
 

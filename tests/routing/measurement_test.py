@@ -72,6 +72,16 @@ def test_last_context_is_the_latest_completions_prompt_and_output(tmp_path):
     )
 
 
+def test_output_alone_cannot_restore_a_context_size(tmp_path):
+    store = _store(tmp_path)
+    _call(store, _usage(100, 20))
+    _call(store, _usage(0, 7))
+    assert last_context_tokens(tmp_path, store.engagement_id) is None
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        None, 127, True
+    )
+
+
 def test_resumed_totals_use_only_the_selected_sidecar_and_keep_unknowns(tmp_path):
     root = _store(tmp_path)
     agent = _store(tmp_path, root.engagement_id)

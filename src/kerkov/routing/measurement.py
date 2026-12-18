@@ -189,7 +189,11 @@ def _last_context(records: list[Optional[dict]]) -> Optional[int]:
         if event.get("type") != "model_call":
             continue
         usage = event.get("usage")
-        if event.get("purpose") != "completion" or not _usage_valid(usage):
+        if (
+            event.get("purpose") != "completion"
+            or not _usage_valid(usage)
+            or not usage["prompt_tokens"]
+        ):
             return None
         return usage["prompt_tokens"] + usage["completion_tokens"]
     return None

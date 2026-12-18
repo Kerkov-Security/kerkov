@@ -526,6 +526,7 @@ function showTokenCounts(usage) {
 
 function showTokenUsage(usage) {
   showTokenCounts(usage);
+  if (!("cache_reported" in usage) && !("prompt_tokens" in usage)) return;
   if (!usage.cache_reported) {
     cacheState.textContent = "Not reported";
     return;

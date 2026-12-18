@@ -106,7 +106,8 @@ survives compaction is covered under [Memory](memory.md).
 
 **Context** is the size of the latest measured conversation, including the
 prompt and reply. It can shrink after compaction. Until the next measured
-reply, the new size is unknown.
+reply, the new size is unknown. A missing or zero prompt count also leaves
+the size unknown. Reported output still counts toward the session total.
 
 **Session total (main only)** adds up the tokens processed by every call in
 the main conversation, including repeated history, retries and summaries.

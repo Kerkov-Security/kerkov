@@ -353,7 +353,11 @@ def _usage_line(
         context = snapshot.context_tokens
         total = format_session_tokens(snapshot.session_tokens, snapshot.complete)
     else:
-        context = usage.prompt_tokens + usage.completion_tokens if usage else None
+        context = (
+            usage.prompt_tokens + usage.completion_tokens
+            if usage and usage.prompt_tokens
+            else None
+        )
         total = "unknown"
     size = f"{context:,}" if context is not None else "unknown"
     line = f"Context: {size} · Session total ({scope}): {total}"

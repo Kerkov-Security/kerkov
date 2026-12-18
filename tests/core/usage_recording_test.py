@@ -115,6 +115,22 @@ def test_empty_response_is_still_a_billable_call():
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("output", [0, 7])
+def test_zero_prompt_keeps_compaction_baseline_and_counts_output(output):
+    async def scenario():
+        usage = TokenUsage(completion_tokens=output, total_tokens=output)
+        reply = LLMResponse(content="cached", model="small", usage=usage)
+        run = session(provider([response(), reply]))
+        run.token_tracker = TokenTracker()
+        engine = ConversationEngine()
+        await engine.run_loop(run)
+        await engine.run_loop(run)
+        assert run.token_tracker.total_tokens == 110
+        assert run.token_tracker.snapshot() == TokenSnapshot(None, 110 + output, True)
+
+    asyncio.run(scenario())
+
+
 def test_unreported_call_keeps_later_session_totals_partial():
     async def scenario():
         run = session(
