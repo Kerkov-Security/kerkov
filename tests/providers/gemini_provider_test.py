@@ -7,9 +7,11 @@ from typing import Any, Dict, List, Literal, Optional, Union
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from google.genai import types
 from pydantic import Field
 
 from kerkov.core.approval_scope import ApprovalScope
+from kerkov.core.conversation_engine import extract_raw_blocks
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.models.basic_models import Message
 from kerkov.providers.gemini_provider import GeminiProvider
@@ -453,6 +455,117 @@ class ConvertMessagesToolCallTest(unittest.TestCase):
 
         self.assertEqual(result[1].role, "model")
         self.assertEqual(result[1].parts[0].text, "hi there")
+
+
+def _signed_call_response() -> Any:
+    parts = [
+        types.Part(text="Checking."),
+        types.Part(
+            function_call=types.FunctionCall(name="echo", args={"text": "Hi"}),
+            thought_signature=b"fixture-signature",
+        ),
+        types.Part(function_call=types.FunctionCall(name="echo", args={"text": "Yo"})),
+    ]
+    return SimpleNamespace(
+        candidates=[SimpleNamespace(content=SimpleNamespace(parts=parts))],
+        usage_metadata=None,
+    )
+
+
+def _complete_signed_call(provider: GeminiProvider, streaming: bool) -> Any:
+    if streaming:
+        provider.client.aio.models.generate_content_stream = AsyncMock(
+            side_effect=lambda *a, **k: _aiter([_signed_call_response()])
+        )
+    else:
+        provider.client.aio.models.generate_content = AsyncMock(
+            return_value=_signed_call_response()
+        )
+    return asyncio.run(
+        provider.complete(
+            [Message(role="user", content="Say hi")],
+            on_delta=(lambda _text: None) if streaming else None,
+        )
+    )
+
+
+def _replayed_call_parts(provider: GeminiProvider, history: List[Message]) -> Any:
+    provider.client.aio.models.generate_content = AsyncMock(
+        return_value=SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    content=SimpleNamespace(parts=[types.Part(text="Done")])
+                )
+            ],
+            usage_metadata=None,
+        )
+    )
+    asyncio.run(provider.complete(history))
+    contents = provider.client.aio.models.generate_content.call_args.kwargs["contents"]
+    return [part for part in contents[1].parts if part.function_call]
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+@pytest.mark.parametrize("streaming", [False, True])
+def test_function_call_signature_survives_replay(tmp_path, streaming, resumed):
+    provider = _make_provider()
+    response = _complete_signed_call(provider, streaming)
+    calls = response.tool_calls
+    history = [
+        Message(role="user", content="Say hi"),
+        Message(
+            role="assistant",
+            content=response.content,
+            raw_blocks=extract_raw_blocks(response.raw_response),
+        ),
+        Message(role="tool", content="Hi", call_id=calls[0].call_id),
+        Message(role="tool", content="Yo", call_id=calls[1].call_id),
+    ]
+    if resumed:
+        store = EngagementStore(tmp_path)
+        store.start_engagement(
+            mode="purple",
+            model=provider.model,
+            verbosity="standard",
+            approval_mode="normal",
+            provider="gemini",
+        )
+        for message in history:
+            store.append_message(message)
+        history = (
+            EngagementStore(tmp_path).load_engagement(store.engagement_id).messages
+        )
+
+    replayed = _replayed_call_parts(provider, history)
+
+    assert "fixture-signature" not in response.content
+    assert [part.function_call.args["text"] for part in replayed] == ["Hi", "Yo"]
+    # Only the call Gemini signed carries it; the parallel call stays unsigned.
+    assert [part.thought_signature for part in replayed] == [
+        b"fixture-signature",
+        None,
+    ]
+
+
+def test_malformed_saved_signature_replays_unsigned():
+    message = Message(
+        role="assistant",
+        content="",
+        raw_blocks=[
+            {
+                "type": "function_call",
+                "id": "c1",
+                "name": "echo",
+                "args": {},
+                "thought_signature": "not base64!",
+            }
+        ],
+    )
+
+    parts = _make_provider()._convert_messages([message])[0].parts
+
+    assert parts[0].function_call.name == "echo"
+    assert parts[0].thought_signature is None
 
 
 if __name__ == "__main__":
