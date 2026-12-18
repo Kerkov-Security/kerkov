@@ -915,18 +915,15 @@ class InjectionBudgetTest(_LedgerTestCase):
         self.assertLessEqual(len(block.encode("utf-8")), DEFAULT_MAX_INJECTED_BYTES)
         self.assertEqual(_run(self.ledger.list())[0].entry["step"], step)
 
-    def test_omission_notice_fits_even_when_the_header_does_not(self):
-        self._fill_hosts(2)
-        for budget in (48, 20, 1):
+    def test_omission_notice_requires_room_for_the_header_and_notice(self):
+        self._fill_hosts(60)
+        expected = f"{LEDGER_HEADER}\n{FindingsLedger._omission_notice(60)}"
+        size = len(expected.encode("utf-8"))
+        for budget in (1, 20, 48, size - 1, size):
             with self.subTest(budget=budget):
                 ledger = FindingsLedger(self.kb, max_injected_bytes=budget)
                 block = _run(ledger.serialize())
-                self.assertLessEqual(len(block.encode("utf-8")), budget)
-                if budget >= 20:
-                    self.assertIn("2", block)
-                    self.assertIn("omitted", block)
-                if budget >= 48:
-                    self.assertIn("ledger op=list", block)
+                self.assertEqual(block, expected if budget == size else "")
 
     def test_credentials_and_flags_outlive_host_enumeration(self):
         ledger = FindingsLedger(self.kb, max_injected_bytes=400)

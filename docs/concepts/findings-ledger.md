@@ -321,8 +321,9 @@ Two consequences follow from it being greedy and per-entry:
 So the guarantee is directional, not absolute: enumeration (hosts, services) gives
 way before conclusions (credentials, flags, findings), but a high-priority fact is
 not unconditionally safe. The block includes an omission count even when no
-entries fit. Use `ledger op=list` to read all saved entries. Trimming only
-affects the copy sent to the model.
+entries fit. If the budget cannot hold both the header and the omission
+notice, Kerkov skips the block. Use `ledger op=list` to read all saved
+entries. Trimming only affects the copy sent to the model.
 
 ## Softening compaction while the ledger is live
 
