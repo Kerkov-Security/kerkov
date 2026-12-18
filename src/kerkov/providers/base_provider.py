@@ -47,6 +47,10 @@ class ContextOverflowError(ValueError):
     """A prompt too large for the model; the message is safe to show in the browser."""
 
 
+class IncompleteStreamError(ValueError):
+    """A streamed response that ended before the provider signalled completion."""
+
+
 class BaseLLMProvider(ABC):
     """Abstract base class for LLM providers."""
 

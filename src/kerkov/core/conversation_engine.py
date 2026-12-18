@@ -890,14 +890,7 @@ class ConversationEngine:
                     response = await self._complete(session)
                 except InterruptedByUser as e:
                     outcome = "cancelled"
-                    partial = getattr(e, "partial_text", "") or ""
-                    if partial.strip():
-                        # Text the user already watched stream in must not vanish
-                        # from history — record it as an explicitly partial turn.
-                        self._append(
-                            session,
-                            Message(role="assistant", content=partial, partial=True),
-                        )
+                    self._record_partial(session, e.partial_text)
                     session.output.info(INTERRUPTED_NOTICE)
                     if session.interrupt_ends_turn:
                         # Leave the handle set: the caller reads it to tell a
@@ -1060,6 +1053,11 @@ class ConversationEngine:
         except InterruptedByUser as e:
             if streamed_parts:
                 e.partial_text = "".join(streamed_parts)
+            raise
+        except Exception:
+            # A stream that errors or is cut short has already shown its text;
+            # keep it partial so it is neither lost nor mistaken for an answer.
+            self._record_partial(session, "".join(streamed_parts))
             raise
         finally:
             if on_delta is not None:
@@ -1535,6 +1533,11 @@ class ConversationEngine:
             return False
         tools = {tool.name for tool in session.tools}
         return "ledger" in tools and not tools.isdisjoint(CONNECTION_OBSERVATION_TOOLS)
+
+    def _record_partial(self, session: LoopSession, text: str) -> None:
+        """Record assistant text the operator already watched stream in."""
+        if text.strip():
+            self._append(session, Message(role="assistant", content=text, partial=True))
 
     def _append(self, session: LoopSession, msg: Message) -> None:
         """Append a message to history and (if present) the engagement store."""
