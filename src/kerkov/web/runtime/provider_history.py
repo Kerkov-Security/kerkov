@@ -85,6 +85,11 @@ async def prepare_history(
             raise ProviderSelectionError(
                 "The current provider returned an empty history summary. Try again."
             )
+        if response.output_limit_reached:
+            raise ProviderSelectionError(
+                "The history summary reached the output token limit. "
+                "Choose a larger-context model or start a new conversation."
+            )
         return response.content
 
     prepared = await compactor.compact(list(history), summarize)

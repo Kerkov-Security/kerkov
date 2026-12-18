@@ -1682,6 +1682,8 @@ class ConversationEngine:
                     session.token_tracker.record_side_spend(
                         response.usage.prompt_tokens, response.usage.completion_tokens
                     )
+                if response.output_limit_reached:
+                    raise ValueError("History summary reached the output token limit")
                 return response.content
 
         return summarize

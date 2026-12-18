@@ -166,6 +166,7 @@ class OllamaProvider(BaseLLMProvider):
             model=self.model,
             usage=usage,
             tool_calls=tool_calls,
+            output_limit_reached=data.get("done_reason") == "length",
             raw_response=(
                 {**data, "output": [{"role": "assistant", **message}]}
                 if message

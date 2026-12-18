@@ -304,6 +304,21 @@ def test_chat_forwards_the_output_budget(monkeypatch, streaming):
     }
 
 
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("reason", ["length", "stop"])
+def test_output_limit_is_reported_without_losing_chat_text(
+    monkeypatch, streaming, reason
+):
+    chat = httpx.Response(200, json={**_REPLY, "done_reason": reason})
+    _mock_chat_server(monkeypatch, chat=chat)
+    provider = OllamaProvider("http://localhost:11434", "m")
+
+    response = _complete(provider, streaming=streaming, max_tokens=37)
+
+    assert response.content == "ok"
+    assert response.output_limit_reached is (reason == "length")
+
+
 @pytest.mark.parametrize(
     "model_window, expected", [(131072, 16384), (8192, 8192), (None, 16384)]
 )
