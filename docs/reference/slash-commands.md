@@ -22,7 +22,7 @@ and `a|b` a choice. With no argument, the info-style commands (`/mode`,
 | `/help` | — | `/help [<command>]` | List every command by category; pass a command for its full docs. |
 | `/prompt` | — | `/prompt [<path>]` | Compose a message in `$EDITOR`, or send one loaded from a file. |
 | `/clear` | — | `/clear` | Clear history, token tracker, and session approval rules. Mode, autonomy, provider, and model are kept. |
-| `/q` | `quit`, `exit` | `/q` | Exit Kerkov and print the command to resume this engagement. |
+| `/q` | `quit`, `exit` | `/q` | Exit Kerkov and print the command to resume this engagement. `quit` and `exit` work only on their own, so a message such as "Exit code 137?" is sent as chat. |
 
 ## Modes and autonomy
 
