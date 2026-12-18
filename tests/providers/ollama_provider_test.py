@@ -286,7 +286,22 @@ def test_chat_sends_every_tool_and_refuses_silent_truncation(monkeypatch, stream
         tool.name for tool in tools
     ]
     assert payload["options"]["num_ctx"] == 32768
+    assert "num_predict" not in payload["options"]
     assert payload["truncate"] is False
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_chat_forwards_the_output_budget(monkeypatch, streaming):
+    payloads = _mock_chat_server(monkeypatch, model_window=8192)
+    provider = OllamaProvider("http://localhost:11434", "m")
+
+    _complete(provider, streaming=streaming, max_tokens=37, temperature=0.0)
+
+    assert payloads[0]["options"] == {
+        "num_ctx": 8192,
+        "num_predict": 37,
+        "temperature": 0.0,
+    }
 
 
 @pytest.mark.parametrize(

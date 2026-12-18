@@ -164,7 +164,7 @@ preference gives way to the CLI for `--mode`, as a saved `web` does.
 | Variable | Default | Effect |
 |---|---|---|
 | `MAX_CONTEXT_TOKENS` | `50000` | Fallback context budget when the provider reports no window. A provider-reported supported window takes precedence, including Codex catalog windows. |
-| `MAX_RESPONSE_TOKENS` | _(unset)_ | Cap on tokens per model response; unset uses the provider default. |
+| `MAX_RESPONSE_TOKENS` | _(unset)_ | Cap on tokens per model response. Ollama receives this as `num_predict`. Leave it unset to use the provider default. |
 | `COMPACTION_THRESHOLD_PCT` | `0.65` | Fraction of the effective context window at which compaction runs. |
 | `SUMMARY_RESERVE_TOKENS` | `2000` | Tokens reserved for the compaction summary. |
 | `TOOL_OUTPUT_MAX_CHARS` | `6000` | Tool output above this is normalized (collapsed, then head/tail trimmed) for history. |
