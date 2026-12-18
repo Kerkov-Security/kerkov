@@ -51,6 +51,12 @@ class MainTest(unittest.TestCase):
                 main.parse_args([*flags, "--message", "hello"])
             self.assertEqual(caught.exception.code, 2)
 
+    def test_blank_resume_id_cannot_start_a_fresh_conversation(self) -> None:
+        for value in ("", "  \t"):
+            with self.subTest(value=value), self.assertRaises(SystemExit) as caught:
+                main.parse_args(["--resume", value, "--message", "hello"])
+            self.assertEqual(caught.exception.code, 2)
+
     def test_parse_args_accepts_team_role_modes(self):
         for mode in ("red", "purple", "blue"):
             self.assertEqual(main.parse_args(["--mode", mode]).mode, mode)

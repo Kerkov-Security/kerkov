@@ -141,6 +141,8 @@ Examples:
     )
 
     args = parser.parse_args(argv)
+    if args.resume is not None and not args.resume.strip():
+        parser.error("--resume requires a nonblank engagement ID")
     if args.sudo:
         # argparse accepts unique prefixes. Elevation must be explicit.
         if "--sudo" not in (sys.argv[1:] if argv is None else argv):
