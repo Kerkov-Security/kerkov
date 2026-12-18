@@ -865,6 +865,129 @@ class CompactionTest(unittest.TestCase):
         )
 
 
+def _over_threshold_compactor() -> ContextCompactor:
+    tracker = TokenTracker()
+    tracker.total_tokens = 800
+    return ContextCompactor(
+        token_tracker=tracker,
+        max_context_tokens=1000,
+        threshold_pct=0.65,
+        summary_reserve_tokens=200,
+    )
+
+
+def _topic_history() -> List[Message]:
+    history = [Message(role="system", content="sys")]
+    for i in range(1, 8):
+        history.append(Message(role="user", content=f"Topic {i}"))
+        history.append(Message(role="assistant", content=f"Answer {i}"))
+    history.append(Message(role="user", content="latest"))
+    return history
+
+
+class EngagementTitleTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store = EngagementStore(store_dir=Path(self._tmp.name))
+        self.eid = self.store.start_engagement(
+            mode="purple", model="test", verbosity="standard", approval_mode="normal"
+        )
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _run_session(self, history, responses, **kwargs) -> LoopSession:
+        provider = _make_provider(responses)
+        provider.model = "test"
+        session = _make_session(provider, history=history, **kwargs)
+        session.engagement_store = self.store
+        _run(ConversationEngine().run_loop(session))
+        return session
+
+    def _listed_title(self) -> str:
+        fresh = EngagementStore(store_dir=self.store.store_dir)
+        (info,) = fresh.list_engagements(10)
+        return info.summary
+
+    def test_hidden_workflow_prompts_do_not_title_the_engagement(self):
+        history = [
+            Message(role="user", content="Compliance plan", context_only=True),
+            Message(role="assistant", content="Plan ready", context_only=True),
+            Message(role="user", content="Visible question for December"),
+        ]
+
+        self._run_session(history, [LLMResponse(content="Sure", model="test")])
+
+        self.assertEqual(self._listed_title(), "Visible question for December")
+
+    def test_a_workflow_only_turn_leaves_the_engagement_untitled(self):
+        history = [Message(role="user", content="Compliance plan", context_only=True)]
+
+        self._run_session(history, [LLMResponse(content="Plan", model="test")])
+
+        self.assertEqual(self.store.summary, "")
+
+    def test_compaction_keeps_the_first_prompt_as_the_title(self):
+        compactor = _over_threshold_compactor()
+        usage = TokenUsage(prompt_tokens=800, completion_tokens=10, total_tokens=810)
+        session = self._run_session(
+            _topic_history(),
+            [
+                LLMResponse(content="reply", model="test", usage=usage),
+                LLMResponse(content="SUMMARY-TEXT", model="test"),
+            ],
+            compactor=compactor,
+        )
+        self.assertTrue(any(m.summary_level for m in session.history))
+        self.assertNotIn("Topic 1", [m.content for m in session.history])
+
+        session.history.append(Message(role="user", content="next question"))
+        self._run_session(
+            session.history, [LLMResponse(content="answer", model="test")]
+        )
+
+        self.assertEqual(self._listed_title(), "Topic 1")
+        loaded = EngagementStore(store_dir=self.store.store_dir).load_engagement(
+            self.eid
+        )
+        self.assertEqual(loaded.metadata.summary, "Topic 1")
+
+    def test_compaction_before_the_first_answer_titles_from_the_dropped_prompt(self):
+        compactor = _over_threshold_compactor()
+        usage = TokenUsage(prompt_tokens=800, completion_tokens=10, total_tokens=810)
+        self._run_session(
+            _topic_history(),
+            [
+                LLMResponse(
+                    content="",
+                    model="test",
+                    tool_calls=[_tool_call("echo", {"text": "x"})],
+                    usage=usage,
+                ),
+                LLMResponse(content="SUMMARY-TEXT", model="test"),
+                LLMResponse(content="final", model="test"),
+                LLMResponse(content="SUMMARY-TEXT", model="test"),
+            ],
+            tools=[_EchoTool()],
+            compactor=compactor,
+        )
+
+        self.assertEqual(self._listed_title(), "Topic 1")
+
+    def test_a_resumed_title_is_kept(self):
+        self.store.update_summary("Original title")
+        resumed = EngagementStore(store_dir=self.store.store_dir)
+        resumed.load_engagement(self.eid)
+        self.store = resumed
+
+        self._run_session(
+            [Message(role="user", content="Another prompt")],
+            [LLMResponse(content="ok", model="test")],
+        )
+
+        self.assertEqual(self._listed_title(), "Original title")
+
+
 class RecordUsageTest(unittest.TestCase):
     def test_token_tracker_updated_from_response_usage(self):
         tracker = TokenTracker()
