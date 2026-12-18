@@ -14,6 +14,16 @@ from kerkov.agents.agent_supervisor import AgentSpawnSpec, AgentSupervisor
 from kerkov.agents.models import AgentRunReport
 from kerkov.cli.kerkov_cli import KerkovCLI
 
+FINDINGS_URL = "https://example.test/findings"
+CELL_END_MARKER = "CELL-END-MARKER"
+LONG_CELL = "long-detail " * 20 + CELL_END_MARKER
+FINDINGS = (
+    f"RESULT-123 [reference]({FINDINGS_URL})\n\n"
+    "| host | detail |\n"
+    "| --- | --- |\n"
+    f"| sample | {LONG_CELL} |"
+)
+
 
 class _FakeRunner:
     """Finishes with fixed findings once its gate (if any) is released."""
@@ -30,7 +40,7 @@ class _FakeRunner:
             await self._gate.wait()
         return AgentRunReport(
             status="completed",
-            findings="RESULT-123",
+            findings=FINDINGS,
             agent_type=self._session.profile,
             agent_run_id=self._session.agent_run_id,
         )
@@ -89,6 +99,8 @@ class OneShotReportOutputTest(unittest.TestCase):
         cli, stdout = self._run_one_shot(turn)
 
         self.assertIn("RESULT-123", stdout)
+        self.assertIn(FINDINGS_URL, stdout)
+        self.assertIn(CELL_END_MARKER, stdout)
         self.assertEqual(len(_report_messages(cli)), 1)
 
     def test_a_report_finished_during_shutdown_prints_its_findings(self):
@@ -100,6 +112,8 @@ class OneShotReportOutputTest(unittest.TestCase):
         cli, stdout = self._run_one_shot(turn)
 
         self.assertIn("RESULT-123", stdout)
+        self.assertIn(FINDINGS_URL, stdout)
+        self.assertIn(CELL_END_MARKER, stdout)
         self.assertEqual(len(_report_messages(cli)), 1)
 
     def test_a_report_collected_by_agent_wait_is_not_printed_again(self):

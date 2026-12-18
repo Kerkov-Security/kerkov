@@ -496,7 +496,14 @@ class KerkovCLI(ProviderSetupExtension):
         if self._non_interactive:
             # No later prompt can show the conversation, so a one-shot caller
             # reading stdout needs the findings themselves.
-            self.console.print(Markdown(content))
+            if self.console.is_terminal:
+                self.console.print(Markdown(content))
+            else:
+                # Rendering Markdown would drop link URLs and clip table cells
+                # at the console width, so redirected output stays literal.
+                self.console.print(
+                    content, markup=False, highlight=False, soft_wrap=True
+                )
             return
         self.output_sink.info(
             f"{escape(session.display_name())} finished "
