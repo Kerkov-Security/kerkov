@@ -23,6 +23,7 @@ from kerkov.core.process.adapter_interface import ManagedRun, RunExit, Terminati
 from kerkov.core.process.ansi_strip import strip_ansi
 from kerkov.core.process.screen_renderer import TerminalScreen
 from kerkov.core.process.session_registry import (
+    OUTPUT_INCOMPLETE_NOTE,
     ProcessSession,
     SessionRegistry,
     get_session_registry,
@@ -50,10 +51,6 @@ DEFAULT_ONE_SHOT_TIMEOUT_SECONDS = 120
 DEFAULT_NO_OUTPUT_TIMEOUT_SECONDS = 60
 STARTUP_WAIT_SECONDS = 3.0
 STARTUP_QUIET_SECONDS = 1.0
-OUTPUT_INCOMPLETE_NOTE = (
-    "(Output may be incomplete: more was still arriving long after the command "
-    "exited, possibly from a background process it started.)"
-)
 
 _BACKGROUND_WAIT_TASKS: set[asyncio.Task[None]] = set()
 
@@ -308,7 +305,7 @@ class ExecTool(BaseTool):
             _BACKGROUND_WAIT_TASKS.add(task)
             task.add_done_callback(_BACKGROUND_WAIT_TASKS.discard)
             try:
-                await _await_startup(session, task)
+                await _await_startup(session, task, managed_run.exited)
             except asyncio.CancelledError:
                 # The model never received this session id, so nothing could
                 # drive or stop the process later.
@@ -461,6 +458,7 @@ class ExecTool(BaseTool):
             run_exit.exit_code,
             run_exit.exit_signal,
             status,
+            output_incomplete=run_exit.output_incomplete,
         )
 
     def _exited_during_startup(
@@ -483,6 +481,8 @@ class ExecTool(BaseTool):
             notice = "Process was killed during startup."
         else:
             notice = "Process exited during startup with an unknown status."
+        if session.output_incomplete:
+            notice = f"{notice}\n{OUTPUT_INCOMPLETE_NOTE}"
         report = f"{output}\n\n{notice}" if output else notice
         metadata = self._with_nudge(
             {
@@ -526,29 +526,35 @@ class ExecTool(BaseTool):
         return os.getcwd()
 
 
-async def _await_startup(session: ProcessSession, finalize: asyncio.Task) -> None:
+async def _await_startup(
+    session: ProcessSession, finalize: asyncio.Task, exited: asyncio.Event
+) -> None:
     """Wait until the process exits, its first text goes quiet, or time runs out.
 
     A background command that fails at once (a missing binary, a shell stub
     with nothing behind it) would otherwise be reported as running. Only
     visible text counts: a PTY's control-only preamble (ConPTY's terminal
-    negotiation) says nothing about whether the command started.
+    negotiation) says nothing about whether the command started. Once the
+    process has exited, wait for its result even past the deadline: a
+    Windows terminal can still be delivering its output.
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + STARTUP_WAIT_SECONDS
     visible = 0
     quiet_since = loop.time()
-    while not finalize.done():
+    while not finalize.done() and not exited.is_set():
         now = loop.time()
         if now >= deadline:
-            return
+            break
         size = len(strip_ansi(session.aggregated).strip())
         if size != visible:
             visible = size
             quiet_since = now
         elif visible and now - quiet_since >= STARTUP_QUIET_SECONDS:
-            return
+            break
         await asyncio.wait({finalize}, timeout=min(0.1, deadline - now))
+    if exited.is_set():
+        await asyncio.wait({finalize})
 
 
 def _background_status_from_exit(run_exit: RunExit) -> str:

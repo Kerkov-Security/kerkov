@@ -23,6 +23,7 @@ from kerkov.core.run_workspace import (
 )
 from kerkov.tools import exec_tool as exec_tool_module
 from kerkov.tools.exec_tool import ExecMode, ExecStdio, ExecTool, ExecToolParams
+from kerkov.tools.process_tool import ProcessTool, ProcessToolParams
 
 ONE_SHOT, SESSION, DAEMON = ExecMode.ONE_SHOT, ExecMode.SESSION, ExecMode.DAEMON
 
@@ -462,6 +463,27 @@ def test_control_only_preamble_does_not_end_the_startup_check() -> None:
     assert "Process exited during startup with code 7." in result.error
 
 
+@pytest.mark.parametrize("mode", [SESSION, DAEMON])
+def test_an_exit_known_before_the_output_drains_is_not_reported_running(
+    mode: ExecMode,
+) -> None:
+    managed_run = _create_mock_managed_run(exit_code=7)
+    run_exit = managed_run.wait.return_value
+
+    async def wait():
+        managed_run.exited.set()
+        await asyncio.sleep(exec_tool_module.STARTUP_WAIT_SECONDS * 2)
+        return run_exit
+
+    managed_run.wait.side_effect = wait
+
+    result, _, _ = _run_exec(_params(mode), managed_run)
+
+    assert result.success is False
+    assert result.metadata["status"] == "failed"
+    assert "Process exited during startup with code 7." in result.error
+
+
 def test_background_clean_exit_during_startup_succeeds() -> None:
     result, _, _ = _run_exec(_params(SESSION), _create_mock_managed_run(exit_code=0))
 
@@ -556,8 +578,11 @@ def test_real_process_sees_tty_only_under_pty(stdio: ExecStdio, expected) -> Non
     assert expected in result.output.lower()
 
 
-def test_real_command_output_is_complete_to_the_last_line() -> None:
+def test_real_command_output_is_complete_to_the_last_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # Line-by-line shell output is what a Windows terminal delivers slowest.
+    monkeypatch.delenv("WINDOWS_DEFAULT_SHELL", raising=False)
     command = (
         "for /L %i in (1,1,400) do @echo line-%i."
         if sys.platform == "win32"
@@ -572,6 +597,28 @@ def test_real_command_output_is_complete_to_the_last_line() -> None:
     assert result.success is True
     assert result.metadata["stdio"] == "pty"
     assert result.output.split() == [f"line-{i}." for i in range(1, 401)]
+
+
+def test_a_background_run_keeps_its_incomplete_output_warning() -> None:
+    managed_run = _create_mock_managed_run(output_incomplete=True)
+    result, registry, _ = _run_exec(_params(DAEMON), managed_run)
+    process_tool = ProcessTool()
+    process_tool.registry = registry
+    session_id = result.metadata["session_id"]
+
+    async def follow_up(action: str):
+        return await process_tool.run(
+            ProcessToolParams(action=action, session_id=session_id)
+        )
+
+    poll = asyncio.run(follow_up("poll"))
+    log = asyncio.run(follow_up("log"))
+
+    assert exec_tool_module.OUTPUT_INCOMPLETE_NOTE in result.output
+    for follow_up_result in (poll, log):
+        assert exec_tool_module.OUTPUT_INCOMPLETE_NOTE in follow_up_result.output
+        assert follow_up_result.metadata["output_incomplete"] is True
+    assert log.metadata["truncated"] is False
 
 
 @pytest.mark.parametrize(

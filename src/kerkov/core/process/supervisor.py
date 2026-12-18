@@ -243,7 +243,7 @@ class ProcessSupervisor:
         # Mutable state shared by closures
         forced_reason: list[Optional[TerminationReason]] = [None]
         settled = [False]
-        exited = [False]
+        exited = asyncio.Event()
         stdout_buf = _OutputTail(max_output_chars)
         stderr_buf = _OutputTail(max_output_chars)
 
@@ -275,7 +275,7 @@ class ProcessSupervisor:
 
         def _reset_no_output_timer() -> None:
             """Reset the no-output idle timer. Must run on the event loop thread."""
-            if no_output_timeout_ms is None or settled[0] or exited[0]:
+            if no_output_timeout_ms is None or settled[0] or exited.is_set():
                 return
             if no_output_handle[0] is not None:
                 no_output_handle[0].cancel()
@@ -387,7 +387,7 @@ class ProcessSupervisor:
             try:
                 result: WaitResult = await adapter.wait()
                 # The timeouts bound the process, not the delivery of its output.
-                exited[0] = True
+                exited.set()
                 clear_timers()
                 duration_ms = time.time() * 1000 - started_at_ms
                 output_incomplete = not await adapter.drain()
@@ -466,6 +466,7 @@ class ProcessSupervisor:
             stdin=adapter.stdin,
             wait=wait_for_exit,
             cancel=cancel_run,
+            exited=exited,
         )
         self._active[run_id] = managed_run
         self._settled[run_id] = loop.create_future()
@@ -512,7 +513,13 @@ class ProcessSupervisor:
         if not runs:
             return []
         logger.info(f"Shutting down {len(runs)} process run(s)")
-        pids = [run.pid for run in runs if isinstance(run.pid, int) and run.pid > 0]
+        # A run still reading its output has already exited, and on Windows its
+        # pid may belong to another process by now; the cancel stops its reader.
+        pids = [
+            run.pid
+            for run in runs
+            if isinstance(run.pid, int) and run.pid > 0 and not run.exited.is_set()
+        ]
         self.cancel_all()
         loop = asyncio.get_running_loop()
         deadline = loop.time() + max(timeout_s, 0)

@@ -594,6 +594,16 @@ class TestSupervisorOutputDrain(unittest.TestCase):
         assert result.duration_ms < 150
         adapter.kill.assert_not_called()
 
+    def test_the_exit_is_signalled_before_the_output_has_drained(self):
+        seen = []
+
+        async def note_the_exit(supervisor):
+            seen.append(supervisor.get_active("drain").exited.is_set())
+
+        self._run_with_late_output(during_drain=note_the_exit)
+
+        assert seen == [True]
+
     def test_cancel_reaches_the_adapter_during_the_drain(self):
         async def cancel(supervisor):
             supervisor.cancel("drain")
@@ -697,6 +707,38 @@ class TestSupervisorShutdown(unittest.TestCase):
             return stopped
 
         assert asyncio.run(run_test()) == ["d4"]
+        self.force_kill.assert_not_called()
+
+    @patch("kerkov.core.process.supervisor.PtyAdapter")
+    def test_shutdown_leaves_the_pid_of_a_run_still_draining_its_output(
+        self, mock_pty_cls
+    ):
+        adapter = _create_mock_adapter(pid=4244)
+        stop_reading = asyncio.Event()
+        adapter.kill.side_effect = lambda mode: stop_reading.set()
+
+        async def drain():
+            await stop_reading.wait()
+            return True
+
+        adapter.drain = AsyncMock(side_effect=drain)
+        mock_pty_cls.create = AsyncMock(return_value=adapter)
+        # Without psutil, Windows judges a tree by whether its pid is alive.
+        self.tree_alive.return_value = True
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            run = await supervisor.spawn(command="ping", mode="pty", run_id="d5")
+            watcher = asyncio.create_task(run.wait())
+            await run.exited.wait()
+            stopped = await supervisor.shutdown(timeout_s=1)
+            return stopped, await watcher
+
+        stopped, run_exit = asyncio.run(run_test())
+
+        assert stopped == ["d5"]
+        assert run_exit.exit_code == 0
+        adapter.kill.assert_called_once_with(KillMode.FORCE)
         self.force_kill.assert_not_called()
 
 

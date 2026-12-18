@@ -213,6 +213,7 @@ class ManagedRun:
     stdin: Optional[AdapterStdin]                     # write handle
     wait: Callable[[], Awaitable[RunExit]]            # await this for exit
     cancel: Callable[[Optional[TerminationReason]], None]  # kill the run
+    exited: asyncio.Event                             # set at the process exit
 ```
 
 `stdio_mode` records what the spawn *resolved to*, not what the caller asked
@@ -363,7 +364,15 @@ has arrived for `OUTPUT_QUIET_S` (0.25 s), for at most `OUTPUT_DRAIN_LIMIT_S`
 (30 s). The run's timeouts stop at the exit, so a long drain is not reported as a
 timeout. If the limit is reached, usually because a background process still
 holds the terminal, `RunExit.output_incomplete` is set and `exec` says so in its
-output.
+output. A background session keeps that flag, and `process poll` and `log` repeat
+the warning.
+
+`ManagedRun.exited` is set at the exit itself, before the drain. `exec` uses it
+to tell a background command that has already failed from one still starting:
+once the process has exited, it waits for the final result instead of reporting
+the command as running. `shutdown()` leaves runs that have exited out of its
+process-tree sweep, since Windows may have reused the pid; the cancel still stops
+their reader.
 
 ### Kill Behavior
 
@@ -779,6 +788,7 @@ class ProcessSession:
     aggregated: str                    # full concatenated history
     tail: str                          # last 2000 chars
     truncated: bool                    # True if any buffer was capped
+    output_incomplete: bool            # RunExit.output_incomplete, set on exit
 
     # Lifecycle
     exited: bool                       # True after process exits
@@ -816,6 +826,7 @@ class FinishedSession:
     aggregated: str     # full output history
     tail: str           # last 2000 chars
     truncated: bool
+    output_incomplete: bool
     total_output_chars: int
 ```
 

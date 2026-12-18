@@ -7,8 +7,9 @@ adapters implement, plus shared dataclasses and enums for lifecycle tracking.
 
 from __future__ import annotations
 
+import asyncio
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Awaitable, Callable, Optional
 
@@ -141,3 +142,6 @@ class ManagedRun:
     stdin: Optional[AdapterStdin]
     wait: Callable[[], Awaitable[RunExit]]
     cancel: Callable[[Optional[TerminationReason]], None]
+    # Set when the process exits, which can be well before `wait()` returns:
+    # a Windows terminal keeps delivering output after the exit.
+    exited: asyncio.Event = field(default_factory=asyncio.Event)
