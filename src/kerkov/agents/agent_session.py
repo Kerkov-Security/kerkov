@@ -50,6 +50,15 @@ _FILLER_WORDS = frozenset(
         "with",
     }
 )
+# Names that `AgentSupervisor.get()` or the CLI's `/agents` command would read
+# as something else: any internal id, allocated yet or not, and the keywords.
+_AGENT_ID_PATTERN = re.compile(r"a\d+")
+RESERVED_AGENT_NAMES = frozenset({"master", "stop", "review"})
+
+
+def is_reserved_agent_name(name: str) -> bool:
+    """Whether a display name would be ambiguous as an `/agents` handle."""
+    return name in RESERVED_AGENT_NAMES or _AGENT_ID_PATTERN.fullmatch(name) is not None
 
 
 class AgentState(str, Enum):
