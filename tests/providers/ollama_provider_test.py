@@ -263,6 +263,12 @@ def _mock_chat_server(monkeypatch, *, model_window=131072, chat=None):
     return payloads
 
 
+def test_empty_response_keeps_content_empty(monkeypatch):
+    chat = httpx.Response(200, json={"message": {"content": ""}, "done": True})
+    _mock_chat_server(monkeypatch, chat=chat)
+    assert _complete(OllamaProvider("http://localhost:11434", "m")).content == ""
+
+
 def _complete(provider, *, streaming=False, **kwargs):
     on_delta = (lambda _text: None) if streaming else None
     return asyncio.run(

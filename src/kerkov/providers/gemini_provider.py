@@ -124,7 +124,6 @@ class GeminiProvider(BaseLLMProvider):
             self.logger.warning(
                 "Gemini returned empty response (no content or tool calls)"
             )
-            content = "I apologize, but I was unable to generate a proper response. Please try again."
 
         self.logger.info(
             f"complete() response: tool_calls={len(tool_calls) if tool_calls else 0}, "
