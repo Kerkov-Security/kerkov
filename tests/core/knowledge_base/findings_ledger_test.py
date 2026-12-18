@@ -13,7 +13,11 @@ from kerkov.core.knowledge_base.engagement_kb import (
     EngagementKnowledgeBase,
     kb_path_for,
 )
-from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
+from kerkov.core.knowledge_base.findings_ledger import (
+    DEFAULT_MAX_INJECTED_BYTES,
+    LEDGER_HEADER,
+    FindingsLedger,
+)
 from kerkov.core.knowledge_base.ledger_identity import ledger_identity
 from kerkov.core.knowledge_base.models import LedgerSection
 from kerkov.core.knowledge_base.ssh_access import project_ssh_access
@@ -897,6 +901,32 @@ class InjectionBudgetTest(_LedgerTestCase):
         block = _run(ledger.serialize())
         self.assertLessEqual(len(block.encode("utf-8")), 400)
         self.assertIn("omitted", block)
+
+    def test_all_entries_omitted_still_prompts_for_the_stored_ledger(self):
+        step = "東京" * 2800
+        self._add(LedgerSection.NEXT_STEPS, {"step": step})
+
+        block = _run(self.ledger.serialize())
+
+        self.assertTrue(block.startswith(LEDGER_HEADER))
+        self.assertIn("1 entry omitted", block)
+        self.assertIn("ledger op=list", block)
+        self.assertNotIn("東京", block)
+        self.assertLessEqual(len(block.encode("utf-8")), DEFAULT_MAX_INJECTED_BYTES)
+        self.assertEqual(_run(self.ledger.list())[0].entry["step"], step)
+
+    def test_omission_notice_fits_even_when_the_header_does_not(self):
+        self._fill_hosts(2)
+        for budget in (48, 20, 1):
+            with self.subTest(budget=budget):
+                ledger = FindingsLedger(self.kb, max_injected_bytes=budget)
+                block = _run(ledger.serialize())
+                self.assertLessEqual(len(block.encode("utf-8")), budget)
+                if budget >= 20:
+                    self.assertIn("2", block)
+                    self.assertIn("omitted", block)
+                if budget >= 48:
+                    self.assertIn("ledger op=list", block)
 
     def test_credentials_and_flags_outlive_host_enumeration(self):
         ledger = FindingsLedger(self.kb, max_injected_bytes=400)

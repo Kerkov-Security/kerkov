@@ -320,9 +320,9 @@ Two consequences follow from it being greedy and per-entry:
 
 So the guarantee is directional, not absolute: enumeration (hosts, services) gives
 way before conclusions (credentials, flags, findings), but a high-priority fact is
-not unconditionally safe. The block appends a count of what it omitted.
-**Nothing is deleted** — `ledger list` still reads everything; only the
-always-in-context copy is trimmed.
+not unconditionally safe. The block includes an omission count even when no
+entries fit. Use `ledger op=list` to read all saved entries. Trimming only
+affects the copy sent to the model.
 
 ## Softening compaction while the ledger is live
 

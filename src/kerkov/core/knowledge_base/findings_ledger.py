@@ -245,6 +245,15 @@ class FindingsLedger:
         for entry in kept:
             by_section.setdefault(entry.section, []).append(entry)
         if not by_section:
+            noun = "entry" if omitted == 1 else "entries"
+            notice = f"[{omitted} {noun} omitted. Use ledger op=list]"
+            for block in (
+                f"{LEDGER_HEADER}\n{notice}",
+                notice,
+                f"[{omitted} omitted]",
+            ):
+                if _utf8_len(block) <= self._max_injected_bytes:
+                    return block
             return ""
 
         lines: List[str] = [LEDGER_HEADER]
