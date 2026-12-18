@@ -34,6 +34,14 @@ AsyncSummarizeFn = Callable[[str], Coroutine[None, None, str]]
 ARTIFACT_REF_PATTERN = re.compile(r"artifact#(\d+)")
 
 
+async def _summarize(summarize_fn: AsyncSummarizeFn, prompt: str) -> str:
+    """Require usable text before any chunk or merge can replace its inputs."""
+    text = await summarize_fn(prompt)
+    if not text.strip():
+        raise ValueError("Summarizer returned an empty response")
+    return text
+
+
 class ContextCompactor:
     """Compacts conversation history by summarizing older messages."""
 
@@ -453,7 +461,7 @@ class ContextCompactor:
     ) -> str:
         """Summarize each chunk, then merge the partial summaries into one."""
         partials = [
-            await summarize_fn(self.build_summarization_prompt(chunk))
+            await _summarize(summarize_fn, self.build_summarization_prompt(chunk))
             for chunk in self.split_into_chunks(messages)
         ]
         if len(partials) > 1:
@@ -468,7 +476,7 @@ class ContextCompactor:
                 prompt = self.build_rollup_prompt(
                     [Message(role="assistant", content=text) for text in batch]
                 )
-                merged.append(await summarize_fn(prompt))
+                merged.append(await _summarize(summarize_fn, prompt))
             partials = merged
         return partials[0]
 
@@ -557,7 +565,7 @@ class ContextCompactor:
         logger.info("Rolling %d summaries up", len(to_roll))
         summaries = []
         for group in self._visibility_groups(to_roll):
-            merged = await summarize_fn(self.build_rollup_prompt(group))
+            merged = await _summarize(summarize_fn, self.build_rollup_prompt(group))
             index = self.build_artifact_index(self.collect_artifact_refs(group))
             summaries.append(
                 Message(

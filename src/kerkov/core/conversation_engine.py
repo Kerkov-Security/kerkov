@@ -1682,8 +1682,6 @@ class ConversationEngine:
                     session.token_tracker.record_side_spend(
                         response.usage.prompt_tokens, response.usage.completion_tokens
                     )
-                if not response.content.strip():
-                    raise ValueError("Summarizer returned an empty response")
                 return response.content
 
         return summarize
