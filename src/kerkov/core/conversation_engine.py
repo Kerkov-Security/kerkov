@@ -1564,13 +1564,17 @@ class ConversationEngine:
                     session.output.cache_miss(dropped)
 
     def _update_engagement_summary(self, session: LoopSession) -> None:
-        """Set the engagement summary to the first user message (truncated)."""
-        if session.engagement_store is None:
+        """Title an untitled engagement with its first visible user message.
+
+        Once set the title is kept, so compaction dropping that message cannot
+        retitle the engagement, and hidden workflow prompts never title it.
+        """
+        store = session.engagement_store
+        if store is None or store.summary:
             return
         for msg in session.history:
-            if msg.role == "user":
-                summary = msg.content[:80].replace("\n", " ")
-                session.engagement_store.update_summary(summary)
+            if msg.role == "user" and not msg.context_only:
+                store.update_summary(msg.content[:80].replace("\n", " "))
                 return
 
     async def _check_compaction(self, session: LoopSession) -> None:
@@ -1609,6 +1613,7 @@ class ConversationEngine:
             return
 
         if session.engagement_store is not None:
+            self._update_engagement_summary(session)
             session.engagement_store.override_engagement_messages(updated_history)
         session.history[:] = updated_history
         session.compaction_warning_shown = False
