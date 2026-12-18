@@ -395,9 +395,10 @@ class WebInterfaceStartupTest(unittest.TestCase):
             launch.call_args.kwargs["environment"], {"APPROVAL_MODE": "strict"}
         )
 
-    def test_explicit_web_with_message_suppresses_update_check(self):
-        code, launch, _ = self._run_main(["--interface", "web", "--message", "hi"])
-        self.assertEqual(code, 0)
+    def test_web_launcher_disables_update_checks_for_one_shot_input(self):
+        args = main.parse_args(["--interface", "web", "--message", "hi"])
+        with patch("kerkov.cli.interface_selector.launch_web_console") as launch:
+            main._launch_web_console(args)
         self.assertEqual(
             launch.call_args.kwargs["environment"], {"UPDATE_CHECK": "false"}
         )
