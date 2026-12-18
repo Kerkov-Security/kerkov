@@ -50,8 +50,8 @@ dependencies. Tool approval settings still apply.
 The session starts in root's home directory and uses root's settings, credentials
 and engagements. It skips the checkout's `.env` during startup.
 Kerkov asks `sudo` to keep the exported `LLM_PROVIDER`, `DEFAULT_OLLAMA_MODEL`,
-`OLLAMA_BASE` and `OLLAMA_NUM_CTX` variables, subject to local policy. Files
-created during the session can be owned by root.
+`OLLAMA_BASE`, `OLLAMA_NUM_CTX` and `UPDATE_CHECK` variables, subject to local
+policy. Files created during the session can be owned by root.
 
 The flag selects the CLI even if you saved a web preference. You can explicitly
 choose `--interface tui`. Web, setup, `--message` and piped input are excluded.

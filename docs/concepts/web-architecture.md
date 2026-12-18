@@ -87,6 +87,8 @@ Browser events use this envelope:
 Initial event families:
 
 - `session.ready`, `session.cleared`
+- `update.available` carries a plain-text upgrade notice for interactive
+  installs with [release checks](../security/data-handling.md#other-outbound-traffic) enabled.
 - `workspace.ready`
 - `turn.start`, `turn.end`
 - `status.start`, `status.end`

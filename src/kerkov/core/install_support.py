@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from importlib import resources
+from importlib import resources, util
 from pathlib import Path
 from typing import Optional
 
@@ -155,10 +155,19 @@ def seed_user_data(*, verbose: bool = True) -> int:
     return copied
 
 
+def is_installed_build() -> bool:
+    """Only installed builds ship assets under kerkov/bundled."""
+    return resources.files("kerkov").joinpath("bundled", "skills").is_dir()
+
+
+def web_dependencies_available() -> bool:
+    return util.find_spec("django") is not None and util.find_spec("daphne") is not None
+
+
 def refresh_installed_defaults() -> None:
     """Apply installed-tool upgrades even when no installer hook was run."""
-    if not resources.files("kerkov").joinpath("bundled", "skills").is_dir():
-        return  # Source checkouts use their repository assets directly.
+    if not is_installed_build():
+        return
     home = Path.home() / ".kerkov"
     if not any((home / name).exists() for name in ("skills", "agents", ASSET_MANIFEST)):
         return  # A direct, unseeded install already uses the current bundle.

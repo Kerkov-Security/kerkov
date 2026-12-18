@@ -144,10 +144,25 @@ class MainTest(unittest.TestCase):
         cli = _create_mock_cli()
         cli.run_non_interactive = AsyncMock()
 
-        asyncio.run(main._run_cli(cli, non_interactive_inputs=["scan target"]))
+        with patch("kerkov.core.update_check.start_update_check") as check:
+            asyncio.run(main._run_cli(cli, non_interactive_inputs=["scan target"]))
 
+        check.assert_not_called()
         cli.run_non_interactive.assert_awaited_once()
         cli.shutdown_processes.assert_awaited_once_with()
+
+    def test_interactive_session_prints_a_literal_update_notice_and_cancels_on_exit(
+        self,
+    ):
+        cli = _create_mock_cli()
+        cli.config.update_check = True
+        output = StringIO()
+        cli.console = Console(file=output)
+        with patch("kerkov.core.update_check.start_update_check") as check:
+            cli.run.side_effect = lambda: check.call_args.args[1]("Install kerkov[web]")
+            asyncio.run(main._run_cli(cli))
+        self.assertEqual(output.getvalue().strip(), "Install kerkov[web]")
+        check.return_value.cancel.assert_called_once_with()
 
     def test_run_cli_still_closes_mcp_when_stopping_processes_fails(self):
         cli = _create_mock_cli()
@@ -264,7 +279,7 @@ class SudoStartupTest(unittest.TestCase):
                 "-u",
                 "root",
                 "--preserve-env=LLM_PROVIDER,DEFAULT_OLLAMA_MODEL,OLLAMA_BASE,"
-                "OLLAMA_NUM_CTX",
+                "OLLAMA_NUM_CTX,UPDATE_CHECK",
                 "--",
                 main.sys.executable,
                 "-I",
@@ -379,6 +394,14 @@ class WebInterfaceStartupTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(
             launch.call_args.kwargs["environment"], {"APPROVAL_MODE": "strict"}
+        )
+
+    def test_web_launcher_disables_update_checks_for_one_shot_input(self):
+        args = main.parse_args(["--interface", "web", "--message", "hi"])
+        with patch("kerkov.cli.interface_selector.launch_web_console") as launch:
+            main._launch_web_console(args)
+        self.assertEqual(
+            launch.call_args.kwargs["environment"], {"UPDATE_CHECK": "false"}
         )
 
     def test_explicit_web_with_mode_is_refused_before_launch(self):

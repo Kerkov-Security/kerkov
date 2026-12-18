@@ -952,6 +952,17 @@ def _create_mock_mcp(*states: str) -> MagicMock:
     return mcp
 
 
+def test_release_notice_is_visible_on_home_and_clears_with_startup_notices() -> None:
+    with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+        host = _create_mock_host(Path(tmp), [])
+        with patch("kerkov.tui.runtime.host.start_update_check") as check:
+            asyncio.run(host.start())
+        check.call_args.args[1]("Install kerkov[web]")
+        assert str(host.store.rows[-1].body) == "Install kerkov[web]"
+        host.show_composed_message("hello")
+        assert not any(isinstance(row, NoticeRow) for row in host.store.rows)
+
+
 class McpStartupNoticeTest(unittest.TestCase):
     def _notices_after_start(self, mcp: MagicMock) -> list[str]:
         with TemporaryDirectory() as tmp, _isolated(Path(tmp)):

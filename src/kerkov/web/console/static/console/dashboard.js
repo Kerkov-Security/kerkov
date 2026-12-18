@@ -1,6 +1,10 @@
 const stream = document.querySelector("#message-stream");
 const welcomeState = document.querySelector("#welcome-state");
 const welcomeNotices = document.querySelector("#welcome-notices");
+const updateNotice = document.querySelector("#update-notice");
+updateNotice.querySelector("button").addEventListener("click", () => {
+  updateNotice.hidden = true;
+});
 // Background notices that arrive before the operator has sent anything wait here
 // rather than replacing the welcome screen; the conversation's start shows them.
 let heldActivity = [];
@@ -1168,6 +1172,12 @@ function handleSocketEvent(data) {
 
   if (["provider.catalog", "provider.models", "provider.changed", "provider.settings", "provider.tested", "provider.configured", "provider.login_ready", "provider.login_waiting", "provider.login_committing", "provider.default_saved", "provider.selection_error"].includes(data.type)) {
     providerPanel.handleEvent(data.type, payload);
+    return;
+  }
+
+  if (data.type === "update.available") {
+    updateNotice.querySelector("span").textContent = payload.message;
+    updateNotice.hidden = false;
     return;
   }
 
