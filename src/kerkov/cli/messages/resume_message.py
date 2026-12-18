@@ -2,6 +2,7 @@ from typing import Optional
 
 from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 from kerkov.cli.agent_transcript import show_agent_run_if_agent
 from kerkov.cli.messages.user_message import UserMessage
@@ -46,7 +47,7 @@ class ResumeMessage(UserMessage):
                     engagement.mode,
                     str(engagement.message_count),
                     updated,
-                    engagement.summary or "[dim]—[/dim]",
+                    Text(engagement.summary) if engagement.summary else "[dim]—[/dim]",
                 )
 
             cli.console.print(table)
