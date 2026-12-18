@@ -119,7 +119,7 @@ def test_bad_future_timestamp_cannot_disable_checks(installed: MagicMock) -> Non
         assert installed.call_count == 2
 
 
-def test_check_is_nonblocking_and_reserves_the_day_before_requesting(
+def test_concurrent_checks_share_a_claim_but_cancellation_allows_retry(
     installed: MagicMock,
 ) -> None:
     async def run() -> None:
@@ -148,6 +148,37 @@ def test_check_is_nonblocking_and_reserves_the_day_before_requesting(
         assert not messages
 
     asyncio.run(run())
+    assert _notices()
+    installed.assert_called_once()
+
+
+def test_cancellation_during_cache_lookup_releases_the_claim(
+    installed: MagicMock,
+) -> None:
+    async def run() -> None:
+        loop = asyncio.get_running_loop()
+        lookup = update_check._cached_release
+
+        def cancel_during_lookup(cache: Path, now: float) -> str | None:
+            loop.call_soon_threadsafe(task.cancel)
+            return lookup(cache, now)
+
+        with patch.object(update_check, "_cached_release", cancel_during_lookup):
+            task = update_check.start_update_check(True, lambda _: None)
+            assert task is not None
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    asyncio.run(run())
+    installed.assert_not_called()
+    assert _notices()
+
+
+def test_cancelled_check_cannot_erase_a_newer_result(tmp_path: Path) -> None:
+    cache = tmp_path / "update-check.json"
+    update_check._save(cache, 1001, "0.10.0")
+    update_check._release_claim(cache, 1000)
+    assert update_check._cached_release(cache, 1002) == "0.10.0"
 
 
 def test_environment_can_disable_update_checks(monkeypatch, tmp_path: Path) -> None:

@@ -5,7 +5,7 @@ import json
 import re
 import sys
 import time
-from contextlib import closing
+from contextlib import closing, suppress
 from importlib import metadata
 from pathlib import Path
 from typing import Callable
@@ -83,6 +83,13 @@ def _cached_release(cache: Path, now: float) -> str | None:
         return None
 
 
+def _release_claim(cache: Path, now: float) -> None:
+    """Remove only this check's pending marker, preserving any newer result."""
+    with closing(FileLease(cache.with_suffix(".lock"))):
+        if load_json_file(cache) == {"checked_at": now, "latest": ""}:
+            cache.unlink(missing_ok=True)
+
+
 async def _latest_release() -> str:
     async with (
         asyncio.timeout(5),
@@ -113,12 +120,19 @@ async def _notify(show: Callable[[str], None]) -> None:
         current = _version(await asyncio.to_thread(metadata.version, "kerkov"))
         cache = Path.home() / ".kerkov" / "cache" / "update-check.json"
         now = time.time()
-        latest = await asyncio.to_thread(_cached_release, cache, now)
-        if latest is None:
-            latest = await _latest_release()
-            if latest:
-                _version(latest)
-                await asyncio.to_thread(_save, cache, now, latest)
+        claim = asyncio.create_task(asyncio.to_thread(_cached_release, cache, now))
+        try:
+            cached = await asyncio.shield(claim)
+            latest = cached if cached is not None else await _latest_release()
+        except asyncio.CancelledError:
+            # Cancellation cannot stop the worker writing the reservation.
+            with suppress(Exception):
+                if await claim is None:
+                    await asyncio.to_thread(_release_claim, cache, now)
+            raise
+        if latest and cached is None:
+            _version(latest)
+            await asyncio.to_thread(_save, cache, now, latest)
         if latest and _version(latest) > current:
             command = await asyncio.to_thread(_upgrade_command, latest)
             show(f"Kerkov {latest} is available. Upgrade with {command}")

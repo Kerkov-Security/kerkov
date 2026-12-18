@@ -68,8 +68,9 @@ easy to forget when a page says "nothing leaves the machine" about storage.
 
 ## Other outbound traffic
 
-Installed interactive sessions check for updates in the background at most
-once every 24 hours, including failed attempts. The CLI, TUI and web console
+Installed interactive sessions wait 24 hours after a successful or failed
+update check before checking again. If the session closes and cancels the
+check, the next session can retry immediately. The CLI, TUI and web console
 share the result. The request goes to
 `https://api.github.com/repos/Kerkov-Security/kerkov/releases/latest`.
 The request respects HTTPS proxy settings. GitHub sees the connecting IP
