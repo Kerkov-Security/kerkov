@@ -150,7 +150,9 @@ nothing matched:
   so a bad query is distinguishable from an empty store.
 
 Two things fail rather than returning empty: no knowledge base active for the
-session, and an `artifact#N` that does not exist.
+session, and an `artifact#N` that does not exist or falls outside the supplied
+`engagement`, `kind` or `source` filters. These filters apply to both full
+artifact lookups and keyword excerpts.
 
 ## Examples
 
