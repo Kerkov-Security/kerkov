@@ -348,12 +348,17 @@ class ScriptsPanel {
     this.listRequest = null;
     this.contextId = payload.context_id;
     this.available = payload.available === true;
+    const previous = this.files.find((file) => file.path === this.selectedPath);
     this.files = Array.isArray(payload.files) ? payload.files : [];
     this.el("scripts-truncated").hidden = payload.truncated !== true;
     this.el("scripts-search").disabled = !this.connected && this.files.length === 0;
-    if (this.selectedPath && !this.files.some((file) => file.path === this.selectedPath)) {
+    const current = this.files.find((file) => file.path === this.selectedPath);
+    if (this.selectedPath && !current) {
       this.selectedPath = null;
       this.clearViewer();
+    } else if (current && previous
+      && (current.size !== previous.size || current.modified !== previous.modified)) {
+      this.select(current.path);
     }
     const detail = payload.detail
       || (this.available ? "" : "Scripts appear here once the engagement starts.");
@@ -421,6 +426,7 @@ class ScriptsPanel {
     this.el("scripts-selection-empty").hidden = true;
     this.el("scripts-document").hidden = false;
     this.el("scripts-doc-notice").hidden = true;
+    this.currentContent = "";
     this.el("scripts-copy").disabled = true;
     this.el("scripts-copy").hidden = false;
     this.el("scripts-doc-name").textContent = path.includes("/") ? path.slice(path.lastIndexOf("/") + 1) : path;
@@ -436,6 +442,7 @@ class ScriptsPanel {
 
   receiveContent(payload) {
     if (payload.context_id !== this.contextId || payload.path !== this.selectedPath) return;
+    if (payload.request_id !== this.readRequest) return;
     this.readRequest = null;
     const notice = this.el("scripts-doc-notice");
     const codeEl = this.el("scripts-code").querySelector("code");

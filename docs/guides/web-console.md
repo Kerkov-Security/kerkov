@@ -958,9 +958,10 @@ harvested secrets or raw tool output; treat it as working memory, not a
 sanitized report.
 
 The list refreshes when a run or agent turn finishes and when the workspace is
-created; **Refresh** requests the current files. Clearing the conversation,
-changing mode, and resuming a saved engagement all reset the view to that
-engagement's workspace. Scripts appear only once the engagement has started.
+created; **Refresh** requests the current files. When the selected file's size
+or modification time changes, the view reloads it, and **Copy** stays disabled
+until the new contents arrive. Clearing the conversation, changing mode, and
+resuming a saved engagement all reset the view to that engagement's workspace. Scripts appear only once the engagement has started.
 
 ## Following agents
 
