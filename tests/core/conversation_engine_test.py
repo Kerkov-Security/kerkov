@@ -38,6 +38,7 @@ from kerkov.core.conversation_engine import (
     history_footprint_bytes,
     looks_like_deferred_execution,
 )
+from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
 from kerkov.core.knowledge_base.models import ArtifactKind, LedgerSection
@@ -740,6 +741,74 @@ class CompactionTest(unittest.TestCase):
         self.assertEqual(tracker.cumulative_tokens, 1330)
         # Size is untouched by the summarizer's prompt.
         self.assertEqual(tracker.total_tokens, 810)
+
+    def test_blank_summary_at_any_stage_preserves_saved_history(self):
+        usage = TokenUsage(prompt_tokens=800, completion_tokens=10, total_tokens=810)
+        for stage, levels, chunks, replies in [
+            ("summary", [], False, [""]),
+            ("first chunk", [], True, ["  ", "second", "merged"]),
+            ("chunk merge", [], True, ["first", "second", " "]),
+            ("first rollup", [1] * 4, False, ["summary", " "]),
+            ("second rollup", [2] * 4 + [1] * 4, False, ["summary", "merged", " "]),
+        ]:
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:
+                store = EngagementStore(Path(directory))
+                eid = store.start_engagement("purple", "test", "standard", "normal")
+                history = [
+                    Message(role="system", content="sys"),
+                    *(
+                        Message(
+                            role="assistant",
+                            content=f"summary {i}",
+                            summary_level=level,
+                        )
+                        for i, level in enumerate(levels)
+                    ),
+                    *(
+                        Message(role="user" if i % 2 else "assistant", content=f"m{i}")
+                        for i in range(1, 14)
+                    ),
+                ]
+                if chunks:
+                    history[1].content = "a" * 70000
+                    history[2].content = "b" * 70000
+                for message in history:
+                    store.append_message(message)
+                expected = [m.content for m in history] + ["answer"]
+                tracker = TokenTracker()
+                sink = _RecordingSink()
+                session = _make_session(
+                    _make_provider(
+                        [
+                            LLMResponse(content="answer", model="test", usage=usage),
+                            *(
+                                LLMResponse(content=text, model="test", usage=usage)
+                                for text in replies
+                            ),
+                        ]
+                    ),
+                    history=history,
+                    compactor=ContextCompactor(tracker, 1000, 0.65, 200),
+                    token_tracker=tracker,
+                    output=sink,
+                )
+                session.provider.model = "test"
+                session.engagement_store = store
+
+                _run(ConversationEngine().run_loop(session))
+
+                self.assertEqual(sink.final_calls, ["answer"])
+                self.assertEqual(len(sink.warning_calls), 1)
+                self.assertIn(
+                    "Summarizer returned an empty response", sink.warning_calls[0]
+                )
+                self.assertEqual([m.content for m in session.history], expected)
+                saved = EngagementStore(Path(directory)).load_engagement(eid)
+                self.assertEqual([m.content for m in saved.messages], expected)
+                self.assertEqual(
+                    tracker.cumulative_tokens,
+                    810 * session.provider.complete.await_count,
+                )
 
     def test_summarizer_failure_keeps_the_answer_and_warns_once(self):
         tracker = TokenTracker()

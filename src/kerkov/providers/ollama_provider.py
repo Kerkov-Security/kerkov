@@ -115,7 +115,7 @@ class OllamaProvider(BaseLLMProvider):
                 data = response.json()
 
         message = data.get("message", {}) if isinstance(data, dict) else {}
-        content = message.get("content", "") if isinstance(message, dict) else ""
+        content = (message.get("content") or "") if isinstance(message, dict) else ""
 
         usage = None
         if "prompt_eval_count" in data or "eval_count" in data:
@@ -152,7 +152,6 @@ class OllamaProvider(BaseLLMProvider):
             self.logger.warning(
                 "Ollama returned empty response (no content or tool calls)"
             )
-            content = "I apologize, but I was unable to generate a proper response. Please try again."
 
         self.logger.info(
             f"complete() response: tool_calls={len(tool_calls) if tool_calls else 0}, "

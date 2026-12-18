@@ -26,6 +26,13 @@ async def _aiter(items: List[Any]):
         yield item
 
 
+def test_empty_response_keeps_content_empty():
+    provider = _make_provider()
+    with patch.object(provider, "_generate", new=AsyncMock(return_value=([], None))):
+        response = asyncio.run(provider.complete([Message(role="user", content="go")]))
+    assert response.content == ""
+
+
 class ModelTokenLimitsTest(unittest.IsolatedAsyncioTestCase):
     """Both configured names and catalog resource names resolve model limits."""
 
