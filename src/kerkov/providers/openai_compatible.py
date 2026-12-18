@@ -197,6 +197,14 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             if not isinstance(block, dict):
                 continue
 
+            # A Responses turn splits its text and calls into sibling items;
+            # they must rejoin as one chat turn or the text is sent twice.
+            if block.get("type") == "message" and block.get("role") == "assistant":
+                text = self._content_to_text(block.get("content"))
+                if text:
+                    text_parts.append(text)
+                continue
+
             if block.get("role") == "assistant":
                 converted.append(self._sanitize_assistant_message(block))
                 continue
