@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import FrozenSet, List, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -51,6 +52,7 @@ from kerkov.tools.base_tool import (
     ToolResult,
 )
 from kerkov.tools.ledger_tool import LedgerTool
+from kerkov.tools.mcp.mcp_tool import McpTool
 from kerkov.tools.read_url_tool import ReadUrlTool
 
 
@@ -2530,6 +2532,61 @@ class KnowledgeBaseIngestionTest(unittest.TestCase):
                 for call in session.engagement_store.append_message.call_args_list
             ],
         )
+
+    def test_mcp_error_body_stays_out_of_history_headers_and_eviction(self):
+        raw = "Request rejected\n" + "a" * 40_000 + "MIDDLE" + "z" * 40_000
+        tool = McpTool(
+            name="mcp__demo__echo",
+            server_key="demo",
+            original_name="echo",
+            description="Echo a message.",
+            input_schema={"type": "object"},
+            caller=AsyncMock(
+                return_value=SimpleNamespace(
+                    content=[SimpleNamespace(type="text", text=raw)], is_error=True
+                )
+            ),
+            timeout_seconds=5,
+        )
+        for kb in (self.kb, None):
+            with self.subTest(kb_enabled=kb is not None):
+                provider = _make_provider(
+                    [
+                        _tool_response(tool.name, {}),
+                        LLMResponse(content="ok", model="t"),
+                    ]
+                )
+                session = self._session(provider, [tool])
+                session.knowledge_base = kb
+                session.output.tool_failed = MagicMock()
+
+                _run(ConversationEngine().run_loop(session))
+
+                original = session.output.tool_failed.call_args.args[1]
+                self.assertEqual(original.output, raw)
+                self.assertEqual(original.error, raw)
+                message = session.history[1]
+                self.assertEqual(
+                    provider.complete.await_args.kwargs["messages"][1].content,
+                    message.content,
+                )
+                evicted, reclaimed = _over_threshold_compactor().evict_tool_results(
+                    [message]
+                )
+                self.assertGreater(reclaimed, 0)
+                for result in (message, evicted[0]):
+                    self.assertIn("Status: Failed", result.content)
+                    self.assertIn("Error: Request rejected", result.content)
+                    self.assertNotIn("MIDDLE", result.content)
+                    self.assertLess(len(result.content), 3000)
+                    if kb is not None:
+                        self.assertIn("artifact#1", result.content)
+                    else:
+                        self.assertNotIn("artifact#", result.content)
+                if kb is not None:
+                    self.assertEqual(
+                        _run(kb.get_artifact(message.artifact_ref)).body, raw
+                    )
 
     def test_large_failed_tool_output_is_normalized_even_when_kb_write_fails(self):
         raw = "failure details\n" + "x" * 7000 + "\nlast error"

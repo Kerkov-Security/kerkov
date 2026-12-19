@@ -76,6 +76,7 @@ from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
     build_clipped_metadata,
     build_clipped_output,
     format_bytes,
+    history_error,
     normalize_tool_output,
 )
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
@@ -1429,14 +1430,21 @@ class ConversationEngine:
         ):
             metadata = build_clipped_metadata(metadata, artifact_id)
 
+        error = history_error(tool_result.error, tool_result.output, normalized)
         if artifact_id is not None and (kb_clip or meta.was_clipped):
             normalized = build_clipped_output(
                 tool_result.output, artifact_id, normalized_preview=normalized
             )
-        if normalized == tool_result.output and metadata == tool_result.metadata:
+        if (
+            normalized == tool_result.output
+            and metadata == tool_result.metadata
+            and error == tool_result.error
+        ):
             return tool_result, artifact_id
         return (
-            tool_result.model_copy(update={"output": normalized, "metadata": metadata}),
+            tool_result.model_copy(
+                update={"output": normalized, "metadata": metadata, "error": error}
+            ),
             artifact_id,
         )
 
