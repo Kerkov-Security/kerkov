@@ -558,6 +558,30 @@ class ConversationTurnTest(unittest.TestCase):
 
         _run([LLMResponse(content="hi", model="m")], body)
 
+    def test_a_switch_note_that_cannot_be_saved_still_reports_the_switch(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            with patch.object(
+                host.engagement_store,
+                "append_message",
+                side_effect=OSError("disk full"),
+            ):
+                await pilot.press(*"/mode blue", "enter")
+                await _wait_idle(app, pilot)
+
+            self.assertEqual(host.mode_manager.current_mode_type, ModeType.BLUE)
+            self.assertEqual(app.status.mode, ModeType.BLUE)
+            notices = _notice_texts(app)
+            self.assertTrue(any("Mode switched" in text for text in notices))
+            self.assertTrue(any("disk full" in text for text in notices))
+            self.assertFalse(any("Command failed" in text for text in notices))
+            self.assertTrue(
+                any("switched the mode" in m.content for m in host.conversation_history)
+            )
+
+        _run([LLMResponse(content="hi", model="m")], body)
+
     def test_clear_keeps_its_confirmation(self):
         async def body(app, host, pilot):
             await pilot.press(*"hello", "enter")

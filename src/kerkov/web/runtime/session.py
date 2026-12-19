@@ -57,6 +57,7 @@ from kerkov.core.session.modes import Mode, ModeType
 from kerkov.core.session.system_prompt import (
     build_system_prompt,
     mode_switch_message,
+    mode_switch_note_failure,
     mode_switch_refusal,
     mode_switch_save_failure,
     record_mode_switch,
@@ -895,6 +896,7 @@ class WebKerkovSession:
                 bus.emit("error", {"detail": mode_switch_save_failure(old_mode, exc)})
                 return True
             new_mode = self.mode_manager.current_mode
+            note_warning = self._note_mode_switch(old_mode, new_mode)
             bus.emit(
                 "mode.changed",
                 {
@@ -908,6 +910,8 @@ class WebKerkovSession:
                     "stopped_agents": [a.display_name() for a in agents.stopped],
                 },
             )
+            if note_warning is not None:
+                bus.emit("log.warning", {"message": note_warning})
             return True
 
         if command == "mcp":
@@ -1141,9 +1145,19 @@ class WebKerkovSession:
             self.agent_manager.get_index_summary(),
             self.verbosity_manager.current,
         )
-        if len(self.conversation_history) > 1:
-            self._append_message(mode_switch_message(old_mode, new_mode))
         return ended
+
+    def _note_mode_switch(self, old_mode: Mode, new_mode: Mode) -> Optional[str]:
+        """Tell the model about a saved switch; return a warning if not recorded."""
+        if len(self.conversation_history) <= 1:
+            return None
+        note = mode_switch_message(old_mode, new_mode)
+        self.conversation_history.append(note)
+        try:
+            self.engagement_store.append_message(note)
+        except OSError as exc:
+            return mode_switch_note_failure(new_mode, exc)
+        return None
 
     def _apply_system_prompt_if_needed(self) -> None:
         if self.conversation_history:

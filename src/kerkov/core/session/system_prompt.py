@@ -79,3 +79,12 @@ def mode_switch_save_failure(current: Mode, error: Exception) -> str:
         f"Mode not switched: the engagement could not be saved ({error}). "
         f"Still in {current.name}."
     )
+
+
+def mode_switch_note_failure(new: Mode, error: Exception) -> str:
+    """Say the switch stands but its note to the model was not saved."""
+    return (
+        f"Switched to {new.name}, but the switch note could not be saved "
+        f"({error}). A resumed conversation will not tell the model when the "
+        f"mode changed."
+    )

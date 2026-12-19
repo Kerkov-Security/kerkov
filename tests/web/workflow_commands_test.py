@@ -211,6 +211,43 @@ async def test_a_mode_switch_that_cannot_be_saved_changes_nothing(
 
 
 @pytest.mark.asyncio
+async def test_a_switch_note_that_cannot_be_saved_still_reports_the_switch(
+    tmp_path: Path,
+) -> None:
+    provider = _RecordingProvider()
+    session = _session(tmp_path, provider)
+    try:
+        await session.handle_user_message("harden the host")
+        engagement_id = session.engagement_store.engagement_id
+        session.bus.drain_nowait()
+
+        with patch.object(
+            session.engagement_store,
+            "append_message",
+            side_effect=OSError("disk full"),
+        ):
+            await session.handle_user_message("/mode blue")
+
+        events = session.bus.drain_nowait()
+        assert not any(e["type"] == "error" for e in events)
+        changed = next(e["payload"] for e in events if e["type"] == "mode.changed")
+        assert (changed["from"], changed["to"]) == ("purple", "blue")
+        warning = next(e["payload"] for e in events if e["type"] == "log.warning")
+        assert "Switched to Blue" in warning["message"]
+        assert "disk full" in warning["message"]
+        assert session.mode_manager.current_mode.mode_type == ModeType.BLUE
+        reader = EngagementStore(store_dir=tmp_path / "engagements")
+        assert reader.load_engagement(engagement_id).metadata.mode == "Blue"
+
+        await session.handle_user_message("now check the firewall")
+        sent = provider.requests[-1]
+        assert sent[0].content.startswith(BLUE_MODE.system_prompt)
+        assert any("switched the mode from Purple to Blue" in m.content for m in sent)
+    finally:
+        session.close()
+
+
+@pytest.mark.asyncio
 async def test_mode_switch_before_a_conversation_starts_none(tmp_path: Path) -> None:
     session = _session(tmp_path, _RecordingProvider())
     try:

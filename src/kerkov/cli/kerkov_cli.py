@@ -90,6 +90,7 @@ from kerkov.core.session.modes import Mode, ModeType
 from kerkov.core.session.system_prompt import (
     build_system_prompt,
     mode_switch_message,
+    mode_switch_note_failure,
     mode_switch_refusal,
     mode_switch_save_failure,
     record_mode_switch,
@@ -857,8 +858,18 @@ Type `/help` for commands · `/q` to exit
         if ended:
             self.console.print(f"[dim]{ended} objective stopped.[/dim]")
         if len(self.conversation_history) > 1:
-            self._append_message_to_conversation(mode_switch_message(old, new))
+            self._note_mode_switch(old, new)
         return new
+
+    def _note_mode_switch(self, old: Mode, new: Mode) -> None:
+        # The mode is already saved, so a failed note warns without undoing it.
+        note = mode_switch_message(old, new)
+        self.conversation_history.append(note)
+        try:
+            self.engagement_store.append_message(note)
+        except OSError as exc:
+            warning = mode_switch_note_failure(new, exc)
+            self.console.print(f"[yellow]{escape(warning)}[/yellow]")
 
     async def _stop_agents_for_mode_switch(self, current: Mode) -> bool:
         if not self.agent_supervisor.active():

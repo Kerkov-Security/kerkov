@@ -33,7 +33,9 @@ reset, and leaving Red stops the CTF objective. Running agents were started unde
 the old role, so they are stopped first, and what they found arrives at your next
 turn. If an agent does not stop, the switch is refused and the old mode stays.
 The switch is saved, so resuming restores the new mode. If the engagement cannot
-be saved, nothing changes and you stay in the old mode.
+be saved, nothing changes and you stay in the old mode. If only the note telling
+the model about the switch cannot be saved, the switch still happens and you see
+a warning: a resumed conversation will not show where the mode changed.
 
 The pre-release mode names (`recon`, `audit`, `offensive`, `ctf`) are no longer
 accepted: `--mode` and `/mode` take only `red`, `purple`, and `blue`, and a saved

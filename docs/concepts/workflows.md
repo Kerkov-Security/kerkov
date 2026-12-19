@@ -48,7 +48,9 @@ it. `/clear` and resume need no extra reset (the CLI's `clear_history()`
 detaches the store for that reason). `/mode` keeps the engagement, so it calls
 `record_mode_switch()`, which saves the new mode and ends a workflow it does not
 run in one metadata record. If that write fails, the old mode stays live, so
-retrying `/mode` switches again. Resume validates the saved name and fails
+retrying `/mode` switches again. The note telling the model about the switch is
+appended afterwards; if only that write fails, the switch stands and the front
+end warns that the note was not saved. Resume validates the saved name and fails
 with `EngagementRestoreError` if it names no engagement-scoped workflow. Agents
 build their own `LoopSession`s and do not receive the overlay.
 
