@@ -116,8 +116,9 @@ list of skills, and the `skill_lookup` result shows the same sources and shadowe
 files. A missing or malformed root is logged and skipped — the other skills still
 load.
 
-New and removed skills are picked up at **startup**; restart Kerkov after
-installing one.
+New and removed skills are picked up when a **session starts**: restart the
+CLI after installing one, or reload the web console page, which opens a new
+session. A changed `SKILLS_EXTRA_DIRS` value still needs a restart.
 
 !!! warning "Review what you install"
     A skill is instructions for the model, and its `scripts/` are code you are

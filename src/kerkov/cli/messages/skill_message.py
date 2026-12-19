@@ -3,7 +3,6 @@ Skill slash command message types:
 /skill, /skill <id>, /skill <id> <args>, /skill search <query>
 """
 
-from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
@@ -44,13 +43,19 @@ class SkillListMessage(UserMessage):
 
             eligibility = cli.skill_manager.check_eligibility(entry)
             if eligibility.eligible:
-                status = "[green]ready[/green]"
+                status = Text("ready", style="green")
             else:
                 missing = ", ".join(eligibility.missing_bins)
-                status = f"[yellow]missing: {missing}[/yellow]"
+                status = Text(f"missing: {missing}", style="yellow")
 
-            description = Text(entry.description)
-            row = [entry.name, description, difficulty, category, status]
+            # Frontmatter values are the skill author's text, not Rich markup.
+            row = [
+                entry.name,
+                Text(entry.description),
+                Text(difficulty),
+                Text(category),
+                status,
+            ]
             if show_source:
                 row.append(entry.source)
             table.add_row(*row)
@@ -123,7 +128,7 @@ class SkillLoadMessage(UserMessage):
         if not eligibility.eligible:
             missing = ", ".join(eligibility.missing_bins)
             console.print(
-                f"[yellow]Warning: Missing required binaries: {missing}[/yellow]"
+                Text(f"Warning: Missing required binaries: {missing}", style="yellow")
             )
 
         loaded_msg = f"[dim]Loaded skill: {entry.name}"
@@ -167,7 +172,9 @@ class SkillSearchMessage(UserMessage):
             if entry.kerkov and entry.kerkov.difficulty:
                 difficulty = f" [{entry.kerkov.difficulty}]"
             console.print(
-                f"  [cyan]{entry.name}[/cyan]: {escape(entry.description)}{difficulty}"
+                Text.assemble(
+                    "  ", (entry.name, "cyan"), f": {entry.description}{difficulty}"
+                )
             )
 
         console.print()
