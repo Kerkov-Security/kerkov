@@ -87,8 +87,8 @@ tool-execution loop with operator approval.
 
 ## Tool and provider wiring
 
-- `ToolSuite.get_tools()` registers the built-in tools; read the list there
-  rather than copying it here. `BrowserTool` is optional; the web runtime
+- `ToolSuite.get_tools()` lists the built-ins; settings omit gated ones, which
+  prompts must not mention. `BrowserTool` is optional; the web runtime
   injects a connection-owned instance through `WebBrowser`, shared with that
   connection's agents. Keep its registry isolated and close it on engagement
   retirement and WebSocket disconnect. Agent mutations are rejected while the

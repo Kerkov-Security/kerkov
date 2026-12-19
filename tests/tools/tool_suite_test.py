@@ -9,10 +9,16 @@ from kerkov.core.credentials import (
     CredentialManager,
     MemorySecretStore,
 )
+from kerkov.core.session.modes import BLUE_MODE, PURPLE_MODE, RED_MODE
 from kerkov.core.websearch.tavily_backend import TavilyBackend
 from kerkov.tools.base_tool import BaseTool
 from kerkov.tools.read_url_tool import ReadUrlTool
-from kerkov.tools.tool_suite import ToolSuite, _search_configured
+from kerkov.tools.tool_suite import (
+    EXECUTION_TOOLS,
+    WRITE_TOOLS,
+    ToolSuite,
+    _search_configured,
+)
 from kerkov.tools.web_search_tool import WebSearchTool
 from kerkov.tools.zap_tool import ZapTool
 
@@ -119,11 +125,10 @@ class RegistrationTest(unittest.TestCase):
             "vulnerability_scan",
             "sast_scan",
         )
-        for overrides, enabled in (({}, True), ({"EXECUTION_ENABLED": False}, False)):
-            tools = {tool.name: tool for tool in self._tools(_config(**overrides))}
-            for name in names:
-                with self.subTest(name=name, enabled=enabled):
-                    self.assertIs(tools[name].execution_enabled, enabled)
+        tools = {tool.name: tool for tool in self._tools(_config())}
+        for name in names:
+            with self.subTest(name=name):
+                self.assertTrue(tools[name].execution_enabled)
 
     def test_write_receives_independent_capability_setting(self) -> None:
         tools = self._tools(_config(WRITE_TOOL_ENABLED=True))
@@ -195,15 +200,12 @@ class RegistrationTest(unittest.TestCase):
     def test_ansible_receives_execution_gate_and_live_ledger_getter(self) -> None:
         current = None
         getter = lambda: current
-        for enabled in (True, False):
-            tools = ToolSuite.get_tools(
-                config=_config(EXECUTION_ENABLED=enabled),
-                ledger_getter=getter,
-                include_browser=False,
-            )
-            tool = next(tool for tool in tools if tool.name == "ansible")
-            self.assertEqual(tool.execution_enabled, enabled)
-            self.assertIs(tool._ledger_getter, getter)
+        tools = ToolSuite.get_tools(
+            config=_config(), ledger_getter=getter, include_browser=False
+        )
+        tool = next(tool for tool in tools if tool.name == "ansible")
+        self.assertTrue(tool.execution_enabled)
+        self.assertIs(tool._ledger_getter, getter)
 
     def test_compliance_report_is_available_without_process_execution(self) -> None:
         tools = ToolSuite.get_tools(
@@ -212,15 +214,76 @@ class RegistrationTest(unittest.TestCase):
         self.assertIn("compliance_report", {tool.name for tool in tools})
 
     def test_compliance_scan_receives_the_session_config(self) -> None:
-        config = _config(
-            EXECUTION_ENABLED=False, CINC_DOCKER_IMAGE="cincproject/auditor:7"
-        )
+        config = _config(CINC_DOCKER_IMAGE="cincproject/auditor:7")
         tool = next(
             tool
             for tool in ToolSuite.get_tools(config=config, include_browser=False)
             if tool.name == "compliance_scan"
         )
         self.assertIs(tool._config, config)
+
+
+class DisabledToolsTest(unittest.TestCase):
+    def _names(self, **settings: object) -> list[str]:
+        return [
+            tool.name
+            for tool in ToolSuite.get_tools(
+                config=_config(**settings), include_browser=False
+            )
+        ]
+
+    def test_defaults_offer_every_gated_tool(self) -> None:
+        names = set(self._names())
+        self.assertLessEqual(EXECUTION_TOOLS | WRITE_TOOLS, names)
+
+    def test_execution_off_omits_exactly_the_execution_tools(self) -> None:
+        default = self._names()
+        self.assertEqual(
+            self._names(EXECUTION_ENABLED=False),
+            [name for name in default if name not in EXECUTION_TOOLS],
+        )
+
+    def test_write_off_omits_only_write(self) -> None:
+        default = self._names()
+        self.assertEqual(
+            self._names(WRITE_TOOL_ENABLED=False),
+            [name for name in default if name != "write"],
+        )
+
+    def _prompt_names(self, **settings: object) -> set[str]:
+        """What the front ends offer: `ledger` joins the suite's tools with the KB."""
+        return set(self._names(**settings)) | {"ledger"}
+
+    def test_default_prompts_are_unchanged(self) -> None:
+        for mode in (RED_MODE, PURPLE_MODE, BLUE_MODE):
+            self.assertEqual(mode.prompt_for(self._prompt_names()), mode.system_prompt)
+
+    def test_evidence_goes_only_where_the_session_can_put_it(self) -> None:
+        cases = {
+            "to the `ledger`.": self._prompt_names(EXECUTION_ENABLED=False) - {"write"},
+            "to the engagement workspace.": set(self._names(EXECUTION_ENABLED=False)),
+            "in your reply to the operator.": set(
+                self._names(EXECUTION_ENABLED=False, WRITE_TOOL_ENABLED=False)
+            ),
+        }
+        for destination, names in cases.items():
+            with self.subTest(destination=destination):
+                prompt = BLUE_MODE.prompt_for(names)
+                self.assertIn(f"how to revert it — {destination}", prompt)
+
+    def test_prompts_do_not_refer_to_omitted_tools(self) -> None:
+        names = self._prompt_names(EXECUTION_ENABLED=False, WRITE_TOOL_ENABLED=False)
+        for mode in (RED_MODE, PURPLE_MODE, BLUE_MODE):
+            prompt = mode.prompt_for(names)
+            for omitted in EXECUTION_TOOLS - {"process"} | WRITE_TOOLS:
+                self.assertNotIn(f"`{omitted}`", prompt, mode.name)
+            self.assertNotIn("container-operator", prompt)
+            self.assertIn("EXECUTION_ENABLED=false", prompt)
+
+    def test_script_guidance_needs_write_but_execution_guidance_does_not(self) -> None:
+        prompt = PURPLE_MODE.prompt_for(self._prompt_names(WRITE_TOOL_ENABLED=False))
+        self.assertNotIn("`write`", prompt)
+        self.assertIn("WRITE and RUN code", prompt)
 
 
 if __name__ == "__main__":

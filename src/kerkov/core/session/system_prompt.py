@@ -1,6 +1,6 @@
 """The conversation's system message: how it is built and how a mode change edits it."""
 
-from typing import List, Optional, Sequence
+from typing import Collection, List, Optional, Sequence
 
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session.modes import Mode
@@ -11,10 +11,14 @@ from kerkov.models.basic_models import Message
 
 
 def build_system_prompt(
-    mode: Mode, skill_index: str, agent_index: str, verbosity: Verbosity
+    mode: Mode,
+    tool_names: Collection[str],
+    skill_index: str,
+    agent_index: str,
+    verbosity: Verbosity,
 ) -> str:
-    """Assemble the system prompt, with the verbosity fragment last."""
-    sections = [mode.system_prompt, skill_index, agent_index]
+    """Assemble the system prompt for the tools on offer, verbosity fragment last."""
+    sections = [mode.prompt_for(tool_names), skill_index, agent_index]
     body = "\n\n".join(section for section in sections if section)
     return body + VERBOSITY_MARKER + VERBOSITY_PROMPTS[verbosity]
 
@@ -22,20 +26,23 @@ def build_system_prompt(
 def sync_mode_prompt(
     history: List[Message],
     mode: Mode,
+    tool_names: Collection[str],
     skill_index: str,
     agent_index: str,
     verbosity: Verbosity,
 ) -> None:
-    """Rebuild the system message in place if it was built for another mode.
+    """Rebuild the system message in place unless it was built for `mode` and tools.
 
     A transcript keeps the message it started with, so a resumed conversation
     that switched mode needs this as much as the switch itself does.
     """
     if not history or history[0].role != "system":
         return
-    if history[0].content.startswith(mode.system_prompt):
+    if history[0].content.startswith(mode.prompt_for(tool_names)):
         return
-    history[0].content = build_system_prompt(mode, skill_index, agent_index, verbosity)
+    history[0].content = build_system_prompt(
+        mode, tool_names, skill_index, agent_index, verbosity
+    )
 
 
 def mode_switch_message(old: Mode, new: Mode) -> Message:

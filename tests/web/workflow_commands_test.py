@@ -68,6 +68,10 @@ def _session(
     return session
 
 
+def _blue_prompt(session: WebKerkovSession) -> str:
+    return BLUE_MODE.prompt_for({tool.name for tool in session.tools})
+
+
 def _result(session: WebKerkovSession) -> dict:
     events = [e for e in session.bus.drain_nowait() if e["type"] == "workflow.result"]
     assert events, "no workflow.result event emitted"
@@ -149,7 +153,7 @@ async def test_mode_switch_keeps_the_engagement(tmp_path: Path) -> None:
 
         await session.handle_user_message("now harden it")
         sent = provider.requests[-1]
-        assert sent[0].content.startswith(BLUE_MODE.system_prompt)
+        assert sent[0].content.startswith(_blue_prompt(session))
         assert any(m.content == "solve the web challenge" for m in sent)
         assert any("switched the mode from Red to Blue" in m.content for m in sent)
         assert all(m.content != CTF_OVERLAY for m in sent)
@@ -158,8 +162,9 @@ async def test_mode_switch_keeps_the_engagement(tmp_path: Path) -> None:
         saved = reader.load_engagement(engagement_id)
         assert saved.metadata.mode == "Blue"
         # The transcript is append-only, so resume has to rebuild this message.
-        sync_mode_prompt(saved.messages, BLUE_MODE, "", "", Verbosity.STANDARD)
-        assert saved.messages[0].content.startswith(BLUE_MODE.system_prompt)
+        names = {tool.name for tool in session.tools}
+        sync_mode_prompt(saved.messages, BLUE_MODE, names, "", "", Verbosity.STANDARD)
+        assert saved.messages[0].content.startswith(_blue_prompt(session))
     finally:
         session.close()
 
@@ -241,7 +246,7 @@ async def test_a_switch_note_that_cannot_be_saved_still_reports_the_switch(
 
         await session.handle_user_message("now check the firewall")
         sent = provider.requests[-1]
-        assert sent[0].content.startswith(BLUE_MODE.system_prompt)
+        assert sent[0].content.startswith(_blue_prompt(session))
         assert any("switched the mode from Purple to Blue" in m.content for m in sent)
     finally:
         session.close()

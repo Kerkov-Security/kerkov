@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from kerkov.agents.agent_manager import AgentManager
 from kerkov.agents.base_agent import BUILTIN_PROFILES
@@ -205,6 +206,26 @@ class IndexSummaryTest(unittest.TestCase):
         for name in BUILTIN_PROFILES:
             self.assertIn(name, summary)
         self.assertIn("AGENT PROFILES", summary)
+
+    def test_summary_omits_disabled_tools_and_profiles_that_need_them(self):
+        with tempfile.TemporaryDirectory() as d:
+            mgr = AgentManager(agents_dir=d)
+        summary = mgr.get_index_summary({"exec", "container_lifecycle", "write"})
+        self.assertNotIn("container-operator", summary)
+        self.assertNotIn("exec,", summary)
+        self.assertIn("some of its tools are disabled by configuration", summary)
+        self.assertIn("- exploit:", summary)
+
+    def test_truncation_counts_only_profiles_it_would_list(self):
+        """A profile hidden for its disabled required tool is not one of the 'more'."""
+        with tempfile.TemporaryDirectory() as d:
+            mgr = AgentManager(agents_dir=d)
+        first = mgr.list_profiles()[0]
+        tools = ", ".join(first.allowed_tools)
+        line = f"- {first.name}: {first.description} — tools: [{tools}]"
+        with patch("kerkov.agents.agent_manager.MAX_AGENTS_PROMPT_CHARS", len(line)):
+            summary = mgr.get_index_summary({"container_lifecycle"})
+        self.assertIn(f"... and {len(BUILTIN_PROFILES) - 2} more", summary)
 
     def test_summary_states_when_to_delegate(self):
         with tempfile.TemporaryDirectory() as d:

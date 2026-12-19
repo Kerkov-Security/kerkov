@@ -26,6 +26,7 @@ from kerkov.core.session.verbosity_prompts import apply_verbosity_to_system_prom
 from kerkov.models.basic_models import Message
 from kerkov.providers.replay import is_missing_tool_result, replay_tool_calls
 from kerkov.routing.measurement import load_token_snapshot
+from kerkov.tools.tool_suite import disabled_tools
 from kerkov.web.runtime.compliance import compliance_readiness
 from kerkov.web.runtime.markdown_html import render_markdown
 from kerkov.web.runtime.provider_history import HISTORY_TOO_LARGE
@@ -304,8 +305,9 @@ class WebEngagements:
             sync_mode_prompt(
                 engagement.messages,
                 session.mode_manager.get_mode(mode),
+                {tool.name for tool in session.tools},
                 session.skill_manager.get_catalog_summary(),
-                session.agent_manager.get_index_summary(),
+                session.agent_manager.get_index_summary(disabled_tools(session.tools)),
                 verbosity,
             )
             try:

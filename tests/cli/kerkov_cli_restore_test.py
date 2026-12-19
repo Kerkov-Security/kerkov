@@ -73,6 +73,7 @@ class _RestoreFixture(unittest.TestCase):
         cli.mode_manager = MagicMock()
         cli.skill_manager = MagicMock()
         cli.agent_manager = MagicMock()
+        cli.tools = []
         cli.verbosity_manager = MagicMock()
         cli.approval_mode_manager = MagicMock()
         cli.workspace_manager = MagicMock()
@@ -402,7 +403,7 @@ class RestoreChecksTheContextWindowTest(_RestoreFixture):
             asyncio.run(cli.restore_engagement("abc123"))
 
         self.assertEqual(len(measured), 1)
-        self.assertTrue(measured[0].startswith(BLUE_MODE.system_prompt))
+        self.assertTrue(measured[0].startswith(BLUE_MODE.prompt_for(set())))
         self.assertIn(VERBOSITY_MARKER, measured[0])
 
     def test_without_a_provider_the_check_waits_for_one(self):

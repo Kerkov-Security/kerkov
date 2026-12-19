@@ -109,7 +109,7 @@ from kerkov.tools.ledger_tool import LedgerTool
 from kerkov.tools.mcp.mcp_tool import McpServerTool
 from kerkov.tools.recall_tool import RecallTool
 from kerkov.tools.skill_tool import SkillTool
-from kerkov.tools.tool_suite import ToolSuite
+from kerkov.tools.tool_suite import ToolSuite, disabled_tools
 
 console = Console()
 
@@ -222,6 +222,7 @@ class KerkovCLI(ProviderSetupExtension):
         )
         self.tools.append(
             SpawnAgentTool(
+                disabled_tools=disabled_tools(self.tools),
                 agent_manager=self.agent_manager,
                 master_tools=self._master_tools,
                 provider_getter=lambda: self.provder_manager.provider,
@@ -501,6 +502,23 @@ class KerkovCLI(ProviderSetupExtension):
         self, session: AgentSession, report: AgentRunReport, content: str
     ) -> None:
         """Tell the operator a report reached the conversation."""
+        if self._non_interactive:
+            # No later prompt can show the conversation, so a one-shot caller
+            # reading stdout needs the findings themselves.
+            if self.console.is_terminal:
+                self.console.print(Markdown(content))
+            else:
+                # Rendering Markdown would drop link URLs and clip table cells
+                # at the console width, and emoji codes such as `:x:` would be
+                # replaced, so redirected output stays literal.
+                self.console.print(
+                    content,
+                    markup=False,
+                    highlight=False,
+                    emoji=False,
+                    soft_wrap=True,
+                )
+            return
         self.output_sink.info(
             f"{escape(session.display_name())} finished "
             f"({report.status}) — report added to the conversation."
@@ -747,7 +765,7 @@ class KerkovCLI(ProviderSetupExtension):
         for session, report in outcome.reports:
             content = format_report_for_injection(session, report)
             self._append_message_to_conversation(Message(role="user", content=content))
-            self.console.print(Markdown(content))
+            self._announce_report(session, report, content)
         await self.agent_supervisor.cancel_all()
 
     async def _execute_user_message_safely(self, user_message: UserMessage) -> None:
@@ -905,8 +923,9 @@ Type `/help` for commands · `/q` to exit
         sync_mode_prompt(
             history,
             mode,
+            {tool.name for tool in self.tools},
             self.skill_manager.get_catalog_summary(),
-            self.agent_manager.get_index_summary(),
+            self.agent_manager.get_index_summary(disabled_tools(self.tools)),
             verbosity,
         )
 
@@ -1220,8 +1239,9 @@ Type `/help` for commands · `/q` to exit
         if len(self.conversation_history) == 0:
             system_prompt = build_system_prompt(
                 self.mode_manager.current_mode,
+                {tool.name for tool in self.tools},
                 self.skill_manager.get_catalog_summary(),
-                self.agent_manager.get_index_summary(),
+                self.agent_manager.get_index_summary(disabled_tools(self.tools)),
                 self.verbosity_manager.current,
             )
 
