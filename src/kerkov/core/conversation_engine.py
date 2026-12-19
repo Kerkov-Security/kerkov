@@ -40,7 +40,7 @@ from rich.syntax import Syntax
 from rich.text import Text
 
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
-from kerkov.context.context_compactor import ContextCompactor
+from kerkov.context.context_compactor import ContextCompactor, summary_limit_message
 from kerkov.context.token_tracker import (
     TokenSnapshot,
     TokenTracker,
@@ -1123,7 +1123,8 @@ class ConversationEngine:
         provider response its usage is unknown. Never substitute zero for it.
         """
         if session.engagement_store is None:
-            return await session.provider.complete(**kwargs)
+            with conversation_scope(None, purpose=purpose):
+                return await session.provider.complete(**kwargs)
         started = time.monotonic()
         provider = session.provider
         model = provider.model
@@ -1131,7 +1132,9 @@ class ConversationEngine:
         response = None
         status = "failed"
         try:
-            with conversation_scope(session.engagement_store.recorded_id):
+            with conversation_scope(
+                session.engagement_store.recorded_id, purpose=purpose
+            ):
                 response = await provider.complete(**kwargs)
             status = "completed"
             return response
@@ -1733,7 +1736,7 @@ class ConversationEngine:
                     max_tokens=reserve,
                 )
                 if response.output_limit_reached:
-                    raise ValueError("History summary reached the output token limit")
+                    raise ValueError(summary_limit_message(reserve))
                 return response.content
 
         return summarize

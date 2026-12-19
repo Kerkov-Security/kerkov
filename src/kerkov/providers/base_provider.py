@@ -22,6 +22,9 @@ if TYPE_CHECKING:
 _CONVERSATION_ID: ContextVar[Optional[str]] = ContextVar(
     "conversation_id", default=None
 )
+_COMPLETION_PURPOSE: ContextVar[str] = ContextVar(
+    "completion_purpose", default="completion"
+)
 
 
 _SENDABLE_CONVERSATION_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
@@ -40,18 +43,26 @@ def _sendable_conversation_id(conversation_id: Optional[str]) -> Optional[str]:
 
 
 @contextmanager
-def conversation_scope(conversation_id: Optional[str]) -> Iterator[None]:
-    """Name the conversation that completions in this context belong to."""
+def conversation_scope(
+    conversation_id: Optional[str], *, purpose: str = "completion"
+) -> Iterator[None]:
+    """Identify the conversation and purpose for this provider call."""
     token = _CONVERSATION_ID.set(conversation_id)
+    purpose_token = _COMPLETION_PURPOSE.set(purpose)
     try:
         yield
     finally:
+        _COMPLETION_PURPOSE.reset(purpose_token)
         _CONVERSATION_ID.reset(token)
 
 
 def current_conversation_id() -> Optional[str]:
     """The id `conversation_scope` set, in a form safe to send in a header."""
     return _sendable_conversation_id(_CONVERSATION_ID.get())
+
+
+def current_completion_purpose() -> str:
+    return _COMPLETION_PURPOSE.get()
 
 
 _PROVIDER_NAMES = {

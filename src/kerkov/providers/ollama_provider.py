@@ -11,6 +11,7 @@ from kerkov.providers.base_provider import (
     BaseLLMProvider,
     ContextOverflowError,
     IncompleteStreamError,
+    current_completion_purpose,
 )
 from kerkov.providers.model_catalog import ModelCatalogError, fetch_model_ids
 from kerkov.providers.replay import replay_tool_calls
@@ -95,6 +96,9 @@ class OllamaProvider(BaseLLMProvider):
             "truncate": False,
             "options": options,
         }
+        if current_completion_purpose() == "compaction":
+            # Reasoning shares num_predict with the summary text.
+            payload["think"] = False
 
         if tools:
             payload["tools"] = [

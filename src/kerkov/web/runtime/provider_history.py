@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from kerkov.context.context_compactor import ContextCompactor
+from kerkov.context.context_compactor import ContextCompactor, summary_limit_message
 from kerkov.context.history_fit import measure_history_fit
 from kerkov.models.basic_models import Message
 
@@ -49,11 +49,13 @@ async def prepare_history(
     if session.provider is None or budget <= 0:
         raise ProviderSelectionError(HISTORY_TOO_LARGE)
 
+    reserve = session.config.summary_reserve_tokens
+    switch_limit = max(1, budget // 4)
     compactor = ContextCompactor(
         session.token_tracker,
         max_context,
         session.config.compaction_threshold_pct,
-        min(session.config.summary_reserve_tokens, max(1, budget // 4)),
+        min(reserve, switch_limit),
         ledger_active=session.findings_ledger is not None,
     )
     # A recent window suitable for the old model may alone exceed the new one.
@@ -86,8 +88,7 @@ async def prepare_history(
             ) from exc
         if response.output_limit_reached:
             raise ProviderSelectionError(
-                "The history summary reached the output token limit. "
-                "Choose a larger-context model or start a new conversation."
+                summary_limit_message(reserve, switch_limit=switch_limit)
             )
         if not response.content.strip():
             raise ProviderSelectionError(

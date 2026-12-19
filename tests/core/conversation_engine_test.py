@@ -654,6 +654,7 @@ class CompactionTest(unittest.TestCase):
         session.engagement_store.override_engagement_messages.assert_not_called()
         self.assertEqual(tracker.cumulative_tokens, 700)
         self.assertIn("output token limit", sink.warning_calls[0])
+        self.assertIn("Raise SUMMARY_RESERVE_TOKENS above 200", sink.warning_calls[0])
 
     def test_compaction_forgets_the_cache_baseline(self):
         tracker = TokenTracker()
