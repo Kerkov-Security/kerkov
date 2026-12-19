@@ -9,7 +9,7 @@ import httpx
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import BaseLLMProvider, current_conversation_id
 from kerkov.providers.codex.auth import (
     CodexAuthConfig,
     CodexTokenManager,
@@ -136,8 +136,10 @@ class CodexProvider(BaseLLMProvider):
             "parallel_tool_calls": True,
         }
 
-        if self.session_id:
-            payload["prompt_cache_key"] = self.session_id
+        # Read once, so the key and header cannot disagree across a 401 retry.
+        cache_key = current_conversation_id() or self.session_id
+        if cache_key:
+            payload["prompt_cache_key"] = cache_key
 
         if tools:
             payload["tools"] = [self._convert_tool(tool) for tool in tools]
@@ -150,6 +152,7 @@ class CodexProvider(BaseLLMProvider):
         # Function-call arguments stream as their own delta events keyed by the
         # item id; a terminal item can echo them empty, so accumulate here.
         argument_buffers: Dict[str, str] = {}
+        done_items: List[Dict[str, Any]] = []
         completed_response: Optional[Dict[str, Any]] = None
 
         async with httpx.AsyncClient(
@@ -157,7 +160,7 @@ class CodexProvider(BaseLLMProvider):
         ) as client:
             has_retried_after_refresh = False
             while True:
-                headers = self._build_headers()
+                headers = self._build_headers(cache_key)
                 async with client.stream(
                     "POST", url, headers=headers, json=payload
                 ) as response:
@@ -273,6 +276,9 @@ class CodexProvider(BaseLLMProvider):
                             "response.output_item.added",
                             "response.output_item.done",
                         ):
+                            item = event.get("item")
+                            if event_type.endswith(".done") and isinstance(item, dict):
+                                done_items.append(item)
                             self._collect_tool_calls_from_event(
                                 event,
                                 tool_calls,
@@ -293,7 +299,16 @@ class CodexProvider(BaseLLMProvider):
             completed_response.copy() if isinstance(completed_response, dict) else {}
         )
         if raw_output_items_by_id:
-            raw_response["output"] = list(raw_output_items_by_id.values())
+            completed_output = raw_response.get("output")
+            raw_response["output"] = self._output_with_resolved_calls(
+                (
+                    completed_output
+                    if isinstance(completed_output, list) and completed_output
+                    else done_items
+                ),
+                raw_output_items_by_id,
+                argument_buffers,
+            )
         return LLMResponse(
             content=content,
             model=self.model,
@@ -408,7 +423,7 @@ class CodexProvider(BaseLLMProvider):
             base = f"{base}/codex"
         return f"{base}/models"
 
-    def _build_headers(self) -> Dict[str, str]:
+    def _build_headers(self, cache_key: Optional[str] = None) -> Dict[str, str]:
         machine = platform.machine().lower() or "unknown"
         system = platform.system().lower() or "unknown"
         release = platform.release().lower() or "unknown"
@@ -422,8 +437,8 @@ class CodexProvider(BaseLLMProvider):
             "accept": "text/event-stream",
             "content-type": "application/json",
         }
-        if self.session_id:
-            headers["session_id"] = self.session_id
+        if cache_key:
+            headers["session_id"] = cache_key
         return headers
 
     def _extract_instructions(self, messages: List[Message]) -> str:
@@ -488,7 +503,7 @@ class CodexProvider(BaseLLMProvider):
                         for block in message.raw_blocks
                     )
                 ):
-                    items.extend(message.raw_blocks)
+                    items.extend(self._blocks_with_visible_text(message))
                     continue
 
                 calls = (
@@ -535,6 +550,27 @@ class CodexProvider(BaseLLMProvider):
                     }
                 )
         return items
+
+    @staticmethod
+    def _blocks_with_visible_text(message: Message) -> List[Dict[str, Any]]:
+        """Replay raw blocks, restoring text older transcripts dropped from them."""
+        blocks = list(message.raw_blocks or [])
+        if (
+            message.role != "assistant"
+            or not message.content
+            or any(block.get("type") == "message" for block in blocks)
+        ):
+            return blocks
+        text_item = {
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": message.content}],
+        }
+        first_call = next(
+            (i for i, b in enumerate(blocks) if b.get("type") == "function_call"),
+            len(blocks),
+        )
+        return blocks[:first_call] + [text_item] + blocks[first_call:]
 
     @staticmethod
     def _is_replayable_output_item(block: Any) -> bool:
@@ -584,10 +620,7 @@ class CodexProvider(BaseLLMProvider):
             if tool_call is None:
                 continue
 
-            dedupe_key = (
-                tool_call.call_id
-                or f"{tool_call.tool_name}:{json.dumps(tool_call.parameters, sort_keys=True)}"
-            )
+            dedupe_key = self._tool_call_key(tool_call)
             existing_index = tool_call_index_by_id.get(dedupe_key)
             if existing_index is None:
                 tool_call_index_by_id[dedupe_key] = len(tool_calls)
@@ -599,6 +632,42 @@ class CodexProvider(BaseLLMProvider):
             # Replay must send the same arguments the call was executed or
             # rejected with, so the raw item moves with the call.
             raw_output_items_by_id[dedupe_key] = item
+
+    def _output_with_resolved_calls(
+        self,
+        output: List[Any],
+        resolved_calls: Dict[str, Dict[str, Any]],
+        argument_buffers: Dict[str, str],
+    ) -> List[Any]:
+        """Swap each function call in `output` for its resolved item, once, in place.
+
+        Text and reasoning items keep their positions so replay sends the model
+        what it produced; calls never seen in `output` are appended.
+        """
+        merged: List[Any] = []
+        emitted: set[str] = set()
+        for item in output:
+            if not isinstance(item, dict) or item.get("type") != "function_call":
+                merged.append(item)
+                continue
+            tool_call = self._tool_call_from_item(
+                self._item_with_resolved_arguments(item, argument_buffers)
+            )
+            key = self._tool_call_key(tool_call) if tool_call else None
+            if key is not None and key in resolved_calls and key not in emitted:
+                emitted.add(key)
+                merged.append(resolved_calls[key])
+        merged.extend(
+            item for key, item in resolved_calls.items() if key not in emitted
+        )
+        return merged
+
+    @staticmethod
+    def _tool_call_key(tool_call: ToolCall) -> str:
+        return (
+            tool_call.call_id
+            or f"{tool_call.tool_name}:{json.dumps(tool_call.parameters, sort_keys=True)}"
+        )
 
     @staticmethod
     def _supersedes(new: ToolCall, existing: ToolCall) -> bool:
@@ -677,7 +746,10 @@ class CodexProvider(BaseLLMProvider):
             return None
 
         usage = response_obj.get("usage")
-        if not isinstance(usage, dict):
+        if not isinstance(usage, dict) or all(
+            usage.get(key) is None
+            for key in ("input_tokens", "output_tokens", "total_tokens")
+        ):
             return None
 
         input_tokens = int(usage.get("input_tokens", 0) or 0)

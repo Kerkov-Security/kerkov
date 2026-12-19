@@ -655,8 +655,7 @@ class ResumeTest(unittest.TestCase):
                     host=host, save_setting=MagicMock(), show_launch_notice=False
                 )
                 async with app.run_test(size=(140, 40)) as pilot:
-                    await app.workers.wait_for_complete()
-                    await pilot.pause()
+                    await _wait_idle(app, pilot)
                     rows = self._visible(app.store.rows)
                     self.assertEqual(
                         [type(r) for r in rows],
@@ -669,6 +668,7 @@ class ResumeTest(unittest.TestCase):
                     self.assertEqual(tool.output, "echo:hi")
                     self.assertEqual(app.current_view, "session")
                     self.assertEqual(app.status.engagement_id, engagement_id)
+                    self.assertFalse(app.status.usage_complete)
                     transcript = app.session_view.transcript
                     self.assertEqual(transcript.mounted_rows, len(app.store.rows))
 
@@ -696,10 +696,15 @@ class ResumeTest(unittest.TestCase):
 
             asyncio.run(scenario())
 
-    def test_a_resumed_conversation_shows_its_recorded_context_size(self):
+    def test_clear_and_resume_restore_context_and_session_total(self):
         with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
             host = _create_mock_host(
-                Path(tmp), [LLMResponse(content="hi", model="m", usage=_usage(7))]
+                Path(tmp),
+                [
+                    LLMResponse(content="hi", model="m", usage=_usage(7)),
+                    LLMResponse(content="next", model="m", usage=_usage(3)),
+                    LLMResponse(content="unknown usage", model="m"),
+                ],
             )
 
             async def scenario() -> None:
@@ -715,11 +720,22 @@ class ResumeTest(unittest.TestCase):
                     await pilot.press("enter")
                     await _wait_idle(app, pilot)
                     self.assertEqual(app.status.context_tokens, 0)
+                    self.assertEqual(app.status.session_tokens, 0)
                     app.active_prompt.text = f"/resume {engagement_id}"
                     await pilot.press("enter")
                     await _wait_idle(app, pilot)
                     self.assertEqual(host.token_tracker.total_tokens, 0)
                     self.assertEqual(app.status.context_tokens, 17)
+                    self.assertEqual(app.status.session_tokens, 17)
+                    await pilot.press(*"more", "enter")
+                    await _wait_idle(app, pilot)
+                    self.assertEqual(app.status.context_tokens, 13)
+                    self.assertEqual(app.status.session_tokens, 30)
+                    self.assertTrue(app.status.usage_complete)
+                    await pilot.press(*"again", "enter")
+                    await _wait_idle(app, pilot)
+                    self.assertEqual(app.status.session_tokens, 30)
+                    self.assertFalse(app.status.usage_complete)
 
             asyncio.run(scenario())
 

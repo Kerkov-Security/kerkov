@@ -8,6 +8,7 @@ from typing import Any, Callable, ContextManager, List, Optional
 
 from rich.console import Console
 
+from kerkov.context.token_tracker import TokenSnapshot
 from kerkov.core.cancellable_task import InterruptedByUser
 from kerkov.core.conversation_engine import (
     ConsoleSink,
@@ -73,7 +74,9 @@ class _StreamRecordingSink(OutputSink):
     def tool_failed(self, tool_name, result) -> None:
         pass
 
-    def token_usage(self, usage: Optional[TokenUsage]) -> None:
+    def token_usage(
+        self, usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot] = None
+    ) -> None:
         pass
 
 
@@ -232,7 +235,7 @@ class SinkDefaultsTest(unittest.TestCase):
             def tool_failed(self, tool_name, result):
                 pass
 
-            def token_usage(self, usage):
+            def token_usage(self, usage, snapshot=None):
                 pass
 
         sink = _Bare()

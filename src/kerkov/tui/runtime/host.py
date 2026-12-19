@@ -14,7 +14,6 @@ import signal
 import subprocess
 import threading
 from contextlib import contextmanager
-from dataclasses import replace
 from pathlib import Path
 from types import FrameType
 from typing import TYPE_CHECKING, Iterator, Optional
@@ -59,7 +58,6 @@ from kerkov.tui.runtime.summary import (
     EngagementSummary,
     engagement_cost,
     ledger_counts,
-    recorded_context,
     service_states,
 )
 from kerkov.tui.status import StatusState
@@ -304,10 +302,6 @@ class TuiHost(KerkovCLI):
         for notice in kept:
             self.store.add_notice(notice.body, notice.level)
         if self.app is not None:
-            status = self.app.status
-            self.app.status = status.with_changes(
-                summary=replace(status.summary, recorded_context=None)
-            )
             self.app.close_panel()
             self.app.show_view("home")
             self.app.notify("New conversation.", timeout=3)
@@ -483,6 +477,7 @@ class TuiHost(KerkovCLI):
         provider, model = self.model_identity()
         workspace = self.engagement_workspace_path()
         compactor = self.compactor
+        usage = self.token_tracker.snapshot()
         try:
             processes = len(get_session_registry().list_running_sessions())
         except Exception:
@@ -495,11 +490,9 @@ class TuiHost(KerkovCLI):
             engagement_id=self.engagement_store.engagement_id,
             workspace=str(workspace) if workspace else None,
             busy=self.running or self.store.busy,
-            # A resumed conversation has no usage this run until its next
-            # turn; until then, the size its last completion recorded.
-            context_tokens=self.token_tracker.total_tokens
-            or previous.summary.recorded_context
-            or 0,
+            context_tokens=usage.context_tokens or 0,
+            session_tokens=usage.session_tokens,
+            usage_complete=usage.complete,
             context_limit=compactor.max_tokens if compactor is not None else None,
             agents_running=len(self.agent_supervisor.active()),
             processes_running=processes,
@@ -514,7 +507,6 @@ class TuiHost(KerkovCLI):
         cost = await engagement_cost(
             self.config, self.engagement_store.store_dir, engagement_id
         )
-        context = await recorded_context(self.engagement_store.store_dir, engagement_id)
         if (
             generation != self._summary_generation
             or engagement_id != self.engagement_store.engagement_id
@@ -526,7 +518,6 @@ class TuiHost(KerkovCLI):
             finding_severities=severities,
             cost=cost,
             services=service_states(self.config, self.mcp),
-            recorded_context=context,
         )
         if self.app is not None:
             self.app.status = self.app.status.with_changes(summary=summary)

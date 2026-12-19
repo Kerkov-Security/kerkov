@@ -23,6 +23,8 @@ class StatusState:
     interrupt_armed: bool = False
     context_tokens: int = 0
     context_limit: Optional[int] = None
+    session_tokens: int = 0
+    usage_complete: bool = True
     agents_running: int = 0
     processes_running: int = 0
     summary: EngagementSummary = EngagementSummary()

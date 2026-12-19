@@ -294,6 +294,7 @@ class EngagementStore:
         self.store_dir = store_dir or DEFAULT_STORE_DIR
         self._ensure_dir()
         self._engagement_id: Optional[str] = None
+        self._recorded_id: Optional[str] = None
         self._message_count: int = 0
         self._routing_tier: Optional[str] = None
         self._usage_gap: bool = False
@@ -303,6 +304,15 @@ class EngagementStore:
     @property
     def engagement_id(self) -> Optional[str]:
         return self._engagement_id
+
+    @property
+    def recorded_id(self) -> Optional[str]:
+        """The id the selected transcript's header records.
+
+        `engagement_id` is whatever the caller resumed with, which can be a
+        local path; this one is the same for every way of naming the transcript.
+        """
+        return self._recorded_id
 
     @property
     def summary(self) -> str:
@@ -317,6 +327,7 @@ class EngagementStore:
     def detach(self) -> None:
         """Stop appending to the selected conversation without deleting it."""
         self._engagement_id = None
+        self._recorded_id = None
         self._message_count = 0
         self._workflow = None
         self._summary = ""
@@ -352,6 +363,7 @@ class EngagementStore:
         now_dt = datetime.now(timezone.utc)
         date_str = now_dt.strftime("%Y-%m-%d")
         self._engagement_id = f"{date_str}-{uuid.uuid4().hex[:8]}"
+        self._recorded_id = self._engagement_id
         now = now_dt.isoformat()
 
         metadata = EngagementMetadata(
@@ -651,6 +663,7 @@ class EngagementStore:
                 )
 
         self._engagement_id = engagement_id
+        self._recorded_id = metadata.id
         self._routing_tier = metadata.routing_tier
         self._workflow = metadata.workflow
         self._summary = metadata.summary

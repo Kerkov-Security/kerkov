@@ -22,7 +22,6 @@ from kerkov.core.commands.parser import parse
 from kerkov.tui.runtime.agents import send_to_agent
 from kerkov.tui.runtime.store import StoreEvent, TranscriptStore
 from kerkov.tui.widgets.approval import ApprovalPrompt
-from kerkov.tui.widgets.rows import compact_count
 
 if TYPE_CHECKING:
     from kerkov.agents.agent_supervisor import AgentSupervisor
@@ -33,16 +32,14 @@ FINISHED_HINT = "esc back to the main conversation · this agent has finished"
 
 
 def agent_header(session: AgentSession) -> Text:
-    """`recon-web (a1, recon) · running · iter 3/30 · 12.3k tokens · 41s`."""
+    """Show the selected agent's progress and cumulative usage."""
     header = Text()
     header.append(session.label(), style="bold")
     header.append(f" · {session.state.value}")
     if session.iteration:
         limit = f"/{session.max_iterations}" if session.max_iterations else ""
         header.append(f" · iter {session.iteration}{limit}")
-    tokens = session.tokens_used()
-    if tokens:
-        header.append(f" · {compact_count(tokens)} tokens")
+    header.append(f" · Session total {session.formatted_tokens()}")
     header.append(f" · {session.elapsed():.0f}s")
     if session.current_tool:
         header.append(f" · {session.current_tool}", style="italic")

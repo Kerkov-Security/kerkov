@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from rich.console import Console
 
 from kerkov.context.context_compactor import ContextCompactor
-from kerkov.context.token_tracker import TokenTracker
+from kerkov.context.token_tracker import TokenSnapshot, TokenTracker
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.approval_types import RULE_DENIAL_MESSAGE, ToolApprovalResult
 from kerkov.core.config_manager import ConfigManager
@@ -741,6 +741,10 @@ class CompactionTest(unittest.TestCase):
         self.assertEqual(tracker.cumulative_tokens, 1330)
         # Size is untouched by the summarizer's prompt.
         self.assertEqual(tracker.total_tokens, 810)
+        self.assertEqual(tracker.snapshot(), TokenSnapshot(None, 1330, True))
+        self.assertIn(
+            "Session total (this agent only): 1,330", "\n".join(session.output.buffer)
+        )
 
     def test_blank_summary_at_any_stage_preserves_saved_history(self):
         usage = TokenUsage(prompt_tokens=800, completion_tokens=10, total_tokens=810)
@@ -1132,16 +1136,28 @@ class ConsoleSinkTokenUsageTest(unittest.TestCase):
             cache_reported=True,
         )
 
+        output = self._render(
+            lambda sink: sink.token_usage(usage, TokenSnapshot(10_200, 1_298_669, True))
+        )
+
+        self.assertIn("Context: 10,200 · Session total (main only): 1,298,669", output)
+        self.assertIn("10,000 in (9600 cached, 96%), 200 out", output)
+
+    def test_cache_count_without_prompt_size_has_no_percentage(self):
+        usage = TokenUsage(cache_read_tokens=9600, cache_reported=True)
         output = self._render(lambda sink: sink.token_usage(usage))
 
-        self.assertIn("Tokens: 10000 in (9600 cached, 96%), 200 out", output)
+        self.assertIn("Context: unknown", output)
+        self.assertIn("9600 cached", output)
+        self.assertNotIn("%", output)
 
     def test_unreported_cache_keeps_the_plain_line(self):
         usage = TokenUsage(prompt_tokens=10_000, total_tokens=10_000)
 
         output = self._render(lambda sink: sink.token_usage(usage))
 
-        self.assertIn("Tokens: 10000 in, 0 out, 10000 total", output)
+        self.assertIn("Context: 10,000 · Session total (main only): unknown", output)
+        self.assertIn("10,000 in, 0 out", output)
         self.assertNotIn("cached", output)
 
     def test_cache_miss_names_the_dropped_tokens(self):

@@ -82,7 +82,15 @@ def test_resume_replaces_transcript_restores_mode_and_keeps_provider(dashboard):
     select(page)
     page.get_by_role("button", name="Resume engagement", exact=True).click()
     expect(page.locator("#message-input")).to_be_disabled()
-    resumed(page, mode="blue", mode_name="Blue")
+    resumed(
+        page,
+        mode="blue",
+        mode_name="Blue",
+        token_usage={"context_tokens": 167, "session_tokens": 5012, "complete": True},
+    )
+    expect(page.locator("#token-state")).to_have_text("167")
+    expect(page.locator("#session-total-state")).to_have_text("5,012")
+    expect(page.locator("#cache-state")).to_have_text("—")
     expect(page.locator("#message-stream")).not_to_contain_text("current conversation")
     expect(page.locator("#message-stream")).to_contain_text("old answer")
     expect(page.locator("#message-input")).to_be_enabled()
