@@ -532,8 +532,10 @@ function showTokenUsage(usage) {
     return;
   }
   const cached = Number(usage.cache_read_tokens || 0);
-  const share = Math.floor((cached * 100) / Math.max(Number(usage.prompt_tokens || 0), 1));
-  cacheState.textContent = `${cached.toLocaleString()} (${share}%)`;
+  const prompt = Number(usage.prompt_tokens);
+  cacheState.textContent = prompt > 0
+    ? `${cached.toLocaleString()} (${Math.floor(cached * 100 / prompt)}%)`
+    : cached.toLocaleString();
 }
 
 function showCacheReadDrop(payload) {

@@ -52,6 +52,23 @@ def test_cached_tokens_show_count_and_share(dashboard: Page):
     expect(page.locator("#session-total-state")).to_have_text("14,300 (partial)")
     expect(page.locator("#cache-state")).to_have_text("9,600 (96%)")
 
+    emit(
+        page,
+        "token.usage",
+        {
+            "prompt_tokens": 0,
+            "context_tokens": None,
+            "session_tokens": 14307,
+            "complete": False,
+            "cache_reported": True,
+            "cache_read_tokens": 4800,
+        },
+    )
+    expect(page.locator("#cache-state")).to_have_text("4,800")
+
+    emit(page, "token.usage", {"prompt_tokens": 200, "cache_reported": False})
+    expect(page.locator("#cache-state")).to_have_text("Not reported")
+
 
 def test_missing_usage_is_never_displayed_as_a_complete_count(dashboard: Page):
     page = dashboard

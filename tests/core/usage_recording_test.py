@@ -7,6 +7,7 @@ import pytest
 
 from kerkov.agents.agent_runner import AgentRunner
 from kerkov.agents.models import AgentProfile
+from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.token_tracker import TokenSnapshot, TokenTracker
 from kerkov.core.conversation_engine import (
     ConversationEngine,
@@ -122,9 +123,12 @@ def test_zero_prompt_keeps_compaction_baseline_and_counts_output(output):
         reply = LLMResponse(content="cached", model="small", usage=usage)
         run = session(provider([response(), reply]))
         run.token_tracker = TokenTracker()
+        compactor = ContextCompactor(run.token_tracker, 200, 0.5, 20)
         engine = ConversationEngine()
         await engine.run_loop(run)
+        assert compactor.should_compact()
         await engine.run_loop(run)
+        assert compactor.should_compact()
         assert run.token_tracker.total_tokens == 110
         assert run.token_tracker.snapshot() == TokenSnapshot(None, 110 + output, True)
 

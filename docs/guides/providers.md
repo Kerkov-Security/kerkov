@@ -129,8 +129,10 @@ cost and speed, not what the model sees or how large the context is.
 
 Each turn's token line shows the cached share when the provider reports it,
 for example `98,412 in (96100 cached, 97%), 640 out`. The web console shows
-it as **Cached** under **Session context**. Providers that
-do not report cache reads (Ollama, and OpenAI-compatible servers that omit
+it as **Cached** under **Session context**. If the provider reports cache
+reads without a positive prompt size, both views show the count alone.
+An update with only session totals leaves the last cache reading in place.
+Providers that do not report cache reads (Ollama, and OpenAI-compatible servers that omit
 `prompt_tokens_details.cached_tokens`) show the plain line or **Not reported**,
 never zero. `/usage` totals cache reads and writes for an engagement.
 

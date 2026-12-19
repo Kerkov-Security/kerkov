@@ -951,6 +951,14 @@ class ConsoleSinkTokenUsageTest(unittest.TestCase):
         self.assertIn("Context: 10,200 · Session total (main only): 1,298,669", output)
         self.assertIn("10,000 in (9600 cached, 96%), 200 out", output)
 
+    def test_cache_count_without_prompt_size_has_no_percentage(self):
+        usage = TokenUsage(cache_read_tokens=9600, cache_reported=True)
+        output = self._render(lambda sink: sink.token_usage(usage))
+
+        self.assertIn("Context: unknown", output)
+        self.assertIn("9600 cached", output)
+        self.assertNotIn("%", output)
+
     def test_unreported_cache_keeps_the_plain_line(self):
         usage = TokenUsage(prompt_tokens=10_000, total_tokens=10_000)
 

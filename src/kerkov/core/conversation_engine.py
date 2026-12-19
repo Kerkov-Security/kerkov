@@ -342,7 +342,9 @@ def format_cache_share(usage: TokenUsage) -> str:
     """Render the cached part of a prompt, e.g. ` (9600 cached, 96%)`."""
     if not usage.cache_reported:
         return ""
-    share = usage.cache_read_tokens * 100 // max(usage.prompt_tokens, 1)
+    if not usage.prompt_tokens:
+        return f" ({usage.cache_read_tokens} cached)"
+    share = usage.cache_read_tokens * 100 // usage.prompt_tokens
     return f" ({usage.cache_read_tokens} cached, {share}%)"
 
 
