@@ -696,13 +696,16 @@ class CredentialManager:
 
         return self._read_persistent(spec)
 
-    def source(self, spec: CredentialSpec) -> Optional[str]:
+    def source(
+        self, spec: CredentialSpec, *, environment: bool = True
+    ) -> Optional[str]:
+        """Where `get` would read the value from, or None if it has none."""
         if self._session.get(spec.key):
             storage = self._persisted_session_storage.get(spec.key)
             if storage:
                 return f"session + {storage}"
             return "session"
-        if self._environment.get(spec.env_var):
+        if environment and self._environment.get(spec.env_var):
             return "environment"
         if self._read_persistent(spec):
             return self._persistent_storage_name()
@@ -762,8 +765,14 @@ class CredentialManager:
         self._persisted_session_storage[spec.key] = storage
         return CredentialSaveResult(persisted=True, storage=storage)
 
-    def delete(self, spec: CredentialSpec) -> Optional[str]:
-        """Delete session/persistent values and report immutable environment input."""
+    def delete(
+        self, spec: CredentialSpec, *, environment: bool = True
+    ) -> Optional[str]:
+        """Delete session/persistent values and report immutable environment input.
+
+        With `environment` False the environment variable is not this credential's
+        source, so it is not reported.
+        """
 
         self._session.delete(spec.key)
         self._persisted_session_storage.pop(spec.key, None)
@@ -776,7 +785,7 @@ class CredentialManager:
                 "persisted value could not be confirmed as removed."
             )
 
-        if self._environment.get(spec.env_var):
+        if environment and self._environment.get(spec.env_var):
             warnings.append(
                 f"{spec.env_var} is still supplied by the process environment; "
                 "remove it there to fully forget this credential."

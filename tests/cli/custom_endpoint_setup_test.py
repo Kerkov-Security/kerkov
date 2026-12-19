@@ -465,3 +465,31 @@ def test_credential_commands_manage_the_configured_endpoint_key(monkeypatch) -> 
     asyncio.run(LogoutMessage("openai-compatible").execute(cli))
     assert cli.credentials.get(spec) is None
     assert "sk-secret" not in output.getvalue()
+
+
+@pytest.mark.parametrize(
+    "environment, settings, listed",
+    [
+        ({"CUSTOM_BASE_URL": _URL}, {}, "custom: configured (environment)"),
+        # The key is never sent to a URL saved by setup, so it is not listed.
+        ({}, {"CUSTOM_BASE_URL": _URL}, "custom: not configured"),
+    ],
+)
+def test_credential_commands_count_the_environment_key_only_for_its_origin(
+    monkeypatch, user_settings_path, environment, settings, listed
+) -> None:
+    for name, value in {**environment, "CUSTOM_API_KEY": "env-key"}.items():
+        monkeypatch.setenv(name, value)
+    user_settings_path.write_text(json.dumps(settings), encoding="utf-8")
+    cli, output = _create_cli(_Answers())
+    cli.credentials = CredentialManager(persistent_store=MemorySecretStore())
+    cli.current_provider_name = MagicMock(  # type: ignore[method-assign]
+        return_value=None
+    )
+
+    asyncio.run(CredentialsMessage().execute(cli))
+    asyncio.run(CredentialsMessage("remove", "custom").execute(cli))
+
+    assert listed in output.getvalue()
+    still_supplied = "CUSTOM_API_KEY is still supplied" in output.getvalue()
+    assert still_supplied == bool(environment)

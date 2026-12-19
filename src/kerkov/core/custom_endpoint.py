@@ -80,12 +80,17 @@ def custom_endpoint_key(
     `CUSTOM_API_KEY` goes only to the origin of `config.custom_api_key_url`; any
     other origin receives a key entered or stored for it, or no key at all.
     """
-    bound = _same_origin(base_url, config.custom_api_key_url)
+    bound = environment_key_applies(base_url, config)
     if credentials is not None:
         key = credentials.get(custom_credential_spec(base_url), environment=bound)
         if key:
             return key
     return config.custom_api_key if bound else None
+
+
+def environment_key_applies(base_url: str, config: "ConfigManager") -> bool:
+    """Whether `CUSTOM_API_KEY` was configured for the origin of `base_url`."""
+    return _same_origin(base_url, config.custom_api_key_url)
 
 
 def _same_origin(base_url: str, other: Optional[str]) -> bool:

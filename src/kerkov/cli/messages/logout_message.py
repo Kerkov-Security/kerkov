@@ -7,9 +7,11 @@ from typing import Optional
 
 from kerkov.cli.messages.credentials_message import (
     canonical_credential_target,
+    credential_source,
     disconnect_active_provider,
     display_credentials,
     find_credential_spec,
+    reads_environment,
 )
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.core.credentials import CredentialSpec
@@ -48,7 +50,7 @@ class LogoutMessage(UserMessage):
                     self._print_unknown_target(cli)
                     return
                 target = canonical_credential_target(spec, target)
-                source = cli.credentials.source(spec)
+                source = credential_source(cli.credentials, target, spec)
         else:
             selected = await self._choose_credential(cli)
             if selected is None:
@@ -59,7 +61,7 @@ class LogoutMessage(UserMessage):
             else:
                 spec = find_credential_spec(target)
                 if spec is not None:
-                    source = cli.credentials.source(spec)
+                    source = credential_source(cli.credentials, target, spec)
 
         if not source:
             label = self._display_name(target, spec)
@@ -107,7 +109,7 @@ class LogoutMessage(UserMessage):
     async def _choose_credential(self, cli) -> Optional[str]:
         options: list[tuple[str, str]] = []
         for target, spec in display_credentials():
-            source = cli.credentials.source(spec)
+            source = credential_source(cli.credentials, target, spec)
             if source:
                 options.append(
                     (
@@ -161,7 +163,7 @@ class LogoutMessage(UserMessage):
             return None
 
         assert spec is not None
-        return cli.credentials.delete(spec)
+        return cli.credentials.delete(spec, environment=reads_environment(target))
 
     @staticmethod
     def _display_name(target: str, spec: Optional[CredentialSpec]) -> str:
