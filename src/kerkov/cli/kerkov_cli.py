@@ -500,9 +500,14 @@ class KerkovCLI(ProviderSetupExtension):
                 self.console.print(Markdown(content))
             else:
                 # Rendering Markdown would drop link URLs and clip table cells
-                # at the console width, so redirected output stays literal.
+                # at the console width, and emoji codes such as `:x:` would be
+                # replaced, so redirected output stays literal.
                 self.console.print(
-                    content, markup=False, highlight=False, soft_wrap=True
+                    content,
+                    markup=False,
+                    highlight=False,
+                    emoji=False,
+                    soft_wrap=True,
                 )
             return
         self.output_sink.info(

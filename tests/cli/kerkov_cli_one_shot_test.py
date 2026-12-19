@@ -17,8 +17,9 @@ from kerkov.cli.kerkov_cli import KerkovCLI
 FINDINGS_URL = "https://example.test/findings"
 CELL_END_MARKER = "CELL-END-MARKER"
 LONG_CELL = "long-detail " * 20 + CELL_END_MARKER
+EMOJI_CODE_TEXT = "status :x: unchanged"
 FINDINGS = (
-    f"RESULT-123 [reference]({FINDINGS_URL})\n\n"
+    f"RESULT-123 [reference]({FINDINGS_URL}) {EMOJI_CODE_TEXT}\n\n"
     "| host | detail |\n"
     "| --- | --- |\n"
     f"| sample | {LONG_CELL} |"
@@ -101,6 +102,7 @@ class OneShotReportOutputTest(unittest.TestCase):
         self.assertIn("RESULT-123", stdout)
         self.assertIn(FINDINGS_URL, stdout)
         self.assertIn(CELL_END_MARKER, stdout)
+        self.assertIn(EMOJI_CODE_TEXT, stdout)
         self.assertEqual(len(_report_messages(cli)), 1)
 
     def test_a_report_finished_during_shutdown_prints_its_findings(self):
@@ -114,6 +116,7 @@ class OneShotReportOutputTest(unittest.TestCase):
         self.assertIn("RESULT-123", stdout)
         self.assertIn(FINDINGS_URL, stdout)
         self.assertIn(CELL_END_MARKER, stdout)
+        self.assertIn(EMOJI_CODE_TEXT, stdout)
         self.assertEqual(len(_report_messages(cli)), 1)
 
     def test_a_report_collected_by_agent_wait_is_not_printed_again(self):
