@@ -650,6 +650,36 @@ class ListEngagementsTest(unittest.TestCase):
     def test_list_empty(self):
         assert self.store.list_engagements(limit=10) == []
 
+    def test_untitled_listing_skips_hidden_workflow_prompts(self):
+        self.store.start_engagement(
+            mode="purple", model="m", verbosity="standard", approval_mode="normal"
+        )
+        self.store.append_message(
+            Message(role="user", content="Compliance plan", context_only=True)
+        )
+        self.store.append_message(_create_message(content="Visible question"))
+
+        (info,) = self.store.list_engagements(limit=10)
+
+        assert info.summary == "Visible question"
+
+    def test_summary_follows_the_selected_engagement(self):
+        first = self.store.start_engagement(
+            mode="purple", model="m", verbosity="standard", approval_mode="normal"
+        )
+        assert self.store.summary == ""
+        self.store.update_summary("First title")
+        assert self.store.summary == "First title"
+
+        self.store.start_engagement(
+            mode="purple", model="m", verbosity="standard", approval_mode="normal"
+        )
+        assert self.store.summary == ""
+        self.store.load_engagement(first)
+        assert self.store.summary == "First title"
+        self.store.detach()
+        assert self.store.summary == ""
+
     def test_legacy_settings_match_in_listing_and_load_without_rewriting(self):
         for autonomy, expected in (
             (None, ("standard", "normal")),

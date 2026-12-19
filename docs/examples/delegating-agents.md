@@ -118,8 +118,8 @@ escalation. No permission-denied conditions were encountered.
   context.
 - **Reports are delivered even if you forget to wait.** A detached agent's report
   is appended to the master at its next turn; in a one-shot `--message` run,
-  Kerkov waits for outstanding agents before exiting so paid-for work is never
-  stranded.
+  Kerkov waits for outstanding agents before exiting and prints every report
+  the master has not already collected, so paid-for work is never stranded.
 
 ## Related pages
 

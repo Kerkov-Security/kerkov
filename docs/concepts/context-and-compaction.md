@@ -137,8 +137,9 @@ artifact index is built from the whole group, not from the partial summaries.
 
 ### A failed summary keeps the turn
 
-A summarizer failure (a provider error, a rejected request) propagates out of
-`compact`, and `_check_compaction` catches it. The history is left as it was,
+If any chunk summary or merge is empty or contains only whitespace, Kerkov
+discards the entire compaction attempt. As with a provider error or a rejected
+request, `_check_compaction` catches the failure. The history is left as it was,
 the failure is logged, and the operator sees one warning per turn (per run for
 an agent), like the warning for a compaction that found nothing to compact. The turn's answer has already been shown and persisted, so
 the turn still completes, and compaction retries after the next response. An

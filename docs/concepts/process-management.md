@@ -161,6 +161,7 @@ class RunExit:
     timed_out: bool                 # True if any timeout fired (overall or idle)
     no_output_timed_out: bool       # True specifically for idle/no-output timeout
     output_truncated: bool          # True if older output was dropped
+    output_incomplete: bool         # True if reading stopped before output did
 ```
 
 `stdout` and `stderr` each keep at most `max_output_chars` (a `spawn()`
@@ -212,6 +213,7 @@ class ManagedRun:
     stdin: Optional[AdapterStdin]                     # write handle
     wait: Callable[[], Awaitable[RunExit]]            # await this for exit
     cancel: Callable[[Optional[TerminationReason]], None]  # kill the run
+    exited: asyncio.Event                             # set at the process exit
 ```
 
 `stdio_mode` records what the spawn *resolved to*, not what the caller asked
@@ -351,8 +353,26 @@ Process exit and pipe EOF are not the same event, and without that bounded wait
 a short command's output routinely came back empty — the process was gone before
 the readers had been scheduled. The wait is bounded rather than unconditional
 because a backgrounded grandchild can hold the write ends open indefinitely, in
-which case the readers would never see EOF at all. The PTY adapter does the same
-thing with its reader thread, joining it for the same 0.25 s.
+which case the readers would never see EOF at all. The POSIX PTY adapter does the
+same thing with its reader thread, joining it for the same 0.25 s.
+
+A Windows terminal needs more. ConPTY can keep delivering output for seconds
+after the process exits, and signals EOF only about five seconds later, so
+neither a fixed wait nor EOF works. The supervisor therefore calls
+`adapter.drain()` after `wait()`, and the Windows adapter reads until no output
+has arrived for `OUTPUT_QUIET_S` (0.25 s), for at most `OUTPUT_DRAIN_LIMIT_S`
+(30 s). The run's timeouts stop at the exit, so a long drain is not reported as a
+timeout. If the limit is reached, usually because a background process still
+holds the terminal, `RunExit.output_incomplete` is set and `exec` says so in its
+output. A background session keeps that flag, and `process poll` and `log` repeat
+the warning.
+
+`ManagedRun.exited` is set at the exit itself, before the drain. `exec` uses it
+to tell a background command that has already failed from one still starting:
+once the process has exited, it waits for the final result instead of reporting
+the command as running. `shutdown()` leaves runs that have exited out of its
+process-tree sweep, since Windows may have reused the pid; the cancel still stops
+their reader.
 
 ### Kill Behavior
 
@@ -768,6 +788,7 @@ class ProcessSession:
     aggregated: str                    # full concatenated history
     tail: str                          # last 2000 chars
     truncated: bool                    # True if any buffer was capped
+    output_incomplete: bool            # RunExit.output_incomplete, set on exit
 
     # Lifecycle
     exited: bool                       # True after process exits
@@ -805,6 +826,7 @@ class FinishedSession:
     aggregated: str     # full output history
     tail: str           # last 2000 chars
     truncated: bool
+    output_incomplete: bool
     total_output_chars: int
 ```
 

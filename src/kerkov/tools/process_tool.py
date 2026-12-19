@@ -23,6 +23,7 @@ from kerkov.core.process.key_encoder import (
 from kerkov.core.process.kill_tree import kill_process_tree
 from kerkov.core.process.pty_adapter import PtyAdapterStdin
 from kerkov.core.process.session_registry import (
+    OUTPUT_INCOMPLETE_NOTE,
     FinishedSession,
     ProcessSession,
     SessionRegistry,
@@ -230,11 +231,15 @@ class ProcessTool(BaseTool):
                 )
                 return ToolResult(
                     success=True,
-                    output=f"{text}\n\nProcess exited with {exit_label}.",
+                    output=_with_incomplete_note(
+                        f"{text}\n\nProcess exited with {exit_label}.",
+                        finishedSession.output_incomplete,
+                    ),
                     metadata={
                         "status": finishedSession.status,
                         "session_id": sid,
                         "exit_code": finishedSession.exit_code,
+                        "output_incomplete": finishedSession.output_incomplete,
                     },
                 )
             return ToolResult(
@@ -273,14 +278,16 @@ class ProcessTool(BaseTool):
             exit_label = f"signal {exit_signal}" if exit_signal else f"code {exit_code}"
             return ToolResult(
                 success=True,
-                output=(
+                output=_with_incomplete_note(
                     (output or "(no new output)")
-                    + f"\n\nProcess exited with {exit_label}."
+                    + f"\n\nProcess exited with {exit_label}.",
+                    runningSession.output_incomplete,
                 ),
                 metadata={
                     "status": status_str,
                     "session_id": sid,
                     "exit_code": exit_code,
+                    "output_incomplete": runningSession.output_incomplete,
                 },
             )
 
@@ -341,19 +348,17 @@ class ProcessTool(BaseTool):
             )
 
         is_exited = runningSession.exited if runningSession else True
+        session = runningSession or finishedSession
 
         return ToolResult(
             success=True,
-            output=text + tail_note,
+            output=_with_incomplete_note(text + tail_note, session.output_incomplete),
             metadata={
                 "status": "completed" if is_exited else "running",
                 "session_id": sid,
                 "total_lines": total_lines,
-                "truncated": (
-                    runningSession.truncated
-                    if runningSession
-                    else finishedSession.truncated
-                ),
+                "truncated": session.truncated,
+                "output_incomplete": session.output_incomplete,
             },
         )
 
@@ -545,6 +550,10 @@ def _resolve_poll_wait_ms(value: Optional[int]) -> int:
     if isinstance(value, int) and 0 <= value <= MAX_POLL_WAIT_MS:
         return value
     return max(0, min(MAX_POLL_WAIT_MS, int(value)))
+
+
+def _with_incomplete_note(text: str, output_incomplete: bool) -> str:
+    return f"{text}\n\n{OUTPUT_INCOMPLETE_NOTE}" if output_incomplete else text
 
 
 def _format_duration(seconds: float) -> str:

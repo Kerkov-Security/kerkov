@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 from typing import Any, Callable, ContextManager, Iterator, Optional
 
+from kerkov.context.token_tracker import TokenSnapshot
 from kerkov.core.conversation_engine import INTERRUPTED_NOTICE, OutputSink
 from kerkov.models.basic_models import TokenUsage
 from kerkov.tools.base_tool import ToolResult
@@ -128,5 +129,7 @@ class TuiOutputSink(OutputSink):
             metadata=dict(result.metadata or {}),
         )
 
-    def token_usage(self, usage: Optional[TokenUsage]) -> None:
+    def token_usage(
+        self, usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot] = None
+    ) -> None:
         self._store.record_usage(usage)

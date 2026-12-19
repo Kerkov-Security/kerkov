@@ -17,13 +17,14 @@ from kerkov.web.runtime.session import WebKerkovSession
 
 
 @pytest.fixture
-def session(tmp_path: Path):
+def session(tmp_path: Path, request: pytest.FixtureRequest):
+    """Execution is off unless a test parametrizes the fixture with True."""
     web = WebKerkovSession(
         WebEventBus(),
         config=ConfigManager(
             GOOGLE_API_KEY="test",
             KB_ENABLED=True,
-            EXECUTION_ENABLED=False,
+            EXECUTION_ENABLED=getattr(request, "param", False),
             WORKSPACE_DIR=str(tmp_path / "workspaces"),
             USER_APPROVALS_PATH=str(tmp_path / "approvals.yaml"),
             HTTP_PROFILES_PATH=str(tmp_path / "missing-http-profiles.yaml"),
@@ -975,6 +976,7 @@ async def test_resource_details_round_trip_graph_and_clear_on_edit(session):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("session", [True], indirect=True)
 async def test_shared_container_tool_automatically_populates_inventory(session):
     import json
 
@@ -986,7 +988,6 @@ async def test_shared_container_tool_automatically_populates_inventory(session):
     await _save(session)
     tool = next(tool for tool in session.tools if tool.name == "container_lifecycle")
     assert tool in session._master_tools_snapshot
-    tool.execution_enabled = True
     tool._runner = _FakeDockerRunner(
         snapshots=[json.dumps([_compose_record(health="healthy")])]
     )

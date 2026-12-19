@@ -241,11 +241,12 @@ class FindingsLedger:
         if not entries:
             return ""
         kept, omitted = self._fit_to_budget(entries)
+        if not kept:
+            block = f"{LEDGER_HEADER}\n{self._omission_notice(omitted)}"
+            return block if _utf8_len(block) <= self._max_injected_bytes else ""
         by_section: Dict[LedgerSection, List[LedgerEntry]] = {}
         for entry in kept:
             by_section.setdefault(entry.section, []).append(entry)
-        if not by_section:
-            return ""
 
         lines: List[str] = [LEDGER_HEADER]
         for section in _SECTION_ORDER:
@@ -333,10 +334,10 @@ class FindingsLedger:
 
     @staticmethod
     def _omission_notice(count: int) -> str:
+        noun = "entry" if count == 1 else "entries"
         return (
-            f"[{count} lower-priority or less recently updated entries omitted "
-            "from this block to stay within the context budget — read them with "
-            "ledger op=list]"
+            f"[{count} {noun} omitted to stay within the context budget. "
+            "Use ledger op=list to read all entries.]"
         )
 
     def _render_entry(self, section: LedgerSection, entry: LedgerEntry) -> str:

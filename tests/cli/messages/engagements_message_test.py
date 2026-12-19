@@ -3,12 +3,16 @@
 import asyncio
 import tempfile
 import unittest
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
+
+from rich.console import Console
 
 from kerkov.cli.input_parser import InputParser
 from kerkov.cli.messages.engagements_message import EngagementsMessage
+from kerkov.cli.messages.resume_message import ResumeMessage
 from kerkov.core.engagement.engagement_store import EngagementStore
 
 
@@ -58,6 +62,25 @@ class EngagementsMessageTest(unittest.TestCase):
             parent_call_id="call-1",
             agent_type="recon",
             task_instruction=task,
+        )
+
+    def test_saved_prompts_and_tasks_render_literally_in_lists_and_picker(self) -> None:
+        prompt = "Explain [/code] and [red]text[/red]"
+        conversation = self._start_conversation()
+        self.store.update_summary(prompt)
+        self._start_agent_run(conversation, task=prompt)
+        output = StringIO()
+        self.cli.console = Console(file=output, width=200, color_system=None)
+        self.cli.input_manager = SimpleNamespace(get_line=AsyncMock(return_value="1"))
+        self.cli.restore_engagement = AsyncMock(return_value=None)
+
+        _run(EngagementsMessage().execute(self.cli))
+        _run(EngagementsMessage(show_agents=True).execute(self.cli))
+        _run(ResumeMessage().execute(self.cli))
+
+        self.assertEqual(output.getvalue().count(prompt), 3)
+        self.cli.restore_engagement.assert_awaited_once_with(
+            conversation, clear_session_rules=True
         )
 
     def test_conversations_view_hides_agent_runs(self):

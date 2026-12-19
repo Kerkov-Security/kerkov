@@ -63,6 +63,7 @@ from kerkov.core.session.verbosity_prompts import (
     VERBOSITY_PROMPTS,
     apply_verbosity_to_system_prompt,
 )
+from kerkov.core.update_check import start_update_check
 from kerkov.core.workflows.compliance import ComplianceRun
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_notice
 from kerkov.models.basic_models import Message, ToolCall
@@ -75,7 +76,7 @@ from kerkov.tools.ledger_tool import LedgerTool
 from kerkov.tools.mcp.mcp_tool import McpServerTool
 from kerkov.tools.recall_tool import RecallTool
 from kerkov.tools.skill_tool import SkillTool
-from kerkov.tools.tool_suite import ToolSuite
+from kerkov.tools.tool_suite import ToolSuite, disabled_tools
 from kerkov.web.runtime.agents import WebAgents
 from kerkov.web.runtime.approval import WebApprovalController, WebApprovalStrategy
 from kerkov.web.runtime.browser import WebBrowser
@@ -154,6 +155,7 @@ class WebKerkovSession:
         self.conversation_history: list[Message] = []
         self._provider_override = provider
         self._closed = False
+        self._update_check: asyncio.Task[None] | None = None
         self._cleanup: Optional["asyncio.Future[None]"] = None
         self._agent_events_enabled = True
         self._agent_snapshots: dict[str, dict[str, Any]] = {}
@@ -286,6 +288,7 @@ class WebKerkovSession:
         self.tools = list(self._master_tools_snapshot)
         self.tools.append(
             SpawnAgentTool(
+                disabled_tools=disabled_tools(self.tools),
                 agent_manager=self.agent_manager,
                 master_tools=self._master_tools_snapshot,
                 provider_getter=lambda: self.provider_manager.provider,
@@ -384,6 +387,10 @@ class WebKerkovSession:
             await asyncio.shield(self._cleanup)
             raise
         self._emit_ready(provider_ready=provider_ready, error=error)
+        self._update_check = start_update_check(
+            self.config.update_check,
+            lambda text: self.bus.emit("update.available", {"message": text}),
+        )
 
     async def _initialize_provider(self) -> tuple[bool, Optional[str]]:
         if self._provider_override is not None:
@@ -787,6 +794,8 @@ class WebKerkovSession:
 
     def close(self) -> None:
         self._closed = True
+        if self._update_check is not None:
+            self._update_check.cancel()
         self.lab_controls.cancel()
         self.providers.codex_login.cancel()
         self.browser.reset(notify=False)
@@ -1098,12 +1107,14 @@ class WebKerkovSession:
         if self.conversation_history:
             return
 
-        system_prompt = self.mode_manager.current_mode.system_prompt
+        system_prompt = self.mode_manager.current_mode.prompt_for(
+            {tool.name for tool in self.tools}
+        )
         skill_index = self.skill_manager.get_catalog_summary()
         if skill_index:
             system_prompt += "\n\n" + skill_index
 
-        agent_index = self.agent_manager.get_index_summary()
+        agent_index = self.agent_manager.get_index_summary(disabled_tools(self.tools))
         if agent_index:
             system_prompt += "\n\n" + agent_index
 

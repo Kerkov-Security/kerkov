@@ -5,7 +5,9 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
+from kerkov.core.config_manager import ConfigManager
 from kerkov.models.basic_models import Message
+from kerkov.providers import create_provider_from_name
 from kerkov.providers.codex.provider import (
     CodexModelNotAvailableError,
     CodexProvider,
@@ -16,9 +18,10 @@ from kerkov.providers.codex.provider import (
 class _FakeStreamResponse:
     """Async-context stub replaying a scripted SSE line sequence."""
 
-    def __init__(self, lines, status_code=200):
+    def __init__(self, lines, status_code=200, body=b""):
         self._lines = lines
         self.status_code = status_code
+        self._body = body
 
     async def __aenter__(self):
         return self
@@ -31,7 +34,7 @@ class _FakeStreamResponse:
             yield line
 
     async def aread(self):
-        return b""
+        return self._body
 
 
 class _FakeAsyncClient:
@@ -475,6 +478,33 @@ class CodexProviderTest(unittest.TestCase):
         ):
             return asyncio.run(self._provider().complete(messages=[]))
 
+    def test_unreported_usage_counters_stay_unknown(self):
+        for usage in (
+            {},
+            {"input_tokens": None, "output_tokens": None, "total_tokens": None},
+        ):
+            with self.subTest(usage=usage):
+                response = self._complete_with_events(
+                    [
+                        {"type": "response.output_text.delta", "delta": "hi"},
+                        {
+                            "type": "response.completed",
+                            "response": {"output": [], "usage": usage},
+                        },
+                    ]
+                )
+
+                self.assertEqual(response.content, "hi")
+                self.assertIsNone(response.usage)
+
+    def test_explicit_zero_usage_counters_are_known(self):
+        usage = self._provider()._extract_usage(
+            {"usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}}
+        )
+
+        self.assertIsNotNone(usage)
+        self.assertEqual(usage.total_tokens, 0)
+
     def test_malformed_terminal_arguments_replace_empty_placeholder(self):
         cases = {
             '{"command":"p': "arguments were not valid JSON",
@@ -542,6 +572,121 @@ class CodexProviderTest(unittest.TestCase):
             "arguments must be a JSON object, got array: [1]",
         )
         self.assertEqual(response.raw_response["output"][0]["arguments"], "[1]")
+
+    def _replay_after_call(self, content, raw_blocks):
+        return self._provider()._convert_messages_to_responses_input(
+            [
+                Message(role="user", content="check the sample"),
+                Message(role="assistant", content=content, raw_blocks=raw_blocks),
+                Message(role="tool", content="ok", call_id="call_1"),
+            ]
+        )
+
+    def test_function_call_turn_replays_its_text_and_reasoning_in_order(self):
+        reasoning = {
+            "type": "reasoning",
+            "id": "rs_1",
+            "summary": [],
+            "encrypted_content": "opaque",
+        }
+        text = {
+            "type": "message",
+            "id": "msg_1",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": "Checking the sample."}],
+        }
+        call = {
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "call_1",
+            "name": "echo",
+            "arguments": "",
+        }
+
+        response = self._complete_with_events(
+            [
+                {
+                    "type": "response.output_text.delta",
+                    "delta": "Checking the sample.",
+                },
+                {"type": "response.output_item.added", "item": dict(call)},
+                {
+                    "type": "response.function_call_arguments.done",
+                    "item_id": "fc_1",
+                    "arguments": '{"text":"hi"}',
+                },
+                {"type": "response.output_item.done", "item": dict(call)},
+                {
+                    "type": "response.completed",
+                    "response": {"output": [reasoning, text, dict(call)]},
+                },
+            ]
+        )
+
+        resolved_call = dict(call, arguments='{"text":"hi"}')
+        self.assertEqual(response.content, "Checking the sample.")
+        self.assertEqual(
+            response.raw_response["output"], [reasoning, text, resolved_call]
+        )
+        self.assertEqual(
+            self._replay_after_call(response.content, response.raw_response["output"])[
+                1:
+            ],
+            [
+                reasoning,
+                text,
+                resolved_call,
+                {"type": "function_call_output", "call_id": "call_1", "output": "ok"},
+            ],
+        )
+
+    def test_empty_completed_output_keeps_streamed_items_in_order(self):
+        text = {
+            "type": "message",
+            "id": "msg_1",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": "Checking."}],
+        }
+        call = {
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "call_1",
+            "name": "echo",
+            "arguments": '{"text":"hi"}',
+        }
+
+        response = self._complete_with_events(
+            [
+                {"type": "response.output_text.delta", "delta": "Checking."},
+                {"type": "response.output_item.done", "item": text},
+                {"type": "response.output_item.done", "item": call},
+                {"type": "response.completed", "response": {"output": []}},
+            ]
+        )
+
+        self.assertEqual(response.raw_response["output"], [text, call])
+
+    def test_replay_restores_text_missing_from_saved_call_blocks(self):
+        call = {
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "echo",
+            "arguments": '{"text":"hi"}',
+        }
+
+        self.assertEqual(
+            self._replay_after_call("Checking the sample.", [call])[1:3],
+            [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [
+                        {"type": "output_text", "text": "Checking the sample."}
+                    ],
+                },
+                call,
+            ],
+        )
 
     def test_stream_failures_are_not_returned_as_empty_successes(self):
         for event in [
@@ -734,6 +879,113 @@ class CodexProviderTest(unittest.TestCase):
             "refreshed-token",
             client.get.call_args_list[1].kwargs["headers"]["Authorization"],
         )
+
+    @patch("kerkov.providers.codex.provider.httpx.Client")
+    def test_extra_models_extend_the_catalog_and_client_version_overrides(
+        self, client_class
+    ):
+        response = MagicMock(status_code=200)
+        response.json.return_value = {
+            "models": [
+                {"slug": "gpt-6.1-sol", "context_window": 272000},
+                {
+                    "slug": "codex-auto-review",
+                    "visibility": "hide",
+                    "context_window": 64000,
+                },
+                {"slug": "gpt-6-luna", "visibility": "hide", "context_window": 1},
+            ]
+        }
+        client = client_class.return_value.__enter__.return_value
+        client.get.return_value = response
+        provider = CodexProvider(
+            model="gpt-6.1-sol",
+            base_url="https://chatgpt.com/backend-api",
+            access_token="test-token",
+            account_id="test-account",
+            extra_models=["codex-auto-review", "gpt-6-astra", "gpt-6.1-sol"],
+            models_client_version="0.180.0",
+        )
+
+        models = provider.list_models()
+
+        self.assertEqual(models, ["gpt-6.1-sol", "codex-auto-review", "gpt-6-astra"])
+        self.assertEqual(
+            client.get.call_args.kwargs["params"], {"client_version": "0.180.0"}
+        )
+        provider.set_model("codex-auto-review")
+        self.assertEqual(asyncio.run(provider.get_max_context_tokens()), 64000)
+        provider.set_model("gpt-6-astra")
+        self.assertIsNone(asyncio.run(provider.get_max_context_tokens()))
+        self.assertNotIn("gpt-6-luna", provider._model_context_windows)
+        with self.assertRaises(CodexModelNotAvailableError):
+            provider.set_model("gpt-6-luna")
+
+    @patch("kerkov.providers.codex.provider.httpx.Client")
+    def test_rejected_extra_model_is_left_out_of_the_suggestions(self, client_class):
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"models": [{"slug": "gpt-6.1-sol"}]}
+        client_class.return_value.__enter__.return_value.get.return_value = response
+        provider = CodexProvider(
+            model="gpt-6.1-sol",
+            base_url="https://chatgpt.com/backend-api",
+            access_token="test-token",
+            account_id="test-account",
+            extra_models=["gpt-6-astra"],
+        )
+        self.assertEqual(provider.list_models(), ["gpt-6.1-sol", "gpt-6-astra"])
+        provider.set_model("gpt-6-astra")
+        rejection = _FakeStreamResponse(
+            [],
+            status_code=400,
+            body=json.dumps(
+                {
+                    "detail": "The model is not supported when using Codex "
+                    "with a ChatGPT account."
+                }
+            ).encode(),
+        )
+
+        with patch(
+            "kerkov.providers.codex.provider.httpx.AsyncClient",
+            return_value=_FakeAsyncClient(rejection),
+        ):
+            with self.assertRaises(CodexModelNotAvailableError) as context:
+                asyncio.run(provider.complete(messages=[]))
+
+        self.assertEqual(context.exception.available_models, ["gpt-6.1-sol"])
+        self.assertIn("Available: gpt-6.1-sol.", str(context.exception))
+        self.assertEqual(provider.list_models(), ["gpt-6.1-sol", "gpt-6-astra"])
+
+    @patch("kerkov.providers.codex.provider.httpx.Client")
+    def test_validation_keeps_an_extra_model_the_catalog_omits(self, client_class):
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"models": [{"slug": "gpt-6-luna"}]}
+        client_class.return_value.__enter__.return_value.get.return_value = response
+        provider = CodexProvider(
+            model="gpt-6-astra",
+            base_url="https://chatgpt.com/backend-api",
+            access_token="test-token",
+            account_id="test-account",
+            extra_models=["gpt-6-astra"],
+        )
+
+        self.assertTrue(provider.validate_connection())
+        self.assertEqual(provider.model, "gpt-6-astra")
+        self.assertIsNone(provider.model_selection_notice)
+
+    def test_factory_passes_model_overrides_from_config(self):
+        config = ConfigManager(
+            codex_access_token="test-token",
+            codex_account_id="test-account",
+            CODEX_EXTRA_MODELS="gpt-6-astra",
+            CODEX_MODELS_CLIENT_VERSION="0.180.0",
+        )
+
+        provider = create_provider_from_name(config, "codex")
+
+        self.assertEqual(provider.extra_models, ("gpt-6-astra",))
+        self.assertEqual(provider.models_client_version, "0.180.0")
 
     def test_validation_keeps_configured_model_when_available(self):
         provider = self._provider()

@@ -14,9 +14,14 @@ from kerkov.agents.agent_registry import (
     ConcurrencyExceeded,
 )
 from kerkov.agents.agent_runner import AgentRunner
-from kerkov.agents.agent_session import AgentSession, AgentState
+from kerkov.agents.agent_session import (
+    RESERVED_AGENT_NAMES,
+    AgentSession,
+    AgentState,
+)
 from kerkov.agents.agent_supervisor import AgentSpawnSpec, AgentSupervisor
 from kerkov.agents.models import AgentProfile, AgentRunReport
+from kerkov.cli.agent_focus_manager import MASTER_FOCUS
 from kerkov.context.token_tracker import TokenTracker
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.engagement.engagement_store import EngagementStore
@@ -279,6 +284,43 @@ class NamingTest(unittest.TestCase):
             [s.display_name() for s in sessions],
             ["port-scan", "port-scan-2", "port-scan-3"],
         )
+
+    def test_a_name_shaped_like_an_id_cannot_later_resolve_to_another_agent(self):
+        async def scenario():
+            gate = asyncio.Event()
+            gate.set()
+            supervisor = _supervisor()
+            [first] = supervisor.spawn(
+                [_spec(name="A2", gate=gate, findings="first result")],
+                parent_depth=0,
+            )
+            supervisor.spawn(
+                [_spec(name="notes", gate=gate, findings="second result")],
+                parent_depth=0,
+            )
+            outcome = await supervisor.wait(ids=[first.name])
+            return first, outcome
+
+        first, outcome = _run(scenario())
+        self.assertEqual(first.id, "a1")
+        self.assertEqual(first.name, "a2-2")
+        self.assertEqual(outcome.reports[0][1].findings, "first result")
+
+    def test_cli_keywords_and_ids_are_never_used_as_names_verbatim(self):
+        sessions = self._spawn(
+            _spec(name="master"),
+            _spec(name="Stop"),
+            _spec(name="review"),
+            _spec(task="a7"),
+            _spec(name="a1-scan"),
+        )
+        self.assertEqual(
+            [s.display_name() for s in sessions],
+            ["master-2", "stop-2", "review-2", "a7-2", "a1-scan"],
+        )
+
+    def test_the_cli_master_keyword_is_reserved(self):
+        self.assertIn(MASTER_FOCUS, RESERVED_AGENT_NAMES)
 
     def test_an_agent_resolves_by_id_or_by_name(self):
         async def scenario():

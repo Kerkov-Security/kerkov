@@ -73,17 +73,23 @@ as prose.
 
 ## Capability gates
 
-Two settings disable whole tools rather than prompting for them. The tool is
-still registered — the model can still call it — but the call returns a refusal
-with `policy` metadata explaining why.
+Two settings disable whole tools rather than prompting for them. A disabled tool
+is left out of the model's tool list, and the system prompt does not tell the
+model to use it. The tool's own runtime check remains as a safety net.
 
 | Setting | Default | Effect when `false` |
 |---|---|---|
-| [`EXECUTION_ENABLED`](../configuration.md#tool-execution) | `true` | `exec`, `container_lifecycle`, `sbom_generate`, `vulnerability_scan`, `sast_scan`, `ansible`, `compliance_scan`, and `compliance_profile` preparation refuse to run, and `zap` can no longer start its managed container |
-| [`WRITE_TOOL_ENABLED`](../configuration.md#tool-execution) | `true` | `write` refuses to run |
+| [`EXECUTION_ENABLED`](../configuration.md#tool-execution) | `true` | `exec`, `process`, `container_lifecycle`, `sbom_generate`, `vulnerability_scan`, `sast_scan`, `ansible`, and `compliance_scan` are not offered; `compliance_profile` preparation refuses to run, and `zap` can no longer start its managed container |
+| [`WRITE_TOOL_ENABLED`](../configuration.md#tool-execution) | `true` | `write` is not offered |
 
-`process` is not gated: it drives sessions `exec` already started, and turning
-execution off mid-session would leave them unkillable.
+Agent profiles that name a disabled tool still load and run without it, and the
+`delegate` result says which tools were withheld. A task that would receive none
+of its tools, because they are disabled or absent from the session (`recall`
+without the knowledge base, say), is refused before it uses a spawn, as is a
+`container-operator` task whose agent would not receive `container_lifecycle`.
+
+The system prompt is fixed when a conversation starts, so resuming one recorded
+with different settings keeps its original prompt.
 
 ## The workspace
 

@@ -42,5 +42,5 @@ class RecordingSink(OutputSink):
     def tool_failed(self, tool_name, result):
         self.results.append((tool_name, False))
 
-    def token_usage(self, usage):
+    def token_usage(self, usage, snapshot=None):
         pass

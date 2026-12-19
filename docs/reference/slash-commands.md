@@ -22,7 +22,7 @@ and `a|b` a choice. With no argument, the info-style commands (`/mode`,
 | `/help` | — | `/help [<command>]` | List every command by category; pass a command for its full docs. |
 | `/prompt` | — | `/prompt [<path>]` | Compose a message in `$EDITOR`, or send one loaded from a file. |
 | `/clear` | — | `/clear` | Clear history, token tracker, and session approval rules. Mode, autonomy, provider, and model are kept. |
-| `/q` | `quit`, `exit` | `/q` | Exit Kerkov and print the command to resume this engagement. |
+| `/q` | `quit`, `exit` | `/q` | Exit Kerkov and print the command to resume this engagement. `quit` and `exit` work only on their own, so a message such as "Exit code 137?" is sent as chat. |
 
 ## Modes and autonomy
 
@@ -64,7 +64,7 @@ mid-turn (POSIX TTY only).
 |---|---|---|---|
 | `/engagements` | — | `/engagements [agents]` | List saved engagements, or the agent sub-runs behind them. |
 | `/resume` | — | `/resume [<id>]` | Resume a previous engagement; opening an agent sub-run's id shows it read-only. |
-| `/usage` | — | `/usage [<engagement-id>]` | Show saved token usage and optional estimated costs for the current or named engagement, including delegated agents. Costs require `MODEL_PRICING_FILE`; missing rates remain unknown. |
+| `/usage` | — | `/usage [<engagement-id>]` | Show [Context and Session total](../guides/providers.md#reading-token-usage) for the selected conversation, plus the combined total including agents. Cost estimates require `MODEL_PRICING_FILE`. |
 | `/asset` | `/assets` | `/asset [list] \| /asset add <kind> <value> ["name"] \| /asset remove <id>` | List, add, or remove the resources being defended in the current engagement. |
 | `/target` | `/targets` | `/target [list] \| /target add <kind> <value> ["name"] \| /target remove <id>` | List, add, or remove the subjects of offensive assessment in the current engagement. |
 

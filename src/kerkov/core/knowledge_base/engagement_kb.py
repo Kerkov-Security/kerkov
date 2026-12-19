@@ -355,6 +355,26 @@ def _merge_entry(stored_json: str, incoming: Dict[str, Any]) -> Dict[str, Any]:
     return _merge_dicts(_decode_entry(stored_json), incoming)
 
 
+def _apply_artifact_filters(
+    sql: List[str],
+    params: List[Any],
+    engagement_id: Optional[str],
+    kind: Optional[ArtifactKind],
+    source: Optional[str],
+) -> None:
+    """Apply the same scope to keyword, semantic and direct lookups."""
+    if engagement_id:
+        sql.append("AND a.engagement_id = ?")
+        params.append(engagement_id)
+    if kind:
+        sql.append("AND a.kind = ?")
+        params.append(kind.value)
+    if source:
+        clause, source_params = _source_filter(source)
+        sql.append(clause)
+        params.extend(source_params)
+
+
 def _source_filter(source: str) -> Tuple[str, List[Any]]:
     """SQL clause matching `source` literally inside the tool name or title."""
     escaped = source.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -719,16 +739,7 @@ class EngagementKnowledgeBase:
             "WHERE artifacts_fts MATCH ?",
         ]
         params: List[Any] = [match]
-        if engagement_id:
-            sql.append("AND a.engagement_id = ?")
-            params.append(engagement_id)
-        if kind:
-            sql.append("AND a.kind = ?")
-            params.append(kind.value)
-        if source:
-            clause, source_params = _source_filter(source)
-            sql.append(clause)
-            params.extend(source_params)
+        _apply_artifact_filters(sql, params, engagement_id, kind, source)
         sql.append("ORDER BY rank LIMIT ?")
         params.append(limit)
 
@@ -773,16 +784,7 @@ class EngagementKnowledgeBase:
                     "WHERE 1=1",
                 ]
                 params: List[Any] = []
-                if engagement_id:
-                    sql.append("AND a.engagement_id = ?")
-                    params.append(engagement_id)
-                if kind:
-                    sql.append("AND a.kind = ?")
-                    params.append(kind.value)
-                if source:
-                    clause, source_params = _source_filter(source)
-                    sql.append(clause)
-                    params.extend(source_params)
+                _apply_artifact_filters(sql, params, engagement_id, kind, source)
                 # The cap must cut the oldest chunks; unordered, SQLite walks
                 # the primary key and never reaches newer artifacts.
                 sql.append("ORDER BY e.artifact_id DESC, e.chunk_index LIMIT ?")
@@ -818,15 +820,24 @@ class EngagementKnowledgeBase:
         return blended
 
     async def get_artifact(
-        self, artifact_id: int, *, full: bool = True
+        self,
+        artifact_id: int,
+        *,
+        full: bool = True,
+        engagement_id: Optional[str] = None,
+        kind: Optional[ArtifactKind] = None,
+        source: Optional[str] = None,
     ) -> Optional[ArtifactHit]:
         """Fetch one artifact by id — the `artifact#N` expansion path."""
 
         def _fetch() -> Optional[sqlite3.Row]:
+            sql = ["SELECT a.* FROM artifacts a WHERE a.id = ?"]
+            params: List[Any] = [artifact_id]
+            _apply_artifact_filters(sql, params, engagement_id, kind, source)
             with self._lock:
                 conn = self._connect()
                 row: Optional[sqlite3.Row] = conn.execute(
-                    "SELECT * FROM artifacts WHERE id = ?", (artifact_id,)
+                    " ".join(sql), params
                 ).fetchone()
             return row
 

@@ -62,11 +62,18 @@ async def prepare_history(
     compactor.PRESERVE_RECENT_BYTES = min(
         compactor.PRESERVE_RECENT_BYTES, recent_budget
     )
-    provider = session.provider
+    loop = session.kernel.build_loop_session(
+        history=history,
+        tools=session.tools,
+        approval=session.approval_strategy,
+        output=session.output,
+    )
 
     async def summarize(prompt: str) -> str:
         try:
-            response = await provider.complete(
+            response = await session.engine.request_completion(
+                loop,
+                purpose="compaction",
                 messages=[Message(role="user", content=prompt)],
                 temperature=0.0,
                 max_tokens=compactor.summary_reserve,
@@ -77,10 +84,6 @@ async def prepare_history(
                 "the switch. Check its access, choose a larger-context model, "
                 "or start a new conversation."
             ) from exc
-        if response.usage:
-            session.token_tracker.record_side_spend(
-                response.usage.prompt_tokens, response.usage.completion_tokens
-            )
         if response.output_limit_reached:
             raise ProviderSelectionError(
                 "The history summary reached the output token limit. "
