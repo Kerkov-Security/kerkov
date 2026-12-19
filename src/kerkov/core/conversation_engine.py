@@ -79,6 +79,7 @@ from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
     history_error,
     normalize_tool_output,
 )
+from kerkov.core.tool_output import summarize_parameters as _summarize_parameters
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import (
     BaseLLMProvider,
@@ -271,21 +272,6 @@ def formatted_tool_result_success(content: str) -> Optional[bool]:
     return next(
         (ok for ok, line in _RESULT_STATUS_LINES.items() if line == status), None
     )
-
-
-def _summarize_parameters(params: Optional[dict]) -> dict:
-    """Truncate tool parameters for artifact metadata.
-
-    A parameter can itself be a large payload (an HTTP body, a file write), and
-    the metadata column is not the place for a second copy of it.
-    """
-    summary: dict = {}
-    for key, value in (params or {}).items():
-        if isinstance(value, str) and len(value) > 200:
-            summary[key] = value[:200] + "..."
-        else:
-            summary[key] = value
-    return summary
 
 
 def artifact_title(tool_call: ToolCall) -> str:

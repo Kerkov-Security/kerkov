@@ -140,6 +140,13 @@ above supplied the results) and `hits` — each with `artifact_id`, `engagement_
 `kind`, `source`, `title`, `size_bytes`, `agent_type`, and the artifact's own stored
 metadata.
 
+Each artifact's tool parameters are summarized in at most 1 KiB of JSON.
+Kerkov shortens long top-level strings to 200 characters plus an ellipsis.
+Values that still exceed 800 characters in JSON, including nested objects
+and lists, appear as `[omitted]`. If the summary exceeds 1 KiB, it reads
+`[parameters omitted]`. Recall applies these size limits to older artifacts
+without rewriting them. The tool's output keeps its usual expansion limits.
+
 An empty result is a **success**, and it explains itself rather than just saying
 nothing matched:
 
