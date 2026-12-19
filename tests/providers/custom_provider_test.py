@@ -8,7 +8,12 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from kerkov.core.config_manager import SUPPORTED_USER_SETTINGS, ConfigManager
+from kerkov.core.config_manager import (
+    SUPPORTED_USER_SETTINGS,
+    USER_SETTINGS_FILE_ENV_VAR,
+    ConfigManager,
+    load_config,
+)
 from kerkov.core.credentials import (
     HINOKI_API_KEY,
     CredentialManager,
@@ -393,6 +398,24 @@ def test_presets_are_wired_everywhere_a_provider_is_listed(name: str) -> None:
     assert f"DEFAULT_{name.upper()}_MODEL" in SUPPORTED_USER_SETTINGS
     assert spec is not None
     assert sanitized_subprocess_environment({spec.env_var: "secret"}) == {}
+
+
+@pytest.mark.parametrize("name", sorted(PROVIDER_PRESETS))
+def test_presets_read_their_key_and_model_from_the_environment(
+    name: str, tmp_path, monkeypatch
+) -> None:
+    spec = provider_credential_spec(name)
+    assert spec is not None
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(tmp_path / "settings.json"))
+    monkeypatch.setenv(spec.env_var, "environment-key")
+    monkeypatch.setenv(f"DEFAULT_{name.upper()}_MODEL", "environment-model")
+
+    config = load_config(env_file=str(tmp_path / "missing.env"))
+    provider = create_provider_from_name(config, name, _create_credentials())
+
+    assert provider.api_key == "environment-key"
+    assert provider.model == "environment-model"
 
 
 def test_presets_keep_their_key_apart_from_a_custom_endpoint() -> None:
