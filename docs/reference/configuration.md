@@ -80,6 +80,7 @@ only saved keys are shared. New sessions prefer environment keys over stored key
 | `OPENROUTER_APP_TITLE` | _(unset)_ | Optional `X-Title` header for OpenRouter app attribution. |
 | `DEEPSEEK_API_KEY` | _(unset)_ | API key for the `deepseek` provider. |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek API endpoint. |
+| `HINOKI_API_KEY` | _(unset)_ | API key for the `hinoki` provider. |
 | `CUSTOM_BASE_URL` | _(unset)_ | API base URL of the `custom` provider, usually ending in `/v1`. Must use `https://` unless the server is on this computer. |
 | `CUSTOM_API_KEY` | _(unset)_ | API key for the `custom` provider; leave unset if the server needs none. Sent only to the origin of the `CUSTOM_BASE_URL` set in the same environment, never to a URL saved by setup. Keys entered at a prompt are stored per endpoint. |
 | `CUSTOM_CONTEXT_TOKENS` | _(unset)_ | Context window for the `custom` provider. A smaller window reported by the server wins. If neither is known, `MAX_CONTEXT_TOKENS` applies. |
@@ -138,7 +139,7 @@ directory cannot set them.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `LLM_PROVIDER` | `gemini` | Startup provider fallback; environment and `.env` values override the saved choice. One of `anthropic`, `gemini`, `nvidia`, `openrouter`, `deepseek`, `ollama`, `codex`, `custom`. |
+| `LLM_PROVIDER` | `gemini` | Startup provider fallback; environment and `.env` values override the saved choice. One of `anthropic`, `gemini`, `nvidia`, `openrouter`, `deepseek`, `ollama`, `codex`, `hinoki`, `custom`. |
 | `DEFAULT_ANTHROPIC_MODEL` | `claude-sonnet-4-5-20250929` | Model used when the provider is `anthropic`. |
 | `DEFAULT_GEMINI_MODEL` | `gemini-2.5-flash` | Model used when the provider is `gemini`. |
 | `DEFAULT_NVIDIA_MODEL` | `z-ai/glm-5.2` | Model used when the provider is `nvidia`. |
@@ -146,6 +147,7 @@ directory cannot set them.
 | `DEFAULT_DEEPSEEK_MODEL` | `deepseek-flash` | Model used when the provider is `deepseek`. |
 | `DEFAULT_OLLAMA_MODEL` | `gpt-oss` | Model used when the provider is `ollama`. |
 | `DEFAULT_CODEX_MODEL` | `gpt-6.1-sol` | Model used when the provider is `codex`. |
+| `DEFAULT_HINOKI_MODEL` | `hinoki-offensive` | Model used when the provider is `hinoki`. |
 | `DEFAULT_CUSTOM_MODEL` | _(unset)_ | Model used when the provider is `custom`. Required for that provider. |
 
 Switch either at runtime with [`/provider`](slash-commands.md#providers-and-models)

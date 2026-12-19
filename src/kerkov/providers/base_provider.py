@@ -75,6 +75,7 @@ _PROVIDER_NAMES = {
         "deepseek": ("DeepSeekProvider",),
         "ollama": ("OllamaProvider",),
         "codex": ("CodexProvider", "openai-codex"),
+        "hinoki": (),
         "custom": ("openai-compatible",),
     }.items()
     for alias in (canonical, *(name.lower() for name in aliases))

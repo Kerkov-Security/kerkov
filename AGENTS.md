@@ -163,10 +163,10 @@ tool-execution loop with operator approval.
   `core/websearch/`, and ZAP integration behind the vendor-neutral
   `core/proxy/adapter.py`. Preserve process ownership and cancellation cleanup.
 - Provider names are `anthropic` (alias `claude`), `gemini`, `nvidia`, `openrouter`,
-  `deepseek`, `ollama`, `codex` and `custom`. Read other aliases in
+  `deepseek`, `ollama`, `codex`, `hinoki` and `custom`. Read other aliases in
   `providers/__init__.py` and default models in `ConfigManager`.
-- `custom` uses `OpenAICompatibleProvider` directly; subclass only for API quirks.
-  Store its keys per URL origin. Labels live in `providers/labels.py`.
+- `custom` and `presets.py` vendors use `OpenAICompatibleProvider` directly;
+  subclass only for API quirks. Store `custom` keys per URL origin.
 - CLI setup and web Manage providers share Codex OAuth. Missing sign-in enters
   CLI setup quietly; other providers resolve keys from config or `CredentialManager`.
 - Interactive provider selection saves the canonical name as `LLM_PROVIDER` in

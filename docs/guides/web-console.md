@@ -413,7 +413,7 @@ next message. The console uses the same saved credentials and configured
 endpoints as the CLI. Providers that still need credentials are marked as
 unconfigured; open **Manage providers** in the selector to set them up.
 
-Enter an API key for Anthropic, Gemini, NVIDIA, OpenRouter, or DeepSeek, or set
+Enter an API key for Anthropic, Gemini, NVIDIA, OpenRouter, DeepSeek, or Hinoki, or set
 the HTTP(S) server address for Ollama, including a reverse-proxy path prefix
 such as `https://host/ollama`. Leaving the key field empty keeps the
 existing credential; saving with a blank key field does not copy an environment

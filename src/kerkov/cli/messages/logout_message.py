@@ -182,7 +182,7 @@ class LogoutMessage(UserMessage):
         cli.console.print()
         cli.console.print(
             "[bold red]Unknown credential target.[/bold red] Use anthropic, "
-            "gemini, nvidia, openrouter, deepseek, custom (once set up), tavily, zap, "
-            "codex, or an uppercase profile variable such as HTB_API_TOKEN."
+            "gemini, nvidia, openrouter, deepseek, hinoki, custom (once set up), "
+            "tavily, zap, codex, or an uppercase profile variable such as HTB_API_TOKEN."
         )
         cli.console.print()

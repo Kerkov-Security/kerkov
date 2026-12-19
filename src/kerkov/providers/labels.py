@@ -16,6 +16,7 @@ PROVIDER_LABELS = {
     "deepseek": "DeepSeek",
     "ollama": "Ollama",
     "codex": "Codex",
+    "hinoki": "Hinoki",
     CUSTOM_PROVIDER: "Custom",
 }
 

@@ -45,7 +45,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     """
 
     # Names the service in API error messages.
-    api_label: ClassVar[str] = "OpenAI-compatible endpoint"
+    api_label: str = "OpenAI-compatible endpoint"
     # What an assistant turn without text sends as `content`.
     empty_assistant_content: ClassVar[Optional[str]] = None
     # Whether `reasoning_content` is replayed on later requests.
@@ -67,6 +67,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         timeout_seconds: int = 60,
         *,
         provider_name: Optional[str] = None,
+        api_label: Optional[str] = None,
         context_tokens: Optional[int] = None,
         caches_prompt_prefix: Optional[bool] = None,
         replays_reasoning: Optional[bool] = None,
@@ -77,6 +78,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         self.timeout_seconds = timeout_seconds
         overrides = {
             "declared_name": provider_name,
+            "api_label": api_label,
             "context_tokens": context_tokens,
             "caches_prompt_prefix": caches_prompt_prefix,
             "replays_reasoning": replays_reasoning,
@@ -559,8 +561,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             await response.aread()
             self._raise_for_status(response)
 
-    @classmethod
-    def _raise_for_status(cls, response: httpx.Response) -> None:
+    def _raise_for_status(self, response: httpx.Response) -> None:
         if response.status_code < 400:
             return
         detail = response.text
@@ -571,7 +572,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         if isinstance(payload, dict):
             error = payload.get("error", {})
             detail = error.get("message", error) if isinstance(error, dict) else error
-        raise ValueError(f"{cls.api_label} API error {response.status_code}: {detail}")
+        raise ValueError(f"{self.api_label} API error {response.status_code}: {detail}")
 
     @staticmethod
     def _content_to_text(content: Any) -> str:

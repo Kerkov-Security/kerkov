@@ -14,6 +14,8 @@ from kerkov.core.custom_endpoint import (
 )
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.labels import provider_label
+from kerkov.providers.presets import PROVIDER_PRESETS, ProviderPreset
 
 logger = get_logger("ProviderFactory")
 
@@ -25,6 +27,7 @@ SUPPORTED_PROVIDERS = [
     "deepseek",
     "ollama",
     "codex",
+    *PROVIDER_PRESETS,
     CUSTOM_PROVIDER,
 ]
 
@@ -183,11 +186,40 @@ def _create_provider(
             models_client_version=config.codex_models_client_version,
         )
 
+    if provider_name in PROVIDER_PRESETS:
+        return _create_preset_provider(
+            config, PROVIDER_PRESETS[provider_name], credentials
+        )
+
     if is_custom_provider(provider_name):
         return _create_custom_provider(config, credentials)
 
     logger.warning(f"Unsupported provider name: '{provider_name}'")
     return None
+
+
+def _create_preset_provider(
+    config: ConfigManager,
+    preset: ProviderPreset,
+    credentials: Optional[CredentialManager],
+) -> BaseLLMProvider:
+    api_key = _resolve_api_key(
+        getattr(config, f"{preset.name}_api_key"), preset.name, credentials
+    )
+
+    from kerkov.providers.openai_compatible import OpenAICompatibleProvider
+
+    return OpenAICompatibleProvider(
+        api_key=api_key,
+        base_url=preset.base_url,
+        model=getattr(config, f"default_{preset.name}_model"),
+        timeout_seconds=config.max_timeout_seconds,
+        provider_name=preset.name,
+        api_label=provider_label(preset.name),
+        context_tokens=preset.context_tokens,
+        caches_prompt_prefix=preset.caches_prompt_prefix,
+        replays_reasoning=preset.replays_reasoning,
+    )
 
 
 def _create_custom_provider(

@@ -45,6 +45,7 @@ API_KEY_FIELDS = {
     "nvidia": "nvidia_api_key",
     "openrouter": "openrouter_api_key",
     "deepseek": "deepseek_api_key",
+    "hinoki": "hinoki_api_key",
     CUSTOM_PROVIDER: "custom_api_key",
 }
 
