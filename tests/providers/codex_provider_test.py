@@ -570,6 +570,121 @@ class CodexProviderTest(unittest.TestCase):
         )
         self.assertEqual(response.raw_response["output"][0]["arguments"], "[1]")
 
+    def _replay_after_call(self, content, raw_blocks):
+        return self._provider()._convert_messages_to_responses_input(
+            [
+                Message(role="user", content="check the sample"),
+                Message(role="assistant", content=content, raw_blocks=raw_blocks),
+                Message(role="tool", content="ok", call_id="call_1"),
+            ]
+        )
+
+    def test_function_call_turn_replays_its_text_and_reasoning_in_order(self):
+        reasoning = {
+            "type": "reasoning",
+            "id": "rs_1",
+            "summary": [],
+            "encrypted_content": "opaque",
+        }
+        text = {
+            "type": "message",
+            "id": "msg_1",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": "Checking the sample."}],
+        }
+        call = {
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "call_1",
+            "name": "echo",
+            "arguments": "",
+        }
+
+        response = self._complete_with_events(
+            [
+                {
+                    "type": "response.output_text.delta",
+                    "delta": "Checking the sample.",
+                },
+                {"type": "response.output_item.added", "item": dict(call)},
+                {
+                    "type": "response.function_call_arguments.done",
+                    "item_id": "fc_1",
+                    "arguments": '{"text":"hi"}',
+                },
+                {"type": "response.output_item.done", "item": dict(call)},
+                {
+                    "type": "response.completed",
+                    "response": {"output": [reasoning, text, dict(call)]},
+                },
+            ]
+        )
+
+        resolved_call = dict(call, arguments='{"text":"hi"}')
+        self.assertEqual(response.content, "Checking the sample.")
+        self.assertEqual(
+            response.raw_response["output"], [reasoning, text, resolved_call]
+        )
+        self.assertEqual(
+            self._replay_after_call(response.content, response.raw_response["output"])[
+                1:
+            ],
+            [
+                reasoning,
+                text,
+                resolved_call,
+                {"type": "function_call_output", "call_id": "call_1", "output": "ok"},
+            ],
+        )
+
+    def test_empty_completed_output_keeps_streamed_items_in_order(self):
+        text = {
+            "type": "message",
+            "id": "msg_1",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": "Checking."}],
+        }
+        call = {
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "call_1",
+            "name": "echo",
+            "arguments": '{"text":"hi"}',
+        }
+
+        response = self._complete_with_events(
+            [
+                {"type": "response.output_text.delta", "delta": "Checking."},
+                {"type": "response.output_item.done", "item": text},
+                {"type": "response.output_item.done", "item": call},
+                {"type": "response.completed", "response": {"output": []}},
+            ]
+        )
+
+        self.assertEqual(response.raw_response["output"], [text, call])
+
+    def test_replay_restores_text_missing_from_saved_call_blocks(self):
+        call = {
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "echo",
+            "arguments": '{"text":"hi"}',
+        }
+
+        self.assertEqual(
+            self._replay_after_call("Checking the sample.", [call])[1:3],
+            [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [
+                        {"type": "output_text", "text": "Checking the sample."}
+                    ],
+                },
+                call,
+            ],
+        )
+
     def test_stream_failures_are_not_returned_as_empty_successes(self):
         for event in [
             {

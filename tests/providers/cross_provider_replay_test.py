@@ -445,6 +445,30 @@ def test_gemini_replays_its_own_signature_after_resume(tmp_path):
     assert signatures == [b"gemini-opaque-signature", None]
 
 
+@pytest.mark.parametrize("persisted", [False, True], ids=["live", "resumed"])
+@pytest.mark.parametrize(
+    "provider_class", [DeepSeekProvider, OpenRouterProvider, NvidiaProvider]
+)
+def test_chat_providers_send_codex_text_once_with_its_calls(
+    tmp_path, provider_class, persisted
+):
+    history = _tool_history("codex")
+    if persisted:
+        history = _resume(tmp_path, history)
+    provider = provider_class(
+        api_key="test", base_url="https://example.invalid", model="test"
+    )
+
+    messages = provider._convert_messages(history)
+
+    assistant_turns = [m for m in messages if m["role"] == "assistant"]
+    assert len(assistant_turns) == 1
+    assert assistant_turns[0]["content"] == "checking"
+    assert [call["id"] for call in assistant_turns[0]["tool_calls"]] == [
+        call_id for call_id, _, _ in CALLS
+    ]
+
+
 @pytest.mark.asyncio
 async def test_ollama_response_persists_generated_call_ids_for_provider_switch(
     tmp_path,
