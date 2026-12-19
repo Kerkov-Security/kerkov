@@ -39,7 +39,7 @@ const commandSuggestions = new CommandSuggestions({
 });
 const composerStartHint = document.querySelector("#composer-start-hint");
 // A resumed conversation may render no user message: history is paged and
-// compaction summarizes early turns. Clearing or switching mode resets it.
+// compaction summarizes early turns. Clearing the conversation resets it.
 let resumedSavedHistory = false;
 function syncComposerStartHint() {
   composerStartHint.hidden = resumedSavedHistory || Boolean(stream.querySelector(".message.user"));

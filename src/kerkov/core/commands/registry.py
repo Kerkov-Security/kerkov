@@ -161,8 +161,9 @@ COMMAND_SPECS: List[CommandSpec] = [
             syntax=["/mode", "/mode [red|purple|blue]"],
             details=(
                 "With no argument, shows the current mode and lists all modes. With "
-                "a mode name, switches to it and keeps the engagement. Each mode is a security-team role with "
-                "its own system prompt and posture: red (offensive), purple "
+                "a mode name, switches to it and keeps the engagement. Each mode "
+                "is a security-team role with its own system prompt and posture: "
+                "red (offensive), purple "
                 "(default; find and report with remediation), and blue (defensive)."
             ),
             examples=["/mode", "/mode red", "/mode blue"],
@@ -480,9 +481,9 @@ COMMAND_SPECS: List[CommandSpec] = [
             details=(
                 f"Available workflows: {', '.join(workflow_names())}. Each "
                 "declares the team roles it supports; running one in a "
-                "different mode only warns, because /mode starts a new "
-                "engagement. `assess` and `preview` prompt for a recorded asset, "
-                "a baseline and SSH settings (prefilled from recorded SSH "
+                "different mode only warns. `assess` and `preview` prompt for a "
+                "recorded asset, a baseline and SSH settings (prefilled from "
+                "recorded SSH "
                 "access). `apply` re-issues a completed preview's exact plan, and "
                 "`reassess` repeats a run's assessment with its original "
                 "settings. Tool calls outside the plan are refused and the rest "

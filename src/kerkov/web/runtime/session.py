@@ -938,7 +938,7 @@ class WebKerkovSession:
     ) -> None:
         """Change verbosity/approval/autonomy in place (no engagement teardown).
 
-        Unlike /mode and /clear these keep the conversation; they only adjust how
+        Unlike /clear these keep the conversation; they only adjust how
         the assistant narrates and whether tools need approval, then persist the
         new value to the active engagement so /resume restores it.
         """
