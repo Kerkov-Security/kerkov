@@ -10,8 +10,10 @@ Each engagement is a JSONL transcript under `~/.kerkov/engagements/`, written as
 you work. The first line holds the engagement's metadata; every message after it
 is appended, and later settings changes (title, verbosity, approval mode,
 workflow) are appended as `metadata_update` lines rather than rewriting the file.
-A crash can therefore cost at most the line being written: an unreadable final
-line is skipped, with a warning in the log, when the engagement is resumed. Only
+If a write is interrupted, Kerkov skips the damaged message and logs a warning
+when it reads the transcript. As long as the header is intact, the conversation
+stays available to `/engagements`, `--continue` and `/usage`. A file with an
+unreadable header is skipped during discovery and cannot be resumed. Only
 [context compaction](../concepts/context-and-compaction.md) rewrites a
 transcript, and it replaces the file in one atomic step. The pickers keep a small
 listing cache (title, settings, message count) under `index/`, refreshed only for

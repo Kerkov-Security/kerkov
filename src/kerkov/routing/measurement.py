@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Optional, TypeGuard
 
 from kerkov.context.token_tracker import TokenSnapshot, format_session_tokens
+from kerkov.core.engagement.engagement_store import read_engagement_header
 from kerkov.providers.base_provider import normalize_provider_name
 
 _TOKEN_FIELDS = (
@@ -239,13 +240,9 @@ def summarize_engagement(
     prices = _normalize_prices(prices or {})
     metadata = {}
     for path in store_dir.glob("*.jsonl"):
-        try:
-            with path.open(encoding="utf-8") as handle:
-                entry = json.loads(handle.readline())
-            if entry.get("type") == "metadata" and entry.get("id") == path.stem:
-                metadata[path.stem] = entry
-        except (OSError, ValueError, AttributeError):
-            continue
+        header = read_engagement_header(path)
+        if header is not None and header.id == path.stem:
+            metadata[path.stem] = header
     if engagement_id not in metadata:
         raise ValueError(f"Engagement not found: {engagement_id}")
 
@@ -254,7 +251,7 @@ def summarize_engagement(
         descendants = {
             key
             for key, entry in metadata.items()
-            if entry.get("parent_engagement_id") in selected
+            if entry.parent_engagement_id in selected
         }
         if descendants <= selected:
             break
@@ -272,15 +269,15 @@ def summarize_engagement(
             **_empty_totals(),
             "context_tokens": context,
             "engagement_id": agent_id,
-            "parent_engagement_id": entry.get("parent_engagement_id"),
-            "kind": entry.get("kind", "conversation"),
+            "parent_engagement_id": entry.parent_engagement_id,
+            "kind": entry.kind,
             "provider": (
-                normalize_provider_name(entry["provider"])
-                if isinstance(entry.get("provider"), str)
-                else entry.get("provider")
+                normalize_provider_name(entry.provider)
+                if entry.provider is not None
+                else None
             ),
-            "model": entry.get("model"),
-            "tier": entry.get("routing_tier"),
+            "model": entry.model,
+            "tier": entry.routing_tier,
             "measurement_complete": complete,
             "run_seconds": 0.0,
             "iterations": 0,

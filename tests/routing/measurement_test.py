@@ -160,6 +160,21 @@ def test_a_write_cut_off_mid_line_does_not_swallow_the_next_record(tmp_path):
     assert summary["agents"][0]["measurement_complete"] is False
 
 
+def test_usage_finds_root_and_child_despite_torn_utf8_in_transcripts(tmp_path):
+    root = _store(tmp_path)
+    child = _store(tmp_path, root.engagement_id)
+    for store in (root, child):
+        _call(store, _usage(100, 20))
+        with (tmp_path / f"{store.engagement_id}.jsonl").open("ab") as handle:
+            handle.write(b'{"type":"message","content":"\xe2\x82\n')
+    (tmp_path / "bad.jsonl").write_bytes(b"[]\n")
+
+    summary = summarize_engagement(tmp_path, root.engagement_id)
+    assert summary["totals"]["total_tokens"] == 240
+    assert summary["totals"]["measurement_complete"] is True
+    assert root.parent_engagement_id_of(child.engagement_id) == root.engagement_id
+
+
 def test_cumulative_tree_includes_main_and_nested_agents_once(tmp_path):
     root = _store(tmp_path)
     child = _store(tmp_path, root.engagement_id, "SMALL")
