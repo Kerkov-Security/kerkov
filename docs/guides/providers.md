@@ -136,6 +136,11 @@ Providers that do not report cache reads (Ollama, and OpenAI-compatible servers 
 `prompt_tokens_details.cached_tokens`) show the plain line or **Not reported**,
 never zero. `/usage` totals cache reads and writes for an engagement.
 
+Codex routes each request to its cache by a key, which Kerkov sets to the
+engagement ID the transcript records. A conversation therefore keeps reading its
+own cached prefix after `/resume` or a switch away from Codex and back, and each
+agent has its own key. The key travels with the request, never in the prompt.
+
 When a call reads markedly fewer tokens from the cache than the previous call
 to the same model, Kerkov reports that the **cache read dropped** and by how
 many tokens. The report states the observed drop, not its cause or its cost:
