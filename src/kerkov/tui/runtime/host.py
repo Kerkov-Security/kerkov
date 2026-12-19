@@ -42,6 +42,7 @@ from kerkov.core.session.approval_rules import ApprovalRulesEngine
 from kerkov.core.session.modes import ModeType
 from kerkov.core.update_check import start_update_check
 from kerkov.models.basic_models import LLMResponse
+from kerkov.providers.labels import active_provider_label
 from kerkov.tui.dialogs.info import WaitDialog
 from kerkov.tui.runtime.agents import TuiAgentAttach
 from kerkov.tui.runtime.approval import (
@@ -477,7 +478,7 @@ class TuiHost(KerkovCLI):
         provider = self.provder_manager.provider
         if provider is None:
             return None, None
-        return self.current_provider_name(), str(provider.model)
+        return active_provider_label(provider), str(provider.model)
 
     def status_snapshot(self, previous: StatusState) -> StatusState:
         provider, model = self.model_identity()

@@ -7,8 +7,6 @@ import httpx
 from kerkov.models.basic_models import Message
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 
-_MODEL_LIST_TIMEOUT_SECONDS = 10
-
 
 class DeepSeekProvider(OpenAICompatibleProvider):
     """Hosted inference through DeepSeek API endpoints."""
@@ -31,24 +29,9 @@ class DeepSeekProvider(OpenAICompatibleProvider):
             for message in payload["messages"]:
                 message.pop("reasoning_content", None)
 
-    def validate_connection(self) -> bool:
-        try:
-            with httpx.Client(
-                base_url=self.base_url,
-                headers=self._headers,
-                timeout=self.timeout_seconds,
-            ) as client:
-                response = client.get("/models")
-                self._raise_for_status(response)
-            return True
-        except Exception as exc:
-            self.logger.error(f"DeepSeek connection validation failed: {exc}")
-            return False
-
-    def list_models(self) -> List[str]:
-        return self._list_model_ids(
-            min(self.timeout_seconds, _MODEL_LIST_TIMEOUT_SECONDS)
-        )
+    def validate_model(self) -> bool:
+        # The catalog requires the key, so it proves access without inference.
+        return self.validate_connection()
 
     def _cache_read_tokens(self, usage_data: Dict[str, Any]) -> Any:
         cached_tokens = usage_data.get("prompt_cache_hit_tokens")

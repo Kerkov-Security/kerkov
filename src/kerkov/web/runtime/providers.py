@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Optional, TypeGuard
 
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.credentials import provider_credential_spec
+from kerkov.core.custom_endpoint import CUSTOM_PROVIDER
 from kerkov.models.basic_models import Message
 from kerkov.providers import create_provider_from_name, list_providers
 from kerkov.providers.base_provider import BaseLLMProvider
@@ -19,6 +20,7 @@ from kerkov.providers.codex.auth import (
     normalize_codex_state_path,
 )
 from kerkov.providers.codex.provider import CodexProvider
+from kerkov.providers.labels import PROVIDER_LABELS, provider_label
 from kerkov.providers.model_catalog import ModelCatalogError
 from kerkov.providers.workers import ProviderWorkersBusy, run_provider_worker
 from kerkov.web.runtime.provider_history import prepare_history
@@ -32,15 +34,6 @@ PROVIDER_HISTORY_TIMEOUT_SECONDS = 180.0
 MAX_MODEL_COUNT = 2048
 REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
 MODEL_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,255}\Z")
-PROVIDER_LABELS = {
-    "anthropic": "Anthropic",
-    "gemini": "Google Gemini",
-    "nvidia": "NVIDIA",
-    "openrouter": "OpenRouter",
-    "deepseek": "DeepSeek",
-    "ollama": "Ollama",
-    "codex": "Codex",
-}
 API_KEY_FIELDS = {
     "anthropic": "anthropic_api_key",
     "gemini": "google_api_key",
@@ -255,6 +248,8 @@ class WebProviders:
     def _configured(self, provider_id: str, config: ConfigManager) -> bool:
         if provider_id == "ollama":
             return bool(config.ollama_base)
+        if provider_id == CUSTOM_PROVIDER:
+            return bool(config.custom_base_url and config.default_custom_model)
         if provider_id == "codex":
             manager = self._codex_token_manager
             return bool(
@@ -276,7 +271,7 @@ class WebProviders:
         return [
             {
                 "id": provider_id,
-                "label": PROVIDER_LABELS[provider_id],
+                "label": provider_label(provider_id, config.custom_base_url),
                 "configured": self._configured(provider_id, config),
             }
             for provider_id in list_providers()

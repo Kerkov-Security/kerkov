@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from kerkov.cli.messages.user_message import UserMessage
+from kerkov.core.config_manager import get_config
 from kerkov.core.credentials import (
     ANTHROPIC_API_KEY,
     DEEPSEEK_API_KEY,
@@ -14,9 +15,16 @@ from kerkov.core.credentials import (
     OPENROUTER_API_KEY,
     TAVILY_API_KEY,
     ZAP_API_KEY,
+    CredentialManager,
     CredentialSpec,
     credential_spec_from_name,
     credential_storage_description,
+)
+from kerkov.core.custom_endpoint import (
+    CUSTOM_PROVIDER,
+    custom_credential_spec,
+    environment_key_applies,
+    is_custom_provider,
 )
 from kerkov.providers.codex.auth import codex_auth_state_is_configured
 
@@ -31,9 +39,58 @@ DISPLAY_CREDENTIALS = [
 ]
 
 
+def custom_endpoint_spec() -> Optional[CredentialSpec]:
+    """The key for the configured custom endpoint, or None if there is none."""
+
+    base_url = get_config(reload=True).custom_base_url
+    if not base_url:
+        return None
+    try:
+        return custom_credential_spec(base_url)
+    except ValueError:
+        return None
+
+
+def display_credentials() -> list[tuple[str, CredentialSpec]]:
+    """Every credential to list, with the custom endpoint's if it is set up."""
+
+    custom = custom_endpoint_spec()
+    return DISPLAY_CREDENTIALS + ([(CUSTOM_PROVIDER, custom)] if custom else [])
+
+
+def find_credential_spec(name: str) -> Optional[CredentialSpec]:
+    if is_custom_provider(name):
+        return custom_endpoint_spec()
+    return credential_spec_from_name(name)
+
+
+def reads_environment(target: str) -> bool:
+    """Whether `target`'s environment variable supplies its key.
+
+    `CUSTOM_API_KEY` belongs only to the origin of its own `CUSTOM_BASE_URL`, so a
+    URL saved by setup does not count it.
+    """
+
+    if not is_custom_provider(target):
+        return True
+    config = get_config(reload=True)
+    base_url = config.custom_base_url
+    return bool(base_url) and environment_key_applies(base_url, config)
+
+
+def credential_source(
+    credentials: CredentialManager, target: str, spec: CredentialSpec
+) -> Optional[str]:
+    """Where `target`'s key comes from, or None if it has none."""
+
+    return credentials.source(spec, environment=reads_environment(target))
+
+
 def canonical_credential_target(spec: CredentialSpec, fallback: str) -> str:
     """Return the provider/tool name used for active-provider comparisons."""
 
+    if is_custom_provider(fallback):
+        return CUSTOM_PROVIDER
     for target, known_spec in DISPLAY_CREDENTIALS:
         if spec == known_spec:
             return target
@@ -77,22 +134,31 @@ class CredentialsMessage(UserMessage):
             cli.console.print()
             return
 
-        spec = credential_spec_from_name(self.target)
+        spec = find_credential_spec(self.target)
+        if spec is None and is_custom_provider(self.target):
+            cli.console.print(
+                "[yellow]No custom endpoint is set up. Run `/provider custom` "
+                "first.[/yellow]"
+            )
+            cli.console.print()
+            return
         if spec is None:
             cli.console.print(
                 f"[bold red]Error:[/bold red] Unknown credential target "
                 f"'{self.target}'. Use anthropic, gemini, nvidia, openrouter, "
-                "deepseek, tavily, zap, or an uppercase profile variable such as "
-                "HTB_API_TOKEN."
+                "deepseek, custom, tavily, zap, or an uppercase profile variable "
+                "such as HTB_API_TOKEN."
             )
             cli.console.print()
             return
 
         if self.action == "remove":
-            warning = cli.credentials.delete(spec)
             target = canonical_credential_target(
                 spec,
                 self.target.strip().lower(),
+            )
+            warning = cli.credentials.delete(
+                spec, environment=reads_environment(target)
             )
             disconnected = await disconnect_active_provider(cli, target)
             cli.console.print(f"[green]✓[/green] Cleared available {spec.label}.")
@@ -133,8 +199,8 @@ class CredentialsMessage(UserMessage):
     def _show_status(cli) -> None:
         cli.console.print()
         cli.console.print("[bold]Credentials:[/bold]")
-        for name, spec in DISPLAY_CREDENTIALS:
-            source = cli.credentials.source(spec)
+        for name, spec in display_credentials():
+            source = credential_source(cli.credentials, name, spec)
             status = f"configured ({source})" if source else "not configured"
             cli.console.print(f"  - {name}: {status}")
         codex_state_path = getattr(

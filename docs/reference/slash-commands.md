@@ -38,7 +38,7 @@ and `a|b` a choice. With no argument, the info-style commands (`/mode`,
 
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
-| `/provider` | `/providers` | `/provider [<name>]` | Open the provider picker, or switch directly by name. Selecting Codex starts browser sign-in when needed. |
+| `/provider` | `/providers` | `/provider [<name>]` | Open the provider picker, or switch directly by name. Selecting Codex starts browser sign-in when needed; `custom` asks for an OpenAI-compatible endpoint. |
 | `/model` | `/models` | `/model [<name>]` | Open the model picker for the current provider, or switch directly by name. |
 
 ## Skills
