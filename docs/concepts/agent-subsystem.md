@@ -153,8 +153,11 @@ the master's conversation, attributed to an agent the master never spawned.
 8. On quit — `/q`, `Ctrl-C`, or EOF — the CLI awaits `supervisor.cancel_all()`
    so no agent is orphaned, and prints the resume ids. A one-shot
    (`--message`) run instead waits for outstanding agents, records their
-   reports in the transcript, and prints them, since there is no next turn to
-   deliver into.
+   reports in the transcript, and prints them in full, since there is no next
+   turn to deliver into. That includes reports from agents that finished
+   before the run ended; one already collected by `agent_wait` is not repeated.
+   Redirected output gets the literal report text, so links, long table
+   cells and emoji codes survive; a terminal gets the rendered Markdown.
 9. On a conversation switch — `/clear` or `/resume` — the CLI calls
    `settle_agents_for_conversation_switch()`: cancel, then
    `discard_pending_reports()`. A report is addressed to the engagement that
