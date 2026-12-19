@@ -41,7 +41,16 @@ def test_unhandled_commands_are_refused_locally(message: str) -> None:
     assert web_command(message) == "unsupported"
 
 
-@pytest.mark.parametrize("message", ["hello", "/etc/passwd is readable", "/ 2"])
+@pytest.mark.parametrize(
+    "message",
+    [
+        "hello",
+        "/etc/passwd is readable",
+        "/ 2",
+        "Exit code 137: what does it mean?",
+        "Quit unexpectedly after the update. What should I check?",
+    ],
+)
 def test_chat_is_not_classified_as_a_command(message: str) -> None:
     assert web_command(message) is None
 

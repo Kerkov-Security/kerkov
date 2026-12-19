@@ -13,7 +13,7 @@ main() {
             -h|--help)
                 cat <<'HELP'
 Usage: bash install.sh [--web] [--chromium | --no-chromium] [--no-modify-path]
-  VERSION=0.1.0          Install this stable release (default: latest release).
+  VERSION=0.2.0          Install this stable release (default: latest release).
   INSTALL_DIR=/path/bin  Executable directory (default: ~/.kerkov/bin).
   KERKOV_WHEEL_URL=URL   Test a built wheel via HTTPS or file URL (requires VERSION).
   --web                 Include the experimental web console dependencies.
@@ -61,8 +61,7 @@ HELP
             --connect-timeout 15 --max-time 60 \
             https://api.github.com/repos/Kerkov-Security/kerkov/releases/latest); then
             printf '%s\n' 'Could not resolve a release. Check your connection/GitHub rate limit.' \
-                'A maintainer must publish the first release before this installer can be used.' \
-                'To select an existing release explicitly, set VERSION=0.1.0.' >&2
+                'To select an existing release explicitly, set VERSION=0.2.0.' >&2
             return 1
         fi
         version=$(printf '%s\n' "$release_json" | sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"(v[0-9]+\.[0-9]+\.[0-9]+)".*/\1/p')

@@ -9,6 +9,7 @@ handoff, so slash command handlers written for the CLI keep working unchanged.
 
 from __future__ import annotations
 
+import asyncio
 import signal
 import subprocess
 import threading
@@ -20,6 +21,7 @@ from typing import TYPE_CHECKING, Iterator, Optional
 
 from rich.console import RenderableType
 from rich.markup import escape
+from rich.text import Text
 from textual.app import SuspendNotSupported
 
 from kerkov.agents.agent_session import AgentSession
@@ -38,6 +40,7 @@ from kerkov.core.run_workspace import reset_current_workspace, set_current_works
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRulesEngine
 from kerkov.core.session.modes import ModeType
+from kerkov.core.update_check import start_update_check
 from kerkov.models.basic_models import LLMResponse
 from kerkov.tui.dialogs.info import WaitDialog
 from kerkov.tui.runtime.agents import TuiAgentAttach
@@ -114,6 +117,7 @@ class TuiHost(KerkovCLI):
         self._workspace_path: Optional[tuple[str, Path]] = None
         # Notice rows printed while starting, until the first message drops them.
         self._startup_notices: set[int] = set()
+        self._update_check: asyncio.Task[None] | None = None
         # Set by the launcher for --resume / --continue; restored in start().
         self.startup_engagement_id: Optional[str] = None
         self.store.subscribe(self._on_store_event)
@@ -207,11 +211,20 @@ class TuiHost(KerkovCLI):
             await self.resume_at_start(self.startup_engagement_id)
         self.startup_phase = "starting MCP servers"
         await self.start_mcp()
+        self.startup_phase = "asking for MCP server keys"
+        await self.prompt_missing_mcp_keys()
         if self.provder_manager.provider is None:
             self.startup_phase = "setting up a provider"
             await self._offer_provider_setup()
         self.startup_phase = "reading the engagement summary"
         await self.refresh_summary()
+        self._update_check = start_update_check(
+            self.config.update_check, self._show_update
+        )
+
+    def _show_update(self, message: str) -> None:
+        row = self.store.add_notice(Text(message), level="info")
+        self._startup_notices.add(row.id)
 
     async def _offer_provider_setup(self) -> None:
         try:
@@ -233,6 +246,8 @@ class TuiHost(KerkovCLI):
         if self._closed:
             return
         self._closed = True
+        if self._update_check is not None:
+            self._update_check.cancel()
         self._exit_notices_from = len(self.store.rows)
         await self.shutdown_agents()
         try:

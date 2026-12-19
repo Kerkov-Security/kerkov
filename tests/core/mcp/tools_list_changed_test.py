@@ -8,17 +8,14 @@ from types import SimpleNamespace
 from typing import Any, Dict, Optional
 
 import pytest
+from mcp import Client
+from mcp.client.subscriptions import SubscriptionLost
+from mcp.server.caching import CacheHint
+from mcp.server.mcpserver import Context, MCPServer
 
 from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.core.mcp import connection
 from kerkov.core.mcp.manager import McpManager
-
-pytest.importorskip("mcp")
-
-from mcp import Client  # noqa: E402
-from mcp.client.subscriptions import SubscriptionLost  # noqa: E402
-from mcp.server.caching import CacheHint  # noqa: E402
-from mcp.server.mcpserver import Context, MCPServer  # noqa: E402
 
 
 def _server() -> MCPServer:

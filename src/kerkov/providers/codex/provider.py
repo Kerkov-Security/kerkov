@@ -677,7 +677,10 @@ class CodexProvider(BaseLLMProvider):
             return None
 
         usage = response_obj.get("usage")
-        if not isinstance(usage, dict):
+        if not isinstance(usage, dict) or all(
+            usage.get(key) is None
+            for key in ("input_tokens", "output_tokens", "total_tokens")
+        ):
             return None
 
         input_tokens = int(usage.get("input_tokens", 0) or 0)

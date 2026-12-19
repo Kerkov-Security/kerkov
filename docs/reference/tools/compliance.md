@@ -35,7 +35,9 @@ completed preview with matching asset, connection settings, profile/playbook/inp
 hashes and configured scanner image. Changed settings or files require another
 preview. The workflow rechecks the complete scanner profile and reviewed plan
 files before approval and again after approval, including the profile used for
-verification. Normal approval rules and execution gating still apply to every tool.
+verification. Workflow assessments must keep the plan's `max_controls` of 200,
+so verification sees every selected control. Normal approval rules and execution
+gating still apply to every tool.
 
 Controller readiness checks cover the profile, credential-file references and
 key permissions, Docker availability, and Ansible availability when needed.

@@ -205,7 +205,7 @@ checks whether HTB still accepts it.
 
 Open **Workflows → Proving Ground** to browse two catalogs and track local
 labs independently of the CTF objective. Each catalog loads only when you
-choose to browse it. Neither starts a VM or container.
+choose to browse it. Browsing alone leaves machines unchanged.
 
 ### Virtual Machines · VulnHub
 
@@ -232,9 +232,57 @@ from GitHub and caches the metadata for 15 minutes per connection. If a refresh
 fails, Kerkov keeps the previous index and retries on the first search after a
 minute. Search terms stay on the Kerkov server.
 
+### Start and connect to a lab
+
+Use a computer with VirtualBox 7 or a running local Docker engine. Enable
+`KB_ENABLED` and `EXECUTION_ENABLED`. Only run third-party images you trust.
+
+1. Open a catalog entry and choose **Set up & Start**. Kerkov downloads
+   the image, starts the lab and saves its private IP in this engagement.
+   Keep the tab open until setup finishes, or choose **Cancel setup**.
+2. Find the lab in **My Labs**. Use **Copy address** to copy the address
+   that works from the Kerkov server. **Running** describes power only.
+   Guest services may still be starting. **Refresh status** checks local
+   network settings without sending traffic to the guest.
+3. Choose **Stop** and later **Start** to reuse the installation. Docker gives
+   the container 10 seconds to exit before forcing it to stop. For VMs,
+   **Stop** requests a graceful shutdown. **Resume** restores a saved VM.
+   **Remove** deletes the stopped machine, its managed disk or anonymous
+   volumes, its private network and its inventory entry. Removing a saved
+   VM also discards its memory after confirmation.
+
+**VirtualBox** setup requires VirtualBox 7 on Linux or Windows. Automatic
+VM setup is unavailable on macOS because it requires a host-only adapter.
+Kerkov supports selected DHCP-enabled VulnHub OVA and ZIP releases with
+a single VDI or sparse VMDK disk. Kerkov verifies the published
+checksum, clones the disk, and reserves the guest IP on a dedicated
+host-only adapter. The guest can reach services listening on that host
+interface. Keep host routing and network sharing off. Older VMs created
+on internal-only networks keep their original settings.
+
+**Docker** supports one prebuilt `vulhub/` service without builds, mounts
+or custom environment settings apart from a literal time zone. Kerkov
+creates an internal bridge and uses the private IP when the server has a
+direct route. On Linux, Kerkov uses `ip` from iproute2 to avoid overlapping
+existing IPv4 routes, including VPN routes. Kerkov reads TCP targets from
+the image and manifest without executing Compose or publishing host ports.
+
+When the IP is inaccessible, as on Docker Desktop, Kerkov opens local
+forwards for up to 16 declared TCP ports. Each lab accepts up to eight
+simultaneous connections across all its forwarded ports. For **Container TCP 80 via
+127.0.0.1:49152**, use `127.0.0.1:49152` on the Kerkov server. Kerkov
+also includes current endpoints in chat context. Use **Connect** with
+a known container TCP port if none were declared, or **Add port** to
+forward another service. **Disconnect** closes the forwards. They also
+close on session exit or engagement switch. Choose **Connect** with a
+blank field to restore declared ports and check the new addresses.
+
+The terminal uses the same runtime. Use `/help lab` for syntax and
+`/lab list` for managed labs and their addresses.
+
 ### My Labs
 
-Choose **Add local VM to engagement** or **Add local lab to engagement** from
+For inventory tracking only, choose **Add local VM to engagement** or **Add local lab to engagement** from
 a catalog entry. To skip the catalog, choose **Add existing VM** or
 **Add existing lab**. In **Assets & targets**, enter the address of your
 isolated environment, review the name and role, choose progress and add
@@ -446,10 +494,11 @@ environments, tags, or notes. **Edit this role’s details** edits that role's r
   or a version history: overwritten or retracted entries are not retained here,
   and scans without linked ledger records do not appear.
 
-Host details, services, and findings match an explicitly recorded `host`, `ip`,
-or `hostname` to the resource's exact normalized address. A URL or repository
-finding uses its complete URL or absolute path in `host`; URL paths and repository
-paths remain case-sensitive when matching. A domain does not inherit an IP's
+Host details and services match an explicitly recorded `host`, `ip`, or `hostname`
+to the resource's exact normalized address. Findings also match an origin-only
+URL resource when their `host` is an endpoint on the same scheme, host, and port.
+URL resources with a path and repository resources still match exact addresses;
+path case is preserved. A domain does not inherit an IP's
 findings through DNS, and a URL does not inherit every finding on its host.
 Unassigned findings stay in the ledger without being guessed into a profile.
 

@@ -26,6 +26,7 @@ def _consumer(handle_message):
         handle_user_message=handle_message,
         providers=SimpleNamespace(switching=False),
         approvals=Mock(),
+        elicitations=Mock(),
     )
     consumer._message_task = None
     consumer._active_message_id = None
@@ -53,6 +54,9 @@ async def test_stop_before_message_task_starts_and_duplicate_stop_are_preserved(
         )
     consumer.session.approvals.cancel_all.assert_called_once_with(
         reason="Run stopped by user before approval."
+    )
+    consumer.session.elicitations.cancel_all.assert_called_once_with(
+        reason="Run stopped by user before an answer."
     )
     await consumer._message_task
     assert observed == [("continue", True)]

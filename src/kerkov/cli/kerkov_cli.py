@@ -6,6 +6,7 @@ Interactive CLI for Kerkov
 
 import asyncio
 import sys
+from functools import cached_property
 from html import escape as escape_html
 from pathlib import Path
 from typing import List, Optional, Sequence
@@ -37,6 +38,7 @@ from kerkov.cli.input_manager import (
 from kerkov.cli.input_parser import GeneralMessage, InputParser
 from kerkov.cli.mcp_elicitation import CliElicitor
 from kerkov.cli.messages.agents_message import AgentReportWakeMessage, AgentsMessage
+from kerkov.cli.messages.mcp_message import connect_with_missing_keys
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.cli.provider_setup_extension import (
     DEFAULT_OLLAMA_BASE_URL,
@@ -71,6 +73,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
     resolve_root_engagement_id,
 )
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
+from kerkov.core.labs import ManagedLabs
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.mcp.config import resolve_config_path
 from kerkov.core.mcp.elicitation import answered_by
@@ -325,6 +328,21 @@ class KerkovCLI(ProviderSetupExtension):
                 f"[yellow]MCP server {escape(row.key)}: {escape(row.state)}[/yellow]"
             )
 
+    async def prompt_missing_mcp_keys(self) -> None:
+        """Ask for the keys that kept servers from starting, then connect them."""
+        if self.mcp is None:
+            return
+        keys = [row.key for row in self.mcp.status()]
+        results = await connect_with_missing_keys(self, keys)
+        if not results:
+            return
+        self.register_mcp_tools()
+        for key, error in results.items():
+            if error:
+                self.console.print(f"[red]{escape(key)}: {escape(error)}[/red]")
+            else:
+                self.console.print(f"[green]✓[/green] Connected {escape(key)}")
+
     def _announce_mcp_connected(self, servers: int, tools: int) -> None:
         self.console.print(
             f"[dim]MCP: {servers} server(s) connected, {tools} tool(s).[/dim]"
@@ -358,13 +376,16 @@ class KerkovCLI(ProviderSetupExtension):
         if self.mcp is not None:
             await self.mcp.close()
 
-    async def shutdown_processes(self) -> None:
-        """Stop every `exec` run, sessions and daemons included, before exiting.
+    @cached_property
+    def labs(self) -> ManagedLabs:
+        return ManagedLabs()
 
-        Their children run in their own process group, so a VPN, tunnel or
-        listener would otherwise keep running after Kerkov is gone.
-        """
-        stopped = await get_process_supervisor().shutdown()
+    async def shutdown_processes(self) -> None:
+        """Stop exec sessions, daemons and local lab forwards before exiting."""
+        try:
+            stopped = await get_process_supervisor().shutdown()
+        finally:
+            await self.labs.connections.close()
         if stopped:
             self.console.print(
                 f"[dim]Stopped {len(stopped)} running process(es).[/dim]"
@@ -536,7 +557,10 @@ class KerkovCLI(ProviderSetupExtension):
         if self.mcp is not None:
             # Connections persist across engagements; only in-flight work stops.
             self.mcp.cancel_inflight()
+        await self.labs.connections.close()
         await self.shutdown_agents()
+        for tool in self.tools:
+            tool.reset_engagement_state()
         discarded = self.agent_supervisor.discard_pending_reports()
         if discarded:
             self.console.print(
@@ -987,7 +1011,11 @@ Type `/help` for commands · `/q` to exit
             compactor=self.compactor,
             interrupt=self.input_manager,
             interrupt_ends_turn=interrupt_ends_turn,
-            transient_prompts=[*self._transient_system_prompts, *transient_prompts],
+            transient_prompts=[
+                *self._transient_system_prompts,
+                *self.labs.connections.prompts(),
+                *transient_prompts,
+            ],
             retry_deferred_execution=self._non_interactive,
             compaction_warning_shown=self._compaction_warning_shown,
             context_only=context_only,

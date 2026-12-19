@@ -107,7 +107,6 @@ class _Recorder(Elicitor):
 
 
 def _manager(tmp_path: Path):
-    pytest.importorskip("mcp")
     from mcp import Client
     from mcp.server.mcpserver import Context, MCPServer
     from mcp_types import (

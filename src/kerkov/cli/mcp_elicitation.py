@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import webbrowser
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
 
@@ -14,14 +13,11 @@ from kerkov.core.mcp.elicitation import (
     ElicitationRequest,
     ElicitationResponse,
     Elicitor,
-    check_content,
-    coerce_answer,
+    answer_field,
 )
 
 if TYPE_CHECKING:
     from kerkov.cli.kerkov_cli import KerkovCLI
-
-_SECRET_NAME = re.compile(r"(?i)token|secret|passw|api[-_]?key|credential|pin\b")
 
 
 class CliElicitor(Elicitor):
@@ -89,27 +85,17 @@ class CliElicitor(Elicitor):
         for number, label in enumerate(item.choice_labels, start=1):
             console.print(f"    {number}. {escape(label)}")
         prompt = f"{item.label}{_hint(item)}: "
-        secret = bool(_SECRET_NAME.search(item.name))
-        single = {"type": "object", "properties": {item.name: _property(request, item)}}
         while True:
-            text = await ask_operator(self._cli, prompt, secret=secret)
+            text = await ask_operator(self._cli, prompt, secret=item.secret)
             if text is None:
                 return _CANCELLED
-            if not text.strip() and item.default is not None:
-                return item.default
-            value, problem = coerce_answer(item, text)
-            if problem is None and value is not None:
-                problem = check_content(single, {item.name: value})
+            value, problem = answer_field(request, item, text)
             if problem is None:
                 return value
             console.print(f"  [yellow]{escape(problem)}[/yellow]")
 
 
 _CANCELLED = object()
-
-
-def _property(request: ElicitationRequest, item: ElicitationField) -> Any:
-    return request.schema.get("properties", {}).get(item.name, {})
 
 
 def _hint(item: ElicitationField) -> str:

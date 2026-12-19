@@ -26,6 +26,7 @@ from kerkov.agents.agent_runner import AgentRunner
 from kerkov.agents.agent_session import (
     AgentSession,
     AgentState,
+    is_reserved_agent_name,
     slugify_agent_name,
     truncate_task,
 )
@@ -484,7 +485,7 @@ class AgentSupervisor:
             or "agent"
         )
         taken = {s.name for s in self._sessions.values()}
-        if base not in taken:
+        if base not in taken and not is_reserved_agent_name(base):
             return base
         suffix = 2
         while f"{base}-{suffix}" in taken:

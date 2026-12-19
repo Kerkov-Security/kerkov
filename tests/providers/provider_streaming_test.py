@@ -141,6 +141,29 @@ class OllamaStreamingTest(unittest.TestCase):
                 )
         self.assertIn("error was encountered", str(ctx.exception))
 
+    def test_stream_closed_before_done_raises(self):
+        from kerkov.providers.base_provider import IncompleteStreamError
+        from kerkov.providers.ollama_provider import OllamaProvider
+
+        lines = [
+            json.dumps({"message": {"content": "The answer is "}, "done": False}),
+            "",
+        ]
+        provider = OllamaProvider(base_url="http://x", model="gpt-oss")
+        deltas: List[str] = []
+        with patch(
+            "kerkov.providers.ollama_provider.httpx.AsyncClient",
+            lambda **kw: _FakeAsyncClient(lines),
+        ):
+            with self.assertRaises(IncompleteStreamError):
+                asyncio.run(
+                    provider.complete(
+                        [Message(role="user", content="hi")],
+                        on_delta=deltas.append,
+                    )
+                )
+        self.assertEqual(deltas, ["The answer is "])
+
 
 class OpenRouterStreamingTest(unittest.TestCase):
     def test_mid_stream_error_raises(self):

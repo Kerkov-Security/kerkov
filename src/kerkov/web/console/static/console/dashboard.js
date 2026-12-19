@@ -1,6 +1,10 @@
 const stream = document.querySelector("#message-stream");
 const welcomeState = document.querySelector("#welcome-state");
 const welcomeNotices = document.querySelector("#welcome-notices");
+const updateNotice = document.querySelector("#update-notice");
+updateNotice.querySelector("button").addEventListener("click", () => {
+  updateNotice.hidden = true;
+});
 // Background notices that arrive before the operator has sent anything wait here
 // rather than replacing the welcome screen; the conversation's start shows them.
 let heldActivity = [];
@@ -85,6 +89,7 @@ const inventoryPanel = new InventoryPanel({
     // A hidden stream ignores scrollTop, so catch up on output and resizes from while it was away.
     if (view === "conversation" && followingLatest) scrollToLatest();
     if (view === "network") networkMap.show();
+    if (view === "proving-ground") inventoryPanel.provingGround.power.refresh();
     if (view === "scripts") scriptsPanel.show();
     if (view === "browser") browserPanel.show();
   },
@@ -149,6 +154,24 @@ const scriptsPanel = new ScriptsPanel({
 
 const browserPanel = new BrowserPanel({ send: sendSocketEvent, requestId: createMessageId });
 
+const elicitationPanel = new ElicitationPanel({
+  send: sendSocketEvent,
+  list: approvalList,
+  sync: () => {
+    syncApprovalTray();
+    approvalState.textContent = approvalTray.hidden ? idleApprovalState : "Awaiting decision";
+  },
+  reveal: (title) => {
+    const wasViewingInventory = inventoryPanel.view !== "conversation";
+    inventoryPanel.showView("conversation", false);
+    syncApprovalTray();
+    approvalState.textContent = "Awaiting decision";
+    if (wasViewingInventory) title.focus();
+    else approvalTray.parentElement.scrollIntoView({ block: "nearest" });
+  },
+  notice: (label, detail) => appendActivity(label, false, detail),
+});
+
 const engagementPanel = new EngagementPanel({
   send: sendSocketEvent,
   requestId: createMessageId,
@@ -169,6 +192,7 @@ const engagementPanel = new EngagementPanel({
     stream.replaceChildren();
     discardHeldActivity();
     approvalList.replaceChildren();
+    elicitationPanel.reset();
     syncApprovalTray();
     agentsPanel.reset();
     inventoryPanel.showView("conversation", false);
@@ -1093,6 +1117,10 @@ function handleSocketEvent(data) {
   }
   inventoryPanel.compliance.handleEvent(data.type, payload);
 
+  if (data.type.startsWith("lab.")) {
+    inventoryPanel.provingGround.power.handleEvent(data.type, payload);
+    return;
+  }
   if (data.type.startsWith("vulnhub.") || data.type.startsWith("vulhub.")) {
     inventoryPanel.provingGround.handleEvent(data.type, payload);
     return;
@@ -1144,6 +1172,12 @@ function handleSocketEvent(data) {
 
   if (["provider.catalog", "provider.models", "provider.changed", "provider.settings", "provider.tested", "provider.configured", "provider.login_ready", "provider.login_waiting", "provider.login_committing", "provider.default_saved", "provider.selection_error"].includes(data.type)) {
     providerPanel.handleEvent(data.type, payload);
+    return;
+  }
+
+  if (data.type === "update.available") {
+    updateNotice.querySelector("span").textContent = payload.message;
+    updateNotice.hidden = false;
     return;
   }
 
@@ -1311,6 +1345,11 @@ function handleSocketEvent(data) {
     return;
   }
 
+  if (data.type.startsWith("elicitation.")) {
+    elicitationPanel.handleEvent(data.type, payload);
+    return;
+  }
+
   if (data.type === "approval.auto") {
     const action = payload.approved ? "Auto-approved" : "Auto-denied";
     if (!workflowUsesCompliancePanel()) appendActivity(`${action}: ${payload.tool}`, !payload.approved, payload.reason || "");
@@ -1454,6 +1493,7 @@ function connectSocket() {
     sessionReady = false;
     busy = false;
     inventoryPanel.compliance.disconnected();
+    elicitationPanel.expire();
     expireApprovals();
     pendingSubmission = null;
     requestedApprovalMode = null;

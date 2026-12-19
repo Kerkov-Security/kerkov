@@ -67,10 +67,7 @@ kerkov
 
 ## One-line installer (Linux and macOS)
 
-!!! note "Available at the first tagged release"
-    The one-line installer pulls a versioned wheel from GitHub Releases, so it
-    works once the first release is published. Until then, use **From source**
-    or **Install directly from GitHub** above.
+Installs the latest [GitHub release](https://github.com/Kerkov-Security/kerkov/releases):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Kerkov-Security/kerkov/main/install.sh | bash
@@ -88,7 +85,7 @@ Common variations:
 
 ```bash
 # Pin a release
-curl -fsSL .../install.sh | VERSION=0.1.0 bash
+curl -fsSL .../install.sh | VERSION=0.2.0 bash
 # Include the web console and download Chromium
 curl -fsSL .../install.sh | bash -s -- --web --chromium
 # Unattended: no Chromium, no shell-profile edits
@@ -106,8 +103,7 @@ after a direct `uv tool` upgrade. Source checkouts use repository assets directl
 
 ## One-line installer (Windows)
 
-The same release requirement applies. In PowerShell (Windows PowerShell 5.1 or
-PowerShell 7):
+In PowerShell (Windows PowerShell 5.1 or PowerShell 7):
 
 ```powershell
 irm https://raw.githubusercontent.com/Kerkov-Security/kerkov/main/install.ps1 | iex
@@ -125,7 +121,7 @@ Options are environment variables, plus flags passed through a script block:
 
 ```powershell
 # Pin a release
-$env:VERSION = '0.1.0'; irm .../install.ps1 | iex
+$env:VERSION = '0.2.0'; irm .../install.ps1 | iex
 # Include the web console and download Chromium
 & ([scriptblock]::Create((irm .../install.ps1))) --web --chromium
 # From a downloaded copy

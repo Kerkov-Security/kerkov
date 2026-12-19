@@ -10,9 +10,12 @@ parameter logs.
 
 import asyncio
 import json as json_lib
+import re
 import warnings
-from typing import Any, Dict, Literal, Optional
-from urllib.parse import urlsplit
+from dataclasses import dataclass, field
+from http.cookiejar import CookieJar, DefaultCookiePolicy
+from typing import Any, Dict, List, Literal, Optional
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from pydantic import Field
@@ -22,6 +25,7 @@ from kerkov.core.approval_scope import (
     escape_glob_literal,
     split_approval_url,
 )
+from kerkov.core.approval_types import followup_permitted
 from kerkov.core.config_manager import get_config
 from kerkov.core.credentials import (
     CredentialInput,
@@ -36,6 +40,35 @@ from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tools.http_profile_loader import ResolvedProfile
 
 logger = get_logger("HTTPTool")
+
+_SESSION_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+_SEPARATE_CALL = "make a separate call to its location if you need it"
+
+
+def _new_cookie_jar() -> CookieJar:
+    """Return a jar that sends a cookie set without `Domain` to its own host only."""
+    return CookieJar(
+        policy=DefaultCookiePolicy(
+            strict_ns_domain=DefaultCookiePolicy.DomainStrictNonDomain
+        )
+    )
+
+
+def _redact_set_cookie(header: str) -> str:
+    """Replace a cookie's value, keeping its name and attributes."""
+    pair, separator, attributes = header.partition(";")
+    name, equals, _ = pair.partition("=")
+    return f"{name + equals if equals else ''}[redacted]{separator}{attributes}"
+
+
+@dataclass
+class _CookieSession:
+    """One named jar, shared live by every call using the name."""
+
+    jar: CookieJar = field(default_factory=_new_cookie_jar)
+    active_calls: int = 0
 
 
 # `json` is part of the LLM-facing tool schema; it shadows BaseModel.json (deprecated in Pydantic v2).
@@ -90,12 +123,31 @@ with warnings.catch_warnings():
             default=None,
             description="Per-request timeout in seconds. Falls back to profile or config default.",
         )
+        session: Optional[str] = Field(
+            default=None,
+            description=(
+                "Name of a cookie session (letters, digits, '_', '.', '-'). Requests "
+                "sharing a name share one cookie jar, so a login persists across "
+                "calls. Omit for stateless requests."
+            ),
+        )
+        follow_redirects: bool = Field(
+            default=False,
+            description=(
+                "Follow same-origin redirects (up to 10), carrying session cookies. "
+                "A redirect to another origin, or one that needs its own approval, "
+                "is not followed; the redirect response is returned so its Location "
+                "can be requested in a separate call."
+            ),
+        )
 
 
 class HTTPTool(BaseTool):
     """Send HTTP requests, optionally via a named credential profile."""
 
     MAX_RESPONSE_SIZE = 10 * 1024 * 1024
+    MAX_REDIRECTS = 10
+    MAX_SESSIONS = 32
 
     def __init__(
         self,
@@ -112,7 +164,9 @@ class HTTPTool(BaseTool):
                 "base URL, headers, and timeout); use `url` for ad-hoc requests. "
                 "Set `json` for a JSON body (Content-Type set automatically) or `data` "
                 "for a raw text body. Maximum response size is 10MB. "
-                "Use `read_url` for readable HTML pages because `http` returns raw markup."
+                "Use `read_url` for readable HTML pages because `http` returns raw markup. "
+                "Set `session` to a name to keep cookies across calls (form logins, "
+                "CSRF tokens) and `follow_redirects` to follow same-origin redirects."
             ),
         )
         self.profiles: Dict[str, ResolvedProfile] = profiles or {}
@@ -120,9 +174,14 @@ class HTTPTool(BaseTool):
         self._credentials = credentials
         self._credential_prompt = credential_prompt
         self._credential_prompt_lock = asyncio.Lock()
+        self._sessions: Dict[str, _CookieSession] = {}
 
     def get_params_class(self) -> type:
         return HTTPToolParams
+
+    def reset_engagement_state(self) -> None:
+        """Forget every login; a call still in flight keeps only its own jar."""
+        self._sessions.clear()
 
     def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
         """Widen to the origin — or the credential profile — and the method.
@@ -136,7 +195,7 @@ class HTTPTool(BaseTool):
         # `json` and `data` are request bodies: they vary per call and a rule
         # pinned to one would never match again, and a login body would be
         # written to the rules file in cleartext.
-        volatile = ("timeout", "headers", "json", "data")
+        volatile = ("timeout", "headers", "json", "data", "session", "follow_redirects")
         scoped: Dict[str, str] = {}
         overrides: Dict[str, str] = {}
 
@@ -184,6 +243,11 @@ class HTTPTool(BaseTool):
         if toolParams.timeout is not None and toolParams.timeout <= 0:
             return "Timeout must be greater than 0 seconds"
 
+        if toolParams.session is not None and not _SESSION_NAME.match(
+            toolParams.session
+        ):
+            return "`session` must be 1-64 letters, digits, '_', '.' or '-' characters"
+
         if has_url:
             url = (toolParams.url or "").strip()
             if not (url.startswith("http://") or url.startswith("https://")):
@@ -204,6 +268,35 @@ class HTTPTool(BaseTool):
         return None
 
     async def run(self, toolParams: HTTPToolParams) -> ToolResult:
+        name = toolParams.session
+        if name is None:
+            return await self._request(toolParams, _new_cookie_jar())
+
+        # Registered before the first await, so concurrent calls cannot exceed the cap.
+        session = self._sessions.get(name)
+        if session is None:
+            if len(self._sessions) >= self.MAX_SESSIONS:
+                return ToolResult(
+                    success=False,
+                    output="",
+                    error=(
+                        f"Too many cookie sessions (max {self.MAX_SESSIONS}); reuse one"
+                    ),
+                )
+            session = self._sessions[name] = _CookieSession()
+        session.active_calls += 1
+        try:
+            return await self._request(toolParams, session.jar)
+        finally:
+            session.active_calls -= 1
+            if (
+                not session.active_calls
+                and not len(session.jar)
+                and self._sessions.get(name) is session
+            ):
+                del self._sessions[name]
+
+    async def _request(self, toolParams: HTTPToolParams, jar: CookieJar) -> ToolResult:
         method = toolParams.method
         prompted_credentials: list[tuple[CredentialSpec, CredentialInput]] = []
 
@@ -241,16 +334,17 @@ class HTTPTool(BaseTool):
 
         try:
             async with httpx.AsyncClient(
-                timeout=request_timeout, verify=await shared_tls_context()
+                timeout=request_timeout,
+                verify=await shared_tls_context(),
+                # httpx copies a client's cookies into jars with the default
+                # policy, so the client stores none and `_send` applies `jar`.
+                cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[])),
             ) as client:
-                response = await client.request(
-                    method,
-                    url,
-                    headers=merged_headers,
-                    params=toolParams.params,
-                    **body_kwargs,
+                response, redirects = await self._send(
+                    client, toolParams, method, url, merged_headers, body_kwargs, jar
                 )
                 result = self._process_response(response, url)
+                self._annotate(result, toolParams.session, jar, redirects, response)
                 if response.status_code in {401, 403}:
                     self._discard_prompted_credentials(prompted_credentials)
                 else:
@@ -280,6 +374,144 @@ class HTTPTool(BaseTool):
                 error=f"HTTP request error: {e}",
                 metadata={"url": url},
             )
+
+    async def _send(
+        self,
+        client: httpx.AsyncClient,
+        call: HTTPToolParams,
+        method: str,
+        url: str,
+        headers: Dict[str, str],
+        body_kwargs: Dict[str, Any],
+        jar: CookieJar,
+    ) -> tuple[httpx.Response, Dict[str, Any]]:
+        """Send a request and the redirects it may follow, with redirect metadata.
+
+        Redirects are walked here rather than by httpx because the approval
+        covered one method and URL: each hop must pass the live policy as if it
+        had been called directly, or the redirect is returned unfollowed.
+        """
+        cookies = httpx.Cookies(jar)
+        hops: List[Dict[str, Any]] = []
+        metadata: Dict[str, Any] = {}
+        headers = dict(headers)
+        query = call.params
+        for _ in range(self.MAX_REDIRECTS + 1):
+            request = client.build_request(
+                method, url, headers=headers, params=query, **body_kwargs
+            )
+            cookies.set_cookie_header(request)
+            response = await client.send(request)
+            cookies.extract_cookies(response)
+            if hops:
+                metadata = {"redirects": hops, "final_url": str(response.url)}
+
+            location = response.headers.get("location")
+            if (
+                not call.follow_redirects
+                or response.status_code not in _REDIRECT_STATUSES
+                or not location
+            ):
+                return response, metadata
+
+            target = self._redirect_target(response, location)
+            if target is None or self._origin(target) != self._origin(
+                str(response.url)
+            ):
+                metadata["redirect_not_followed"] = (
+                    f"The redirect leaves this origin; {_SEPARATE_CALL}."
+                )
+                return response, metadata
+
+            if response.status_code == 303 or (
+                response.status_code in {301, 302} and method == "POST"
+            ):
+                method = "GET"
+                body_kwargs = {}
+                headers = {
+                    k: v
+                    for k, v in headers.items()
+                    if k.lower() not in {"content-type", "content-length"}
+                }
+
+            hop = self._hop_params(call, method, target, keeps_body=bool(body_kwargs))
+            if hop is None or not followup_permitted(hop):
+                metadata["redirect_not_followed"] = (
+                    f"The redirect to {method} {target} is not covered by the "
+                    f"current approval; {_SEPARATE_CALL}."
+                )
+                return response, metadata
+
+            hops.append({"status": response.status_code, "location": target})
+            url, query = target, None
+        raise httpx.TooManyRedirects(
+            f"Exceeded {self.MAX_REDIRECTS} redirects", request=response.request
+        )
+
+    @staticmethod
+    def _redirect_target(response: httpx.Response, location: str) -> Optional[str]:
+        """Return the URL httpx would send, so policy checks what is requested.
+
+        `httpx.URL` resolves dot segments that `urljoin` leaves in an absolute
+        Location, and a fragment is never sent.
+        """
+        try:
+            joined = httpx.URL(urljoin(str(response.url), location))
+            return str(joined.copy_with(fragment=None))
+        except (httpx.InvalidURL, ValueError):
+            return None
+
+    def _hop_params(
+        self, call: HTTPToolParams, method: str, target: str, *, keeps_body: bool
+    ) -> Optional[Dict[str, Any]]:
+        """Describe a hop as the direct call it equals, or None if none does."""
+        dropped = {"params"} if keeps_body else {"params", "json", "data"}
+        hop = call.model_dump(exclude_unset=True, exclude=dropped)
+        hop["method"] = method
+        if call.profile is None:
+            hop["url"] = target
+            return hop
+
+        base_url = self.profiles[call.profile].base_url
+        base = str(httpx.URL(base_url)).rstrip("/")
+        hop["path"] = target[len(base) :]
+        if str(httpx.URL(self._join_url(base_url, hop["path"]))) != target:
+            return None
+        return hop
+
+    @staticmethod
+    def _origin(url: str) -> tuple[str, str, Optional[int]]:
+        parts = urlsplit(url)
+        scheme = parts.scheme.lower()
+        return (
+            scheme,
+            (parts.hostname or "").lower(),
+            parts.port or _DEFAULT_PORTS.get(scheme),
+        )
+
+    @staticmethod
+    def _annotate(
+        result: ToolResult,
+        session: Optional[str],
+        jar: CookieJar,
+        redirects: Dict[str, Any],
+        response: httpx.Response,
+    ) -> None:
+        """Add redirect and session metadata, keeping a session's values out of it."""
+        metadata = {**(result.metadata or {}), **redirects}
+        if session:
+            metadata["session"] = session
+            # A cookie sent without `=` is parsed with its value as the name.
+            metadata["session_cookies"] = sorted(
+                {c.name if c.value is not None else "[unnamed]" for c in jar}
+            )
+            set_cookies = response.headers.get_list("set-cookie")
+            if set_cookies and "headers" in metadata:
+                metadata["headers"] = {
+                    **metadata["headers"],
+                    "set-cookie": ", ".join(map(_redact_set_cookie, set_cookies)),
+                }
+        result.metadata = metadata
 
     async def _resolve_profile_credentials(
         self,

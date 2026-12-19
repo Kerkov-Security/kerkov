@@ -6,15 +6,12 @@ import logging
 from pathlib import Path
 from typing import Dict, Optional
 
+import httpx2
 import pytest
+from mcp.server.mcpserver import MCPServer
 
 from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.core.mcp.manager import McpManager
-
-pytest.importorskip("mcp")
-
-import httpx2  # noqa: E402
-from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 _URL = "http://127.0.0.1:8000/mcp"
 

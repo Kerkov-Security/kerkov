@@ -87,6 +87,8 @@ Browser events use this envelope:
 Initial event families:
 
 - `session.ready`, `session.cleared`
+- `update.available` carries a plain-text upgrade notice for interactive
+  installs with [release checks](../security/data-handling.md#other-outbound-traffic) enabled.
 - `workspace.ready`
 - `turn.start`, `turn.end`
 - `status.start`, `status.end`
@@ -131,6 +133,21 @@ Browser-to-server messages currently include:
   Both catalogs echo valid request IDs, allow one pending lookup per source
   and cancel pending work on disconnect. Reads bypass the turn lock and stay
   outside the engagement transcript.
+- `lab.setup` accepts a catalog entry shown on this connection and reports
+  `lab.progress` until `lab.done` or `lab.error`. A matching `lab.cancel`
+  cancels setup. Inventory, machine ID and ownership are saved atomically.
+  Failed registration unwinds only the new setup.
+- `lab.start`, `lab.stop`, `lab.remove`, `lab.connect` and `lab.disconnect`
+  check the engagement, row revision and runtime ID. Only managed labs
+  receive controls. Mutations share the turn lock and use the same
+  `ManagedLabs` service as the terminal. Removal verifies ownership and
+  records VM files and adapter identity before unregistering the guest.
+  A retry can refresh the file records only while VirtualBox still confirms
+  the registered VM's ownership. After unregistration the records are fixed.
+- `lab.status` returns power and connection details separately. A private
+  route or session-owned TCP forward means `configured`. Status never
+  probes guest services. Inconclusive refreshes leave existing forwards open.
+  Active endpoints and the forwarding limit enter chat as transient context.
 - `mcp.status` (read-only server status from memory; bypasses the message lock)
 - `provider.catalog`, `provider.models`, `provider.switch`
 - `provider.settings`, `provider.test`, `provider.configure`, `provider.default`
@@ -325,7 +342,7 @@ associations or open arbitrary files. Failures use `inventory.error` with
 `inventory.profile` accepts the selected resource `entry_id` with the current
 `context_id` and a correlated `request_id`. The shared
 `FindingsLedger.profile()` projects only resource, host, service, finding and
-connection sections into combined roles, exact-address facts, graph links and
+connection sections into combined roles, address-linked facts, graph links and
 current-record activity. Credential/flag sections and artifact bodies are never
 read for this projection. Sections are bounded, with counts and truncation flags.
 
@@ -357,7 +374,8 @@ cancellation and preserves report delivery. Controls remain available during a
 master turn; stop tasks run separately so approval responses remain responsive.
 Retirement and disconnect invalidate controls and discard late responses.
 
-Clearing a conversation or changing mode settles the old agents, discards
+Clearing a conversation or changing mode first awaits `lab_controls.close()`
+to finish setup cleanup and close session forwards. It then settles the old agents, discards
 pending reports, and replaces the supervisor and its delegate/wait tools before
 emitting `agents.reset`. The lifetime spawn budget is retained. Retired
 supervisors cannot publish updates into the new conversation. Disconnecting

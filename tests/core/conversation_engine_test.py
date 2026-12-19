@@ -34,9 +34,11 @@ from kerkov.core.conversation_engine import (
     build_clipped_metadata,
     extract_raw_blocks,
     format_tool_result,
+    formatted_tool_result_success,
     history_footprint_bytes,
     looks_like_deferred_execution,
 )
+from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
 from kerkov.core.knowledge_base.models import ArtifactKind, LedgerSection
@@ -740,6 +742,74 @@ class CompactionTest(unittest.TestCase):
         # Size is untouched by the summarizer's prompt.
         self.assertEqual(tracker.total_tokens, 810)
 
+    def test_blank_summary_at_any_stage_preserves_saved_history(self):
+        usage = TokenUsage(prompt_tokens=800, completion_tokens=10, total_tokens=810)
+        for stage, levels, chunks, replies in [
+            ("summary", [], False, [""]),
+            ("first chunk", [], True, ["  ", "second", "merged"]),
+            ("chunk merge", [], True, ["first", "second", " "]),
+            ("first rollup", [1] * 4, False, ["summary", " "]),
+            ("second rollup", [2] * 4 + [1] * 4, False, ["summary", "merged", " "]),
+        ]:
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:
+                store = EngagementStore(Path(directory))
+                eid = store.start_engagement("purple", "test", "standard", "normal")
+                history = [
+                    Message(role="system", content="sys"),
+                    *(
+                        Message(
+                            role="assistant",
+                            content=f"summary {i}",
+                            summary_level=level,
+                        )
+                        for i, level in enumerate(levels)
+                    ),
+                    *(
+                        Message(role="user" if i % 2 else "assistant", content=f"m{i}")
+                        for i in range(1, 14)
+                    ),
+                ]
+                if chunks:
+                    history[1].content = "a" * 70000
+                    history[2].content = "b" * 70000
+                for message in history:
+                    store.append_message(message)
+                expected = [m.content for m in history] + ["answer"]
+                tracker = TokenTracker()
+                sink = _RecordingSink()
+                session = _make_session(
+                    _make_provider(
+                        [
+                            LLMResponse(content="answer", model="test", usage=usage),
+                            *(
+                                LLMResponse(content=text, model="test", usage=usage)
+                                for text in replies
+                            ),
+                        ]
+                    ),
+                    history=history,
+                    compactor=ContextCompactor(tracker, 1000, 0.65, 200),
+                    token_tracker=tracker,
+                    output=sink,
+                )
+                session.provider.model = "test"
+                session.engagement_store = store
+
+                _run(ConversationEngine().run_loop(session))
+
+                self.assertEqual(sink.final_calls, ["answer"])
+                self.assertEqual(len(sink.warning_calls), 1)
+                self.assertIn(
+                    "Summarizer returned an empty response", sink.warning_calls[0]
+                )
+                self.assertEqual([m.content for m in session.history], expected)
+                saved = EngagementStore(Path(directory)).load_engagement(eid)
+                self.assertEqual([m.content for m in saved.messages], expected)
+                self.assertEqual(
+                    tracker.cumulative_tokens,
+                    810 * session.provider.complete.await_count,
+                )
+
     def test_summarizer_failure_keeps_the_answer_and_warns_once(self):
         tracker = TokenTracker()
         tracker.total_tokens = 800
@@ -793,6 +863,129 @@ class CompactionTest(unittest.TestCase):
                 "kept as is; compaction will be retried after the next response"
             ],
         )
+
+
+def _over_threshold_compactor() -> ContextCompactor:
+    tracker = TokenTracker()
+    tracker.total_tokens = 800
+    return ContextCompactor(
+        token_tracker=tracker,
+        max_context_tokens=1000,
+        threshold_pct=0.65,
+        summary_reserve_tokens=200,
+    )
+
+
+def _topic_history() -> List[Message]:
+    history = [Message(role="system", content="sys")]
+    for i in range(1, 8):
+        history.append(Message(role="user", content=f"Topic {i}"))
+        history.append(Message(role="assistant", content=f"Answer {i}"))
+    history.append(Message(role="user", content="latest"))
+    return history
+
+
+class EngagementTitleTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store = EngagementStore(store_dir=Path(self._tmp.name))
+        self.eid = self.store.start_engagement(
+            mode="purple", model="test", verbosity="standard", approval_mode="normal"
+        )
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _run_session(self, history, responses, **kwargs) -> LoopSession:
+        provider = _make_provider(responses)
+        provider.model = "test"
+        session = _make_session(provider, history=history, **kwargs)
+        session.engagement_store = self.store
+        _run(ConversationEngine().run_loop(session))
+        return session
+
+    def _listed_title(self) -> str:
+        fresh = EngagementStore(store_dir=self.store.store_dir)
+        (info,) = fresh.list_engagements(10)
+        return info.summary
+
+    def test_hidden_workflow_prompts_do_not_title_the_engagement(self):
+        history = [
+            Message(role="user", content="Compliance plan", context_only=True),
+            Message(role="assistant", content="Plan ready", context_only=True),
+            Message(role="user", content="Visible question for December"),
+        ]
+
+        self._run_session(history, [LLMResponse(content="Sure", model="test")])
+
+        self.assertEqual(self._listed_title(), "Visible question for December")
+
+    def test_a_workflow_only_turn_leaves_the_engagement_untitled(self):
+        history = [Message(role="user", content="Compliance plan", context_only=True)]
+
+        self._run_session(history, [LLMResponse(content="Plan", model="test")])
+
+        self.assertEqual(self.store.summary, "")
+
+    def test_compaction_keeps_the_first_prompt_as_the_title(self):
+        compactor = _over_threshold_compactor()
+        usage = TokenUsage(prompt_tokens=800, completion_tokens=10, total_tokens=810)
+        session = self._run_session(
+            _topic_history(),
+            [
+                LLMResponse(content="reply", model="test", usage=usage),
+                LLMResponse(content="SUMMARY-TEXT", model="test"),
+            ],
+            compactor=compactor,
+        )
+        self.assertTrue(any(m.summary_level for m in session.history))
+        self.assertNotIn("Topic 1", [m.content for m in session.history])
+
+        session.history.append(Message(role="user", content="next question"))
+        self._run_session(
+            session.history, [LLMResponse(content="answer", model="test")]
+        )
+
+        self.assertEqual(self._listed_title(), "Topic 1")
+        loaded = EngagementStore(store_dir=self.store.store_dir).load_engagement(
+            self.eid
+        )
+        self.assertEqual(loaded.metadata.summary, "Topic 1")
+
+    def test_compaction_before_the_first_answer_titles_from_the_dropped_prompt(self):
+        compactor = _over_threshold_compactor()
+        usage = TokenUsage(prompt_tokens=800, completion_tokens=10, total_tokens=810)
+        self._run_session(
+            _topic_history(),
+            [
+                LLMResponse(
+                    content="",
+                    model="test",
+                    tool_calls=[_tool_call("echo", {"text": "x"})],
+                    usage=usage,
+                ),
+                LLMResponse(content="SUMMARY-TEXT", model="test"),
+                LLMResponse(content="final", model="test"),
+                LLMResponse(content="SUMMARY-TEXT", model="test"),
+            ],
+            tools=[_EchoTool()],
+            compactor=compactor,
+        )
+
+        self.assertEqual(self._listed_title(), "Topic 1")
+
+    def test_a_resumed_title_is_kept(self):
+        self.store.update_summary("Original title")
+        resumed = EngagementStore(store_dir=self.store.store_dir)
+        resumed.load_engagement(self.eid)
+        self.store = resumed
+
+        self._run_session(
+            [Message(role="user", content="Another prompt")],
+            [LLMResponse(content="ok", model="test")],
+        )
+
+        self.assertEqual(self._listed_title(), "Original title")
 
 
 class RecordUsageTest(unittest.TestCase):
@@ -1837,6 +2030,49 @@ class KnowledgeBaseIngestionTest(unittest.TestCase):
         # The default KB path already retained ~2000 output characters before
         # normalization. Keep that budget plus room for annotations and status.
         self.assertLess(len(content), 2500)
+
+    def test_managed_lab_ledger_writes_leave_a_result_for_every_call(self) -> None:
+        ledger = FindingsLedger(self.kb)
+        address = {"kind": "ip", "value": "192.0.2.3"}
+        tags = ["vulhub", "ctf:in-progress", "vulhub:example/demo"]
+        entry_id = _run(
+            ledger.save_resource(
+                LedgerSection.TARGETS,
+                {**address, "tags": tags},
+                create_only=True,
+                managed_lab=(tags[-1], "private-owner", "a" * 64),
+            )
+        )
+        add = {"op": "add", "section": "targets"}
+        update = {**address, "tags": ["web"], "notes": "New detail"}
+        conflict = {**address, "tags": ["vulnhub"], "notes": "Rejected"}
+        provider = _make_provider(
+            [
+                _tool_response("ledger", {**add, "entry": update}),
+                _tool_response("ledger", {**add, "entry": conflict}),
+                _tool_response("ledger", {"op": "remove", "entry_id": entry_id}),
+                LLMResponse(content="done", model="test"),
+            ]
+        )
+        session = self._session(
+            provider, [LedgerTool(lambda: ledger, lambda: "root-1")]
+        )
+        _run(ConversationEngine().run_loop(session))
+        results = [m.content for m in session.history if m.role == "tool"]
+        self.assertEqual(
+            [formatted_tool_result_success(text) for text in results],
+            [True, False, False],
+        )
+        self.assertEqual(session.history[-1].content, "done")
+        for error in results[1:]:
+            self.assertIn("managed lab", error)
+            self.assertNotIn("private-owner", error)
+        [row] = _run(ledger.list())
+        self.assertEqual(row.id, entry_id)
+        self.assertEqual(row.entry, {**update, "tags": [*tags, "web"]})
+        self.assertEqual(
+            _run(self.kb.lab_installations())[entry_id].token, "private-owner"
+        )
 
     def test_ledger_graph_pages_stay_complete_in_history(self):
         ledger = FindingsLedger(self.kb)

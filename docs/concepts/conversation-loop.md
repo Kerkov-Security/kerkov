@@ -132,8 +132,10 @@ into `input` as `developer` messages, so they still outrank the operator's
 - **Token usage** is recorded from the provider's authoritative `response.usage`,
   which replaces the tracker's total. There is no local token estimator; the
   numbers that drive [compaction](context-and-compaction.md) are the provider's.
-- The **engagement summary** is set to the first user message, so a saved
-  conversation is recognisable in `/engagements`.
+- The **engagement summary** is set once, to the first visible user message,
+  so a saved conversation is recognisable in `/engagements`. Hidden
+  (`context_only`) workflow prompts never title it, and compaction dropping
+  that message does not retitle it.
 - **Interrupts** are handled differently by role via `interrupt_ends_turn`: the
   master absorbs an interrupt and continues the turn (Escape means "stop this
   tool"), while an agent treats it as terminal and reports what it had.

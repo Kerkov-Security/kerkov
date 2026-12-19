@@ -24,6 +24,10 @@ DEFAULT_MAX_OUTPUT_CHARS = 200_000
 DEFAULT_PENDING_OUTPUT_CHARS = 30_000
 DEFAULT_TAIL_CHARS = 2000
 DEFAULT_JOB_TTL_S = 30 * 60  # 30 minutes
+OUTPUT_INCOMPLETE_NOTE = (
+    "(Output may be incomplete: more was still arriving long after the command "
+    "exited, possibly from a background process it started.)"
+)
 
 
 @dataclass
@@ -47,6 +51,8 @@ class ProcessSession:
     aggregated: str = ""
     tail: str = ""
     truncated: bool = False
+    # Reading stopped while output was still arriving; see RunExit.
+    output_incomplete: bool = False
 
     # Lifecycle
     exited: bool = False
@@ -77,6 +83,7 @@ class FinishedSession:
     aggregated: str = ""
     tail: str = ""
     truncated: bool = False
+    output_incomplete: bool = False
     total_output_chars: int = 0
 
 
@@ -238,6 +245,7 @@ class SessionRegistry:
         exit_code: Optional[int],
         exit_signal: Optional[int],
         status: str,
+        output_incomplete: bool = False,
     ) -> None:
         """Mark session as exited and move to finished."""
         stdin_to_close = None
@@ -251,6 +259,7 @@ class SessionRegistry:
             session.exited = True
             session.exit_code = exit_code
             session.exit_signal = exit_signal
+            session.output_incomplete = output_incomplete
             if session.screen is not None:
                 session.aggregated = session.screen.render_full()
             session.tail = _tail(session.aggregated)
@@ -306,6 +315,7 @@ class SessionRegistry:
             aggregated=session.aggregated,
             tail=session.tail,
             truncated=session.truncated,
+            output_incomplete=session.output_incomplete,
             total_output_chars=session.total_output_chars,
         )
         return stdin_to_close

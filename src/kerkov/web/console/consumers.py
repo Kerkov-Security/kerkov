@@ -25,6 +25,7 @@ from kerkov.web.runtime.engagements import ENGAGEMENT_REQUESTS
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.htb import handle_htb_message
 from kerkov.web.runtime.lab_catalogs import LAB_CATALOG_REQUESTS, LabCatalogs
+from kerkov.web.runtime.lab_controls import LAB_REQUESTS
 from kerkov.web.runtime.mcp import MCP_REQUESTS, handle_mcp_message
 from kerkov.web.runtime.projects import read_projects
 from kerkov.web.runtime.providers import REQUEST_ID_PATTERN, ProviderSelectionError
@@ -86,7 +87,6 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         await self.accept()
         ensure_subprocess_support(asyncio.get_running_loop())
         self.bus = WebEventBus()
-        self._lab_catalogs = LabCatalogs(self.bus)
         self.session = await asyncio.to_thread(WebKerkovSession, self.bus)
         self._drain_task = asyncio.create_task(self._drain_events())
         await self.session.initialize()
@@ -186,8 +186,23 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         event_type = content.get("type")
 
         if event_type in LAB_CATALOG_REQUESTS:
-            assert self._lab_catalogs is not None
+            self._lab_catalogs = self.session.lab_controls.catalogs
             self._lab_catalogs.request(content)
+            return
+
+        if event_type in LAB_REQUESTS:
+            self.session.lab_controls.request(
+                content,
+                busy=(
+                    self._engagement_mutation_pending()
+                    or self._provider_mutation_pending()
+                    or (
+                        event_type != "lab.status"
+                        and self._message_task is not None
+                        and not self._message_task.done()
+                    )
+                ),
+            )
             return
 
         if event_type in ("htb.status", "htb.configure"):
@@ -463,6 +478,22 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                 )
             return
 
+        # Like approvals, an answer must get through while the run holds the lock.
+        if event_type == "elicitation.response":
+            elicitation_id = content.get("elicitation_id")
+            action = content.get("action")
+            if (
+                not isinstance(elicitation_id, str)
+                or not 1 <= len(elicitation_id) <= MAX_MESSAGE_ID_CHARS
+                or not isinstance(action, str)
+            ):
+                self.bus.emit("error", {"detail": "Invalid request-for-input reply."})
+                return
+            self.session.elicitations.resolve(
+                elicitation_id, action, content.get("answers")
+            )
+            return
+
         project_preparation = event_type == "compliance.project.prepare"
         if (
             event_type not in {"user.message", "compliance.run"}
@@ -562,6 +593,9 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                 interrupt.interrupt_requested.set()
                 self.session.approvals.cancel_all(
                     reason="Run stopped by user before approval."
+                )
+                self.session.elicitations.cancel_all(
+                    reason="Run stopped by user before an answer."
                 )
             self.bus.emit("user.message.stopping", {"message_id": message_id})
             return

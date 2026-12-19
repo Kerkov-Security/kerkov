@@ -38,7 +38,7 @@ DEFAULT_STORE_DIR = Path.home() / ".kerkov" / "engagements"
 
 METADATA_UPDATE = "metadata_update"
 MUTABLE_METADATA_FIELDS = ("summary", "verbosity", "approval_mode", "workflow")
-LISTING_CACHE_VERSION = 1
+LISTING_CACHE_VERSION = 2
 
 
 def _read_records(path: Path) -> Iterator[tuple[int, Any]]:
@@ -296,10 +296,16 @@ class EngagementStore:
         self._routing_tier: Optional[str] = None
         self._usage_gap: bool = False
         self._workflow: Optional[str] = None
+        self._summary: str = ""
 
     @property
     def engagement_id(self) -> Optional[str]:
         return self._engagement_id
+
+    @property
+    def summary(self) -> str:
+        """The selected engagement's saved title, or empty until one is set."""
+        return self._summary
 
     @property
     def workflow(self) -> Optional[str]:
@@ -311,6 +317,7 @@ class EngagementStore:
         self._engagement_id = None
         self._message_count = 0
         self._workflow = None
+        self._summary = ""
 
     def _ensure_dir(self) -> None:
         prepare_private_data_dir(self.store_dir)
@@ -369,6 +376,7 @@ class EngagementStore:
 
         self._routing_tier = routing_tier
         self._workflow = None
+        self._summary = ""
         self._append_usage_event(
             {"type": "measurement_start", "complete_history": True}
         )
@@ -565,6 +573,7 @@ class EngagementStore:
         """Update the engagement summary in metadata."""
         if summary:
             self._update_metadata(summary=summary)
+            self._summary = summary
 
     def update_verbosity(self, verbosity: str) -> None:
         """Update the verbosity in metadata."""
@@ -627,6 +636,7 @@ class EngagementStore:
         self._engagement_id = engagement_id
         self._routing_tier = metadata.routing_tier
         self._workflow = metadata.workflow
+        self._summary = metadata.summary
         self._usage_gap = False
         message_count = len(messages)
         self._message_count = message_count
@@ -735,12 +745,14 @@ class EngagementStore:
 
         metadata, entries = _scan_transcript(path)
         # Sessions whose summary has not been set fall back to the first
-        # user message as their title.
+        # visible user message as their title.
         summary = metadata.get("summary") or next(
             (
                 " ".join(entry["content"].split())[:240]
                 for entry in entries
-                if entry.get("role") == "user" and isinstance(entry.get("content"), str)
+                if entry.get("role") == "user"
+                and not entry.get("context_only")
+                and isinstance(entry.get("content"), str)
             ),
             "",
         )

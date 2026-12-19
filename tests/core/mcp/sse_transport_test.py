@@ -10,15 +10,11 @@ import socket
 from pathlib import Path
 from typing import Dict, Optional
 
-import pytest
+import uvicorn
+from mcp.server.mcpserver import MCPServer
 
 from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.core.mcp.manager import McpManager
-
-pytest.importorskip("mcp")
-
-import uvicorn  # noqa: E402
-from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 
 class _GuardedSseServer:

@@ -1,5 +1,6 @@
 """Portable final answers and native provider history survive replay/resume."""
 
+import base64
 import json
 from copy import deepcopy
 from unittest.mock import AsyncMock, Mock, patch
@@ -204,6 +205,9 @@ CALLS = [
 ]
 
 
+GEMINI_SIGNATURE = base64.b64encode(b"gemini-opaque-signature").decode("ascii")
+
+
 def _tool_history(source):
     if source.startswith("anthropic"):
         blocks = [
@@ -242,6 +246,8 @@ def _tool_history(source):
                 for call_id, name, args in CALLS
             ],
         ]
+        # Gemini 3 signs only the first call of a parallel step.
+        blocks[1]["thought_signature"] = GEMINI_SIGNATURE
     else:
         blocks = [
             {
@@ -390,6 +396,53 @@ def test_every_provider_replays_parallel_tool_calls_and_results(
         (call_id, f"result {name}") for call_id, name, _ in expected_calls
     ]
     assert history == original
+
+
+@pytest.mark.parametrize("persisted", [False, True], ids=["live", "resumed"])
+@pytest.mark.parametrize(
+    "destination", ["anthropic", "codex", "deepseek", "openrouter", "nvidia", "ollama"]
+)
+def test_gemini_thought_signature_stays_out_of_foreign_requests(
+    tmp_path, destination, persisted
+):
+    history = _tool_history("gemini")
+    if persisted:
+        history = _resume(tmp_path, history)
+
+    if destination == "anthropic":
+        request = AnthropicProvider(api_key="test", model="test")._convert_messages(
+            history
+        )
+    elif destination == "codex":
+        request = _codex()._convert_messages_to_responses_input(history)
+    elif destination == "ollama":
+        request = OllamaProvider(
+            base_url="https://example.invalid", model="test"
+        )._convert_messages_to_chat(history)
+    else:
+        cls = {
+            "deepseek": DeepSeekProvider,
+            "openrouter": OpenRouterProvider,
+            "nvidia": NvidiaProvider,
+        }[destination]
+        request = cls(
+            api_key="test", base_url="https://example.invalid", model="test"
+        )._convert_messages(history)
+
+    serialized = json.dumps(request, default=str)
+    assert "thought_signature" not in serialized
+    assert GEMINI_SIGNATURE not in serialized
+
+
+def test_gemini_replays_its_own_signature_after_resume(tmp_path):
+    history = _resume(tmp_path, _tool_history("gemini"))
+
+    contents = GeminiProvider(api_key="test", model="test")._convert_messages(history)
+
+    signatures = [
+        part.thought_signature for part in contents[1].parts if part.function_call
+    ]
+    assert signatures == [b"gemini-opaque-signature", None]
 
 
 @pytest.mark.asyncio

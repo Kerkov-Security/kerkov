@@ -42,7 +42,11 @@ from rich.text import Text
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.token_tracker import TokenTracker
-from kerkov.core.approval_types import RULE_DENIAL_MESSAGE, ToolApprovalResult
+from kerkov.core.approval_types import (
+    RULE_DENIAL_MESSAGE,
+    ToolApprovalResult,
+    authorizing_followups,
+)
 from kerkov.core.cancellable_task import (
     InterruptedByUser,
     InterruptHandle,
@@ -749,6 +753,15 @@ class ApprovalStrategy(ABC):
     async def approve(self, tool: BaseTool, params: dict) -> ToolApprovalResult:
         pass
 
+    def permits_unprompted(self, tool: BaseTool, params: dict) -> bool:
+        """Whether the live policy approves a call with nobody asked.
+
+        A running tool checks the further calls its own call leads to here, such
+        as a redirect hop. Refusing is the safe default: the model can still
+        make that call itself and have it approved.
+        """
+        return False
+
 
 class InteractiveApproval(ApprovalStrategy):
     """Master strategy: defer to the CLI approval helper + current mode."""
@@ -766,6 +779,9 @@ class InteractiveApproval(ApprovalStrategy):
             tool, params, self._mode_manager.current
         )
 
+    def permits_unprompted(self, tool: BaseTool, params: dict) -> bool:
+        return self._helper.permits_unprompted(tool, params, self._mode_manager.current)
+
 
 class WhitelistAutoApproval(ApprovalStrategy):
     """Agent strategy: a tool that reaches the loop is already whitelisted.
@@ -776,6 +792,9 @@ class WhitelistAutoApproval(ApprovalStrategy):
 
     async def approve(self, tool: BaseTool, params: dict) -> ToolApprovalResult:
         return ToolApprovalResult(approved=True)
+
+    def permits_unprompted(self, tool: BaseTool, params: dict) -> bool:
+        return True
 
 
 @dataclass
@@ -871,14 +890,7 @@ class ConversationEngine:
                     response = await self._complete(session)
                 except InterruptedByUser as e:
                     outcome = "cancelled"
-                    partial = getattr(e, "partial_text", "") or ""
-                    if partial.strip():
-                        # Text the user already watched stream in must not vanish
-                        # from history — record it as an explicitly partial turn.
-                        self._append(
-                            session,
-                            Message(role="assistant", content=partial, partial=True),
-                        )
+                    self._record_partial(session, e.partial_text)
                     session.output.info(INTERRUPTED_NOTICE)
                     if session.interrupt_ends_turn:
                         # Leave the handle set: the caller reads it to tell a
@@ -1041,6 +1053,11 @@ class ConversationEngine:
         except InterruptedByUser as e:
             if streamed_parts:
                 e.partial_text = "".join(streamed_parts)
+            raise
+        except Exception:
+            # A stream that errors or is cut short has already shown its text;
+            # keep it partial so it is neither lost nor mistaken for an answer.
+            self._record_partial(session, "".join(streamed_parts))
             raise
         finally:
             if on_delta is not None:
@@ -1265,7 +1282,10 @@ class ConversationEngine:
         async def execute() -> ToolResult:
             # Stop can arrive before the scheduled execution gets its first turn.
             check_stop()
-            return await tool.execute(params, call_id=tool_call.call_id)
+            with authorizing_followups(
+                lambda followup: approval.permits_unprompted(tool, followup)
+            ):
+                return await tool.execute(params, call_id=tool_call.call_id)
 
         check_stop()
         output.tool_pending_approval(tool.name, params)
@@ -1514,6 +1534,11 @@ class ConversationEngine:
         tools = {tool.name for tool in session.tools}
         return "ledger" in tools and not tools.isdisjoint(CONNECTION_OBSERVATION_TOOLS)
 
+    def _record_partial(self, session: LoopSession, text: str) -> None:
+        """Record assistant text the operator already watched stream in."""
+        if text.strip():
+            self._append(session, Message(role="assistant", content=text, partial=True))
+
     def _append(self, session: LoopSession, msg: Message) -> None:
         """Append a message to history and (if present) the engagement store."""
         if session.context_only:
@@ -1542,13 +1567,17 @@ class ConversationEngine:
                     session.output.cache_miss(dropped)
 
     def _update_engagement_summary(self, session: LoopSession) -> None:
-        """Set the engagement summary to the first user message (truncated)."""
-        if session.engagement_store is None:
+        """Title an untitled engagement with its first visible user message.
+
+        Once set the title is kept, so compaction dropping that message cannot
+        retitle the engagement, and hidden workflow prompts never title it.
+        """
+        store = session.engagement_store
+        if store is None or store.summary:
             return
         for msg in session.history:
-            if msg.role == "user":
-                summary = msg.content[:80].replace("\n", " ")
-                session.engagement_store.update_summary(summary)
+            if msg.role == "user" and not msg.context_only:
+                store.update_summary(msg.content[:80].replace("\n", " "))
                 return
 
     async def _check_compaction(self, session: LoopSession) -> None:
@@ -1587,6 +1616,7 @@ class ConversationEngine:
             return
 
         if session.engagement_store is not None:
+            self._update_engagement_summary(session)
             session.engagement_store.override_engagement_messages(updated_history)
         session.history[:] = updated_history
         session.compaction_warning_shown = False

@@ -302,6 +302,30 @@ class ConversationTurnTest(unittest.TestCase):
 
         _run([], body)
 
+    def test_lab_commands_stay_local_and_forwarding_details_are_transient(self):
+        async def body(app, host, pilot):
+            host.config = host.config.model_copy(
+                update={"kb_enabled": True, "execution_enabled": True}
+            )
+            host.get_resource_ledger(create=True)
+            host.labs.change = AsyncMock()
+            host.labs.status = AsyncMock(return_value=[])
+            await host.submit("/lab connect 3 8080")
+            host.labs.change.assert_awaited_once_with(
+                host._knowledge_base, "connect", 3, port=8080
+            )
+            provider = host.provder_manager.provider
+            self.assertFalse(provider.requests)
+            route = "10.32.0.3:8080 via 127.0.0.1:51001"
+            with patch.object(host.labs.connections, "prompts", return_value=[route]):
+                await host.submit("hello")
+            self.assertIn(route, str(provider.requests[0]))
+            self.assertNotIn(route, str(host.conversation_history))
+            await host.submit("again")
+            self.assertNotIn(route, str(provider.requests[1]))
+
+        _run([LLMResponse(content="Hi.", model="m")] * 2, body)
+
     def test_slash_command_output_lands_as_notice_rows(self):
         async def body(app, host, pilot):
             await pilot.press(*"/approval", "enter")
@@ -926,6 +950,17 @@ def _create_mock_mcp(*states: str) -> MagicMock:
         MagicMock(key=f"s{index}", state=state) for index, state in enumerate(states)
     ]
     return mcp
+
+
+def test_release_notice_is_visible_on_home_and_clears_with_startup_notices() -> None:
+    with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+        host = _create_mock_host(Path(tmp), [])
+        with patch("kerkov.tui.runtime.host.start_update_check") as check:
+            asyncio.run(host.start())
+        check.call_args.args[1]("Install kerkov[web]")
+        assert str(host.store.rows[-1].body) == "Install kerkov[web]"
+        host.show_composed_message("hello")
+        assert not any(isinstance(row, NoticeRow) for row in host.store.rows)
 
 
 class McpStartupNoticeTest(unittest.TestCase):

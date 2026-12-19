@@ -11,6 +11,7 @@ fetched through getters per call.
 """
 
 import json
+import sqlite3
 from typing import Any, Callable, Dict, Optional, Type
 
 from pydantic import Field, ValidationInfo, field_validator
@@ -186,7 +187,8 @@ class LedgerTool(BaseTool):
                 "exact-address host/service records, findings, connections and evidence links. "
                 "Follow next_offset with offset until it is null; pages retain the profile's "
                 "section counts and truncation indicators. Omitted text is available via list. "
-                "For URL or repository findings use the complete URL/path in host. "
+                "For URL findings use the tested endpoint in host; an origin-only "
+                "target profile includes findings on that origin. Repository paths match exactly. "
                 "Profiles do not inherit findings from neighboring resources. "
                 "op='list' returns the current ledger. "
                 "op='remove' retracts an entry by id when a fact turns out wrong. "
@@ -251,10 +253,19 @@ class LedgerTool(BaseTool):
                 ),
             )
 
-        if toolParams.op == "add":
-            return await self._add(ledger, toolParams)
-        if toolParams.op == "remove":
-            return await self._remove(ledger, toolParams)
+        try:
+            if toolParams.op == "add":
+                return await self._add(ledger, toolParams)
+            if toolParams.op == "remove":
+                return await self._remove(ledger, toolParams)
+        except ValueError as exc:
+            return ToolResult(success=False, output="", error=str(exc))
+        except sqlite3.IntegrityError:
+            return ToolResult(
+                success=False,
+                output="",
+                error="This change conflicts with an existing ledger entry. Check the ledger before retrying.",
+            )
         if toolParams.op == "graph":
             return await self._graph(ledger, toolParams.offset)
         if toolParams.op == "profile":
@@ -375,49 +386,44 @@ class LedgerTool(BaseTool):
     ) -> ToolResult:
         assert params.section is not None and params.entry is not None
         engagement_id = self._engagement_id_getter() or ledger._kb.root_engagement_id
-        try:
-            if params.section is LedgerSection.CONNECTIONS:
-                result = await ledger.add_connection(
-                    params.entry, artifact_ref=params.artifact_ref
+        if params.section is LedgerSection.CONNECTIONS:
+            result = await ledger.add_connection(
+                params.entry, artifact_ref=params.artifact_ref
+            )
+            entry_id = result.entry_id
+            if result.outcome == "observation_retained":
+                return ToolResult(
+                    success=True,
+                    output=(
+                        f"Kept observed connection #{entry_id} and its evidence. "
+                        "The declaration and its note were not stored."
+                    ),
+                    metadata={
+                        "entry_id": entry_id,
+                        "section": params.section.value,
+                        "outcome": result.outcome,
+                    },
                 )
-                entry_id = result.entry_id
-                if result.outcome == "observation_retained":
-                    return ToolResult(
-                        success=True,
-                        output=(
-                            f"Kept observed connection #{entry_id} and its evidence. "
-                            "The declaration and its note were not stored."
-                        ),
-                        metadata={
-                            "entry_id": entry_id,
-                            "section": params.section.value,
-                            "outcome": result.outcome,
-                        },
-                    )
-                if result.outcome == "stale_observation_retained":
-                    return ToolResult(
-                        success=True,
-                        output=(
-                            f"Kept newer observed connection #{entry_id} and its evidence. "
-                            "The older observation was not stored."
-                        ),
-                        metadata={
-                            "entry_id": entry_id,
-                            "section": params.section.value,
-                            "outcome": result.outcome,
-                        },
-                    )
-            else:
-                entry_id = await ledger.add(
-                    params.section,
-                    params.entry,
-                    engagement_id=engagement_id,
-                    artifact_ref=params.artifact_ref,
+            if result.outcome == "stale_observation_retained":
+                return ToolResult(
+                    success=True,
+                    output=(
+                        f"Kept newer observed connection #{entry_id} and its evidence. "
+                        "The older observation was not stored."
+                    ),
+                    metadata={
+                        "entry_id": entry_id,
+                        "section": params.section.value,
+                        "outcome": result.outcome,
+                    },
                 )
-        except ValueError as exc:
-            if params.section is not LedgerSection.CONNECTIONS:
-                raise
-            return ToolResult(success=False, output="", error=str(exc))
+        else:
+            entry_id = await ledger.add(
+                params.section,
+                params.entry,
+                engagement_id=engagement_id,
+                artifact_ref=params.artifact_ref,
+            )
         return ToolResult(
             success=True,
             output=f"Recorded to {params.section.value} ledger as entry #{entry_id}.",

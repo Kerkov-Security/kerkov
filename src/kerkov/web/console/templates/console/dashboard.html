@@ -7,7 +7,7 @@
     <title>Kerkov Web Console</title>
     <link rel="icon" type="image/png" href="{% static 'console/brand/favicon.png' %}">
     <script src="{% static 'console/theme.js' %}?v=2"></script>
-    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=14">
+    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=15">
     <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=1">
     <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=4">
@@ -21,7 +21,7 @@
     <script src="{% static 'console/compliance-fixes.js' %}?v=1" defer></script>
     <script src="{% static 'console/host-compliance.js' %}?v=30" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
-    <script src="{% static 'console/inventory.js' %}?v=17" defer></script>
+    <script src="{% static 'console/inventory.js' %}?v=20" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=4" defer></script>
     <script src="{% static 'console/providers.js' %}?v=2" defer></script>
     <script src="{% static 'console/network-map.js' %}?v=8" defer></script>
@@ -34,11 +34,13 @@
     <script src="{% static 'console/browser.js' %}?v=4" defer></script>
     <script src="{% static 'console/command-suggestions.js' %}?v=3" defer></script>
     <script src="{% static 'console/htb.js' %}?v=2" defer></script>
-    <link rel="stylesheet" href="{% static 'console/proving-ground.css' %}?v=2">
-    <script src="{% static 'console/proving-ground.js' %}?v=1" defer></script>
+    <link rel="stylesheet" href="{% static 'console/proving-ground.css' %}?v=10">
+    <script src="{% static 'console/lab-controls.js' %}?v=9" defer></script>
+    <script src="{% static 'console/proving-ground.js' %}?v=8" defer></script>
     <link rel="stylesheet" href="{% static 'console/mcp.css' %}?v=2">
-    <script src="{% static 'console/mcp.js' %}?v=3" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=43" defer></script>
+    <script src="{% static 'console/mcp.js' %}?v=4" defer></script>
+    <script src="{% static 'console/elicitation.js' %}?v=1" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=48" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -165,7 +167,7 @@
           <section id="proving-ground-view" class="workflow-view" role="tabpanel" aria-labelledby="proving-ground-tab" hidden>
             <header class="workflow-heading">
               <h2 class="view-title">Proving Ground</h2>
-              <p>Browse practice environments or add a local lab. Track progress and notes for this engagement.</p>
+              <p>Set up a private lab from a catalog or add one you already run.</p>
             </header>
             {% include "console/proving-ground.html" %}
             <div class="workflow-links">
@@ -456,6 +458,10 @@
           <div id="conversation-view" class="conversation-view" role="tabpanel" aria-labelledby="conversation-tab">
             <div class="console-grid">
               <section class="conversation" aria-label="Conversation">
+                <div class="update-notice" id="update-notice" hidden>
+                  <span role="status"></span>
+                  <button type="button" class="inventory-link" aria-label="Dismiss update notice">Dismiss</button>
+                </div>
                 <div class="message-stream" id="message-stream" role="log" aria-live="polite" aria-relevant="additions text" tabindex="0" aria-label="Conversation and tool activity">
                   <section class="welcome-state" id="welcome-state" aria-labelledby="welcome-title">
                     {% include "console/welcome-art.html" %}

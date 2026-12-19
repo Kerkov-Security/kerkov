@@ -34,6 +34,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.mcp.config import resolve_config_path
+from kerkov.core.mcp.elicitation import answered_by
 from kerkov.core.mcp.manager import McpManager
 from kerkov.core.process.session_registry import SessionRegistry
 from kerkov.core.process.supervisor import ProcessSupervisor
@@ -62,6 +63,7 @@ from kerkov.core.session.verbosity_prompts import (
     VERBOSITY_PROMPTS,
     apply_verbosity_to_system_prompt,
 )
+from kerkov.core.update_check import start_update_check
 from kerkov.core.workflows.compliance import ComplianceRun
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_notice
 from kerkov.models.basic_models import Message, ToolCall
@@ -84,9 +86,11 @@ from kerkov.web.runtime.compliance import (
     compliance_readiness,
     recommend_for_host,
 )
+from kerkov.web.runtime.elicitation import WebElicitor
 from kerkov.web.runtime.engagements import WebEngagements
 from kerkov.web.runtime.events import CommandReplyBus, WebEventBus, WorkflowEventBus
 from kerkov.web.runtime.inventory import WebInventory
+from kerkov.web.runtime.lab_controls import LabControls
 from kerkov.web.runtime.mcp import (
     apply_tool_changes,
     expand_prompt_command,
@@ -151,6 +155,7 @@ class WebKerkovSession:
         self.conversation_history: list[Message] = []
         self._provider_override = provider
         self._closed = False
+        self._update_check: asyncio.Task[None] | None = None
         self._cleanup: Optional["asyncio.Future[None]"] = None
         self._agent_events_enabled = True
         self._agent_snapshots: dict[str, dict[str, Any]] = {}
@@ -242,6 +247,7 @@ class WebKerkovSession:
             )
 
         self.approvals = WebApprovalController(bus)
+        self.elicitations = WebElicitor(bus)
         self.approval_strategy = WebApprovalStrategy(
             bus=bus,
             controller=self.approvals,
@@ -252,6 +258,7 @@ class WebKerkovSession:
         self.engine = ConversationEngine()
         self._lock = asyncio.Lock()
         self.inventory = WebInventory(self)
+        self.lab_controls = LabControls(self)
         self.scripts = WebScripts(self)
         self.providers = WebProviders(self)
         self.agents = WebAgents(self)
@@ -379,6 +386,10 @@ class WebKerkovSession:
             await asyncio.shield(self._cleanup)
             raise
         self._emit_ready(provider_ready=provider_ready, error=error)
+        self._update_check = start_update_check(
+            self.config.update_check,
+            lambda text: self.bus.emit("update.available", {"message": text}),
+        )
 
     async def _initialize_provider(self) -> tuple[bool, Optional[str]]:
         if self._provider_override is not None:
@@ -760,16 +771,20 @@ class WebKerkovSession:
         self.inventory.reset()
         self.scripts.reset()
         self.browser.reset()
+        self.elicitations.cancel_all(reason="The engagement was closed.")
         if self.mcp is not None:
             # Connections persist across engagements; only in-flight calls stop.
             self.mcp.cancel_inflight()
         try:
+            await self.lab_controls.close()
             await self._reset_agents()
             await self.inventory.settle()
             await self.scripts.settle()
             self.engagements.reset()
             self.engagement_store.detach()
         finally:
+            for tool in self._master_tools_snapshot:
+                tool.reset_engagement_state()
             try:
                 await self.browser.close(reopen=not self._closed)
             finally:
@@ -778,12 +793,16 @@ class WebKerkovSession:
 
     def close(self) -> None:
         self._closed = True
+        if self._update_check is not None:
+            self._update_check.cancel()
+        self.lab_controls.cancel()
         self.providers.codex_login.cancel()
         self.browser.reset(notify=False)
         self.credentials.clear_session()
         self.engagements.release()
         self.agent_supervisor.unsubscribe(self._agent_listener)
         self.approvals.cancel_all()
+        self.elicitations.close()
         self.agent_supervisor.request_cancel_all()
         self.process_supervisor.cancel_all()
         if self.mcp is not None:
@@ -794,6 +813,7 @@ class WebKerkovSession:
         if not self._closed:
             self.close()
         try:
+            await self.lab_controls.close()
             await self.agent_supervisor.cancel_all()
         finally:
             # No server process may outlive the connection that started it.
@@ -1062,11 +1082,15 @@ class WebKerkovSession:
                 compactor=self.compactor,
                 interrupt=interrupt,
                 interrupt_ends_turn=True,
-                transient_prompts=transient_prompts,
+                transient_prompts=[
+                    *transient_prompts,
+                    *self.lab_controls.connections.prompts(),
+                ],
                 compaction_warning_shown=self.compaction_warning_shown,
                 context_only=workflow_bus is not None,
             )
-            await self.engine.run_loop(session)
+            with answered_by(self.elicitations):
+                await self.engine.run_loop(session)
             self.compaction_warning_shown = session.compaction_warning_shown
         finally:
             if token is not None:

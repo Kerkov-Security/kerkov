@@ -1490,7 +1490,7 @@ wheels = [
 
 [[package]]
 name = "kerkov"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
@@ -1505,6 +1505,7 @@ dependencies = [
     { name = "jsonschema" },
     { name = "keyring" },
     { name = "lxml" },
+    { name = "mcp" },
     { name = "openai" },
     { name = "playwright" },
     { name = "prompt-toolkit" },
@@ -1547,9 +1548,6 @@ docs = [
     { name = "mkdocs-git-revision-date-localized-plugin" },
     { name = "mkdocs-material" },
     { name = "pymdown-extensions" },
-]
-mcp = [
-    { name = "mcp" },
 ]
 security = [
     { name = "cryptography" },
@@ -1594,7 +1592,7 @@ requires-dist = [
     { name = "keyring", specifier = ">=25.0.0" },
     { name = "lxml", specifier = ">=4.9.0" },
     { name = "markdown-it-py", marker = "extra == 'web'", specifier = ">=3.0.0" },
-    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3,<3" },
+    { name = "mcp", specifier = ">=2.3,<3" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6,<2.0" },
     { name = "mkdocs-git-revision-date-localized-plugin", marker = "extra == 'docs'", specifier = ">=1.2,<2.0" },
     { name = "mkdocs-material", marker = "extra == 'docs'", specifier = ">=9.5,<10.0" },

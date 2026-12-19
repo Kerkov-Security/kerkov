@@ -20,6 +20,7 @@ All paths are defaults; the environment variables in parentheses override them.
 | Session logs | `~/.kerkov/logs/kerkov_<timestamp>.log`, newest 20 kept (`KERKOV_LOGGING_DIR`) |
 | MCP server stderr | `~/.kerkov/logs/mcp/<server>.log` (`KERKOV_LOGGING_DIR`) |
 | CVE cache | `~/.kerkov/cache/intel` (`INTEL_CACHE_DIR`) |
+| Release check time and latest stable version | `~/.kerkov/cache/update-check.json` |
 | Approval overrides | `~/.kerkov/approvals.yaml` (`USER_APPROVALS_PATH`) |
 | OpenGrep binary | `~/.kerkov/tools/opengrep/` |
 | Managed SearXNG config | `~/.kerkov/searxng/` |
@@ -67,6 +68,19 @@ easy to forget when a page says "nothing leaves the machine" about storage.
 
 ## Other outbound traffic
 
+Installed interactive sessions wait 24 hours after a successful or failed
+update check before checking again. If the session closes and cancels the
+check, the next session can retry immediately. The CLI, TUI and web console
+share the result. The request goes to
+`https://api.github.com/repos/Kerkov-Security/kerkov/releases/latest`.
+The request respects HTTPS proxy settings. GitHub sees the connecting IP
+address. Kerkov sends GitHub no credentials, installed version or engagement
+data. The notice shows an upgrade command. Kerkov never
+downloads or installs an update automatically.
+
+To prevent this request, set `UPDATE_CHECK=false` in the process environment
+before starting Kerkov. Source checkouts, `--message` and piped runs skip it.
+
 Kerkov also contacts the network when you use these features.
 
 - **`web_search`** sends your query to Tavily (the commercial API) or to the
@@ -77,6 +91,11 @@ Kerkov also contacts the network when you use these features.
   to `www.vulnhub.com` from the terminal or the web server. For Vulhub
   container labs, the server fetches the public index from
   `raw.githubusercontent.com` and keeps search terms on the Kerkov server.
+- **Lab setup** downloads eligible VM archives from `download.vulnhub.com`.
+  For container labs, Kerkov fetches the public manifest from
+  `raw.githubusercontent.com` and pulls the image from Docker Hub. Setup,
+  Start and Connect can also pull a digest-pinned BusyBox image when local
+  forwarding is needed.
 - **Docker image pulls** happen the first time Kerkov manages OWASP ZAP or
   SearXNG.
 - **`kerkov setup opengrep`** downloads the OpenGrep release from GitHub (and
@@ -90,6 +109,24 @@ such code in the source. It goes one step further for its bundled scanner: a
 sets `SEMGREP_SEND_METRICS=off` and `SEMGREP_ENABLE_VERSION_CHECK=0`, so
 OpenGrep does not phone home either. Outbound traffic is limited to the provider
 conversation and the actions listed above.
+
+## Proving Ground
+
+The engagement database stores private machine IDs and ownership records.
+The lab name and IP appear in inventory. Current endpoints enter model
+context and may appear in tool calls and conversation history. VirtualBox
+stores cloned disks under `~/.kerkov/labs/`. Downloads and extraction use
+temporary storage. Docker manages its own image cache and volumes.
+
+Host-only guests can reach services listening on the host adapter. Restrict
+those services and keep network sharing disabled. For Docker labs without
+a direct route, Kerkov binds forwards to `127.0.0.1`. Other local processes
+can use them. Each connection uses a temporary read-only helper in the
+container's network namespace with no host mounts or Docker logging.
+It connects to the container's loopback, so the service must listen there
+or on all interfaces. Each lab supports eight concurrent connections of up
+to five minutes each. Closing the session closes its forwards and leaves
+the lab running. Remove unwanted labs before retiring their engagement.
 
 ## The web console
 

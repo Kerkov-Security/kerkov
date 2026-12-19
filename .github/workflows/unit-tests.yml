@@ -29,7 +29,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --locked --extra dev --extra test --extra web --extra automation --extra mcp
+        run: uv sync --locked --extra dev --extra test --extra web --extra automation
 
       - name: Install Chromium for browser tests
         run: uv run python -m playwright install --with-deps chromium

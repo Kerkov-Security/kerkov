@@ -18,7 +18,7 @@ server processes from outliving it. The operator-facing page is
 
 The adapter lives under `tools/` so the approval-scope coverage test, which walks
 `kerkov.tools`, checks it. The SDK is imported only inside the connection layer,
-so the adapter module imports and is tested without the `mcp` extra.
+so startup does not pay for the import unless a server is enabled.
 
 ## Approval and trust
 
@@ -83,6 +83,12 @@ on POSIX, a Job Object on Windows. On shutdown it closes stdin, waits, and then
 kills the whole tree, so `npx`-style shims do not leave children behind.
 `core/process/` is not used: its adapters are PTY-based, and a PTY would corrupt
 the JSON-RPC byte stream.
+
+`stdio_client` does not expose the process it spawns, so
+`connection._capture_stdio_pids` wraps the SDK's private
+`_create_platform_compatible_process` and reads the PID there, attributed through
+a context variable the holder task sets. An SDK release that moves the function
+costs only the PID; `tests/core/mcp/stdio_pid_test.py` fails when it does.
 
 The child gets the SDK's minimal inherited environment (`PATH`, home and user
 variables, and on Windows the system directories) plus that server's own `env`,
@@ -264,8 +270,9 @@ Running agents keep the tool objects they were built with.
 `core/mcp/elicitation.py` gives each client an `elicitation_callback` unless the
 server sets `"elicitation": false` (registering one is what advertises the
 capability). The callback looks up an `Elicitor` in a context variable: the CLI
-sets its `CliElicitor` around every interactive turn in `_run_turn`, and a
-`--message` run sets none. That works because a 2026-07-28 server embeds its
+sets its `CliElicitor` around every interactive turn in `_run_turn`, the web
+console sets its socket's `WebElicitor` around the engine loop, and a `--message`
+run sets none. That works because a 2026-07-28 server embeds its
 input request in the call's result, and the SDK drives it inside `call_tool` —
 in the request task `McpConnection.request` creates from the caller's context.
 `AgentRunner` clears the variable at the start of its run, since the supervisor
@@ -273,6 +280,15 @@ starts agents from inside the master's turn and they would otherwise inherit
 the operator's elicitor. With no elicitor the callback returns an error that
 `McpConnection` turns into a message for the model. The answer itself goes only
 to the server.
+
+`WebElicitor` (`web/runtime/elicitation.py`) emits `elicitation.request` and
+waits on a future that `elicitation.response` resolves. Like approval replies it
+bypasses the message lock, which the waiting run holds. Answers are checked
+server-side with the CLI's `answer_field`; a rejected one leaves the request
+open, and no event carries an answer back. Stop and engagement retirement cancel
+open requests, disconnect also refuses later ones, and a call cancelled by its
+timeout withdraws its own. The browser and the server both refuse to open a
+page URL that is not `http` or `https`, since the MCP server chooses it.
 
 ## Resources
 

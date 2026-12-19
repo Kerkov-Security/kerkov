@@ -118,6 +118,9 @@ class BaseTool(ABC):
         finally:
             self._execution_call_id.reset(call_id_token)
 
+    def reset_engagement_state(self) -> None:
+        """Drop in-memory state that must not outlive the current engagement."""
+
     def loggable_params(self, dict_params: Dict[str, Any]) -> Any:
         """What `execute()` logs for a call: names only, as values can be secrets."""
         return sorted(dict_params)

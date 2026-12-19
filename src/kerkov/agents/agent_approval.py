@@ -98,3 +98,8 @@ class SupervisedAgentApproval(ApprovalStrategy):
         finally:
             if self._session.state == AgentState.BLOCKED_ON_INPUT:
                 self._session.set_state(previous)
+
+    def permits_unprompted(self, tool: BaseTool, params: dict) -> bool:
+        if self._deny_rules is not None and self._deny_rules.denies(tool, params):
+            return False
+        return self._gate is None or not self._gate.should_review(self._session)
