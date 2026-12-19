@@ -11,7 +11,7 @@ handles tool calls and usage unchanged. Content deltas are forwarded to
 import json
 from typing import Any, AsyncIterator, Callable, Dict, Optional
 
-from kerkov.providers.base_provider import IncompleteStreamError
+from kerkov.providers.base_provider import IncompleteStreamError, ProviderAPIError
 
 
 def _error_detail(chunk: Dict[str, Any]) -> str:
@@ -50,7 +50,9 @@ async def reconstruct_openai_stream(
         # carrying a top-level `error`; without this the accumulated (truncated)
         # content would be returned as a successful completion.
         if chunk.get("error"):
-            raise ValueError(f"OpenAI-compatible stream error: {_error_detail(chunk)}")
+            raise ProviderAPIError(
+                f"OpenAI-compatible stream error: {_error_detail(chunk)}"
+            )
 
         if chunk.get("model"):
             model = chunk["model"]

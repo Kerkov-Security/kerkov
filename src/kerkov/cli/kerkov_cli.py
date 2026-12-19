@@ -6,6 +6,7 @@ Interactive CLI for Kerkov
 
 import asyncio
 import sys
+import traceback
 from functools import cached_property
 from html import escape as escape_html
 from pathlib import Path
@@ -73,7 +74,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
 )
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
 from kerkov.core.labs import ManagedLabs
-from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.logging.logger_factory import get_logger, session_log_path
 from kerkov.core.mcp.config import resolve_config_path
 from kerkov.core.mcp.elicitation import answered_by
 from kerkov.core.mcp.manager import McpManager
@@ -93,7 +94,17 @@ from kerkov.core.session.verbosity_prompts import (
     apply_verbosity_to_system_prompt,
 )
 from kerkov.models.basic_models import LLMResponse, Message
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import (
+    BaseLLMProvider,
+    ContextOverflowError,
+    IncompleteStreamError,
+    ProviderAPIError,
+    describe_provider_failure,
+)
+from kerkov.providers.codex.provider import (
+    CodexModelNotAvailableError,
+    CodexResponseError,
+)
 from kerkov.routing.measurement import load_token_snapshot
 from kerkov.tools.base_tool import BaseTool
 from kerkov.tools.http_profile_loader import load_http_profiles
@@ -106,6 +117,15 @@ from kerkov.tools.tool_suite import ToolSuite, disabled_tools
 console = Console()
 
 logger = get_logger("KerkovCLI")
+# Failures the provider reported: their message says what went wrong, and a
+# traceback into Kerkov would only bury it.
+_PROVIDER_FAILURES = (
+    ProviderAPIError,
+    ContextOverflowError,
+    IncompleteStreamError,
+    CodexResponseError,
+    CodexModelNotAvailableError,
+)
 
 NON_INTERACTIVE_EXECUTION_PROMPT = """
 NON-INTERACTIVE EXECUTION MODE:
@@ -1056,20 +1076,7 @@ Type `/help` for commands · `/q` to exit
             try:
                 last_response = await self.engine.run_loop(session)
             except Exception as e:
-                logger.error(f"Exception in KerkovCLI turn: {e}")
-                # Through the sink, not the console: a turn that fails while the
-                # user is attached to an agent must not jump the buffer either.
-                self.output_sink.error(f"Error: {escape(str(e))}")
-                from kerkov.providers.codex import (
-                    CodexAccessError,
-                    CodexModelNotAvailableError,
-                )
-
-                if isinstance(e, (CodexAccessError, CodexModelNotAvailableError)):
-                    return
-                import traceback
-
-                self.output_sink.info(escape(traceback.format_exc()))
+                self._report_turn_error(e)
             finally:
                 await self._stop_switcher_watch()
                 self.input_manager.release_raw_mode()
@@ -1078,6 +1085,25 @@ Type `/help` for commands · `/q` to exit
                     self._one_shot_failed = True
 
         self._announce_turn_end(last_response)
+
+    def _report_turn_error(self, error: Exception) -> None:
+        """Show why a turn failed, keeping the traceback in the session log."""
+        expected = isinstance(error, _PROVIDER_FAILURES)
+        if expected:
+            logger.warning(f"Provider failure in KerkovCLI turn: {error}")
+        else:
+            logger.exception(f"Exception in KerkovCLI turn: {error}")
+        # Through the sink, not the console: a turn that fails while the user is
+        # attached to an agent must not jump the buffer either.
+        self.output_sink.error(f"Error: {escape(describe_provider_failure(error))}")
+        log_path = session_log_path()
+        if self.config.log_level == "DEBUG":
+            trace = "".join(traceback.format_exception(error))
+            self.output_sink.info(escape(trace))
+        elif not expected and log_path:
+            self.output_sink.info(
+                f"The traceback is in the session log: {escape(log_path)}"
+            )
 
     def _announce_turn_end(self, last_response: Optional[LLMResponse]) -> None:
         """Surface a turn that ended with no visible text, or left agents running."""

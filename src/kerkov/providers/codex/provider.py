@@ -9,7 +9,12 @@ import httpx
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
-from kerkov.providers.base_provider import BaseLLMProvider, current_conversation_id
+from kerkov.providers.base_provider import (
+    BaseLLMProvider,
+    ProviderAPIError,
+    current_conversation_id,
+    request_credentials,
+)
 from kerkov.providers.codex.auth import (
     CODEX_ORIGINATOR,
     CodexAuthConfig,
@@ -238,7 +243,11 @@ class CodexProvider(BaseLLMProvider):
                         self._raise_access_error(
                             self._backend_error_code(response_body), message
                         )
-                        raise ValueError(message)
+                        raise ProviderAPIError(
+                            message,
+                            status_code=response.status_code,
+                            secrets=request_credentials(response),
+                        )
 
                     async for line in response.aiter_lines():
                         if not line or not line.startswith("data:"):

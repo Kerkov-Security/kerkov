@@ -8,12 +8,24 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import copy
-from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    Optional,
+    Tuple,
+)
 
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.models.basic_models import LLMResponse, Message
 
 if TYPE_CHECKING:
+    import httpx
+
     from kerkov.tools.base_tool import BaseTool
 
 
@@ -102,6 +114,63 @@ class ContextOverflowError(ValueError):
 
 class IncompleteStreamError(ValueError):
     """A streamed response that ended before the provider signalled completion."""
+
+
+_REDACTED = "<redacted>"
+# Shorter values are placeholders such as Ollama's, and replacing them would
+# mangle ordinary words in the message.
+_MIN_REDACTED_SECRET_CHARS = 8
+_URL_USERINFO = re.compile(r"\b([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@]+@")
+_CREDENTIAL_HEADERS = ("authorization", "x-api-key", "api-key")
+
+
+class ProviderAPIError(ValueError):
+    """A provider's failure response; the message is safe to show in the browser.
+
+    Providers echo request keys and URLs back in error bodies, so construction
+    redacts each of `secrets` and the userinfo of every URL in the message.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: Optional[int] = None,
+        secrets: Iterable[str] = (),
+    ) -> None:
+        for secret in secrets:
+            if len(secret) >= _MIN_REDACTED_SECRET_CHARS:
+                message = message.replace(secret, _REDACTED)
+        super().__init__(_URL_USERINFO.sub(r"\1", message))
+        self.status_code = status_code
+
+    @property
+    def hint(self) -> Optional[str]:
+        """What the operator can do about this status, if it suggests something."""
+        status = self.status_code
+        if status in (401, 403):
+            return "Check the provider's API key or sign-in."
+        if status == 429:
+            return "The provider is rate limiting requests; wait and try again."
+        if status is not None and status >= 500:
+            return "The provider reported a server error; try again shortly."
+        return None
+
+
+def describe_provider_failure(error: Exception) -> str:
+    """`error`'s message, then the operator hint of a provider status that has one."""
+    hint = error.hint if isinstance(error, ProviderAPIError) else None
+    return f"{error} {hint}" if hint else str(error)
+
+
+def request_credentials(response: "httpx.Response") -> Tuple[str, ...]:
+    """The credential header values sent with the request `response` answers."""
+    try:
+        headers = response.request.headers
+    except RuntimeError:  # A response built without a request.
+        return ()
+    values = (headers.get(name, "") for name in _CREDENTIAL_HEADERS)
+    return tuple(value.removeprefix("Bearer ").strip() for value in values if value)
 
 
 class BaseLLMProvider(ABC):

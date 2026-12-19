@@ -21,7 +21,7 @@ from kerkov.core.process.supervisor import ProcessSupervisor
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRule, ApprovalRulesEngine
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import BaseLLMProvider, ProviderAPIError
 from kerkov.providers.ollama_provider import OllamaProvider
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tools.browser import BrowserTool
@@ -743,6 +743,28 @@ async def test_streamed_provider_failure_is_visible_and_next_turn_can_run(tmp_pa
         assert "No tool output" in error["payload"]["detail"]
         await session.handle_user_message("try again")
         assert any(event["type"] == "assistant.message" for event in bus.drain_nowait())
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_provider_api_failure_shows_its_message_and_hint(tmp_path):
+    provider = _FakeProvider([])
+    provider.complete = AsyncMock(
+        side_effect=ProviderAPIError("Endpoint API error 401: bad key", status_code=401)
+    )
+    bus = WebEventBus()
+    session = WebKerkovSession(bus, config=_config(tmp_path), provider=provider)
+    await session.initialize()
+    bus.drain_nowait()
+    try:
+        await session.handle_user_message("hello")
+        events = bus.drain_nowait()
+        (error,) = [event for event in events if event["type"] == "provider.error"]
+        detail = error["payload"]["detail"]
+        assert detail.startswith("Endpoint API error 401: bad key ")
+        assert "API key" in detail
+        assert not any(event["type"] == "error" for event in events)
     finally:
         await session.aclose()
 

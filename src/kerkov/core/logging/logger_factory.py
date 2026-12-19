@@ -117,6 +117,11 @@ def _ensure_file_handler() -> None:
     root.addHandler(file_handler)
 
 
+def session_log_path() -> Optional[str]:
+    """This run's session log file, or None when Kerkov runs without one."""
+    return _log_file_path or None
+
+
 def get_logger(
     class_name: str,
     log_level: int = logging.INFO,

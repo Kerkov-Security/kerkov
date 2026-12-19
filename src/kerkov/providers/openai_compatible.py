@@ -16,7 +16,11 @@ import httpx
 
 from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import (
+    BaseLLMProvider,
+    ProviderAPIError,
+    request_credentials,
+)
 from kerkov.providers.model_catalog import (
     ModelCatalogError,
     context_window,
@@ -593,7 +597,11 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         if isinstance(payload, dict):
             error = payload.get("error", {})
             detail = error.get("message", error) if isinstance(error, dict) else error
-        raise ValueError(f"{cls.api_label} API error {response.status_code}: {detail}")
+        raise ProviderAPIError(
+            f"{cls.api_label} API error {response.status_code}: {detail}",
+            status_code=response.status_code,
+            secrets=request_credentials(response),
+        )
 
     @staticmethod
     def _content_to_text(content: Any) -> str:

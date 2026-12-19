@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from kerkov.models.basic_models import Message
+from kerkov.providers.base_provider import ProviderAPIError
 from kerkov.providers.deepseek_provider import DeepSeekProvider
 from kerkov.providers.nvidia_provider import NvidiaProvider
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
@@ -217,6 +218,31 @@ def test_api_errors_name_the_provider(provider: str) -> None:
         ValueError, match=f"^{_LABELS[provider]} API error 401: Invalid API key$"
     ):
         _FACTORIES[provider]()._raise_for_status(error)
+
+
+def test_api_errors_carry_the_status_and_hide_the_sent_key() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        echoed = f"Incorrect API key provided: {request.headers['authorization']}"
+        return httpx.Response(401, json={"error": {"message": echoed}})
+
+    provider = NvidiaProvider(
+        api_key="nvapi-private-key-0123",
+        base_url="https://integrate.api.nvidia.com/v1",
+        model="m",
+    )
+    client_type = httpx.AsyncClient
+    with patch(
+        "kerkov.providers.openai_compatible.httpx.AsyncClient",
+        side_effect=lambda **kwargs: client_type(
+            **kwargs, transport=httpx.MockTransport(respond)
+        ),
+    ):
+        with pytest.raises(ProviderAPIError) as raised:
+            asyncio.run(provider.complete([Message(role="user", content="go")]))
+
+    assert raised.value.status_code == 401
+    assert "nvapi-private-key-0123" not in str(raised.value)
+    assert "<redacted>" in str(raised.value)
 
 
 @pytest.mark.parametrize(
