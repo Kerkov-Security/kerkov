@@ -40,6 +40,7 @@ class LLMResponse(BaseModel):
     usage: Optional[TokenUsage] = None
     tool_calls: Optional[List[ToolCall]] = None
     raw_response: Optional[Any] = None
+    output_limit_reached: bool = False
 
 
 class Message(BaseModel):

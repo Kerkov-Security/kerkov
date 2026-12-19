@@ -81,6 +81,11 @@ async def prepare_history(
             session.token_tracker.record_side_spend(
                 response.usage.prompt_tokens, response.usage.completion_tokens
             )
+        if response.output_limit_reached:
+            raise ProviderSelectionError(
+                "The history summary reached the output token limit. "
+                "Choose a larger-context model or start a new conversation."
+            )
         if not response.content.strip():
             raise ProviderSelectionError(
                 "The current provider returned an empty history summary. Try again."

@@ -82,6 +82,8 @@ class OllamaProvider(BaseLLMProvider):
         options: Dict[str, Any] = {"num_ctx": await self.get_max_context_tokens()}
         if temperature is not None:
             options["temperature"] = temperature
+        if max_tokens is not None:
+            options["num_predict"] = max_tokens
 
         streaming = on_delta is not None
         payload: Dict[str, Any] = {
@@ -170,6 +172,7 @@ class OllamaProvider(BaseLLMProvider):
             model=self.model,
             usage=usage,
             tool_calls=tool_calls,
+            output_limit_reached=data.get("done_reason") == "length",
             raw_response=(
                 {**data, "output": [{"role": "assistant", **message}]}
                 if message

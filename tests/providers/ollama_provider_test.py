@@ -292,7 +292,37 @@ def test_chat_sends_every_tool_and_refuses_silent_truncation(monkeypatch, stream
         tool.name for tool in tools
     ]
     assert payload["options"]["num_ctx"] == 32768
+    assert "num_predict" not in payload["options"]
     assert payload["truncate"] is False
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_chat_forwards_the_output_budget(monkeypatch, streaming):
+    payloads = _mock_chat_server(monkeypatch, model_window=8192)
+    provider = OllamaProvider("http://localhost:11434", "m")
+
+    _complete(provider, streaming=streaming, max_tokens=37, temperature=0.0)
+
+    assert payloads[0]["options"] == {
+        "num_ctx": 8192,
+        "num_predict": 37,
+        "temperature": 0.0,
+    }
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("reason", ["length", "stop"])
+def test_output_limit_is_reported_without_losing_chat_text(
+    monkeypatch, streaming, reason
+):
+    chat = httpx.Response(200, json={**_REPLY, "done_reason": reason})
+    _mock_chat_server(monkeypatch, chat=chat)
+    provider = OllamaProvider("http://localhost:11434", "m")
+
+    response = _complete(provider, streaming=streaming, max_tokens=37)
+
+    assert response.content == "ok"
+    assert response.output_limit_reached is (reason == "length")
 
 
 @pytest.mark.parametrize(
