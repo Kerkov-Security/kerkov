@@ -131,7 +131,8 @@ async def test_catalog_reports_only_configured_flags_and_canonical_active(
         "custom": False,
     }
     assert all(
-        set(row) == {"id", "label", "configured", "any_model"} for row in payload["providers"]
+        set(row) == {"id", "label", "configured", "any_model"}
+        for row in payload["providers"]
     )
     assert "private-test" not in str(event)
     build.assert_not_called()
