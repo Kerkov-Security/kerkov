@@ -709,3 +709,54 @@ def test_unlisted_model_can_be_typed_only_for_a_custom_endpoint(
     models(page, ["claude-existing"])
     page.locator("#provider-model-search").fill("not-listed")
     expect(page.locator(".provider-model-option")).to_have_count(0)
+
+
+def test_selection_names_a_newly_set_up_endpoint_before_switching(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    old = {"label": "Custom (old.example)", "endpoint": "https://old.example/v1"}
+    new = {"label": "Custom (new.example)", "endpoint": "https://new.example/v1"}
+    active = {"provider": "custom", "model": "my-m", **old}
+    custom = {**CUSTOM, "configured": True, "any_model": True}
+    catalog(page, providers=[*PROVIDERS, {**custom, **old}], active=active)
+    open_picker(page)
+    page.locator("#provider-manage").click()
+    settings(page, [*PROVIDERS, {**custom, **old}])
+    page.locator("#provider-settings-select").select_option("custom")
+    page.locator("#provider-base-url").fill("https://new.example/v1")
+    page.locator("#provider-endpoint-model").fill("my-m")
+    page.locator("#provider-save").click()
+    result(
+        page,
+        "configure",
+        persisted=True,
+        base_url="https://new.example/v1",
+        selected_model="my-m",
+        context_tokens=64000,
+        has_key=False,
+        label=new["label"],
+    )
+    request = last_request(page, "provider.catalog")
+    emit(
+        page,
+        "provider.catalog",
+        {
+            "request_id": request["request_id"],
+            "providers": [*PROVIDERS, {**custom, **new}],
+            "active": active,
+        },
+    )
+    models(page, ["my-m"], selected="my-m")
+    page.locator("#provider-settings-back").click()
+
+    expect(page.locator("#provider-picker-label")).to_have_text(
+        "Custom (old.example) / my-m"
+    )
+    expect(page.locator("#provider-selection")).to_have_text(
+        "Custom (new.example) / my-m"
+    )
+    expect(model_option(page, "my-m").locator(".provider-model-active")).to_have_count(
+        0
+    )
+    expect(page.locator("#provider-apply")).to_be_enabled()

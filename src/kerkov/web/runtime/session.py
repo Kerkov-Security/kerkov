@@ -97,7 +97,7 @@ from kerkov.web.runtime.mcp import (
 )
 from kerkov.web.runtime.output import WebOutputSink
 from kerkov.web.runtime.projects import ProjectPreparationRequest
-from kerkov.web.runtime.providers import WebProviders
+from kerkov.web.runtime.providers import WebProviders, provider_endpoint
 from kerkov.web.runtime.scripts import WebScripts
 from kerkov.web.runtime.workflows import run_workflow_command
 
@@ -1222,6 +1222,7 @@ class WebKerkovSession:
                     {
                         **provider.get_model_info(),
                         "label": active_provider_label(provider),
+                        "endpoint": provider_endpoint(provider),
                     }
                     if provider
                     else None

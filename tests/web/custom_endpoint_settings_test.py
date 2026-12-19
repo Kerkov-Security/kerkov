@@ -113,6 +113,7 @@ async def test_setup_without_a_catalog_saves_selects_and_labels_the_endpoint(
     assert (row["context_tokens"], row["has_key"]) == (200_000, True)
     listed = _custom_row(await request(session, "catalog"))
     assert listed["label"] == "Custom (api.example.com)"
+    assert listed["endpoint"] == _URL
     assert listed["configured"] is True
 
     switched = await request(session, "switch", provider="custom", model="typed-model")
@@ -120,6 +121,7 @@ async def test_setup_without_a_catalog_saves_selects_and_labels_the_endpoint(
         "provider": "custom",
         "model": "typed-model",
         "label": "Custom (api.example.com)",
+        "endpoint": _URL,
     }
     assert session.provider is not None
     assert await session.provider.get_max_context_tokens() == 200_000

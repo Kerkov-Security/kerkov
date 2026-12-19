@@ -371,7 +371,7 @@ class ProviderSettings {
     this.el("provider-default").disabled = !this.canDefault();
     this.text("provider-default", this.pending?.operation === "default" ? "Saving…" : "Save as default");
     const selection = this.defaultSelection;
-    this.text("provider-default-summary", selection?.provider && selection?.model ? `Default: ${this.panel.label(selection.provider)} / ${selection.model}` : "Save a default model from the model picker.");
+    this.text("provider-default-summary", selection?.provider && selection?.model ? `Default: ${this.panel.catalogLabel(selection.provider)} / ${selection.model}` : "Save a default model from the model picker.");
     this.text("provider-settings-status", this.settingsRequest ? "Loading provider settings…" : this.pending?.waiting && this.panel.connected ? this.notice : this.panel.blockedReason || this.notice);
     this.text("provider-settings-error", this.error);
     this.el("provider-settings-error").hidden = !this.error;

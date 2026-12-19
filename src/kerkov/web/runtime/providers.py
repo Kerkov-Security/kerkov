@@ -13,7 +13,7 @@ from kerkov.core.credentials import CredentialSpec, provider_credential_spec
 from kerkov.core.custom_endpoint import CUSTOM_PROVIDER, custom_credential_spec
 from kerkov.models.basic_models import Message
 from kerkov.providers import create_provider_from_name, list_providers
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import BaseLLMProvider, provider_name
 from kerkov.providers.codex.auth import (
     CodexTokenManager,
     load_codex_state,
@@ -76,6 +76,18 @@ def credential_spec(
         return custom_credential_spec(config.custom_base_url)
     except ValueError:
         return None
+
+
+def endpoint_url(provider_id: str, base_url: Optional[str]) -> Optional[str]:
+    """The URL that tells two custom endpoints apart; None for other providers."""
+    if provider_id != CUSTOM_PROVIDER or not base_url:
+        return None
+    return base_url.rstrip("/")
+
+
+def provider_endpoint(provider: BaseLLMProvider) -> Optional[str]:
+    """The URL a running custom provider talks to, or None."""
+    return endpoint_url(provider_name(provider), getattr(provider, "base_url", None))
 
 
 def accepts_any_model(candidate: BaseLLMProvider) -> bool:
@@ -183,6 +195,7 @@ class WebProviders:
             "provider": canonical,
             "model": provider.model,
             "label": active_provider_label(provider),
+            "endpoint": provider_endpoint(provider),
         }
 
     async def handle(
@@ -304,6 +317,7 @@ class WebProviders:
             {
                 "id": provider_id,
                 "label": provider_label(provider_id, config.custom_base_url),
+                "endpoint": endpoint_url(provider_id, config.custom_base_url),
                 "configured": self._configured(provider_id, config),
                 "any_model": provider_id == CUSTOM_PROVIDER,
             }
@@ -531,6 +545,7 @@ class WebProviders:
                             "provider": provider_id,
                             "model": model,
                             "label": active_provider_label(candidate),
+                            "endpoint": provider_endpoint(candidate),
                         },
                         "provider": provider_info,
                         "provider_ready": True,
