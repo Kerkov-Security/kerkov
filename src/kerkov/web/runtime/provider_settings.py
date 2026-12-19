@@ -111,10 +111,14 @@ def _custom_settings(content: dict[str, Any]) -> dict[str, Any]:
         raise ProviderSelectionError(
             "Enter the context window as a whole number of tokens."
         )
+    caches_prompt_prefix = content.get("caches_prompt_prefix", False)
+    if type(caches_prompt_prefix) is not bool:
+        raise ProviderSelectionError("Invalid prompt caching choice.")
     return {
         "custom_base_url": base_url,
         "default_custom_model": model,
         "custom_context_tokens": context_tokens,
+        "custom_caches_prompt_prefix": caches_prompt_prefix,
     }
 
 
@@ -186,7 +190,7 @@ class WebProviderSettings:
             return
         allowed = {"type", "request_id", "provider", "api_key", "base_url"}
         if provider_id == CUSTOM_PROVIDER:
-            allowed |= {"model", "context_tokens"}
+            allowed |= {"model", "context_tokens", "caches_prompt_prefix"}
         if operation == "configure":
             allowed.add("persist")
         self._check_fields(content, allowed)
@@ -286,6 +290,7 @@ class WebProviderSettings:
                 else:
                     row["model"] = config.default_custom_model
                     row["context_tokens"] = config.custom_context_tokens
+                    row["caches_prompt_prefix"] = config.custom_caches_prompt_prefix
                     row["has_key"] = bool(self._credential(provider_id, config))
             if provider_id == "ollama" and config.ollama_base:
                 try:
@@ -622,7 +627,10 @@ class WebProviderSettings:
         key_is_temporary = payload.get("persisted") is False
         payload["persisted"] = False
         if persist:
-            values = {name.upper(): str(value) for name, value in settings.items()}
+            values = {
+                name.upper(): str(value).lower() if type(value) is bool else str(value)
+                for name, value in settings.items()
+            }
             try:
                 save_user_settings(values)
             except Exception:

@@ -104,6 +104,7 @@ class ProviderSettings {
     this.el("provider-base-url").value = this.selected?.base_url || (this.selected?.auth_kind === "local" ? "http://localhost:11434" : "");
     this.el("provider-endpoint-model").value = this.selected?.model || "";
     this.el("provider-context-tokens").value = this.selected?.context_tokens || "";
+    this.el("provider-caches-prompt").checked = !!this.selected?.caches_prompt_prefix;
     this.render();
   }
 
@@ -130,6 +131,7 @@ class ProviderSettings {
       request.model = this.el("provider-endpoint-model").value.trim();
       const contextTokens = this.el("provider-context-tokens").value;
       if (contextTokens) request.context_tokens = Number(contextTokens);
+      request.caches_prompt_prefix = this.el("provider-caches-prompt").checked;
     }
     if (operation === "configure") request.persist = this.el("provider-persist").checked;
     this.startRequest(operation, request);
@@ -305,6 +307,7 @@ class ProviderSettings {
           if (provider.auth_kind === "endpoint") {
             Object.assign(provider, {
               base_url: payload.base_url, model: payload.selected_model, context_tokens: payload.context_tokens,
+              caches_prompt_prefix: this.el("provider-caches-prompt").checked,
               has_key: !!payload.has_key, label: payload.label || provider.label,
             });
             this.el("provider-base-url").value = provider.base_url;

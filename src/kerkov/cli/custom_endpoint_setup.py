@@ -35,6 +35,7 @@ class CustomEndpoint:
     base_url: str
     model: str
     context_tokens: int
+    caches_prompt_prefix: bool = False
     api_key: Optional[str] = None
     # The catalog's per-model windows, so a later `/model` switch keeps its limit.
     context_windows: Mapping[str, int] = field(default_factory=dict, compare=False)
@@ -46,6 +47,7 @@ class CustomEndpoint:
             "CUSTOM_BASE_URL": self.base_url,
             "DEFAULT_CUSTOM_MODEL": self.model,
             "CUSTOM_CONTEXT_TOKENS": str(self.context_tokens),
+            "CUSTOM_CACHES_PROMPT_PREFIX": str(self.caches_prompt_prefix).lower(),
         }
 
     @property
@@ -54,6 +56,7 @@ class CustomEndpoint:
             "custom_base_url": self.base_url,
             "default_custom_model": self.model,
             "custom_context_tokens": self.context_tokens,
+            "custom_caches_prompt_prefix": self.caches_prompt_prefix,
         }
 
 
@@ -134,12 +137,16 @@ class CustomEndpointSetup:
             suggested_window = self._config.custom_context_tokens
         context_tokens = await self._ask_context_tokens(suggested_window)
         provider.context_tokens = context_tokens
+        caches_prompt_prefix = await self._ask_prompt_caching(
+            is_saved_url and self._config.custom_caches_prompt_prefix
+        )
         if provider.model_selection_notice:
             self._console.print(f"[yellow]{provider.model_selection_notice}[/yellow]")
         return CustomEndpoint(
             base_url=base_url,
             model=provider.model,
             context_tokens=context_tokens,
+            caches_prompt_prefix=caches_prompt_prefix,
             api_key=self._entered_keys.get(origin),
             context_windows=provider.reported_context_windows,
         )
@@ -208,6 +215,22 @@ class CustomEndpointSetup:
             self._console.print(
                 "[yellow]Enter a whole number of tokens, such as 128000.[/yellow]"
             )
+
+    async def _ask_prompt_caching(self, saved: bool) -> bool:
+        self._console.print(
+            "[dim]If the service caches a repeated prompt prefix, Kerkov sends the "
+            "changing findings ledger last so later turns read from the cache. "
+            "Otherwise the ledger stays near the top, where the model weighs it "
+            "most.[/dim]"
+        )
+        selected = await self._input.choose(
+            "Does this service cache prompts?",
+            [("no", "No, or not sure"), ("yes", "Yes")],
+            default="yes" if saved else "no",
+        )
+        if selected is None:
+            raise KeyboardInterrupt
+        return selected == "yes"
 
     def _report_failure(self, exc: ModelCatalogError) -> None:
         self._console.print(f"[yellow]{escape_rich_markup(str(exc))}[/yellow]")

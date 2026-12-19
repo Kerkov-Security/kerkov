@@ -22,7 +22,7 @@ context compaction and across sessions.
 ## What it is
 
 Kerkov is a conversational CLI that pairs a model of your choosing — Anthropic,
-Gemini, NVIDIA NIM, OpenRouter, DeepSeek, Ollama, Codex, Hinoki or your own
+Gemini, NVIDIA NIM, OpenRouter, DeepSeek, Ollama, Codex or your own
 OpenAI-compatible endpoint — with a tool suite
 built for security work: process execution with real PTY sessions, HTTP,
 browser automation, SBOM and vulnerability scanning, SAST, CVE intelligence,

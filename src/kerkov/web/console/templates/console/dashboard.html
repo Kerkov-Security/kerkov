@@ -898,6 +898,10 @@
             <input id="provider-context-tokens" type="number" min="1" step="1" autocomplete="off" aria-describedby="provider-context-help">
             <p id="provider-context-help" class="provider-status">Leave blank to use the size the server reports. Enter less to compact sooner and spend less per call.</p>
           </div>
+          <div class="provider-settings-field">
+            <label class="provider-persist provider-option"><input id="provider-caches-prompt" type="checkbox" aria-describedby="provider-caching-help"><span>The service caches repeated prompts</span></label>
+            <p id="provider-caching-help" class="provider-status">Kerkov then sends the changing findings ledger last, so later turns read from the cache. Leave unchecked if unsure.</p>
+          </div>
         </div>
         <div id="provider-oauth-guidance" class="provider-status" hidden>
           <p>Sign in with your ChatGPT account. Your login is saved securely on the computer running Kerkov.</p>

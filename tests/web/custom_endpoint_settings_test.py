@@ -31,7 +31,11 @@ def settings_file(tmp_path, monkeypatch):
     monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(path))
     for name in ("LLM_PROVIDER", "DEFAULT_CUSTOM_MODEL", "CUSTOM_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
-    for name in ("CUSTOM_API_KEY", "CUSTOM_CONTEXT_TOKENS"):
+    for name in (
+        "CUSTOM_API_KEY",
+        "CUSTOM_CONTEXT_TOKENS",
+        "CUSTOM_CACHES_PROMPT_PREFIX",
+    ):
         monkeypatch.delenv(name, raising=False)
     return path
 
@@ -91,6 +95,7 @@ async def test_setup_without_a_catalog_saves_selects_and_labels_the_endpoint(
         **_SETUP,
         api_key="sk-private",
         context_tokens=200_000,
+        caches_prompt_prefix=True,
         persist=True,
     )
 
@@ -104,6 +109,7 @@ async def test_setup_without_a_catalog_saves_selects_and_labels_the_endpoint(
         "CUSTOM_BASE_URL": _URL,
         "DEFAULT_CUSTOM_MODEL": "model-a",
         "CUSTOM_CONTEXT_TOKENS": "200000",
+        "CUSTOM_CACHES_PROMPT_PREFIX": "true",
     }
     assert session.credentials.get(custom_credential_spec(_URL)) == "sk-private"
 
@@ -111,6 +117,7 @@ async def test_setup_without_a_catalog_saves_selects_and_labels_the_endpoint(
     row = _custom_row(settings)
     assert (row["base_url"], row["model"]) == (_URL, "model-a")
     assert (row["context_tokens"], row["has_key"]) == (200_000, True)
+    assert row["caches_prompt_prefix"] is True
     listed = _custom_row(await request(session, "catalog"))
     assert listed["label"] == "Custom (api.example.com)"
     assert listed["endpoint"] == _URL
@@ -125,6 +132,7 @@ async def test_setup_without_a_catalog_saves_selects_and_labels_the_endpoint(
     }
     assert session.provider is not None
     assert await session.provider.get_max_context_tokens() == 200_000
+    assert session.provider.caches_prompt_prefix is True
     assert "sk-private" not in str([event, settings, listed, switched])
 
 
@@ -312,6 +320,7 @@ async def test_missing_usage_is_reported(
         ({"context_tokens": 0}, "whole number"),
         ({"context_tokens": "8000"}, "whole number"),
         ({"context_tokens": True}, "whole number"),
+        ({"caches_prompt_prefix": "yes"}, "prompt caching"),
         ({"unexpected": "x"}, "Unsupported provider settings field"),
     ],
 )

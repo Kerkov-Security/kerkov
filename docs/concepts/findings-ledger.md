@@ -284,7 +284,7 @@ re-serializes it at the top of each iteration into `LoopSession.ledger_block`, a
 
 *Where* it is inserted depends on `provider.caches_prompt_prefix`:
 
-- **Anthropic, Codex, DeepSeek, Hinoki, NVIDIA and OpenRouter** cache a stable prefix,
+- **Anthropic, Codex, DeepSeek, NVIDIA and OpenRouter** cache a stable prefix,
   so the ledger goes at the
   **tail** — after the history and any cache breakpoint — so a ledger update never
   invalidates the cached system + tools + history prefix. This trades head-position

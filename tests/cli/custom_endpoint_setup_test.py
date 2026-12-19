@@ -136,7 +136,7 @@ def _run_setup(
 
 def test_keyless_server_with_a_catalog_needs_few_answers() -> None:
     catalog = {"data": [{"id": "llama", "max_model_len": 131_072}, {"id": "qwen"}]}
-    answers = _Answers("http://localhost:8000/v1/", "", "llama", None)
+    answers = _Answers("http://localhost:8000/v1/", "", "llama", None, None)
 
     endpoint, _ = _run_setup(answers, _server(httpx.Response(200, json=catalog)))
 
@@ -148,18 +148,18 @@ def test_keyless_server_with_a_catalog_needs_few_answers() -> None:
     "models", [httpx.Response(404), httpx.Response(200, json={"data": []})]
 )
 def test_missing_or_empty_catalog_accepts_a_typed_model(models) -> None:
-    answers = _Answers(_URL, "key", "bad model", "hinoki-offensive", "1,048,576")
+    answers = _Answers(_URL, "key", "bad model", "typed-model", "1,048,576", None)
 
     endpoint, output = _run_setup(answers, _server(models))
 
-    assert endpoint == CustomEndpoint(_URL, "hinoki-offensive", 1_048_576, "key")
-    assert answers.options == []
+    assert endpoint == CustomEndpoint(_URL, "typed-model", 1_048_576, api_key="key")
+    assert answers.messages == ["Does this service cache prompts?"]
     assert "without spaces" in output
 
 
 def test_model_missing_from_the_catalog_can_be_typed() -> None:
     catalog = {"data": [{"id": "listed"}]}
-    answers = _Answers(_URL, "key", TYPE_MODEL_ID, "unlisted", "8000")
+    answers = _Answers(_URL, "key", TYPE_MODEL_ID, "unlisted", "8000", None)
 
     endpoint, _ = _run_setup(answers, _server(httpx.Response(200, json=catalog)))
 
@@ -167,7 +167,7 @@ def test_model_missing_from_the_catalog_can_be_typed() -> None:
 
 
 def test_context_window_is_required_when_the_server_does_not_report_it() -> None:
-    answers = _Answers(_URL, "", "m", "", "lots", "0", "128000")
+    answers = _Answers(_URL, "", "m", "", "lots", "0", "128000", None)
 
     endpoint, output = _run_setup(answers, _server(httpx.Response(404)))
 
@@ -181,7 +181,7 @@ def test_rejected_key_is_asked_for_again_without_retyping_the_url() -> None:
             return httpx.Response(401, json={"error": {"message": "bad wrong"}})
         return _server(httpx.Response(200, json={"data": [{"id": "m"}]}))(request)
 
-    answers = _Answers(_URL, "wrong", None, "good", "m", "8000")
+    answers = _Answers(_URL, "wrong", None, "good", "m", "8000", None)
 
     endpoint, output = _run_setup(answers, respond)
 
@@ -197,7 +197,7 @@ def test_failed_model_check_starts_over_instead_of_saving() -> None:
             return httpx.Response(404)
         return _server(httpx.Response(404))(request)
 
-    answers = _Answers("https://api.example.com", "", "m", _URL, "", "m", "8000")
+    answers = _Answers("https://api.example.com", "", "m", _URL, "", "m", "8000", None)
 
     endpoint, output = _run_setup(answers, respond)
 
@@ -224,7 +224,7 @@ def test_rerun_offers_saved_values_and_keeps_the_stored_key() -> None:
     requests: List[httpx.Request] = []
 
     endpoint, _ = _run_setup(
-        _Answers(None, "", None, None),
+        _Answers(None, "", None, None, None),
         _server(httpx.Response(404)),
         credentials=credentials,
         config=config,
@@ -244,7 +244,7 @@ def test_new_url_never_receives_the_previous_endpoint_key_or_model() -> None:
         CUSTOM_BASE_URL=_URL, DEFAULT_CUSTOM_MODEL="m", CUSTOM_CONTEXT_TOKENS=64_000
     )
     requests: List[httpx.Request] = []
-    answers = _Answers(_OTHER_URL, "", "n", "8000")
+    answers = _Answers(_OTHER_URL, "", "n", "8000", None)
 
     _run_setup(
         answers,
@@ -287,7 +287,7 @@ def test_the_environment_key_reaches_only_its_configured_origin(
     requests: List[httpx.Request] = []
 
     _run_setup(
-        _Answers(url, "", "n", "8000"),
+        _Answers(url, "", "n", "8000", None),
         _server(httpx.Response(404)),
         credentials=credentials,
         config=config,
@@ -327,9 +327,38 @@ def test_startup_sends_the_environment_key_only_to_its_configured_origin(
     assert provider.api_key == expected
 
 
+@pytest.mark.parametrize(
+    "saved_url, saved, expected_default",
+    [(_URL, True, "yes"), (_URL, False, "no"), (_OTHER_URL, True, "no")],
+)
+def test_prompt_caching_is_offered_as_saved_only_for_the_same_url(
+    saved_url, saved, expected_default
+) -> None:
+    config = ConfigManager(
+        CUSTOM_BASE_URL=saved_url,
+        DEFAULT_CUSTOM_MODEL="m",
+        CUSTOM_CACHES_PROMPT_PREFIX=saved,
+    )
+    defaults: List[Optional[str]] = []
+    answers = _Answers(_URL, "", "m", "8000", None)
+    choose = answers.choose
+
+    async def record_default(message, options, *, default=None):
+        defaults.append(default)
+        return await choose(message, options, default=default)
+
+    answers.choose = record_default  # type: ignore[method-assign]
+
+    endpoint, output = _run_setup(answers, _server(httpx.Response(404)), config=config)
+
+    assert defaults == [expected_default]
+    assert endpoint.caches_prompt_prefix is (expected_default == "yes")
+    assert "findings ledger last" in output
+
+
 def test_missing_usage_is_reported_during_setup() -> None:
     completion = httpx.Response(200, json={"choices": _COMPLETION["choices"]})
-    answers = _Answers(_URL, "", "m", "8000")
+    answers = _Answers(_URL, "", "m", "8000", None)
 
     _, output = _run_setup(answers, _server(httpx.Response(404), completion))
 
@@ -359,7 +388,7 @@ def _create_cli(answers: _Answers) -> tuple[KerkovCLI, StringIO]:
 
 
 def test_activation_saves_settings_but_never_the_key(user_settings_path) -> None:
-    cli, output = _create_cli(_Answers(_URL, "sk-secret", "m", "128000"))
+    cli, output = _create_cli(_Answers(_URL, "sk-secret", "m", "128000", "yes"))
 
     with _serve(_server(httpx.Response(404))):
         assert asyncio.run(cli.activate_provider_interactive("openai-compatible"))
@@ -368,6 +397,7 @@ def test_activation_saves_settings_but_never_the_key(user_settings_path) -> None
         "CUSTOM_BASE_URL": _URL,
         "DEFAULT_CUSTOM_MODEL": "m",
         "CUSTOM_CONTEXT_TOKENS": "128000",
+        "CUSTOM_CACHES_PROMPT_PREFIX": "true",
         "LLM_PROVIDER": "custom",
     }
     assert cli.credentials.get(custom_credential_spec(_URL)) == "sk-secret"
@@ -383,6 +413,7 @@ def test_activation_saves_settings_but_never_the_key(user_settings_path) -> None
     assert provider is not None
     assert (provider.model, provider.api_key) == ("m", "sk-secret")
     assert asyncio.run(provider.get_max_context_tokens()) == 128_000
+    assert provider.caches_prompt_prefix is True
 
 
 def test_cancelled_setup_changes_nothing(user_settings_path) -> None:
@@ -399,7 +430,7 @@ def test_cancelled_setup_changes_nothing(user_settings_path) -> None:
 
 def test_activation_warns_when_the_environment_overrides_the_setup(monkeypatch) -> None:
     monkeypatch.setenv("DEFAULT_CUSTOM_MODEL", "from-env")
-    cli, output = _create_cli(_Answers(_URL, "", "m", "128000"))
+    cli, output = _create_cli(_Answers(_URL, "", "m", "128000", None))
 
     with _serve(_server(httpx.Response(404))):
         assert asyncio.run(cli.activate_provider_interactive("custom"))
@@ -506,7 +537,7 @@ def test_a_direct_model_switch_keeps_the_catalog_window_from_setup() -> None:
             {"id": "small", "max_model_len": 32_768},
         ]
     }
-    cli, _ = _create_cli(_Answers(_URL, "", "large", None))
+    cli, _ = _create_cli(_Answers(_URL, "", "large", None, None))
 
     with _serve(_server(httpx.Response(200, json=catalog))):
         assert asyncio.run(cli.activate_provider_interactive("custom"))

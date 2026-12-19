@@ -43,10 +43,10 @@ SUPPORTED_USER_SETTINGS = frozenset(
         "DEFAULT_DEEPSEEK_MODEL",
         "DEFAULT_OLLAMA_MODEL",
         "DEFAULT_CODEX_MODEL",
-        "DEFAULT_HINOKI_MODEL",
         "DEFAULT_CUSTOM_MODEL",
         "CUSTOM_BASE_URL",
         "CUSTOM_CONTEXT_TOKENS",
+        "CUSTOM_CACHES_PROMPT_PREFIX",
         "OLLAMA_BASE",
         "SEARCH_BASE_URL",
         "SEARCH_PROVIDER",
@@ -98,7 +98,6 @@ UNTRUSTED_DOTENV_SETTINGS = frozenset(
         "DEFAULT_OPENROUTER_MODEL",
         "DEFAULT_DEEPSEEK_MODEL",
         "DEFAULT_CODEX_MODEL",
-        "DEFAULT_HINOKI_MODEL",
         "OPENROUTER_HTTP_REFERER",
         "OPENROUTER_APP_TITLE",
         "MAX_CONTEXT_TOKENS",
@@ -215,7 +214,6 @@ class ConfigManager(BaseModel):
     deepseek_base_url: str = Field(
         "https://api.deepseek.com", alias="DEEPSEEK_BASE_URL"
     )
-    hinoki_api_key: Optional[str] = Field(None, alias="HINOKI_API_KEY")
     custom_api_key: Optional[str] = Field(None, alias="CUSTOM_API_KEY")
     custom_base_url: Optional[str] = Field(None, alias="CUSTOM_BASE_URL")
     custom_context_tokens: Optional[int] = Field(
@@ -258,7 +256,6 @@ class ConfigManager(BaseModel):
         "deepseek-flash", alias="DEFAULT_DEEPSEEK_MODEL"
     )
     default_codex_model: str = Field("gpt-6.1-sol", alias="DEFAULT_CODEX_MODEL")
-    default_hinoki_model: str = Field("hinoki-offensive", alias="DEFAULT_HINOKI_MODEL")
     default_custom_model: Optional[str] = Field(None, alias="DEFAULT_CUSTOM_MODEL")
     codex_extra_models: Tuple[str, ...] = Field((), alias="CODEX_EXTRA_MODELS")
     codex_models_client_version: Optional[str] = Field(
@@ -586,7 +583,6 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "OPENROUTER_APP_TITLE",
             "DEEPSEEK_API_KEY",
             "DEEPSEEK_BASE_URL",
-            "HINOKI_API_KEY",
             "CUSTOM_API_KEY",
             "CUSTOM_BASE_URL",
             "CUSTOM_CONTEXT_TOKENS",
@@ -602,7 +598,6 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "DEFAULT_OPENROUTER_MODEL",
             "DEFAULT_DEEPSEEK_MODEL",
             "DEFAULT_CODEX_MODEL",
-            "DEFAULT_HINOKI_MODEL",
             "DEFAULT_CUSTOM_MODEL",
             "CODEX_EXTRA_MODELS",
             "CODEX_MODELS_CLIENT_VERSION",
