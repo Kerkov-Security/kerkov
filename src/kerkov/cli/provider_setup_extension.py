@@ -45,6 +45,7 @@ from kerkov.providers import (
 from kerkov.providers.base_provider import provider_name as get_provider_name
 from kerkov.providers.codex import run_codex_oauth_browser_login
 from kerkov.providers.labels import active_provider_label, provider_label
+from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 from kerkov.providers.provider_manager import ProviderManager
 
 logger = get_logger("KerkovCLI")
@@ -319,6 +320,8 @@ class ProviderSetupExtension(ABC):
                     provider_name,
                     config_overrides=custom.config_overrides,
                 )
+                if isinstance(candidate, OpenAICompatibleProvider):
+                    candidate.remember_context_windows(custom.context_windows)
             else:
                 candidate = self.provder_manager.build_provider(provider_name)
         except Exception as exc:
