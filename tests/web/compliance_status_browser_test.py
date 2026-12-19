@@ -11,7 +11,7 @@ from tests.web.resource_profile_browser_test import emit, last_request
 WINDOWS = "Use Linux, macOS or WSL as the compliance controller"
 MODE_NOTICE = (
     "compliance targets Blue or Purple. This engagement is in Red. "
-    "/mode blue starts a new engagement."
+    "/mode blue switches to it."
 )
 
 

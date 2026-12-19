@@ -39,7 +39,7 @@ const commandSuggestions = new CommandSuggestions({
 });
 const composerStartHint = document.querySelector("#composer-start-hint");
 // A resumed conversation may render no user message: history is paged and
-// compaction summarizes early turns. Clearing or switching mode resets it.
+// compaction summarizes early turns. Clearing the conversation resets it.
 let resumedSavedHistory = false;
 function syncComposerStartHint() {
   composerStartHint.hidden = resumedSavedHistory || Boolean(stream.querySelector(".message.user"));
@@ -1383,24 +1383,20 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "mode.changed") {
-    setWorkflow(null);
-    finishAssistantStream();
-    engagementPanel.contextChanged();
-    agentsPanel.reset();
-    scriptsPanel.reset();
+    setWorkflow(payload.workflow);
     syncControls();
-    inventoryPanel.refresh();
     setMode(payload.to, payload.name);
-    resetTokenUsage();
-    resumedSavedHistory = false;
     if (welcomeShowing() && pendingSubmission?.preserveWelcome) {
-      welcomeState.querySelector(".welcome-description").textContent = `New conversation in ${payload.name} mode.`;
+      welcomeState.querySelector(".welcome-description").textContent = `Now in ${payload.name} mode.`;
       return;
     }
-    discardHeldActivity();
-    stream.replaceChildren();
+    const stopped = payload.stopped_agents || [];
+    const ended = [
+      payload.ended_workflow ? `${payload.ended_workflow} objective stopped.` : "",
+      stopped.length ? `Stopped ${stopped.join(", ")}; findings arrive with your next message.` : "",
+    ];
     appendCommandReply(`Mode switched to ${payload.name}`, {
-      meta: "The previous conversation was cleared.",
+      meta: ended.filter(Boolean).join(" "),
       body: payload.description,
     });
     return;

@@ -85,12 +85,11 @@ def test_interrupted_stream_remains_marked_partial_and_drops_stale_text(
         expect(page.locator(".message.assistant")).to_have_count(2)
 
 
-@pytest.mark.parametrize("reset", ["session.cleared", "mode.changed"])
-def test_reset_discards_stream_identity(dashboard: Page, reset):
+def test_reset_discards_stream_identity(dashboard: Page):
     page = dashboard
     start(page)
     delta(page, "Old engagement")
-    emit(page, reset, {"to": "purple", "name": "Purple"})
+    emit(page, "session.cleared", {})
     delta(page, "stale old text")
     complete(page, "Old final")
     expect(page.locator("#message-stream")).not_to_contain_text("Old engagement")

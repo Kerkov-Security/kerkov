@@ -12,11 +12,16 @@ from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 from pydantic import Field
 
+from kerkov.agents.agent_runner import AgentRunner
+from kerkov.agents.agent_session import AgentSession, AgentState
+from kerkov.agents.agent_supervisor import AgentSpawnSpec
+from kerkov.agents.models import AgentRunReport
 from kerkov.cli.input_parser import GeneralMessage
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.run_workspace import get_current_workspace
 from kerkov.core.session.approval_mode_manager import ApprovalMode
+from kerkov.core.session.modes import ModeType
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
@@ -181,6 +186,35 @@ async def _wait_for_confirm(app: KerkovTui, pilot: Any) -> None:
 
 def _notice_texts(app: KerkovTui) -> list[str]:
     return [str(r.body) for r in app.store.rows if isinstance(r, NoticeRow)]
+
+
+def _spawn_fake_agent(host: TuiHost, ignore_stop: asyncio.Event) -> AgentSession:
+    """An inert agent that ends when told to, or only once `ignore_stop` is set."""
+
+    def build_runner(session: AgentSession, _workspace: Optional[Path]) -> Any:
+        async def run() -> AgentRunReport:
+            await session.interrupt.interrupt_requested.wait()
+            while not ignore_stop.is_set():
+                try:
+                    await ignore_stop.wait()
+                except asyncio.CancelledError:
+                    pass
+            return AgentRunReport(
+                status="partial",
+                findings="one open port",
+                agent_type=session.profile,
+                agent_run_id=session.agent_run_id,
+            )
+
+        runner = MagicMock(spec=AgentRunner)
+        runner.effective_max_iterations.return_value = 5
+        runner.run = run
+        return runner
+
+    spec = AgentSpawnSpec(
+        profile="recon", task="scan", name="host-enum", build_runner=build_runner
+    )
+    return host.agent_supervisor.spawn([spec], parent_depth=0)[0]
 
 
 def _echo_turn(text: str = "hi", follow_up: str = "Done.") -> list[LLMResponse]:
@@ -427,21 +461,100 @@ class ConversationTurnTest(unittest.TestCase):
 
         _run([LLMResponse(content="hi", model="m")], body)
 
-    def test_mode_switch_keeps_its_notices_after_clearing(self):
+    def test_mode_switch_stops_agents_and_keeps_their_findings(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            stops = asyncio.Event()
+            stops.set()
+            agent = _spawn_fake_agent(host, stops)
+            await pilot.pause()
+
+            await pilot.press(*"/mode red", "enter")
+            await _wait_idle(app, pilot)
+
+            self.assertEqual(agent.state, AgentState.CANCELLED)
+            self.assertEqual(app.status.mode, ModeType.RED)
+            notices = _notice_texts(app)
+            self.assertTrue(any("Stopped host-enum" in text for text in notices))
+            await pilot.press(*"go on", "enter")
+            await _wait_idle(app, pilot)
+            self.assertTrue(
+                any("one open port" in m.content for m in host.conversation_history)
+            )
+
+        _run([LLMResponse(content="hi", model="m")] * 3, body)
+
+    def test_mode_stays_when_an_agent_will_not_stop(self):
+        async def body(app, host, pilot):
+            release = asyncio.Event()
+            agent = _spawn_fake_agent(host, release)
+            before = host.mode_manager.current_mode_type
+            await pilot.pause()
+            stop_all = host.agent_supervisor.stop_all
+            with patch.object(
+                host.agent_supervisor,
+                "stop_all",
+                new=lambda: stop_all(timeout=0.05),
+            ):
+                await pilot.press(*"/mode red", "enter")
+                await _wait_idle(app, pilot)
+
+            self.assertEqual(host.mode_manager.current_mode_type, before)
+            self.assertEqual(app.status.mode, before)
+            notices = _notice_texts(app)
+            self.assertTrue(any("Mode not switched" in text for text in notices))
+            self.assertFalse(any("Mode switched" in text for text in notices))
+            release.set()
+            await asyncio.gather(agent.task_handle)
+
+        _run([LLMResponse(content="hi", model="m")], body)
+
+    def test_mode_switch_keeps_the_conversation(self):
         async def body(app, host, pilot):
             await pilot.press(*"hello", "enter")
             await _wait_idle(app, pilot)
             await pilot.press(*"/mode red", "enter")
             await _wait_idle(app, pilot)
-            self.assertFalse(
-                any(isinstance(r, (UserRow, AssistantRow)) for r in app.store.rows)
-            )
-            notices = _notice_texts(app)
-            self.assertTrue(any("Mode switched" in text for text in notices))
+            self.assertTrue(any(isinstance(r, UserRow) for r in app.store.rows))
+            self.assertTrue(any("Mode switched" in text for text in _notice_texts(app)))
             self.assertTrue(
-                any("Conversation history cleared" in text for text in notices)
+                host.conversation_history[0].content.startswith(
+                    host.mode_manager.current_mode.system_prompt
+                )
             )
-            self.assertEqual(app.current_view, "home")
+            self.assertEqual(app.status.mode, ModeType.RED)
+
+        _run([LLMResponse(content="hi", model="m")], body)
+
+    def test_a_mode_switch_that_cannot_be_saved_changes_nothing(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            await pilot.press(*"/mode red", "enter")
+            await _wait_idle(app, pilot)
+            host.engagement_store.update_workflow("ctf")
+            with patch.object(
+                host.engagement_store,
+                "_append_record",
+                side_effect=OSError("disk full"),
+            ):
+                await pilot.press(*"/mode blue", "enter")
+                await _wait_idle(app, pilot)
+
+            self.assertEqual(host.mode_manager.current_mode_type, ModeType.RED)
+            self.assertEqual(app.status.mode, ModeType.RED)
+            self.assertEqual(host.engagement_store.workflow, "ctf")
+            self.assertTrue(any("disk full" in text for text in _notice_texts(app)))
+
+            await pilot.press(*"/mode blue", "enter")
+            await _wait_idle(app, pilot)
+
+            self.assertEqual(host.mode_manager.current_mode_type, ModeType.BLUE)
+            self.assertIsNone(host.engagement_store.workflow)
+            self.assertTrue(
+                any("CTF objective stopped" in text for text in _notice_texts(app))
+            )
 
         _run([LLMResponse(content="hi", model="m")], body)
 

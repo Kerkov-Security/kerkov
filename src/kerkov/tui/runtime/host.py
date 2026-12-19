@@ -313,7 +313,7 @@ class TuiHost(KerkovCLI):
             self.app.notify("New conversation.", timeout=3)
 
     def _running_message_notices(self) -> list[NoticeRow]:
-        """What the running command printed, such as `/mode`'s confirmation."""
+        """What the running command printed, such as `/clear`'s notices."""
         if self._message_start is None:
             return []
         return [

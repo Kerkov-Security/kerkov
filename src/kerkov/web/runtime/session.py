@@ -53,14 +53,20 @@ from kerkov.core.session.autonomy_manager import (
     AutonomyManager,
     preset_for,
 )
-from kerkov.core.session.modes import ModeType
+from kerkov.core.session.modes import Mode, ModeType
+from kerkov.core.session.system_prompt import (
+    build_system_prompt,
+    mode_switch_message,
+    mode_switch_refusal,
+    mode_switch_save_failure,
+    record_mode_switch,
+    sync_mode_prompt,
+)
 from kerkov.core.session.verbosity_manager import (
     VERBOSITY_DESCRIPTIONS,
     VerbosityManager,
 )
 from kerkov.core.session.verbosity_prompts import (
-    VERBOSITY_MARKER,
-    VERBOSITY_PROMPTS,
     apply_verbosity_to_system_prompt,
 )
 from kerkov.core.update_check import start_update_check
@@ -874,12 +880,21 @@ class WebKerkovSession:
                     },
                 )
                 return True
-            await self._retire_engagement()
-            new_mode = self.mode_manager.switch_mode(mode_type)
-            self.conversation_history = []
-            self.token_tracker.reset()
-            self.approval_strategy.clear_session_rules()
-            self.workspace_path = None
+            # Agents run under the old role's instructions, so they end before the
+            # new mode shows; one that will not stop keeps the old mode in place.
+            agents = await self.agent_supervisor.stop_all()
+            if self._closed:
+                return True
+            if agents.still_running:
+                names = [agent.display_name() for agent in agents.still_running]
+                bus.emit("error", {"detail": mode_switch_refusal(old_mode, names)})
+                return True
+            try:
+                ended = self._switch_mode_keeping_engagement(mode_type)
+            except (OSError, ValueError) as exc:
+                bus.emit("error", {"detail": mode_switch_save_failure(old_mode, exc)})
+                return True
+            new_mode = self.mode_manager.current_mode
             bus.emit(
                 "mode.changed",
                 {
@@ -888,6 +903,9 @@ class WebKerkovSession:
                     "name": new_mode.name,
                     "description": new_mode.description,
                     "compliance": compliance_readiness(self),
+                    "workflow": self.engagement_store.workflow,
+                    "ended_workflow": ended,
+                    "stopped_agents": [a.display_name() for a in agents.stopped],
                 },
             )
             return True
@@ -920,7 +938,7 @@ class WebKerkovSession:
     ) -> None:
         """Change verbosity/approval/autonomy in place (no engagement teardown).
 
-        Unlike /mode and /clear these keep the conversation; they only adjust how
+        Unlike /clear these keep the conversation; they only adjust how
         the assistant narrates and whether tools need approval, then persist the
         new value to the active engagement so /resume restores it.
         """
@@ -1102,21 +1120,40 @@ class WebKerkovSession:
             self._apply_system_prompt_if_needed()
         return self.workspace_path
 
+    def _switch_mode_keeping_engagement(self, mode_type: ModeType) -> Optional[str]:
+        """Switch mode and re-point the open engagement; return a stopped workflow.
+
+        The engagement records the change first; if it cannot, nothing changes.
+        """
+        old_mode = self.mode_manager.current_mode
+        if not self.conversation_history:
+            self.mode_manager.switch_mode(mode_type)
+            return None
+        ended = record_mode_switch(
+            self.engagement_store, self.mode_manager.get_mode(mode_type)
+        )
+        new_mode = self.mode_manager.switch_mode(mode_type)
+        self.approval_strategy.clear_session_rules()
+        sync_mode_prompt(
+            self.conversation_history,
+            new_mode,
+            self.skill_manager.get_catalog_summary(),
+            self.agent_manager.get_index_summary(),
+            self.verbosity_manager.current,
+        )
+        if len(self.conversation_history) > 1:
+            self._append_message(mode_switch_message(old_mode, new_mode))
+        return ended
+
     def _apply_system_prompt_if_needed(self) -> None:
         if self.conversation_history:
             return
 
-        system_prompt = self.mode_manager.current_mode.system_prompt
-        skill_index = self.skill_manager.get_catalog_summary()
-        if skill_index:
-            system_prompt += "\n\n" + skill_index
-
-        agent_index = self.agent_manager.get_index_summary()
-        if agent_index:
-            system_prompt += "\n\n" + agent_index
-
-        system_prompt += (
-            VERBOSITY_MARKER + VERBOSITY_PROMPTS[self.verbosity_manager.current]
+        system_prompt = build_system_prompt(
+            self.mode_manager.current_mode,
+            self.skill_manager.get_catalog_summary(),
+            self.agent_manager.get_index_summary(),
+            self.verbosity_manager.current,
         )
 
         model = self.provider.model if self.provider else "unknown"

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Callable, Optional
+from unittest.mock import patch
 
 import pytest
 
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.engagement.engagement_store import EngagementStore
-from kerkov.core.session.modes import ModeType
+from kerkov.core.session.modes import BLUE_MODE, ModeType
+from kerkov.core.session.system_prompt import sync_mode_prompt
+from kerkov.core.session.verbosity_manager import Verbosity
 from kerkov.core.workflows.registry import CTF_OVERLAY
 from kerkov.models.basic_models import LLMResponse, Message
 from kerkov.providers.base_provider import BaseLLMProvider
@@ -118,6 +121,103 @@ async def test_clear_ends_the_objective_with_its_engagement(tmp_path: Path) -> N
         assert session.engagement_store.workflow is None
         await session.handle_user_message("/workflow ctf")
         assert _result(session)["title"] == "CTF objective not active"
+    finally:
+        session.close()
+
+
+@pytest.mark.asyncio
+async def test_mode_switch_keeps_the_engagement(tmp_path: Path) -> None:
+    provider = _RecordingProvider()
+    session = _session(tmp_path, provider)
+    session.mode_manager.switch_mode(ModeType.RED)
+    try:
+        await session.handle_user_message("/workflow ctf start")
+        await session.handle_user_message("solve the web challenge")
+        engagement_id = session.engagement_store.engagement_id
+        session.bus.drain_nowait()
+
+        await session.handle_user_message("/mode blue")
+
+        changed = next(
+            e["payload"]
+            for e in session.bus.drain_nowait()
+            if e["type"] == "mode.changed"
+        )
+        assert changed["ended_workflow"] == "CTF"
+        assert changed["workflow"] is None
+        assert session.engagement_store.engagement_id == engagement_id
+
+        await session.handle_user_message("now harden it")
+        sent = provider.requests[-1]
+        assert sent[0].content.startswith(BLUE_MODE.system_prompt)
+        assert any(m.content == "solve the web challenge" for m in sent)
+        assert any("switched the mode from Red to Blue" in m.content for m in sent)
+        assert all(m.content != CTF_OVERLAY for m in sent)
+
+        reader = EngagementStore(store_dir=tmp_path / "engagements")
+        saved = reader.load_engagement(engagement_id)
+        assert saved.metadata.mode == "Blue"
+        # The transcript is append-only, so resume has to rebuild this message.
+        sync_mode_prompt(saved.messages, BLUE_MODE, "", "", Verbosity.STANDARD)
+        assert saved.messages[0].content.startswith(BLUE_MODE.system_prompt)
+    finally:
+        session.close()
+
+
+@pytest.mark.asyncio
+async def test_a_mode_switch_that_cannot_be_saved_changes_nothing(
+    tmp_path: Path,
+) -> None:
+    provider = _RecordingProvider()
+    session = _session(tmp_path, provider)
+    session.mode_manager.switch_mode(ModeType.RED)
+    try:
+        await session.handle_user_message("/workflow ctf start")
+        await session.handle_user_message("solve the web challenge")
+        engagement_id = session.engagement_store.engagement_id
+        session.bus.drain_nowait()
+
+        with patch.object(
+            session.engagement_store,
+            "_append_record",
+            side_effect=OSError("disk full"),
+        ):
+            await session.handle_user_message("/mode blue")
+
+        events = session.bus.drain_nowait()
+        assert not any(e["type"] == "mode.changed" for e in events)
+        error = next(e["payload"] for e in events if e["type"] == "error")
+        assert "disk full" in error["detail"] and "Still in Red" in error["detail"]
+        assert session.mode_manager.current_mode.mode_type == ModeType.RED
+        assert session.engagement_store.workflow == "ctf"
+        reader = EngagementStore(store_dir=tmp_path / "engagements")
+        saved = reader.load_engagement(engagement_id)
+        assert (saved.metadata.mode, saved.metadata.workflow) == ("Red", "ctf")
+
+        await session.handle_user_message("/mode blue")
+
+        changed = next(
+            e["payload"]
+            for e in session.bus.drain_nowait()
+            if e["type"] == "mode.changed"
+        )
+        assert changed["ended_workflow"] == "CTF"
+        saved = reader.load_engagement(engagement_id)
+        assert (saved.metadata.mode, saved.metadata.workflow) == ("Blue", None)
+        await session.handle_user_message("now harden it")
+        assert all(m.content != CTF_OVERLAY for m in provider.requests[-1])
+    finally:
+        session.close()
+
+
+@pytest.mark.asyncio
+async def test_mode_switch_before_a_conversation_starts_none(tmp_path: Path) -> None:
+    session = _session(tmp_path, _RecordingProvider())
+    try:
+        await session.handle_user_message("/mode red")
+        assert session.mode_manager.current_mode.mode_type == ModeType.RED
+        assert session.engagement_store.engagement_id is None
+        assert session.conversation_history == []
     finally:
         session.close()
 

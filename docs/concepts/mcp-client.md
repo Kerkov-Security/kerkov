@@ -206,7 +206,7 @@ does discovery, registration, PKCE, refresh and retry:
 
 `_run_cli` closes every connection in a `finally`, which covers `/q` (it raises
 `SystemExit`), Ctrl-C, end of input and one-shot `--message` runs. Engagement
-switches (`/clear`, `/mode`, `/resume`) go through
+switches (`/clear`, `/resume`) go through
 `settle_agents_for_conversation_switch`, which cancels in-flight MCP calls but
 leaves connections open: connections belong to the process, and reconnecting
 would change the advertised tools and the prompt cache for no gain. A
@@ -216,7 +216,7 @@ error says.
 The web console builds one `McpManager` per WebSocket connection, beside that
 connection's browser tool, and connects it in `WebKerkovSession.initialize`
 concurrently with provider validation, before `session.ready` lists the tools.
-`_retire_engagement` (`/clear`, `/mode`, Engagement-tab new and resume) cancels
+`_retire_engagement` (`/clear`, Engagement-tab new and resume) cancels
 in-flight calls, before agents are settled; disconnect cancels them in `close()`
 and closes every connection in `aclose()`. A disconnect before `session.ready`
 cannot reach the consumer's `disconnect()`, which waits for `connect()` to

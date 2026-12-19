@@ -820,10 +820,8 @@ async def test_evidence_uses_selected_resource_reference_and_clips_body(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("command", ["/clear", "/mode red"])
 async def test_reset_retires_inventory_before_agents_finish_and_drops_old_reads(
     session: WebKerkovSession,
-    command: str,
 ) -> None:
     row = (await _save(session))["entries"][0]
     old_context = session.inventory.context_id
@@ -855,7 +853,7 @@ async def test_reset_retires_inventory_before_agents_finish_and_drops_old_reads(
             )
         )
         await read_started.wait()
-        reset = asyncio.create_task(session.handle_user_message(command))
+        reset = asyncio.create_task(session.handle_user_message("/clear"))
         await agents_started.wait()
         assert session.knowledge_base is None
         assert session.findings_ledger is None

@@ -374,7 +374,7 @@ cancellation and preserves report delivery. Controls remain available during a
 master turn; stop tasks run separately so approval responses remain responsive.
 Retirement and disconnect invalidate controls and discard late responses.
 
-Clearing a conversation or changing mode first awaits `lab_controls.close()`
+Clearing a conversation first awaits `lab_controls.close()`
 to finish setup cleanup and close session forwards. It then settles the old agents, discards
 pending reports, and replaces the supervisor and its delegate/wait tools before
 emitting `agents.reset`. The lifetime spawn budget is retained. Retired

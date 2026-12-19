@@ -27,7 +27,7 @@ entry, so neither front end can offer a workflow the other lacks.
 
 Compliance recommends Blue and Purple. CTF recommends Red. In other modes,
 the workflow shows a warning and proceeds in the current engagement. The
-`/mode` command starts a new engagement.
+`/mode` command switches it.
 
 ## Run and engagement scope
 
@@ -44,8 +44,11 @@ writes `workflow: "ctf"` with `EngagementStore.update_workflow()`.
 prepends that definition's overlay to the turn's transient prompts, so both front
 ends apply it without their own state. The store tracks the selected engagement:
 starting one clears the workflow, loading one restores it, and `detach()` drops
-it. `/clear`, `/mode` and resume need no extra reset (the CLI's `clear_history()`
-detaches the store for that reason). Resume validates the saved name and fails
+it. `/clear` and resume need no extra reset (the CLI's `clear_history()`
+detaches the store for that reason). `/mode` keeps the engagement, so it calls
+`record_mode_switch()`, which saves the new mode and ends a workflow it does not
+run in one metadata record. If that write fails, the old mode stays live, so
+retrying `/mode` switches again. Resume validates the saved name and fails
 with `EngagementRestoreError` if it names no engagement-scoped workflow. Agents
 build their own `LoopSession`s and do not receive the overlay.
 

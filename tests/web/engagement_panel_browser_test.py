@@ -341,16 +341,7 @@ def test_start_hint_hides_once_conversation_has_messages(dashboard):
     expect(hint).to_be_visible()
 
 
-@pytest.mark.parametrize(
-    ("event", "payload"),
-    [
-        ("session.cleared", {}),
-        ("mode.changed", {"to": "red", "name": "Red", "description": "Offense"}),
-    ],
-)
-def test_start_hint_stays_hidden_when_resumed_page_has_no_user_message(
-    dashboard, event, payload
-):
+def test_start_hint_stays_hidden_when_resumed_page_has_no_user_message(dashboard):
     page = dashboard
     hint = page.locator("#composer-start-hint")
     select(page)
@@ -359,7 +350,7 @@ def test_start_hint_stays_hidden_when_resumed_page_has_no_user_message(
     resumed(page, before=40, messages=[{"role": "tool", "content": "port 22 open"}])
     expect(page.locator(".message.user")).to_have_count(0)
     expect(hint).to_be_hidden()
-    emit(page, event, payload)
+    emit(page, "session.cleared", {})
     expect(hint).to_be_visible()
 
 

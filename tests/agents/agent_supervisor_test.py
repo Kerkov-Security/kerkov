@@ -739,6 +739,91 @@ class GracefulCancelTest(unittest.TestCase):
         )
 
 
+class _StubbornRunner(_FakeRunner):
+    """Swallows cancellation until its gate opens."""
+
+    async def run(self) -> AgentRunReport:
+        while not self._gate.is_set():
+            try:
+                await self._gate.wait()
+            except asyncio.CancelledError:
+                self.cancelled = True
+        return await super().run()
+
+
+class StopAllTest(unittest.TestCase):
+    def test_every_agent_is_stopped_with_its_report_still_to_deliver(self):
+        async def scenario():
+            supervisor = _supervisor(cancel_grace_seconds=0.02)
+            sessions = supervisor.spawn(
+                [_graceful_spec(), _spec(gate=asyncio.Event())], parent_depth=0
+            )
+            await asyncio.sleep(0)
+            outcome = await supervisor.stop_all()
+            return supervisor, sessions, outcome
+
+        supervisor, sessions, outcome = _run(scenario())
+        self.assertEqual(outcome.stopped, sessions)
+        self.assertEqual(outcome.still_running, [])
+        self.assertEqual({s.state for s in sessions}, {AgentState.CANCELLED})
+        reports = supervisor.drain_finished_reports()
+        self.assertEqual([r.status for _, r in reports], ["partial", "stuck"])
+
+    def test_an_agent_that_will_not_stop_is_named_instead_of_awaited(self):
+        async def scenario():
+            supervisor = _supervisor(cancel_grace_seconds=0.02)
+            gate = asyncio.Event()
+            stubborn = AgentSpawnSpec(
+                profile="recon",
+                task="do the thing",
+                build_runner=lambda session, workspace: _StubbornRunner(
+                    session, workspace, gate=gate
+                ),
+            )
+            sessions = supervisor.spawn([_graceful_spec(), stubborn], parent_depth=0)
+            await asyncio.sleep(0)
+            outcome = await supervisor.stop_all(timeout=0.1)
+            gate.set()
+            await supervisor.cancel_all()
+            return sessions, outcome
+
+        sessions, outcome = _run(scenario())
+        self.assertEqual(outcome.stopped, [sessions[0]])
+        self.assertEqual(outcome.still_running, [sessions[1]])
+
+    def test_a_child_launched_while_stopping_is_stopped_too(self):
+        async def scenario():
+            supervisor = _supervisor(cancel_grace_seconds=0.02)
+
+            class _LateSpawner(_GracefulRunner):
+                async def run(self) -> AgentRunReport:
+                    report = await super().run()
+                    supervisor.spawn([_spec(gate=asyncio.Event())], parent_depth=1)
+                    return report
+
+            supervisor.spawn(
+                [
+                    AgentSpawnSpec(
+                        profile="recon",
+                        task="do the thing",
+                        build_runner=lambda session, ws: _LateSpawner(session, ws),
+                    )
+                ],
+                parent_depth=0,
+            )
+            await asyncio.sleep(0)
+            outcome = await supervisor.stop_all()
+            return supervisor, outcome
+
+        supervisor, outcome = _run(scenario())
+        self.assertEqual([s.id for s in outcome.stopped], ["a1", "a2"])
+        self.assertEqual(supervisor.active(), [])
+
+    def test_nothing_running_stops_nothing(self):
+        outcome = _run(_supervisor().stop_all())
+        self.assertEqual((outcome.stopped, outcome.still_running), ([], []))
+
+
 class HardCancelReleasesToolWorkTest(unittest.TestCase):
     """A hard cancel has to take the running tool down with the agent.
 
