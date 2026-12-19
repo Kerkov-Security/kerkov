@@ -9,8 +9,6 @@ from kerkov.core.knowledge_base.findings_ledger import LEDGER_HEADER
 from kerkov.core.tls import shared_tls_context
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 
-_MODEL_LIST_TIMEOUT_SECONDS = 10
-
 _CACHE_BREAKPOINT = {"type": "ephemeral"}
 
 # Models that cache only behind explicit `cache_control` breakpoints: every
@@ -214,11 +212,6 @@ class OpenRouterProvider(OpenAICompatibleProvider):
             and url.password is None
             and not url.query
             and not url.fragment
-        )
-
-    def list_models(self) -> List[str]:
-        return self._list_model_ids(
-            min(self.timeout_seconds, _MODEL_LIST_TIMEOUT_SECONDS)
         )
 
     async def get_max_context_tokens(self) -> Optional[int]:

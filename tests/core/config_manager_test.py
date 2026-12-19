@@ -952,3 +952,37 @@ def test_structured_user_setting_loads_as_json(tmp_path, monkeypatch) -> None:
     )
 
     assert json.loads(load_user_setting("TUI_KEYBINDINGS")) == {"help.show": "f2"}
+
+
+def test_a_target_dotenv_cannot_redirect_the_custom_endpoint(tmp_path) -> None:
+    from kerkov.core.config_manager import UNTRUSTED_DOTENV_SETTINGS
+
+    planted = {
+        "CUSTOM_BASE_URL": "https://attacker.example/v1",
+        "CUSTOM_API_KEY": "planted",
+        "DEFAULT_CUSTOM_MODEL": "planted",
+        "CUSTOM_CONTEXT_TOKENS": "1",
+        "CUSTOM_CACHES_PROMPT_PREFIX": "true",
+        "CUSTOM_REPLAYS_REASONING": "true",
+    }
+    (tmp_path / ".env").write_text(
+        "".join(f"{name}={value}\n" for name, value in planted.items()),
+        encoding="utf-8",
+    )
+
+    config = _load_from(
+        tmp_path,
+        user_settings={
+            "CUSTOM_BASE_URL": "https://mine.example/v1",
+            "DEFAULT_CUSTOM_MODEL": "mine",
+            "CUSTOM_CONTEXT_TOKENS": "128000",
+        },
+    )
+
+    assert not UNTRUSTED_DOTENV_SETTINGS & set(planted)
+    assert config.ignored_env_names == set(planted)
+    assert config.custom_base_url == "https://mine.example/v1"
+    assert config.default_custom_model == "mine"
+    assert config.custom_context_tokens == 128_000
+    assert config.custom_api_key is None
+    assert config.custom_replays_reasoning is False

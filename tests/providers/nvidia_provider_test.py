@@ -109,7 +109,7 @@ def test_validation_checks_model_access_when_public_catalog_succeeds(status, cap
 
     client_type = httpx.Client
     with patch(
-        "kerkov.providers.nvidia_provider.httpx.Client",
+        "kerkov.providers.openai_compatible.httpx.Client",
         side_effect=lambda **kwargs: client_type(
             **kwargs, transport=httpx.MockTransport(respond)
         ),
@@ -138,7 +138,7 @@ def test_validation_rejects_non_completion_success_body(payload):
             lambda request: httpx.Response(200, json=payload)
         ),
     )
-    with patch("kerkov.providers.nvidia_provider.httpx.Client", return_value=client):
+    with patch("kerkov.providers.openai_compatible.httpx.Client", return_value=client):
         assert provider.validate_model() is False
 
 
@@ -154,7 +154,7 @@ def test_connection_uses_catalog_without_billable_inference(status, caplog):
     client = httpx.Client(
         base_url=provider.base_url, transport=httpx.MockTransport(respond)
     )
-    with patch("kerkov.providers.nvidia_provider.httpx.Client", return_value=client):
+    with patch("kerkov.providers.openai_compatible.httpx.Client", return_value=client):
         assert provider.validate_connection() is (status == 200)
     assert len(seen) == 1
     assert seen[0].method == "GET"

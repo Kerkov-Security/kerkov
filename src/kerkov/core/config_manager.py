@@ -8,7 +8,7 @@ import os
 import re
 import threading
 from pathlib import Path
-from typing import Dict, FrozenSet, Mapping, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from dotenv import dotenv_values, load_dotenv
 from pydantic import (
@@ -43,6 +43,9 @@ SUPPORTED_USER_SETTINGS = frozenset(
         "DEFAULT_DEEPSEEK_MODEL",
         "DEFAULT_OLLAMA_MODEL",
         "DEFAULT_CODEX_MODEL",
+        "DEFAULT_CUSTOM_MODEL",
+        "CUSTOM_BASE_URL",
+        "CUSTOM_CONTEXT_TOKENS",
         "OLLAMA_BASE",
         "SEARCH_BASE_URL",
         "SEARCH_PROVIDER",
@@ -148,6 +151,19 @@ class ConfigManager(BaseModel):
     _untrusted_env_file: Optional[str] = PrivateAttr(None)
     _untrusted_env_names: FrozenSet[str] = PrivateAttr(frozenset())
     _ignored_env_names: FrozenSet[str] = PrivateAttr(frozenset())
+    _custom_api_key_url: Optional[str] = PrivateAttr(None)
+
+    def model_post_init(self, context: Any) -> None:
+        self._custom_api_key_url = self.custom_base_url
+
+    @property
+    def custom_api_key_url(self) -> Optional[str]:
+        """The endpoint `CUSTOM_API_KEY` was configured for; no other receives it.
+
+        `load_config()` takes it from the environment's own `CUSTOM_BASE_URL`, so
+        a URL saved by setup, or applied to a copy, does not inherit the key.
+        """
+        return self._custom_api_key_url
 
     @property
     def untrusted_env_file(self) -> Optional[str]:
@@ -197,6 +213,15 @@ class ConfigManager(BaseModel):
     deepseek_base_url: str = Field(
         "https://api.deepseek.com", alias="DEEPSEEK_BASE_URL"
     )
+    custom_api_key: Optional[str] = Field(None, alias="CUSTOM_API_KEY")
+    custom_base_url: Optional[str] = Field(None, alias="CUSTOM_BASE_URL")
+    custom_context_tokens: Optional[int] = Field(
+        None, alias="CUSTOM_CONTEXT_TOKENS", gt=0
+    )
+    custom_caches_prompt_prefix: bool = Field(
+        False, alias="CUSTOM_CACHES_PROMPT_PREFIX"
+    )
+    custom_replays_reasoning: bool = Field(False, alias="CUSTOM_REPLAYS_REASONING")
     ollama_base: Optional[str] = Field("http://localhost:11434", alias="OLLAMA_BASE")
     ollama_num_ctx: int = Field(DEFAULT_OLLAMA_NUM_CTX, alias="OLLAMA_NUM_CTX", gt=0)
     codex_access_token: Optional[str] = Field(None)
@@ -230,6 +255,7 @@ class ConfigManager(BaseModel):
         "deepseek-flash", alias="DEFAULT_DEEPSEEK_MODEL"
     )
     default_codex_model: str = Field("gpt-6.1-sol", alias="DEFAULT_CODEX_MODEL")
+    default_custom_model: Optional[str] = Field(None, alias="DEFAULT_CUSTOM_MODEL")
     codex_extra_models: Tuple[str, ...] = Field((), alias="CODEX_EXTRA_MODELS")
     codex_models_client_version: Optional[str] = Field(
         None, alias="CODEX_MODELS_CLIENT_VERSION"
@@ -556,6 +582,11 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "OPENROUTER_APP_TITLE",
             "DEEPSEEK_API_KEY",
             "DEEPSEEK_BASE_URL",
+            "CUSTOM_API_KEY",
+            "CUSTOM_BASE_URL",
+            "CUSTOM_CONTEXT_TOKENS",
+            "CUSTOM_CACHES_PROMPT_PREFIX",
+            "CUSTOM_REPLAYS_REASONING",
             "OLLAMA_BASE",
             "OLLAMA_NUM_CTX",
             "LLM_PROVIDER",
@@ -566,6 +597,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "DEFAULT_OPENROUTER_MODEL",
             "DEFAULT_DEEPSEEK_MODEL",
             "DEFAULT_CODEX_MODEL",
+            "DEFAULT_CUSTOM_MODEL",
             "CODEX_EXTRA_MODELS",
             "CODEX_MODELS_CLIENT_VERSION",
             "MAX_CONTEXT_TOKENS",
@@ -661,6 +693,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
                 config_dict[_codex_runtime_field_name(env_key)] = str(value)
 
     config = ConfigManager(**config_dict)
+    config._custom_api_key_url = environment_config.get("CUSTOM_BASE_URL")
     if untrusted_sources:
         # One working-directory `.env` in practice, so reporting any one of the
         # recorded sources names the file the operator has to look at.

@@ -69,7 +69,7 @@ class NvidiaStreamingTest(unittest.TestCase):
         )
         deltas: List[str] = []
         with patch(
-            "kerkov.providers.nvidia_provider.httpx.AsyncClient",
+            "kerkov.providers.openai_compatible.httpx.AsyncClient",
             lambda **kw: _FakeAsyncClient(lines),
         ):
             response = asyncio.run(

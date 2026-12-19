@@ -1,8 +1,10 @@
 import asyncio
 
+from rich.markup import escape
+
 from kerkov.cli.choice_styles import active_choice_label
 from kerkov.cli.messages.user_message import UserMessage
-from kerkov.providers.base_provider import provider_name as get_provider_name
+from kerkov.providers.labels import active_provider_label
 
 MODEL_LIST_TIMEOUT_SECONDS = 10
 
@@ -20,7 +22,7 @@ class ModelInfoMessage(UserMessage):
             console.print()
             return
 
-        provider_name = get_provider_name(provider)
+        provider_label = active_provider_label(provider)
         current_model = str(provider.get_model_info()["model"])
         routing_enabled = cli.provder_manager.agent_routing_enabled
         routing_mode = "auto (future delegates)" if routing_enabled else "manual"
@@ -71,7 +73,7 @@ class ModelInfoMessage(UserMessage):
             for model in models
         ]
         selected_model = await cli.input_manager.choose(
-            f"Select a model for {provider_name}",
+            f"Select a model for {provider_label}",
             options,
             default="auto" if routing_enabled else current_model,
         )
@@ -86,7 +88,7 @@ class ModelInfoMessage(UserMessage):
 
         console.print()
         console.print(f"[bold]Current Model:[/bold] {current_model}")
-        console.print(f"[dim]Provider: {provider_name}[/dim]")
+        console.print(f"[dim]Provider: {escape(provider_label)}[/dim]")
         console.print()
         console.print(
             "[dim]Use `/model <name>` to switch directly, or `/model` "

@@ -247,10 +247,17 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "With no name, opens an interactive provider picker and highlights "
                 "the active provider. `/providers` is a compatibility alias. "
                 "Providers: anthropic (alias claude), gemini (aliases google, "
-                "google-gemini), ollama, codex (alias openai-codex). Selecting "
-                "Codex starts browser sign-in when needed."
+                "google-gemini), nvidia, openrouter, deepseek, ollama, codex (alias "
+                "openai-codex), custom (alias openai-compatible). Selecting Codex "
+                "starts browser sign-in when needed; custom asks for the URL, key "
+                "and model of any OpenAI-compatible endpoint."
             ),
-            examples=["/provider", "/provider claude", "/provider codex"],
+            examples=[
+                "/provider",
+                "/provider claude",
+                "/provider codex",
+                "/provider custom",
+            ],
             related=["/model", "/auth", "/logout"],
         ),
     ),

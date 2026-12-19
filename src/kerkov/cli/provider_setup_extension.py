@@ -6,7 +6,7 @@ import os
 import sys
 from abc import ABC, abstractmethod
 from html import escape as escape_html
-from typing import Optional
+from typing import Iterator, Mapping, Optional
 from urllib.parse import urlsplit
 
 from prompt_toolkit.formatted_text import AnyFormattedText
@@ -15,8 +15,14 @@ from rich.markup import escape as escape_rich_markup
 
 from kerkov.cli.buffering_sink import BufferingSink
 from kerkov.cli.choice_styles import active_choice_label
+from kerkov.cli.custom_endpoint_setup import CustomEndpoint, CustomEndpointSetup
 from kerkov.cli.input_manager import InputManager
-from kerkov.core.config_manager import ConfigManager, get_config, save_user_setting
+from kerkov.core.config_manager import (
+    ConfigManager,
+    get_config,
+    save_user_setting,
+    save_user_settings,
+)
 from kerkov.core.credentials import (
     CredentialInput,
     CredentialManager,
@@ -24,29 +30,28 @@ from kerkov.core.credentials import (
     credential_storage_description,
     provider_credential_spec,
 )
+from kerkov.core.custom_endpoint import (
+    CUSTOM_PROVIDER,
+    custom_credential_spec,
+    is_custom_provider,
+)
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.providers import (
+    CustomEndpointConfigError,
     MissingCodexAuthError,
     MissingCredentialError,
     list_providers,
 )
 from kerkov.providers.base_provider import provider_name as get_provider_name
 from kerkov.providers.codex import run_codex_oauth_browser_login
+from kerkov.providers.labels import active_provider_label, provider_label
+from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 from kerkov.providers.provider_manager import ProviderManager
 
 logger = get_logger("KerkovCLI")
 
 SETUP_LATER_PROVIDER = "__setup_later__"
 DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
-PROVIDER_DISPLAY_NAMES = {
-    "anthropic": "Anthropic",
-    "gemini": "Gemini",
-    "nvidia": "NVIDIA",
-    "openrouter": "OpenRouter",
-    "deepseek": "DeepSeek",
-    "ollama": "Ollama",
-    "codex": "Codex",
-}
 
 
 def _normalize_ollama_base_url(value: str) -> str:
@@ -169,6 +174,43 @@ class ProviderSetupExtension(ABC):
                     self.input_manager.reset_interrupt()
                     self.input_manager.start_watching_for_interrupt()
 
+    async def prompt_for_custom_endpoint(self) -> Optional[CustomEndpoint]:
+        """Collect and check an OpenAI-compatible endpoint outside chat history."""
+
+        setup = CustomEndpointSetup(
+            self.input_manager,
+            self.console,
+            self.credentials,
+            get_config(reload=True),
+        )
+        with self._setup_prompts():
+            try:
+                return await setup.run()
+            except (KeyboardInterrupt, EOFError):
+                self.console.print("[yellow]Endpoint setup cancelled.[/yellow]")
+                self.console.print()
+                return None
+
+    @contextlib.contextmanager
+    def _setup_prompts(self) -> Iterator[None]:
+        """Pause the status line and interrupt watcher while prompting."""
+
+        output_sink = getattr(self, "output_sink", None)
+        with (
+            output_sink.suspend_status()
+            if output_sink is not None
+            else contextlib.nullcontext()
+        ):
+            was_watching = self.input_manager.is_watching_for_interrupt
+            if was_watching:
+                self.input_manager.stop_watching_for_interrupt()
+            try:
+                yield
+            finally:
+                if was_watching:
+                    self.input_manager.reset_interrupt()
+                    self.input_manager.start_watching_for_interrupt()
+
     def _codex_auth_is_configured(self) -> bool:
         """Return whether fresh runtime configuration contains Codex auth."""
 
@@ -252,7 +294,16 @@ class ProviderSetupExtension(ABC):
 
         spec = provider_credential_spec(provider_name)
         prompted: Optional[CredentialInput] = None
-        if spec is not None and not self.credentials.get(spec):
+        custom: Optional[CustomEndpoint] = None
+        if is_custom_provider(provider_name):
+            custom = await self.prompt_for_custom_endpoint()
+            if custom is None:
+                return False
+            if custom.api_key:
+                spec = custom_credential_spec(custom.base_url)
+                prompted = CredentialInput(custom.api_key, persist=True)
+                self.credentials.set_session(spec, prompted.value)
+        elif spec is not None and not self.credentials.get(spec):
             prompted = await self.prompt_for_credential(spec, True)
             if prompted is None:
                 return False
@@ -264,6 +315,13 @@ class ProviderSetupExtension(ABC):
                     provider_name,
                     config_overrides={"ollama_base": ollama_base},
                 )
+            elif custom is not None:
+                candidate = self.provder_manager.build_provider(
+                    provider_name,
+                    config_overrides=custom.config_overrides,
+                )
+                if isinstance(candidate, OpenAICompatibleProvider):
+                    candidate.remember_context_windows(custom.context_windows)
             else:
                 candidate = self.provder_manager.build_provider(provider_name)
         except Exception as exc:
@@ -273,7 +331,8 @@ class ProviderSetupExtension(ABC):
             self.console.print()
             return False
 
-        if (
+        # Custom endpoint setup has already checked the URL, key and model.
+        if custom is None and (
             prompted is not None
             or validate_existing
             or ollama_base is not None
@@ -312,12 +371,8 @@ class ProviderSetupExtension(ABC):
             if not valid:
                 if prompted is not None and spec is not None:
                     self.credentials.forget_session(spec)
-                provider_label = PROVIDER_DISPLAY_NAMES.get(
-                    provider_name.strip().lower(),
-                    provider_name,
-                )
                 self.console.print(
-                    f"[bold red]Error:[/bold red] {provider_label} "
+                    f"[bold red]Error:[/bold red] {provider_label(provider_name)} "
                     "could not be validated."
                 )
                 self.console.print()
@@ -350,15 +405,15 @@ class ProviderSetupExtension(ABC):
                     f"[dim]Ollama server URL saved in {settings_path}.[/dim]"
                 )
 
+        if custom is not None:
+            self._save_custom_endpoint(custom.settings)
+
         self.provder_manager.set_provider(candidate)
         await self._reconfigure_context_for_provider()
         model_selection_notice = getattr(candidate, "model_selection_notice", None)
         if isinstance(model_selection_notice, str) and model_selection_notice:
             self.console.print(f"[yellow]{model_selection_notice}[/yellow]")
         selected_provider = self.current_provider_name()
-        provider_label = PROVIDER_DISPLAY_NAMES.get(
-            selected_provider, selected_provider
-        )
         try:
             save_user_setting("LLM_PROVIDER", selected_provider)
         except Exception:
@@ -373,9 +428,33 @@ class ProviderSetupExtension(ABC):
                 "saved selection on restart. Remove that override to use the "
                 "remembered provider.[/yellow]"
             )
-        self.console.print(f"[green]✓[/green] Switched provider to {provider_label}")
+        self.console.print(
+            "[green]✓[/green] Switched provider to "
+            f"{escape_rich_markup(active_provider_label(candidate))}"
+        )
         self.console.print()
         return True
+
+    def _save_custom_endpoint(self, settings: Mapping[str, str]) -> None:
+        try:
+            settings_path = save_user_settings(settings)
+        except Exception:
+            self.console.print(
+                "[yellow]The endpoint could not be saved; it will remain active "
+                "for this session only.[/yellow]"
+            )
+            return
+        self.console.print(f"[dim]Endpoint saved in {settings_path}.[/dim]")
+        overriding = sorted(
+            name
+            for name, value in settings.items()
+            if os.environ.get(name) not in (None, value)
+        )
+        if overriding:
+            self.console.print(
+                f"[yellow]{', '.join(overriding)} in the environment or .env "
+                "overrides this setup on restart.[/yellow]"
+            )
 
     async def _initialize_provider(self) -> None:
         """Initialize the LLM provider based on configuration."""
@@ -397,9 +476,16 @@ class ProviderSetupExtension(ABC):
                 return
 
             if not await asyncio.to_thread(provider.validate_connection):
+                if get_provider_name(provider) == CUSTOM_PROVIDER:
+                    detail = (
+                        f"{escape_rich_markup(active_provider_label(provider))} could "
+                        "not be reached. Start the server and restart Kerkov, or use "
+                        "/provider to choose another."
+                    )
+                else:
+                    detail = "The configured LLM provider could not be reached."
                 self.console.print(
-                    "[bold yellow]Provider unavailable:[/bold yellow] "
-                    "The configured LLM provider could not be reached."
+                    f"[bold yellow]Provider unavailable:[/bold yellow] {detail}"
                 )
                 self.provder_manager.clear_provider()
                 return
@@ -423,6 +509,9 @@ class ProviderSetupExtension(ABC):
                 "(provider=%s)",
                 exc.provider_name,
             )
+            return
+        except CustomEndpointConfigError as exc:
+            self.console.print(f"[bold yellow]Provider setup:[/bold yellow] {exc}")
             return
         except Exception as exc:
             configured = self.config.llm_provider
@@ -463,11 +552,14 @@ class ProviderSetupExtension(ABC):
         options: list[tuple[str, AnyFormattedText]] = []
         for provider_name in list_providers():
             label: AnyFormattedText
-            if provider_name == current_provider:
+            if provider_name == current_provider and provider is not None:
                 label = active_choice_label(
-                    f"{PROVIDER_DISPLAY_NAMES.get(provider_name, provider_name)} "
-                    f"— {current_model}"
+                    f"{active_provider_label(provider)} — {current_model}"
                 )
+            elif provider_name == CUSTOM_PROVIDER:
+                base_url = get_config(reload=True).custom_base_url
+                status = "configured" if base_url else "any OpenAI-compatible URL"
+                label = f"{provider_label(provider_name, base_url)} — {status}"
             else:
                 spec = provider_credential_spec(provider_name)
                 if spec is not None:
@@ -482,10 +574,7 @@ class ProviderSetupExtension(ABC):
                     status = "browser sign-in"
                 else:
                     status = "no API key"
-                label = (
-                    f"{PROVIDER_DISPLAY_NAMES.get(provider_name, provider_name)} "
-                    f"— {status}"
-                )
+                label = f"{provider_label(provider_name)} — {status}"
             options.append((provider_name, label))
 
         if allow_setup_later:

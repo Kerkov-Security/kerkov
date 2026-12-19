@@ -1,5 +1,7 @@
+from rich.markup import escape
+
 from kerkov.cli.messages.user_message import UserMessage
-from kerkov.providers.base_provider import provider_name as get_provider_name
+from kerkov.providers.labels import active_provider_label
 
 
 class ProviderInfoMessage(UserMessage):
@@ -16,11 +18,13 @@ class ProviderInfoMessage(UserMessage):
 
         console = cli.console
         provider = cli.provder_manager.provider
-        provider_name = get_provider_name(provider)
         current_model = str(provider.get_model_info()["model"])
 
         console.print()
-        console.print(f"[bold]Current Provider:[/bold] {provider_name}")
+        console.print(
+            "[bold]Current Provider:[/bold] "
+            f"{escape(active_provider_label(provider))}"
+        )
         console.print(f"[dim]Model: {current_model}[/dim]")
         console.print()
         console.print(
