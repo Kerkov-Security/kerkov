@@ -266,8 +266,15 @@ class SpawnAgentTool(BaseTool):
                 error = self._inheritance_error(task, profile)
                 if error:
                     return f"Task {i}: {error}"
-            if not self._granted_tools(profile, task):
+            granted = self._granted_tools(profile, task)
+            if not granted:
                 return f"Task {i}: {self._no_granted_tools_error(profile, task)}"
+            required = profile.required_tool
+            if required and all(tool.name != required for tool in granted):
+                return (
+                    f"Task {i}: profile '{task.agent_type}' needs '{required}', "
+                    "which this agent would not receive."
+                )
         return None
 
     def _granted_tools(

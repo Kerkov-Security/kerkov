@@ -220,11 +220,14 @@ class AgentManager:
             "Available profiles:",
         ]
 
+        listed = [
+            profile
+            for profile in self._profiles.values()
+            if profile.required_tool not in disabled
+        ]
         count = 0
         total = 0
-        for profile in self._profiles.values():
-            if profile.required_tool in disabled:
-                continue
+        for profile in listed:
             if count >= MAX_AGENTS_IN_PROMPT:
                 break
             offered = [t for t in profile.allowed_tools if t not in disabled]
@@ -233,7 +236,7 @@ class AgentManager:
             if len(offered) < len(profile.allowed_tools):
                 line += " (some of its tools are disabled by configuration)"
             if total + len(line) > MAX_AGENTS_PROMPT_CHARS:
-                lines.append(f"  ... and {len(self._profiles) - count} more")
+                lines.append(f"  ... and {len(listed) - count} more")
                 break
             lines.append(line)
             total += len(line)
