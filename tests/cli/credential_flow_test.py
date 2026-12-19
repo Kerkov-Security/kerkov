@@ -447,7 +447,6 @@ def test_real_provider_classes_have_supported_canonical_names() -> None:
     from kerkov.providers.ollama_provider import OllamaProvider
     from kerkov.providers.openai_compatible import OpenAICompatibleProvider
     from kerkov.providers.openrouter_provider import OpenRouterProvider
-    from kerkov.providers.presets import PROVIDER_PRESETS
 
     classes = [
         AnthropicProvider,
@@ -468,10 +467,7 @@ def test_real_provider_classes_have_supported_canonical_names() -> None:
     custom = OpenAICompatibleProvider(
         api_key="", base_url="https://api.example", model="m", provider_name="custom"
     )
-    # Presets share the custom endpoint's class and declare their own names.
-    assert names | {provider_name(custom), *PROVIDER_PRESETS} == set(
-        SUPPORTED_PROVIDERS
-    )
+    assert names | {provider_name(custom)} == set(SUPPORTED_PROVIDERS)
 
 
 def test_missing_codex_auth_enters_startup_setup_quietly() -> None:

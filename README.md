@@ -139,7 +139,7 @@ Use `/help` for commands, `/provider` and `/model` to switch models, and
 ## Providers and modes
 
 **Providers:** Anthropic, Google Gemini, NVIDIA NIM, OpenRouter, DeepSeek, Ollama,
-Codex, Hinoki, and any OpenAI-compatible endpoint. Ollama supports a local endpoint; Codex uses browser-based sign-in.
+Codex, and any OpenAI-compatible endpoint. Ollama supports a local endpoint; Codex uses browser-based sign-in.
 See [provider setup](https://kerkov-security.github.io/kerkov/guides/providers/).
 
 Modes are security-team roles:

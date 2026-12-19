@@ -413,7 +413,7 @@ next message. The console uses the same saved credentials and configured
 endpoints as the CLI. Providers that still need credentials are marked as
 unconfigured; open **Manage providers** in the selector to set them up.
 
-Enter an API key for Anthropic, Gemini, NVIDIA, OpenRouter, DeepSeek, or Hinoki, or set
+Enter an API key for Anthropic, Gemini, NVIDIA, OpenRouter, or DeepSeek, or set
 the HTTP(S) server address for Ollama, including a reverse-proxy path prefix
 such as `https://host/ollama`. Leaving the key field empty keeps the
 existing credential; saving with a blank key field does not copy an environment
@@ -431,7 +431,8 @@ Unsaved keys are isolated from other tabs and discarded on disconnect. Keys are
 never returned to the browser or placed in browser storage.
 
 To use any other OpenAI-compatible server, choose **Custom** and enter its URL,
-model ID, context window and, if it needs one, API key. Keys are kept per
+model ID, context window and, if it needs one, API key. Check **The service
+caches repeated prompts** if it offers prompt caching. Keys are kept per
 server, so changing the URL never sends the previous server's key, and a blank
 key field sends `CUSTOM_API_KEY` only to its own `CUSTOM_BASE_URL`. Leave the
 context window blank to use the size the server reports. In the model picker,

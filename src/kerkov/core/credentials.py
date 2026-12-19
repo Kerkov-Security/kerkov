@@ -79,11 +79,6 @@ DEEPSEEK_API_KEY = CredentialSpec(
     env_var="DEEPSEEK_API_KEY",
     label="DeepSeek API key",
 )
-HINOKI_API_KEY = CredentialSpec(
-    key="provider.hinoki",
-    env_var="HINOKI_API_KEY",
-    label="Hinoki API key",
-)
 TAVILY_API_KEY = CredentialSpec(
     key="search.tavily",
     env_var="SEARCH_API_KEY",
@@ -101,7 +96,6 @@ PROVIDER_CREDENTIALS: dict[str, CredentialSpec] = {
     "nvidia": NVIDIA_API_KEY,
     "openrouter": OPENROUTER_API_KEY,
     "deepseek": DEEPSEEK_API_KEY,
-    "hinoki": HINOKI_API_KEY,
 }
 
 PROVIDER_ALIASES: dict[str, str] = {

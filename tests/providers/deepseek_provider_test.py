@@ -576,7 +576,7 @@ def test_api_errors_are_actionable(response, detail) -> None:
     with pytest.raises(
         ValueError, match=f"DeepSeek API error {response.status_code}: .*{detail}"
     ):
-        _provider()._raise_for_status(response)
+        DeepSeekProvider._raise_for_status(response)
 
 
 def test_factory_supports_deepseek() -> None:

@@ -585,7 +585,7 @@ def test_raise_for_status_falls_back_to_response_text_for_non_json() -> None:
     response = httpx.Response(500, content=b"upstream unavailable")
 
     with pytest.raises(ValueError) as exc:
-        _provider()._raise_for_status(response)
+        OpenRouterProvider._raise_for_status(response)
 
     assert "upstream unavailable" in str(exc.value)
 

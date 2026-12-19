@@ -1,6 +1,6 @@
 # Providers and Models
 
-Kerkov works with the model you prefer. Eight named providers are supported, plus
+Kerkov works with the model you prefer. Seven named providers are supported, plus
 any other OpenAI-compatible endpoint, and you switch between them — and between models within a provider — at runtime without
 changing anything else about the workflow.
 
@@ -13,7 +13,6 @@ changing anything else about the workflow.
 | `deepseek` | — | API key |
 | `ollama` | — | Local server URL; no key by default |
 | `codex` | `openai-codex` | Browser-based OAuth sign-in |
-| `hinoki` | — | API key |
 | `custom` | `openai-compatible` | Your endpoint's URL; API key if it needs one |
 
 ## Choosing a provider
@@ -56,7 +55,7 @@ a local server.
 kerkov › /provider custom
 ```
 
-Kerkov asks for four things and checks them before switching:
+Kerkov asks for five things and checks them before switching:
 
 1. **Endpoint URL**, the address before `/chat/completions`. It usually ends in
    `/v1`. `http://` is accepted only for a server on this computer, because
@@ -69,8 +68,14 @@ Kerkov asks for four things and checks them before switching:
    a one-word test request to confirm the model answers.
 4. **Context window**. Kerkov offers the size the server reports, if any. Enter a
    smaller number to compact sooner and spend less per call.
+5. **Prompt caching**. Answer yes if the service caches a repeated prompt
+   prefix, usually advertised as cached or discounted input tokens. Kerkov then
+   sends the changing findings ledger last, so later turns read the rest from
+   the cache. Otherwise the ledger stays near the top, where the model weighs it
+   most. If you are not sure, answer no.
 
-The URL, model and context window are saved in `~/.kerkov/settings.json`; the key
+The URL, model, context window and caching answer are saved in
+`~/.kerkov/settings.json`; the key
 goes to your credential store. Run `/provider custom` again to change them.
 `/auth` and `/logout` with the `custom` target manage the key of the endpoint in
 use, or of the configured one when another provider is active.
@@ -86,16 +91,18 @@ The server must support tool calls for the selected model, or Kerkov can only
 chat. If it does not report token usage, Kerkov cannot show token counts or
 compact the conversation, and setup says so.
 
-Two settings cover differences between servers. Set them in the environment or
-Kerkov's own `.env`:
+Set `CUSTOM_REPLAYS_REASONING=true` in the environment or Kerkov's own `.env`
+if the model rejects follow-up requests that omit its `reasoning_content`, as
+DeepSeek's thinking models do.
 
-- `CUSTOM_REPLAYS_REASONING=true` if the model rejects follow-up requests that
-  omit its `reasoning_content`, as DeepSeek's thinking models do.
-- `CUSTOM_CACHES_PROMPT_PREFIX=true` if the service caches prompts, so the
-  changing findings ledger goes after the part it can cache.
+A hosted service receives everything the conversation holds, including captured
+credentials, so review its data retention terms before client work. Some
+services also run their own server-side tools, such as web search; Kerkov does
+not request them, and anything a service runs on its own is outside Kerkov's
+approvals.
 
 In the web console, choose **Custom** under **Manage providers** and fill in the
-same four values.
+same five values.
 
 ## Credentials
 
@@ -106,7 +113,7 @@ your OS keyring (or a user-only file on headless systems).
 
 Environment variables remain available for CI and non-interactive use: set
 `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `NVIDIA_API_KEY`, `OPENROUTER_API_KEY`,
-`DEEPSEEK_API_KEY`, `HINOKI_API_KEY`, and the rest as listed in the
+`DEEPSEEK_API_KEY`, and the rest as listed in the
 [configuration reference](../reference/configuration.md#provider-credentials-and-endpoints).
 
 Remove a stored credential with [`/logout`](../reference/slash-commands.md#auth).
@@ -136,12 +143,6 @@ Use a browser on the same computer as Kerkov to receive the local callback.
   conversation; for Claude it sends the findings ledger as user text after
   them, while workflow instructions keep the system role. Other OpenRouter models, including dated Qwen snapshots, are sent
   unchanged, and so is every request to a custom `OPENROUTER_BASE_URL`.
-- **Hinoki** serves a model tuned for offensive security through a fixed
-  endpoint. Kerkov uses its full 1,048,576-token window, so compaction starts
-  late and long conversations can cost more per call; set up the same URL as a
-  [custom endpoint](#custom-endpoints) to choose a smaller one. Kerkov does not
-  enable Hinoki's own web search and email tools, which would run outside its
-  approvals. Review Hinoki's data retention settings before client work.
 - **Codex** uses OAuth rather than a key; static client configuration lives in
   `config/codex.json` in the Kerkov checkout (copy from
   `config/codex.example.json`), or in `~/.kerkov/` for an installed Kerkov.

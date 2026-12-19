@@ -248,7 +248,7 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "the active provider. `/providers` is a compatibility alias. "
                 "Providers: anthropic (alias claude), gemini (aliases google, "
                 "google-gemini), nvidia, openrouter, deepseek, ollama, codex (alias "
-                "openai-codex), hinoki, custom (alias openai-compatible). Selecting Codex "
+                "openai-codex), custom (alias openai-compatible). Selecting Codex "
                 "starts browser sign-in when needed; custom asks for the URL, key "
                 "and model of any OpenAI-compatible endpoint."
             ),

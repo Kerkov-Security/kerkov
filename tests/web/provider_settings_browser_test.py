@@ -611,15 +611,18 @@ def test_custom_endpoint_form_sends_only_what_was_entered(dashboard: Page) -> No
     assert request["model"] == "model-a"
     assert "api_key" not in request
     assert "context_tokens" not in request
+    assert request["caches_prompt_prefix"] is False
     result(page, "test", context_tokens=131072)
     expect(page.locator("#provider-context-tokens")).to_have_value("131072")
 
     page.locator("#provider-api-key").fill("browser-test-secret")
     page.locator("#provider-context-tokens").fill("64000")
+    page.locator("#provider-caches-prompt").check()
     page.locator("#provider-save").click()
     request = last_request(page, "provider.configure")
     assert request["api_key"] == "browser-test-secret"
     assert request["context_tokens"] == 64000
+    assert request["caches_prompt_prefix"] is True
     result(
         page,
         "configure",
@@ -659,6 +662,7 @@ def test_custom_endpoint_form_sends_only_what_was_entered(dashboard: Page) -> No
     page.locator("#provider-settings-select").select_option("custom")
     expect(page.locator("#provider-endpoint-model")).to_have_value("model-a")
     expect(page.locator("#provider-context-tokens")).to_have_value("64000")
+    expect(page.locator("#provider-caches-prompt")).to_be_checked()
 
 
 def test_unlisted_model_can_be_typed_only_for_a_custom_endpoint(

@@ -8,39 +8,19 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from kerkov.core.config_manager import (
-    SUPPORTED_USER_SETTINGS,
-    USER_SETTINGS_FILE_ENV_VAR,
-    ConfigManager,
-    load_config,
-)
-from kerkov.core.credentials import (
-    HINOKI_API_KEY,
-    CredentialManager,
-    MemorySecretStore,
-    provider_credential_spec,
-    sanitized_subprocess_environment,
-)
-from kerkov.core.custom_endpoint import (
-    custom_credential_spec,
-    normalize_custom_base_url,
-)
+from kerkov.core.config_manager import ConfigManager
+from kerkov.core.credentials import CredentialManager, MemorySecretStore
+from kerkov.core.custom_endpoint import custom_credential_spec
 from kerkov.models.basic_models import Message
 from kerkov.providers import (
     CustomEndpointConfigError,
-    MissingCredentialError,
     create_provider_from_name,
     list_providers,
 )
 from kerkov.providers.base_provider import normalize_provider_name, provider_name
-from kerkov.providers.labels import (
-    PROVIDER_LABELS,
-    active_provider_label,
-    provider_label,
-)
+from kerkov.providers.labels import active_provider_label, provider_label
 from kerkov.providers.model_catalog import ModelCatalogError
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
-from kerkov.providers.presets import PROVIDER_PRESETS
 
 _URL = "https://api.example.com/v1"
 _COMPLETION = {
@@ -357,71 +337,3 @@ def test_labels_name_the_custom_host() -> None:
     assert active_provider_label(
         _create_provider(base_url="http://localhost:8000/v1")
     ) == ("Custom (localhost:8000)")
-
-
-def test_hinoki_preset_supplies_everything_but_the_key() -> None:
-    with pytest.raises(MissingCredentialError) as missing:
-        create_provider_from_name(ConfigManager(), "hinoki")
-    assert missing.value.spec == HINOKI_API_KEY
-
-    provider = create_provider_from_name(
-        ConfigManager(HINOKI_API_KEY="test-key"), "hinoki"
-    )
-
-    assert type(provider) is OpenAICompatibleProvider
-    assert provider.base_url == "https://inference.hinoki.security/v1"
-    assert provider.model == "hinoki-offensive"
-    assert provider.get_model_info()["provider"] == "hinoki"
-    assert asyncio.run(provider.get_max_context_tokens()) == 1_048_576
-    assert provider.caches_prompt_prefix is True
-    assert provider.replays_reasoning is False
-    assert provider.unverified_endpoint is False
-    assert active_provider_label(provider) == "Hinoki"
-    with pytest.raises(ValueError, match="^Hinoki API error 429: slow down$"):
-        provider._raise_for_status(
-            httpx.Response(429, json={"error": {"message": "slow down"}})
-        )
-
-
-@pytest.mark.parametrize("name", sorted(PROVIDER_PRESETS))
-def test_presets_are_wired_everywhere_a_provider_is_listed(name: str) -> None:
-    from kerkov.cli.messages.credentials_message import DISPLAY_CREDENTIALS
-
-    preset = PROVIDER_PRESETS[name]
-    spec = provider_credential_spec(name)
-
-    assert name in list_providers()
-    assert normalize_provider_name(name.upper()) == name
-    assert PROVIDER_LABELS[name]
-    assert normalize_custom_base_url(preset.base_url) == preset.base_url
-    assert (name, spec) in DISPLAY_CREDENTIALS
-    assert f"DEFAULT_{name.upper()}_MODEL" in SUPPORTED_USER_SETTINGS
-    assert spec is not None
-    assert sanitized_subprocess_environment({spec.env_var: "secret"}) == {}
-
-
-@pytest.mark.parametrize("name", sorted(PROVIDER_PRESETS))
-def test_presets_read_their_key_and_model_from_the_environment(
-    name: str, tmp_path, monkeypatch
-) -> None:
-    spec = provider_credential_spec(name)
-    assert spec is not None
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(tmp_path / "settings.json"))
-    monkeypatch.setenv(spec.env_var, "environment-key")
-    monkeypatch.setenv(f"DEFAULT_{name.upper()}_MODEL", "environment-model")
-
-    config = load_config(env_file=str(tmp_path / "missing.env"))
-    provider = create_provider_from_name(config, name, _create_credentials())
-
-    assert provider.api_key == "environment-key"
-    assert provider.model == "environment-model"
-
-
-def test_presets_keep_their_key_apart_from_a_custom_endpoint() -> None:
-    credentials = _create_credentials()
-    url = PROVIDER_PRESETS["hinoki"].base_url
-    credentials.save(custom_credential_spec(url), "custom-key")
-
-    with pytest.raises(MissingCredentialError):
-        create_provider_from_name(ConfigManager(), "hinoki", credentials)
