@@ -139,7 +139,7 @@ artifact index is built from the whole group, not from the partial summaries.
 
 Kerkov discards the entire compaction attempt if any chunk summary or merge is
 empty or contains only whitespace. It also rejects partial summaries when
-Ollama, Anthropic or an OpenAI-compatible provider reports that it reached
+Ollama, Gemini, Anthropic or an OpenAI-compatible provider reports that it reached
 the output limit. If this happens, increase
 [`SUMMARY_RESERVE_TOKENS`](../reference/configuration.md#context-and-compaction).
 

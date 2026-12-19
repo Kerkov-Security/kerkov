@@ -30,9 +30,63 @@ async def _aiter(items: List[Any]):
 
 def test_empty_response_keeps_content_empty():
     provider = _make_provider()
-    with patch.object(provider, "_generate", new=AsyncMock(return_value=([], None))):
-        response = asyncio.run(provider.complete([Message(role="user", content="go")]))
+    provider.client.aio.models.generate_content = AsyncMock(
+        return_value=types.GenerateContentResponse()
+    )
+    response = asyncio.run(provider.complete([Message(role="user", content="go")]))
     assert response.content == ""
+    assert not response.output_limit_reached
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(
+    "reason, limited",
+    [
+        (types.FinishReason.STOP, False),
+        (types.FinishReason.MAX_TOKENS, True),
+        ("CONTINUATION", True),
+    ],
+)
+def test_output_limit_preserves_text_and_final_usage(streaming, reason, limited):
+    provider = _make_provider()
+    content = types.Content(parts=[types.Part(text="Answer")])
+    usage = types.GenerateContentResponseUsageMetadata(
+        prompt_token_count=10, candidates_token_count=2, total_token_count=12
+    )
+    if streaming:
+        chunks = [
+            types.GenerateContentResponse(
+                candidates=[types.Candidate(content=content)]
+            ),
+            types.GenerateContentResponse(
+                candidates=[types.Candidate(finish_reason=reason)]
+            ),
+            types.GenerateContentResponse(usage_metadata=usage),
+        ]
+        provider.client.aio.models.generate_content_stream = AsyncMock(
+            return_value=_aiter(chunks)
+        )
+    else:
+        provider.client.aio.models.generate_content = AsyncMock(
+            return_value=types.GenerateContentResponse(
+                candidates=[types.Candidate(content=content, finish_reason=reason)],
+                usage_metadata=usage,
+            )
+        )
+
+    deltas = []
+    response = asyncio.run(
+        provider.complete(
+            [Message(role="user", content="hi")],
+            max_tokens=2,
+            on_delta=deltas.append if streaming else None,
+        )
+    )
+
+    assert response.output_limit_reached is limited
+    assert response.content == "Answer"
+    assert deltas == (["Answer"] if streaming else [])
+    assert response.usage.total_tokens == 12
 
 
 class ModelTokenLimitsTest(unittest.IsolatedAsyncioTestCase):

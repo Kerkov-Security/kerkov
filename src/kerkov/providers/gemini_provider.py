@@ -110,7 +110,7 @@ class GeminiProvider(BaseLLMProvider):
             ]
         generation_config = types.GenerateContentConfig(**config_kwargs)
 
-        parts, usage = await self._generate(
+        parts, usage, output_limit_reached = await self._generate(
             gemini_messages, generation_config, on_delta
         )
 
@@ -162,6 +162,7 @@ class GeminiProvider(BaseLLMProvider):
             content=content,
             model=self.model,
             usage=usage,
+            output_limit_reached=output_limit_reached,
             tool_calls=tool_calls,
             # JSON-safe assistant blocks so the engine can persist them and
             # replay function_call/function_response parts on the next turn.
@@ -173,14 +174,11 @@ class GeminiProvider(BaseLLMProvider):
         gemini_messages: List[Any],
         generation_config: Any,
         on_delta: Optional[Callable[[str], None]],
-    ) -> "tuple[List[Any], Optional[TokenUsage]]":
-        """Run one Gemini call, streaming text deltas when a callback is given.
-
-        Returns the flat list of response parts (text and function_call) and the
-        final usage, so the caller's single parse path serves both modes.
-        """
+    ) -> tuple[List[Any], Optional[TokenUsage], bool]:
+        """Collect response parts, final usage and output-limit status."""
         parts: List[Any] = []
         usage: Optional[TokenUsage] = None
+        output_limit_reached = False
         try:
             if on_delta is not None:
                 stream = await self.client.aio.models.generate_content_stream(
@@ -190,7 +188,10 @@ class GeminiProvider(BaseLLMProvider):
                 )
                 async for chunk in stream:
                     usage = self._usage_from(chunk) or usage
-                    for part in self._parts_of(chunk):
+                    chunk_parts, limited = self._candidate_output(chunk)
+                    # A usage-only chunk can follow the finish reason.
+                    output_limit_reached = output_limit_reached or limited
+                    for part in chunk_parts:
                         parts.append(part)
                         text = getattr(part, "text", "")
                         if text:
@@ -202,14 +203,14 @@ class GeminiProvider(BaseLLMProvider):
                     config=generation_config,
                 )
                 usage = self._usage_from(response)
-                parts = list(self._parts_of(response))
+                parts, output_limit_reached = self._candidate_output(response)
         except asyncio.CancelledError:
             self.logger.info("Gemini request cancelled by user")
             raise
         except Exception as e:
             self.logger.error(f"Gemini API call failed: {e}")
             raise
-        return parts, usage
+        return parts, usage, output_limit_reached
 
     @staticmethod
     def _usage_from(response: Any) -> Optional[TokenUsage]:
@@ -244,13 +245,14 @@ class GeminiProvider(BaseLLMProvider):
         )
 
     @staticmethod
-    def _parts_of(response: Any) -> List[Any]:
+    def _candidate_output(response: Any) -> tuple[List[Any], bool]:
         if not response.candidates:
-            return []
-        content = response.candidates[0].content
-        if content and content.parts:
-            return list(content.parts)
-        return []
+            return [], False
+        candidate = response.candidates[0]
+        content = candidate.content
+        parts = list(content.parts) if content and content.parts else []
+        reason = getattr(candidate, "finish_reason", None)
+        return parts, reason in ("MAX_TOKENS", "CONTINUATION")
 
     async def get_max_context_tokens(self) -> Optional[int]:
         if self.model in self._context_window_cache:
