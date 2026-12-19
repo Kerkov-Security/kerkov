@@ -49,8 +49,9 @@ applies such a file only partly:
 - Everything else in it is ignored and never enters the process environment:
   approval settings (`APPROVAL_MODE`, `AUTONOMY_LEVEL`, `USER_APPROVALS_PATH`),
   API keys, provider, search, ZAP and Codex endpoints, file and directory
-  locations, Docker images, `MCP_CONFIG_PATH`, the `KERKOV_*` settings below,
-  and any other variable a tool or subprocess could read.
+  locations, Docker images, `MCP_CONFIG_PATH`, `SKILLS_EXTRA_DIRS`, the
+  `KERKOV_*` settings below, and any other variable a tool or subprocess could
+  read.
 
 The CLI, TUI and web console warn at startup, naming each ignored setting and
 the file. The process environment, `~/.kerkov/settings.json` and the defaults
@@ -170,6 +171,33 @@ preference gives way to the CLI for `--mode`, as a saved `web` does.
 | `TOOL_OUTPUT_MAX_CHARS` | `6000` | Tool output above this is normalized (collapsed, then head/tail trimmed) for history. |
 | `TOOL_OUTPUT_HEAD_CHARS` | `1500` | Characters kept from the start of over-long tool output. |
 | `TOOL_OUTPUT_TAIL_CHARS` | `500` | Characters kept from the end of over-long tool output. |
+
+## Skills
+
+| Variable | Default | Effect |
+|---|---|---|
+| `SKILLS_EXTRA_DIRS` | _(unset)_ | Comma-separated extra `SKILL.md` roots, merged after the resolved `skills/` directory in the order given. `~` is expanded. Read at startup only. |
+
+Kerkov always scans the resolved skills directory (a checkout's `skills/`, else
+`~/.kerkov/skills`, else the bundled copy) and, when running from a checkout,
+that checkout's `.agents/skills/`. Everything else must be named explicitly:
+skills are never discovered in a target's directory during an engagement. On a
+duplicate name the earlier root wins and the shadowed file is listed by
+`/skill`. See [external skills](../guides/skills.md#installing-external-skills).
+
+Because a skill is instructions the model sees at startup, this setting is read
+only from operator-controlled configuration: your environment, or the `.env` at
+the root of the Kerkov checkout. A `.env` found anywhere else from the directory
+you launched `kerkov` or `kerkov-web` in — an engagement target's checkout, say,
+or a repository cloned inside the Kerkov checkout or a run workspace — cannot
+add skill roots; Kerkov ignores the value and names it in the startup warning.
+Relative entries resolve against the Kerkov checkout (or `~/.kerkov` when
+running from an installed package), not the working directory. On Windows a
+partly anchored entry — `D:skills` (drive, no root) or `\skills` (root, no
+drive) — would still depend on the launch drive or that drive's current
+directory, so it is logged and skipped; use a full `D:\skills` path. A root that
+cannot be expanded or read, such as `~unknown-user/skills` or a directory without
+permission, is logged and skipped; the remaining roots still load.
 
 ## Tool execution
 
