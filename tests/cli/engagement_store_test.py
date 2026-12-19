@@ -1048,6 +1048,20 @@ class ListingCacheTest(unittest.TestCase):
         assert scans == 1
         assert infos[self.ids[0]].summary == "first"
 
+    def test_an_entry_folded_before_mode_was_saved_is_rescanned(self):
+        self.store.update_mode("Blue")
+        cache = self.store_dir / "index" / f"{self.ids[2]}.json"
+        self._list_counting_scans()
+        record = json.loads(cache.read_text())
+        record["version"] = 2
+        record["metadata"]["mode"] = "red"
+        cache.write_text(json.dumps(record))
+
+        infos, scans = self._list_counting_scans()
+
+        assert scans == 1
+        assert infos[self.ids[2]].mode == "Blue"
+
     def test_delete_removes_the_cache_entry(self):
         self._list_counting_scans()
         self.store.delete_engagement(self.ids[0])

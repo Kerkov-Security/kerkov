@@ -38,7 +38,9 @@ DEFAULT_STORE_DIR = Path.home() / ".kerkov" / "engagements"
 
 METADATA_UPDATE = "metadata_update"
 MUTABLE_METADATA_FIELDS = ("summary", "mode", "verbosity", "approval_mode", "workflow")
-LISTING_CACHE_VERSION = 2
+# Bump when the fold changes: an entry folded under the old rules is stale even
+# while its transcript's size and mtime still match.
+LISTING_CACHE_VERSION = 3
 
 
 def _read_records(path: Path) -> Iterator[tuple[int, Any]]:
