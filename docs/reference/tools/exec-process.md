@@ -76,9 +76,9 @@ The `sudo` deny is the one operators most often relax; see
 boundary — `REQUIRE_SUDO_APPROVAL` is declared in the configuration but not read
 by the runtime, so changing it has no effect.
 
-Set [`EXECUTION_ENABLED=false`](../configuration.md#tool-execution) to refuse
-every `exec` call outright; the result comes back with
-`metadata.policy = "execution_disabled"`.
+Set [`EXECUTION_ENABLED=false`](../configuration.md#tool-execution) to leave
+`exec` and `process` out of the model's tools. A call that reaches `exec` anyway
+is refused with `metadata.policy = "execution_disabled"`.
 
 ### Returns
 

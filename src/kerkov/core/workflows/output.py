@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, ContextManager, Optional
 
+from kerkov.context.token_tracker import TokenSnapshot
 from kerkov.core.conversation_engine import OutputSink
 from kerkov.core.workflows.context import WorkflowRun
 from kerkov.models.basic_models import TokenUsage
@@ -62,8 +63,10 @@ class WorkflowOutput(OutputSink):
         self.run.result(tool_name, result)
         self.inner.tool_failed(tool_name, result)
 
-    def token_usage(self, usage: Optional[TokenUsage]) -> None:
-        self.inner.token_usage(usage)
+    def token_usage(
+        self, usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot] = None
+    ) -> None:
+        self.inner.token_usage(usage, snapshot)
 
     def cache_miss(self, dropped_tokens: int) -> None:
         self.inner.cache_miss(dropped_tokens)

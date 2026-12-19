@@ -14,7 +14,7 @@ from kerkov.context.token_tracker import TokenTracker
 from kerkov.core.conversation_engine import format_tool_result
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.knowledge_base.models import LedgerSection
-from kerkov.models.basic_models import LLMResponse, Message
+from kerkov.models.basic_models import LLMResponse, Message, TokenUsage
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.http_tool import _CookieSession
 from kerkov.web.runtime import engagements as engagement_runtime
@@ -115,6 +115,41 @@ async def test_resume_keeps_provider_raw_history_workspace_and_ledger(session):
     rows = await session.findings_ledger.list(sections=(LedgerSection.ASSETS,))
     assert rows[0].entry["value"] == "example.com"
     assert (store.store_dir / f"{ident}.jsonl").read_bytes() == original
+
+
+@pytest.mark.asyncio
+async def test_resume_restores_session_usage_and_continues_counting(session):
+    await session.initialize()
+    session.provider.responses = [
+        LLMResponse(
+            content="reply",
+            model="fake-model",
+            usage=TokenUsage(
+                prompt_tokens=prompt, completion_tokens=5, total_tokens=prompt + 5
+            ),
+        )
+        for prompt in (100, 200, 300)
+    ]
+    await session.handle_user_message("first")
+    await session.handle_user_message("second")
+    ident = session.engagement_store.engagement_id
+    await request(session, "new")
+    assert session.token_tracker.cumulative_tokens == 0
+    result = await request(session, "resume", engagement_id=ident)
+    assert result["token_usage"] == {
+        "context_tokens": 205,
+        "session_tokens": 310,
+        "complete": True,
+    }
+    await session.handle_user_message("continue")
+    [usage] = [
+        event["payload"]
+        for event in session.bus.drain_nowait()
+        if event["type"] == "token.usage"
+    ]
+    assert usage["context_tokens"] == 305
+    assert usage["session_tokens"] == 615
+    assert usage["complete"] is True
 
 
 @pytest.mark.asyncio

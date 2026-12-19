@@ -84,7 +84,10 @@ for `analysis` fails because that profile does not allow `exec`.
 
 `report` is accepted in the requested list as a special case, since every agent
 has it. An explicit subset must still retain at least one of the profile's tools;
-an empty list or `["report"]` alone is rejected. Successful requests receive the
+an empty list or `["report"]` alone is rejected. `container-operator` is also
+rejected when its agent would not receive `container_lifecycle`, whether the
+subset leaves it out, configuration disables it or a nested parent lacks it.
+Successful requests receive the
 selected profile tools, plus `report` and the depth-dependent `delegate` described
 above.
 

@@ -5,8 +5,10 @@ from __future__ import annotations
 import re
 import time
 import uuid
+from dataclasses import asdict
 from typing import Any, ContextManager, Optional
 
+from kerkov.context.token_tracker import TokenSnapshot
 from kerkov.core.conversation_engine import OutputSink, cache_miss_message
 from kerkov.models.basic_models import TokenUsage
 from kerkov.tools.base_tool import ToolResult
@@ -165,20 +167,14 @@ class WebOutputSink(OutputSink):
             },
         )
 
-    def token_usage(self, usage: Optional[TokenUsage]) -> None:
-        if not usage:
-            return
-        self._bus.emit(
-            "token.usage",
-            {
-                "prompt_tokens": usage.prompt_tokens,
-                "completion_tokens": usage.completion_tokens,
-                "total_tokens": usage.total_tokens,
-                "cache_read_tokens": usage.cache_read_tokens,
-                "cache_creation_tokens": usage.cache_creation_tokens,
-                "cache_reported": usage.cache_reported,
-            },
-        )
+    def token_usage(
+        self, usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot] = None
+    ) -> None:
+        payload = usage.model_dump() if usage is not None else {}
+        if snapshot is not None:
+            payload.update(asdict(snapshot))
+        if payload:
+            self._bus.emit("token.usage", payload)
 
     def cache_miss(self, dropped_tokens: int) -> None:
         self._bus.emit(

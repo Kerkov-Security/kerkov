@@ -93,7 +93,10 @@ prompts with masked input and reconnects the server, or with `/auth set NAME`.
 The value never goes into `mcp.json`.
 
 A placeholder is required unless it is listed in `optional`. A missing required
-key keeps the server from starting. A missing optional key drops the header,
+key keeps the server from starting. An interactive CLI then asks for it with
+masked input, at startup and on `/mcp connect`, stores it and starts the server;
+leave it empty to skip that server. A `--message` run and the web console do not
+ask. A missing optional key drops the header,
 `env` entry or argument that uses it instead of sending an empty value, so a
 server that also works anonymously gets no `Authorization: Bearer ` header. A
 literal-looking secret in a key-like header or `env` entry produces a warning
@@ -117,7 +120,7 @@ request, so a `url` that comes from a placeholder is covered too.
 | `key (<source>)` | Keys resolved; the source is `environment`, `session` or the credential store. |
 | `key (config)` | The credential is written into `mcp.json` itself, as a literal or a `${NAME:-default}` fallback. |
 | `no key (optional)` | Every referenced key is optional and absent; connected without one. |
-| `missing key` | A required placeholder has no value; the server was not started. |
+| `missing key` | A required placeholder has no value and none was entered; the server was not started. |
 | `rejected` | The server answered `401` or `403` to a request that did carry a credential. |
 | `credentials required` | The server answered `401` or `403`, the request carried none, and it did not ask for OAuth. |
 | `oauth: not logged in` | The entry has an `oauth` block and nothing is stored yet. |
@@ -322,24 +325,32 @@ so `recall(source=...)` can find them by argument value.
 A server can pause a tool call to ask you something
 ([elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation)):
 
-- **A form.** The CLI shows the server's name and message, asks whether to
-  answer, then asks for each field in turn, checking the type and any limits the
-  server set, and asks again after a bad answer. Choices are numbered; a field
-  whose name looks like a credential is read with masked input. Answering `n`
-  declines; Ctrl-C cancels.
-- **A page to visit.** The CLI shows the page's origin and full URL and opens
-  it in the browser only if you answer `y`.
+- **A form.** You see the server's name and message and can answer, decline or
+  cancel. Each field is checked against the type and any limits the server set,
+  and a bad answer is asked again. A field whose name looks like a credential is
+  masked.
+- **A page to visit.** You see the page's origin and full URL, and it opens only
+  if you say so.
+
+In the CLI, the fields are asked one at a time and choices are numbered;
+answering `n` declines and Ctrl-C cancels. A page opens only if you answer `y`.
+
+The web console shows the request where tool approvals appear, with **Send
+answer** (or **Open page**), **Decline** and **Cancel**. It opens only `http` and
+`https` pages, in a new tab. Stopping the run, disconnecting and clearing or
+switching engagements cancel a request that is still open.
 
 Your answer goes to that server only, as the specification intends: it is not
 added to the conversation, the transcript or the log, and the model sees only
 the tool's eventual result. The server wrote the question, so treat it like any
-server text, and do not give it passwords or keys.
+server text, and do not give it passwords or keys. The wait for your answer
+counts toward the server's `timeout`.
 
-Nobody can answer for a delegated agent, a `--message` run or, for now, the web
-console; there the request is refused and the call fails with an error that
-says so. Kerkov answers requests embedded in a call's result (the 2026-07-28
-protocol). Set `"elicitation": false` for a server that should not be offered
-the capability at all.
+Nobody can answer for a delegated agent or a `--message` run; there the request
+is refused and the call fails with an error that says so. Kerkov answers requests
+embedded in a call's result (the 2026-07-28 protocol). Set
+`"elicitation": false` for a server that should not be offered the capability at
+all.
 
 ## Trust
 
@@ -367,6 +378,10 @@ with `tools.allow` to keep that prefix small.
 The web console accepts `/mcp`, `/mcp status`, `/mcp list`, `/mcp prompts`,
 `/mcp prompt`, `/mcp connect` and `/mcp disconnect`; the commands that enter
 credentials or edit `mcp.json` stay in the CLI.
+
+`/mcp` and `/mcp list` show the process ID of each running stdio server, as the
+web console does, and the log records it. It is the process Kerkov started, so
+for a launcher such as `npx` it is the launcher's.
 
 `connect`, `disconnect`, `add` and `remove` change the advertised tool list, so
 the next request rebuilds the provider's prompt cache once. Otherwise Kerkov

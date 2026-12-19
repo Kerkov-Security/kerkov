@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 import pytest
@@ -17,6 +17,7 @@ from kerkov.core.conversation_engine import (
     extract_raw_blocks,
 )
 from kerkov.models.basic_models import Message
+from kerkov.providers.base_provider import IncompleteStreamError
 from kerkov.providers.deepseek_provider import DeepSeekProvider
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 
@@ -235,3 +236,59 @@ def test_engine_preserves_reasoning_tool_replay_and_cache_prefix(streaming):
     assert all("Ledger revision" not in msg.content for msg in session.history)
     assert sink.deltas == (["Checking", " now", "Done"] if streaming else [])
     assert sink.started == sink.ended == (2 if streaming else 0)
+
+
+class _FinalRecordingSink(_Sink):
+    def __init__(self):
+        QuietSink.__init__(self)
+        super().__init__(streaming=True)
+        self.finals = []
+
+    def final(self, content):
+        self.finals.append(content)
+
+
+def test_stream_closed_before_completion_is_saved_as_partial_failure():
+    chunk = {"choices": [{"delta": {"content": "The answer is "}}]}
+
+    def respond(request):
+        return httpx.Response(
+            200,
+            content=f"data: {json.dumps(chunk)}\n\n".encode(),
+            headers={"Content-Type": "text/event-stream"},
+        )
+
+    store = Mock()
+    sink = _FinalRecordingSink()
+    session = LoopSession(
+        provider=_provider(),
+        history=[Message(role="user", content="Question")],
+        tools=[],
+        approval=WhitelistAutoApproval(),
+        output=sink,
+        max_iterations=3,
+    )
+    session.engagement_store = store
+
+    client_type = httpx.AsyncClient
+    with patch(
+        "kerkov.providers.deepseek_provider.httpx.AsyncClient",
+        side_effect=lambda **kwargs: client_type(
+            **kwargs, transport=httpx.MockTransport(respond)
+        ),
+    ):
+        with pytest.raises(IncompleteStreamError):
+            asyncio.run(ConversationEngine().run_loop(session))
+
+    assert sink.deltas == ["The answer is "]
+    assert sink.finals == []
+    assert sink.started == sink.ended == 1
+    partial = session.history[-1]
+    assert (partial.role, partial.content, partial.partial) == (
+        "assistant",
+        "The answer is ",
+        True,
+    )
+    store.append_message.assert_called_once_with(partial)
+    assert store.record_model_call.call_args.kwargs["status"] == "failed"
+    assert store.record_run_outcome.call_args.kwargs["status"] == "failed"

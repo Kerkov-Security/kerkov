@@ -9,6 +9,7 @@ from rich.console import Group
 from rich.text import Text
 from textual.widgets import Static
 
+from kerkov.context.token_tracker import format_session_tokens
 from kerkov.core.knowledge_base.models import LedgerSection
 from kerkov.tui.features.prompt_status import short_path
 from kerkov.tui.slots import SIDEBAR_FOOTER, SIDEBAR_SECTIONS, SlotRegistry
@@ -40,15 +41,20 @@ def engagement_section(status: StatusState) -> Text:
 def context_section(status: StatusState) -> Group:
     lines = [heading("Context")]
     if status.context_tokens:
-        line = f" {status.context_tokens:,} tokens"
+        line = f" {status.context_tokens:,}"
         pct = status.context_pct
         if pct is not None:
             line += f" · {pct}%"
         lines.append(Text(line))
+    elif status.session_tokens or not status.usage_complete:
+        lines.append(Text(" unknown", style="dim"))
     else:
         lines.append(Text(" no usage yet", style="dim"))
+    lines.append(heading("Session total (main only)"))
+    total = format_session_tokens(status.session_tokens, status.usage_complete)
+    lines.append(Text(f" {total}"))
     if status.summary.cost is not None:
-        lines.append(Text(f" {status.summary.cost}"))
+        lines.append(Text(f" {status.summary.cost} (including agents)"))
     return Group(*lines)
 
 

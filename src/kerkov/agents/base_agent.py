@@ -195,6 +195,7 @@ BUILTIN_PROFILES: Dict[str, AgentProfile] = {
             "ledger",
         ],
         max_iterations=12,
+        required_tool="container_lifecycle",
     ),
 }
 

@@ -38,6 +38,7 @@ from kerkov.cli.input_manager import (
 from kerkov.cli.input_parser import GeneralMessage, InputParser
 from kerkov.cli.mcp_elicitation import CliElicitor
 from kerkov.cli.messages.agents_message import AgentReportWakeMessage, AgentsMessage
+from kerkov.cli.messages.mcp_message import connect_with_missing_keys
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.cli.provider_setup_extension import (
     DEFAULT_OLLAMA_BASE_URL,
@@ -93,13 +94,14 @@ from kerkov.core.session.verbosity_prompts import (
 )
 from kerkov.models.basic_models import LLMResponse, Message
 from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.routing.measurement import load_token_snapshot
 from kerkov.tools.base_tool import BaseTool
 from kerkov.tools.http_profile_loader import load_http_profiles
 from kerkov.tools.ledger_tool import LedgerTool
 from kerkov.tools.mcp.mcp_tool import McpServerTool
 from kerkov.tools.recall_tool import RecallTool
 from kerkov.tools.skill_tool import SkillTool
-from kerkov.tools.tool_suite import ToolSuite
+from kerkov.tools.tool_suite import ToolSuite, disabled_tools
 
 console = Console()
 
@@ -212,6 +214,7 @@ class KerkovCLI(ProviderSetupExtension):
         )
         self.tools.append(
             SpawnAgentTool(
+                disabled_tools=disabled_tools(self.tools),
                 agent_manager=self.agent_manager,
                 master_tools=self._master_tools,
                 provider_getter=lambda: self.provder_manager.provider,
@@ -325,6 +328,21 @@ class KerkovCLI(ProviderSetupExtension):
             self.console.print(
                 f"[yellow]MCP server {escape(row.key)}: {escape(row.state)}[/yellow]"
             )
+
+    async def prompt_missing_mcp_keys(self) -> None:
+        """Ask for the keys that kept servers from starting, then connect them."""
+        if self.mcp is None:
+            return
+        keys = [row.key for row in self.mcp.status()]
+        results = await connect_with_missing_keys(self, keys)
+        if not results:
+            return
+        self.register_mcp_tools()
+        for key, error in results.items():
+            if error:
+                self.console.print(f"[red]{escape(key)}: {escape(error)}[/red]")
+            else:
+                self.console.print(f"[green]✓[/green] Connected {escape(key)}")
 
     def _announce_mcp_connected(self, servers: int, tools: int) -> None:
         self.console.print(
@@ -476,6 +494,23 @@ class KerkovCLI(ProviderSetupExtension):
         self, session: AgentSession, report: AgentRunReport, content: str
     ) -> None:
         """Tell the operator a report reached the conversation."""
+        if self._non_interactive:
+            # No later prompt can show the conversation, so a one-shot caller
+            # reading stdout needs the findings themselves.
+            if self.console.is_terminal:
+                self.console.print(Markdown(content))
+            else:
+                # Rendering Markdown would drop link URLs and clip table cells
+                # at the console width, and emoji codes such as `:x:` would be
+                # replaced, so redirected output stays literal.
+                self.console.print(
+                    content,
+                    markup=False,
+                    highlight=False,
+                    emoji=False,
+                    soft_wrap=True,
+                )
+            return
         self.output_sink.info(
             f"{escape(session.display_name())} finished "
             f"({report.status}) — report added to the conversation."
@@ -722,7 +757,7 @@ class KerkovCLI(ProviderSetupExtension):
         for session, report in outcome.reports:
             content = format_report_for_injection(session, report)
             self._append_message_to_conversation(Message(role="user", content=content))
-            self.console.print(Markdown(content))
+            self._announce_report(session, report, content)
         await self.agent_supervisor.cancel_all()
 
     async def _execute_user_message_safely(self, user_message: UserMessage) -> None:
@@ -844,6 +879,9 @@ Type `/help` for commands · `/q` to exit
         )
         restored_workflow(metadata.workflow, engagement_id)
         await self._check_saved_history_fits(engagement)
+        saved_usage = await asyncio.to_thread(
+            load_token_snapshot, reader.store_dir, engagement_id
+        )
 
         # Validated before anything is mutated, so a bad value cannot leave the
         # CLI half-restored. Adopting the engagement on the live store is the
@@ -855,6 +893,7 @@ Type `/help` for commands · `/q` to exit
         if clear_session_rules:
             self.tool_approval_helper.clear_session_rules()
 
+        self.token_tracker.restore(saved_usage)
         self.mode_manager.switch_mode(mode_type=mode_type)
 
         self.verbosity_manager.set(verbosity)
@@ -1108,13 +1147,17 @@ Type `/help` for commands · `/q` to exit
         Also starts a new persistence engagement if needed.
         """
         if len(self.conversation_history) == 0:
-            system_prompt = self.mode_manager.current_mode.system_prompt
+            system_prompt = self.mode_manager.current_mode.prompt_for(
+                {tool.name for tool in self.tools}
+            )
 
             skill_index = self.skill_manager.get_catalog_summary()
             if skill_index:
                 system_prompt += "\n\n" + skill_index
 
-            agent_index = self.agent_manager.get_index_summary()
+            agent_index = self.agent_manager.get_index_summary(
+                disabled_tools(self.tools)
+            )
             if agent_index:
                 system_prompt += "\n\n" + agent_index
 

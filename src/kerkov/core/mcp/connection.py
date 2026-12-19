@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
 from itertools import chain
@@ -136,6 +137,34 @@ def server_log_path(server_key: str) -> Path:
     return logging_dir() / "mcp" / f"{server_key}.log"
 
 
+# The connection whose holder task is starting a stdio server.
+_SPAWNING: ContextVar[Optional["McpConnection"]] = ContextVar(
+    "mcp_spawning", default=None
+)
+
+
+def _capture_stdio_pids() -> None:
+    """Wrap the SDK's private spawn, the only place a stdio server's PID shows.
+
+    An SDK release that moves it costs the PID and nothing else.
+    """
+    from mcp.client import stdio
+
+    spawn = getattr(stdio, "_create_platform_compatible_process", None)
+    if spawn is None or getattr(spawn, "records_pid", False):
+        return
+
+    async def recording_spawn(*args: Any, **kwargs: Any) -> Any:
+        process = await spawn(*args, **kwargs)
+        connection = _SPAWNING.get()
+        if connection is not None:
+            connection._record_pid(getattr(process, "pid", None))
+        return process
+
+    recording_spawn.records_pid = True  # type: ignore[attr-defined]
+    stdio._create_platform_compatible_process = recording_spawn
+
+
 class McpConnection:
     """Owns one server's client for as long as Kerkov keeps it connected."""
 
@@ -157,6 +186,8 @@ class McpConnection:
         self.auth_failure: Optional[int] = None
         self.auth_challenge: Optional[str] = None
         self.capabilities: frozenset[str] = frozenset()
+        # The stdio server's process, while it runs.
+        self.pid: Optional[int] = None
         # None when not watching; otherwise "watching" or why the watch stopped.
         self.watch: Optional[str] = None
         self._on_tools_changed = on_tools_changed
@@ -271,7 +302,12 @@ class McpConnection:
             return f"failed: {self.error}"
         return self.state.value
 
+    def _record_pid(self, pid: Optional[int]) -> None:
+        self.pid = pid
+        logger.info("MCP server %s started with PID %s", self.key, pid)
+
     async def _hold(self, ready: "asyncio.Future[List[McpToolInfo]]") -> None:
+        _SPAWNING.set(self)
         try:
             async with self._open_client() as client:
                 self._client = client
@@ -299,6 +335,7 @@ class McpConnection:
                 logger.warning("MCP server %s disconnected: %s", self.key, self.error)
         finally:
             self._client = None
+            self.pid = None
 
     async def _watch_tools(self, client: Any, changed: Callable[[], None]) -> None:
         """Hold a `subscriptions/listen` stream for tool changes until closed.
@@ -385,6 +422,7 @@ class McpConnection:
             args=list(self.server.args),
             env=dict(self.server.env),
         )
+        _capture_stdio_pids()
         log_path = server_log_path(self.key)
         prepare_logging_dir("mcp")
         self._errlog = log_path.open("a", encoding="utf-8")

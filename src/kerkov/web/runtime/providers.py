@@ -469,6 +469,7 @@ class WebProviders:
             raise ProviderSelectionError(
                 "Wait for running agents to finish before switching."
             )
+        prior_usage = session.token_tracker.snapshot()
         self.switching = True
         try:
             async with session._lock:
@@ -486,6 +487,7 @@ class WebProviders:
                 if history is not None:
                     session.engagement_store.override_engagement_messages(history)
                     session.conversation_history[:] = history
+                    session.token_tracker.invalidate_context()
                 session._configure_compactor(max_context)
                 session.provider_manager.set_provider(candidate)
                 self._emit(
@@ -499,6 +501,10 @@ class WebProviders:
                 )
         finally:
             self.switching = False
+            # Summarization can incur usage even when the switch fails.
+            usage = session.token_tracker.snapshot()
+            if not session._closed and usage != prior_usage:
+                session.output.token_usage(None, usage)
 
     def _emit(self, event_type: str, payload: dict[str, Any]) -> None:
         if not self.session._closed:

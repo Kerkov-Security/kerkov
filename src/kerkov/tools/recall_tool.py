@@ -201,7 +201,9 @@ class RecallTool(BaseTool):
                 if len(term.strip("._:/@-")) >= 3
                 and term.casefold() not in ARTIFACT_FILLER_WORDS
             )
-            return await self._expand_artifact(kb, int(direct.group(1)), keywords)
+            return await self._expand_artifact(
+                kb, int(direct.group(1)), keywords, toolParams
+            )
 
         hits = await kb.search(
             toolParams.query,
@@ -246,16 +248,25 @@ class RecallTool(BaseTool):
         )
 
     async def _expand_artifact(
-        self, kb: EngagementKnowledgeBase, artifact_id: int, keywords: str = ""
+        self,
+        kb: EngagementKnowledgeBase,
+        artifact_id: int,
+        keywords: str,
+        params: RecallToolParams,
     ) -> ToolResult:
-        hit = await kb.get_artifact(artifact_id, full=True)
+        hit = await kb.get_artifact(
+            artifact_id,
+            engagement_id=params.engagement,
+            kind=params.kind,
+            source=params.source,
+        )
         if hit is None:
             return ToolResult(
                 success=False,
                 output="",
                 error=(
-                    f"No artifact#{artifact_id} in this engagement's knowledge "
-                    f"base."
+                    f"No artifact#{artifact_id} found in the current scope. "
+                    "Check the ID and any engagement, kind or source filters."
                 ),
             )
         header = self._format_header(hit)

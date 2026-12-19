@@ -99,6 +99,14 @@ Opening a workflow leaves the mode unchanged and waits for you to start a run.
 Select **Session context** to collapse or reopen the session details and
 approval controls.
 
+**Context** shows the size of the main conversation in tokens at the latest
+measured reply. After compaction, it reads **unknown** until the next measured
+reply. **Session total** adds the input and output tokens processed across
+all calls for the main conversation, including repeated history and compaction.
+It excludes delegated agents. If usage is missing, the panel marks the known
+subtotal **partial** or shows **unknown**. **Cached** shows how much of the
+last prompt the provider read from its cache.
+
 The welcome screen stays until the conversation starts. Background notices
 that arrive first, such as a provider that is not ready, wait behind a line
 under it (**1 warning waiting · Show**); they join the activity feed above your
@@ -361,8 +369,9 @@ tools just to open the conversation. Before switching, the console checks that t
 history, tool schemas, and findings fit the active model with room for its reply.
 If they do not fit, choose a larger-context model and retry; your current
 conversation stays open and neither transcript is changed. With no active
-provider, this check runs when you select a model instead. Token usage starts at
-zero for the resumed browser session. Finished agents are not restarted, and old
+provider, this check runs when you select a model instead. Resume restores
+**Context** and **Session total** from saved usage. Starting a new conversation
+resets both counts. Finished agents are not restarted, and old
 session-only approval rules are cleared. Saved `yolo` engagements restore their
 approval mode directly.
 
@@ -958,9 +967,11 @@ harvested secrets or raw tool output; treat it as working memory, not a
 sanitized report.
 
 The list refreshes when a run or agent turn finishes and when the workspace is
-created; **Refresh** requests the current files. Clearing the conversation,
-changing mode, and resuming a saved engagement all reset the view to that
-engagement's workspace. Scripts appear only once the engagement has started.
+created; **Refresh** requests the current files. When the selected file's size
+or modification time changes, the view reloads it, and **Copy** stays disabled
+until the new contents arrive. Clearing the conversation, changing mode, and
+resuming a saved engagement all reset the view to that engagement's workspace.
+Scripts appear only once the engagement has started.
 
 ## Following agents
 
