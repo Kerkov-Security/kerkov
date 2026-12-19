@@ -21,11 +21,13 @@ from kerkov.cli.custom_endpoint_setup import (
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.credentials_message import CredentialsMessage
 from kerkov.cli.messages.logout_message import LogoutMessage
+from kerkov.cli.messages.switch_model_message import SwitchModelMessage
 from kerkov.core import config_manager
 from kerkov.core.config_manager import USER_SETTINGS_FILE_ENV_VAR, ConfigManager
 from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.core.custom_endpoint import custom_credential_spec
 from kerkov.providers import create_provider_from_name
+from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 from kerkov.providers.provider_manager import ProviderManager
 
 _URL = "https://api.example.com/v1"
@@ -60,6 +62,7 @@ class _Answers:
         self._answers = list(answers)
         self.defaults: List[str] = []
         self.secret_prompts: List[str] = []
+        self.messages: List[str] = []
         self.options: List[Dict[str, Any]] = []
 
     def _next(self) -> Any:
@@ -77,6 +80,7 @@ class _Answers:
         return self._next()
 
     async def choose(self, message, options, *, default=None) -> Optional[str]:
+        self.messages.append(message)
         self.options.append(dict(options))
         answer = self._next()
         return default if answer is None else answer
@@ -493,3 +497,76 @@ def test_credential_commands_count_the_environment_key_only_for_its_origin(
     assert listed in output.getvalue()
     still_supplied = "CUSTOM_API_KEY is still supplied" in output.getvalue()
     assert still_supplied == bool(environment)
+
+
+def test_a_direct_model_switch_keeps_the_catalog_window_from_setup() -> None:
+    catalog = {
+        "data": [
+            {"id": "large", "max_model_len": 131_072},
+            {"id": "small", "max_model_len": 32_768},
+        ]
+    }
+    cli, _ = _create_cli(_Answers(_URL, "", "large", None))
+
+    with _serve(_server(httpx.Response(200, json=catalog))):
+        assert asyncio.run(cli.activate_provider_interactive("custom"))
+    provider = cli.provder_manager.provider
+    assert asyncio.run(provider.get_max_context_tokens()) == 131_072
+
+    # No `/models` request: the window must come from the catalog setup read.
+    with _serve(lambda request: httpx.Response(500)):
+        asyncio.run(SwitchModelMessage("small").execute(cli))
+
+    assert provider.model == "small"
+    assert asyncio.run(provider.get_max_context_tokens()) == 32_768
+
+
+@pytest.mark.parametrize(
+    "message", [LogoutMessage("custom"), CredentialsMessage("remove", "custom")]
+)
+def test_credential_removal_targets_the_active_endpoint(monkeypatch, message) -> None:
+    """The environment still names `_URL`; setup switched to `_OTHER_URL`."""
+    monkeypatch.setenv("CUSTOM_BASE_URL", _URL)
+    monkeypatch.setenv("CUSTOM_API_KEY", "env-key")
+    store = MemorySecretStore()
+    store.set(custom_credential_spec(_URL).key, "a-key")
+    store.set(custom_credential_spec(_OTHER_URL).key, "b-key")
+    answers = _Answers("remove")
+    cli, output = _create_cli(answers)
+    cli.credentials = CredentialManager(
+        environment={"CUSTOM_API_KEY": "env-key"}, persistent_store=store
+    )
+    cli.provder_manager.set_provider(
+        OpenAICompatibleProvider(
+            api_key="b-key",
+            base_url=_OTHER_URL,
+            model="m",
+            provider_name="custom",
+            unverified_endpoint=True,
+        )
+    )
+
+    asyncio.run(message.execute(cli))
+
+    assert store.get(custom_credential_spec(_OTHER_URL).key) is None
+    assert store.get(custom_credential_spec(_URL).key) == "a-key"
+    assert cli.provder_manager.provider is None
+    assert "other.example.com" in " ".join(answers.messages) + output.getvalue()
+    assert "CUSTOM_API_KEY is still supplied" not in output.getvalue()
+
+
+def test_logout_confirmation_names_the_endpoint_host(monkeypatch) -> None:
+    monkeypatch.setenv("CUSTOM_BASE_URL", _URL)
+    answers = _Answers("cancel")
+    cli, _ = _create_cli(answers)
+    cli.credentials.save(custom_credential_spec(_URL), "a-key")
+    cli.current_provider_name = MagicMock(  # type: ignore[method-assign]
+        return_value=None
+    )
+
+    asyncio.run(LogoutMessage("custom").execute(cli))
+
+    assert answers.messages == [
+        "Remove local Custom endpoint (api.example.com) credential?"
+    ]
+    assert cli.credentials.get(custom_credential_spec(_URL)) == "a-key"

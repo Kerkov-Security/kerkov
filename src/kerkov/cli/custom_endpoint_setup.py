@@ -1,9 +1,9 @@
 """Interactive setup for an operator-supplied OpenAI-compatible endpoint."""
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import escape as escape_html
-from typing import List, Optional, Tuple
+from typing import List, Mapping, Optional, Tuple
 
 from prompt_toolkit.formatted_text import AnyFormattedText
 from rich.console import Console
@@ -36,6 +36,8 @@ class CustomEndpoint:
     model: str
     context_tokens: int
     api_key: Optional[str] = None
+    # The catalog's per-model windows, so a later `/model` switch keeps its limit.
+    context_windows: Mapping[str, int] = field(default_factory=dict, compare=False)
 
     @property
     def settings(self) -> dict[str, str]:
@@ -139,6 +141,7 @@ class CustomEndpointSetup:
             model=provider.model,
             context_tokens=context_tokens,
             api_key=self._entered_keys.get(origin),
+            context_windows=provider.reported_context_windows,
         )
 
     async def _ask_base_url(self, suggested: str) -> str:

@@ -71,6 +71,8 @@ Kerkov asks for four things and checks them before switching:
 
 The URL, model and context window are saved in `~/.kerkov/settings.json`; the key
 goes to your credential store. Run `/provider custom` again to change them.
+`/auth` and `/logout` with the `custom` target manage the key of the endpoint in
+use, or of the configured one when another provider is active.
 
 | Server | Typical URL |
 |---|---|
