@@ -12,6 +12,7 @@ from textual.binding import BindingsMap
 from textual.reactive import reactive
 from textual.screen import Screen
 from textual.widgets import ContentSwitcher, Input, TextArea
+from textual.worker import Worker, WorkerState
 
 from kerkov.core.config_manager import save_user_setting
 from kerkov.core.logging.logger_factory import get_logger
@@ -411,7 +412,22 @@ class KerkovTui(App[int]):
 
     @property
     def busy(self) -> bool:
-        return self.host is not None and (self.host.running or not self.host.ready)
+        if self.host is not None and (self.host.running or not self.host.ready):
+            return True
+        # Textual registers the worker synchronously, before the host coroutine
+        # can set running. Two reports can arrive in that same event-loop tick.
+        return any(
+            worker.node is self and worker.group == "turn" and not worker.is_finished
+            for worker in self.workers
+        )
+
+    def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
+        if (
+            self.host is not None
+            and event.worker.group == "turn"
+            and event.state is WorkerState.SUCCESS
+        ):
+            self.host.deliver_waiting_reports()
 
     def on_prompt_box_submitted(self, event: PromptBox.Submitted) -> None:
         if not self.submit_text(event.text):
@@ -431,22 +447,23 @@ class KerkovTui(App[int]):
                 timeout=4,
             )
             return False
-        if show_session:
-            self.show_view("session")
         if self._submit_handler is None:
             self.notify("No conversation host is attached.", severity="warning")
             return False
         self.run_worker(self._submit_handler(text), group="turn", exit_on_error=False)
+        if show_session:
+            # Leaving an agent view can itself wake the master.
+            self.show_view("session")
         return True
 
     def run_host_message(self, message: "UserMessage") -> None:
         """Run a host message (such as a report wake-up) as a turn."""
         if self.host is None or self.busy:
             return
-        self.show_view("session")
         self.run_worker(
             self.host.run_message(message), group="turn", exit_on_error=False
         )
+        self.show_view("session")
 
     def action_interrupt(self) -> None:
         if self.dismiss_top_screen():
@@ -548,12 +565,7 @@ class KerkovTui(App[int]):
     def offer_slash_command(self, command: SlashCommand) -> None:
         """Run a complete bare command, or put it in the prompt to finish."""
         if command.runs_bare and not self.busy:
-            self.show_view("session")
-            self.run_worker(
-                self._submit_handler(command.name),  # type: ignore[misc]
-                group="turn",
-                exit_on_error=False,
-            )
+            self.submit_text(command.name)
             return
         prompt = self.active_prompt
         prompt.text = f"{command.name} "

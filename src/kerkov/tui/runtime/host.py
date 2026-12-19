@@ -419,8 +419,11 @@ class TuiHost(KerkovCLI):
             self._message_start = None
             self.input_manager.reset_interrupt()
             self.refresh_status()
-        await self.refresh_summary()
-        self.deliver_waiting_reports()
+        # Sidebar reads can outlast a turn and must not block the next one.
+        if self.app is not None:
+            self.app.run_worker(
+                self.refresh_summary(), group="summary", exit_on_error=False
+            )
 
     async def _run_native_safely(self, message: UserMessage) -> bool:
         """A TUI-native command; a failure is reported like a handler's."""
@@ -454,7 +457,10 @@ class TuiHost(KerkovCLI):
 
     def deliver_waiting_reports(self) -> None:
         """Wake the idle master if a finished agent's report is still undelivered."""
-        if self.agent_supervisor.has_undelivered_reports():
+        if (
+            self.agent_focus.is_master
+            and self.agent_supervisor.has_undelivered_reports()
+        ):
             self._wake_for_reports()
 
     def _wake_for_reports(self) -> None:

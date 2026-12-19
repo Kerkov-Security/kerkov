@@ -44,6 +44,11 @@ The prompt bar takes the colour of the mode (RED, PURPLE, BLUE). The line
 under it shows the turn state on the left; on the right it shows running
 agents and processes, context use, cost and `ctrl+p commands`.
 
+When several agents finish together, the main conversation handles their
+reports in one turn. You can keep typing during the reply. Pressing `enter`
+while the turn is running leaves your draft in the prompt. Press `enter` again
+when the turn finishes to send it.
+
 ## Token usage
 
 **Context** shows the current conversation size in tokens and the percentage
