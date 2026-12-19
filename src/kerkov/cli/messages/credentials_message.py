@@ -11,6 +11,7 @@ from kerkov.core.credentials import (
     ANTHROPIC_API_KEY,
     DEEPSEEK_API_KEY,
     GEMINI_API_KEY,
+    HINOKI_API_KEY,
     NVIDIA_API_KEY,
     OPENROUTER_API_KEY,
     TAVILY_API_KEY,
@@ -34,6 +35,7 @@ DISPLAY_CREDENTIALS = [
     ("nvidia", NVIDIA_API_KEY),
     ("openrouter", OPENROUTER_API_KEY),
     ("deepseek", DEEPSEEK_API_KEY),
+    ("hinoki", HINOKI_API_KEY),
     ("tavily", TAVILY_API_KEY),
     ("zap", ZAP_API_KEY),
 ]
@@ -146,8 +148,8 @@ class CredentialsMessage(UserMessage):
             cli.console.print(
                 f"[bold red]Error:[/bold red] Unknown credential target "
                 f"'{self.target}'. Use anthropic, gemini, nvidia, openrouter, "
-                "deepseek, custom, tavily, zap, or an uppercase profile variable "
-                "such as HTB_API_TOKEN."
+                "deepseek, hinoki, custom, tavily, zap, or an uppercase profile "
+                "variable such as HTB_API_TOKEN."
             )
             cli.console.print()
             return

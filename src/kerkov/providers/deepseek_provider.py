@@ -47,8 +47,7 @@ class DeepSeekProvider(OpenAICompatibleProvider):
             return [{"role": "user", "content": msg.content}]
         return super()._convert_message(msg)
 
-    @classmethod
-    def _raise_for_status(cls, response: httpx.Response) -> None:
+    def _raise_for_status(self, response: httpx.Response) -> None:
         if response.status_code == 402:
             raise ValueError(
                 "DeepSeek API error 402: Insufficient balance. "

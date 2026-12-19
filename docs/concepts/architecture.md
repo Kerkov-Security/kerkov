@@ -38,13 +38,13 @@ below.
 
 ## Providers
 
-Kerkov talks to seven named LLM backends and any other OpenAI-compatible
+Kerkov talks to eight named LLM backends and any other OpenAI-compatible
 endpoint, all behind one `BaseLLMProvider` interface, so the engine never knows
 which one it is driving:
 
 `anthropic` (alias `claude`), `gemini` (`google`, `google-gemini`), `nvidia`
 (`nim`, `nvidia-nim`), `openrouter` (`open-router`), `deepseek`, `ollama`,
-`codex` (`openai-codex`), and `custom` (`openai-compatible`).
+`codex` (`openai-codex`), `hinoki`, and `custom` (`openai-compatible`).
 
 `SUPPORTED_PROVIDERS` and the `create_provider_from_name` factory
 (`src/kerkov/providers/__init__.py`) define the set; `ProviderManager`

@@ -128,6 +128,7 @@ async def test_catalog_reports_only_configured_flags_and_canonical_active(
         "deepseek": False,
         "ollama": True,
         "codex": False,
+        "hinoki": False,
         "custom": False,
     }
     assert all(

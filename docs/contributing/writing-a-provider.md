@@ -2,7 +2,7 @@
 
 A provider adapts one LLM backend to the single interface the
 [conversation engine](../concepts/conversation-loop.md) drives, so the engine
-never knows which model it is talking to. Kerkov ships seven named ones and a
+never knows which model it is talking to. Kerkov ships eight named ones and a
 generic `custom` endpoint; adding another is
 a base class, a factory branch, a credential spec, and config fields.
 
@@ -79,6 +79,14 @@ The class also works without subclassing: the `custom` provider is an instance
 created with `provider_name`, `context_tokens`, `caches_prompt_prefix`,
 `replays_reasoning` and `unverified_endpoint` arguments. Subclass only when the
 API behaves differently.
+
+A vendor that needs only different settings is a `ProviderPreset` in
+`src/kerkov/providers/presets.py`. `SUPPORTED_PROVIDERS` and the factory read that
+table, so skip step 2 except for the label, then follow steps 3 and 4 with
+`<name>_api_key` and `default_<name>_model` fields. Also list the key in
+`DISPLAY_CREDENTIALS` (`/auth`) and `API_KEY_FIELDS` (web console). Test with a
+real key: a conversation with several tool calls shows whether reasoning must be
+replayed and whether the prompt prefix is cached.
 
 ## 2. Register it in the factory
 
