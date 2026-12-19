@@ -102,8 +102,11 @@ Initial event families:
   `view` is `status` or `list` when the browser should draw the reply from the
   status it carries, otherwise `message`)
 - `approval.request`, `approval.auto`
-- `token.usage` (token counts, including `cache_read_tokens`, `cache_creation_tokens`
-  and whether the provider reports caching), `token.cache_miss`
+- `token.usage` includes the main conversation's `context_tokens` (nullable),
+  `session_tokens` and `complete` flag. The `token_usage` field of
+  `engagement.resumed` carries the same three fields. When a call reports usage,
+  `token.usage` also includes per-call counts and cache details. A drop in cache
+  reads can trigger `token.cache_miss`.
 - `mode.info`, `mode.changed`
 - `provider.error`
 - `provider.catalog`, `provider.models`, `provider.changed`, `provider.selection_error`

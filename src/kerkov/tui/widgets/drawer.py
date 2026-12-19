@@ -14,7 +14,6 @@ from textual.widgets.option_list import Option
 
 from kerkov.agents.agent_session import AgentSession
 from kerkov.core.process.session_registry import get_session_registry
-from kerkov.tui.widgets.rows import compact_count
 
 if TYPE_CHECKING:
     from kerkov.agents.agent_supervisor import AgentSupervisor
@@ -28,9 +27,7 @@ def agent_option(session: AgentSession) -> Text:
     line.append(f"  {session.state.value}")
     line.append(f"  {session.profile}", style="dim")
     line.append(f"  {session.elapsed():.0f}s", style="dim")
-    tokens = session.tokens_used()
-    if tokens:
-        line.append(f"  {compact_count(tokens)} tokens", style="dim")
+    line.append(f"  Session total {session.formatted_tokens()}", style="dim")
     return line
 
 

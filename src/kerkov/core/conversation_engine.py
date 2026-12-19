@@ -41,7 +41,11 @@ from rich.text import Text
 
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
 from kerkov.context.context_compactor import ContextCompactor
-from kerkov.context.token_tracker import TokenTracker
+from kerkov.context.token_tracker import (
+    TokenSnapshot,
+    TokenTracker,
+    format_session_tokens,
+)
 from kerkov.core.approval_types import (
     RULE_DENIAL_MESSAGE,
     ToolApprovalResult,
@@ -338,8 +342,30 @@ def format_cache_share(usage: TokenUsage) -> str:
     """Render the cached part of a prompt, e.g. ` (9600 cached, 96%)`."""
     if not usage.cache_reported:
         return ""
-    share = usage.cache_read_tokens * 100 // max(usage.prompt_tokens, 1)
+    if not usage.prompt_tokens:
+        return f" ({usage.cache_read_tokens} cached)"
+    share = usage.cache_read_tokens * 100 // usage.prompt_tokens
     return f" ({usage.cache_read_tokens} cached, {share}%)"
+
+
+def _usage_line(
+    usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot], scope: str
+) -> str:
+    if snapshot is not None:
+        context = snapshot.context_tokens
+        total = format_session_tokens(snapshot.session_tokens, snapshot.complete)
+    else:
+        context = (
+            usage.prompt_tokens + usage.completion_tokens
+            if usage and usage.prompt_tokens
+            else None
+        )
+        total = "unknown"
+    size = f"{context:,}" if context is not None else "unknown"
+    line = f"Context: {size} · Session total ({scope}): {total}"
+    if usage is not None:
+        line += f" · {usage.prompt_tokens:,} in{format_cache_share(usage)}, {usage.completion_tokens:,} out"
+    return line
 
 
 def cache_miss_message(dropped_tokens: int) -> str:
@@ -418,8 +444,10 @@ class OutputSink(ABC):
         pass
 
     @abstractmethod
-    def token_usage(self, usage: Optional[TokenUsage]) -> None:
-        """Report per-turn token usage."""
+    def token_usage(
+        self, usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot] = None
+    ) -> None:
+        """Report an optional call breakdown and the conversation's running totals."""
         pass
 
     def cache_miss(self, dropped_tokens: int) -> None:
@@ -656,12 +684,12 @@ class ConsoleSink(OutputSink):
         # and cropping by cells keeps wide characters from wrapping the line.
         self._console.print(Text(line, style=style), no_wrap=True, overflow="ellipsis")
 
-    def token_usage(self, usage: Optional[TokenUsage]) -> None:
-        if usage:
+    def token_usage(
+        self, usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot] = None
+    ) -> None:
+        if usage or snapshot:
             self._console.print(
-                f"[dim]Tokens: {usage.prompt_tokens} in{format_cache_share(usage)}, "
-                f"{usage.completion_tokens} out, "
-                f"{usage.total_tokens} total[/dim]"
+                Text(_usage_line(usage, snapshot, "main only"), style="dim")
             )
 
     def cache_miss(self, dropped_tokens: int) -> None:
@@ -741,9 +769,11 @@ class QuietSink(OutputSink):
     def tool_failed(self, tool_name: str, result: ToolResult) -> None:
         self._record(f"✗ {tool_name}: {result.error}", log_line=f"✗ {tool_name}")
 
-    def token_usage(self, usage: Optional[TokenUsage]) -> None:
-        if usage:
-            self._record(f"tokens: {usage.total_tokens}")
+    def token_usage(
+        self, usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot] = None
+    ) -> None:
+        if usage or snapshot:
+            self._record(_usage_line(usage, snapshot, "this agent only"))
 
 
 class ApprovalStrategy(ABC):
@@ -870,6 +900,13 @@ class ConversationEngine:
         outcome = "failed"
         session.iterations = 0
         finished = False
+        tracker = session.token_tracker
+        reported = tracker.snapshot() if tracker else None
+
+        def report_usage(usage: Optional[TokenUsage]) -> None:
+            nonlocal reported
+            reported = tracker.snapshot() if tracker else None
+            session.output.token_usage(usage, reported)
 
         try:
             while iteration < session.max_iterations:
@@ -902,20 +939,21 @@ class ConversationEngine:
 
                 last_response = response
                 logger.info(describe_response(response))
+                self._update_context(session, response.usage)
 
                 if response.tool_calls:
                     should_terminate = await self._handle_tool_calls(session, response)
-                    session.output.token_usage(response.usage)
-                    self._record_usage(session, response.usage)
                     if should_terminate:
                         # A terminating tool (an agent's `report`) has already
                         # produced the run's result. Compacting now risks a
                         # summarizer failure raising out of the loop, losing that
                         # result to the supervisor's `stuck` stub — and there is
                         # no next turn for a reclaimed context to serve anyway.
+                        report_usage(response.usage)
                         finished = True
                         break
                     await self._check_compaction(session)
+                    report_usage(response.usage)
                     continue
 
                 if response.content:
@@ -937,8 +975,8 @@ class ConversationEngine:
                             Message(role="user", content=NON_INTERACTIVE_RETRY_PROMPT),
                         )
                         non_interactive_retry_used = True
-                        self._record_usage(session, response.usage)
                         await self._check_compaction(session)
+                        report_usage(response.usage)
                         continue
 
                     self._append(
@@ -951,9 +989,8 @@ class ConversationEngine:
                     )
                     self._update_engagement_summary(session)
                     session.output.final(response.content)
-                    session.output.token_usage(response.usage)
-                    self._record_usage(session, response.usage)
                     await self._check_compaction(session)
+                    report_usage(response.usage)
                     session.output.info("")
                     finished = True
                 else:
@@ -961,8 +998,7 @@ class ConversationEngine:
                         "The provider returned no answer or tool calls. "
                         "Retry the message or choose another model."
                     )
-                    session.output.token_usage(response.usage)
-                    self._record_usage(session, response.usage)
+                    report_usage(response.usage)
 
                 break
             else:
@@ -987,6 +1023,10 @@ class ConversationEngine:
                     elapsed_seconds=time.monotonic() - started,
                     iterations=session.iterations,
                 )
+            # A failed request or a late completion discarded by Stop can
+            # change the session total without delivering a response above.
+            if tracker is not None and tracker.snapshot() != reported:
+                report_usage(None)
             session.output.end_turn()
 
     async def _complete(self, session: LoopSession) -> LLMResponse:
@@ -1022,7 +1062,7 @@ class ConversationEngine:
         async def complete() -> LLMResponse:
             if self._stop_requested(session):
                 raise InterruptedByUser()
-            return await self._measured_complete(
+            return await self.request_completion(
                 session,
                 messages=messages,
                 temperature=session.temperature,
@@ -1043,11 +1083,6 @@ class ConversationEngine:
                     call.tool_name in session.stop_exempt_tools
                     for call in response.tool_calls or []
                 ):
-                    if response.usage and session.token_tracker is not None:
-                        session.token_tracker.record_side_spend(
-                            response.usage.prompt_tokens,
-                            response.usage.completion_tokens,
-                        )
                     raise InterruptedByUser()
                 return response
         except InterruptedByUser as e:
@@ -1062,6 +1097,18 @@ class ConversationEngine:
         finally:
             if on_delta is not None:
                 session.output.end_assistant_stream()
+
+    async def request_completion(
+        self, session: LoopSession, *, purpose: str = "completion", **kwargs: Any
+    ) -> LLMResponse:
+        """Count every request, including summaries outside a normal turn."""
+        response = None
+        try:
+            response = await self._measured_complete(session, purpose=purpose, **kwargs)
+            return response
+        finally:
+            if session.token_tracker is not None:
+                session.token_tracker.record_call(response.usage if response else None)
 
     async def _measured_complete(
         self, session: LoopSession, *, purpose: str = "completion", **kwargs: Any
@@ -1550,21 +1597,25 @@ class ConversationEngine:
     def _get_tool(self, session: LoopSession, tool_name: str) -> Optional[BaseTool]:
         return next((t for t in session.tools if t.name == tool_name), None)
 
-    def _record_usage(self, session: LoopSession, usage: Optional[TokenUsage]) -> None:
-        """Replace the tracker total with authoritative numbers from usage."""
-        if session.token_tracker is not None and usage and usage.prompt_tokens:
-            session.token_tracker.record_usage(
-                usage.prompt_tokens, usage.completion_tokens
+    def _update_context(
+        self, session: LoopSession, usage: Optional[TokenUsage]
+    ) -> None:
+        """Update context and cache diagnostics for an accepted completion."""
+        if session.token_tracker is None:
+            return
+        if usage is None:
+            session.token_tracker.invalidate_context()
+            return
+        session.token_tracker.update_context(
+            usage.prompt_tokens, usage.completion_tokens
+        )
+        if usage.cache_reported and usage.prompt_tokens:
+            model_key = f"{provider_name(session.provider)}/{session.provider.model}"
+            dropped = session.token_tracker.record_cache_read(
+                model_key, usage.cache_read_tokens
             )
-            if usage.cache_reported:
-                model_key = (
-                    f"{provider_name(session.provider)}/{session.provider.model}"
-                )
-                dropped = session.token_tracker.record_cache_read(
-                    model_key, usage.cache_read_tokens
-                )
-                if dropped:
-                    session.output.cache_miss(dropped)
+            if dropped:
+                session.output.cache_miss(dropped)
 
     def _update_engagement_summary(self, session: LoopSession) -> None:
         """Title an untitled engagement with its first visible user message.
@@ -1626,12 +1677,8 @@ class ConversationEngine:
             # The rewritten history cannot match the cached prefix, so the next
             # call's smaller cache read is expected, not a miss worth reporting.
             session.token_tracker.forget_cache_read()
-        tokens = (
-            session.token_tracker.total_tokens
-            if session.token_tracker is not None
-            else 0
-        )
-        session.output.info(f"[context compacted: {tokens:,} tokens]")
+            session.token_tracker.invalidate_context()
+        session.output.info("[context compacted]")
 
     def _warn_compaction_stalled(self, session: LoopSession) -> None:
         """Surface a compaction that reclaimed nothing while over the threshold.
@@ -1676,20 +1723,13 @@ class ConversationEngine:
                 else None
             )
             with session.output.status("[bold orange]Compacting...[/bold orange]"):
-                response = await self._measured_complete(
+                response = await self.request_completion(
                     session,
                     purpose="compaction",
                     messages=[Message(role="user", content=prompt)],
                     temperature=0.0,
                     max_tokens=reserve,
                 )
-                # Compaction is billed too. It is not part of context size, so
-                # it goes to cumulative spend only — replacing `total_tokens`
-                # with a summarizer's prompt would misreport the conversation.
-                if session.token_tracker is not None and response.usage:
-                    session.token_tracker.record_side_spend(
-                        response.usage.prompt_tokens, response.usage.completion_tokens
-                    )
                 return response.content
 
         return summarize

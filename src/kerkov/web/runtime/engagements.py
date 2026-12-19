@@ -7,6 +7,7 @@ import logging
 import re
 import uuid
 import weakref
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from kerkov.context.history_fit import saved_history_fits
@@ -23,6 +24,7 @@ from kerkov.core.session.verbosity_manager import Verbosity
 from kerkov.core.session.verbosity_prompts import apply_verbosity_to_system_prompt
 from kerkov.models.basic_models import Message
 from kerkov.providers.replay import is_missing_tool_result, replay_tool_calls
+from kerkov.routing.measurement import load_token_snapshot
 from kerkov.web.runtime.compliance import compliance_readiness
 from kerkov.web.runtime.markdown_html import render_markdown
 from kerkov.web.runtime.provider_history import HISTORY_TOO_LARGE
@@ -309,6 +311,9 @@ class WebEngagements:
                     "out. Your current conversation is unchanged. Retry or choose "
                     "another model."
                 ) from None
+            restored = await asyncio.to_thread(
+                load_token_snapshot, store.store_dir, metadata.id
+            )
             if self._is_closed():
                 return
             await session._retire_engagement()
@@ -328,7 +333,7 @@ class WebEngagements:
             session.conversation_history = engagement.messages
             self._history_messages = list(session.conversation_history)
             self._tool_names = _tool_call_names(self._history_messages)
-            session.token_tracker.reset()
+            session.token_tracker.restore(restored)
             session.compactor = None
             session.compaction_warning_shown = False
             session.workspace_path = workspace
@@ -348,6 +353,7 @@ class WebEngagements:
                     "approval_mode": approval.value,
                     "verbosity": verbosity.value,
                     "saved_model": metadata.model,
+                    "token_usage": asdict(restored),
                     "workflow": session.engagement_store.workflow,
                     "compliance": compliance_readiness(session),
                     **self._history(),

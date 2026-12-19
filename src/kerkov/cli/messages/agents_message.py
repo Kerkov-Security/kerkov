@@ -17,6 +17,7 @@ from kerkov.cli.agent_display import (
 from kerkov.cli.agent_focus_manager import MASTER_FOCUS
 from kerkov.cli.choice_styles import active_choice_label
 from kerkov.cli.messages.user_message import UserMessage
+from kerkov.context.token_tracker import format_session_tokens
 
 if TYPE_CHECKING:
     from kerkov.cli.kerkov_cli import KerkovCLI
@@ -205,11 +206,16 @@ def _report_unknown(console: Console, handle: str) -> None:
 
 def _build_table(sessions: Sequence[AgentSession]) -> Table:
     spent = sum(s.tokens_used() for s in sessions)
+    complete = all(
+        s.token_tracker is None or s.token_tracker.complete for s in sessions
+    )
     table = Table(
         title="Agents",
-        # Agent spend never reaches the master's token counter, so this line is
-        # the only place the operator sees what delegation has cost.
-        caption=f"{spent:,} tokens billed by agents this session" if spent else None,
+        caption=(
+            f"Session total (agents only): {format_session_tokens(spent, complete)}"
+            if spent or not complete
+            else None
+        ),
         border_style="dim",
     )
     table.add_column("", no_wrap=True)
@@ -219,11 +225,10 @@ def _build_table(sessions: Sequence[AgentSession]) -> Table:
     table.add_column("Status", style="green")
     table.add_column("Elapsed", justify="right", style="dim")
     table.add_column("Iter", justify="right", style="dim")
-    table.add_column("Tokens", justify="right", style="dim")
+    table.add_column("Session total", justify="right", style="dim")
     table.add_column("Task", max_width=40)
 
     for session in sessions:
-        tokens = session.tokens_used()
         table.add_row(
             state_marker(session),
             session.display_name(),
@@ -233,7 +238,7 @@ def _build_table(sessions: Sequence[AgentSession]) -> Table:
             + (f" · {REVIEW_MARKER}" if session.review_tools else ""),
             format_elapsed(session.elapsed()),
             agent_progress(session).replace("iter ", "") or "[dim]—[/dim]",
-            f"{tokens:,}" if tokens else "[dim]—[/dim]",
+            session.formatted_tokens(),
             session.task,
         )
     return table

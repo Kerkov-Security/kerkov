@@ -95,6 +95,7 @@ from kerkov.core.session.verbosity_prompts import (
 )
 from kerkov.models.basic_models import LLMResponse, Message
 from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.routing.measurement import load_token_snapshot
 from kerkov.tools.base_tool import BaseTool
 from kerkov.tools.http_profile_loader import load_http_profiles
 from kerkov.tools.ledger_tool import LedgerTool
@@ -861,6 +862,9 @@ Type `/help` for commands · `/q` to exit
         )
         restored_workflow(metadata.workflow, engagement_id)
         await self._check_saved_history_fits(engagement)
+        saved_usage = await asyncio.to_thread(
+            load_token_snapshot, reader.store_dir, engagement_id
+        )
 
         # Validated before anything is mutated, so a bad value cannot leave the
         # CLI half-restored. Adopting the engagement on the live store is the
@@ -872,6 +876,7 @@ Type `/help` for commands · `/q` to exit
         if clear_session_rules:
             self.tool_approval_helper.clear_session_rules()
 
+        self.token_tracker.restore(saved_usage)
         self.mode_manager.switch_mode(mode_type=mode_type)
 
         self.verbosity_manager.set(verbosity)

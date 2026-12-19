@@ -102,6 +102,24 @@ per-response output by `MAX_RESPONSE_TOKENS`; compaction runs at
 conversations, within the selected model's limits and your cost budget. What
 survives compaction is covered under [Memory](memory.md).
 
+## Reading token usage
+
+**Context** is the size of the latest measured conversation, including the
+prompt and reply. It can shrink after compaction. Until the next measured
+reply, the new size is unknown. A missing or zero prompt count also leaves
+the size unknown. Reported output still counts toward the session total.
+
+**Session total (main only)** adds up the tokens processed by every call in
+the main conversation, including repeated history, retries and summaries.
+For example, two calls of 1,000 and 1,200 tokens show a context of 1,200
+and a session total of 2,200. A new conversation starts at zero. Resuming
+restores the saved counts. Missing usage leaves a partial subtotal or
+`unknown` if no count is available.
+
+In the terminal, `/agents` shows each agent's own session total. Use
+`/usage` to compare the main conversation with the combined total for the
+engagement and its agents.
+
 ## Prompt caching
 
 Every call re-sends the whole conversation. Providers that cache prompts read
@@ -110,9 +128,11 @@ a fraction of the input price and returns the first token sooner. It changes
 cost and speed, not what the model sees or how large the context is.
 
 Each turn's token line shows the cached share when the provider reports it,
-for example `Tokens: 98412 in (96100 cached, 97%), 640 out, 99052 total`; the
-web console shows it as **Cached** under **Session context**. Providers that
-do not report cache reads (Ollama, and OpenAI-compatible servers that omit
+for example `98,412 in (96100 cached, 97%), 640 out`. The web console shows
+it as **Cached** under **Session context**. If the provider reports cache
+reads without a positive prompt size, both views show the count alone.
+An update with only session totals leaves the last cache reading in place.
+Providers that do not report cache reads (Ollama, and OpenAI-compatible servers that omit
 `prompt_tokens_details.cached_tokens`) show the plain line or **Not reported**,
 never zero. `/usage` totals cache reads and writes for an engagement.
 

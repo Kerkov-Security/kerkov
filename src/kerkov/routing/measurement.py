@@ -8,8 +8,9 @@ bundled because a stale price is less useful than an explicitly unknown cost.
 import json
 import math
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, TypeGuard
 
+from kerkov.context.token_tracker import TokenSnapshot, format_session_tokens
 from kerkov.providers.base_provider import normalize_provider_name
 
 _TOKEN_FIELDS = (
@@ -87,7 +88,7 @@ def _empty_totals() -> dict:
     }
 
 
-def _usage_valid(usage: Any) -> bool:
+def _usage_valid(usage: Any) -> TypeGuard[dict[str, int]]:
     return (
         isinstance(usage, dict)
         and all(
@@ -157,7 +158,7 @@ def _read_records(path: Path) -> list[Optional[dict]]:
     return records
 
 
-def _read_events(path: Path) -> tuple[list[dict], bool]:
+def _read_events(path: Path) -> tuple[list[dict], bool, Optional[int]]:
     records = _read_records(path)
     events = [event for event in records if event is not None]
     complete = len(events) == len(records) and not any(
@@ -168,7 +169,7 @@ def _read_events(path: Path) -> tuple[list[dict], bool]:
         and events[0].get("type") == "measurement_start"
         and events[0].get("complete_history") is True
     )
-    return events, complete
+    return events, complete, _last_context(records)
 
 
 def last_context_tokens(store_dir: Path, engagement_id: str) -> Optional[int]:
@@ -178,20 +179,48 @@ def last_context_tokens(store_dir: Path, engagement_id: str) -> Optional[int]:
     the latest one, or an unreadable record, a compaction or a gap in the
     record since, any of which leaves the recorded size out of date.
     """
-    records = _read_records(store_dir / "usage" / f"{engagement_id}.jsonl")
+    return _last_context(_read_records(store_dir / "usage" / f"{engagement_id}.jsonl"))
+
+
+def _last_context(records: list[Optional[dict]]) -> Optional[int]:
     for event in reversed(records):
         if event is None or event.get("type") == "measurement_gap":
             return None
         if event.get("type") != "model_call":
             continue
         usage = event.get("usage")
-        if event.get("purpose") != "completion" or not isinstance(usage, dict):
+        if (
+            event.get("purpose") != "completion"
+            or not _usage_valid(usage)
+            or not usage["prompt_tokens"]
+        ):
             return None
-        prompt, completion = usage.get("prompt_tokens"), usage.get("completion_tokens")
-        if not isinstance(prompt, int):
-            return None
-        return prompt + (completion if isinstance(completion, int) else 0)
+        return usage["prompt_tokens"] + usage["completion_tokens"]
     return None
+
+
+def _call_tokens(usage: dict[str, int]) -> int:
+    return usage["total_tokens"] or usage["prompt_tokens"] + usage["completion_tokens"]
+
+
+def load_token_snapshot(store_dir: Path, engagement_id: str) -> TokenSnapshot:
+    """Restore just this conversation, without scanning other engagements."""
+    try:
+        events, complete, context = _read_events(
+            store_dir / "usage" / f"{engagement_id}.jsonl"
+        )
+    except (OSError, UnicodeError):
+        return TokenSnapshot(None, 0, False)
+    tokens = 0
+    for event in events:
+        if event.get("type") != "model_call":
+            continue
+        usage = event.get("usage")
+        if _usage_valid(usage):
+            tokens += _call_tokens(usage)
+        else:
+            complete = False
+    return TokenSnapshot(context, tokens, complete)
 
 
 def summarize_engagement(
@@ -236,9 +265,12 @@ def summarize_engagement(
     groups: dict[tuple, dict] = {}
     for agent_id in [engagement_id, *sorted(selected - {engagement_id})]:
         entry = metadata[agent_id]
-        events, complete = _read_events(store_dir / "usage" / f"{agent_id}.jsonl")
+        events, complete, context = _read_events(
+            store_dir / "usage" / f"{agent_id}.jsonl"
+        )
         agent = {
             **_empty_totals(),
+            "context_tokens": context,
             "engagement_id": agent_id,
             "parent_engagement_id": entry.get("parent_engagement_id"),
             "kind": entry.get("kind", "conversation"),
@@ -306,7 +338,7 @@ def summarize_engagement(
                     component_total = (
                         usage["prompt_tokens"] + usage["completion_tokens"]
                     )
-                    call["total_tokens"] = usage["total_tokens"] or component_total
+                    call["total_tokens"] = _call_tokens(usage)
                     cost = (
                         _call_cost(usage, prices.get(f"{provider}/{model}"))
                         if call["total_tokens"] == component_total
@@ -349,11 +381,24 @@ def _format_cost(total: dict) -> str:
     return f"${cost:.6f}"
 
 
+def _session_total(row: dict) -> str:
+    return format_session_tokens(
+        row["total_tokens"],
+        row["measurement_complete"] and not row["unknown_usage_calls"],
+    )
+
+
 def format_summary(summary: dict) -> str:
     """Render a compact plain-text report suitable for the CLI or a saved file."""
     total = summary["totals"]
+    main = summary["agents"][0]
+    context = main["context_tokens"]
+    size = f"{context:,}" if context is not None else "unknown"
+    scope = "main only" if main["kind"] == "conversation" else "this agent only"
     lines = [
         f"Usage for {summary['engagement_id']} (engagement and descendants)",
+        f"Context: {size} | Session total ({scope}): {_session_total(main)}",
+        f"Session total (including agents): {_session_total(total)}",
         f"Model calls: {total['calls']} | Unknown usage: {total['unknown_usage_calls']} calls",
         f"Known tokens: {total['prompt_tokens']} input / {total['completion_tokens']} output "
         f"| Cache: {total['cache_read_tokens']} read / {total['cache_creation_tokens']} written",
@@ -385,6 +430,7 @@ def format_summary(summary: dict) -> str:
         )
         lines.append(
             f"  {row['engagement_id']} ({row['kind']}): {outcomes or 'no recorded outcome'}, "
+            f"Session total: {_session_total(row)}, "
             f"{row['calls']} calls, {row['iterations']} iterations, {row['run_seconds']:.2f}s, "
             f"{_format_cost(row)}"
         )
