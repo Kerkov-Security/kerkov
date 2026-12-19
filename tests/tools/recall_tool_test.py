@@ -108,6 +108,41 @@ class SnippetSearchTest(_RecallTestCase):
         self.assertEqual(result.metadata["match"], "all_terms")
         self.assertNotIn("every term", result.output)
 
+    def test_unicode_terms_select_only_artifacts_matching_every_term(self):
+        tokyo = self._add(body="backup 東京支店 café")
+        lima = self._add(body="backup Lima")
+        archive = self._add(body="archive.１２８")
+        self._add(body="archive number １２８")
+
+        for query, expected in (
+            ("東京支店", tokyo),
+            ("backup 東京支店", tokyo),
+            ("café", tokyo),
+            ("backup Lima", lima),
+            ("archive.１２８", archive),
+        ):
+            with self.subTest(query=query):
+                result = self._execute(query=query)
+                self.assertTrue(result.success)
+                self.assertEqual(result.metadata["match"], "all_terms")
+                self.assertEqual(
+                    [hit["artifact_id"] for hit in result.metadata["hits"]], [expected]
+                )
+
+    def test_mixed_unicode_query_reports_any_term_fallback(self):
+        tokyo = self._add(body="backup 東京支店")
+        lima = self._add(body="backup Lima")
+        self._add(body="backup Paris")
+
+        result = self._execute(query="東京支店 Lima")
+
+        self.assertTrue(result.success)
+        self.assertEqual(result.metadata["match"], "any_term")
+        self.assertCountEqual(
+            [hit["artifact_id"] for hit in result.metadata["hits"]], [tokyo, lima]
+        )
+        self.assertIn("No stored artifact matches every term", result.output)
+
     def test_any_term_fallback_is_labelled(self):
         # Neither artifact has both terms, so these are looser matches: the
         # SMB result is for a different host than the one asked about.

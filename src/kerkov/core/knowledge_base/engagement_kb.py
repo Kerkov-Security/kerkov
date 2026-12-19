@@ -71,7 +71,7 @@ _LAB_PROVIDERS = {"vulhub": "docker", "vulnhub": "virtualbox"}
 
 # Keeps IPs, ports, paths, hashes and CVE ids intact as phrase queries; drops
 # the punctuation that would otherwise be read as FTS5 operator syntax.
-_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_.:/@-]+")
+_TOKEN_PATTERN = re.compile(r"[\w.:/@-]+")
 
 # A spawn chain is bounded by AGENT_MAX_DEPTH, but the walk is defensive: a
 # hand-edited or corrupted metadata header must not hang the CLI.
