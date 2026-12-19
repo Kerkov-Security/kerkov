@@ -19,6 +19,7 @@ from pydantic import Field
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
 from kerkov.core.knowledge_base.models import ArtifactHit, ArtifactKind
+from kerkov.core.tool_output import bounded_parameters
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 
 MAX_LIMIT = 20
@@ -35,6 +36,14 @@ ARTIFACT_FILLER_WORDS = frozenset(
 )
 
 KnowledgeBaseGetter = Callable[[], Optional[EngagementKnowledgeBase]]
+
+
+def _recall_metadata(hit: ArtifactHit) -> Dict[str, Any]:
+    """Apply the parameter budget to older artifacts without rewriting them."""
+    params = hit.metadata.get("parameters")
+    if isinstance(params, dict):
+        return {**hit.metadata, "parameters": bounded_parameters(params)}
+    return hit.metadata
 
 
 def clip_body(body: str, budget: int, artifact_id: int) -> str:
@@ -240,7 +249,7 @@ class RecallTool(BaseTool):
                         "title": h.title,
                         "size_bytes": h.size_bytes,
                         "agent_type": h.agent_type,
-                        **h.metadata,
+                        **_recall_metadata(h),
                     }
                     for h in hits
                 ],
@@ -284,7 +293,7 @@ class RecallTool(BaseTool):
                 "kind": hit.kind.value,
                 "source": hit.source,
                 "size_bytes": hit.size_bytes,
-                **hit.metadata,
+                **_recall_metadata(hit),
             },
         )
 

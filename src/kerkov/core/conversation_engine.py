@@ -69,6 +69,7 @@ from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
     TOOL_OUTPUT_MARKER,
     TOOL_OUTPUT_MAX_CHARS,
     TOOL_OUTPUT_TAIL_CHARS,
+    bounded_parameters,
     build_clipped_metadata,
     build_clipped_output,
     format_bytes,
@@ -273,7 +274,7 @@ def _summarize_parameters(params: Optional[dict]) -> dict:
             summary[key] = value[:200] + "..."
         else:
             summary[key] = value
-    return summary
+    return bounded_parameters(summary)
 
 
 def artifact_title(tool_call: ToolCall) -> str:

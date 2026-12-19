@@ -34,11 +34,13 @@ Registered only when [`KB_ENABLED=true`](../configuration.md#knowledge-base-and-
 
 ### Every term first, then any term
 
-A multi-word query first requires every term to appear in an artifact. If nothing
-matches that, recall retries with any term rather than reporting nothing. Those
-results are looser: `10.0.0.5 smb` can return SMB output for a different host. When
-the fallback fires, the output opens with a notice saying no artifact matched every
-term, and metadata `match` is `any_term` instead of `all_terms`.
+A multi-word query first requires every term to appear in an artifact. Search
+keeps Unicode letters and digits, so `backup 東京支店` requires both words and
+`café` remains a single term. If no artifact contains all the terms, recall
+retries with any term. For example, `10.0.0.5 smb` can then return SMB
+output for a different host. When this happens, the output opens with a
+notice saying no artifact matched every term, and the `match` field changes
+from `all_terms` to `any_term`.
 
 ### `source` matches the target too
 
@@ -138,7 +140,10 @@ agent's profile name for one an agent produced.
 Metadata carries `count`, `match` (`all_terms`, or `any_term` when the fallback
 above supplied the results) and `hits` — each with `artifact_id`, `engagement_id`,
 `kind`, `source`, `title`, `size_bytes`, `agent_type`, and the artifact's own stored
-metadata.
+metadata. Each artifact's tool parameters have a 1 KiB JSON budget. Large
+nested values or the whole parameter list may be marked as omitted. This
+also applies when recalling older artifacts. The saved output and the limits
+for expanding it are unchanged.
 
 An empty result is a **success**, and it explains itself rather than just saying
 nothing matched:

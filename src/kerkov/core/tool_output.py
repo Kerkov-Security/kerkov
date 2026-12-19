@@ -7,6 +7,7 @@ rather than beside either caller so `ConversationEngine` and `ContextCompactor`,
 which already depend on each other, share one definition.
 """
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Any, Dict, Iterator, Optional, Tuple
@@ -19,6 +20,7 @@ TOOL_OUTPUT_MARKER = "Output:\n"
 EVICTED_HEAD_CHARS = 400
 EVICTED_TAIL_CHARS = 200
 METADATA_VALUE_MAX_CHARS = 800
+PARAMETER_SUMMARY_MAX_BYTES = 1024
 TOOL_OUTPUT_MAX_CHARS = 6000
 TOOL_OUTPUT_HEAD_CHARS = 1500
 TOOL_OUTPUT_TAIL_CHARS = 500
@@ -161,6 +163,21 @@ def build_clipped_output(
         f"recall(query='<keywords>'). Preview follows.]"
     )
     return f"{reference}\n\n{normalized_preview}"
+
+
+def bounded_parameters(params: Dict[str, Any]) -> Dict[str, Any]:
+    """Bound the whole parameter map using the KB's ASCII JSON encoding."""
+    summary: Dict[str, Any] = {}
+    for key, value in params.items():
+        if (
+            isinstance(value, (list, dict))
+            and len(json.dumps(value, default=str)) > METADATA_VALUE_MAX_CHARS
+        ):
+            value = "[omitted]"
+        summary[key] = value
+    if len(json.dumps(summary, default=str)) > PARAMETER_SUMMARY_MAX_BYTES:
+        return {"...": "[parameters omitted]"}
+    return summary
 
 
 def build_clipped_metadata(

@@ -52,6 +52,7 @@ from kerkov.tools.base_tool import (
 )
 from kerkov.tools.ledger_tool import LedgerTool
 from kerkov.tools.read_url_tool import ReadUrlTool
+from kerkov.tools.recall_tool import RecallTool
 
 
 def _run(coro):
@@ -2517,6 +2518,50 @@ class KnowledgeBaseIngestionTest(unittest.TestCase):
             session.knowledge_base.add_artifact.call_args.kwargs["body"], raw
         )
 
+    def test_nested_request_bodies_stay_out_of_recall_history(self):
+        engine = ConversationEngine()
+        session = self._session(_make_provider([]), [])
+        recall = RecallTool(lambda: self.kb)
+        payload = "a" * 40_000 + "MIDDLE" + "z" * 40_000
+        result = ToolResult(success=True, output="sample accepted")
+        params = {"method": "POST", "json": {"description": payload}}
+        _, new_id = _run(
+            engine._ingest_and_clip(session, _tool_call("http", params), result)
+        )
+        stored = _run(self.kb.get_artifact(new_id))
+        self.assertEqual(stored.body, result.output)
+        self.assertNotIn("MIDDLE", json.dumps(stored.metadata))
+        self.assertEqual(params["json"]["description"], payload)
+
+        old_id = _run(
+            self.kb.add_artifact(
+                engagement_id="root-1",
+                body="legacy accepted",
+                metadata={"parameters": {"method": "POST", "json": [payload]}},
+            )
+        )
+        for request in (
+            {"query": "accepted"},
+            {"query": "accepted", "full": True},
+            {"query": f"artifact#{new_id}"},
+            {"query": f"artifact#{old_id}"},
+        ):
+            with self.subTest(request=request):
+                recalled = _run(recall.execute(request))
+                normalized, ref = _run(
+                    engine._ingest_and_clip(
+                        session, _tool_call("recall", request), recalled
+                    )
+                )
+                text = format_tool_result("recall", normalized, artifact_ref=ref)
+                self.assertIn("accepted", text)
+                self.assertIn("POST", text)
+                self.assertNotIn("MIDDLE", text)
+                self.assertLess(len(text), 3000)
+        self.assertEqual(
+            _run(self.kb.get_artifact(old_id)).metadata["parameters"]["json"], [payload]
+        )
+
     def test_recall_output_is_not_re_indexed(self):
         # Otherwise the store fills with copies of its own answers, which then
         # compete with the originals for rank.
@@ -2784,6 +2829,19 @@ class HistoryFootprintTest(unittest.TestCase):
 
 
 class SummarizeParametersTest(unittest.TestCase):
+    def test_many_small_fields_and_long_keys_are_bounded_together(self):
+        for params in (
+            {f"field{i}": "日本語" for i in range(500)},
+            {"x" * 5000: 1},
+            {"items": [{"value": i} for i in range(1000)]},
+        ):
+            summary = _summarize_parameters(params)
+            self.assertLessEqual(len(json.dumps(summary)), 1024)
+
+    def test_small_nested_parameters_keep_their_types(self):
+        params = {"json": [{"count": 2, "enabled": True, "name": "東京"}]}
+        self.assertEqual(_summarize_parameters(params), params)
+
     def test_large_string_parameters_are_truncated(self):
         summary = _summarize_parameters({"body": "z" * 5000, "method": "POST"})
 
