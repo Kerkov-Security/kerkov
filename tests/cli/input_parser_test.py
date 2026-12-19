@@ -10,6 +10,7 @@ from kerkov.cli.messages.general_message import GeneralMessage
 from kerkov.cli.messages.logout_message import LogoutMessage
 from kerkov.cli.messages.model_info_message import ModelInfoMessage
 from kerkov.cli.messages.provider_info_message import ProviderInfoMessage
+from kerkov.cli.messages.quit_message import QuitMessage
 from kerkov.cli.messages.switch_approval_message import SwitchApprovalMessage
 from kerkov.cli.messages.switch_autonomy_message import SwitchAutonomyMessage
 from kerkov.cli.messages.switch_model_message import SwitchModelMessage
@@ -33,6 +34,21 @@ class InputParserUnknownCommandTest(unittest.TestCase):
     def test_text_starting_with_a_path_is_still_chat(self):
         result = InputParser.parse_for_message_type("/etc/hosts has a stale entry")
         self.assertIsInstance(result, GeneralMessage)
+
+
+class InputParserQuitTest(unittest.TestCase):
+
+    def test_standalone_aliases_quit(self):
+        for text in ("/q", "quit", "exit"):
+            with self.subTest(text=text):
+                result = InputParser.parse_for_message_type(text)
+                self.assertIsInstance(result, QuitMessage)
+
+    def test_question_starting_with_exit_is_sent_as_chat(self):
+        text = "Exit code 137: what does it mean?"
+        result = InputParser.parse_for_message_type(text)
+        self.assertIsInstance(result, GeneralMessage)
+        self.assertEqual(result.user_input, text)
 
 
 class InputParserVerbosityTest(unittest.TestCase):

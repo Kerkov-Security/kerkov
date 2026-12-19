@@ -2,15 +2,56 @@
 Base provider interface for LLM integrations.
 """
 
+import hashlib
+import re
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import copy
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional
 
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.models.basic_models import LLMResponse, Message
 
 if TYPE_CHECKING:
     from kerkov.tools.base_tool import BaseTool
+
+
+# Per call rather than per instance: one provider serves a conversation across
+# `/clear` and `/resume`, and a provider switch must not change the key.
+_CONVERSATION_ID: ContextVar[Optional[str]] = ContextVar(
+    "conversation_id", default=None
+)
+
+
+_SENDABLE_CONVERSATION_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def _sendable_conversation_id(conversation_id: Optional[str]) -> Optional[str]:
+    """`conversation_id` itself when it is a short ASCII token, else a digest.
+
+    Providers send the id in request headers, which must be ASCII, and in
+    bodies, where a hand-edited transcript header must not carry anything long.
+    """
+    if conversation_id is None or _SENDABLE_CONVERSATION_ID.fullmatch(conversation_id):
+        return conversation_id
+    digest = hashlib.sha256(conversation_id.encode("utf-8", "surrogatepass"))
+    return digest.hexdigest()[:32]
+
+
+@contextmanager
+def conversation_scope(conversation_id: Optional[str]) -> Iterator[None]:
+    """Name the conversation that completions in this context belong to."""
+    token = _CONVERSATION_ID.set(conversation_id)
+    try:
+        yield
+    finally:
+        _CONVERSATION_ID.reset(token)
+
+
+def current_conversation_id() -> Optional[str]:
+    """The id `conversation_scope` set, in a form safe to send in a header."""
+    return _sendable_conversation_id(_CONVERSATION_ID.get())
 
 
 _PROVIDER_NAMES = {
@@ -47,6 +88,10 @@ def provider_name(provider: "BaseLLMProvider") -> str:
 
 class ContextOverflowError(ValueError):
     """A prompt too large for the model; the message is safe to show in the browser."""
+
+
+class IncompleteStreamError(ValueError):
+    """A streamed response that ended before the provider signalled completion."""
 
 
 class BaseLLMProvider(ABC):

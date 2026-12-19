@@ -6,12 +6,14 @@ from unittest.mock import patch
 
 import pytest
 
+from kerkov.context.token_tracker import TokenSnapshot
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.models.basic_models import Message, TokenUsage
 from kerkov.routing.measurement import (
     format_summary,
     last_context_tokens,
     load_prices,
+    load_token_snapshot,
     summarize_engagement,
 )
 
@@ -65,6 +67,57 @@ def test_last_context_is_the_latest_completions_prompt_and_output(tmp_path):
     _call(store, _usage(300, 40))
     store.record_run_outcome(status="completed", elapsed_seconds=1, iterations=1)
     assert last_context_tokens(tmp_path, store.engagement_id) == 340
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        340, 460, True
+    )
+
+
+def test_output_alone_cannot_restore_a_context_size(tmp_path):
+    store = _store(tmp_path)
+    _call(store, _usage(100, 20))
+    _call(store, _usage(0, 7))
+    assert last_context_tokens(tmp_path, store.engagement_id) is None
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        None, 127, True
+    )
+
+
+def test_resumed_totals_use_only_the_selected_sidecar_and_keep_unknowns(tmp_path):
+    root = _store(tmp_path)
+    agent = _store(tmp_path, root.engagement_id)
+    _call(root, _usage(100, 20))
+    _call(root, _usage(50, 10), purpose="compaction")
+    _call(agent, _usage(30_000))
+    assert load_token_snapshot(tmp_path, root.engagement_id) == TokenSnapshot(
+        None, 180, True
+    )
+    _call(root, None)
+    _call(root, TokenUsage(prompt_tokens=100, completion_tokens=20, total_tokens=150))
+    assert load_token_snapshot(tmp_path, root.engagement_id) == TokenSnapshot(
+        120, 330, False
+    )
+    text = format_summary(summarize_engagement(tmp_path, root.engagement_id))
+    assert "Context: 120 | Session total (main only): 330 (partial)" in text
+    assert "Session total (including agents): 30,330 (partial)" in text
+
+
+def test_missing_or_damaged_measurements_do_not_block_resume(tmp_path):
+    store = _store(tmp_path)
+    path = tmp_path / "usage" / f"{store.engagement_id}.jsonl"
+    path.unlink()
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        None, 0, False
+    )
+    _call(store, _usage(123))
+    with path.open("a") as handle:
+        handle.write("truncated")
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        None, 123, False
+    )
+    path.write_bytes(b"\xff")
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        None, 0, False
+    )
 
 
 def test_last_context_is_unknown_after_a_compaction_or_without_usage(tmp_path):

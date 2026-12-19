@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING, List
 
 from rich.table import Table
+from rich.text import Text
 
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.core.engagement.engagement_store import EngagementInfo
@@ -55,7 +56,7 @@ class EngagementsMessage(UserMessage):
                 engagement.model,
                 str(engagement.message_count),
                 _updated(engagement),
-                engagement.summary or "[dim]—[/dim]",
+                Text(engagement.summary) if engagement.summary else "[dim]—[/dim]",
             )
 
         cli.console.print(table)
@@ -89,13 +90,14 @@ class EngagementsMessage(UserMessage):
         table.add_column("Task", max_width=40)
 
         for run in runs:
+            task = run.task_instruction or run.summary
             table.add_row(
                 run.id,
                 run.agent_type or "[dim]—[/dim]",
                 run.parent_engagement_id or "[dim]—[/dim]",
                 str(run.message_count),
                 _updated(run),
-                run.task_instruction or run.summary or "[dim]—[/dim]",
+                Text(task) if task else "[dim]—[/dim]",
             )
 
         cli.console.print(table)

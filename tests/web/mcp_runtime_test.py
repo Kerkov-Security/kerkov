@@ -306,6 +306,7 @@ async def test_status_request_reports_servers_and_their_tools(tmp_path: Path) ->
                 "transport": "stdio",
                 "enabled": True,
                 "state": "connected",
+                "pid": None,
                 "auth": "none",
                 "trusted": False,
                 "resources": None,

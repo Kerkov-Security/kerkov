@@ -7,8 +7,9 @@ adapters implement, plus shared dataclasses and enums for lifecycle tracking.
 
 from __future__ import annotations
 
+import asyncio
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Awaitable, Callable, Optional
 
@@ -60,6 +61,8 @@ class RunExit:
     no_output_timed_out: bool = False
     # Whether `stdout`/`stderr` hold only the newest output of a longer stream.
     output_truncated: bool = False
+    # Whether reading stopped while the terminal was still delivering output.
+    output_incomplete: bool = False
 
 
 class AdapterStdin(ABC):
@@ -106,6 +109,13 @@ class ProcessAdapter(ABC):
         """Wait for the process to exit. Returns exit code and signal."""
         raise NotImplementedError()
 
+    async def drain(self) -> bool:
+        """Collect output still arriving after `wait()`; False if it was cut off.
+
+        Adapters whose `wait()` already ends with the last output keep this default.
+        """
+        return True
+
     @abstractmethod
     def kill(self, mode: KillMode = KillMode.FORCE) -> None:
         """Terminate the process. FORCE kills the whole tree; GRACEFUL asks nicely."""
@@ -132,3 +142,6 @@ class ManagedRun:
     stdin: Optional[AdapterStdin]
     wait: Callable[[], Awaitable[RunExit]]
     cancel: Callable[[Optional[TerminationReason]], None]
+    # Set when the process exits, which can be well before `wait()` returns:
+    # a Windows terminal keeps delivering output after the exit.
+    exited: asyncio.Event = field(default_factory=asyncio.Event)

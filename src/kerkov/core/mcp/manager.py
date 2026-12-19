@@ -96,6 +96,7 @@ class ServerStatus:
     trusted: bool = False
     resources: Optional[str] = None
     watch: Optional[str] = None
+    pid: Optional[int] = None
     advertised: Optional[int] = None
     exposed: Optional[int] = None
     skipped: List[Tuple[str, str]] = field(default_factory=list)
@@ -410,6 +411,19 @@ class McpManager:
         server.auth = self._idle_auth_label(server.config)
         return LogoutResult(applies=True, warnings=tuple(warnings))
 
+    def missing_keys(self, key: str) -> Tuple[str, ...]:
+        """Required placeholders that kept an enabled, unconnected server out."""
+        server = self._servers.get(key)
+        if server is None or not server.config.enabled or server.connection:
+            return ()
+        try:
+            resolve_server(server.config, self._lookup)
+        except MissingKeyError as exc:
+            return tuple(exc.names)
+        except McpConfigError:
+            pass
+        return ()
+
     def login_port(self, key: str) -> Optional[int]:
         """The callback port a login must use, when a registration fixed one."""
         server = self._servers.get(key)
@@ -553,6 +567,9 @@ class McpManager:
                         server.connection.watch
                         if server.connection is not None
                         else None
+                    ),
+                    pid=(
+                        server.connection.pid if server.connection is not None else None
                     ),
                     advertised=server.advertised,
                     exposed=(

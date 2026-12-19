@@ -9,12 +9,14 @@ if sys.platform != "win32":
     )
 
 import asyncio
+import threading
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
 from winpty import PtyProcess
 
-from kerkov.core.process.adapter_interface import KillMode
+from kerkov.core.process.adapter_interface import KillMode, WaitResult
 from kerkov.core.process.windows_pty_adapter import (
     WindowsPtyAdapter,
     WindowsPtyAdapterStdin,
@@ -27,6 +29,93 @@ def _create_mock_pty(pid=1234, read_return_value="", exitstatus=0) -> MagicMock:
     mock.read.return_value = read_return_value
     mock.exitstatus = exitstatus
     return mock
+
+
+def _create_adapter_reading(*steps) -> tuple[WindowsPtyAdapter, list[str]]:
+    """An adapter whose reads are `steps`: text, or seconds of silence.
+
+    Like pywinpty after the child exits, the stream then stays open without EOF.
+    """
+    pending = list(steps)
+    silence = threading.Event()
+
+    def read(_size):
+        while pending:
+            step = pending.pop(0)
+            if isinstance(step, str):
+                return step
+            time.sleep(step)
+        silence.wait(10)
+        raise EOFError
+
+    pty = _create_mock_pty()
+    pty.read.side_effect = read
+    adapter = WindowsPtyAdapter(pty_proc=pty, loop=MagicMock())
+    received: list[str] = []
+    adapter.on_stdout(received.append)
+    return adapter, received
+
+
+class WindowsPtyAdapterDrainTest(unittest.TestCase):
+
+    def _drain(self, adapter, **limits) -> bool:
+        names = {name.upper(): value for name, value in limits.items()}
+        module = "kerkov.core.process.windows_pty_adapter"
+        with patch.multiple(module, **names):
+            drained = asyncio.run(adapter.drain())
+        adapter.dispose()
+        return drained
+
+    def test_reads_until_the_terminal_goes_quiet(self):
+        # Together the gaps outlast the quiet period; singly they do not.
+        steps = [part for i in range(20) for part in (0.02, f"line-{i} ")]
+        adapter, received = _create_adapter_reading(*steps)
+
+        assert self._drain(adapter, output_quiet_s=0.2) is True
+
+        assert "".join(received).split() == [f"line-{i}" for i in range(20)]
+
+    def test_does_not_wait_for_a_late_eof(self):
+        adapter, _ = _create_adapter_reading("done")
+        started_at = time.monotonic()
+
+        assert self._drain(adapter, output_quiet_s=0.1) is True
+
+        assert time.monotonic() - started_at < 2
+
+    def test_reports_output_that_never_stops(self):
+        steps = [part for _ in range(200) for part in (0.01, "noise")]
+        adapter, _ = _create_adapter_reading(*steps)
+
+        assert (
+            self._drain(adapter, output_quiet_s=0.5, output_drain_limit_s=0.2) is False
+        )
+
+    def test_an_empty_read_is_not_the_end_of_the_output(self):
+        adapter, received = _create_adapter_reading("first ", "", "second")
+
+        assert self._drain(adapter, output_quiet_s=0.2) is True
+
+        assert received == ["first ", "second"]
+
+    @patch("kerkov.core.process.windows_pty_adapter.kill_process_tree")
+    def test_kill_after_exit_stops_the_drain_without_touching_the_pid(self, tree_kill):
+        steps = [part for _ in range(500) for part in (0.01, "noise")]
+        adapter, _ = _create_adapter_reading(*steps)
+        adapter._settle_wait(WaitResult(code=0))
+        started_at = time.monotonic()
+
+        async def drain_then_kill():
+            draining = asyncio.create_task(adapter.drain())
+            await asyncio.sleep(0.05)
+            adapter.kill(KillMode.FORCE)
+            return await draining
+
+        assert asyncio.run(drain_then_kill()) is True
+
+        assert time.monotonic() - started_at < 2
+        tree_kill.assert_not_called()
+        adapter._pty.terminate.assert_not_called()
 
 
 class WindowsPtyAdapterStdinTest(unittest.TestCase):

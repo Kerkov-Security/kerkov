@@ -20,6 +20,7 @@ All paths are defaults; the environment variables in parentheses override them.
 | Session logs | `~/.kerkov/logs/kerkov_<timestamp>.log`, newest 20 kept (`KERKOV_LOGGING_DIR`) |
 | MCP server stderr | `~/.kerkov/logs/mcp/<server>.log` (`KERKOV_LOGGING_DIR`) |
 | CVE cache | `~/.kerkov/cache/intel` (`INTEL_CACHE_DIR`) |
+| Release check time and latest stable version | `~/.kerkov/cache/update-check.json` |
 | Approval overrides | `~/.kerkov/approvals.yaml` (`USER_APPROVALS_PATH`) |
 | OpenGrep binary | `~/.kerkov/tools/opengrep/` |
 | Managed SearXNG config | `~/.kerkov/searxng/` |
@@ -66,6 +67,19 @@ not. This is inherent to a model-driven tool, not a Kerkov choice, but it is
 easy to forget when a page says "nothing leaves the machine" about storage.
 
 ## Other outbound traffic
+
+Installed interactive sessions wait 24 hours after a successful or failed
+update check before checking again. If the session closes and cancels the
+check, the next session can retry immediately. The CLI, TUI and web console
+share the result. The request goes to
+`https://api.github.com/repos/Kerkov-Security/kerkov/releases/latest`.
+The request respects HTTPS proxy settings. GitHub sees the connecting IP
+address. Kerkov sends GitHub no credentials, installed version or engagement
+data. The notice shows an upgrade command. Kerkov never
+downloads or installs an update automatically.
+
+To prevent this request, set `UPDATE_CHECK=false` in the process environment
+before starting Kerkov. Source checkouts, `--message` and piped runs skip it.
 
 Kerkov also contacts the network when you use these features.
 

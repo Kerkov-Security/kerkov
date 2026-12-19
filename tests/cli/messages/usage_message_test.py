@@ -162,6 +162,9 @@ def test_usage_renders_main_and_agent_measurements_with_explicit_prices(cli, tmp
     asyncio.run(UsageMessage().execute(cli))
 
     output = _output(cli)
+    assert "Context: 110 | Session total (main only): 110" in output
+    assert "Session total (including agents): 165" in output
+    assert "Session total: 55" in output
     assert "150 input / 15 output" in output
     assert "Estimated cost (USD): $0.000180" in output
     assert "TestProvider/small [small]" in output

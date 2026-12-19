@@ -263,6 +263,12 @@ def _mock_chat_server(monkeypatch, *, model_window=131072, chat=None):
     return payloads
 
 
+def test_empty_response_keeps_content_empty(monkeypatch):
+    chat = httpx.Response(200, json={"message": {"content": ""}, "done": True})
+    _mock_chat_server(monkeypatch, chat=chat)
+    assert _complete(OllamaProvider("http://localhost:11434", "m")).content == ""
+
+
 def _complete(provider, *, streaming=False, **kwargs):
     on_delta = (lambda _text: None) if streaming else None
     return asyncio.run(
@@ -338,3 +344,19 @@ def test_other_server_errors_keep_their_detail(monkeypatch, streaming, status):
     with pytest.raises(ValueError, match="out of memory") as caught:
         _complete(OllamaProvider("http://localhost:11434", "m"), streaming=streaming)
     assert not isinstance(caught.value, ContextOverflowError)
+
+
+@pytest.mark.parametrize(
+    "counts, expected_total",
+    [
+        ({"prompt_eval_count": None, "eval_count": None}, None),
+        ({"prompt_eval_count": 0, "eval_count": 0}, 0),
+    ],
+)
+def test_null_eval_counts_stay_unknown(monkeypatch, counts, expected_total):
+    _mock_chat_server(monkeypatch, chat=httpx.Response(200, json={**_REPLY, **counts}))
+
+    response = _complete(OllamaProvider("http://localhost:11434", "m"))
+
+    total = None if response.usage is None else response.usage.total_tokens
+    assert total == expected_total

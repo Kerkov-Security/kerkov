@@ -4,6 +4,7 @@ import asyncio
 import unittest
 from typing import AsyncIterator, List
 
+from kerkov.providers.base_provider import IncompleteStreamError
 from kerkov.providers.openai_stream import reconstruct_openai_stream
 
 
@@ -72,7 +73,9 @@ class ReconstructOpenAIStreamTest(unittest.TestCase):
             ("{}", {}),
         ]:
             with self.subTest(delta=delta):
-                data = _run(['data: {"choices":[{"delta":' + delta + "}]}"])
+                data = _run(
+                    ['data: {"choices":[{"delta":' + delta + "}]}", "data: [DONE]"]
+                )
                 self.assertEqual(
                     data["choices"][0]["message"],
                     {"role": "assistant", "content": "", **expected},
@@ -129,6 +132,29 @@ class ReconstructOpenAIStreamTest(unittest.TestCase):
                 ]
             )
         self.assertIn("rate limited", str(ctx.exception))
+
+    def test_stream_closed_before_completion_raises(self):
+        for lines in [
+            ['data: {"choices":[{"delta":{"content":"The answer is "}}]}', ""],
+            [
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1",'
+                '"function":{"name":"exec","arguments":"{\\"cmd\\""}}]}}]}'
+            ],
+            [],
+        ]:
+            with self.subTest(lines=lines):
+                with self.assertRaises(IncompleteStreamError):
+                    _run(lines)
+
+    def test_finish_reason_without_done_completes(self):
+        data = _run(
+            [
+                'data: {"choices":[{"delta":{"content":"Done."}}]}',
+                'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+            ]
+        )
+        self.assertEqual(data["choices"][0]["message"]["content"], "Done.")
+        self.assertEqual(data["choices"][0]["finish_reason"], "stop")
 
 
 if __name__ == "__main__":

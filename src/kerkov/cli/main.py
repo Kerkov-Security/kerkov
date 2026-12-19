@@ -81,14 +81,15 @@ Examples:
         help="Operational mode (default: purple); terminal CLI only",
     )
 
-    parser.add_argument(
+    engagement = parser.add_mutually_exclusive_group()
+    engagement.add_argument(
         "--continue",
         dest="continue_engagement",
         action="store_true",
         help="Resume the most recent engagement",
     )
 
-    parser.add_argument(
+    engagement.add_argument(
         "--resume",
         type=str,
         metavar="ENGAGEMENT_ID",
@@ -140,6 +141,8 @@ Examples:
     )
 
     args = parser.parse_args(argv)
+    if args.resume is not None and not args.resume.strip():
+        parser.error("--resume requires a nonblank engagement ID")
     if args.sudo:
         # argparse accepts unique prefixes. Elevation must be explicit.
         if "--sudo" not in (sys.argv[1:] if argv is None else argv):
@@ -177,7 +180,7 @@ def _ensure_root() -> None:
         "-u",
         "root",
         "--preserve-env=LLM_PROVIDER,DEFAULT_OLLAMA_MODEL,OLLAMA_BASE,"
-        "OLLAMA_NUM_CTX",
+        "OLLAMA_NUM_CTX,UPDATE_CHECK",
         "--",
         sys.executable,
         "-I",
@@ -212,15 +215,9 @@ def _launch_web_console(args: argparse.Namespace) -> int:
     )
     from kerkov.core.session.approval_mode_manager import ApprovalMode
 
-    if args.mode is not None:
-        console.print(
-            "[bold red]Error:[/bold red] --mode applies to the terminal CLI; "
-            "choose the mode in the web console, or start with --interface cli.",
-            style="bold red",
-        )
-        return 1
-
     environment = web_startup_environment(args.approval, args.verbosity, args.yolo)
+    if args.message:
+        environment["UPDATE_CHECK"] = "false"
     approval = environment.get("APPROVAL_MODE")
     if approval == ApprovalMode.YOLO.value:
         console.print(
@@ -280,6 +277,7 @@ async def _run_session(
     from kerkov.cli.agent_transcript import show_agent_run_if_agent
     from kerkov.core.engagement.engagement_restore import EngagementRestoreError
     from kerkov.core.run_workspace import get_current_workspace
+    from kerkov.core.update_check import start_update_check
 
     if engagement_id:
         if show_agent_run_if_agent(console, cli.engagement_store, engagement_id):
@@ -301,10 +299,22 @@ async def _run_session(
         console.print(f"[dim]Workspace: {get_current_workspace()}[/dim]")
 
     await cli.start_mcp()
+    if not non_interactive_inputs:
+        await cli.prompt_missing_mcp_keys()
     if non_interactive_inputs:
         await cli.run_non_interactive(non_interactive_inputs, show_welcome=show_welcome)
     else:
-        await cli.run()
+        check = start_update_check(
+            cli.config.update_check,
+            lambda text: cli.console.print(
+                text, markup=False, highlight=False, soft_wrap=True
+            ),
+        )
+        try:
+            await cli.run()
+        finally:
+            if check is not None:
+                check.cancel()
 
 
 def main() -> None:
@@ -344,7 +354,7 @@ def main() -> None:
         wants_cli_session = bool(
             non_interactive_inputs
             or args.continue_engagement
-            or args.resume
+            or args.resume is not None
             or args.mode is not None
         )
         interface = resolve_interface(
@@ -360,6 +370,13 @@ def main() -> None:
                 interface = "cli"
 
         if interface == "web":
+            if wants_cli_session:
+                console.print(
+                    "[bold red]Error:[/bold red] --interface web cannot accept "
+                    "--mode, --resume, --continue, --message or piped prompts. "
+                    "Use --interface cli or select the conversation and mode in the browser."
+                )
+                sys.exit(1)
             sys.exit(_launch_web_console(args))
 
         if interface == "tui":

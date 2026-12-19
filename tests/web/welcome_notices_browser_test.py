@@ -19,6 +19,22 @@ django.setup()
 from tests.web.browser_support import emit, start_conversation  # noqa: E402
 
 
+def test_release_notice_shows_the_upgrade_command_without_leaving_home(
+    dashboard: Page,
+) -> None:
+    message = "Kerkov 1.2.3 is available. Upgrade with command --web"
+    emit(dashboard, "update.available", {"message": message})
+    expect(dashboard.locator("#welcome-state")).to_be_visible()
+    notice = dashboard.locator("#update-notice")
+    expect(notice.locator("span")).to_have_text(message)
+    expect(notice).to_be_visible()
+    start_conversation(dashboard, "Hello")
+    expect(notice).to_be_visible()
+    dashboard.get_by_role("button", name="Dismiss update notice").click()
+    expect(notice).to_be_hidden()
+    expect(dashboard.locator("#message-stream")).not_to_contain_text(message)
+
+
 def test_a_background_notice_keeps_the_welcome_screen(dashboard: Page) -> None:
     page = dashboard
     emit(page, "log.info", {"message": "Workspace indexed."})

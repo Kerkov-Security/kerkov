@@ -40,7 +40,8 @@ def make_cli(tmp_path, monkeypatch):
         cli.verbosity_manager = VerbosityManager()
         cli.approval_mode_manager = ApprovalModeManager()
         cli.skill_manager = SimpleNamespace(get_catalog_summary=lambda: "")
-        cli.agent_manager = SimpleNamespace(get_index_summary=lambda: "")
+        cli.agent_manager = SimpleNamespace(get_index_summary=lambda disabled: "")
+        cli.tools = []
         cli.tool_approval_helper = MagicMock()
         cli.token_tracker = MagicMock()
         cli.conversation_history = []

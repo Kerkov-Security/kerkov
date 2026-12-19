@@ -12,6 +12,7 @@ conversation, the transcript or the log.
 
 from __future__ import annotations
 
+import re
 import urllib.parse
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
@@ -32,6 +33,7 @@ FieldKind = Literal["string", "number", "integer", "boolean", "choice", "choices
 NOBODY_TO_ASK = "Elicitation unanswered: nobody can answer this call"
 UNSUPPORTED_FORM = "Elicitation unanswered: the form uses unsupported fields"
 _INVALID_PARAMS = -32602
+_SECRET_NAME = re.compile(r"(?i)token|secret|passw|api[-_]?key|credential|pin\b")
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,11 @@ class ElicitationField:
     @property
     def label(self) -> str:
         return self.title or self.name
+
+    @property
+    def secret(self) -> bool:
+        """Whether the name looks like a credential, so input is masked."""
+        return bool(_SECRET_NAME.search(self.name))
 
 
 @dataclass(frozen=True)
@@ -206,6 +213,27 @@ def _pick(item: ElicitationField, text: str) -> Tuple[Any, Optional[str]]:
         if text in (value, label):
             return value, None
     return None, "pick one of the listed options"
+
+
+def answer_field(
+    request: ElicitationRequest, item: ElicitationField, text: str
+) -> Tuple[Any, Optional[str]]:
+    """One field's value checked against its own limits; empty takes the default."""
+    if not text.strip() and item.default is not None:
+        return item.default, None
+    value, problem = coerce_answer(item, text)
+    if problem is None and value is not None:
+        problem = check_field(request, item, value)
+    return value, problem
+
+
+def check_field(
+    request: ElicitationRequest, item: ElicitationField, value: Any
+) -> Optional[str]:
+    """Why one typed value breaks its field's own limits, naming no value."""
+    spec = request.schema.get("properties", {}).get(item.name, {})
+    single = {"type": "object", "properties": {item.name: spec}}
+    return check_content(single, {item.name: value})
 
 
 def check_content(

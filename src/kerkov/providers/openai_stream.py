@@ -11,6 +11,8 @@ handles tool calls and usage unchanged. Content deltas are forwarded to
 import json
 from typing import Any, AsyncIterator, Callable, Dict, Optional
 
+from kerkov.providers.base_provider import IncompleteStreamError
+
 
 def _error_detail(chunk: Dict[str, Any]) -> str:
     error = chunk["error"]
@@ -30,12 +32,14 @@ async def reconstruct_openai_stream(
     finish_reason: Optional[str] = None
     model: Optional[str] = None
     usage: Optional[Dict[str, Any]] = None
+    done = False
 
     async for line in lines:
         if not line or not line.startswith("data:"):
             continue
         data_str = line[len("data:") :].strip()
         if data_str == "[DONE]":
+            done = True
             break
         try:
             chunk = json.loads(data_str)
@@ -89,6 +93,13 @@ async def reconstruct_openai_stream(
                     slot["function"]["name"] += fn["name"]
                 if fn.get("arguments"):
                     slot["function"]["arguments"] += fn["arguments"]
+
+    # A connection closed cleanly mid-answer ends the iterator like a finished
+    # stream; without a terminal signal the text so far is only a fragment.
+    if not done and finish_reason is None:
+        raise IncompleteStreamError(
+            "OpenAI-compatible stream ended before the response completed"
+        )
 
     message: Dict[str, Any] = {"role": "assistant", "content": "".join(content_parts)}
     if reasoning_parts:

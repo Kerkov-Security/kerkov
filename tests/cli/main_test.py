@@ -23,6 +23,7 @@ def _create_mock_cli() -> MagicMock:
     cli = MagicMock()
     cli._initialize_provider = AsyncMock()
     cli.start_mcp = AsyncMock()
+    cli.prompt_missing_mcp_keys = AsyncMock()
     cli.shutdown_mcp = AsyncMock()
     cli.shutdown_processes = AsyncMock()
     cli.run = AsyncMock()
@@ -40,6 +41,21 @@ class MainTest(unittest.TestCase):
 
         self.assertEqual(args.message, ["/provider codex", "scan target"])
         self.assertFalse(args.no_welcome)
+
+    def test_resume_and_continue_are_mutually_exclusive(self) -> None:
+        for flags in (
+            ["--resume", "abc", "--continue"],
+            ["--continue", "--resume", "abc"],
+        ):
+            with self.subTest(flags=flags), self.assertRaises(SystemExit) as caught:
+                main.parse_args([*flags, "--message", "hello"])
+            self.assertEqual(caught.exception.code, 2)
+
+    def test_blank_resume_id_cannot_start_a_fresh_conversation(self) -> None:
+        for value in ("", "  \t"):
+            with self.subTest(value=value), self.assertRaises(SystemExit) as caught:
+                main.parse_args(["--resume", value, "--message", "hello"])
+            self.assertEqual(caught.exception.code, 2)
 
     def test_parse_args_accepts_team_role_modes(self):
         for mode in ("red", "purple", "blue"):
@@ -143,10 +159,25 @@ class MainTest(unittest.TestCase):
         cli = _create_mock_cli()
         cli.run_non_interactive = AsyncMock()
 
-        asyncio.run(main._run_cli(cli, non_interactive_inputs=["scan target"]))
+        with patch("kerkov.core.update_check.start_update_check") as check:
+            asyncio.run(main._run_cli(cli, non_interactive_inputs=["scan target"]))
 
+        check.assert_not_called()
         cli.run_non_interactive.assert_awaited_once()
         cli.shutdown_processes.assert_awaited_once_with()
+
+    def test_interactive_session_prints_a_literal_update_notice_and_cancels_on_exit(
+        self,
+    ):
+        cli = _create_mock_cli()
+        cli.config.update_check = True
+        output = StringIO()
+        cli.console = Console(file=output)
+        with patch("kerkov.core.update_check.start_update_check") as check:
+            cli.run.side_effect = lambda: check.call_args.args[1]("Install kerkov[web]")
+            asyncio.run(main._run_cli(cli))
+        self.assertEqual(output.getvalue().strip(), "Install kerkov[web]")
+        check.return_value.cancel.assert_called_once_with()
 
     def test_run_cli_still_closes_mcp_when_stopping_processes_fails(self):
         cli = _create_mock_cli()
@@ -263,7 +294,7 @@ class SudoStartupTest(unittest.TestCase):
                 "-u",
                 "root",
                 "--preserve-env=LLM_PROVIDER,DEFAULT_OLLAMA_MODEL,OLLAMA_BASE,"
-                "OLLAMA_NUM_CTX",
+                "OLLAMA_NUM_CTX,UPDATE_CHECK",
                 "--",
                 main.sys.executable,
                 "-I",
@@ -380,11 +411,36 @@ class WebInterfaceStartupTest(unittest.TestCase):
             launch.call_args.kwargs["environment"], {"APPROVAL_MODE": "strict"}
         )
 
+    def test_web_launcher_disables_update_checks_for_one_shot_input(self):
+        args = main.parse_args(["--interface", "web", "--message", "hi"])
+        with patch("kerkov.cli.interface_selector.launch_web_console") as launch:
+            main._launch_web_console(args)
+        self.assertEqual(
+            launch.call_args.kwargs["environment"], {"UPDATE_CHECK": "false"}
+        )
+
     def test_explicit_web_with_mode_is_refused_before_launch(self):
         code, launch, cli_cls = self._run_main(
             ["--interface", "web", "--approval", "strict", "--mode", "red"]
         )
 
+        self.assertEqual(code, 1)
+        launch.assert_not_called()
+        cli_cls.assert_not_called()
+
+    def test_web_refuses_session_flags_before_launch(self) -> None:
+        for flags in (["--message", "hello"], ["--resume", "abc"], ["--continue"]):
+            with self.subTest(flags=flags):
+                code, launch, cli_cls = self._run_main(["--interface", "web", *flags])
+                self.assertEqual(code, 1)
+                launch.assert_not_called()
+                cli_cls.assert_not_called()
+
+    def test_web_refuses_piped_prompts_before_launch(self) -> None:
+        with patch.object(
+            main, "collect_non_interactive_inputs", return_value=["hello"]
+        ):
+            code, launch, cli_cls = self._run_main(["--interface", "web"])
         self.assertEqual(code, 1)
         launch.assert_not_called()
         cli_cls.assert_not_called()

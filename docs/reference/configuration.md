@@ -124,7 +124,16 @@ to a previously configured refresh token or `CODEX_ACCOUNT_ID`.
 
 The Codex model picker shows models the service lists for your account and
 the client version Kerkov supports. If models are missing after sign-in,
-update Kerkov and reopen `/model` or refresh the web console's model list.
+update Kerkov and reopen `/model` or refresh the web console's model list, or
+add them with `CODEX_EXTRA_MODELS`.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `CODEX_EXTRA_MODELS` | _(unset)_ | Comma-separated model slugs added to the Codex model list, for models the service hides or does not list for Kerkov's client version. The service still decides whether your account may use them; a refused model fails when you send a message. A hidden model's context window is taken from the service's catalog when it is there; otherwise `MAX_CONTEXT_TOKENS` applies. |
+| `CODEX_MODELS_CLIENT_VERSION` | _(Kerkov's pinned version)_ | Codex client version sent when listing models, as a dotted version such as `0.177.1`. A newer version can list newer models, but those may need protocol behavior Kerkov does not implement yet. |
+
+Set both in the environment or Kerkov's own `.env`; a `.env` in the working
+directory cannot set them.
 
 ## Provider and model selection
 
@@ -183,8 +192,8 @@ preference gives way to the CLI for `--mode`, as a saved `web` does.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `EXECUTION_ENABLED` | `true` | Master switch for local execution: `exec`, `container_lifecycle`, `sbom_generate`, `vulnerability_scan`, `sast_scan`, `ansible`, `compliance_scan`, and `zap`'s managed-container startup. `process` is not gated — it drives sessions `exec` already started. |
-| `WRITE_TOOL_ENABLED` | `true` | Master switch for the `write` tool. |
+| `EXECUTION_ENABLED` | `true` | Master switch for local execution. When `false`, `exec`, `process`, `container_lifecycle`, `sbom_generate`, `vulnerability_scan`, `sast_scan`, `ansible` and `compliance_scan` are not offered to the model, and `zap` cannot start its managed container. |
+| `WRITE_TOOL_ENABLED` | `true` | Master switch for the `write` tool. When `false`, it is not offered to the model. |
 | `REQUIRE_SUDO_APPROVAL` | `true` | Reserved; declared but not read by the runtime. The packaged `sudo` deny rule in `approvals.yaml` restricts matching `exec` calls; it does not constrain Ansible playbooks or `compliance_scan` target-side sudo. Those require their own tool approvals. |
 | `MAX_TIMEOUT_SECONDS` | `60` | Request timeout for provider API calls, and the `http` tool's fallback timeout. Not a command timeout: `exec` carries its own `timeout` (default `120`). |
 | `MAX_RATE_LIMIT` | `10` | Reserved; not currently read by the runtime. |
@@ -201,6 +210,7 @@ approval gating — either of which can be pinned on its own. See the
 | `AUTONOMY_LEVEL` | `2` | Preset: `1` guided, `2` standard, `3` aggressive, `4` autonomous. |
 | `VERBOSITY` | _(unset)_ | Pin verbosity (`guided`/`standard`/`aggressive`/`silent`), overriding the autonomy preset. |
 | `STREAM_OUTPUT` | `true` | Stream the assistant's reply as raw text in the CLI and web console. Set `false` to wait for the completed reply; the CLI then renders it as Markdown. Delegated agents do not stream. |
+| `UPDATE_CHECK` | `true` | Installed interactive sessions check [GitHub Releases](../security/data-handling.md#other-outbound-traffic) in the background every 24 hours. A cancelled check can retry on the next launch. Export `UPDATE_CHECK=false` before launching to disable checks and notices. Source checkouts, `--message` and piped runs skip the request. |
 | `APPROVAL_MODE` | _(unset)_ | Pin approval gating (`strict`/`normal`/`permissive`/`yolo`), overriding the autonomy preset. |
 | `USER_APPROVALS_PATH` | `~/.kerkov/approvals.yaml` | Per-user overrides for the packaged approval rules. |
 

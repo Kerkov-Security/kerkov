@@ -182,6 +182,8 @@ def _create_provider(
             account_id=config.codex_account_id,
             timeout_seconds=config.max_timeout_seconds,
             config=config,
+            extra_models=config.codex_extra_models,
+            models_client_version=config.codex_models_client_version,
         )
 
     if provider_name in PROVIDER_PRESETS:

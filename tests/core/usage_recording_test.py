@@ -7,6 +7,8 @@ import pytest
 
 from kerkov.agents.agent_runner import AgentRunner
 from kerkov.agents.models import AgentProfile
+from kerkov.context.context_compactor import ContextCompactor
+from kerkov.context.token_tracker import TokenSnapshot, TokenTracker
 from kerkov.core.conversation_engine import (
     ConversationEngine,
     LoopSession,
@@ -57,6 +59,7 @@ def test_request_recorded_before_tool_processing_fails():
             )
         )
         engine = ConversationEngine()
+        run.token_tracker = TokenTracker()
         engine._handle_tool_calls = AsyncMock(side_effect=RuntimeError("tool failure"))
         with pytest.raises(RuntimeError, match="tool failure"):
             await engine.run_loop(run)
@@ -64,6 +67,7 @@ def test_request_recorded_before_tool_processing_fails():
         assert call["usage"].prompt_tokens == 100
         assert call["status"] == "completed"
         assert call["provider"] == "test"
+        assert run.token_tracker.cumulative_tokens == 110
         assert call["model"] == "small"
         assert (
             run.engagement_store.record_run_outcome.call_args.kwargs["status"]
@@ -81,11 +85,13 @@ def test_failed_or_cancelled_request_has_unknown_usage(error, status):
 
     async def scenario():
         run = session(provider([error]))
+        run.token_tracker = TokenTracker()
         with pytest.raises(type(error)):
             await ConversationEngine().run_loop(run)
         run.engagement_store.record_model_call.assert_called_once()
         call = run.engagement_store.record_model_call.call_args.kwargs
         assert call["usage"] is None
+        assert run.token_tracker.snapshot() == TokenSnapshot(None, 0, False)
         assert call["status"] == status
         assert (
             run.engagement_store.record_run_outcome.call_args.kwargs["status"] == status
@@ -105,6 +111,48 @@ def test_empty_response_is_still_a_billable_call():
                 "usage"
             ].total_tokens
             == 110
+        )
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("output", [0, 7])
+def test_zero_prompt_keeps_compaction_baseline_and_counts_output(output):
+    async def scenario():
+        usage = TokenUsage(completion_tokens=output, total_tokens=output)
+        reply = LLMResponse(content="cached", model="small", usage=usage)
+        run = session(provider([response(), reply]))
+        run.token_tracker = TokenTracker()
+        compactor = ContextCompactor(run.token_tracker, 200, 0.5, 20)
+        engine = ConversationEngine()
+        await engine.run_loop(run)
+        assert compactor.should_compact()
+        await engine.run_loop(run)
+        assert compactor.should_compact()
+        assert run.token_tracker.total_tokens == 110
+        assert run.token_tracker.snapshot() == TokenSnapshot(None, 110 + output, True)
+
+    asyncio.run(scenario())
+
+
+def test_unreported_call_keeps_later_session_totals_partial():
+    async def scenario():
+        run = session(
+            provider(
+                [response(), LLMResponse(content="missing", model="small"), response()]
+            )
+        )
+        run.token_tracker = TokenTracker()
+        engine = ConversationEngine()
+        await engine.run_loop(run)
+        assert run.token_tracker.snapshot() == TokenSnapshot(110, 110, True)
+        await engine.run_loop(run)
+        assert run.token_tracker.snapshot() == TokenSnapshot(None, 110, False)
+        await engine.run_loop(run)
+        assert run.token_tracker.snapshot() == TokenSnapshot(110, 220, False)
+        assert any(
+            "Session total (this agent only): 220 (partial)" in line
+            for line in run.output.buffer
         )
 
     asyncio.run(scenario())
@@ -158,12 +206,14 @@ def test_retry_and_compaction_requests_are_counted_once_each():
             )
         )
         run.retry_deferred_execution = True
+        run.token_tracker = TokenTracker()
         engine = ConversationEngine()
         await engine.run_loop(run)
         assert run.provider.complete.await_count == 2
         await engine._make_summarize_fn(run)("Summarize the supplied history")
         calls = run.engagement_store.record_model_call.call_args_list
         assert len(calls) == 3
+        assert run.token_tracker.snapshot() == TokenSnapshot(110, 330, True)
         assert [call.kwargs["purpose"] for call in calls] == [
             "completion",
             "completion",

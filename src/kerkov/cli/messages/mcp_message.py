@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shlex
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional
 
 from rich.markup import escape
 from rich.table import Table
@@ -217,7 +217,7 @@ class McpMessage(UserMessage):
             table.add_row(
                 escape(row.key),
                 row.transport,
-                escape(row.state),
+                escape(f"{row.state} (pid {row.pid})" if row.pid else row.state),
                 escape(row.auth),
                 tools,
             )
@@ -243,6 +243,8 @@ class McpMessage(UserMessage):
             return
         for row in rows:
             flags = [row.state] + (["trusted"] if row.trusted else [])
+            if row.pid:
+                flags.append(f"pid {row.pid}")
             if row.watch:
                 flags.append(f"tool changes: {row.watch}")
             cli.console.print(
@@ -313,6 +315,9 @@ class McpMessage(UserMessage):
         manager = cli.mcp
         assert manager is not None
         result = await manager.reconnect(self.server)
+        attempted = dict(result.attempted)
+        if not cli._non_interactive:
+            attempted.update(await connect_with_missing_keys(cli, attempted))
         for key in result.removed:
             cli.console.print(
                 f"[green]✓[/green] Disconnected {escape(key)} "
@@ -323,11 +328,11 @@ class McpMessage(UserMessage):
         if manager.load_error:
             cli.console.print(f"[red]{escape(manager.load_error)}[/red]")
             return
-        if not result.attempted:
+        if not attempted:
             cli.console.print(
                 "[dim]Every enabled MCP server is already connected.[/dim]"
             )
-        for key, error in result.attempted.items():
+        for key, error in attempted.items():
             if error:
                 cli.console.print(f"[red]{escape(key)}: {escape(error)}[/red]")
             else:
@@ -384,25 +389,8 @@ class McpMessage(UserMessage):
                 f"its env, headers or oauth block: {escape(listed)}.[/yellow]"
             )
             return
-        try:
-            spec = credential_spec_for_env_var(
-                name, label=f"{name} for MCP server {self.server}"
-            )
-        except ValueError:
-            cli.console.print(
-                f"[yellow]{escape(name)} is not an upper-case variable name; set "
-                "it in the environment instead.[/yellow]"
-            )
+        if not await _enter_key(cli, self.server, name):
             return
-        credential = await cli.prompt_for_credential(spec)
-        if credential is None:
-            return
-        result = cli.credentials.save(
-            spec, credential.value, persist=credential.persist
-        )
-        if result.warning:
-            cli.console.print(f"[yellow]{escape(result.warning)}[/yellow]")
-        cli.console.print(f"[green]✓[/green] Saved {escape(name)}")
         self.action = "connect"
         await self._connect(cli)
 
@@ -486,6 +474,49 @@ class McpMessage(UserMessage):
         cli.console.print(f"[green]✓[/green] Removed {escape(self.server)}")
         if was_connected:
             cli.console.print(_CACHE_NOTE)
+
+
+async def connect_with_missing_keys(
+    cli: "KerkovCLI", servers: Iterable[str]
+) -> Dict[str, Optional[str]]:
+    """Ask for each server's missing keys; connect those that got all of them.
+
+    Returns each connect attempted, mapped to its error or None.
+    """
+    manager = cli.mcp
+    assert manager is not None
+    results: Dict[str, Optional[str]] = {}
+    for server in list(servers):
+        names = manager.missing_keys(server)
+        for name in names:
+            if not await _enter_key(cli, server, name):
+                break
+        else:
+            if names:
+                results[server] = await manager.connect(server)
+    return results
+
+
+async def _enter_key(cli: "KerkovCLI", server: str, name: str) -> bool:
+    """Prompt for one referenced key and store it; False when nothing was saved."""
+    try:
+        spec = credential_spec_for_env_var(
+            name, label=f"{name} for MCP server {server}"
+        )
+    except ValueError:
+        cli.console.print(
+            f"[yellow]{escape(name)} is not an upper-case variable name; set "
+            "it in the environment instead.[/yellow]"
+        )
+        return False
+    credential = await cli.prompt_for_credential(spec)
+    if credential is None:
+        return False
+    result = cli.credentials.save(spec, credential.value, persist=credential.persist)
+    if result.warning:
+        cli.console.print(f"[yellow]{escape(result.warning)}[/yellow]")
+    cli.console.print(f"[green]✓[/green] Saved {escape(name)}")
+    return True
 
 
 async def ask_operator(

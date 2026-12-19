@@ -110,6 +110,23 @@ async def _collect_until(
 
 
 @pytest.mark.asyncio
+async def test_update_notice_follows_ready_and_cancels_on_close(tmp_path: Path) -> None:
+    bus = WebEventBus()
+    session = WebKerkovSession(
+        bus, config=_config(tmp_path), provider=_FakeProvider([])
+    )
+    with patch("kerkov.web.runtime.session.start_update_check") as check:
+        await session.initialize()
+    assert any(event["type"] == "session.ready" for event in bus.drain_nowait())
+    check.call_args.args[1]("Upgrade Kerkov")
+    event = await bus.next_event()
+    assert event["type"] == "update.available"
+    assert event["payload"]["message"] == "Upgrade Kerkov"
+    await session.aclose()
+    check.return_value.cancel.assert_called_once_with()
+
+
+@pytest.mark.asyncio
 async def test_web_session_runs_real_engine_turn(tmp_path: Path) -> None:
     bus = WebEventBus()
     provider = _FakeProvider(
@@ -420,12 +437,12 @@ async def test_web_rejects_save_decisions_that_were_not_offered() -> None:
 def test_web_sessions_isolate_process_tools(tmp_path: Path) -> None:
     first = WebKerkovSession(
         WebEventBus(),
-        config=_config(tmp_path),
+        config=_config(tmp_path, execution_enabled=True),
         provider=_FakeProvider([]),
     )
     second = WebKerkovSession(
         WebEventBus(),
-        config=_config(tmp_path),
+        config=_config(tmp_path, execution_enabled=True),
         provider=_FakeProvider([]),
     )
 

@@ -33,6 +33,7 @@ def _create_mock_adapter(pid=1234, wait_result=None):
     adapter.on_stdout = MagicMock()
     adapter.on_stderr = MagicMock()
     adapter.wait = AsyncMock(return_value=wait_result or WaitResult(code=0))
+    adapter.drain = AsyncMock(return_value=True)
     adapter.kill = MagicMock()
     adapter.dispose = MagicMock()
     return adapter
@@ -538,6 +539,81 @@ class TestSupervisorWaitLifecycle(unittest.TestCase):
         assert supervisor.get_active("cancelled-wait") is None
 
 
+class TestSupervisorOutputDrain(unittest.TestCase):
+
+    def _run_with_late_output(self, *, drained=True, during_drain=None, **options):
+        """Deliver output only after `wait()` has reported the exit."""
+        adapter = _create_mock_adapter()
+
+        async def drain():
+            on_stdout = adapter.on_stdout.call_args.args[0]
+            on_stdout("late ")
+            if during_drain is not None:
+                await during_drain(supervisor)
+            on_stdout("tail")
+            return drained
+
+        adapter.drain = AsyncMock(side_effect=drain)
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            run = await supervisor.spawn(
+                command="scan", mode="pty", run_id="drain", **options
+            )
+            return await run.wait()
+
+        with patch("kerkov.core.process.supervisor.PtyAdapter") as mock_pty_cls:
+            mock_pty_cls.create = AsyncMock(return_value=adapter)
+            return asyncio.run(run_test()), adapter
+
+    def test_output_that_follows_the_exit_is_collected(self):
+        result, adapter = self._run_with_late_output()
+
+        assert result.stdout == "late tail"
+        assert result.reason == TerminationReason.EXIT
+        assert result.output_incomplete is False
+        adapter.dispose.assert_called_once_with()
+
+    def test_output_cut_off_by_the_drain_limit_is_reported(self):
+        result, _ = self._run_with_late_output(drained=False)
+
+        assert result.output_incomplete is True
+
+    def test_timeouts_stop_at_exit_even_if_the_output_takes_longer(self):
+        async def outlast_the_timeouts(_):
+            await asyncio.sleep(0.15)
+
+        result, adapter = self._run_with_late_output(
+            during_drain=outlast_the_timeouts,
+            timeout_ms=50,
+            no_output_timeout_ms=50,
+        )
+
+        assert result.reason == TerminationReason.EXIT
+        assert result.timed_out is False
+        assert result.duration_ms < 150
+        adapter.kill.assert_not_called()
+
+    def test_the_exit_is_signalled_before_the_output_has_drained(self):
+        seen = []
+
+        async def note_the_exit(supervisor):
+            seen.append(supervisor.get_active("drain").exited.is_set())
+
+        self._run_with_late_output(during_drain=note_the_exit)
+
+        assert seen == [True]
+
+    def test_cancel_reaches_the_adapter_during_the_drain(self):
+        async def cancel(supervisor):
+            supervisor.cancel("drain")
+
+        result, adapter = self._run_with_late_output(during_drain=cancel)
+
+        assert result.reason == TerminationReason.MANUAL_CANCEL
+        adapter.kill.assert_called_once_with(KillMode.FORCE)
+
+
 class TestSupervisorShutdown(unittest.TestCase):
 
     def setUp(self):
@@ -631,6 +707,38 @@ class TestSupervisorShutdown(unittest.TestCase):
             return stopped
 
         assert asyncio.run(run_test()) == ["d4"]
+        self.force_kill.assert_not_called()
+
+    @patch("kerkov.core.process.supervisor.PtyAdapter")
+    def test_shutdown_leaves_the_pid_of_a_run_still_draining_its_output(
+        self, mock_pty_cls
+    ):
+        adapter = _create_mock_adapter(pid=4244)
+        stop_reading = asyncio.Event()
+        adapter.kill.side_effect = lambda mode: stop_reading.set()
+
+        async def drain():
+            await stop_reading.wait()
+            return True
+
+        adapter.drain = AsyncMock(side_effect=drain)
+        mock_pty_cls.create = AsyncMock(return_value=adapter)
+        # Without psutil, Windows judges a tree by whether its pid is alive.
+        self.tree_alive.return_value = True
+        supervisor = ProcessSupervisor()
+
+        async def run_test():
+            run = await supervisor.spawn(command="ping", mode="pty", run_id="d5")
+            watcher = asyncio.create_task(run.wait())
+            await run.exited.wait()
+            stopped = await supervisor.shutdown(timeout_s=1)
+            return stopped, await watcher
+
+        stopped, run_exit = asyncio.run(run_test())
+
+        assert stopped == ["d5"]
+        assert run_exit.exit_code == 0
+        adapter.kill.assert_called_once_with(KillMode.FORCE)
         self.force_kill.assert_not_called()
 
 

@@ -87,8 +87,8 @@ tool-execution loop with operator approval.
 
 ## Tool and provider wiring
 
-- `ToolSuite.get_tools()` registers the built-in tools; read the list there
-  rather than copying it here. `BrowserTool` is optional; the web runtime
+- `ToolSuite.get_tools()` lists the built-ins; settings omit gated ones, which
+  prompts must not mention. `BrowserTool` is optional; the web runtime
   injects a connection-owned instance through `WebBrowser`, shared with that
   connection's agents. Keep its registry isolated and close it on engagement
   retirement and WebSocket disconnect. Agent mutations are rejected while the
@@ -190,8 +190,10 @@ tool-execution loop with operator approval.
 - `provider.complete(on_delta=...)` must return the same final `LLMResponse` as
   non-streaming completion. Only sinks with `supports_streaming` receive deltas;
   agents remain non-streaming. Preserve SSE reassembly in `openai_stream.py`.
-- An interrupted stream keeps its visible text: `run_loop` records
-  `partial_text` as `Message(role="assistant", partial=True)`, persisted.
+- An interrupted or failed stream keeps its visible text as a persisted
+  `Message(role="assistant", partial=True)`. A stream that ends without its
+  completion signal (`[DONE]`/`finish_reason`, Ollama `done`) raises
+  `IncompleteStreamError`; never return the fragment as a finished answer.
 
 ## Agents and delegation
 

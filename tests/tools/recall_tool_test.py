@@ -157,6 +157,36 @@ class ArtifactExpansionTest(_RecallTestCase):
                 self.assertNotIn("Matching excerpts", result.output)
                 self.assertNotIn("Keywords not found", result.output)
 
+    def test_handle_and_excerpts_respect_the_same_filters_as_search(self):
+        artifact_id = self._add(
+            body="sample contents",
+            engagement_id="agent-a",
+            kind="file",
+            source="read",
+            title="read: /tmp/notes.txt",
+        )
+        for query in (f"artifact#{artifact_id}", f"sample artifact#{artifact_id}"):
+            for filters in (
+                {"engagement": "root-1"},
+                {"kind": "http_response"},
+                {"source": "other"},
+                {"source": "n_tes"},
+                {"source": "%"},
+            ):
+                with self.subTest(query=query, filters=filters):
+                    result = self._execute(query=query, **filters)
+                    self.assertFalse(result.success)
+                    self.assertIn(f"artifact#{artifact_id}", result.error)
+                    self.assertNotIn("sample contents", result.output)
+            for source in ("READ", "NOTES.txt"):
+                with self.subTest(query=query, source=source):
+                    result = self._execute(
+                        query=query, engagement="agent-a", kind="file", source=source
+                    )
+                    self.assertTrue(result.success)
+                    self.assertIn("sample contents", result.output)
+        self.assertTrue(self._execute(query=f"artifact#{artifact_id}").success)
+
     def test_unknown_artifact_reference_fails_clearly(self):
         result = self._execute(query="artifact#4242")
 

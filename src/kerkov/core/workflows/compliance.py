@@ -819,9 +819,15 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 expected["profile"] = (
                     self.record["before"]["artifact_directory"] + "/profile"
                 )
-            for key in ("timeout_seconds", "max_controls"):
-                actual.pop(key, None)
-                expected.pop(key, None)
+            actual.pop("timeout_seconds", None)
+            expected.pop("timeout_seconds", None)
+            # Verification compares control IDs from the returned rows, so a
+            # smaller display limit would hide evidence the plan must check.
+            if actual.pop("max_controls") < expected.pop("max_controls"):
+                return (
+                    "Assessment must return every control; use max_controls "
+                    f"{self.scan['max_controls']}"
+                )
             if actual != expected:
                 return "Assessment arguments differ from the selected plan"
             if self.assessment_count and not self.remediation_attempted:

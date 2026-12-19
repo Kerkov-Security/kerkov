@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from pathlib import Path
 
-from kerkov.core.private_files import prepare_private_parent
+from kerkov.core.private_files import FileLease, prepare_private_parent
 
 
 def prepare_profile(root: Path, name: str) -> Path:
@@ -16,26 +14,8 @@ def prepare_profile(root: Path, name: str) -> Path:
     return profile
 
 
-class ProfileLease:
+class ProfileLease(FileLease):
     """Hold a nonblocking OS lock until a browser profile has closed."""
 
     def __init__(self, profile: Path) -> None:
-        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-        self.fd: int | None = os.open(profile / ".kerkov.lock", flags, 0o600)
-        try:
-            if sys.platform == "win32":
-                import msvcrt
-
-                msvcrt.locking(self.fd, msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BaseException:
-            self.close()
-            raise
-
-    def close(self) -> None:
-        if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
+        super().__init__(profile / ".kerkov.lock")

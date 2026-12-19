@@ -36,6 +36,12 @@ model, mode, autonomy, and approvals can all be changed at runtime with
 | `--interface` | `cli`, `tui`, `web` | saved / prompt | Start the terminal CLI, the experimental full-screen TUI, or the web console. Overrides the saved `INTERFACE` preference; `web` requires the `web` extra. `tui` falls back to the CLI for one-shot and non-TTY runs. The web console honors `--approval`, `--verbosity`, and `--yolo` for that server run. |
 | `--version` | — | — | Print the installed version and exit. |
 
+Choose either `--continue` or `--resume <id>`. Both support `--message`.
+An empty or whitespace-only ID stops startup before any message is sent.
+Explicit `--interface web` rejects both engagement selectors,
+`--message`, and piped prompts. These inputs select the CLI automatically
+when the web console is only a saved preference.
+
 There is deliberately no `--autonomy` flag: autonomy is a preset over the two
 independent axes above. Set the starting level with `AUTONOMY_LEVEL`, or change
 it at runtime with [`/autonomy`](slash-commands.md#modes-and-autonomy).
@@ -50,8 +56,8 @@ dependencies. Tool approval settings still apply.
 The session starts in root's home directory and uses root's settings, credentials
 and engagements. It skips the checkout's `.env` during startup.
 Kerkov asks `sudo` to keep the exported `LLM_PROVIDER`, `DEFAULT_OLLAMA_MODEL`,
-`OLLAMA_BASE` and `OLLAMA_NUM_CTX` variables, subject to local policy. Files
-created during the session can be owned by root.
+`OLLAMA_BASE`, `OLLAMA_NUM_CTX` and `UPDATE_CHECK` variables, subject to local
+policy. Files created during the session can be owned by root.
 
 The flag selects the CLI even if you saved a web preference. You can explicitly
 choose `--interface tui`. Web, setup, `--message` and piped input are excluded.
