@@ -99,6 +99,7 @@ def test_codex_model_overrides_load_from_environment(tmp_path, monkeypatch) -> N
         {"CODEX_EXTRA_MODELS": "gpt 6"},
         {"CODEX_MODELS_CLIENT_VERSION": "latest"},
         {"CODEX_MODELS_CLIENT_VERSION": "0.180.0&x=1"},
+        {"CODEX_MODELS_CLIENT_VERSION": "\u0660.\u0661\u0668\u0660.\u0660"},
     ],
 )
 def test_codex_model_overrides_reject_invalid_values(settings) -> None:

@@ -457,7 +457,7 @@ class ConfigManager(BaseModel):
         if v is None or (isinstance(v, str) and v.strip() == ""):
             return None
         version = str(v).strip()
-        if not re.fullmatch(r"\d+(\.\d+){1,3}", version):
+        if not re.fullmatch(r"[0-9]+(\.[0-9]+){1,3}", version):
             raise ValueError(
                 "CODEX_MODELS_CLIENT_VERSION must be a dotted version such as "
                 f"0.177.1, got {v!r}"
