@@ -65,7 +65,8 @@ async def test_smaller_model_compacts_with_old_provider_before_first_completion(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "failure", ["error", "empty", "truncated", "too_large", "uncompactable"]
+    "failure",
+    ["error", "empty", "truncated", "thinking_only", "too_large", "uncompactable"],
 )
 async def test_history_preparation_failure_preserves_session(
     session, candidate, monkeypatch, failure
@@ -82,10 +83,12 @@ async def test_history_preparation_failure_preserves_session(
     history = list(session.conversation_history)
     summary = AsyncMock(
         return_value=LLMResponse(
-            content={"empty": "", "truncated": "Partial summary"}.get(
-                failure, "x" * 240_000
-            ),
-            output_limit_reached=failure == "truncated",
+            content={
+                "empty": "",
+                "thinking_only": "",
+                "truncated": "Partial summary",
+            }.get(failure, "x" * 240_000),
+            output_limit_reached=failure in {"truncated", "thinking_only"},
             model=old.model,
         )
     )
@@ -103,7 +106,7 @@ async def test_history_preparation_failure_preserves_session(
     assert "private-key" not in str(event)
     if failure == "error":
         assert "current provider could not summarize" in event["payload"]["detail"]
-    if failure == "truncated":
+    if failure in {"truncated", "thinking_only"}:
         assert "output token limit" in event["payload"]["detail"]
     assert session.provider is old
     assert session.compactor.max_tokens == 200_000
