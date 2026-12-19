@@ -114,7 +114,11 @@ async def test_catalog_reports_only_configured_flags_and_canonical_active(
     event = await request(session, "catalog")
     assert event["type"] == "provider.catalog"
     payload = event["payload"]
-    assert payload["active"] == {"provider": "anthropic", "model": "old-model"}
+    assert payload["active"] == {
+        "provider": "anthropic",
+        "model": "old-model",
+        "label": "Anthropic",
+    }
     configured = {row["id"]: row["configured"] for row in payload["providers"]}
     assert configured == {
         "anthropic": True,
@@ -127,7 +131,8 @@ async def test_catalog_reports_only_configured_flags_and_canonical_active(
         "custom": False,
     }
     assert all(
-        set(row) == {"id", "label", "configured"} for row in payload["providers"]
+        set(row) == {"id", "label", "configured", "any_model"}
+        for row in payload["providers"]
     )
     assert "private-test" not in str(event)
     build.assert_not_called()
@@ -228,7 +233,7 @@ async def test_switch_preserves_engagement_inventory_agents_history_and_accounti
     assert event["type"] == "provider.changed"
     assert event["payload"] == {
         "request_id": "request-1",
-        "active": {"provider": "gemini", "model": "new-model"},
+        "active": {"provider": "gemini", "model": "new-model", "label": "Gemini"},
         "provider": {"provider": "GeminiProvider", "model": "new-model"},
         "provider_ready": True,
     }

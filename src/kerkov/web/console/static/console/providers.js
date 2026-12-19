@@ -61,11 +61,13 @@ class ProviderPanel {
   get switching() { return this.pendingSwitch !== null; }
   get saving() { return !!this.settings?.saving; }
 
+  get acceptsAnyModel() {
+    return !!this.providers?.find((item) => item.id === this.modelProvider)?.any_model;
+  }
+
   label(provider) {
-    return this.providers?.find((item) => item.id === provider)?.label || {
-      anthropic: "Anthropic", gemini: "Gemini", nvidia: "NVIDIA", openrouter: "OpenRouter",
-      deepseek: "DeepSeek", ollama: "Ollama", codex: "Codex",
-    }[provider] || provider;
+    return (this.active?.provider === provider && this.active.label)
+      || this.providers?.find((item) => item.id === provider)?.label || provider;
   }
 
   setInitial(provider, ready) {
@@ -73,6 +75,7 @@ class ProviderPanel {
     this.active = provider?.model ? {
       provider: String(provider.provider || "").replace(/Provider$/, "").toLowerCase(),
       model: provider.model,
+      label: provider.label,
     } : null;
     this.renderControls();
   }
@@ -281,6 +284,22 @@ class ProviderPanel {
     list.replaceChildren();
     const query = this.el("provider-model-search").value.trim().toLowerCase();
     const models = this.models.filter((model) => model.toLowerCase().includes(query));
+    const typed = this.el("provider-model-search").value.trim();
+    if (this.acceptsAnyModel && typed && !/\s/.test(typed) && !this.models.includes(typed)) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "provider-model-option";
+      button.dataset.model = typed;
+      button.textContent = `Use “${typed}”`;
+      button.addEventListener("click", () => {
+        if (!this.connected || this.blockedReason || this.switching || this.saving) return;
+        this.models.unshift(typed);
+        this.selectedModel = typed;
+        this.clearError();
+        this.renderModels();
+      });
+      list.append(button);
+    }
     for (const model of models) {
       const button = document.createElement("button");
       button.type = "button";
@@ -321,6 +340,7 @@ class ProviderPanel {
       ? this.blockedReason || this.resultText || (this.active && !this.providerReady ? "Connection needed" : "") : this.active ? "Offline" : "");
     this.el("provider-select").disabled = locked || !!this.catalogRequest || !this.providers?.some((item) => item.configured);
     this.el("provider-model-search").disabled = locked || !!this.modelsRequest || !this.models.length;
+    this.el("provider-model-search").placeholder = this.acceptsAnyModel ? "Search or type a model ID" : "Search models";
     this.el("provider-model-refresh").disabled = locked || !!this.catalogRequest || !!this.modelsRequest
       || !this.providers?.some((item) => item.id === this.el("provider-select").value && item.configured);
     for (const button of this.el("provider-model-list").children) button.disabled = locked;

@@ -421,6 +421,14 @@ reports that the key is available only for the current browser connection.
 Unsaved keys are isolated from other tabs and discarded on disconnect. Keys are
 never returned to the browser or placed in browser storage.
 
+To use any other OpenAI-compatible server, choose **Custom** and enter its URL,
+model ID, context window and, if it needs one, API key. Keys are kept per
+server, so changing the URL never sends the previous server's key, and a blank
+key field sends `CUSTOM_API_KEY` only to its own `CUSTOM_BASE_URL`. Leave the
+context window blank to use the size the server reports. In the model picker,
+type a model ID that is not listed to use it. See
+[Custom endpoints](providers.md#custom-endpoints).
+
 For Codex, select **Sign in with ChatGPT**, then **Continue to ChatGPT** to
 authorize in a new tab. Return to the console and choose a Codex model after
 sign-in completes. OAuth tokens stay in the protected local Codex state file;
