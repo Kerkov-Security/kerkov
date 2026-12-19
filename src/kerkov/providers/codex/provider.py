@@ -9,7 +9,7 @@ import httpx
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import BaseLLMProvider, current_conversation_id
 from kerkov.providers.codex.auth import (
     CodexAuthConfig,
     CodexTokenManager,
@@ -136,8 +136,10 @@ class CodexProvider(BaseLLMProvider):
             "parallel_tool_calls": True,
         }
 
-        if self.session_id:
-            payload["prompt_cache_key"] = self.session_id
+        # Read once, so the key and header cannot disagree across a 401 retry.
+        cache_key = current_conversation_id() or self.session_id
+        if cache_key:
+            payload["prompt_cache_key"] = cache_key
 
         if tools:
             payload["tools"] = [self._convert_tool(tool) for tool in tools]
@@ -157,7 +159,7 @@ class CodexProvider(BaseLLMProvider):
         ) as client:
             has_retried_after_refresh = False
             while True:
-                headers = self._build_headers()
+                headers = self._build_headers(cache_key)
                 async with client.stream(
                     "POST", url, headers=headers, json=payload
                 ) as response:
@@ -408,7 +410,7 @@ class CodexProvider(BaseLLMProvider):
             base = f"{base}/codex"
         return f"{base}/models"
 
-    def _build_headers(self) -> Dict[str, str]:
+    def _build_headers(self, cache_key: Optional[str] = None) -> Dict[str, str]:
         machine = platform.machine().lower() or "unknown"
         system = platform.system().lower() or "unknown"
         release = platform.release().lower() or "unknown"
@@ -422,8 +424,8 @@ class CodexProvider(BaseLLMProvider):
             "accept": "text/event-stream",
             "content-type": "application/json",
         }
-        if self.session_id:
-            headers["session_id"] = self.session_id
+        if cache_key:
+            headers["session_id"] = cache_key
         return headers
 
     def _extract_instructions(self, messages: List[Message]) -> str:

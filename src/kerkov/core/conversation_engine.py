@@ -75,7 +75,11 @@ from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
     normalize_tool_output,
 )
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
-from kerkov.providers.base_provider import BaseLLMProvider, provider_name
+from kerkov.providers.base_provider import (
+    BaseLLMProvider,
+    conversation_scope,
+    provider_name,
+)
 from kerkov.tools.base_tool import BaseTool, ToolResult
 
 TerminateAfterToolFn = Callable[[ToolCall, ToolResult], bool]
@@ -1080,7 +1084,8 @@ class ConversationEngine:
         response = None
         status = "failed"
         try:
-            response = await provider.complete(**kwargs)
+            with conversation_scope(session.engagement_store.recorded_id):
+                response = await provider.complete(**kwargs)
             status = "completed"
             return response
         except (asyncio.CancelledError, InterruptedByUser):
