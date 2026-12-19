@@ -22,8 +22,8 @@
     <script src="{% static 'console/host-compliance.js' %}?v=30" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
     <script src="{% static 'console/inventory.js' %}?v=20" defer></script>
-    <script src="{% static 'console/provider-settings.js' %}?v=4" defer></script>
-    <script src="{% static 'console/providers.js' %}?v=2" defer></script>
+    <script src="{% static 'console/provider-settings.js' %}?v=5" defer></script>
+    <script src="{% static 'console/providers.js' %}?v=3" defer></script>
     <script src="{% static 'console/network-map.js' %}?v=8" defer></script>
     <link rel="stylesheet" href="{% static 'console/engagements.css' %}?v=6">
     <script src="{% static 'console/engagements.js' %}?v=5" defer></script>
@@ -884,9 +884,20 @@
           <p id="provider-key-help" class="provider-status"></p>
         </div>
         <div id="provider-local-fields" class="provider-settings-field" hidden>
-          <label for="provider-base-url" class="provider-label">Ollama URL</label>
+          <label id="provider-base-url-label" for="provider-base-url" class="provider-label">Ollama URL</label>
           <input id="provider-base-url" type="url" autocomplete="off" spellcheck="false" placeholder="http://localhost:11434" aria-describedby="provider-local-help">
           <p id="provider-local-help" class="provider-status">Use the address reachable from the computer running Kerkov.</p>
+        </div>
+        <div id="provider-endpoint-fields" hidden>
+          <div class="provider-settings-field">
+            <label for="provider-endpoint-model" class="provider-label">Model ID</label>
+            <input id="provider-endpoint-model" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="256">
+          </div>
+          <div class="provider-settings-field">
+            <label for="provider-context-tokens" class="provider-label">Context window (tokens)</label>
+            <input id="provider-context-tokens" type="number" min="1" step="1" autocomplete="off" aria-describedby="provider-context-help">
+            <p id="provider-context-help" class="provider-status">Leave blank to use the size the server reports. Enter less to compact sooner and spend less per call.</p>
+          </div>
         </div>
         <div id="provider-oauth-guidance" class="provider-status" hidden>
           <p>Sign in with your ChatGPT account. Your login is saved securely on the computer running Kerkov.</p>

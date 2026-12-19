@@ -9,19 +9,24 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, TypeGuard
 
 from kerkov.core.config_manager import ConfigManager
-from kerkov.core.credentials import provider_credential_spec
-from kerkov.core.custom_endpoint import CUSTOM_PROVIDER
+from kerkov.core.credentials import CredentialSpec, provider_credential_spec
+from kerkov.core.custom_endpoint import CUSTOM_PROVIDER, custom_credential_spec
 from kerkov.models.basic_models import Message
 from kerkov.providers import create_provider_from_name, list_providers
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import BaseLLMProvider, provider_name
 from kerkov.providers.codex.auth import (
     CodexTokenManager,
     load_codex_state,
     normalize_codex_state_path,
 )
 from kerkov.providers.codex.provider import CodexProvider
-from kerkov.providers.labels import PROVIDER_LABELS, provider_label
+from kerkov.providers.labels import (
+    PROVIDER_LABELS,
+    active_provider_label,
+    provider_label,
+)
 from kerkov.providers.model_catalog import ModelCatalogError
+from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 from kerkov.providers.workers import ProviderWorkersBusy, run_provider_worker
 from kerkov.web.runtime.provider_history import prepare_history
 
@@ -33,13 +38,14 @@ PROVIDER_REQUEST_TIMEOUT_SECONDS = 20.0
 PROVIDER_HISTORY_TIMEOUT_SECONDS = 180.0
 MAX_MODEL_COUNT = 2048
 REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
-MODEL_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,255}\Z")
+MODEL_ID_PATTERN = re.compile(r"[A-Za-z0-9@][A-Za-z0-9._:/@+\-]{0,255}\Z")
 API_KEY_FIELDS = {
     "anthropic": "anthropic_api_key",
     "gemini": "google_api_key",
     "nvidia": "nvidia_api_key",
     "openrouter": "openrouter_api_key",
     "deepseek": "deepseek_api_key",
+    CUSTOM_PROVIDER: "custom_api_key",
 }
 
 
@@ -56,6 +62,40 @@ def catalog_exposes_credential(models: list[Any], credential: Optional[str]) -> 
     if not credential or len(credential) < 16:
         return False
     return any(isinstance(model, str) and credential in model for model in models)
+
+
+def credential_spec(
+    provider_id: str, config: ConfigManager
+) -> Optional[CredentialSpec]:
+    """The stored key for a provider; a custom endpoint's depends on its URL."""
+    if provider_id != CUSTOM_PROVIDER:
+        return provider_credential_spec(provider_id)
+    if not config.custom_base_url:
+        return None
+    try:
+        return custom_credential_spec(config.custom_base_url)
+    except ValueError:
+        return None
+
+
+def endpoint_url(provider_id: str, base_url: Optional[str]) -> Optional[str]:
+    """The URL that tells two custom endpoints apart; None for other providers."""
+    if provider_id != CUSTOM_PROVIDER or not base_url:
+        return None
+    return base_url.rstrip("/")
+
+
+def provider_endpoint(provider: BaseLLMProvider) -> Optional[str]:
+    """The URL a running custom provider talks to, or None."""
+    return endpoint_url(provider_name(provider), getattr(provider, "base_url", None))
+
+
+def accepts_any_model(candidate: BaseLLMProvider) -> bool:
+    """Whether a model may be missing from the list and still be selected."""
+    return (
+        isinstance(candidate, OpenAICompatibleProvider)
+        and candidate.unverified_endpoint
+    )
 
 
 class WebProviders:
@@ -151,7 +191,12 @@ class WebProviders:
         canonical = name.removesuffix("Provider").lower()
         if canonical not in PROVIDER_LABELS:
             return None
-        return {"provider": canonical, "model": provider.model}
+        return {
+            "provider": canonical,
+            "model": provider.model,
+            "label": active_provider_label(provider),
+            "endpoint": provider_endpoint(provider),
+        }
 
     async def handle(
         self, content: dict[str, Any], *, message_pending: bool = False
@@ -272,7 +317,9 @@ class WebProviders:
             {
                 "id": provider_id,
                 "label": provider_label(provider_id, config.custom_base_url),
+                "endpoint": endpoint_url(provider_id, config.custom_base_url),
                 "configured": self._configured(provider_id, config),
+                "any_model": provider_id == CUSTOM_PROVIDER,
             }
             for provider_id in list_providers()
         ]
@@ -387,6 +434,8 @@ class WebProviders:
 
     def _validated_candidate(self, provider_id: str, model: str) -> BaseLLMProvider:
         candidate = self._build_candidate(provider_id)
+        if accepts_any_model(candidate):
+            candidate.set_model(model)
         models = self._list_models(candidate)
         if model not in models:
             raise ProviderSelectionError(
@@ -494,7 +543,12 @@ class WebProviders:
                     "provider.changed",
                     {
                         "request_id": request_id,
-                        "active": {"provider": provider_id, "model": model},
+                        "active": {
+                            "provider": provider_id,
+                            "model": model,
+                            "label": active_provider_label(candidate),
+                            "endpoint": provider_endpoint(candidate),
+                        },
                         "provider": provider_info,
                         "provider_ready": True,
                     },

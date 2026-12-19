@@ -69,6 +69,7 @@ from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_no
 from kerkov.models.basic_models import Message, ToolCall
 from kerkov.providers.base_provider import BaseLLMProvider, ContextOverflowError
 from kerkov.providers.codex.provider import CodexResponseError
+from kerkov.providers.labels import active_provider_label
 from kerkov.tools.base_tool import BaseTool, ToolResult
 from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
 from kerkov.tools.http_profile_loader import load_http_profiles
@@ -99,7 +100,7 @@ from kerkov.web.runtime.mcp import (
 )
 from kerkov.web.runtime.output import WebOutputSink
 from kerkov.web.runtime.projects import ProjectPreparationRequest
-from kerkov.web.runtime.providers import WebProviders
+from kerkov.web.runtime.providers import WebProviders, provider_endpoint
 from kerkov.web.runtime.scripts import WebScripts
 from kerkov.web.runtime.workflows import run_workflow_command
 
@@ -1234,7 +1235,15 @@ class WebKerkovSession:
                 "mode": current_mode.mode_type.value,
                 "mode_name": current_mode.name,
                 "provider_ready": provider_ready,
-                "provider": provider.get_model_info() if provider else None,
+                "provider": (
+                    {
+                        **provider.get_model_info(),
+                        "label": active_provider_label(provider),
+                        "endpoint": provider_endpoint(provider),
+                    }
+                    if provider
+                    else None
+                ),
                 "error": error,
                 "tools": [tool.name for tool in self.tools],
                 "approval_mode": self.approval_mode_manager.current.value,

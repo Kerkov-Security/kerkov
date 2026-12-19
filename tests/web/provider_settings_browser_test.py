@@ -580,3 +580,183 @@ def test_codex_cancel_errors_allow_another_attempt(dashboard: Page) -> None:
     expect(page.locator("#provider-login-cancel")).to_be_enabled()
     page.locator("#provider-login-cancel").click()
     assert len(sent(page, "provider.login_cancel")) == 2
+
+
+CUSTOM = {
+    "id": "custom",
+    "label": "Custom",
+    "configured": False,
+    "auth_kind": "endpoint",
+}
+
+
+def test_custom_endpoint_form_sends_only_what_was_entered(dashboard: Page) -> None:
+    page = dashboard
+    catalog(page)
+    open_picker(page)
+    page.locator("#provider-manage").click()
+    settings(page, [*PROVIDERS, CUSTOM])
+    page.locator("#provider-settings-select").select_option("custom")
+
+    expect(page.locator("#provider-base-url-label")).to_have_text("Endpoint URL")
+    expect(page.locator("#provider-base-url")).to_have_value("")
+    expect(page.locator("#provider-key-help")).to_contain_text("needs no key")
+    expect(page.locator("#provider-test")).to_be_disabled()
+    page.locator("#provider-base-url").fill("https://api.example.com/v1")
+    expect(page.locator("#provider-test")).to_be_disabled()
+    page.locator("#provider-endpoint-model").fill("model-a")
+    page.locator("#provider-test").click()
+    request = last_request(page, "provider.test")
+    assert request["base_url"] == "https://api.example.com/v1"
+    assert request["model"] == "model-a"
+    assert "api_key" not in request
+    assert "context_tokens" not in request
+    result(page, "test", context_tokens=131072)
+    expect(page.locator("#provider-context-tokens")).to_have_value("131072")
+
+    page.locator("#provider-api-key").fill("browser-test-secret")
+    page.locator("#provider-context-tokens").fill("64000")
+    page.locator("#provider-save").click()
+    request = last_request(page, "provider.configure")
+    assert request["api_key"] == "browser-test-secret"
+    assert request["context_tokens"] == 64000
+    result(
+        page,
+        "configure",
+        persisted=True,
+        base_url="https://api.example.com/v1",
+        selected_model="model-a",
+        context_tokens=64000,
+        has_key=True,
+        label="Custom (api.example.com)",
+    )
+    expect(page.locator("#provider-api-key")).to_have_value("")
+    expect(page.locator("#provider-key-help")).to_contain_text("keep this server's key")
+    expect(page.locator("#provider-settings-select option[value=custom]")).to_have_text(
+        "Custom (api.example.com) · Configured"
+    )
+
+    page.locator("#provider-base-url").fill("https://other.example.com/v1")
+    page.locator("#provider-save").click()
+    result(
+        page,
+        "configure",
+        persisted=True,
+        base_url="https://other.example.com/v1",
+        selected_model="model-a",
+        context_tokens=64000,
+        has_key=False,
+        label="Custom (other.example.com)",
+    )
+    expect(page.locator("#provider-key-help")).to_contain_text("needs no key")
+    expect(page.locator("#provider-settings-select option[value=custom]")).to_have_text(
+        "Custom (other.example.com) · Configured"
+    )
+
+    page.locator("#provider-settings-select").select_option("ollama")
+    expect(page.locator("#provider-base-url-label")).to_have_text("Ollama URL")
+    expect(page.locator("#provider-endpoint-fields")).to_be_hidden()
+    page.locator("#provider-settings-select").select_option("custom")
+    expect(page.locator("#provider-endpoint-model")).to_have_value("model-a")
+    expect(page.locator("#provider-context-tokens")).to_have_value("64000")
+
+
+def test_unlisted_model_can_be_typed_only_for_a_custom_endpoint(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    active = {
+        "provider": "custom",
+        "model": "model-a",
+        "label": "Custom (api.example.com)",
+    }
+    providers = [
+        {"id": "anthropic", "label": "Anthropic", "configured": True},
+        {
+            "id": "custom",
+            "label": "Custom (api.example.com)",
+            "configured": True,
+            "any_model": True,
+        },
+    ]
+    catalog(page, providers=providers, active=active)
+    expect(page.locator("#provider-picker-label")).to_have_text(
+        "Custom (api.example.com) / model-a"
+    )
+    page.locator("#provider-picker").click()
+    models(page, ["model-a"], selected="model-a")
+    page.locator("#provider-model-search").fill("model-b")
+    model_option(page, "Use “model-b”").click()
+    page.locator("#provider-apply").click()
+    request = last_request(page, "provider.switch")
+    assert (request["provider"], request["model"]) == ("custom", "model-b")
+    emit(
+        page,
+        "provider.changed",
+        {
+            "request_id": request["request_id"],
+            "active": {**active, "model": "model-b"},
+            "provider": {"provider": "custom", "model": "model-b"},
+            "provider_ready": True,
+        },
+    )
+    expect(page.locator("#provider-picker-label")).to_have_text(
+        "Custom (api.example.com) / model-b"
+    )
+
+    page.locator("#provider-picker").click()
+    page.locator("#provider-select").select_option("anthropic")
+    models(page, ["claude-existing"])
+    page.locator("#provider-model-search").fill("not-listed")
+    expect(page.locator(".provider-model-option")).to_have_count(0)
+
+
+def test_selection_names_a_newly_set_up_endpoint_before_switching(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    old = {"label": "Custom (old.example)", "endpoint": "https://old.example/v1"}
+    new = {"label": "Custom (new.example)", "endpoint": "https://new.example/v1"}
+    active = {"provider": "custom", "model": "my-m", **old}
+    custom = {**CUSTOM, "configured": True, "any_model": True}
+    catalog(page, providers=[*PROVIDERS, {**custom, **old}], active=active)
+    open_picker(page)
+    page.locator("#provider-manage").click()
+    settings(page, [*PROVIDERS, {**custom, **old}])
+    page.locator("#provider-settings-select").select_option("custom")
+    page.locator("#provider-base-url").fill("https://new.example/v1")
+    page.locator("#provider-endpoint-model").fill("my-m")
+    page.locator("#provider-save").click()
+    result(
+        page,
+        "configure",
+        persisted=True,
+        base_url="https://new.example/v1",
+        selected_model="my-m",
+        context_tokens=64000,
+        has_key=False,
+        label=new["label"],
+    )
+    request = last_request(page, "provider.catalog")
+    emit(
+        page,
+        "provider.catalog",
+        {
+            "request_id": request["request_id"],
+            "providers": [*PROVIDERS, {**custom, **new}],
+            "active": active,
+        },
+    )
+    models(page, ["my-m"], selected="my-m")
+    page.locator("#provider-settings-back").click()
+
+    expect(page.locator("#provider-picker-label")).to_have_text(
+        "Custom (old.example) / my-m"
+    )
+    expect(page.locator("#provider-selection")).to_have_text(
+        "Custom (new.example) / my-m"
+    )
+    expect(model_option(page, "my-m").locator(".provider-model-active")).to_have_count(
+        0
+    )
+    expect(page.locator("#provider-apply")).to_be_enabled()

@@ -275,13 +275,17 @@ Manage providers uses the same correlated request/error contract:
   safe endpoint metadata, and startup defaults. It never returns secret values.
 - `provider.test` validates a detached candidate with an optional submitted
   `api_key` or Ollama `base_url`, returning models without saving or switching.
+  A custom endpoint also requires `base_url` and `model` and accepts an optional
+  `context_tokens`; its check sends one minimal completion and returns the
+  settled context window. Its key is resolved for the submitted URL's origin.
 - `provider.configure` validates the same fields, then commits them with the
   requested `persist` preference and emits `provider.configured`. The active
   provider stays installed until a separate switch.
 - `provider.default` validates a provider/model pair and writes both startup
   settings atomically, then emits `provider.default_saved`. It requires the
-  validated key or Ollama endpoint to match the setup available to a future
-  session; temporary or overridden setup is rejected before writing defaults.
+  validated key, Ollama endpoint or custom endpoint URL to match the setup
+  available to a future session; temporary or overridden setup is rejected
+  before writing defaults.
 
 `provider.login` reserves its request ID before scheduling the shared
 `CodexLoginFlow`. Its listener wait and token exchange leave chat, engagement
