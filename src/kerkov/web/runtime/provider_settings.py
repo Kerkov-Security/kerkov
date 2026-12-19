@@ -608,6 +608,10 @@ class WebProviderSettings:
             }
         if settings:
             self._save_endpoint(payload, settings, persist)
+        if provider_id == CUSTOM_PROVIDER:
+            # Keys are per origin, so only the server knows whether this one has one.
+            payload["has_key"] = bool(result.credential)
+            payload["label"] = provider_label(provider_id, payload["base_url"])
         self.providers._emit("provider.configured", payload)
 
     def _save_endpoint(

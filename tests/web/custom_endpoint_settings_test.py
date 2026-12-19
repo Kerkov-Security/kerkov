@@ -98,6 +98,8 @@ async def test_setup_without_a_catalog_saves_selects_and_labels_the_endpoint(
     assert event["payload"]["persisted"] is True
     assert event["payload"]["base_url"] == _URL
     assert event["payload"]["models"] == ["model-a"]
+    assert event["payload"]["has_key"] is True
+    assert event["payload"]["label"] == "Custom (api.example.com)"
     assert json.loads(settings_file.read_text()) == {
         "CUSTOM_BASE_URL": _URL,
         "DEFAULT_CUSTOM_MODEL": "model-a",
@@ -242,6 +244,7 @@ async def test_a_blank_key_field_never_sends_the_environment_key_elsewhere(
     event = await request(env_key_session, operation, **other, context_tokens=8_000)
 
     assert event["type"] in {"provider.tested", "provider.configured"}
+    assert event["payload"].get("has_key", False) is False
     assert server.requests
     assert all("Authorization" not in sent.headers for sent in server.requests)
     assert (

@@ -289,10 +289,6 @@ class ProviderSettings {
       if (payload.context_tokens && this.selected?.auth_kind === "endpoint") {
         this.el("provider-context-tokens").value = payload.context_tokens;
       }
-      if (operation === "configure" && this.selected?.auth_kind === "endpoint") {
-        const sameServer = this.selected.base_url === payload.base_url;
-        this.selected.has_key = !!this.el("provider-api-key").value.trim() || (sameServer && this.selected.has_key);
-      }
       if (operation !== "test") this.clearSecret();
       if (operation === "test") {
         this.notice = `Connection verified${Array.isArray(payload.models) ? ` · ${payload.models.length} models available` : ""}.`
@@ -307,7 +303,10 @@ class ProviderSettings {
             this.el("provider-base-url").value = provider.base_url;
           }
           if (provider.auth_kind === "endpoint") {
-            Object.assign(provider, { base_url: payload.base_url, model: payload.selected_model, context_tokens: payload.context_tokens });
+            Object.assign(provider, {
+              base_url: payload.base_url, model: payload.selected_model, context_tokens: payload.context_tokens,
+              has_key: !!payload.has_key, label: payload.label || provider.label,
+            });
             this.el("provider-base-url").value = provider.base_url;
           }
           const option = Array.from(this.el("provider-settings-select").options).find((item) => item.value === provider.id);

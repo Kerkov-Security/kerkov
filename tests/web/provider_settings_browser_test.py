@@ -627,9 +627,31 @@ def test_custom_endpoint_form_sends_only_what_was_entered(dashboard: Page) -> No
         base_url="https://api.example.com/v1",
         selected_model="model-a",
         context_tokens=64000,
+        has_key=True,
+        label="Custom (api.example.com)",
     )
     expect(page.locator("#provider-api-key")).to_have_value("")
     expect(page.locator("#provider-key-help")).to_contain_text("keep this server's key")
+    expect(page.locator("#provider-settings-select option[value=custom]")).to_have_text(
+        "Custom (api.example.com) · Configured"
+    )
+
+    page.locator("#provider-base-url").fill("https://other.example.com/v1")
+    page.locator("#provider-save").click()
+    result(
+        page,
+        "configure",
+        persisted=True,
+        base_url="https://other.example.com/v1",
+        selected_model="model-a",
+        context_tokens=64000,
+        has_key=False,
+        label="Custom (other.example.com)",
+    )
+    expect(page.locator("#provider-key-help")).to_contain_text("needs no key")
+    expect(page.locator("#provider-settings-select option[value=custom]")).to_have_text(
+        "Custom (other.example.com) · Configured"
+    )
 
     page.locator("#provider-settings-select").select_option("ollama")
     expect(page.locator("#provider-base-url-label")).to_have_text("Ollama URL")
