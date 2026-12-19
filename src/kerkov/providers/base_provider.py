@@ -50,6 +50,7 @@ def conversation_scope(conversation_id: Optional[str]) -> Iterator[None]:
 
 
 def current_conversation_id() -> Optional[str]:
+    """The id `conversation_scope` set, in a form safe to send in a header."""
     return _sendable_conversation_id(_CONVERSATION_ID.get())
 
 
