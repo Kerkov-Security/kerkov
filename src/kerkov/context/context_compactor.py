@@ -34,6 +34,24 @@ AsyncSummarizeFn = Callable[[str], Coroutine[None, None, str]]
 ARTIFACT_REF_PATTERN = re.compile(r"artifact#(\d+)")
 
 
+def summary_limit_message(
+    reserve: Optional[int], *, switch_limit: Optional[int] = None
+) -> str:
+    """Explain which limit prevented the provider from finishing the summary."""
+    message = "The history summary reached the output token limit."
+    if reserve is None:
+        return message
+    if switch_limit is not None and switch_limit < reserve:
+        return (
+            f"{message} Choose a model with a larger context window to allow "
+            f"more than {switch_limit} summary tokens."
+        )
+    advice = f"Raise SUMMARY_RESERVE_TOKENS above {reserve}"
+    if switch_limit == reserve:
+        advice += " and choose a model with a larger context window"
+    return f"{message} {advice}."
+
+
 async def _summarize(summarize_fn: AsyncSummarizeFn, prompt: str) -> str:
     """Require usable text before any chunk or merge can replace its inputs."""
     text = await summarize_fn(prompt)

@@ -124,6 +124,7 @@ class AnthropicProvider(BaseLLMProvider):
             usage=usage,
             tool_calls=tool_calls if tool_calls else None,
             raw_response=message,
+            output_limit_reached=getattr(message, "stop_reason", None) == "max_tokens",
         )
 
     async def _stream_message(

@@ -106,6 +106,42 @@ def test_tool_result_without_call_id_is_sent_as_user_text(provider: str) -> None
 
 
 @pytest.mark.parametrize("provider", _PROVIDERS)
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("reason", ["stop", "length"])
+def test_output_limit_is_reported_without_losing_chat_text(
+    provider: str, streaming: bool, reason: str
+) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        message = {"role": "assistant", "content": "hello"}
+        if json.loads(request.content)["stream"]:
+            chunk = {"choices": [{"delta": message}]}
+            end = {"choices": [{"delta": {}, "finish_reason": reason}]}
+            text = f"data: {json.dumps(chunk)}\n\ndata: {json.dumps(end)}\n\n"
+            return httpx.Response(200, text=text + "data: [DONE]\n\n")
+        choice = {"message": message, "finish_reason": reason}
+        return httpx.Response(200, json={"choices": [choice]})
+
+    instance = _FACTORIES[provider]()
+    client = httpx.AsyncClient(
+        base_url=instance.base_url, transport=httpx.MockTransport(respond)
+    )
+    deltas: List[str] = []
+    with patch(
+        "kerkov.providers.openai_compatible.httpx.AsyncClient", return_value=client
+    ):
+        response = asyncio.run(
+            instance.complete(
+                [Message(role="user", content="hi")],
+                on_delta=deltas.append if streaming else None,
+            )
+        )
+
+    assert response.output_limit_reached is (reason == "length")
+    assert response.content == "hello"
+    assert deltas == (["hello"] if streaming else [])
+
+
+@pytest.mark.parametrize("provider", _PROVIDERS)
 def test_usage_breaks_out_cached_prompt_tokens(provider: str) -> None:
     response = _FACTORIES[provider]()._parse_completion_response(
         {

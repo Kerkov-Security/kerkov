@@ -124,7 +124,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
     def _parse_completion_response(self, data: Dict[str, Any]) -> LLMResponse:
         choices = data.get("choices", [])
-        message = choices[0].get("message", {}) if choices else {}
+        choice = choices[0] if choices else {}
+        message = choice.get("message", {})
         content = self._content_to_text(message.get("content"))
         raw_message = self._assistant_message_for_replay(message, content)
         tool_calls = self._parse_tool_calls(raw_message.get("tool_calls", []))
@@ -139,6 +140,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             usage=self._parse_usage(usage_data),
             tool_calls=tool_calls or None,
             raw_response=raw_response,
+            output_limit_reached=choice.get("finish_reason") == "length",
         )
 
     def _parse_usage(self, usage_data: Dict[str, Any]) -> Optional[TokenUsage]:

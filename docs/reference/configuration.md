@@ -173,12 +173,21 @@ preference gives way to the CLI for `--mode`, as a saved `web` does.
 | Variable | Default | Effect |
 |---|---|---|
 | `MAX_CONTEXT_TOKENS` | `50000` | Fallback context budget when the provider reports no window. A provider-reported supported window takes precedence, including Codex catalog windows. |
-| `MAX_RESPONSE_TOKENS` | _(unset)_ | Cap on tokens per model response; unset uses the provider default. |
+| `MAX_RESPONSE_TOKENS` | _(unset)_ | Cap on tokens per model response. Ollama receives this as `num_predict`. Leave it unset to use the provider default. |
 | `COMPACTION_THRESHOLD_PCT` | `0.65` | Fraction of the effective context window at which compaction runs. |
-| `SUMMARY_RESERVE_TOKENS` | `2000` | Tokens reserved for the compaction summary. |
+| `SUMMARY_RESERVE_TOKENS` | `2000` | Output tokens reserved for each compaction summary. If the provider reports that it reached this limit, Kerkov keeps the original history. Raise `SUMMARY_RESERVE_TOKENS` to give the model more room. |
 | `TOOL_OUTPUT_MAX_CHARS` | `6000` | Tool output above this is normalized (collapsed, then head/tail trimmed) for history. |
 | `TOOL_OUTPUT_HEAD_CHARS` | `1500` | Characters kept from the start of over-long tool output. |
 | `TOOL_OUTPUT_TAIL_CHARS` | `500` | Characters kept from the end of over-long tool output. |
+
+For summaries, Kerkov asks Ollama to [disable optional reasoning](https://docs.ollama.com/capabilities/thinking)
+with `think: false`. Models that require reasoning can still spend part of the
+summary budget on it. Regular chat keeps the model's default thinking behavior.
+
+If the history is too long for a new model in the web console, the current
+model summarizes it before the switch. Each summary is also limited to a
+quarter of the new model's history budget. If that cap is too small, choose a
+model with a larger context window.
 
 ## Tool execution
 

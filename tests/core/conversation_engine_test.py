@@ -623,6 +623,39 @@ class CompactionTest(unittest.TestCase):
             )
         )
 
+    def test_truncated_summary_is_billed_but_cannot_replace_history(self):
+        tracker = TokenTracker()
+        tracker.total_tokens = 800
+        history = [Message(role="system", content="sys")] + [
+            Message(role="user" if i % 2 else "assistant", content=f"m{i}")
+            for i in range(1, 15)
+        ]
+        summary = LLMResponse(
+            content="Unfinished summary of",
+            model="test",
+            output_limit_reached=True,
+            usage=TokenUsage(
+                prompt_tokens=500, completion_tokens=200, total_tokens=700
+            ),
+        )
+        sink = _RecordingSink()
+        session = _make_session(
+            _make_provider([summary]),
+            history=list(history),
+            compactor=ContextCompactor(tracker, 1000, 0.65, 200),
+            token_tracker=tracker,
+            output=sink,
+        )
+        session.engagement_store = MagicMock()
+
+        _run(ConversationEngine()._check_compaction(session))
+
+        self.assertEqual(session.history, history)
+        session.engagement_store.override_engagement_messages.assert_not_called()
+        self.assertEqual(tracker.cumulative_tokens, 700)
+        self.assertIn("output token limit", sink.warning_calls[0])
+        self.assertIn("Raise SUMMARY_RESERVE_TOKENS above 200", sink.warning_calls[0])
+
     def test_compaction_forgets_the_cache_baseline(self):
         tracker = TokenTracker()
         compactor = ContextCompactor(
