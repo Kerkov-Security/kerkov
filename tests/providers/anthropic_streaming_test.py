@@ -3,7 +3,7 @@
 import asyncio
 import types
 import unittest
-from typing import List, Optional
+from typing import List
 from unittest.mock import MagicMock
 
 from kerkov.models.basic_models import Message
@@ -14,9 +14,10 @@ def _text_block(text: str):
     return types.SimpleNamespace(type="text", text=text)
 
 
-def _final_message(text: str):
+def _final_message(text: str, stop_reason: str):
     return types.SimpleNamespace(
         content=[_text_block(text)],
+        stop_reason=stop_reason,
         usage=types.SimpleNamespace(input_tokens=10, output_tokens=3),
     )
 
@@ -24,7 +25,8 @@ def _final_message(text: str):
 class _FakeStream:
     """Mimics the anthropic streaming context manager surface we use."""
 
-    def __init__(self, chunks: List[str]) -> None:
+    def __init__(self, chunks: List[str], stop_reason: str = "end_turn") -> None:
+        self._stop_reason = stop_reason
         self._chunks = chunks
         self.text_stream = self._aiter()
         self.iterated = False
@@ -35,7 +37,7 @@ class _FakeStream:
             yield chunk
 
     async def get_final_message(self):
-        return _final_message("".join(self._chunks))
+        return _final_message("".join(self._chunks), self._stop_reason)
 
     async def __aenter__(self):
         return self
@@ -65,7 +67,25 @@ class AnthropicStreamingTest(unittest.TestCase):
         )
         self.assertEqual(deltas, ["Hel", "lo ", "world"])
         self.assertEqual(response.content, "Hello world")
+        self.assertFalse(response.output_limit_reached)
         self.assertEqual(response.usage.completion_tokens, 3)
+
+    def test_max_tokens_keeps_partial_chat_text(self) -> None:
+        for streaming in (False, True):
+            with self.subTest(streaming=streaming):
+                stream = _FakeStream(["partial"], stop_reason="max_tokens")
+                provider = _provider_with_stream(stream)
+                deltas: List[str] = []
+                response = asyncio.run(
+                    provider.complete(
+                        [Message(role="user", content="hi")],
+                        on_delta=deltas.append if streaming else None,
+                    )
+                )
+
+                self.assertTrue(response.output_limit_reached)
+                self.assertEqual(response.content, "partial")
+                self.assertEqual(deltas, ["partial"] if streaming else [])
 
     def test_no_callback_skips_text_stream_iteration(self):
         stream = _FakeStream(["ignored"])
@@ -74,6 +94,7 @@ class AnthropicStreamingTest(unittest.TestCase):
         response = asyncio.run(provider.complete([Message(role="user", content="hi")]))
         self.assertFalse(stream.iterated)
         self.assertEqual(response.content, "ignored")
+        self.assertFalse(response.output_limit_reached)
 
 
 if __name__ == "__main__":
