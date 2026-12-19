@@ -352,12 +352,18 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         return LLMResponse(
             content=content,
             model=data.get("model") or self.model,
-            usage=self._parse_usage(usage_data) if usage_data else None,
+            usage=self._parse_usage(usage_data),
             tool_calls=tool_calls or None,
             raw_response=raw_response,
         )
 
-    def _parse_usage(self, usage_data: Dict[str, Any]) -> TokenUsage:
+    def _parse_usage(self, usage_data: Dict[str, Any]) -> Optional[TokenUsage]:
+        """Token usage, or None when the server reported no token counts."""
+        if all(
+            usage_data.get(key) is None
+            for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+        ):
+            return None
         prompt_tokens = int(usage_data.get("prompt_tokens", 0) or 0)
         completion_tokens = int(usage_data.get("completion_tokens", 0) or 0)
         prompt_details = usage_data.get("prompt_tokens_details") or {}
@@ -411,6 +417,14 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             if hasattr(block, "model_dump"):
                 block = block.model_dump()
             if not isinstance(block, dict):
+                continue
+
+            # A Responses turn splits its text and calls into sibling items;
+            # they must rejoin as one chat turn or the text is sent twice.
+            if block.get("type") == "message" and block.get("role") == "assistant":
+                text = self._content_to_text(block.get("content"))
+                if text:
+                    text_parts.append(text)
                 continue
 
             if block.get("role") == "assistant":

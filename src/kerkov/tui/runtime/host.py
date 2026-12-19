@@ -9,17 +9,18 @@ handoff, so slash command handlers written for the CLI keep working unchanged.
 
 from __future__ import annotations
 
+import asyncio
 import signal
 import subprocess
 import threading
 from contextlib import contextmanager
-from dataclasses import replace
 from pathlib import Path
 from types import FrameType
 from typing import TYPE_CHECKING, Iterator, Optional
 
 from rich.console import RenderableType
 from rich.markup import escape
+from rich.text import Text
 from textual.app import SuspendNotSupported
 
 from kerkov.agents.agent_session import AgentSession
@@ -38,6 +39,7 @@ from kerkov.core.run_workspace import reset_current_workspace, set_current_works
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRulesEngine
 from kerkov.core.session.modes import ModeType
+from kerkov.core.update_check import start_update_check
 from kerkov.models.basic_models import LLMResponse
 from kerkov.providers.labels import active_provider_label
 from kerkov.tui.dialogs.info import WaitDialog
@@ -57,7 +59,6 @@ from kerkov.tui.runtime.summary import (
     EngagementSummary,
     engagement_cost,
     ledger_counts,
-    recorded_context,
     service_states,
 )
 from kerkov.tui.status import StatusState
@@ -115,6 +116,7 @@ class TuiHost(KerkovCLI):
         self._workspace_path: Optional[tuple[str, Path]] = None
         # Notice rows printed while starting, until the first message drops them.
         self._startup_notices: set[int] = set()
+        self._update_check: asyncio.Task[None] | None = None
         # Set by the launcher for --resume / --continue; restored in start().
         self.startup_engagement_id: Optional[str] = None
         self.store.subscribe(self._on_store_event)
@@ -208,11 +210,20 @@ class TuiHost(KerkovCLI):
             await self.resume_at_start(self.startup_engagement_id)
         self.startup_phase = "starting MCP servers"
         await self.start_mcp()
+        self.startup_phase = "asking for MCP server keys"
+        await self.prompt_missing_mcp_keys()
         if self.provder_manager.provider is None:
             self.startup_phase = "setting up a provider"
             await self._offer_provider_setup()
         self.startup_phase = "reading the engagement summary"
         await self.refresh_summary()
+        self._update_check = start_update_check(
+            self.config.update_check, self._show_update
+        )
+
+    def _show_update(self, message: str) -> None:
+        row = self.store.add_notice(Text(message), level="info")
+        self._startup_notices.add(row.id)
 
     async def _offer_provider_setup(self) -> None:
         try:
@@ -234,6 +245,8 @@ class TuiHost(KerkovCLI):
         if self._closed:
             return
         self._closed = True
+        if self._update_check is not None:
+            self._update_check.cancel()
         self._exit_notices_from = len(self.store.rows)
         await self.shutdown_agents()
         try:
@@ -290,10 +303,6 @@ class TuiHost(KerkovCLI):
         for notice in kept:
             self.store.add_notice(notice.body, notice.level)
         if self.app is not None:
-            status = self.app.status
-            self.app.status = status.with_changes(
-                summary=replace(status.summary, recorded_context=None)
-            )
             self.app.close_panel()
             self.app.show_view("home")
             self.app.notify("New conversation.", timeout=3)
@@ -469,6 +478,7 @@ class TuiHost(KerkovCLI):
         provider, model = self.model_identity()
         workspace = self.engagement_workspace_path()
         compactor = self.compactor
+        usage = self.token_tracker.snapshot()
         try:
             processes = len(get_session_registry().list_running_sessions())
         except Exception:
@@ -481,11 +491,9 @@ class TuiHost(KerkovCLI):
             engagement_id=self.engagement_store.engagement_id,
             workspace=str(workspace) if workspace else None,
             busy=self.running or self.store.busy,
-            # A resumed conversation has no usage this run until its next
-            # turn; until then, the size its last completion recorded.
-            context_tokens=self.token_tracker.total_tokens
-            or previous.summary.recorded_context
-            or 0,
+            context_tokens=usage.context_tokens or 0,
+            session_tokens=usage.session_tokens,
+            usage_complete=usage.complete,
             context_limit=compactor.max_tokens if compactor is not None else None,
             agents_running=len(self.agent_supervisor.active()),
             processes_running=processes,
@@ -500,7 +508,6 @@ class TuiHost(KerkovCLI):
         cost = await engagement_cost(
             self.config, self.engagement_store.store_dir, engagement_id
         )
-        context = await recorded_context(self.engagement_store.store_dir, engagement_id)
         if (
             generation != self._summary_generation
             or engagement_id != self.engagement_store.engagement_id
@@ -512,7 +519,6 @@ class TuiHost(KerkovCLI):
             finding_severities=severities,
             cost=cost,
             services=service_states(self.config, self.mcp),
-            recorded_context=context,
         )
         if self.app is not None:
             self.app.status = self.app.status.with_changes(summary=summary)

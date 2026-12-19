@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
+import time
 from typing import Callable, Optional
 
 from winpty import PTY, PtyProcess  # type: ignore
@@ -30,6 +31,14 @@ from kerkov.core.process.kill_tree import kill_process_tree
 from kerkov.core.process.shell_wrap import windows_pty_spec
 
 FORCE_KILL_WAIT_FALLBACK_S = 4.0
+
+# ConPTY keeps delivering output after the process exits: seconds of it for a
+# few thousand lines, with gaps of milliseconds. pywinpty reports EOF only about
+# five seconds after the exit, so silence is what marks the end.
+OUTPUT_QUIET_S = 0.25
+# A background child that inherited the terminal can keep it busy indefinitely.
+OUTPUT_DRAIN_LIMIT_S = 30.0
+_DRAIN_POLL_S = 0.02
 
 
 def _format_env(env: dict[str, str]) -> str:
@@ -83,6 +92,7 @@ class WindowsPtyAdapter(ProcessAdapter):
         self._stdin_wrapper = WindowsPtyAdapterStdin(pty_proc)
         self._reader_thread: Optional[threading.Thread] = None
         self._reader_stop = threading.Event()
+        self._last_read_at = 0.0
         self._disposed = False
 
         # Wait state
@@ -146,7 +156,9 @@ class WindowsPtyAdapter(ProcessAdapter):
                 try:
                     data = self._pty.read(4096)
                     if not data:
-                        break
+                        # pywinpty returns "" for a read that carried nothing;
+                        # the end of the stream raises EOFError.
+                        continue
                     text = (
                         data.decode("utf-8", errors="replace")
                         if isinstance(data, bytes)
@@ -157,6 +169,7 @@ class WindowsPtyAdapter(ProcessAdapter):
                     if "\x1b[?2004l" in text:
                         self._stdin_wrapper._bracketed_paste_enabled = False
                     callback(text)
+                    self._last_read_at = time.monotonic()
                 except EOFError:
                     break
                 except OSError:
@@ -179,8 +192,28 @@ class WindowsPtyAdapter(ProcessAdapter):
         await self._wait_event.wait()
         return self._wait_result  # type: ignore[return-value]
 
+    async def drain(self) -> bool:
+        """Read until the terminal goes quiet, within `OUTPUT_DRAIN_LIMIT_S`."""
+        reader = self._reader_thread
+        started_at = time.monotonic()
+        while (
+            reader is not None and reader.is_alive() and not self._reader_stop.is_set()
+        ):
+            now = time.monotonic()
+            if now - max(started_at, self._last_read_at) >= OUTPUT_QUIET_S:
+                break
+            if now - started_at >= OUTPUT_DRAIN_LIMIT_S:
+                return False
+            await asyncio.sleep(_DRAIN_POLL_S)
+        return True
+
     def kill(self, mode: KillMode = KillMode.FORCE) -> None:
         """Terminate the ConPTY process. FORCE tears down the whole tree."""
+        if self._wait_result is not None:
+            # Already gone, and Windows may have reused its pid. Only a drain
+            # can still be running.
+            self._reader_stop.set()
+            return
         pid = self.pid
         try:
             if mode == KillMode.FORCE and isinstance(pid, int) and pid > 0:

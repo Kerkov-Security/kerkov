@@ -27,7 +27,7 @@ one wins (with a warning) — the user explicitly opted in by writing it.
 
 import re
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Collection, Dict, List, Optional
 
 import yaml
 from pydantic import ValidationError
@@ -178,7 +178,7 @@ class AgentManager:
         """Return a profile by name, or None if not found."""
         return self._profiles.get(name)
 
-    def get_index_summary(self) -> str:
+    def get_index_summary(self, disabled: Collection[str] = ()) -> str:
         """Build a compact agent-profile index for system prompt injection.
 
         Master LLMs read this to know which profiles exist and what their
@@ -220,15 +220,23 @@ class AgentManager:
             "Available profiles:",
         ]
 
+        listed = [
+            profile
+            for profile in self._profiles.values()
+            if profile.required_tool not in disabled
+        ]
         count = 0
         total = 0
-        for profile in self._profiles.values():
+        for profile in listed:
             if count >= MAX_AGENTS_IN_PROMPT:
                 break
-            tools = ", ".join(profile.allowed_tools) or "(none)"
+            offered = [t for t in profile.allowed_tools if t not in disabled]
+            tools = ", ".join(offered) or "(none)"
             line = f"- {profile.name}: {profile.description} — tools: [{tools}]"
+            if len(offered) < len(profile.allowed_tools):
+                line += " (some of its tools are disabled by configuration)"
             if total + len(line) > MAX_AGENTS_PROMPT_CHARS:
-                lines.append(f"  ... and {len(self._profiles) - count} more")
+                lines.append(f"  ... and {len(listed) - count} more")
                 break
             lines.append(line)
             total += len(line)

@@ -80,6 +80,7 @@ def _server(row: ServerStatus) -> dict[str, Any]:
         "transport": row.transport,
         "enabled": row.enabled,
         "state": row.state,
+        "pid": row.pid,
         "auth": row.auth,
         "trusted": row.trusted,
         "resources": row.resources,
@@ -236,8 +237,9 @@ def _status_lines(manager: McpManager) -> list[str]:
             if row.advertised is not None
             else "no tools listed"
         )
+        state = f"{row.state} (pid {row.pid})" if row.pid else row.state
         lines.append(
-            f"{row.key} · {row.transport} · {row.state} · auth: {row.auth} · {tools}"
+            f"{row.key} · {row.transport} · {state} · auth: {row.auth} · {tools}"
         )
     return lines
 
@@ -272,6 +274,8 @@ def _list(bus: WebEventBus, manager: McpManager, server: Optional[str]) -> None:
 
 def _row_flags(row: ServerStatus) -> str:
     flags = [row.state] + (["trusted"] if row.trusted else [])
+    if row.pid:
+        flags.append(f"pid {row.pid}")
     if row.watch:
         flags.append(f"tool changes: {row.watch}")
     return ", ".join(flags)

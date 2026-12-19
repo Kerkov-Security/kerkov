@@ -734,6 +734,23 @@ async def test_reassessment_ignores_runtime_and_display_limits(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_assessment_cannot_hide_controls_behind_a_display_limit(tmp_path):
+    front = _create_mock_front_end(tmp_path)
+    run = ComplianceRun(front.context, _create_mock_request(tmp_path, "assess"))
+    await _prepare(run)
+    tool = SimpleNamespace(name="compliance_scan")
+    decision = await run.approve(tool, {**run.scan, "max_controls": 1})
+    assert not decision.approved
+    assert "max_controls 200" in decision.user_message
+    assert front.approval_strategy.approve.await_count == 0
+    assert run.pending is None
+    await _assess(run, "passed")
+    await run.finish(EventInterrupt())
+    assert run.record["status"] == "passed"
+    assert len(run.record["before"]["controls"]) == len(run.baseline["controls"])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("enabled", [False, True])
 async def test_python_bootstrap_requires_explicit_matching_preview(tmp_path, enabled):
     front = _create_mock_front_end(tmp_path)

@@ -28,7 +28,7 @@ def parse(user_input: str) -> ParsedCommand:
     if not raw:
         return ParsedCommand(Intent.CHAT, [], "")
     parts = raw.split()
-    spec = spec_by_name(parts[0])
+    spec = spec_by_name(parts[0]) if _may_be_command(parts) else None
     if spec is not None:
         intent = spec.intent
     elif _COMMAND_TOKEN.fullmatch(parts[0]):
@@ -36,6 +36,12 @@ def parse(user_input: str) -> ParsedCommand:
     else:
         intent = Intent.CHAT
     return ParsedCommand(intent, parts, raw)
+
+
+def _may_be_command(parts: List[str]) -> bool:
+    """Plain-word aliases (`quit`, `exit`) count only when typed on their own,
+    so a sentence such as "Exit code 137: what does it mean?" stays chat."""
+    return parts[0].startswith("/") or len(parts) == 1
 
 
 def unknown_command_detail(token: str, known: Iterable[str]) -> str:

@@ -64,6 +64,10 @@ class AgentProfile(BaseModel):
         description="Per-agent loop cap (lower than the master's 100)",
         gt=0,
     )
+    required_tool: Optional[str] = Field(
+        default=None,
+        description="Tool this profile is pointless without; unavailable if disabled",
+    )
     source: str = Field(
         default="builtin",
         description='Where this profile came from: "builtin" or an AGENT.md path',

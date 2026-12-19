@@ -1,5 +1,6 @@
-"""The browser receives cached-token counts and drops in cached tokens."""
+"""The browser receives session and per-call usage, including cache reads."""
 
+from kerkov.context.token_tracker import TokenSnapshot
 from kerkov.models.basic_models import TokenUsage
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.output import WebOutputSink
@@ -16,7 +17,8 @@ def test_token_usage_carries_the_cache_breakdown():
             cache_read_tokens=9_600,
             cache_creation_tokens=300,
             cache_reported=True,
-        )
+        ),
+        TokenSnapshot(context_tokens=10_200, session_tokens=34_700, complete=True),
     )
 
     [event] = bus.drain_nowait()
@@ -25,9 +27,26 @@ def test_token_usage_carries_the_cache_breakdown():
         "prompt_tokens": 10_000,
         "completion_tokens": 200,
         "total_tokens": 10_200,
+        "context_tokens": 10_200,
+        "session_tokens": 34_700,
+        "complete": True,
         "cache_read_tokens": 9_600,
         "cache_creation_tokens": 300,
         "cache_reported": True,
+    }
+
+
+def test_missing_usage_still_updates_the_known_subtotal():
+    bus = WebEventBus()
+    WebOutputSink(bus).token_usage(
+        None, TokenSnapshot(context_tokens=None, session_tokens=41, complete=False)
+    )
+    [event] = bus.drain_nowait()
+    assert event["type"] == "token.usage"
+    assert event["payload"] == {
+        "context_tokens": None,
+        "session_tokens": 41,
+        "complete": False,
     }
 
 

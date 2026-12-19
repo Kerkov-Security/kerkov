@@ -158,7 +158,8 @@ class McpPanel {
       ? "no tools listed"
       : `${server.exposed} of ${server.advertised} tools`;
     const trust = server.trusted ? " · trusted" : "";
-    meta.textContent = `${server.transport} · auth: ${server.auth}${trust} · ${tools}`;
+    const pid = server.pid ? ` · pid ${server.pid}` : "";
+    meta.textContent = `${server.transport} · auth: ${server.auth}${trust}${pid} · ${tools}`;
     summary.append(name, state, meta);
     details.append(summary);
 

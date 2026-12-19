@@ -478,6 +478,22 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                 )
             return
 
+        # Like approvals, an answer must get through while the run holds the lock.
+        if event_type == "elicitation.response":
+            elicitation_id = content.get("elicitation_id")
+            action = content.get("action")
+            if (
+                not isinstance(elicitation_id, str)
+                or not 1 <= len(elicitation_id) <= MAX_MESSAGE_ID_CHARS
+                or not isinstance(action, str)
+            ):
+                self.bus.emit("error", {"detail": "Invalid request-for-input reply."})
+                return
+            self.session.elicitations.resolve(
+                elicitation_id, action, content.get("answers")
+            )
+            return
+
         project_preparation = event_type == "compliance.project.prepare"
         if (
             event_type not in {"user.message", "compliance.run"}
@@ -577,6 +593,9 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                 interrupt.interrupt_requested.set()
                 self.session.approvals.cancel_all(
                     reason="Run stopped by user before approval."
+                )
+                self.session.elicitations.cancel_all(
+                    reason="Run stopped by user before an answer."
                 )
             self.bus.emit("user.message.stopping", {"message_id": message_id})
             return

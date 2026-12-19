@@ -153,8 +153,11 @@ the master's conversation, attributed to an agent the master never spawned.
 8. On quit — `/q`, `Ctrl-C`, or EOF — the CLI awaits `supervisor.cancel_all()`
    so no agent is orphaned, and prints the resume ids. A one-shot
    (`--message`) run instead waits for outstanding agents, records their
-   reports in the transcript, and prints them, since there is no next turn to
-   deliver into.
+   reports in the transcript, and prints them in full, since there is no next
+   turn to deliver into. That includes reports from agents that finished
+   before the run ended; one already collected by `agent_wait` is not repeated.
+   Redirected output gets the literal report text, so links, long table
+   cells and emoji codes survive; a terminal gets the rendered Markdown.
 9. On a conversation switch — `/clear` or `/resume` — the CLI calls
    `settle_agents_for_conversation_switch()`: cancel, then
    `discard_pending_reports()`. A report is addressed to the engagement that
@@ -237,7 +240,11 @@ An agent has two handles and they do different jobs:
 - **`name`** (`google-pinger`) — what the **user** sees. `delegate` takes an
   optional `name` per task; the master writes it in the same tool call as the
   instruction, so a good name costs no extra LLM round-trip. It is slugified to
-  kebab-case and made unique within the session (`port-scan-2`).
+  kebab-case and made unique within the session (`port-scan-2`). A name that
+  would read as another handle — anything shaped like an id (`a2`, allocated
+  yet or not) or an `/agents` keyword (`master`, `stop`, `review`) — is
+  suffixed the same way (`a2-2`, `master-2`), so a name never changes which
+  agent it selects.
 
 When the master does not supply one, `slugify_agent_name` derives it from the
 instruction, then from the profile — a name always exists, because it is the
