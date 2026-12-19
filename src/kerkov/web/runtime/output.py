@@ -59,6 +59,7 @@ class WebOutputSink(OutputSink):
         self._stream = stream
         self._stream_id: Optional[str] = None
         self._stream_open = False
+        self.feedback_turn_id: Optional[str] = None
 
     @property
     def supports_streaming(self) -> bool:
@@ -80,6 +81,10 @@ class WebOutputSink(OutputSink):
         if self._stream_open:
             self._stream_open = False
             self._bus.emit("assistant.stream.end", {"stream_id": self._stream_id})
+
+    def iteration_start(self, n: int) -> None:
+        if n > 1:
+            self.feedback_turn_id = None
 
     def start_turn(self) -> None:
         self._turn_started_at = time.monotonic()
@@ -120,6 +125,8 @@ class WebOutputSink(OutputSink):
         }
         if self._stream_id is not None:
             payload["stream_id"] = self._stream_id
+        if final and self.feedback_turn_id:
+            payload["turn_id"] = self.feedback_turn_id
         self._stream_id = None
         self._bus.emit(
             "assistant.message",

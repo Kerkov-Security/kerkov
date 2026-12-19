@@ -372,6 +372,45 @@ COMMAND_SPECS: List[CommandSpec] = [
         ),
     ),
     CommandSpec(
+        names=["/feedback"],
+        intent=Intent.FEEDBACK,
+        help=HelpEntry(
+            category="Engagements",
+            summary="Rate the last direct answer or supply a correction locally.",
+            syntax=[
+                "/feedback good|bad|skip",
+                "/feedback correct <replacement answer>",
+            ],
+            details=(
+                "Good answers and corrections wait for review. Bad answers stay "
+                "out of the export. Skip clears your rating for this turn."
+            ),
+            examples=["/feedback good", "/feedback correct The total is 12."],
+            related=["/training"],
+        ),
+    ),
+    CommandSpec(
+        names=["/training"],
+        intent=Intent.TRAINING,
+        help=HelpEntry(
+            category="Engagements",
+            summary="Review and export approved examples from this conversation.",
+            syntax=[
+                "/training status",
+                "/training review [page]",
+                "/training approve <code>",
+                "/training revoke <code>",
+                "/training export",
+            ],
+            details=(
+                "Review the exact question and answer before approving their code. "
+                "Export writes approved examples to local JSONL. Nothing is uploaded."
+            ),
+            examples=["/training review", "/training export"],
+            related=["/feedback"],
+        ),
+    ),
+    CommandSpec(
         names=["/usage"],
         intent=Intent.USAGE,
         help=HelpEntry(

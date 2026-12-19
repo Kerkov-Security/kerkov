@@ -189,6 +189,7 @@ const engagementPanel = new EngagementPanel({
     window.requestAnimationFrame(() => input.focus());
   },
   onResumed: (payload) => {
+    engagementPanel.training.reset();
     finishAssistantStream();
     stream.replaceChildren();
     discardHeldActivity();
@@ -245,6 +246,9 @@ function renderSavedHistory(payload, prepend = false) {
     const labels = { user: "You", assistant: "Kerkov" };
     const role = Object.hasOwn(labels, message.role) ? message.role : "assistant";
     const article = appendMessage(role, labels[role], message.content, message.html);
+    if (role === "assistant" && !message.partial && !message.truncated) {
+      engagementPanel.training.attach(article, message.turn_id);
+    }
     const notes = [
       message.truncated && "[Preview clipped. The full message remains in the saved engagement.]",
       message.partial && "[Interrupted response]",
@@ -515,14 +519,19 @@ function completeAssistantMessage(payload) {
       article.querySelector(".message-body").replaceWith(messageBody(payload.message, payload.html));
       article.querySelector(".message-label").textContent = "Kerkov";
       article.removeAttribute("aria-busy");
+      if (payload.final) engagementPanel.training.attach(article, payload.turn_id);
       if (followLatest) scrollToLatest();
     } else {
-      appendMessage("assistant", "Kerkov", payload.message, payload.html);
+      const complete = appendMessage("assistant", "Kerkov", payload.message, payload.html);
+      if (payload.final) engagementPanel.training.attach(complete, payload.turn_id);
+      scrollToLatest();
     }
     assistantStream = null;
     return;
   }
-  appendMessage("assistant", "Kerkov", payload.message, payload.html);
+  const article = appendMessage("assistant", "Kerkov", payload.message, payload.html);
+  if (payload.final) engagementPanel.training.attach(article, payload.turn_id);
+  scrollToLatest();
 }
 
 function scrollToLatest() {

@@ -21,6 +21,64 @@ it spawned) shares one SQLite knowledge base at
 `~/.kerkov/engagements/<root-id>.kb.sqlite`. Everything is local; nothing is
 uploaded.
 
+## Review local training examples
+
+Use a direct answer you have permission to train on. The terminal and web
+console save feedback on this machine. A rating alone never approves an
+example. Exporting creates a local file and leaves the active model unchanged.
+
+1. In the CLI or TUI, type `/feedback good` after a helpful answer. To replace
+   a wrong answer, use `/feedback correct Five boxes arrived.` with your own
+   text. Only the correction becomes the proposed answer. Use `/feedback bad`
+   to record an incorrect rating without proposing an example, or
+   `/feedback skip` to clear feedback for the latest turn.
+2. Run `/training status` for counts and `/training review` for the exact
+   question and proposed answer. Review shows five pairs per page. Use
+   `/training review 2` for the next page. Check that each question makes
+   sense on its own, the answer is correct and both are safe to share.
+3. Use `/training approve <code>` with the code shown beside that pair.
+   `/training revoke <code>` discards a pending or approved example.
+   Changing a rating or correction requires a fresh review.
+4. Run `/training export`. Kerkov writes one JSON object per distinct
+   approved pair from the active conversation and prints the local path.
+
+In the web console, use the thumbs or **Correct** under a reply, then
+**Review examples**. Select **Approve for export** for each suitable pair,
+then **Export approved JSONL**. The file is on the machine running Kerkov.
+You can also open the active conversation's review from **Engagements**.
+
+For example, if the original answer was wrong, the exported line can look like this.
+
+```json
+{"messages":[{"role":"user","content":"Three boxes arrived before noon and two after. How many arrived?"},{"role":"assistant","content":"Five boxes arrived."}]}
+```
+
+The export contains only the two visible text fields and their roles.
+Kerkov excludes tool runs, agent transcripts, interrupted turns, hidden
+context and summaries. New turns carry a local `turn_id` in the saved messages
+and the corresponding model calls and outcomes under `usage/`. Older turns
+without this ID or a completed outcome cannot be rated. The ID, usage,
+provider data and private reasoning stay out of the export.
+
+### Privacy and removal
+
+Kerkov checks for common credentials, addresses, local paths and hidden
+markup before saving a candidate and again before exporting it. It rejects
+the entire pair on a match. Each message can contain up to 8,192 characters.
+These checks can miss sensitive details. Always review both messages yourself.
+
+Under `~/.kerkov/engagements/training/`, `<id>.json` stores local ratings
+and snapshots of proposed pairs. This keeps them available for review after
+conversation compaction. `exports/<id>.jsonl` holds the latest manual export.
+Both files are plaintext. Keep them private. Deleting the engagement removes
+both. Revoking or changing an approved example removes the previous export,
+so run export again for the remaining approvals. Copies, imported batches
+and models trained elsewhere require separate removal.
+
+For the [Kerkov training lab](https://github.com/Kerkov-Security/kerkov-model/blob/main/docs/training-lab.md#add-reviewed-data),
+inspect the file and use `kerkov-lab approve "<export-path>"` in the lab's
+environment. The lab checks the examples against its own evaluation prompts.
+
 ## Resuming
 
 From the shell:

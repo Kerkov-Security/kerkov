@@ -98,11 +98,31 @@ class PickerTest(unittest.TestCase):
 
 
 class OutputDialogTest(unittest.TestCase):
+    def test_saved_turn_can_be_corrected_and_reviewed_without_sending_a_message(self):
+        async def body(app, host, pilot, engagement_id):
+            app.active_prompt.text = f"/resume {engagement_id}"
+            await pilot.press("enter")
+            await _wait_idle(app, pilot)
+            before = list(host.conversation_history)
+            app.active_prompt.text = "/feedback correct Updated text"
+            await pilot.press("enter")
+            await _wait_idle(app, pilot)
+            app.active_prompt.text = "/training review"
+            await pilot.press("enter")
+            await _wait_for_screen(app, pilot, InfoDialog)
+            self.assertIn("Updated text", str(app.screen._body))
+            self.assertEqual(host.conversation_history, before)
+            await pilot.press("escape")
+            await _wait_idle(app, pilot)
+
+        _run(body, record=True)
+
     def test_usage_help_and_mcp_open_output_dialogs(self):
         async def body(app, host, pilot, engagement_id):
             for command, title in (
                 ("/help", "Commands"),
                 ("/usage", "Usage"),
+                ("/training review", "Local training examples"),
                 ("/mcp", "MCP servers"),
             ):
                 before = len(app.store.rows)

@@ -1051,11 +1051,12 @@ class WebKerkovSession:
 
         self._apply_system_prompt_if_needed()
         self._deliver_agent_reports()
-        self._append_message(
-            Message(
-                role="user", content=user_message, context_only=workflow_bus is not None
-            )
+        prompt = (
+            Message(role="user", content=user_message, context_only=True)
+            if workflow_bus is not None
+            else Message.user_turn(user_message)
         )
+        self._append_message(prompt)
         if interrupt.interrupt_requested.is_set():
             return
         await run_cancellable(
@@ -1091,10 +1092,12 @@ class WebKerkovSession:
                 compaction_warning_shown=self.compaction_warning_shown,
                 context_only=workflow_bus is not None,
             )
+            self.output.feedback_turn_id = prompt.turn_id
             with answered_by(self.elicitations):
                 await self.engine.run_loop(session)
             self.compaction_warning_shown = session.compaction_warning_shown
         finally:
+            self.output.feedback_turn_id = None
             if token is not None:
                 reset_current_workspace(token)
 

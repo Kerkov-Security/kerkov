@@ -12,6 +12,7 @@ class EngagementPanel {
     this.newButton = document.querySelector('#engagement-new');
     this.moreButton = document.querySelector('#engagement-more');
     this.refreshButton = document.querySelector('#engagement-refresh');
+    this.training = new TrainingReview(this);
     this.rows = [];
     this.selected = null;
     this.activeId = null;
@@ -41,6 +42,10 @@ class EngagementPanel {
     const id = this.requestId();
     const timer = setTimeout(() => {
       this.pending.delete(id);
+      if (operation === 'training') {
+        this.training.receive({ request_id: id, detail: 'Request timed out. Review again before retrying.' });
+        return;
+      }
       if (operation === 'list' && id !== this.listRequest) return;
       if (operation === 'history' && id !== this.historyRequest) return;
       this.status.textContent = operation === 'resume' || operation === 'new'
@@ -97,6 +102,7 @@ class EngagementPanel {
 
   setState({ connected, blocked }) {
     if (this.connected && !connected) {
+      this.training.reset();
       for (const { timer } of this.pending.values()) clearTimeout(timer);
       this.pending.clear();
       this.listRequest = null;
@@ -114,6 +120,7 @@ class EngagementPanel {
   updateControls() {
     const disabled = !this.connected || this.blocked || this.switching || !this.contextId;
     this.newButton.disabled = disabled;
+    this.training.sync(disabled);
     if (this.resumeButton) {
       this.resumeButton.disabled =
         disabled || !this.selected || this.selected.id === this.activeId || this.selected.in_use;
@@ -125,6 +132,7 @@ class EngagementPanel {
   }
 
   contextChanged() {
+    this.training.reset();
     this.contextId = null;
     this.activeId = null;
     this.selected = null;
@@ -139,6 +147,10 @@ class EngagementPanel {
     if (pending) {
       clearTimeout(pending.timer);
       this.pending.delete(payload.request_id);
+    }
+    if (pending?.operation === 'training') {
+      this.training.receive(payload);
+      return;
     }
     if (type === 'engagement.list') {
       if (payload.request_id !== this.listRequest || this.switching || payload.query !== this.search.value) return;
