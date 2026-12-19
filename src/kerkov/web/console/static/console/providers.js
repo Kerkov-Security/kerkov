@@ -65,9 +65,18 @@ class ProviderPanel {
     return !!this.providers?.find((item) => item.id === this.modelProvider)?.any_model;
   }
 
-  label(provider) {
-    return (this.active?.provider === provider && this.active.label)
-      || this.providers?.find((item) => item.id === provider)?.label || provider;
+  catalogEntry(provider) { return this.providers?.find((item) => item.id === provider); }
+
+  /* What selecting `provider` now would use; after a new setup it differs from the active one. */
+  catalogLabel(provider) { return this.catalogEntry(provider)?.label || provider; }
+
+  get activeLabel() {
+    return this.active ? `${this.active.label || this.catalogLabel(this.active.provider)} / ${this.active.model}` : "";
+  }
+
+  isActive(provider, model) {
+    return this.providerReady && this.active?.provider === provider && this.active?.model === model
+      && (this.active.endpoint || null) === (this.catalogEntry(provider)?.endpoint || null);
   }
 
   setInitial(provider, ready) {
@@ -76,6 +85,7 @@ class ProviderPanel {
       provider: String(provider.provider || "").replace(/Provider$/, "").toLowerCase(),
       model: provider.model,
       label: provider.label,
+      endpoint: provider.endpoint,
     } : null;
     this.renderControls();
   }
@@ -177,8 +187,7 @@ class ProviderPanel {
     const provider = this.el("provider-select").value;
     return this.connected && !this.blockedReason && !this.switching && !this.saving && !this.catalogRequest && !this.modelsRequest
       && this.modelProvider === provider && this.models.includes(this.selectedModel)
-      && !(this.providerReady && this.active?.provider === provider && this.active?.model === this.selectedModel
-        && !this.settings.reconfigured.has(provider));
+      && !(this.isActive(provider, this.selectedModel) && !this.settings.reconfigured.has(provider));
   }
 
   apply() {
@@ -309,7 +318,7 @@ class ProviderPanel {
       const name = document.createElement("span");
       name.textContent = model;
       button.append(name);
-      if (this.providerReady && this.active?.provider === this.modelProvider && this.active?.model === model) {
+      if (this.isActive(this.modelProvider, model)) {
         const active = document.createElement("span");
         active.className = "provider-model-active";
         active.textContent = "Active";
@@ -330,7 +339,7 @@ class ProviderPanel {
 
   renderControls() {
     const locked = !this.connected || !!this.blockedReason || this.switching || this.saving;
-    const activeLabel = this.active ? `${this.label(this.active.provider)} / ${this.active.model}` : "Choose provider & model";
+    const activeLabel = this.activeLabel || "Choose provider & model";
     this.setText("provider-picker-label", activeLabel);
     this.el("provider-picker").disabled = locked;
     this.el("provider-picker").dataset.ready = String(this.providerReady && !!this.active);
@@ -348,7 +357,7 @@ class ProviderPanel {
     this.el("provider-retry").disabled = locked || !!this.catalogRequest || !!this.modelsRequest;
     this.el("provider-apply").disabled = !this.canApply();
     this.setText("provider-apply", this.switching ? "Switching…" : "Use model");
-    this.setText("provider-selection", this.selectedModel ? `${this.label(this.el("provider-select").value)} / ${this.selectedModel}` : "Select a model to continue.");
+    this.setText("provider-selection", this.selectedModel ? `${this.catalogLabel(this.el("provider-select").value)} / ${this.selectedModel}` : "Select a model to continue.");
     this.setText("provider-status", this.switching ? "Checking this model before switching…" : this.blockedReason
       || (this.catalogRequest ? "Loading providers…" : this.modelsRequest ? "Loading models…"
         : this.providers && !this.providers.some((item) => item.configured) ? "Set up a provider with Manage providers to get started."

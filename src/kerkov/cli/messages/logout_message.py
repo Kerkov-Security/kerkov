@@ -6,12 +6,9 @@ from pathlib import Path
 from typing import Optional
 
 from kerkov.cli.messages.credentials_message import (
+    CredentialTargets,
     canonical_credential_target,
-    credential_source,
     disconnect_active_provider,
-    display_credentials,
-    find_credential_spec,
-    reads_environment,
 )
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.core.credentials import CredentialSpec
@@ -24,7 +21,6 @@ from kerkov.providers.labels import PROVIDER_LABELS
 
 CREDENTIAL_DISPLAY_NAMES = {
     **PROVIDER_LABELS,
-    CUSTOM_PROVIDER: "Custom endpoint",
     "tavily": "Tavily",
 }
 
@@ -37,6 +33,7 @@ class LogoutMessage(UserMessage):
 
     async def execute(self, cli) -> None:
         target = self.target.lower()
+        targets = CredentialTargets(cli)
         spec: Optional[CredentialSpec] = None
         source: Optional[str] = None
 
@@ -45,26 +42,26 @@ class LogoutMessage(UserMessage):
                 target = "codex"
                 source = self._codex_source(cli)
             else:
-                spec = find_credential_spec(self.target)
+                spec = targets.find(self.target)
                 if spec is None:
                     self._print_unknown_target(cli)
                     return
                 target = canonical_credential_target(spec, target)
-                source = credential_source(cli.credentials, target, spec)
+                source = targets.source(target, spec)
         else:
-            selected = await self._choose_credential(cli)
+            selected = await self._choose_credential(cli, targets)
             if selected is None:
                 return
             target = selected
             if target == "codex":
                 source = self._codex_source(cli)
             else:
-                spec = find_credential_spec(target)
+                spec = targets.find(target)
                 if spec is not None:
-                    source = credential_source(cli.credentials, target, spec)
+                    source = targets.source(target, spec)
 
         if not source:
-            label = self._display_name(target, spec)
+            label = self._display_name(targets, target, spec)
             cli.console.print()
             cli.console.print(
                 f"[yellow]{label} has no locally available credential.[/yellow]"
@@ -72,7 +69,7 @@ class LogoutMessage(UserMessage):
             cli.console.print()
             return
 
-        label = self._display_name(target, spec)
+        label = self._display_name(targets, target, spec)
         confirmed = await cli.input_manager.choose(
             f"Remove local {label} credential?",
             [
@@ -85,7 +82,7 @@ class LogoutMessage(UserMessage):
             return
 
         try:
-            warning = self._remove_credential(cli, target, spec)
+            warning = self._remove_credential(cli, targets, target, spec)
         except OSError as exc:
             cli.console.print()
             cli.console.print(
@@ -106,15 +103,17 @@ class LogoutMessage(UserMessage):
             )
         cli.console.print()
 
-    async def _choose_credential(self, cli) -> Optional[str]:
+    async def _choose_credential(
+        self, cli, targets: CredentialTargets
+    ) -> Optional[str]:
         options: list[tuple[str, str]] = []
-        for target, spec in display_credentials():
-            source = credential_source(cli.credentials, target, spec)
+        for target, spec in targets.display():
+            source = targets.source(target, spec)
             if source:
                 options.append(
                     (
                         target,
-                        f"{self._display_name(target, spec)} — {source}",
+                        f"{self._display_name(targets, target, spec)} — {source}",
                     )
                 )
 
@@ -153,6 +152,7 @@ class LogoutMessage(UserMessage):
     def _remove_credential(
         cls,
         cli,
+        targets: CredentialTargets,
         target: str,
         spec: Optional[CredentialSpec],
     ) -> Optional[str]:
@@ -163,10 +163,14 @@ class LogoutMessage(UserMessage):
             return None
 
         assert spec is not None
-        return cli.credentials.delete(spec, environment=reads_environment(target))
+        return targets.delete(target, spec)
 
     @staticmethod
-    def _display_name(target: str, spec: Optional[CredentialSpec]) -> str:
+    def _display_name(
+        targets: CredentialTargets, target: str, spec: Optional[CredentialSpec]
+    ) -> str:
+        if target == CUSTOM_PROVIDER:
+            return targets.custom_label()
         if target in CREDENTIAL_DISPLAY_NAMES:
             return CREDENTIAL_DISPLAY_NAMES[target]
         if spec is not None:

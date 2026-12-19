@@ -1,7 +1,16 @@
 """Shared base for providers that speak the OpenAI chat-completions format."""
 
 import json
-from typing import TYPE_CHECKING, Any, Callable, ClassVar, Dict, List, Optional
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    ClassVar,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+)
 
 import httpx
 
@@ -274,6 +283,15 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     def reported_context_tokens(self) -> Optional[int]:
         """The window the catalog gave for the selected model, once loaded."""
         return self._reported_windows.get(self.model)
+
+    @property
+    def reported_context_windows(self) -> Dict[str, int]:
+        """Every window the catalog gave, by model ID, once loaded."""
+        return dict(self._reported_windows)
+
+    def remember_context_windows(self, windows: Mapping[str, int]) -> None:
+        """Adopt windows another instance read from this endpoint's catalog."""
+        self._reported_windows.update(windows)
 
     def _list_model_ids(self, timeout: float) -> List[str]:
         """List `/models` ids, raising `ModelCatalogError` if the API fails."""
