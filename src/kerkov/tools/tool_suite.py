@@ -1,4 +1,4 @@
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Iterable, Optional
 
 from kerkov.core.config_manager import ConfigManager, get_config
 from kerkov.core.credentials import (
@@ -54,6 +54,27 @@ def _search_configured(
     return False
 
 
+# Built-ins that can only refuse when their setting is off, so they are not offered.
+EXECUTION_TOOLS = frozenset(
+    {
+        "exec",
+        "process",
+        "ansible",
+        "container_lifecycle",
+        "compliance_scan",
+        "sbom_generate",
+        "vulnerability_scan",
+        "sast_scan",
+    }
+)
+WRITE_TOOLS = frozenset({"write"})
+
+
+def disabled_tools(tools: Iterable[BaseTool]) -> frozenset[str]:
+    """The gated built-ins that configuration left out of `tools`."""
+    return (EXECUTION_TOOLS | WRITE_TOOLS) - {tool.name for tool in tools}
+
+
 class ToolSuite:
 
     @staticmethod
@@ -69,6 +90,7 @@ class ToolSuite:
         credentials: Optional[CredentialManager] = None,
         credential_prompt: Optional[CredentialPrompt] = None,
     ) -> list[BaseTool]:
+        """Built-in tools, without the ones configuration switches off."""
         config = config or get_config()
         tools: list[BaseTool] = [
             ReadTool(),
@@ -100,6 +122,12 @@ class ToolSuite:
             CveLookupTool(),
             ZapTool(config=config, credentials=credentials),
         ]
+        disabled: set[str] = set()
+        if not config.execution_enabled:
+            disabled |= EXECUTION_TOOLS
+        if not config.write_tool_enabled:
+            disabled |= WRITE_TOOLS
+        tools = [tool for tool in tools if tool.name not in disabled]
         if include_browser:
             tools.append(browser_tool if browser_tool is not None else BrowserTool())
         tools.extend(

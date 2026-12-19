@@ -1552,18 +1552,15 @@ class ConversationEngine:
             # Apply to CLI, web, built-in and custom agents, even with an empty
             # ledger. Keep this stable policy in the cacheable system prefix and
             # out of persisted/compactable history.
+            instructions = CONFIRMED_CONNECTION_INSTRUCTIONS
+            if not any(tool.name == "exec" for tool in session.tools):
+                instructions = instructions.replace("local exec ", "local ")
             if messages and messages[0].role == "system":
                 messages[0] = messages[0].model_copy(
-                    update={
-                        "content": messages[0].content
-                        + "\n\n"
-                        + CONFIRMED_CONNECTION_INSTRUCTIONS
-                    }
+                    update={"content": messages[0].content + "\n\n" + instructions}
                 )
             else:
-                messages.insert(
-                    0, Message(role="system", content=CONFIRMED_CONNECTION_INSTRUCTIONS)
-                )
+                messages.insert(0, Message(role="system", content=instructions))
         tail_ledger = session.provider.caches_prompt_prefix
         if session.ledger_block and not tail_ledger:
             insert_at = 1 if messages and messages[0].role == "system" else 0

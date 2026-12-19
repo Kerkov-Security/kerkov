@@ -23,7 +23,7 @@ This tool owns *how* to build an agent (profile → tool set → nested delegate
 import asyncio
 import copy
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Literal, Optional, Type
+from typing import Any, Callable, Collection, Dict, List, Literal, Optional, Type
 
 from pydantic import BaseModel, Field
 
@@ -185,6 +185,7 @@ class SpawnAgentTool(BaseTool):
         review_gate: Optional[AgentReviewGate] = None,
         routing_getter: Optional[RoutingGetter] = None,
         deny_rules: Optional[AgentDenyRules] = None,
+        disabled_tools: Collection[str] = (),
     ):
         super().__init__(
             name=SPAWN_TOOL_NAME,
@@ -213,6 +214,7 @@ class SpawnAgentTool(BaseTool):
         # The operator's deny rules bind agents as they bind the master; the
         # whitelist only stands in for the prompt on calls nothing forbids.
         self._deny_rules = deny_rules
+        self._disabled_tools = frozenset(disabled_tools)
 
     def get_params_class(self) -> Type[ToolParams]:
         return SpawnAgentParams
@@ -255,11 +257,54 @@ class SpawnAgentTool(BaseTool):
                         f"Task {i}: allowed_tools leaves profile "
                         f"'{task.agent_type}' with no usable tools."
                     )
+            if profile.required_tool in self._disabled_tools:
+                return (
+                    f"Task {i}: profile '{task.agent_type}' is unavailable because "
+                    f"'{profile.required_tool}' is disabled by configuration."
+                )
             if self._parent_depth > 0:
                 error = self._inheritance_error(task, profile)
                 if error:
                     return f"Task {i}: {error}"
+            granted = self._granted_tools(profile, task)
+            if not granted:
+                return f"Task {i}: {self._no_granted_tools_error(profile, task)}"
+            required = profile.required_tool
+            if required and all(tool.name != required for tool in granted):
+                return (
+                    f"Task {i}: profile '{task.agent_type}' needs '{required}', "
+                    "which this agent would not receive."
+                )
         return None
+
+    def _granted_tools(
+        self, profile: AgentProfile, task: AgentTaskSpec
+    ) -> List[BaseTool]:
+        """The pool tools this task's agent receives, before `delegate` and `report`."""
+        granted = self._pool_tools(profile.effective_tools(task.allowed_tools))
+        # Agents approve whitelisted calls without asking anyone, so a tool that
+        # must prompt on every call (an untrusted MCP server's) never reaches one.
+        return [t for t in granted if not t.prompts_every_call]
+
+    def _no_granted_tools_error(
+        self, profile: AgentProfile, task: AgentTaskSpec
+    ) -> str:
+        """Why none of the tools this task names would reach its agent."""
+        effective = sorted(set(profile.effective_tools(task.allowed_tools)))
+        disabled = [name for name in effective if name in self._disabled_tools]
+        if disabled and len(disabled) == len(effective):
+            return (
+                "every tool it would use is disabled by configuration: "
+                f"{', '.join(disabled)}."
+            )
+        reason = (
+            f" ({', '.join(disabled)} disabled by configuration)" if disabled else ""
+        )
+        return (
+            f"none of the tools it would use is available in this session"
+            f"{reason}: {', '.join(effective) or '(none)'}. Pick tools or a profile "
+            "this session has."
+        )
 
     async def run(self, toolParams: ToolParams) -> ToolResult:
         assert isinstance(toolParams, SpawnAgentParams)
@@ -306,8 +351,29 @@ class SpawnAgentTool(BaseTool):
             return ToolResult(success=False, output="", error=str(e))
 
         if self._detached:
-            return self._detached_result(sessions)
-        return await self._collect(sessions)
+            result = self._detached_result(sessions)
+        else:
+            result = await self._collect(sessions)
+        notice = self._disabled_notice(toolParams.tasks)
+        if notice:
+            result.output = f"{result.output}\n{notice}"
+        return result
+
+    def _disabled_notice(self, tasks: List[AgentTaskSpec]) -> str:
+        """Which of these tasks' tools configuration has switched off."""
+        missing: set[str] = set()
+        for task in tasks:
+            profile = self._agent_manager.get_profile(task.agent_type)
+            assert profile is not None  # validate_params already checked
+            missing |= self._disabled_tools & set(
+                profile.effective_tools(task.allowed_tools)
+            )
+        if not missing:
+            return ""
+        return (
+            "Not given to these agents, disabled by configuration: "
+            f"{', '.join(sorted(missing))}."
+        )
 
     def _drain_hint(self) -> str:
         """What to do about a full pool — which differs by who is asking.
@@ -451,9 +517,7 @@ class SpawnAgentTool(BaseTool):
         assert profile is not None  # validate_params already checked
 
         granted = self._pool_tools(profile.effective_tools(task.allowed_tools))
-        # Agents approve whitelisted calls without asking anyone, so a tool that
-        # must prompt on every call (an untrusted MCP server's) never reaches one.
-        agent_tools: List[BaseTool] = [t for t in granted if not t.prompts_every_call]
+        agent_tools = self._granted_tools(profile, task)
         withheld = sorted(t.name for t in granted if t.prompts_every_call)
         if withheld:
             logger.warning(
@@ -491,6 +555,7 @@ class SpawnAgentTool(BaseTool):
                 review_gate=self._review_gate,
                 routing_getter=lambda: routing_policy,
                 deny_rules=self._deny_rules,
+                disabled_tools=self._disabled_tools,
             )
             agent_tools.append(nested_spawn)
 
