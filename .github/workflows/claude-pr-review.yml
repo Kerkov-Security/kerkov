@@ -48,7 +48,8 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          prompt: "/review-pr ${{ github.event.pull_request.number || inputs.pr }} --post"
+          # APPROVE requires Actions PR approvals at both org and repository level.
+          prompt: "/review-pr ${{ github.event.pull_request.number || inputs.pr }} --post --auto-verdict"
           claude_args: >-
             --model claude-opus-5-5
             --allowedTools "Read,Grep,Glob,Write,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh api:*),Bash(git fetch:*),Bash(git worktree:*),Bash(git -C:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(rm:*)"
