@@ -96,18 +96,23 @@ def _usage_valid(usage: Any) -> TypeGuard[dict[str, int]]:
             type(usage.get(field)) is int and usage[field] >= 0
             for field in _TOKEN_FIELDS
         )
-        and usage["cache_read_tokens"] + usage["cache_creation_tokens"]
-        <= usage["prompt_tokens"]
+        # A cache hit can report output and cache counts without a prompt size.
+        and (
+            usage["prompt_tokens"] == 0
+            or usage["cache_read_tokens"] + usage["cache_creation_tokens"]
+            <= usage["prompt_tokens"]
+        )
     )
 
 
 def _call_cost(usage: dict, rates: Optional[dict]) -> Optional[float]:
     if rates is None:
         return None
+    cached = usage["cache_read_tokens"] + usage["cache_creation_tokens"]
+    if cached > usage["prompt_tokens"]:
+        return None
     portions = {
-        "input": usage["prompt_tokens"]
-        - usage["cache_read_tokens"]
-        - usage["cache_creation_tokens"],
+        "input": usage["prompt_tokens"] - cached,
         "output": usage["completion_tokens"],
         "cache_read": usage["cache_read_tokens"],
         "cache_write": usage["cache_creation_tokens"],

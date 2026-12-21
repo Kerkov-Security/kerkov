@@ -6,9 +6,10 @@ from unittest.mock import patch
 
 import pytest
 
-from kerkov.context.token_tracker import TokenSnapshot
+from kerkov.context.token_tracker import TokenSnapshot, TokenTracker
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.models.basic_models import Message, TokenUsage
+from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 from kerkov.routing.measurement import (
     format_summary,
     last_context_tokens,
@@ -80,6 +81,51 @@ def test_output_alone_cannot_restore_a_context_size(tmp_path):
     assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
         None, 127, True
     )
+
+
+@pytest.mark.parametrize("reported_total", [4807, None])
+def test_cache_hit_without_prompt_size_keeps_reported_tokens_on_resume(
+    tmp_path, reported_total
+):
+    store = _store(tmp_path)
+    provider = OpenAICompatibleProvider("test", "https://example.invalid", "model")
+    tracker = TokenTracker()
+    hit = provider._parse_usage(
+        {
+            "completion_tokens": 7,
+            "total_tokens": reported_total,
+            "prompt_tokens_details": {"cached_tokens": 4800},
+        }
+    )
+    for usage in (_usage(100, 10), hit):
+        tracker.record_call(usage)
+        tracker.update_context(usage.prompt_tokens, usage.completion_tokens)
+        _call(store, usage)
+
+    expected = 110 + (reported_total or 7)
+    assert tracker.snapshot() == TokenSnapshot(None, expected, True)
+    assert load_token_snapshot(tmp_path, store.engagement_id) == tracker.snapshot()
+    summary = summarize_engagement(tmp_path, store.engagement_id, PRICES)
+    for row in (summary["totals"], summary["agents"][0], summary["by_model"][0]):
+        assert row["total_tokens"] == expected
+        assert row["prompt_tokens"] == 100
+        assert row["completion_tokens"] == 17
+        assert row["cache_read_tokens"] == 4800
+        assert row["unknown_usage_calls"] == 0
+        assert row["unpriced_calls"] == 1
+        assert row["estimated_cost_usd"] is None
+        assert row["known_cost_usd"] == pytest.approx(0.0012)
+
+
+def test_cache_counts_above_a_positive_prompt_size_are_still_invalid(tmp_path):
+    store = _store(tmp_path)
+    _call(store, TokenUsage(prompt_tokens=50, cache_read_tokens=51))
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        None, 0, False
+    )
+    totals = summarize_engagement(tmp_path, store.engagement_id, PRICES)["totals"]
+    assert totals["unknown_usage_calls"] == 1
+    assert totals["estimated_cost_usd"] is None
 
 
 def test_resumed_totals_use_only_the_selected_sidecar_and_keep_unknowns(tmp_path):
