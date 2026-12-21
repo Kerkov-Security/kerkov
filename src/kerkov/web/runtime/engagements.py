@@ -210,13 +210,16 @@ class WebEngagements:
             raise EngagementRequestError("Search must be at most 200 characters.")
         if type(offset) is not int or not 0 <= offset <= 1_000_000:
             raise EngagementRequestError("Invalid engagement page.")
+        # Read the preceding row in the same sorted listing as the new page.
+        overlap = 1 if offset else 0
         rows = await asyncio.to_thread(
             self.session.engagement_store.list_engagements,
-            PAGE_SIZE + 1,
+            PAGE_SIZE + 1 + overlap,
             kind="conversation",
             query=query,
-            offset=offset,
+            offset=offset - overlap,
         )
+        previous_id = rows.pop(0).id if offset and rows else None
         active = self.session.inventory.engagement_id
         self._emit(
             "engagement.list",
@@ -224,6 +227,7 @@ class WebEngagements:
                 "request_id": request_id,
                 "query": query,
                 "offset": offset,
+                "previous_id": previous_id,
                 "next_offset": offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None,
                 "active_id": active,
                 "engagements": [

@@ -322,11 +322,29 @@ async def test_list_searches_all_conversations_before_paging_and_skips_bad_files
     assert len(page["engagements"]) == 20
     assert page["next_offset"] == 20
     page2 = await request(session, "list", offset=20)
+    assert page2["previous_id"] == page["engagements"][-1]["id"]
     assert len(page2["engagements"]) == 3
     assert page2["next_offset"] is None
     result = await request(session, "list", query="ASSESSMENT 22")
     assert len(result["engagements"]) == 1
     assert result["engagements"][0]["summary"] == "Assessment 22"
+
+
+@pytest.mark.asyncio
+async def test_list_reports_the_current_page_boundary_after_an_update(session):
+    oldest, oldest_id = saved(session)
+    for _ in range(21):
+        saved(session)
+    page = await request(session, "list")
+    oldest.append_message(Message.user_turn("A later question"))
+    more = await request(session, "list", offset=page["next_offset"])
+    assert more["previous_id"] != page["engagements"][-1]["id"]
+    refreshed = await request(session, "list")
+    assert refreshed["engagements"][0]["id"] == oldest_id
+    assert more["previous_id"] == refreshed["engagements"][-1]["id"]
+    assert (
+        len({row["id"] for row in refreshed["engagements"] + more["engagements"]}) == 22
+    )
 
 
 @pytest.mark.asyncio
