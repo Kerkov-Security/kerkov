@@ -123,7 +123,7 @@ select:focus-visible, input:focus-visible, #inventory-notes:focus-visible {
   font: 500 13px/1.5 var(--sans);
 }
 
-.inventory-button:hover:enabled, .provider-secondary:hover:enabled,
+.inventory-button:hover:not(:disabled, [aria-disabled="true"]), .provider-secondary:hover:enabled,
 .browser-toolbar button:hover:enabled, .browser-controls button:hover:enabled {
   background: var(--panel-soft);
   border-color: var(--subtle);
@@ -141,10 +141,12 @@ select:focus-visible, input:focus-visible, #inventory-notes:focus-visible {
   border-color: transparent;
 }
 
-.inventory-button:disabled, .inventory-link:disabled,
+.inventory-button:is(:disabled, [aria-disabled="true"]), .inventory-link:disabled,
 .browser-controls :disabled, .browser-toolbar :disabled, .provider-dialog :disabled {
   opacity: .55;
 }
+
+.inventory-button[aria-disabled="true"] { cursor: not-allowed; }
 
 @media (pointer: coarse), (max-width: 460px) {
   :root { --field-height: 44px; }
