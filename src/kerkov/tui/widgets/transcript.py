@@ -184,23 +184,25 @@ class Transcript(VerticalScroll):
         self._load_older_at_top()
 
     def action_page_up(self) -> None:
-        super().action_page_up()
-        self._load_older_at_top()
+        self.page_up()
 
     def action_scroll_home(self) -> None:
         super().action_scroll_home()
         self._load_older_at_top()
 
     def page_up(self) -> None:
-        """Scroll up a page, loading older rows once at the top."""
-        self.scroll_page_up(animate=False)
-        self._load_older_at_top()
+        """Move one page, including across a batch of older messages."""
+        height = self.scrollable_content_region.height
+        if self._first_index and self.scroll_y < height:
+            self.load_older(scroll_up=height)
+        else:
+            self.scroll_page_up(animate=False)
 
     def _load_older_at_top(self) -> None:
         if self.scroll_y <= TOP_THRESHOLD and self._first_index > 0:
             self.load_older()
 
-    def load_older(self) -> int:
+    def load_older(self, *, scroll_up: int = 0) -> int:
         """Mount the batch of rows before the first mounted one."""
         if self._first_index == 0:
             return 0
@@ -209,11 +211,21 @@ class Transcript(VerticalScroll):
         first = self.children[0] if self.children else None
         widgets = [self._widget_for(row) for row in rows]
         if first is not None:
+            # Rows have variable heights. Measure the old first row after layout
+            # so prepending a batch doesn't scroll the reader by the whole batch.
+            offset = first.virtual_region.y - self.scroll_y + scroll_up
             self.mount_all(widgets, before=first)
+            self.call_after_refresh(self._restore_position, first, offset)
         else:
             self.mount_all(widgets)
         self._first_index = start
         return len(widgets)
+
+    def _restore_position(self, first: Widget, offset: float) -> None:
+        if first.is_attached:
+            self.scroll_to(
+                y=first.virtual_region.y - offset, animate=False, immediate=True
+            )
 
     def jump_to_latest(self) -> None:
         self.scroll_end(animate=False)

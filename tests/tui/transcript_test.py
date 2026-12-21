@@ -16,6 +16,7 @@ from kerkov.tui.features.prompt_status import (
 from kerkov.tui.runtime.input import plain_text
 from kerkov.tui.runtime.output import TuiOutputSink
 from kerkov.tui.runtime.store import (
+    AssistantRow,
     NoticeRow,
     ToolRow,
     ToolState,
@@ -125,6 +126,56 @@ class WindowTest(unittest.TestCase):
             transcript.load_older()
             await pilot.pause()
             self.assertEqual(transcript.mounted_rows, REBUILD_ROWS + LOAD_BATCH)
+
+        _run(_TranscriptApp(store), body)
+
+    def test_page_up_moves_one_page_across_a_batch_of_older_rows(self):
+        store = TranscriptStore()
+        rows = [
+            (UserRow if n % 2 == 0 else AssistantRow)(store.next_id(), text=f"m{n}")
+            for n in range(REBUILD_ROWS + LOAD_BATCH)
+        ]
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            store.replace_rows(rows)
+            await pilot.pause()
+            transcript.scroll_home(animate=False)
+            await pilot.pause()
+            first = transcript.widget_for_row(rows[LOAD_BATCH].id)
+            top = first.region.y
+            page = transcript.scrollable_content_region.height
+            transcript.page_up()
+            await pilot.pause()
+            self.assertEqual(transcript.first_index, 0)
+            self.assertEqual(first.region.y, top + page)
+            transcript.scroll_page_down(animate=False)
+            await pilot.pause()
+            self.assertEqual(first.region.y, top)
+
+        _run(_TranscriptApp(store), body)
+
+    def test_page_up_from_partway_down_clamps_at_the_first_message(self):
+        store = TranscriptStore()
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            store.replace_rows(
+                [
+                    UserRow(store.next_id(), text=f"m{n}")
+                    for n in range(REBUILD_ROWS + 3)
+                ]
+            )
+            await pilot.pause()
+            transcript.scroll_to(y=5, animate=False)
+            await pilot.pause()
+            transcript.action_page_up()
+            await pilot.pause()
+            self.assertEqual(transcript.first_index, 0)
+            self.assertEqual(transcript.scroll_y, 0)
+            transcript.jump_to_latest()
+            await pilot.pause()
+            self.assertTrue(transcript.is_following)
 
         _run(_TranscriptApp(store), body)
 
