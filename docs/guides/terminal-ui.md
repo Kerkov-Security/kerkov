@@ -94,7 +94,9 @@ one quits; quitting mid-turn still saves the reply streamed so far.
 
 On a focused tool row, `enter` expands it, `o` opens its full output and `c`
 copies it. Typing `/` in the prompt opens command completion: `tab`
-completes, `↑`/`↓` move and `esc` closes.
+completes, `↑`/`↓` move and `esc` closes. A space, newline or pasted tab after
+the command name closes suggestions so `enter` sends the full command and its
+arguments.
 
 Rebind keys with `TUI_KEYBINDINGS`; see the
 [configuration reference](../reference/configuration.md#interface-selection).
