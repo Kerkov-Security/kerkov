@@ -131,8 +131,9 @@ async def test_output_limit_preserves_usage_and_excludes_partial_reply_on_resume
     assert answer["message"] == text
     assert not answer["final"] and answer["partial"]
     assert "turn_id" not in answer
-    assert "output token limit" in answer["html"]
-    assert any(
+    assert "[Incomplete response]" in answer["html"]
+    assert answer["html"].count("output token limit") == 1
+    assert not any(
         e["type"] == "log.warning" and "output token limit" in e["payload"]["message"]
         for e in events
     )

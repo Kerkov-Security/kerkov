@@ -432,8 +432,9 @@ class OutputSink(ABC):
         pass
 
     def partial_response(self, content: str) -> None:
-        """Show the text returned when the provider hit its output limit."""
+        """Show the partial text and explain why the reply ended early."""
         self.assistant_text(content)
+        self.warning(OUTPUT_LIMIT_NOTICE)
 
     @abstractmethod
     def final(self, content: str) -> None:
@@ -1004,7 +1005,6 @@ class ConversationEngine:
                     self._update_engagement_summary(session)
                     if response.output_limit_reached:
                         session.output.partial_response(response.content)
-                        session.output.warning(OUTPUT_LIMIT_NOTICE)
                     else:
                         session.output.final(response.content)
                         finished = True

@@ -17,7 +17,8 @@ from kerkov.web.runtime.markdown_html import render_markdown
 
 _RICH_TAG_RE = re.compile(r"\[/?[^\]]+\]")
 _OUTPUT_LIMIT_NOTE = (
-    '<p class="message-note">Partial reply (output token limit reached)</p>'
+    '<p class="message-note">[Incomplete response] '
+    "The provider reached its output token limit.</p>"
 )
 
 

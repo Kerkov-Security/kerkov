@@ -52,6 +52,8 @@ class StreamingTest(unittest.TestCase):
                 self.assertTrue(row.partial)
                 self.assertFalse(row.streaming)
                 self.assertFalse(store.reply_unfinished)
+                [notice] = [r for r in store.rows if isinstance(r, NoticeRow)]
+                self.assertIn("output token limit", str(notice.body))
 
     def test_final_text_replaces_the_streamed_preview(self):
         sink, store = _create_mock_sink()
