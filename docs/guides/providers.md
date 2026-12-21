@@ -45,6 +45,36 @@ kerkov › /model claude-sonnet-4-5-20250929
 The picker lists what the current provider offers; switching provider resets the
 model to that provider's default unless you pick another.
 
+## OpenAI Daybreak
+
+[Daybreak](https://help.openai.com/en/articles/20001258-openai-daybreak-trusted-access)
+reduces refusals on authorized security work for accounts OpenAI has approved.
+Kerkov requests it only through the **codex** provider, and it is not requested
+unless you turn it on:
+
+```text
+kerkov › /daybreak
+kerkov › /daybreak on
+```
+
+`/daybreak` alone shows the setting and what your account offers for the current
+model. `on` requests the tier OpenAI lists for that model, so there is no Blue or
+Red setting: general models use Blue, and the dedicated cyber models use Red if
+your organization is approved for it. If the model has no Daybreak tier on your
+account, Kerkov says which models do and leaves the setting unchanged. The
+default Codex model may be one that needs Red approval.
+
+`off` requests standard safeguards where the model lists them. `auto`, the
+default, sends no request and leaves the choice to OpenAI. The setting lasts for
+the session and applies to new requests and agents; set
+[`CODEX_DAYBREAK`](../reference/configuration.md#codex-oauth) to keep it. While it is `on`, a
+request to a model without a Daybreak tier fails instead of running without it.
+This includes models that `/model auto` picks for agents.
+
+Daybreak does not change Kerkov's approvals or widen your scope. You remain
+responsible for authorization to test each target and for OpenAI's terms, which
+prohibit customer-facing use and sharing access with third parties.
+
 ## Custom endpoints
 
 The `custom` provider talks to any server that implements the OpenAI

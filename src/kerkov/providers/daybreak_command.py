@@ -1,0 +1,100 @@
+"""The `/daybreak` command, shared by the terminal and web front ends."""
+
+import asyncio
+from dataclasses import dataclass
+from typing import Optional
+
+from kerkov.providers.codex.daybreak import (
+    DaybreakChoice,
+    parse_daybreak_choice,
+    program_label,
+)
+from kerkov.providers.codex.provider import CodexProvider
+from kerkov.providers.provider_manager import ProviderManager
+from kerkov.providers.workers import run_provider_worker
+
+CATALOG_TIMEOUT_SECONDS = 15
+
+
+@dataclass(frozen=True)
+class DaybreakReply:
+    title: str
+    detail: str
+    changed: bool
+
+
+async def run_daybreak_command(
+    manager: ProviderManager, argument: Optional[str]
+) -> DaybreakReply:
+    """Report or change the setting, raising `ValueError` with a displayable cause."""
+    provider = manager.provider
+    if not isinstance(provider, CodexProvider):
+        raise ValueError(
+            "Daybreak works only with the Codex provider. Select Codex first."
+        )
+    choice = parse_daybreak_choice(argument) if argument else None
+
+    catalog_loaded = True
+    if choice in (None, DaybreakChoice.ON):
+        # Always reloaded: approval can arrive while Kerkov is running.
+        catalog_loaded = await _load_catalog(provider)
+        if manager.provider is not provider:
+            raise ValueError("The provider changed meanwhile. Run /daybreak again.")
+    if choice is DaybreakChoice.ON:
+        if not catalog_loaded:
+            raise ValueError(
+                "Could not load the Codex model list, so Daybreak access is "
+                "unconfirmed. The setting is unchanged; try again."
+            )
+        if provider.offered_daybreak_program() is None:
+            raise ValueError(
+                f"{provider.daybreak_unavailable_detail()} The setting is unchanged."
+            )
+    if choice is not None:
+        manager.set_daybreak(choice)
+
+    detail = _describe(provider, catalog_loaded)
+    if choice is not None:
+        detail += " Applies to new requests; running agents keep their setting."
+    return DaybreakReply(
+        title=f"Daybreak: {provider.daybreak.value}",
+        detail=detail,
+        changed=choice is not None,
+    )
+
+
+async def _load_catalog(provider: CodexProvider) -> bool:
+    try:
+        await asyncio.wait_for(
+            run_provider_worker(provider.list_models), timeout=CATALOG_TIMEOUT_SECONDS
+        )
+    except Exception as exc:
+        provider.logger.warning(
+            "Could not load the Codex catalog for /daybreak (%s)", type(exc).__name__
+        )
+        return False
+    return True
+
+
+def _describe(provider: CodexProvider, catalog_loaded: bool) -> str:
+    if provider.daybreak is DaybreakChoice.OFF:
+        parts = ["Standard safeguards are requested for models that list them."]
+    elif provider.daybreak is DaybreakChoice.AUTO:
+        parts = ["No access program is requested; OpenAI applies its default."]
+    else:
+        parts = []
+    if provider.daybreak is not DaybreakChoice.OFF:
+        offered = provider.offered_daybreak_program()
+        if offered is not None:
+            verb = "Requesting" if provider.daybreak is DaybreakChoice.ON else "Offered"
+            parts.append(f"{verb}: {program_label(offered)} for {provider.model}.")
+        elif catalog_loaded:
+            parts.append(provider.daybreak_unavailable_detail())
+        else:
+            parts.append("The Codex model list could not be loaded to check access.")
+    if provider.reported_access_program is not None:
+        parts.append(
+            "OpenAI reported "
+            f"{program_label(provider.reported_access_program)} on the last response."
+        )
+    return " ".join(parts)

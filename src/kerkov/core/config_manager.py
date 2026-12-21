@@ -261,6 +261,7 @@ class ConfigManager(BaseModel):
     codex_models_client_version: Optional[str] = Field(
         None, alias="CODEX_MODELS_CLIENT_VERSION"
     )
+    codex_daybreak: str = Field("auto", alias="CODEX_DAYBREAK")
     max_context_tokens: int = Field(50000, alias="MAX_CONTEXT_TOKENS")
     max_response_tokens: Optional[int] = Field(None, alias="MAX_RESPONSE_TOKENS")
     compaction_threshold_pct: float = Field(0.65, alias="COMPACTION_THRESHOLD_PCT")
@@ -492,6 +493,15 @@ class ConfigManager(BaseModel):
             )
         return version
 
+    @field_validator("codex_daybreak", mode="before")
+    @classmethod
+    def validate_codex_daybreak(cls, v):
+        """Validate the Daybreak setting; empty means `auto`."""
+        choice = str(v or "auto").strip().lower() or "auto"
+        if choice not in ("auto", "on", "off"):
+            raise ValueError(f"CODEX_DAYBREAK must be auto, on or off, got {v!r}")
+        return choice
+
     @field_validator("agent_temperature", mode="before")
     @classmethod
     def validate_agent_temperature(cls, v):
@@ -601,6 +611,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "DEFAULT_CUSTOM_MODEL",
             "CODEX_EXTRA_MODELS",
             "CODEX_MODELS_CLIENT_VERSION",
+            "CODEX_DAYBREAK",
             "MAX_CONTEXT_TOKENS",
             "MAX_RESPONSE_TOKENS",
             "COMPACTION_THRESHOLD_PCT",

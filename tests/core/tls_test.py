@@ -13,6 +13,7 @@ from kerkov.core.intel.cve_sources import EpssSource
 from kerkov.core.websearch.searxng_backend import SearxngBackend
 from kerkov.core.websearch.tavily_backend import TavilyBackend
 from kerkov.models.basic_models import Message
+from kerkov.providers.codex.daybreak import DaybreakChoice
 from kerkov.providers.codex.provider import CodexProvider
 from kerkov.providers.nvidia_provider import NvidiaProvider
 from kerkov.providers.ollama_provider import OllamaProvider
@@ -50,6 +51,7 @@ def _codex() -> CodexProvider:
         session_id=None,
         token_manager=None,
         _temperature_warned=True,
+        daybreak=DaybreakChoice.AUTO,
         _ensure_auth=lambda **_: None,
         _resolve_responses_url=lambda: _URL,
         _build_headers=lambda: {},

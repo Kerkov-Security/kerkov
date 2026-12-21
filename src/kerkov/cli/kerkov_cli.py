@@ -1053,9 +1053,12 @@ Type `/help` for commands · `/q` to exit
                 # Through the sink, not the console: a turn that fails while the
                 # user is attached to an agent must not jump the buffer either.
                 self.output_sink.error(f"Error: {escape(str(e))}")
-                from kerkov.providers.codex import CodexModelNotAvailableError
+                from kerkov.providers.codex import (
+                    CodexAccessError,
+                    CodexModelNotAvailableError,
+                )
 
-                if isinstance(e, CodexModelNotAvailableError):
+                if isinstance(e, (CodexAccessError, CodexModelNotAvailableError)):
                     return
                 import traceback
 

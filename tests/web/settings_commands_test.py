@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from kerkov.core.config_manager import ConfigManager
+from kerkov.providers.codex.daybreak import DaybreakChoice
+from kerkov.providers.codex.provider import CodexProvider
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.session import WebKerkovSession, web_command
 
@@ -41,6 +43,8 @@ def _last(bus: WebEventBus, event_type: str) -> dict:
         "/approval strict",
         "/autonomy",
         "/autonomy aggressive",
+        "/daybreak",
+        "/daybreak on",
     ],
 )
 def test_settings_commands_are_local_not_stoppable(command: str) -> None:
@@ -158,3 +162,30 @@ async def test_a_model_turn_error_is_not_a_reply(tmp_path: Path) -> None:
     session = _session(tmp_path)
     await session.handle_user_message("   ", message_id="m1")
     assert "reply_to" not in _last(session.bus, "error")
+
+
+@pytest.mark.asyncio
+async def test_daybreak_command_sets_the_codex_provider(tmp_path: Path) -> None:
+    session = _session(tmp_path)
+    provider = CodexProvider(
+        model="gpt-6-sol",
+        base_url="https://chatgpt.com/backend-api",
+        access_token="test-token",
+        account_id="test-account",
+    )
+    session.provider_manager.set_provider(provider)
+
+    await session.handle_user_message("/daybreak off")
+
+    assert provider.daybreak is DaybreakChoice.OFF
+    payload = _last(session.bus, "settings.changed")
+    assert payload["setting"] == "daybreak"
+    assert payload["title"] == "Daybreak: off"
+
+
+@pytest.mark.asyncio
+async def test_daybreak_command_needs_the_codex_provider(tmp_path: Path) -> None:
+    session = _session(tmp_path)
+    await session.handle_user_message("/daybreak on")
+    assert "Codex" in _last(session.bus, "error")["detail"]
+    assert session.conversation_history == []

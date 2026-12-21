@@ -6,6 +6,7 @@ from kerkov.cli.messages.approval_info_message import ApprovalInfoMessage
 from kerkov.cli.messages.autonomy_info_message import AutonomyInfoMessage
 from kerkov.cli.messages.clear_message import ClearMessage
 from kerkov.cli.messages.credentials_message import CredentialsMessage
+from kerkov.cli.messages.daybreak_message import DaybreakMessage
 from kerkov.cli.messages.engagements_message import EngagementsMessage
 from kerkov.cli.messages.general_message import GeneralMessage
 from kerkov.cli.messages.help_message import HelpMessage
@@ -160,6 +161,10 @@ def _build_yolo(parts: List[str], raw_input: str) -> UserMessage:
     return YoloMessage(parts[1] if len(parts) > 1 else None)
 
 
+def _build_daybreak(parts: List[str], raw_input: str) -> UserMessage:
+    return DaybreakMessage(" ".join(parts[1:]) or None)
+
+
 def _build_prompt(parts: List[str], raw_input: str) -> UserMessage:
     remainder = raw_input[len("/prompt") :].strip()
     if not remainder:
@@ -273,6 +278,7 @@ _BUILDERS: Dict[Intent, CommandBuilder] = {
     Intent.YOLO: _build_yolo,
     Intent.PROVIDER: _build_provider,
     Intent.MODEL: _build_model,
+    Intent.DAYBREAK: _build_daybreak,
     Intent.SKILL: _build_skill,
     Intent.ASSET: lambda parts, raw_input: ResourceMessage(
         LedgerSection.ASSETS, raw_input

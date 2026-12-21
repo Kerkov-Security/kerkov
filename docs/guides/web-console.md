@@ -61,7 +61,8 @@ not have been saved. Streaming leaves your scroll position in place when you
 are reading earlier messages.
 
 Slash commands typed in the composer (`/help`, `/clear`, `/mode`,
-`/verbosity`, `/approval`, `/autonomy` and `/mcp`) never reach the model, except
+`/verbosity`, `/approval`, `/autonomy`, `/daybreak` and `/mcp`) never reach the
+model, except
 `/mcp prompt`, which sends the server's prompt as your message. Each of the
 others answers with a reply card under the command. The card has a coloured edge,
 red with ✗ when the command failed, so it is not mistaken for the model's
