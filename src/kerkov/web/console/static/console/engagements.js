@@ -23,6 +23,7 @@ class EngagementPanel {
     this.switching = false;
     this.pending = new Map();
     this.listRequest = null;
+    this.reloadThrough = null;
     this.search.addEventListener('input', () => {
       clearTimeout(this.searchTimer);
       // Invalidate the previous result immediately, before the debounce expires.
@@ -47,6 +48,7 @@ class EngagementPanel {
         return;
       }
       if (operation === 'list' && id !== this.listRequest) return;
+      if (operation === 'list') this.updateControls();
       if (operation === 'history' && id !== this.historyRequest) return;
       this.status.textContent = operation === 'resume' || operation === 'new'
         ? 'Opening is taking longer than expected. Wait for completion or reload to reconnect.'
@@ -65,10 +67,12 @@ class EngagementPanel {
     return id;
   }
 
-  refresh(offset = 0) {
+  refresh(offset = 0, reloadThrough = null) {
     if (!this.connected || this.switching || offset === null) return;
     this.status.textContent = 'Loading saved engagements…';
+    this.reloadThrough = reloadThrough;
     this.listRequest = this.request('list', { query: this.search.value, offset });
+    this.updateControls();
   }
 
   navigate(operation) {
@@ -127,7 +131,7 @@ class EngagementPanel {
     }
     this.refreshButton.disabled = !this.connected || this.switching;
     this.search.disabled = !this.connected || this.switching;
-    this.moreButton.disabled = !this.connected || this.switching;
+    this.moreButton.disabled = !this.connected || this.switching || this.pending.has(this.listRequest);
     this.root.setAttribute('aria-busy', String(this.switching));
   }
 
@@ -154,6 +158,15 @@ class EngagementPanel {
     }
     if (type === 'engagement.list') {
       if (payload.request_id !== this.listRequest || this.switching || payload.query !== this.search.value) return;
+      if (payload.offset) {
+        const seen = new Set(this.rows.map(row => row.id));
+        if (payload.previous_id !== this.rows.at(-1)?.id ||
+            payload.engagements.some(row => seen.has(row.id))) {
+          // Replay the requested pages once. If the list moves again, stop at page one.
+          this.refresh(0, this.reloadThrough === null ? payload.offset : null);
+          return;
+        }
+      }
       this.contextId = payload.context_id;
       this.activeId = payload.active_id;
       this.nextOffset = payload.next_offset;
@@ -162,6 +175,9 @@ class EngagementPanel {
       this.status.textContent = this.rows.length ? `${this.rows.length} saved engagement${this.rows.length === 1 ? '' : 's'}`
         : this.search.value.trim() ? 'No matching engagements.' : 'No saved engagements yet. Start a conversation to create one.';
       this.render();
+      if (this.reloadThrough !== null && this.nextOffset !== null && this.nextOffset <= this.reloadThrough) {
+        this.refresh(this.nextOffset, this.reloadThrough);
+      }
     } else if (type === 'engagement.resumed' || type === 'engagement.started') {
       if (payload.request_id !== this.mutationId) return;
       this.contextId = payload.context_id;
@@ -178,6 +194,7 @@ class EngagementPanel {
     } else if (type === 'engagement.error') {
       if (!pending && payload.request_id !== this.mutationId) return;
       if (payload.operation === 'list' && payload.request_id !== this.listRequest) return;
+      if (payload.operation === 'list') this.updateControls();
       if (payload.operation === 'history' && payload.request_id !== this.historyRequest) return;
       this.status.textContent = payload.detail;
       if (payload.request_id === this.mutationId) this.finishSwitch();

@@ -357,8 +357,11 @@ The **Engagements** tab lists saved conversations,
 most recently updated first. It uses the same local storage as CLI engagements;
 agent sub-runs are hidden. Search matches the session ID, summary (or first user
 message when no summary exists), operating mode, and saved model. **Load more
-sessions** pages through matching results. Changing the search starts again at
-the first page and clears the previous results while the new results load.
+sessions** pages through matching results. If another session changes the
+page order while you browse, the console reloads the affected list. If the
+order changes again during that refresh, it returns to the first page.
+Changing the search starts again at the first page and clears the previous
+results while the new results load.
 
 Conversations saved before the separate verbosity and approval settings were
 introduced also appear. Their legacy autonomy preset supplies those settings;

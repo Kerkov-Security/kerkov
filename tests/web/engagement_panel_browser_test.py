@@ -159,6 +159,53 @@ def test_search_clears_previous_query_pagination_before_results_arrive(dashboard
     assert last_request(page, "engagement.list")["offset"] == 20
 
 
+def test_load_more_reloads_changed_pages_without_duplicate_sessions(dashboard):
+    page = dashboard
+    rows = [row(f"chat-{i}") for i in range(22, 0, -1)]
+    listing(page, rows[:20], next_offset=20)
+    page.locator("#engagement-more").click()
+    # The oldest conversation moved to the front while the first page was visible.
+    rows.insert(0, rows.pop())
+    listing(page, rows[20:], previous_id=rows[19]["id"])
+    assert last_request(page, "engagement.list")["offset"] == 0
+    listing(page, rows[:20], next_offset=20)
+    assert last_request(page, "engagement.list")["offset"] == 20
+    listing(page, rows[20:], previous_id=rows[19]["id"])
+    items = page.locator(".engagement-item")
+    assert items.evaluate_all("items => items.map(i => i.dataset.engagementId)") == [
+        r["id"] for r in rows
+    ]
+    items.nth(20).click()
+    expect(
+        page.get_by_role("button", name="Resume engagement", exact=True)
+    ).to_have_count(1)
+    expect(page.locator("#engagement-more")).to_be_hidden()
+
+
+def test_repeated_page_changes_stop_at_the_first_page(dashboard):
+    page = dashboard
+    more = page.locator("#engagement-more")
+    listing(page, [row("first")], next_offset=1)
+    more.click()
+    expect(more).to_be_disabled()
+    listing(page, [row("third")], previous_id="second")
+    listing(page, [row("second")], next_offset=1)
+    listing(page, [row("fourth")], previous_id="third")
+    listing(page, [row("third")], next_offset=1)
+    assert [req["offset"] for req in sent(page, "engagement.list")][-5:] == [
+        0,
+        1,
+        0,
+        1,
+        0,
+    ]
+    expect(more).to_be_enabled()
+    expect(page.locator(".engagement-item")).to_have_count(1)
+    expect(page.locator(".engagement-item")).to_have_attribute(
+        "data-engagement-id", "third"
+    )
+
+
 def test_draft_and_failed_resume_preserve_conversation(dashboard):
     page = dashboard
     select(page)
