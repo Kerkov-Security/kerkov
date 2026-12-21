@@ -539,9 +539,9 @@ class KerkovTui(App[int]):
     def action_page_transcript(self, direction: int) -> None:
         transcript = self.session_view.transcript
         if direction < 0:
-            transcript.page_up()
+            transcript.action_page_up()
         else:
-            transcript.scroll_page_down()
+            transcript.action_page_down()
 
     # Commands -------------------------------------------------------------
 

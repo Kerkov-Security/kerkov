@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
+from textual import events
 from textual.containers import VerticalScroll
 from textual.widget import Widget
 
@@ -178,15 +179,46 @@ class Transcript(VerticalScroll):
     # Older rows load on the reader's own upward scrolls only: layout changes
     # also move `scroll_y` to 0, and must not pull in the whole history.
 
-    def on_mouse_scroll_up(self) -> None:
-        self.call_after_refresh(self._load_older_at_top)
+    def _adjust_pending_scroll(self, lines_up: float) -> bool:
+        # Until layout finishes, relative movements belong to the original row.
+        if self._pending_restore is None:
+            return False
+        first, offset = self._pending_restore
+        self._pending_restore = (first, offset + lines_up)
+        return True
+
+    def on_mouse_scroll_up(self, event: events.MouseScrollUp) -> None:
+        if event.ctrl or event.shift:
+            return
+        if self._adjust_pending_scroll(self.app.scroll_sensitivity_y):
+            event.prevent_default()
+            event.stop()
+        else:
+            self.call_after_refresh(self._load_older_at_top)
+
+    def on_mouse_scroll_down(self, event: events.MouseScrollDown) -> None:
+        if event.ctrl or event.shift:
+            return
+        if self._adjust_pending_scroll(-self.app.scroll_sensitivity_y):
+            event.prevent_default()
+            event.stop()
 
     def action_scroll_up(self) -> None:
+        if self._adjust_pending_scroll(1):
+            return
         super().action_scroll_up()
         self._load_older_at_top()
 
+    def action_scroll_down(self) -> None:
+        if not self._adjust_pending_scroll(-1):
+            super().action_scroll_down()
+
     def action_page_up(self) -> None:
         self.page_up()
+
+    def action_page_down(self) -> None:
+        if not self._adjust_pending_scroll(-self.scrollable_content_region.height):
+            self.scroll_page_down()
 
     def action_scroll_home(self) -> None:
         super().action_scroll_home()
@@ -208,12 +240,7 @@ class Transcript(VerticalScroll):
 
     def load_older(self, *, scroll_up: int = 0) -> int:
         """Mount the batch of rows before the first mounted one."""
-        if self._pending_restore is not None:
-            # Key repeat can arrive before the new first widget has a position.
-            first, offset = self._pending_restore
-            self._pending_restore = (first, offset + scroll_up)
-            return 0
-        if self._first_index == 0:
+        if self._adjust_pending_scroll(scroll_up) or self._first_index == 0:
             return 0
         start = max(0, self._first_index - LOAD_BATCH)
         rows = self.store.rows[start : self._first_index]
