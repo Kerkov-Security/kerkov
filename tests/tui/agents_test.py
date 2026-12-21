@@ -334,6 +334,86 @@ class DrawerTest(unittest.TestCase):
 
 
 class ReportTest(unittest.TestCase):
+    def test_report_arriving_during_a_turn_is_delivered_after_it(self):
+        async def body(app, host, pilot):
+            provider = host.provder_manager.provider
+            complete = provider.complete
+            session = _create_mock_session(host)
+
+            async def finish_agent(**kwargs):
+                response = await complete(**kwargs)
+                if len(provider.requests) == 1:
+                    session.report = _report()
+                    session.set_state(AgentState.DONE)
+                    self.assertFalse(session.report_delivered)
+                return response
+
+            provider.complete = finish_agent
+            self.assertTrue(app.submit_text("hello"))
+            self.assertFalse(app.submit_text("overlap"))
+            await _wait_idle(app, pilot)
+
+            self.assertTrue(session.report_delivered)
+            self.assertEqual(len(provider.requests), 2)
+            self.assertEqual(provider.requests[1][-2].content, "Hi")
+            self.assertTrue(provider.requests[1][-1].content.startswith("Agent "))
+            self.assertEqual(host.conversation_history[-1].content, "Received")
+
+        _run(
+            [LLMResponse(content=text, model="m") for text in ("Hi", "Received")],
+            body,
+        )
+
+    def test_simultaneous_reports_reserve_one_turn_and_keep_the_draft(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            provider = host.provder_manager.provider
+            complete = provider.complete
+            entered = asyncio.Event()
+            release = asyncio.Event()
+
+            async def blocked_complete(**kwargs):
+                response = await complete(**kwargs)
+                entered.set()
+                await release.wait()
+                return response
+
+            provider.complete = blocked_complete
+            try:
+                for agent_id in ("a1", "a2"):
+                    session = _create_mock_session(host, agent_id)
+                    session.report = _report()
+                    session.set_state(AgentState.DONE)
+                self.assertTrue(app.busy)
+                await asyncio.wait_for(entered.wait(), 5)
+                await pilot.press(*"next", "enter")
+                await pilot.pause()
+                self.assertTrue(app.busy)
+                self.assertEqual(app.active_prompt.text, "next")
+                self.assertEqual(len(provider.requests), 2)
+            finally:
+                release.set()
+
+            await _wait_idle(app, pilot)
+            await pilot.press("enter")
+            await _wait_idle(app, pilot)
+            self.assertEqual(len(provider.requests), 3)
+            reports = [r for r in app.store.rows if isinstance(r, ReportRow)]
+            self.assertEqual(len(reports), 2)
+            self.assertEqual(
+                [m.content for m in host.conversation_history[-3:]],
+                ["Reports received", "next", "Done"],
+            )
+
+        _run(
+            [
+                LLMResponse(content=text, model="m")
+                for text in ("Hi", "Reports received", "Done")
+            ],
+            body,
+        )
+
     def test_a_finished_report_becomes_one_report_row(self):
         async def body(app, host, pilot):
             session = _create_mock_session(host, state=AgentState.DONE)
@@ -371,6 +451,9 @@ class ReportTest(unittest.TestCase):
             other.report = _report()
             other.set_state(AgentState.DONE)
             await pilot.pause()
+            await pilot.press(*"/agents review a1", "enter")
+            await _wait_idle(app, pilot)
+            self.assertEqual(app.current_view, "agent")
             self.assertFalse(other.report_delivered)
             self.assertFalse([r for r in app.store.rows if isinstance(r, ReportRow)])
             await pilot.press("escape")
