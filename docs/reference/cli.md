@@ -79,6 +79,9 @@ stdin, one per non-empty line:
 echo "summarize the findings ledger" | kerkov --no-welcome
 ```
 
+The [exit status](../guides/non-interactive.md#exit-status) is `1` if any
+requested turn fails to run or complete, even if a later turn succeeds.
+
 Both non-interactive paths auto-approve tool calls, so they can list and show
 saved workflow runs but refuse to start one (`/workflow compliance assess` and
 the like); run those from the interactive CLI.

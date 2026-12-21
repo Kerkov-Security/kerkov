@@ -893,6 +893,7 @@ class LoopSession:
     # AgentRunner records one outcome for its whole run; main conversations
     # record one per turn. Neither changes the context-size token tracker.
     record_outcome: bool = True
+    outcome: Optional[str] = field(default=None, init=False)
     iterations: int = 0
     context_only: bool = False
 
@@ -1037,6 +1038,7 @@ class ConversationEngine:
             outcome = "cancelled"
             raise
         finally:
+            session.outcome = outcome
             if session.record_outcome and session.engagement_store is not None:
                 session.engagement_store.record_run_outcome(
                     status=outcome,

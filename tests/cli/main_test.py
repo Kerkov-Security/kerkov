@@ -17,6 +17,7 @@ from kerkov.core.config_manager import ConfigManager
 from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session.modes import ModeType
+from kerkov.models.basic_models import LLMResponse
 
 
 def _create_mock_cli() -> MagicMock:
@@ -542,6 +543,89 @@ class TuiInterfaceStartupTest(unittest.TestCase):
         self.assertTrue(run_tui.call_args.args[0].continue_latest)
 
 
+class OneShotStatusTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        config = ConfigManager(
+            MCP_ENABLED=False,
+            KB_ENABLED=False,
+            WORKSPACE_DIR=str(root / "workspaces"),
+            USER_APPROVALS_PATH=str(root / "approvals.yaml"),
+            HTTP_PROFILES_PATH=str(root / "profiles.yaml"),
+        )
+        with (
+            patch("kerkov.cli.kerkov_cli.get_config", return_value=config),
+            patch("kerkov.cli.kerkov_cli.get_credential_manager"),
+            patch("kerkov.core.engagement.engagement_store.DEFAULT_STORE_DIR", root),
+        ):
+            self.cli = KerkovCLI()
+        self.cli._initialize_provider = AsyncMock()
+        self.cli.shutdown_processes = AsyncMock()
+        self.cli.shutdown_mcp = AsyncMock()
+        self.provider = MagicMock(model="test")
+        self.provider.get_model_info.return_value = {"provider": "custom"}
+        self.provider.get_max_context_tokens = AsyncMock(return_value=100_000)
+        self.provider.get_max_output_tokens = AsyncMock(return_value=2048)
+        self.answer = LLMResponse(model="test", content="hello")
+        self.provider.complete = AsyncMock(return_value=self.answer)
+        self.cli.provder_manager.set_provider(self.provider)
+
+    def _run(self, *args: str, stdin: str = "") -> None:
+        with (
+            patch("kerkov.cli.kerkov_cli.KerkovCLI", return_value=self.cli),
+            patch.object(main.sys, "argv", ["kerkov", "--no-welcome", *args]),
+            patch.object(main.sys, "stdin", StringIO(stdin)),
+            patch("kerkov.core.config_manager.load_user_setting", return_value=None),
+        ):
+            main.main()
+
+    def test_missing_provider_fails_a_prompt_but_allows_local_commands(self) -> None:
+        self.cli.provder_manager.clear_provider()
+        with self.assertRaises(SystemExit) as caught:
+            self._run("--message", "hello")
+        self.assertEqual(caught.exception.code, 1)
+        self._run("--message", "/help")
+
+    def test_failure_survives_a_later_success_and_runs_cleanup(self) -> None:
+        self.provider.complete.side_effect = [RuntimeError("offline"), self.answer]
+        with self.assertRaises(SystemExit) as caught:
+            self._run("--message", "first", "--message", "second")
+        self.assertEqual(caught.exception.code, 1)
+        self.assertEqual(self.provider.complete.await_count, 2)
+        self.assertFalse(self.cli.tool_approval_helper.non_interactive_auto_approve)
+        self.assertFalse(self.cli._non_interactive)
+        self.assertEqual(self.cli._transient_system_prompts, [])
+        self.cli.shutdown_processes.assert_awaited_once()
+        self.cli.shutdown_mcp.assert_awaited_once()
+
+    def test_empty_answer_fails_piped_input(self) -> None:
+        self.provider.complete.return_value = LLMResponse(model="test", content="")
+        with self.assertRaises(SystemExit) as caught:
+            self._run(stdin="hello\n")
+        self.assertEqual(caught.exception.code, 1)
+
+    def test_failure_before_the_request_returns_nonzero(self) -> None:
+        self.cli.apply_mcp_tool_changes = AsyncMock(side_effect=RuntimeError("offline"))
+        with self.assertRaises(SystemExit) as caught:
+            self._run("--message", "hello")
+        self.assertEqual(caught.exception.code, 1)
+        self.provider.complete.assert_not_awaited()
+
+    def test_successful_prompt_returns_normally_after_interactive_failure(self) -> None:
+        self.provider.complete.side_effect = [RuntimeError("offline"), self.answer]
+        asyncio.run(self.cli.get_response("first"))
+        self._run("--message", "second")
+        self.assertEqual(self.provider.complete.await_count, 2)
+
+    def test_quit_cannot_clear_an_earlier_failure(self) -> None:
+        self.provider.complete.side_effect = RuntimeError("offline")
+        with self.assertRaises(SystemExit) as caught:
+            self._run(stdin="hello\n/q\n")
+        self.assertEqual(caught.exception.code, 1)
+
+
 class ResumeEntryPointTest(unittest.TestCase):
     """`--resume`/`--continue` share the guards the `/resume` handler has."""
 
@@ -578,6 +662,14 @@ class ResumeEntryPointTest(unittest.TestCase):
         render.assert_called_once()
         cli.restore_engagement.assert_not_called()
         cli.run.assert_not_awaited()
+
+    def test_a_read_only_agent_run_cannot_process_a_prompt(self) -> None:
+        cli = self._create_cli()
+        with self.assertRaises(SystemExit) as caught:
+            asyncio.run(main._run_cli(cli, self.agent_id, ["hello"]))
+        self.assertEqual(caught.exception.code, 1)
+        cli.run_non_interactive.assert_not_called()
+        cli.shutdown_mcp.assert_awaited_once()
 
     def test_a_conversation_is_still_restored(self):
         cli = self._create_cli()

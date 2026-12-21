@@ -30,6 +30,19 @@ Flag anything exposed to non-loopback interfaces
 EOF
 ```
 
+## Exit status
+
+For both `--message` and piped input, Kerkov exits with `0` when all requested
+turns complete. It exits with `1` if a prompt has no provider, a request fails,
+or a turn ends without completing, for example when the model returns no
+answer or reaches the iteration limit. A read-only agent transcript also
+cannot accept a prompt.
+
+Kerkov continues through later inputs in order. A later success or `/q`
+preserves an earlier failure. Local commands such as `/help` can run without
+a provider. A completed reply can describe a tool failure, so check its
+contents before treating the underlying task as successful.
+
 ## Approvals in non-interactive runs
 
 !!! danger "Non-interactive runs auto-approve tool calls"

@@ -281,6 +281,8 @@ async def _run_session(
 
     if engagement_id:
         if show_agent_run_if_agent(console, cli.engagement_store, engagement_id):
+            if non_interactive_inputs:
+                sys.exit(1)
             return
 
         try:
@@ -302,7 +304,11 @@ async def _run_session(
     if not non_interactive_inputs:
         await cli.prompt_missing_mcp_keys()
     if non_interactive_inputs:
-        await cli.run_non_interactive(non_interactive_inputs, show_welcome=show_welcome)
+        completed = await cli.run_non_interactive(
+            non_interactive_inputs, show_welcome=show_welcome
+        )
+        if not completed:
+            sys.exit(1)
     else:
         check = start_update_check(
             cli.config.update_check,
