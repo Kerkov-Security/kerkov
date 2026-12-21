@@ -112,6 +112,50 @@ async def test_direct_answer_feedback_persists_across_resume(session):
 
 
 @pytest.mark.asyncio
+async def test_output_limit_preserves_usage_and_excludes_partial_reply_on_resume(
+    session,
+):
+    await session.initialize()
+    text = "The first two months are January and"
+    session.provider.responses = [
+        LLMResponse(
+            content=text,
+            model="fake-model",
+            output_limit_reached=True,
+            usage=TokenUsage(prompt_tokens=10, completion_tokens=7, total_tokens=17),
+        )
+    ]
+    await session.handle_user_message("Name the first two months of the year.")
+    events = session.bus.drain_nowait()
+    [answer] = [e["payload"] for e in events if e["type"] == "assistant.message"]
+    assert answer["message"] == text
+    assert not answer["final"] and answer["partial"]
+    assert "turn_id" not in answer
+    assert "output token limit" in answer["html"]
+    assert any(
+        e["type"] == "log.warning" and "output token limit" in e["payload"]["message"]
+        for e in events
+    )
+    partial = session.conversation_history[-1]
+    assert partial.partial and partial.turn_id
+    eid = session.engagement_store.engagement_id
+    usage = session.engagement_store.store_dir / "usage" / f"{eid}.jsonl"
+    records = [json.loads(line) for line in usage.read_text().splitlines()]
+    [call] = [r for r in records if r["type"] == "model_call"]
+    assert call["usage"]["total_tokens"] == 17
+    assert records[-1]["type"] == "run_outcome"
+    assert records[-1]["status"] == "stuck"
+    await request(session, "new")
+    restored = await request(session, "resume", engagement_id=eid)
+    last = restored["messages"][-1]
+    assert last["content"] == text and last["partial"]
+    assert "turn_id" not in last
+    result = await request(session, "training", action="good", turn_id=partial.turn_id)
+    assert "completed direct reply" in result["detail"]
+    assert not (await request(session, "training", action="review"))["previews"]
+
+
+@pytest.mark.asyncio
 async def test_stale_busy_or_malformed_requests_do_not_rate_a_different_answer(session):
     await session.initialize()
     session.provider.responses = [LLMResponse(content="A", model="fake-model")]

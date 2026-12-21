@@ -100,6 +100,9 @@ class TuiOutputSink(OutputSink):
     def assistant_text(self, content: str) -> None:
         self._store.assistant_message(content)
 
+    def partial_response(self, content: str) -> None:
+        self._store.assistant_message(content, partial=True)
+
     def final(self, content: str) -> None:
         self._store.assistant_message(content)
 

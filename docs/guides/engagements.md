@@ -57,7 +57,11 @@ For example, if the original answer was wrong, the exported line can look like t
 
 The export contains only the two visible text fields and their roles.
 Kerkov excludes tool runs, agent transcripts, interrupted turns, hidden
-context and summaries. New turns carry a local `turn_id` in the saved messages
+context and summaries. If the provider reaches its output token limit, the
+reply stays marked as partial when you resume. The reported tokens still
+count toward usage, and the reply is ineligible for feedback.
+
+New turns carry a local `turn_id` in the saved messages
 and the corresponding model calls and outcomes under `usage/`. Older turns
 without this ID or a completed outcome cannot be rated. The ID, usage,
 provider data and private reasoning stay out of the export.

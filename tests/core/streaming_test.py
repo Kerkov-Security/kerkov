@@ -181,6 +181,17 @@ class ConsoleSinkStreamingTest(unittest.TestCase):
         rendered = buffer.getvalue()
         self.assertEqual(rendered.count("hello world"), 1)
 
+    def test_output_limit_renders_the_fragment_once_with_or_without_deltas(self):
+        for streamed in (False, True):
+            with self.subTest(streamed=streamed):
+                sink, buffer = self._console()
+                if streamed:
+                    sink.begin_assistant_stream()
+                    sink.assistant_delta("January and")
+                    sink.end_assistant_stream()
+                sink.partial_response("January and")
+                self.assertEqual(buffer.getvalue().count("January and"), 1)
+
     def test_final_renders_when_nothing_streamed(self):
         sink, buffer = self._console()
         sink.begin_assistant_stream()

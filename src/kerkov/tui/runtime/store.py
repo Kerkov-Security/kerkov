@@ -276,14 +276,14 @@ class TranscriptStore:
         self._streamed_row = row
         self._emit("assistant.stream.end", row)
 
-    def assistant_message(self, content: str) -> AssistantRow:
-        """The completed text of one response; it replaces any streamed preview."""
+    def assistant_message(self, content: str, *, partial: bool = False) -> AssistantRow:
+        """Replace any streamed preview with the provider's response text."""
         row = self._streamed_row
         self._streamed_row = None
         if row is None:
-            return self.add_assistant(content)
+            return self.add_assistant(content, partial=partial)
         row.text = content
-        row.partial = False
+        row.partial = partial
         self.updated(row)
         return row
 

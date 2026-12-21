@@ -7,6 +7,8 @@ pytest.importorskip("channels")
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
+from kerkov.web.runtime.events import WebEventBus
+from kerkov.web.runtime.output import WebOutputSink
 from tests.web.browser_support import emit, last_request, sent
 
 django.setup()
@@ -59,6 +61,28 @@ def _reply(page: Page, action: str, **fields) -> dict:
         },
     )
     return request
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_partial_reply_shows_the_output_limit_once_without_feedback(dashboard, stream):
+    bus = WebEventBus()
+    sink = WebOutputSink(bus, stream=stream)
+    sink.feedback_turn_id = TURN
+    sink.start_turn()
+    if stream:
+        sink.begin_assistant_stream()
+        sink.assistant_delta("Preview")
+        sink.end_assistant_stream()
+    sink.partial_response("January and")
+    sink.end_turn()
+    for event in bus.drain_nowait():
+        emit(dashboard, event["type"], event["payload"])
+    card = dashboard.locator(".message.assistant")
+    expect(card).to_have_count(1)
+    expect(card).to_contain_text("January and")
+    expect(card).not_to_contain_text("Preview")
+    expect(card.locator(".message-note")).to_contain_text("output token limit")
+    expect(card.locator(".turn-feedback")).to_have_count(0)
 
 
 def test_ratings_reference_only_a_final_reply(dashboard):
