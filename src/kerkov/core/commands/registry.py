@@ -301,7 +301,8 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "catalog lists standard safeguards for the model. "
                 "`auto` leaves the choice to OpenAI. With no "
                 "argument, shows the setting and what the account offers. The "
-                "choice lasts for this session. Set CODEX_DAYBREAK to keep it."
+                "choice is saved for future sessions. CODEX_DAYBREAK in the "
+                "environment or .env overrides it at startup."
             ),
             examples=["/daybreak", "/daybreak on", "/daybreak off"],
             related=["/provider", "/model"],

@@ -10,7 +10,11 @@ from rich.console import Console
 
 from kerkov.cli.input_parser import InputParser
 from kerkov.cli.messages.daybreak_message import DaybreakMessage
-from kerkov.core.config_manager import ConfigManager
+from kerkov.core.config_manager import (
+    USER_SETTINGS_FILE_ENV_VAR,
+    ConfigManager,
+    load_config,
+)
 from kerkov.providers import create_provider_from_name
 from kerkov.providers.codex import CodexAccessError, CodexProvider
 from kerkov.providers.codex.daybreak import DaybreakChoice
@@ -26,6 +30,14 @@ CATALOG = {
     STANDARD_ONLY: ["standard"],
     "gpt-5.5": None,
 }
+
+
+@pytest.fixture(autouse=True)
+def settings_path(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(path))
+    monkeypatch.delenv("CODEX_DAYBREAK", raising=False)
+    return path
 
 
 def _create_catalog(programs=CATALOG, availability="available"):
@@ -276,13 +288,62 @@ def test_command_turns_on_the_offered_tier_and_survives_a_provider_switch():
     assert replacement.daybreak is DaybreakChoice.ON
 
 
-def test_bare_command_reports_without_changing():
+@pytest.mark.parametrize("choice", ["on", "off", "auto"])
+def test_choice_is_saved_for_the_next_session(
+    choice, settings_path, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    settings_path.write_text('{"LLM_PROVIDER": "codex"}', encoding="utf-8")
+    with _Backend():
+        reply = asyncio.run(
+            run_daybreak_command(_create_manager(_create_provider()), choice)
+        )
+    assert "Saved for future sessions." in reply.detail
+    assert json.loads(settings_path.read_text(encoding="utf-8")) == {
+        "LLM_PROVIDER": "codex",
+        "CODEX_DAYBREAK": choice,
+    }
+    config = load_config(env_file=str(tmp_path / "missing.env"))
+    assert config.codex_daybreak == choice
+
+
+@pytest.mark.parametrize(
+    ("override", "shown"), [("on", "=on"), ("", "=auto"), (" OFF ", None)]
+)
+def test_command_reports_an_environment_override(override, shown, monkeypatch):
+    monkeypatch.setenv("CODEX_DAYBREAK", override)
+    provider = _create_provider()
+    manager = _create_manager(provider)
+    with _Backend():
+        changed = asyncio.run(run_daybreak_command(manager, "off"))
+        status = asyncio.run(run_daybreak_command(manager, None))
+    assert provider.daybreak is DaybreakChoice.OFF
+    for reply in (changed, status):
+        if shown is None:
+            assert "overrides" not in reply.detail
+        else:
+            assert f"CODEX_DAYBREAK{shown} in the environment" in reply.detail
+            assert "saved setting (off)" in reply.detail
+
+
+def test_unsaved_choice_still_applies_to_the_session(settings_path):
+    settings_path.write_text("{broken", encoding="utf-8")
+    provider = _create_provider()
+    reply = asyncio.run(run_daybreak_command(_create_manager(provider), "off"))
+    assert reply.changed
+    assert provider.daybreak is DaybreakChoice.OFF
+    assert "this session only" in reply.detail
+    assert settings_path.read_text(encoding="utf-8") == "{broken"
+
+
+def test_bare_command_reports_without_changing(settings_path):
     provider = _create_provider(STANDARD_ONLY)
     with _Backend():
         reply = asyncio.run(run_daybreak_command(_create_manager(provider), None))
     assert not reply.changed
     assert reply.title == "Daybreak: auto"
     assert f"not offered for {STANDARD_ONLY}" in reply.detail
+    assert not settings_path.exists()
 
 
 def test_failed_status_refresh_does_not_report_a_cached_offer():
@@ -320,12 +381,15 @@ def test_switch_to_auto_makes_no_claim_about_an_unchecked_catalog():
         (_Backend(catalog_status=500), "unconfirmed"),
     ],
 )
-def test_command_leaves_the_setting_when_access_is_unconfirmed(backend, message):
+def test_command_leaves_the_setting_when_access_is_unconfirmed(
+    backend, message, settings_path
+):
     provider = _create_provider()
     with backend:
         with pytest.raises(ValueError, match=message):
             asyncio.run(run_daybreak_command(_create_manager(provider), "on"))
     assert provider.daybreak is DaybreakChoice.AUTO
+    assert not settings_path.exists()
 
 
 @pytest.mark.parametrize(

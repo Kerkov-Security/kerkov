@@ -69,10 +69,14 @@ your prompt only if the Codex catalog lists standard safeguards for the model.
 If the catalog is unavailable or the model lacks that information, the request
 stops and `off` stays selected. The default, `auto`, leaves the choice to OpenAI.
 
-The setting lasts for the session and applies to new requests and agents. Set
-[`CODEX_DAYBREAK`](../reference/configuration.md#codex-oauth) to keep it. While it is `on`, a
-request to a model without a Daybreak tier fails instead of running without it.
-This includes models that `/model auto` picks for agents.
+The setting applies to new requests and agents. Kerkov saves it in
+`~/.kerkov/settings.json` for future terminal and web sessions.
+[`CODEX_DAYBREAK`](../reference/configuration.md#codex-oauth) in the environment
+or a trusted `.env` overrides the saved choice at startup, and `/daybreak` tells
+you when it does.
+
+While it is `on`, a request to a model without a Daybreak tier fails instead of
+running without it. This includes models that `/model auto` picks for agents.
 
 Daybreak does not change Kerkov's approvals or widen your scope. You remain
 responsible for authorization to test each target and for OpenAI's terms, which

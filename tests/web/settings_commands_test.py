@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
-from kerkov.core.config_manager import ConfigManager
+from kerkov.core.config_manager import USER_SETTINGS_FILE_ENV_VAR, ConfigManager
 from kerkov.providers.codex.daybreak import DaybreakChoice
 from kerkov.providers.codex.provider import CodexProvider
 from kerkov.web.runtime.events import WebEventBus
@@ -165,7 +166,11 @@ async def test_a_model_turn_error_is_not_a_reply(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_daybreak_command_sets_the_codex_provider(tmp_path: Path) -> None:
+async def test_daybreak_command_sets_and_saves_the_choice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings_path = tmp_path / "settings.json"
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(settings_path))
     session = _session(tmp_path)
     provider = CodexProvider(
         model="gpt-6-sol",
@@ -181,6 +186,8 @@ async def test_daybreak_command_sets_the_codex_provider(tmp_path: Path) -> None:
     payload = _last(session.bus, "settings.changed")
     assert payload["setting"] == "daybreak"
     assert payload["title"] == "Daybreak: off"
+    saved = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert saved == {"CODEX_DAYBREAK": "off"}
 
 
 @pytest.mark.asyncio
