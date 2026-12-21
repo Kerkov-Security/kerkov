@@ -63,6 +63,8 @@ mid-turn (POSIX TTY only).
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
 | `/engagements` | — | `/engagements [agents]` | List saved engagements, or the agent sub-runs behind them. |
+| `/feedback` | — | `/feedback good\|bad\|skip` or `/feedback correct <answer>` | Rate the latest direct answer, clear a rating or propose a corrected answer for local review. |
+| `/training` | — | `/training status`, `review [page]`, `approve <code>`, `revoke <code>` or `export` | [Review and export](../guides/engagements.md#review-local-training-examples) approved examples from the current conversation. |
 | `/resume` | — | `/resume [<id>]` | Resume a previous engagement; opening an agent sub-run's id shows it read-only. |
 | `/usage` | — | `/usage [<engagement-id>]` | Show [Context and Session total](../guides/providers.md#reading-token-usage) for the selected conversation, plus the combined total including agents. Cost estimates require `MODEL_PRICING_FILE`. |
 | `/asset` | `/assets` | `/asset [list] \| /asset add <kind> <value> ["name"] \| /asset remove <id>` | List, add, or remove the resources being defended in the current engagement. |

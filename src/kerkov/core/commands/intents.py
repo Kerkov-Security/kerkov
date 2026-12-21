@@ -26,6 +26,8 @@ class Intent(Enum):
     BACK = "back"
     ENGAGEMENTS = "engagements"
     USAGE = "usage"
+    FEEDBACK = "feedback"
+    TRAINING = "training"
     RESUME = "resume"
     ZAP = "zap"
     SEARXNG = "searxng"

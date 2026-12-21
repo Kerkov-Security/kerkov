@@ -347,6 +347,12 @@ are separate actions and do not offer Stop.
 
 ## Saved engagements
 
+Use the thumbs or **Correct** below a completed direct reply to save local
+feedback. **Review examples** lets you inspect each proposed question and
+answer, approve or discard it and export the approved pairs as JSONL.
+See [Review local training examples](engagements.md#review-local-training-examples)
+for eligibility, storage and removal.
+
 The **Engagements** tab lists saved conversations,
 most recently updated first. It uses the same local storage as CLI engagements;
 agent sub-runs are hidden. Search matches the session ID, summary (or first user

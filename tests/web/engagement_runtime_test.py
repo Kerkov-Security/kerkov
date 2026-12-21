@@ -75,6 +75,66 @@ async def request(session, operation, **fields):
 
 
 @pytest.mark.asyncio
+async def test_direct_answer_feedback_persists_across_resume(session):
+    await session.initialize()
+    session.provider.responses = [LLMResponse(content="Four", model="fake-model")]
+    await session.handle_user_message("What is three plus two?")
+    [answer] = [
+        event["payload"]
+        for event in session.bus.drain_nowait()
+        if event["type"] == "assistant.message"
+    ]
+    tid = answer["turn_id"]
+    assert tid == session.conversation_history[-1].turn_id
+    path = session.engagement_store.store_dir
+    eid = session.engagement_store.engagement_id
+    transcript = path / f"{eid}.jsonl"
+    original = transcript.read_bytes()
+    assert b"metadata_update" in original
+    result = await request(
+        session, "training", action="correct", turn_id=tid, value="Five"
+    )
+    assert "review" in result["message"]
+    await request(session, "new")
+    restored = await request(session, "resume", engagement_id=eid)
+    assert restored["messages"][-1]["turn_id"] == tid
+    [row] = (await request(session, "training", action="review"))["previews"]
+    assert row["corrected"] and not row["approved"] and row["answer"] == "Five"
+    await request(session, "training", action="approve", value=row["code"])
+    await request(session, "training", action="export")
+    export = path / "training" / "exports" / f"{eid}.jsonl"
+    assert json.loads(export.read_text())["messages"] == [
+        {"role": "user", "content": "What is three plus two?"},
+        {"role": "assistant", "content": "Five"},
+    ]
+    assert original == transcript.read_bytes()
+    assert len(session.provider.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_stale_busy_or_malformed_requests_do_not_rate_a_different_answer(session):
+    await session.initialize()
+    session.provider.responses = [LLMResponse(content="A", model="fake-model")]
+    await session.handle_user_message("Which letter comes first?")
+    tid = session.conversation_history[-1].turn_id
+    async with session._lock:
+        result = await request(session, "training", action="good", turn_id=tid)
+        assert "Wait" in result["detail"]
+    for fields in [
+        {"context_id": "stale", "action": "good", "turn_id": tid},
+        {"action": "good"},
+        {"action": []},
+        {"action": "good", "turn_id": "f" * 32},
+        {"action": "correct", "turn_id": tid, "value": {}},
+        {"action": "correct", "turn_id": tid, "value": "token: do-not-display"},
+        {"action": "export", "value": "../elsewhere"},
+    ]:
+        result = await request(session, "training", **fields)
+        assert result["detail"] and "do-not-display" not in str(result)
+    assert not (await request(session, "training", action="review"))["previews"]
+
+
+@pytest.mark.asyncio
 async def test_resume_keeps_provider_raw_history_workspace_and_ledger(session):
     await session.initialize()
     provider = session.provider

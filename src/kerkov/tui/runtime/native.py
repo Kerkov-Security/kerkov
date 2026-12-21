@@ -11,6 +11,7 @@ from kerkov.cli.messages.engagements_message import EngagementsMessage
 from kerkov.cli.messages.help_message import HelpMessage
 from kerkov.cli.messages.mcp_message import McpMessage
 from kerkov.cli.messages.resume_message import ResumeMessage
+from kerkov.cli.messages.training_message import TrainingMessage
 from kerkov.cli.messages.usage_message import UsageMessage
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.core.engagement.engagement_store import EngagementInfo
@@ -82,6 +83,13 @@ async def run_native(host: "TuiHost", message: UserMessage) -> bool:
         chosen = await pick_engagement(host, agents=message.show_agents)
         if chosen is not None:
             await ResumeMessage(chosen).execute(host)
+        return True
+    if (
+        host.app is not None
+        and isinstance(message, TrainingMessage)
+        and message.action in {"review", "status", "export"}
+    ):
+        await _show_output(host, "Local training examples", message)
         return True
     if isinstance(message, UsageMessage) and not message.invalid:
         await _show_output(host, "Usage", message)

@@ -960,9 +960,7 @@ Type `/help` for commands · `/q` to exit
         await self.apply_mcp_tool_changes()
 
         if user_message:
-            self._append_message_to_conversation(
-                Message(role="user", content=user_message),
-            )
+            self._append_message_to_conversation(Message.user_turn(user_message))
 
         await self._run_turn(
             approval=self.interactive_approval(), output=self.output_sink

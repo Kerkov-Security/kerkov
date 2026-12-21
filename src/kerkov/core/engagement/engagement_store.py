@@ -29,6 +29,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.private_files import prepare_private_data_dir
 from kerkov.core.session.autonomy_manager import AutonomyLevel, preset_for
+from kerkov.core.training.review import forget_training
 from kerkov.models.basic_models import Message, TokenUsage
 from kerkov.providers.replay import restore_missing_tool_results
 
@@ -256,6 +257,7 @@ class EngagementEntry(BaseModel):
     partial: bool = False
     context_only: bool = False
     timestamp: str  # ISO 8601 UTC
+    turn_id: Optional[str] = None
 
 
 class EngagementInfo(BaseModel):
@@ -300,6 +302,7 @@ def _entry_for(message: Message, timestamp: str) -> EngagementEntry:
         partial=message.partial,
         context_only=message.context_only,
         timestamp=timestamp,
+        turn_id=message.turn_id,
     )
 
 
@@ -316,6 +319,7 @@ class EngagementStore:
         self._ensure_dir()
         self._engagement_id: Optional[str] = None
         self._recorded_id: Optional[str] = None
+        self._turn_id: Optional[str] = None
         self._message_count: int = 0
         self._routing_tier: Optional[str] = None
         self._usage_gap: bool = False
@@ -349,6 +353,7 @@ class EngagementStore:
         """Stop appending to the selected conversation without deleting it."""
         self._engagement_id = None
         self._recorded_id = None
+        self._turn_id = None
         self._message_count = 0
         self._workflow = None
         self._summary = ""
@@ -381,6 +386,7 @@ class EngagementStore:
         """
         self._message_count = 0
         self._usage_gap = False
+        self._turn_id = None
         now_dt = datetime.now(timezone.utc)
         date_str = now_dt.strftime("%Y-%m-%d")
         self._engagement_id = f"{date_str}-{uuid.uuid4().hex[:8]}"
@@ -435,6 +441,8 @@ class EngagementStore:
                 "version": 1,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
+            if self._turn_id and event["type"] in {"model_call", "run_outcome"}:
+                event = {**event, "turn_id": self._turn_id}
             unterminated = _ends_mid_line(path)
             with path.open("a", encoding="utf-8") as handle:
                 if unterminated:
@@ -502,6 +510,7 @@ class EngagementStore:
                 "iterations": iterations,
             }
         )
+        self._turn_id = None
 
     def override_engagement_messages(self, update_messages: List[Message]) -> None:
         """Replace all stored messages in the current engagement with the given list.
@@ -560,6 +569,10 @@ class EngagementStore:
         if not self._engagement_id:
             return
 
+        if message.role == "user" and message.turn_id:
+            self._turn_id = message.turn_id
+        elif self._turn_id and message.role != "system":
+            message.turn_id = self._turn_id
         timestamp = message.timestamp or datetime.now(timezone.utc).isoformat()
         try:
             self._append_record(_entry_for(message, timestamp).model_dump())
@@ -661,6 +674,7 @@ class EngagementStore:
                         partial=entry.get("partial", False),
                         context_only=entry.get("context_only", False),
                         timestamp=_text_or_none(entry.get("timestamp")),
+                        turn_id=_text_or_none(entry.get("turn_id")),
                     )
                 )
             except (KeyError, ValidationError) as exc:
@@ -671,6 +685,7 @@ class EngagementStore:
 
         self._engagement_id = engagement_id
         self._recorded_id = metadata.id
+        self._turn_id = None
         self._routing_tier = metadata.routing_tier
         self._workflow = metadata.workflow
         self._summary = metadata.summary
@@ -889,6 +904,7 @@ class EngagementStore:
         doomed = [*self._descendants_of(engagement_id), engagement_id]
         self._delete_knowledge_base(doomed, parent_id)
         for doomed_id in doomed:
+            forget_training(self.store_dir, doomed_id)
             (self.store_dir / "usage" / f"{doomed_id}.jsonl").unlink(missing_ok=True)
             self._listing_cache_path(doomed_id).unlink(missing_ok=True)
             self._engagement_path(doomed_id).unlink(missing_ok=True)

@@ -1,6 +1,7 @@
+import uuid
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class TokenUsage(BaseModel):
@@ -69,3 +70,10 @@ class Message(BaseModel):
     # ISO 8601 UTC time the message was first persisted; set by the engagement
     # store so a compaction rewrite keeps each surviving message's own time.
     timestamp: Optional[str] = None
+    # A local correlation key, never part of a provider request.
+    turn_id: Optional[str] = Field(default=None, exclude=True)
+
+    @classmethod
+    def user_turn(cls, content: str) -> "Message":
+        """Start a visible operator turn, distinct from injected user-role context."""
+        return cls(role="user", content=content, turn_id=uuid.uuid4().hex)

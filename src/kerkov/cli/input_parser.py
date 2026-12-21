@@ -31,6 +31,7 @@ from kerkov.cli.messages.switch_mode_message import SwitchModeMessage
 from kerkov.cli.messages.switch_model_message import SwitchModelMessage
 from kerkov.cli.messages.switch_provider_message import SwitchProviderMessage
 from kerkov.cli.messages.switch_verbosity_message import SwitchVerbosityMessage
+from kerkov.cli.messages.training_message import TrainingMessage
 from kerkov.cli.messages.unknown_command_message import UnknownCommandMessage
 from kerkov.cli.messages.usage_message import UsageMessage
 from kerkov.cli.messages.user_message import UserMessage
@@ -282,6 +283,8 @@ _BUILDERS: Dict[Intent, CommandBuilder] = {
     Intent.AGENTS: _build_agents,
     Intent.BACK: lambda parts, raw_input: BackMessage(),
     Intent.ENGAGEMENTS: _build_engagements,
+    Intent.FEEDBACK: lambda parts, raw: TrainingMessage.parse(raw, feedback=True),
+    Intent.TRAINING: lambda parts, raw: TrainingMessage.parse(raw, feedback=False),
     Intent.USAGE: _build_usage,
     Intent.RESUME: _build_resume,
     Intent.ZAP: _build_zap,

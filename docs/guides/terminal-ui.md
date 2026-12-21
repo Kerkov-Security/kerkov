@@ -18,6 +18,10 @@ and non-interactive terminals always use the CLI.
 
 ## Layout
 
+Use `/feedback` to rate or correct the last direct answer. The
+`/training review` dialog shows the proposed examples without adding them to
+the model's conversation. See [Review local training examples](engagements.md#review-local-training-examples).
+
 - **Loading screen**: the Kerkov portrait draws in while the provider and MCP
   servers connect, with the current startup step underneath. It closes once
   startup finishes; typing, `esc` or a click skips it, and typed text stays in
