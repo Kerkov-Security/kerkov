@@ -354,6 +354,38 @@ class TornTranscriptTest(unittest.TestCase):
         assert info.id == self.eid
         assert info.message_count == 2
 
+    def test_incomplete_utf8_in_body_keeps_newest_conversation_discoverable(self):
+        newer = self.store.start_engagement(
+            mode="purple", model="m", verbosity="standard", approval_mode="normal"
+        )
+        self.store.append_message(_create_message(content="hello"))
+        path = self.store_dir / f"{newer}.jsonl"
+        with path.open("ab") as stream:
+            stream.write(b'{"type":"message","content":"\xe2\x82\n')
+        self.store.append_message(_create_message(role="assistant", content="hi"))
+        self.store.update_summary("Recovered")
+        saved = path.read_bytes()
+
+        assert self.store.get_latest_engagement_id() == newer
+        assert self.store.count_by_kind("conversation") == 2
+        assert self.store.read_metadata(newer).summary == ""
+        newest, older = self.store.list_engagements(limit=5)
+        assert (newest.id, older.id) == (newer, self.eid)
+        assert newest.message_count == 2
+        assert newest.summary == "Recovered"
+        assert path.read_bytes() == saved
+
+    def test_bad_first_line_is_never_replaced_with_a_later_header(self):
+        header = self.path.read_bytes().splitlines()[0]
+        for bad in (b"[]", b"\xff", b"", b'{"type":"message"}', b'{"type":"metadata"}'):
+            with self.subTest(bad=bad):
+                self.path.write_bytes(bad + b"\n" + header + b"\n")
+                assert self.store.read_metadata(self.eid) is None
+                assert self.store.count_by_kind("conversation") == 0
+                assert self.store.list_engagements(limit=5) == []
+                with self.assertRaises(ValueError):
+                    self.store.load_engagement(self.eid)
+
     def test_next_append_starts_on_a_fresh_line(self):
         self.store.append_message(_create_message(role="user", content="after"))
         self.store.update_summary("Still readable")
