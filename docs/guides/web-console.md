@@ -57,8 +57,9 @@ Stopping during generation keeps the text already received and saves it as a
 partial assistant message in the engagement. The console labels unfinished text
 **Partial response**, including when a provider fails or the connection closes.
 Text left visible after a provider failure or disconnect is a preview and may
-not have been saved. Streaming leaves your scroll position in place when you
-are reading earlier messages.
+not have been saved. If you scroll up to read earlier messages, new replies
+leave your position in place whether they arrive in chunks or all at once.
+Scroll back to the bottom to follow incoming replies again.
 
 Slash commands typed in the composer (`/help`, `/clear`, `/mode`,
 `/verbosity`, `/approval`, `/autonomy` and `/mcp`) never reach the model, except

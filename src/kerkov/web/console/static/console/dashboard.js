@@ -276,7 +276,8 @@ function renderSavedHistory(payload, prepend = false) {
     });
     stream.prepend(earlier);
   }
-  stream.scrollTop = prepend ? previousTop + stream.scrollHeight - previousHeight : stream.scrollHeight;
+  if (prepend) stream.scrollTop = previousTop + stream.scrollHeight - previousHeight;
+  else scrollToLatest();
 }
 
 const SAVED_TOOL_TITLES = {
@@ -350,7 +351,6 @@ function appendMessage(kind, label, text, html) {
 
   article.append(heading, messageBody(text, html));
   stream.append(article);
-  scrollToLatest();
   return article;
 }
 
@@ -494,13 +494,8 @@ function handleAssistantStream(type, payload) {
   }
   const followLatest = isFollowingLatest();
   if (!assistantStream.article) {
-    const previousScroll = stream.scrollTop;
     assistantStream.article = appendMessage("assistant", "Kerkov · Responding…", "");
     assistantStream.article.setAttribute("aria-busy", "true");
-    if (!followLatest) {
-      stream.scrollTop = previousScroll;
-      followingLatest = false;
-    }
   }
   const body = assistantStream.article.querySelector(".message-body");
   // Keep provider output inert, including HTML-looking text, and append only
@@ -511,27 +506,22 @@ function handleAssistantStream(type, payload) {
 }
 
 function completeAssistantMessage(payload) {
+  let article = null;
   if (payload.stream_id) {
     if (!assistantStream || assistantStream.id !== payload.stream_id) return;
-    const article = assistantStream.article;
-    if (article) {
-      const followLatest = isFollowingLatest();
-      article.querySelector(".message-body").replaceWith(messageBody(payload.message, payload.html));
-      article.querySelector(".message-label").textContent = "Kerkov";
-      article.removeAttribute("aria-busy");
-      if (payload.final) engagementPanel.training.attach(article, payload.turn_id);
-      if (followLatest) scrollToLatest();
-    } else {
-      const complete = appendMessage("assistant", "Kerkov", payload.message, payload.html);
-      if (payload.final) engagementPanel.training.attach(complete, payload.turn_id);
-      scrollToLatest();
-    }
+    article = assistantStream.article;
     assistantStream = null;
-    return;
   }
-  const article = appendMessage("assistant", "Kerkov", payload.message, payload.html);
+  const followLatest = isFollowingLatest();
+  if (article) {
+    article.querySelector(".message-body").replaceWith(messageBody(payload.message, payload.html));
+    article.querySelector(".message-label").textContent = "Kerkov";
+    article.removeAttribute("aria-busy");
+  } else {
+    article = appendMessage("assistant", "Kerkov", payload.message, payload.html);
+  }
   if (payload.final) engagementPanel.training.attach(article, payload.turn_id);
-  scrollToLatest();
+  if (followLatest) scrollToLatest();
 }
 
 function scrollToLatest() {
@@ -1267,6 +1257,7 @@ function handleSocketEvent(data) {
       syncControls();
       if (pendingSubmission.showInConversation) {
         appendMessage("user", "You", pendingSubmission.message);
+        scrollToLatest();
         if (!pendingSubmission.preserveDraft) {
           input.value = "";
           resizeInput();
@@ -1448,6 +1439,7 @@ function handleSocketEvent(data) {
 
   if (data.type === "command.unsupported") {
     appendMessage("assistant", "Kerkov", payload.detail || "Unknown command.");
+    scrollToLatest();
     return;
   }
 
