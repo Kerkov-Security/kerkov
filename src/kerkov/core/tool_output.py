@@ -19,6 +19,7 @@ TOOL_OUTPUT_MARKER = "Output:\n"
 EVICTED_HEAD_CHARS = 400
 EVICTED_TAIL_CHARS = 200
 METADATA_VALUE_MAX_CHARS = 800
+ERROR_SUMMARY_MAX_CHARS = 200
 TOOL_OUTPUT_MAX_CHARS = 6000
 TOOL_OUTPUT_HEAD_CHARS = 1500
 TOOL_OUTPUT_TAIL_CHARS = 500
@@ -133,6 +134,20 @@ def normalize_tool_output(
         lines_omitted=lines_omitted,
         elided_size=elided_size,
     )
+
+
+def history_error(error: Optional[str], output: str, preview: str) -> Optional[str]:
+    """Summarize an error that duplicates the output, as MCP failures do."""
+    if not error or error != output:
+        return error
+    if len(error) <= ERROR_SUMMARY_MAX_CHARS and error == preview:
+        return error
+
+    # Eviction keeps the header even for results below the initial clip limit.
+    first_line = error[:ERROR_SUMMARY_MAX_CHARS].splitlines()[0].strip()
+    if not first_line or first_line not in preview:
+        return "See tool output for error details."
+    return first_line + "…"
 
 
 def format_bytes(size: int) -> str:
