@@ -155,6 +155,44 @@ class WindowTest(unittest.TestCase):
 
         _run(_TranscriptApp(store), body)
 
+    def test_home_at_the_top_shows_the_newly_loaded_first_row(self):
+        store = TranscriptStore()
+        for n in range(REBUILD_ROWS + LOAD_BATCH):
+            store.add_user(f"m{n}")
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            transcript.scroll_home(animate=False)
+            await pilot.pause()
+            await pilot.press("home")
+            await pilot.pause()
+            self.assertEqual(transcript.first_index, 0)
+            self.assertEqual(transcript.scroll_y, 0)
+            self.assertTrue(transcript.children[0].region.overlaps(transcript.region))
+
+        _run(_TranscriptApp(store), body)
+
+    def test_rapid_page_up_reuses_the_anchor_until_layout_finishes(self):
+        store = TranscriptStore()
+        for n in range(REBUILD_ROWS + 2 * LOAD_BATCH):
+            store.add_user(f"m{n}")
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            transcript.scroll_home(animate=False)
+            await pilot.pause()
+            first = transcript.children[0]
+            top = first.region.y
+            page = transcript.scrollable_content_region.height
+            transcript.page_up()
+            transcript.action_page_up()
+            transcript._load_older_at_top()
+            await pilot.pause()
+            self.assertEqual(transcript.first_index, LOAD_BATCH)
+            self.assertEqual(first.region.y, top + 2 * page)
+
+        _run(_TranscriptApp(store), body)
+
     def test_page_up_from_partway_down_clamps_at_the_first_message(self):
         store = TranscriptStore()
 

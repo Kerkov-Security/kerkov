@@ -83,6 +83,7 @@ class Transcript(VerticalScroll):
         self.window = window
         self._widgets: dict[int, Widget] = {}
         self._first_index = 0
+        self._pending_restore: Optional[tuple[Widget, float]] = None
         self._unsubscribe: Optional[Callable[[], None]] = None
 
     # Lifecycle ------------------------------------------------------------
@@ -99,6 +100,7 @@ class Transcript(VerticalScroll):
             self._unsubscribe = None
 
     def _rebuild(self) -> None:
+        self._pending_restore = None
         self.remove_children()
         self._widgets.clear()
         rows = self.store.rows
@@ -189,11 +191,13 @@ class Transcript(VerticalScroll):
     def action_scroll_home(self) -> None:
         super().action_scroll_home()
         self._load_older_at_top()
+        # Home targets the new top, even if a Page Up is still being laid out.
+        self._pending_restore = None
 
     def page_up(self) -> None:
         """Move one page, including across a batch of older messages."""
         height = self.scrollable_content_region.height
-        if self._first_index and self.scroll_y < height:
+        if self._pending_restore or (self._first_index and self.scroll_y < height):
             self.load_older(scroll_up=height)
         else:
             self.scroll_page_up(animate=False)
@@ -204,6 +208,11 @@ class Transcript(VerticalScroll):
 
     def load_older(self, *, scroll_up: int = 0) -> int:
         """Mount the batch of rows before the first mounted one."""
+        if self._pending_restore is not None:
+            # Key repeat can arrive before the new first widget has a position.
+            first, offset = self._pending_restore
+            self._pending_restore = (first, offset + scroll_up)
+            return 0
         if self._first_index == 0:
             return 0
         start = max(0, self._first_index - LOAD_BATCH)
@@ -214,20 +223,26 @@ class Transcript(VerticalScroll):
             # Rows have variable heights. Measure the old first row after layout
             # so prepending a batch doesn't scroll the reader by the whole batch.
             offset = first.virtual_region.y - self.scroll_y + scroll_up
+            self._pending_restore = (first, offset)
             self.mount_all(widgets, before=first)
-            self.call_after_refresh(self._restore_position, first, offset)
+            self.call_after_refresh(self._restore_position)
         else:
             self.mount_all(widgets)
         self._first_index = start
         return len(widgets)
 
-    def _restore_position(self, first: Widget, offset: float) -> None:
+    def _restore_position(self) -> None:
+        if self._pending_restore is None:
+            return
+        first, offset = self._pending_restore
+        self._pending_restore = None
         if first.is_attached:
             self.scroll_to(
                 y=first.virtual_region.y - offset, animate=False, immediate=True
             )
 
     def jump_to_latest(self) -> None:
+        self._pending_restore = None
         self.scroll_end(animate=False)
         self.anchor()
 
