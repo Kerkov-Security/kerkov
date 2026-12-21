@@ -34,7 +34,7 @@ async def run_daybreak_command(
         )
     choice = parse_daybreak_choice(argument) if argument else None
 
-    catalog_loaded = True
+    catalog_loaded = None
     if choice in (None, DaybreakChoice.ON):
         # Always reloaded: approval can arrive while Kerkov is running.
         catalog_loaded = await _load_catalog(provider)
@@ -76,22 +76,27 @@ async def _load_catalog(provider: CodexProvider) -> bool:
     return True
 
 
-def _describe(provider: CodexProvider, catalog_loaded: bool) -> str:
+def _describe(provider: CodexProvider, catalog_loaded: Optional[bool]) -> str:
     if provider.daybreak is DaybreakChoice.OFF:
-        parts = ["Standard safeguards are requested for models that list them."]
+        parts = ["Requests require standard safeguards."]
+        if catalog_loaded and not provider.offers_standard_program():
+            parts.append(
+                f"Requests are blocked because the catalog does not list standard "
+                f"safeguards for {provider.model}."
+            )
     elif provider.daybreak is DaybreakChoice.AUTO:
-        parts = ["No access program is requested; OpenAI applies its default."]
+        parts = ["OpenAI applies its default because no access program is requested."]
     else:
         parts = []
-    if provider.daybreak is not DaybreakChoice.OFF:
+    if catalog_loaded is False:
+        parts.append("The Codex model list could not be loaded to check access.")
+    elif catalog_loaded and provider.daybreak is not DaybreakChoice.OFF:
         offered = provider.offered_daybreak_program()
         if offered is not None:
             verb = "Requesting" if provider.daybreak is DaybreakChoice.ON else "Offered"
             parts.append(f"{verb}: {program_label(offered)} for {provider.model}.")
-        elif catalog_loaded:
-            parts.append(provider.daybreak_unavailable_detail())
         else:
-            parts.append("The Codex model list could not be loaded to check access.")
+            parts.append(provider.daybreak_unavailable_detail())
     if provider.reported_access_program is not None:
         parts.append(
             "OpenAI reported "

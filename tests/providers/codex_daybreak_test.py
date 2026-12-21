@@ -123,8 +123,7 @@ class _Backend:
         (GENERAL, DaybreakChoice.ON, "daybreak_blue"),
         (CYBER, DaybreakChoice.ON, "daybreak_red"),
         (GENERAL, DaybreakChoice.OFF, "standard"),
-        (CYBER, DaybreakChoice.OFF, None),
-        ("gpt-5.5", DaybreakChoice.OFF, None),
+        (STANDARD_ONLY, DaybreakChoice.OFF, "standard"),
     ],
 )
 def test_request_carries_the_program_the_catalog_lists(model, choice, program):
@@ -133,7 +132,7 @@ def test_request_carries_the_program_the_catalog_lists(model, choice, program):
         asyncio.run(provider.complete([]))
         asyncio.run(provider.complete([]))
 
-    expected = {"cyber": program} if program else None
+    expected = {"cyber": program}
     assert [p.get("access_programs") for p in backend.payloads] == [expected] * 2
     backend.catalog_get.assert_called_once()
 
@@ -157,14 +156,27 @@ def test_on_fails_before_sending_when_the_model_has_no_tier(model):
     assert f"{CYBER} (Daybreak Red)" in str(caught.value)
 
 
-def test_unreadable_catalog_blocks_on_but_not_off():
+@pytest.mark.parametrize("choice", [DaybreakChoice.ON, DaybreakChoice.OFF])
+def test_unreadable_catalog_blocks_explicit_choices(choice):
     with _Backend(catalog_status=500) as backend:
         with pytest.raises(CodexAccessError, match="could not be loaded"):
-            asyncio.run(_create_provider(daybreak=DaybreakChoice.ON).complete([]))
+            asyncio.run(_create_provider(daybreak=choice).complete([]))
         assert backend.payloads == []
 
-        asyncio.run(_create_provider(daybreak=DaybreakChoice.OFF).complete([]))
-        assert "access_programs" not in backend.payloads[0]
+
+@pytest.mark.parametrize("model", [CYBER, "gpt-5.5", "unlisted"])
+def test_off_stays_selected_and_blocks_sending_without_standard(model):
+    provider = _create_provider(model)
+    manager = _create_manager(provider)
+    with _Backend() as backend:
+        asyncio.run(run_daybreak_command(manager, "off"))
+        backend.catalog_get.assert_not_called()
+        with pytest.raises(CodexAccessError, match="standard safeguards"):
+            asyncio.run(provider.complete([]))
+        assert backend.payloads == []
+        assert provider.daybreak is DaybreakChoice.OFF
+        status = asyncio.run(run_daybreak_command(manager, None))
+        assert "blocked" in status.detail
 
 
 @pytest.mark.parametrize(
@@ -207,7 +219,12 @@ def test_other_backend_errors_are_not_access_errors():
     ("echo", "reported"),
     [
         ({"access_programs": {"cyber": "daybreak_blue"}}, "daybreak_blue"),
+        ({"access_programs": {"cyber": "standard"}}, "standard"),
         ({"access_programs": None}, "standard"),
+        ({"access_programs": {}}, None),
+        ({"access_programs": []}, None),
+        ({"access_programs": {"cyber": 123}}, None),
+        ({"access_programs": {"cyber": " "}}, None),
         ({}, None),
     ],
 )
@@ -266,6 +283,26 @@ def test_bare_command_reports_without_changing():
     assert not reply.changed
     assert reply.title == "Daybreak: auto"
     assert f"not offered for {STANDARD_ONLY}" in reply.detail
+
+
+def test_failed_status_refresh_does_not_report_a_cached_offer():
+    provider = _create_provider()
+    with _Backend():
+        assert provider.validate_connection()
+    with _Backend(catalog_status=500):
+        reply = asyncio.run(run_daybreak_command(_create_manager(provider), None))
+    assert "could not be loaded" in reply.detail
+    assert "Offered" not in reply.detail
+
+
+def test_switch_to_auto_makes_no_claim_about_an_unchecked_catalog():
+    manager = _create_manager(_create_provider(daybreak=DaybreakChoice.OFF))
+    with _Backend() as backend:
+        reply = asyncio.run(run_daybreak_command(manager, "auto"))
+    backend.catalog_get.assert_not_called()
+    assert "OpenAI applies its default" in reply.detail
+    assert "offered" not in reply.detail.lower()
+    assert "could not be loaded" not in reply.detail
 
 
 @pytest.mark.parametrize(

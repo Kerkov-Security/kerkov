@@ -488,6 +488,9 @@ class CodexProvider(BaseLLMProvider):
         """The Daybreak program the loaded catalog lists for the current model."""
         return daybreak_program(self._offered_programs(self.model))
 
+    def offers_standard_program(self) -> bool:
+        return STANDARD_PROGRAM in self._offered_programs(self.model)
+
     def daybreak_unavailable_detail(self) -> str:
         """Why the current model cannot use Daybreak, and which models can."""
         detail = f"Daybreak is not offered for {self.model} on this account."
@@ -519,14 +522,17 @@ class CodexProvider(BaseLLMProvider):
                         "Daybreak is on, but the Codex model list could not be "
                         "loaded to confirm access. Retry, or run `/daybreak auto`."
                     ) from exc
-                self.logger.warning(
-                    "Codex catalog unavailable (%s); no access program is sent.",
-                    type(exc).__name__,
-                )
-                return None
+                raise CodexAccessError(
+                    "The Codex model list could not be loaded to confirm standard "
+                    "safeguards. No prompt was sent. Retry when the list is available."
+                ) from exc
         if choice is DaybreakChoice.OFF:
-            offered = self._offered_programs(self.model)
-            return STANDARD_PROGRAM if STANDARD_PROGRAM in offered else None
+            if not self.offers_standard_program():
+                raise CodexAccessError(
+                    f"The Codex catalog does not list standard safeguards for "
+                    f"{self.model}. No prompt was sent. Choose a model that lists them."
+                )
+            return STANDARD_PROGRAM
         program = self.offered_daybreak_program()
         if program is None:
             # Falling back would leave the operator believing Daybreak is active.
@@ -539,14 +545,15 @@ class CodexProvider(BaseLLMProvider):
         self, response: Dict[str, Any], requested: Optional[str]
     ) -> None:
         """Keep the program OpenAI says it applied; absence proves nothing."""
-        if "access_programs" not in response:
+        programs = response.get("access_programs")
+        applied = programs.get("cyber") if isinstance(programs, dict) else None
+        if "access_programs" in response and programs is None:
+            self.reported_access_program = STANDARD_PROGRAM
+        elif isinstance(applied, str) and applied.strip():
+            self.reported_access_program = applied
+        else:
             self.reported_access_program = None
             return
-        programs = response["access_programs"]
-        applied = programs.get("cyber") if isinstance(programs, dict) else None
-        self.reported_access_program = (
-            applied if isinstance(applied, str) else STANDARD_PROGRAM
-        )
         if requested is not None and self.reported_access_program != requested:
             self.logger.warning(
                 "Requested Codex access program '%s', but the response reports '%s'.",

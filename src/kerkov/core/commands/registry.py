@@ -297,10 +297,11 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "Daybreak reduces refusals on authorized security work for "
                 "accounts OpenAI has approved. `on` requests the tier your "
                 "account has for the current model: Blue, or Red for the "
-                "dedicated cyber models. `off` requests standard safeguards. "
-                "`auto` sends nothing and leaves the default to OpenAI. With no "
+                "dedicated cyber models. `off` blocks prompts unless the model "
+                "catalog lists standard safeguards for the model. "
+                "`auto` leaves the choice to OpenAI. With no "
                 "argument, shows the setting and what the account offers. The "
-                "choice lasts for this session; set CODEX_DAYBREAK to keep it."
+                "choice lasts for this session. Set CODEX_DAYBREAK to keep it."
             ),
             examples=["/daybreak", "/daybreak on", "/daybreak off"],
             related=["/provider", "/model"],

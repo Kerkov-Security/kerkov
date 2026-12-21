@@ -64,9 +64,12 @@ your organization is approved for it. If the model has no Daybreak tier on your
 account, Kerkov says which models do and leaves the setting unchanged. The
 default Codex model may be one that needs Red approval.
 
-`off` requests standard safeguards where the model lists them. `auto`, the
-default, sends no request and leaves the choice to OpenAI. The setting lasts for
-the session and applies to new requests and agents; set
+`off` requires standard safeguards. You can select it offline. Kerkov sends
+your prompt only if the Codex catalog lists standard safeguards for the model.
+If the catalog is unavailable or the model lacks that information, the request
+stops and `off` stays selected. The default, `auto`, leaves the choice to OpenAI.
+
+The setting lasts for the session and applies to new requests and agents. Set
 [`CODEX_DAYBREAK`](../reference/configuration.md#codex-oauth) to keep it. While it is `on`, a
 request to a model without a Daybreak tier fails instead of running without it.
 This includes models that `/model auto` picks for agents.

@@ -29,8 +29,8 @@ class DaybreakChoice(str, Enum):
 
 DAYBREAK_DESCRIPTIONS: Dict[DaybreakChoice, str] = {
     DaybreakChoice.ON: "Request the Daybreak tier your account has for the model.",
-    DaybreakChoice.OFF: "Request standard safeguards.",
-    DaybreakChoice.AUTO: "Send no request; OpenAI applies its default.",
+    DaybreakChoice.OFF: "Require the model to list standard safeguards before sending.",
+    DaybreakChoice.AUTO: "Leave the choice to OpenAI.",
 }
 
 
