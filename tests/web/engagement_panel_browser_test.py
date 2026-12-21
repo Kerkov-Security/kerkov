@@ -182,6 +182,40 @@ def test_load_more_reloads_changed_pages_without_duplicate_sessions(dashboard):
     expect(page.locator("#engagement-more")).to_be_hidden()
 
 
+def test_reloading_pages_keeps_a_selection_on_a_later_page(dashboard):
+    page = dashboard
+    more = page.locator("#engagement-more")
+    listing(page, [row("a"), row("b")], next_offset=2)
+    more.click()
+    listing(page, [row("c"), row("d")], previous_id="b", next_offset=4)
+    selected = page.locator('[data-engagement-id="c"]')
+    selected.click()
+    more.click()
+    listing(page, [row("d")], previous_id="c")
+    listing(page, [row("e"), row("a")], next_offset=2)
+    listing(page, [row("b"), row("c")], previous_id="a", next_offset=4)
+    listing(page, [row("d")], previous_id="c")
+    expect(selected).to_have_attribute("aria-pressed", "true")
+    page.locator("#engagement-resume").click()
+    assert last_request(page, "engagement.resume")["engagement_id"] == "c"
+
+
+def test_load_more_keeps_keyboard_focus_and_ignores_repeated_enter(dashboard):
+    page = dashboard
+    listing(page, [row("a")], next_offset=1)
+    more = page.locator("#engagement-more")
+    more.focus()
+    page.keyboard.press("Enter")
+    expect(more).to_be_focused()
+    page.keyboard.press("Enter")
+    assert [req["offset"] for req in sent(page, "engagement.list")].count(1) == 1
+    listing(page, [row("b")], previous_id="a", next_offset=2)
+    expect(more).to_be_focused()
+    page.keyboard.press("Enter")
+    listing(page, [row("c")], previous_id="b")
+    expect(page.locator('[data-engagement-id="c"]')).to_be_focused()
+
+
 def test_repeated_page_changes_stop_at_the_first_page(dashboard):
     page = dashboard
     more = page.locator("#engagement-more")

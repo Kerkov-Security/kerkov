@@ -23,11 +23,12 @@ class EngagementPanel {
     this.switching = false;
     this.pending = new Map();
     this.listRequest = null;
-    this.reloadThrough = null;
+    this.replay = null;
     this.search.addEventListener('input', () => {
       clearTimeout(this.searchTimer);
       // Invalidate the previous result immediately, before the debounce expires.
       this.listRequest = null;
+      this.replay = null;
       this.selected = null;
       this.rows = [];
       this.nextOffset = null;
@@ -35,7 +36,9 @@ class EngagementPanel {
       this.searchTimer = setTimeout(() => this.refresh(), 200);
     });
     this.refreshButton.addEventListener('click', () => this.refresh());
-    this.moreButton.addEventListener('click', () => this.refresh(this.nextOffset));
+    this.moreButton.addEventListener('click', () => {
+      if (!this.pending.has(this.listRequest)) this.refresh(this.nextOffset);
+    });
     this.newButton.addEventListener('click', () => this.navigate('new'));
   }
 
@@ -67,10 +70,10 @@ class EngagementPanel {
     return id;
   }
 
-  refresh(offset = 0, reloadThrough = null) {
+  refresh(offset = 0, replay = null) {
     if (!this.connected || this.switching || offset === null) return;
     this.status.textContent = 'Loading saved engagements…';
-    this.reloadThrough = reloadThrough;
+    this.replay = replay;
     this.listRequest = this.request('list', { query: this.search.value, offset });
     this.updateControls();
   }
@@ -110,6 +113,7 @@ class EngagementPanel {
       for (const { timer } of this.pending.values()) clearTimeout(timer);
       this.pending.clear();
       this.listRequest = null;
+      this.replay = null;
       this.mutationId = null;
       this.historyRequest = null;
       this.switching = false;
@@ -131,7 +135,9 @@ class EngagementPanel {
     }
     this.refreshButton.disabled = !this.connected || this.switching;
     this.search.disabled = !this.connected || this.switching;
-    this.moreButton.disabled = !this.connected || this.switching || this.pending.has(this.listRequest);
+    this.moreButton.disabled = !this.connected || this.switching;
+    // A native disabled button loses keyboard focus while the next page loads.
+    this.moreButton.setAttribute('aria-disabled', String(this.moreButton.disabled || this.pending.has(this.listRequest)));
     this.root.setAttribute('aria-busy', String(this.switching));
   }
 
@@ -158,25 +164,36 @@ class EngagementPanel {
     }
     if (type === 'engagement.list') {
       if (payload.request_id !== this.listRequest || this.switching || payload.query !== this.search.value) return;
+      const previous = this.replay?.rows ?? this.rows;
       if (payload.offset) {
-        const seen = new Set(this.rows.map(row => row.id));
-        if (payload.previous_id !== this.rows.at(-1)?.id ||
+        const seen = new Set(previous.map(row => row.id));
+        if (payload.previous_id !== previous.at(-1)?.id ||
             payload.engagements.some(row => seen.has(row.id))) {
           // Replay the requested pages once. If the list moves again, stop at page one.
-          this.refresh(0, this.reloadThrough === null ? payload.offset : null);
+          this.refresh(0, this.replay ? null : { through: payload.offset, rows: [] });
           return;
         }
       }
+      // Keep the current rows and selection visible until the whole replay arrives.
+      const rows = payload.offset ? [...previous, ...payload.engagements] : payload.engagements;
+      if (this.replay && payload.next_offset !== null && payload.next_offset <= this.replay.through) {
+        this.refresh(payload.next_offset, { through: this.replay.through, rows });
+        return;
+      }
+      this.replay = null;
+      const focusNext = document.activeElement === this.moreButton && payload.next_offset === null;
+      const firstNew = this.rows.length;
       this.contextId = payload.context_id;
       this.activeId = payload.active_id;
       this.nextOffset = payload.next_offset;
-      this.rows = payload.offset ? [...this.rows, ...payload.engagements] : payload.engagements;
+      this.rows = rows;
       this.selected = this.rows.find((row) => row.id === this.selected?.id) || null;
       this.status.textContent = this.rows.length ? `${this.rows.length} saved engagement${this.rows.length === 1 ? '' : 's'}`
         : this.search.value.trim() ? 'No matching engagements.' : 'No saved engagements yet. Start a conversation to create one.';
       this.render();
-      if (this.reloadThrough !== null && this.nextOffset !== null && this.nextOffset <= this.reloadThrough) {
-        this.refresh(this.nextOffset, this.reloadThrough);
+      if (focusNext) {
+        const items = this.list.querySelectorAll('.engagement-item');
+        (items[firstNew] || items[items.length - 1] || this.refreshButton).focus();
       }
     } else if (type === 'engagement.resumed' || type === 'engagement.started') {
       if (payload.request_id !== this.mutationId) return;
