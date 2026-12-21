@@ -190,10 +190,12 @@ tool-execution loop with operator approval.
 - `provider.complete(on_delta=...)` must return the same final `LLMResponse` as
   non-streaming completion. Only sinks with `supports_streaming` receive deltas;
   agents remain non-streaming. Preserve SSE reassembly in `openai_stream.py`.
-- An interrupted or failed stream keeps its visible text as a persisted
-  `Message(role="assistant", partial=True)`. A stream that ends without its
-  completion signal (`[DONE]`/`finish_reason`, Ollama `done`) raises
-  `IncompleteStreamError`; never return the fragment as a finished answer.
+- Persist incomplete assistant replies with `partial=True` and exclude them
+  from feedback. This covers interrupted or failed streams and direct replies
+  that reach the provider's output limit. A provider can signal completion
+  with `finish_reason="length"` or `max_tokens` and report usage for a partial
+  reply. Preserve that usage. A stream that ends without its completion signal
+  (`[DONE]`/`finish_reason`, Ollama `done`) still raises `IncompleteStreamError`.
 
 ## Agents and delegation
 

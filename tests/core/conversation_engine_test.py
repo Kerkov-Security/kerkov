@@ -159,6 +159,40 @@ def _make_session(
 
 
 class FinalResponseTest(unittest.TestCase):
+    def test_empty_output_limit_warns_without_recording_a_fake_answer(self):
+        provider = _make_provider(
+            [LLMResponse(content="", model="test", output_limit_reached=True)]
+        )
+        sink = _RecordingSink()
+        session = _make_session(provider, output=sink)
+        _run(ConversationEngine().run_loop(session))
+        assert not session.history
+        assert not sink.final_calls
+        assert "output token limit" in sink.warning_calls[-1]
+
+    def test_output_limit_keeps_the_partial_answer_and_raw_blocks_once(self):
+        text = "Let me check this."
+        raw = [{"role": "assistant", "content": text}]
+        provider = _make_provider(
+            [
+                LLMResponse(
+                    content=text,
+                    model="test",
+                    output_limit_reached=True,
+                    raw_response={"output": raw},
+                )
+            ]
+        )
+        sink = _RecordingSink()
+        session = _make_session(provider, output=sink, retry_deferred_execution=True)
+        _run(ConversationEngine().run_loop(session))
+        [message] = session.history
+        assert message.partial and message.content == text
+        assert message.raw_blocks == raw
+        assert not sink.final_calls
+        assert "output token limit" in sink.warning_calls[-1]
+        provider.complete.assert_awaited_once()
+
     def test_empty_response_warns_without_recording_a_fake_answer(self):
         provider = _make_provider([LLMResponse(content="", model="test")])
         sink = _RecordingSink()

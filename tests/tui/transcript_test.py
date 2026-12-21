@@ -374,6 +374,25 @@ class StatusLineTest(unittest.TestCase):
 
 
 class InterruptNoticeTest(unittest.TestCase):
+    def test_partial_reply_has_a_neutral_label_live_and_after_rebuild(self):
+        store = TranscriptStore()
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            sink = TuiOutputSink(store)
+            sink.partial_response("January and")
+            await pilot.pause()
+            note = transcript.query_one(".assistant-note")
+            self.assertTrue(note.display)
+            self.assertEqual(str(note.render()), "incomplete")
+            store.replace_rows(store.rows)
+            await pilot.pause()
+            note = transcript.query_one(".assistant-note")
+            self.assertTrue(note.display)
+            self.assertEqual(str(note.render()), "incomplete")
+
+        _run(_TranscriptApp(store), body)
+
     def test_an_interrupted_stream_is_not_announced_twice(self):
         store = TranscriptStore()
         sink = TuiOutputSink(store)

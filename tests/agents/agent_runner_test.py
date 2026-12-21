@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -529,6 +530,30 @@ class StuckPathsTest(unittest.TestCase):
 
         self.assertEqual(report.status, "stuck")
         self.assertEqual(provider.complete.await_count, 2)
+
+    def test_output_limited_text_without_a_report_is_recorded_as_partial(self):
+        answer = "The first two months are January and"
+        provider = _provider(
+            [LLMResponse(content=answer, model="test", output_limit_reached=True)]
+        )
+        with tempfile.TemporaryDirectory() as d:
+            store = EngagementStore(store_dir=Path(d) / "engagements")
+            runner = AgentRunner(
+                profile=_profile(),
+                instruction="Name the first two months of the year.",
+                provider=provider,
+                tools=[],
+                engagement_store=store,
+                run_workspace=Path(d) / "workspace",
+            )
+            report = _run(runner.run())
+            self.assertEqual(report.status, "partial")
+            self.assertEqual(report.findings, answer)
+            usage = store.store_dir / "usage" / f"{report.engagement_id}.jsonl"
+            outcome = json.loads(usage.read_text().splitlines()[-1])
+            self.assertEqual(outcome["type"], "run_outcome")
+            self.assertEqual(outcome["status"], "partial")
+            self.assertEqual(outcome["report_status"], "partial")
 
     def test_final_text_without_report_becomes_completed(self):
         provider = _provider([LLMResponse(content="here is the answer", model="test")])

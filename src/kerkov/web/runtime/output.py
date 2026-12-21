@@ -16,6 +16,10 @@ from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.markdown_html import render_markdown
 
 _RICH_TAG_RE = re.compile(r"\[/?[^\]]+\]")
+_OUTPUT_LIMIT_NOTE = (
+    '<p class="message-note">[Incomplete response] '
+    "The provider reached its output token limit.</p>"
+)
 
 
 def _plain(label: str) -> str:
@@ -112,10 +116,15 @@ class WebOutputSink(OutputSink):
     def assistant_text(self, content: str) -> None:
         self._assistant_message(content, final=False)
 
+    def partial_response(self, content: str) -> None:
+        self._assistant_message(content, final=False, partial=True)
+
     def final(self, content: str) -> None:
         self._assistant_message(content, final=True)
 
-    def _assistant_message(self, content: str, *, final: bool) -> None:
+    def _assistant_message(
+        self, content: str, *, final: bool, partial: bool = False
+    ) -> None:
         # The completed provider text is authoritative, even if a provider
         # supplied no deltas or its final text differs from the preview.
         payload: dict[str, Any] = {
@@ -123,6 +132,9 @@ class WebOutputSink(OutputSink):
             "html": render_markdown(content),
             "final": final,
         }
+        if partial:
+            payload["partial"] = True
+            payload["html"] += _OUTPUT_LIMIT_NOTE
         if self._stream_id is not None:
             payload["stream_id"] = self._stream_id
         if final and self.feedback_turn_id:

@@ -6,7 +6,11 @@ import contextlib
 from typing import Any, Callable, ContextManager, Iterator, Optional
 
 from kerkov.context.token_tracker import TokenSnapshot
-from kerkov.core.conversation_engine import INTERRUPTED_NOTICE, OutputSink
+from kerkov.core.conversation_engine import (
+    INTERRUPTED_NOTICE,
+    OUTPUT_LIMIT_NOTICE,
+    OutputSink,
+)
 from kerkov.models.basic_models import TokenUsage
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tui.runtime.console import markup_text
@@ -79,7 +83,7 @@ class TuiOutputSink(OutputSink):
 
     def info(self, msg: str) -> None:
         if msg == INTERRUPTED_NOTICE and self._store.reply_unfinished:
-            # The streamed reply's own row is marked interrupted.
+            # The streamed reply's own row is marked incomplete.
             return
         if msg.strip():
             self._store.add_notice(markup_text(msg, "dim"), level="info")
@@ -99,6 +103,10 @@ class TuiOutputSink(OutputSink):
 
     def assistant_text(self, content: str) -> None:
         self._store.assistant_message(content)
+
+    def partial_response(self, content: str) -> None:
+        self._store.assistant_message(content, partial=True)
+        self.warning(OUTPUT_LIMIT_NOTICE)
 
     def final(self, content: str) -> None:
         self._store.assistant_message(content)

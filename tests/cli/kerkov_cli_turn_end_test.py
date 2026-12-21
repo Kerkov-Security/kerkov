@@ -27,6 +27,14 @@ def test_empty_turn_with_no_agents_is_flagged() -> None:
     assert "no text" in cli.output_sink.info.call_args.args[0]
 
 
+def test_empty_output_limit_already_has_an_incomplete_reply_warning() -> None:
+    cli = _create_mock_cli([])
+    cli._announce_turn_end(
+        LLMResponse(content="", model="m", output_limit_reached=True)
+    )
+    cli.output_sink.info.assert_not_called()
+
+
 def test_turn_with_visible_text_says_nothing() -> None:
     cli = _create_mock_cli([])
 

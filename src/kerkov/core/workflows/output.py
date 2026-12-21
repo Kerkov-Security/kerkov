@@ -46,6 +46,9 @@ class WorkflowOutput(OutputSink):
     def assistant_text(self, content: str) -> None:
         self.inner.assistant_text(content)
 
+    def partial_response(self, content: str) -> None:
+        self.inner.partial_response(content)
+
     def final(self, content: str) -> None:
         self.inner.final(content)
 

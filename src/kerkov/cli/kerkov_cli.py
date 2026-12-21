@@ -1072,6 +1072,7 @@ Type `/help` for commands · `/q` to exit
         running = self.agent_supervisor.active()
         no_text = (
             last_response is not None
+            and not last_response.output_limit_reached
             and not (last_response.content or "").strip()
             and not last_response.tool_calls
         )

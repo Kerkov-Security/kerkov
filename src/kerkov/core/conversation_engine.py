@@ -93,6 +93,9 @@ _T = TypeVar("_T")
 logger = get_logger("ConversationEngine")
 
 INTERRUPTED_NOTICE = "Interrupted by user"
+OUTPUT_LIMIT_NOTICE = (
+    "The provider reached its output token limit. The reply is incomplete."
+)
 KB_INGEST_SKIP_TOOLS = frozenset({"recall"})
 KB_CLIP_EXEMPT_TOOLS = frozenset({"read_url"})
 CONNECTION_OBSERVATION_TOOLS = frozenset(
@@ -427,6 +430,11 @@ class OutputSink(ABC):
     def assistant_text(self, content: str) -> None:
         """Intermediate assistant text emitted alongside tool calls."""
         pass
+
+    def partial_response(self, content: str) -> None:
+        """Show the partial text and explain why the reply ended early."""
+        self.assistant_text(content)
+        self.warning(OUTPUT_LIMIT_NOTICE)
 
     @abstractmethod
     def final(self, content: str) -> None:
@@ -963,7 +971,8 @@ class ConversationEngine:
 
                 if response.content:
                     if (
-                        session.retry_deferred_execution
+                        not response.output_limit_reached
+                        and session.retry_deferred_execution
                         and not non_interactive_retry_used
                         and looks_like_deferred_execution(response.content)
                     ):
@@ -990,17 +999,23 @@ class ConversationEngine:
                             role="assistant",
                             content=response.content,
                             raw_blocks=extract_raw_blocks(response.raw_response),
+                            partial=response.output_limit_reached,
                         ),
                     )
                     self._update_engagement_summary(session)
-                    session.output.final(response.content)
+                    if response.output_limit_reached:
+                        session.output.partial_response(response.content)
+                    else:
+                        session.output.final(response.content)
+                        finished = True
                     await self._check_compaction(session)
                     report_usage(response.usage)
                     session.output.info("")
-                    finished = True
                 else:
                     session.output.warning(
-                        "The provider returned no answer or tool calls. "
+                        OUTPUT_LIMIT_NOTICE
+                        if response.output_limit_reached
+                        else "The provider returned no answer or tool calls. "
                         "Retry the message or choose another model."
                     )
                     report_usage(response.usage)
