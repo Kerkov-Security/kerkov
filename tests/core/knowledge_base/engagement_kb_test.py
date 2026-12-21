@@ -288,6 +288,20 @@ class MatchQueryTest(unittest.TestCase):
     def test_dotted_forms_survive_as_a_single_phrase(self):
         self.assertEqual(build_match_query("10.0.0.5"), '"10.0.0.5"')
 
+    def test_unicode_letters_and_digits_are_kept_whole(self):
+        self.assertEqual(
+            build_match_query("東京支店 café ٣"), '"東京支店" AND "café" AND "٣"'
+        )
+
+    def test_combining_marks_stay_inside_their_term(self):
+        for term in ("हिन्दी", "cafe\u0301"):
+            with self.subTest(term=term):
+                self.assertEqual(build_match_query(term), f'"{term}"')
+
+    def test_terms_without_a_letter_or_digit_are_dropped(self):
+        # Quoted, a lone mark is an empty phrase, which no row matches.
+        self.assertEqual(build_match_query("smb \u0301 -- _"), '"smb"')
+
     def test_returns_none_when_there_is_nothing_to_search_for(self):
         self.assertIsNone(build_match_query("!!! ???"))
         self.assertIsNone(build_match_query(""))

@@ -40,6 +40,11 @@ results are looser: `10.0.0.5 smb` can return SMB output for a different host. W
 the fallback fires, the output opens with a notice saying no artifact matched every
 term, and metadata `match` is `any_term` instead of `all_terms`.
 
+A term is a run of letters, digits and combining marks in any script, joined by
+`_ . : / @ -`, so `10.0.0.5`, `/etc/passwd`, `café` and `東京支店` each stay one
+term; other punctuation separates terms. Text written without spaces matches whole
+runs only: `東京` does not find `東京支店`.
+
 ### `source` matches the target too
 
 `source` is checked against both the tool name and the artifact's title, and the

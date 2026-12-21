@@ -16,9 +16,9 @@ the keyword hits when enabled.
 
 import asyncio
 import json
-import re
 import sqlite3
 import threading
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -69,9 +69,10 @@ logger = get_logger("EngagementKB")
 SCHEMA_VERSION = 8
 _LAB_PROVIDERS = {"vulhub": "docker", "vulnhub": "virtualbox"}
 
-# Keeps IPs, ports, paths, hashes and CVE ids intact as phrase queries; drops
-# the punctuation that would otherwise be read as FTS5 operator syntax.
-_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_.:/@-]+")
+# Keeps IPs, ports, paths, hashes and CVE ids intact as phrase queries; other
+# punctuation and symbols separate terms, dropping what FTS5 would otherwise
+# read as operator syntax.
+_TERM_JOINERS = frozenset("_.:/@-")
 
 # A spawn chain is bounded by AGENT_MAX_DEPTH, but the walk is defensive: a
 # hand-edited or corrupted metadata header must not hang the CLI.
@@ -385,6 +386,23 @@ def _source_filter(source: str) -> Tuple[str, List[Any]]:
     )
 
 
+def _query_terms(raw: str) -> List[str]:
+    """Split free text into terms of Unicode letters, marks, digits and joiners.
+
+    These are what the default unicode61 tokenizer indexes, so `東京支店`,
+    `café` and `हिन्दी` survive whole. A term without a letter or digit is
+    dropped: quoted, it becomes an empty phrase, which no row matches.
+    """
+    kept = "".join(
+        ch if ch in _TERM_JOINERS or _major_category(ch) in "LMN" else " " for ch in raw
+    )
+    return [t for t in kept.split() if any(_major_category(ch) in "LN" for ch in t)]
+
+
+def _major_category(ch: str) -> str:
+    return unicodedata.category(ch)[0]
+
+
 def build_match_query(raw: str, operator: str = "AND") -> Optional[str]:
     """Turn a free-text query into a safe FTS5 MATCH expression.
 
@@ -394,7 +412,7 @@ def build_match_query(raw: str, operator: str = "AND") -> Optional[str]:
     as a phrase instead, which both neutralizes the syntax and keeps dotted
     forms like `10.0.0.5` matching as a unit under the default tokenizer.
     """
-    tokens = [t for t in _TOKEN_PATTERN.findall(raw) if t.strip("._:/@-")]
+    tokens = _query_terms(raw)
     if not tokens:
         return None
     quoted = ['"' + t.replace('"', '""') + '"' for t in tokens]
