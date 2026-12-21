@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from prompt_toolkit.formatted_text import to_formatted_text
 
+from kerkov.cli.custom_endpoint_setup import TYPE_MODEL_ID
 from kerkov.cli.messages.models_message import ModelsMessage
 from kerkov.providers.model_catalog import ModelCatalogError
 
@@ -67,7 +68,23 @@ class ModelsMessageTest(unittest.TestCase):
         )
         self.assertEqual(choose_call.kwargs["default"], "openrouter/auto")
         self.assertIn("auto", options)
+        self.assertNotIn(TYPE_MODEL_ID, options)
         self.assertTrue(_printed_contains(cli, "Agent model routing: manual"))
+
+    def test_listed_model_named_auto_is_distinct_from_the_routing_option(self) -> None:
+        cli = _create_mock_cli()
+        cli.provder_manager.provider.list_models.return_value = ["auto"]
+        cli.provder_manager.agent_routing_enabled = True
+        cli.input_manager.choose.return_value = "auto"
+
+        _run(ModelsMessage().execute(cli))
+
+        picker = cli.input_manager.choose.await_args
+        self.assertEqual(len(dict(picker.args[1])), 2)
+        self.assertNotEqual(picker.kwargs["default"], "auto")
+        cli.provder_manager.provider.set_model.assert_called_once_with("auto")
+        cli.provder_manager.disable_agent_routing.assert_called_once_with()
+        cli.provder_manager.enable_agent_routing.assert_not_called()
 
     def test_auto_is_the_default_selection_when_routing_is_enabled(self):
         cli = _create_mock_cli()

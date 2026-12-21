@@ -21,6 +21,7 @@ from kerkov.cli.custom_endpoint_setup import (
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.credentials_message import CredentialsMessage
 from kerkov.cli.messages.logout_message import LogoutMessage
+from kerkov.cli.messages.model_info_message import ModelInfoMessage
 from kerkov.cli.messages.switch_model_message import SwitchModelMessage
 from kerkov.core import config_manager
 from kerkov.core.config_manager import USER_SETTINGS_FILE_ENV_VAR, ConfigManager
@@ -547,6 +548,62 @@ def test_credential_commands_count_the_environment_key_only_for_its_origin(
     assert listed in output.getvalue()
     still_supplied = "CUSTOM_API_KEY is still supplied" in output.getvalue()
     assert still_supplied == bool(environment)
+
+
+@pytest.mark.parametrize(
+    "catalog, model", [(None, "unlisted"), ([], "auto"), ([{"id": "listed"}], "other")]
+)
+def test_model_picker_checks_a_typed_id_without_resending_history(
+    catalog: Optional[List[Dict[str, str]]], model: str, user_settings_path: Path
+) -> None:
+    answers = _Answers(TYPE_MODEL_ID, "bad id", model)
+    cli, output = _create_cli(answers)
+    provider = OpenAICompatibleProvider(
+        "",
+        _URL,
+        "current",
+        provider_name="custom",
+        unverified_endpoint=True,
+        context_tokens=8192,
+    )
+    cli.provder_manager.set_provider(provider)
+    cli.provder_manager.agent_routing_enabled = True
+    requests: List[httpx.Request] = []
+    models = (
+        httpx.Response(404)
+        if catalog is None
+        else httpx.Response(200, json={"data": catalog})
+    )
+    with _serve(_server(models), requests):
+        asyncio.run(ModelInfoMessage().execute(cli))
+
+    assert TYPE_MODEL_ID in answers.options[0]
+    assert "without spaces" in output.getvalue()
+    assert [r.method for r in requests] == ["GET", "POST"]
+    check = json.loads(requests[1].content)
+    assert check["model"] == provider.model == model
+    assert check["messages"] == [{"role": "user", "content": "Hi"}]
+    assert asyncio.run(provider.get_max_context_tokens()) == 8192
+    assert not cli.provder_manager.agent_routing_enabled
+    assert not user_settings_path.exists()
+    cli._reconfigure_context_for_provider.assert_awaited_once()
+
+
+def test_model_picker_leaves_the_active_model_alone_on_rejection() -> None:
+    cli, output = _create_cli(_Answers(TYPE_MODEL_ID, "unknown"))
+    provider = OpenAICompatibleProvider(
+        "", _URL, "current", provider_name="custom", unverified_endpoint=True
+    )
+    cli.provder_manager.set_provider(provider)
+    cli.provder_manager.agent_routing_enabled = True
+    failure = httpx.Response(404, text="not for display")
+    with _serve(_server(httpx.Response(404), failure)):
+        asyncio.run(ModelInfoMessage().execute(cli))
+    assert "HTTP 404" in output.getvalue()
+    assert "not for display" not in output.getvalue()
+    assert provider.model == "current"
+    assert cli.provder_manager.agent_routing_enabled
+    cli._reconfigure_context_for_provider.assert_not_awaited()
 
 
 def test_a_direct_model_switch_keeps_the_catalog_window_from_setup() -> None:

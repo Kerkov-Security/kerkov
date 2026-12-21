@@ -25,7 +25,7 @@ from kerkov.providers.openai_compatible import (
     OpenAICompatibleProvider,
 )
 
-TYPE_MODEL_ID = "__type_model_id__"
+TYPE_MODEL_ID = "Type a model ID…"
 
 
 @dataclass(frozen=True)
@@ -66,6 +66,18 @@ def parse_token_count(value: str) -> Optional[int]:
     if not (digits.isascii() and digits.isdigit()):
         return None
     return int(digits) or None
+
+
+async def prompt_model_id(
+    input_manager: InputManager, console: Console, *, default: str = ""
+) -> str:
+    """Read a model ID for an endpoint with a missing or incomplete catalog."""
+    while True:
+        value = await input_manager.get_text("<b>Model ID:</b> ", default=default)
+        model = value.strip()
+        if model and model.isprintable() and not any(c.isspace() for c in model):
+            return model
+        console.print("[yellow]Enter a model ID without spaces.[/yellow]")
 
 
 class CustomEndpointSetup:
@@ -181,7 +193,7 @@ class CustomEndpointSetup:
         if models:
             options: List[Tuple[str, AnyFormattedText]] = [
                 *((model, model) for model in models),
-                (TYPE_MODEL_ID, "Type a model ID…"),
+                (TYPE_MODEL_ID, TYPE_MODEL_ID),
             ]
             selected = await self._input.choose(
                 "Select a model",
@@ -192,12 +204,7 @@ class CustomEndpointSetup:
                 raise KeyboardInterrupt
             if selected != TYPE_MODEL_ID:
                 return selected
-        while True:
-            value = await self._input.get_text("<b>Model ID:</b> ", default=saved or "")
-            model = value.strip()
-            if model and not any(character.isspace() for character in model):
-                return model
-            self._console.print("[yellow]Enter a model ID without spaces.[/yellow]")
+        return await prompt_model_id(self._input, self._console, default=saved or "")
 
     async def _ask_context_tokens(self, suggested: Optional[int]) -> int:
         self._console.print(

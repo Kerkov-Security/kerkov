@@ -11,8 +11,9 @@ from textual.widgets import OptionList
 
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.models.basic_models import LLMResponse, Message
+from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 from kerkov.tui.app import KerkovTui
-from kerkov.tui.dialogs import SelectDialog
+from kerkov.tui.dialogs import SelectDialog, TextPromptDialog
 from kerkov.tui.dialogs.help import HelpDialog
 from kerkov.tui.dialogs.info import InfoDialog, WaitDialog
 from kerkov.tui.runtime.console import TuiConsole
@@ -126,6 +127,39 @@ class PickerTest(unittest.TestCase):
             notices = " ".join(_notice_texts(app))
             self.assertIn("Early draft", notices)
             self.assertIn("Read-only", notices)
+
+        _run(body)
+
+    def test_custom_model_entry_can_be_cancelled_or_confirmed(self) -> None:
+        async def body(app, host, pilot, engagement_id) -> None:
+            provider = OpenAICompatibleProvider(
+                "",
+                "http://localhost:8000/v1",
+                "first",
+                provider_name="custom",
+                context_tokens=8192,
+                unverified_endpoint=True,
+            )
+            host.provder_manager.set_provider(provider)
+            with (
+                patch.object(provider, "list_models", return_value=["first"]),
+                patch.object(OpenAICompatibleProvider, "check_model") as check,
+            ):
+                for cancel in (True, False):
+                    await pilot.press(*"/model", "enter")
+                    await _wait_for_screen(app, pilot, SelectDialog)
+                    await pilot.press(*"type", "enter")
+                    await _wait_for_screen(app, pilot, TextPromptDialog)
+                    await pilot.press(*"second", "escape" if cancel else "enter")
+                    await _wait_idle(app, pilot)
+                    if cancel:
+                        check.assert_not_called()
+                        self.assertEqual(provider.model, "first")
+                check.assert_called_once()
+                self.assertEqual(
+                    host.model_identity(), ("Custom (localhost:8000)", "second")
+                )
+                self.assertEqual(host.conversation_history, [])
 
         _run(body)
 
