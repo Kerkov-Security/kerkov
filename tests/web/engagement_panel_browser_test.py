@@ -320,7 +320,7 @@ def test_resumed_history_renders_markdown_with_plain_notes(dashboard):
     expect(answer.locator(".markdown h2")).to_have_text("Findings")
     expect(answer.locator(".message-note")).to_have_text(
         "[Preview clipped. The full message remains in the saved engagement.]\n"
-        "[Interrupted response]"
+        "[Incomplete response]"
     )
     expect(page.locator(".message.user .message-body")).to_have_text("**scan** it")
 

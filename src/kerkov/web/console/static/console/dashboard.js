@@ -251,7 +251,7 @@ function renderSavedHistory(payload, prepend = false) {
     }
     const notes = [
       message.truncated && "[Preview clipped. The full message remains in the saved engagement.]",
-      message.partial && "[Interrupted response]",
+      message.partial && "[Incomplete response]",
     ].filter(Boolean);
     if (notes.length) {
       const note = document.createElement("p");

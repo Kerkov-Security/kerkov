@@ -79,7 +79,7 @@ class TuiOutputSink(OutputSink):
 
     def info(self, msg: str) -> None:
         if msg == INTERRUPTED_NOTICE and self._store.reply_unfinished:
-            # The streamed reply's own row is marked interrupted.
+            # The streamed reply's own row is marked incomplete.
             return
         if msg.strip():
             self._store.add_notice(markup_text(msg, "dim"), level="info")

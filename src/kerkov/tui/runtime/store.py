@@ -58,7 +58,7 @@ class UserRow(Row):
 class AssistantRow(Row):
     text: str = ""
     streaming: bool = False
-    # An interrupted stream keeps what was shown, as the engine keeps it.
+    # Match the transcript when a stream or output limit cuts the reply short.
     partial: bool = False
     kind: ClassVar[str] = "assistant"
 
