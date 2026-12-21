@@ -4,6 +4,8 @@ import asyncio
 import unittest
 from unittest.mock import MagicMock
 
+from textual import events
+
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.runtime.commands import (
     SlashCommand,
@@ -23,7 +25,9 @@ class SuggestTest(unittest.TestCase):
         self.assertIn("/provider", [c.name for c in suggest("/providers")])
 
     def test_text_with_arguments_or_without_slash_suggests_nothing(self):
-        self.assertEqual(suggest("/mode red"), [])
+        for separator in (" ", "\t", "\n", "\u00a0"):
+            with self.subTest(separator=separator):
+                self.assertEqual(suggest(f"/verbosity{separator}silent"), [])
         self.assertEqual(suggest("hello"), [])
 
     def test_bare_slash_lists_commands(self):
@@ -159,6 +163,19 @@ class PromptCompletionTest(unittest.TestCase):
 
         app = _run(body)
         self.assertEqual(app.submitted, ["/mode red"])
+
+    def test_newline_and_pasted_tab_preserve_command_arguments_on_enter(self):
+        async def body(app, pilot):
+            await pilot.press(*"/verbosity", "ctrl+j", *"silent", "enter")
+            await pilot.pause()
+            self.assertEqual(app.submitted, ["/verbosity\nsilent"])
+            app.post_message(events.Paste("/verbosity\tstandard"))
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+
+        app = _run(body)
+        self.assertEqual(app.submitted, ["/verbosity\nsilent", "/verbosity\tstandard"])
 
 
 if __name__ == "__main__":
