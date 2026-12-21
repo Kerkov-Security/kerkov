@@ -2,7 +2,7 @@ name: Claude PR Review
 
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       pr:
@@ -21,12 +21,11 @@ concurrency:
 jobs:
   review:
     name: Review
-    # Automatic reviews cover other authors' ready, same-repository PRs; fork
-    # PRs get no secrets. Dispatch to re-review or to review any PR on demand.
+    # Automatic reviews cover ready, same-repository PRs by the listed authors;
+    # fork PRs get no secrets. Dispatch to review any PR on demand.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.user.login != 's1-dev' &&
-       github.event.pull_request.user.type != 'Bot' &&
+      (contains(fromJSON('["jianyihuang"]'), github.event.pull_request.user.login) &&
        !github.event.pull_request.draft &&
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
@@ -53,4 +52,4 @@ jobs:
           claude_args: >-
             --allowedTools "Read,Grep,Glob,Write,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh api:*),Bash(git fetch:*),Bash(git worktree:*),Bash(git -C:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(rm:*)"
             --disallowedTools "Bash(uv:*),Bash(python:*),Bash(python3:*),Bash(pip:*),Bash(git push:*)"
-            --append-system-prompt "You are running unattended in GitHub Actions; nobody reads the terminal, so the posted review is the deliverable. Use ${{ runner.temp }} as the scratchpad directory. Do not install dependencies or run project code or tests. Do not add signatures, attribution or 'Generated with' footers to the review."
+            --append-system-prompt "You are running unattended in GitHub Actions; nobody reads the terminal, so the posted review is the deliverable. Use ${{ runner.temp }} as the scratchpad directory. Do not install dependencies or run project code or tests. Read the PR's earlier reviews and review comments first; do not repeat a finding that was already raised, and note in the review body any earlier finding the new commits fixed. Do not add signatures, attribution or 'Generated with' footers to the review."
