@@ -12,6 +12,7 @@ kerkov [--mode {red,purple,blue}] [--continue | --resume <id>]
        [--approval {strict,normal,permissive,yolo}] [--yolo]
        [--interface {cli,tui,web}] [--sudo] [--version]
 kerkov setup <component> [--timeout <seconds>]
+kerkov update
 ```
 
 In an interactive terminal, `kerkov` with no arguments asks you to choose
@@ -101,6 +102,27 @@ silently; this is the explicit path.
 ```bash
 kerkov setup opengrep
 ```
+
+### `kerkov update`
+
+Updates an installed Kerkov to the latest stable
+[release](https://github.com/Kerkov-Security/kerkov/releases). It keeps the
+installed extras, such as `web`, and the directory that holds the `kerkov`
+command. Your `~/.kerkov/` data stays in place.
+
+| Installed with | What the command does |
+|---|---|
+| One-line installer, or `uv tool install` with a release wheel | Installs the latest release wheel with uv. |
+| `uv tool install git+https://…` | Runs `uv tool upgrade kerkov`, which follows that git source instead of releases. |
+| `pip` | Runs `pip install --upgrade` with the latest release wheel in the same Python environment. |
+| Source checkout | Changes nothing. Use `git pull`, then `uv sync`. |
+
+If Kerkov cannot update an installation itself, it prints the command to run.
+This includes uv tools with extra packages added through `--with`.
+
+On Windows the update continues in a new window, because Windows locks the
+files of a running program. The window waits until every Kerkov session is
+closed. On Linux and macOS, close other Kerkov sessions before you update.
 
 ## `kerkov-web`
 

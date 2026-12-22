@@ -19,6 +19,7 @@ from kerkov.core.private_files import (
     prepare_private_data_dir,
     write_private_json,
 )
+from kerkov.core.self_update import plan_update, wheel_url
 from kerkov.core.tls import shared_tls_context
 
 _RELEASE_URL = "https://api.github.com/repos/Kerkov-Security/kerkov/releases/latest"
@@ -26,7 +27,7 @@ _INSTALL_URL = "https://raw.githubusercontent.com/Kerkov-Security/kerkov/main/in
 _DAY = 24 * 60 * 60
 
 
-def _version(value: str) -> tuple[int, ...]:
+def parse_version(value: str) -> tuple[int, ...]:
     parts = value.split(".")
     if len(parts) != 3 or not all(
         re.fullmatch(r"0|[1-9][0-9]*", part) for part in parts
@@ -35,7 +36,7 @@ def _version(value: str) -> tuple[int, ...]:
     return tuple(map(int, parts))
 
 
-def _upgrade_command(latest: str) -> str:
+def manual_upgrade_command(latest: str) -> str:
     distribution = metadata.distribution("kerkov")
     installer = (distribution.read_text("INSTALLER") or "").strip()
     if installer == "uv":
@@ -45,11 +46,7 @@ def _upgrade_command(latest: str) -> str:
     web = web_dependencies_available()
     if installer == "pip":
         package = "kerkov[web]" if web else "kerkov"
-        wheel = (
-            f"https://github.com/Kerkov-Security/kerkov/releases/download/v{latest}/"
-            f"kerkov-{latest}-py3-none-any.whl"
-        )
-        return f'python -m pip install --upgrade "{package} @ {wheel}"'
+        return f'python -m pip install --upgrade "{package} @ {wheel_url(latest)}"'
     if sys.platform == "win32":
         command = f"irm {_INSTALL_URL}.ps1"
         return (
@@ -58,6 +55,13 @@ def _upgrade_command(latest: str) -> str:
             else f"{command} | iex"
         )
     return f"curl -fsSL {_INSTALL_URL}.sh | bash" + (" -s -- --web" if web else "")
+
+
+def _notice(latest: str, current: str) -> str:
+    available = f"Kerkov {latest} is available (you have {current})."
+    if plan_update(latest) is not None:
+        return f"{available} Exit and run: kerkov update"
+    return f"{available} Upgrade with {manual_upgrade_command(latest)}"
 
 
 def _save(cache: Path, now: float, latest: str) -> None:
@@ -90,7 +94,7 @@ def _release_claim(cache: Path, now: float) -> None:
             cache.unlink(missing_ok=True)
 
 
-async def _latest_release() -> str:
+async def latest_release() -> str:
     async with (
         asyncio.timeout(5),
         httpx.AsyncClient(timeout=4, verify=await shared_tls_context()) as client,
@@ -117,13 +121,14 @@ async def _notify(show: Callable[[str], None]) -> None:
     try:
         if not await asyncio.to_thread(is_installed_build):
             return
-        current = _version(await asyncio.to_thread(metadata.version, "kerkov"))
+        current = await asyncio.to_thread(metadata.version, "kerkov")
+        installed = parse_version(current)
         cache = Path.home() / ".kerkov" / "cache" / "update-check.json"
         now = time.time()
         claim = asyncio.create_task(asyncio.to_thread(_cached_release, cache, now))
         try:
             cached = await asyncio.shield(claim)
-            latest = cached if cached is not None else await _latest_release()
+            latest = cached if cached is not None else await latest_release()
         except asyncio.CancelledError:
             # Cancellation cannot stop the worker writing the reservation.
             with suppress(Exception):
@@ -131,11 +136,10 @@ async def _notify(show: Callable[[str], None]) -> None:
                     await asyncio.to_thread(_release_claim, cache, now)
             raise
         if latest and cached is None:
-            _version(latest)
+            parse_version(latest)
             await asyncio.to_thread(_save, cache, now, latest)
-        if latest and _version(latest) > current:
-            command = await asyncio.to_thread(_upgrade_command, latest)
-            show(f"Kerkov {latest} is available. Upgrade with {command}")
+        if latest and parse_version(latest) > installed:
+            show(await asyncio.to_thread(_notice, latest, current))
     except Exception:
         # Cache, network and metadata errors must never interrupt startup.
         return
