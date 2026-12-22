@@ -8,8 +8,8 @@ have extra prerequisites, all optional:
 - **Syft / Grype** on `PATH` — for `sbom_generate` and `vulnerability_scan`.
 - **Chromium** — for the `browser` tool (`uv run python -m playwright install chromium`).
 
-You do not need a `.env` file for ordinary interactive use; on first run Kerkov
-prompts for a provider credential and stores it in your OS keyring.
+You can choose an interface and configure a provider interactively without a
+`.env` file.
 
 ## Intel macOS build prerequisites
 
@@ -41,11 +41,10 @@ uv sync --locked
 uv run kerkov
 ```
 
-On first launch, choose a provider and follow the masked credential prompt.
-Kerkov validates the key before saving it to your OS keyring; on headless
-systems without a keyring it can fall back to a user-only file under
-`~/.kerkov/`. See [Configuration](configuration.md) for how credentials and
-settings are resolved.
+On first launch, choose `cli` for the classic terminal prompt or `tui` for
+the [full-screen terminal](../guides/terminal-ui.md). The `web` option needs
+the [web extra](../guides/web-console.md#running-it). Kerkov can remember
+your choice. See [Configuration](configuration.md) for provider setup.
 
 Patched Soup Sieve releases require Python 3.11.5 or newer.
 The development pin and one-line installer use Python 3.13.

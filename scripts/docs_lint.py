@@ -66,6 +66,7 @@ TOOL_PAGES = {
     "agent_wait": "reference/tools/delegate.md",
 }
 
+CLI_PAGE = "reference/cli.md"
 SLASH_COMMANDS_PAGE = "reference/slash-commands.md"
 CONFIGURATION_PAGE = "reference/configuration.md"
 LEDGER_REFERENCE_PAGE = "reference/tools/ledger.md"
@@ -201,6 +202,48 @@ def check_tool_pages(pages: list[str]) -> CheckResult:
     return result
 
 
+def _cli_arguments(parser: argparse.ArgumentParser) -> Iterator[argparse.Action]:
+    # argparse has no public iterator over registered arguments.
+    for action in parser._actions:
+        if action.help == argparse.SUPPRESS:
+            continue
+        if isinstance(action, argparse._SubParsersAction):
+            for subparser in action.choices.values():
+                yield from _cli_arguments(subparser)
+        else:
+            yield action
+
+
+def check_cli_options(pages: list[str]) -> CheckResult:
+    """Check flags and choices against the first two cells of the CLI tables."""
+    from kerkov.cli.main import build_parser
+
+    result = CheckResult("cli-options")
+    if CLI_PAGE not in pages:
+        result.pending = f"{CLI_PAGE} is not published yet"
+        return result
+
+    rows = {}
+    for line in _page_text(CLI_PAGE).splitlines():
+        cells = line.strip().split("|")
+        if len(cells) < 4 or cells[0]:
+            continue
+        for name in re.findall(r"`([^`]+)`", cells[1]):
+            rows[name] = set(re.findall(r"`([^`]+)`", cells[2]))
+
+    expected: dict[str, set[str]] = {}
+    for argument in _cli_arguments(build_parser()):
+        for name in argument.option_strings or [argument.dest]:
+            expected.setdefault(name, set()).update(map(str, argument.choices or ()))
+    for name, choices in expected.items():
+        if name not in rows:
+            result.failures.append(f"{CLI_PAGE}: no row for {name}")
+            continue
+        for choice in sorted(choices - rows[name]):
+            result.failures.append(f"{CLI_PAGE}: {name} omits {choice}")
+    return result
+
+
 def check_slash_commands(pages: list[str]) -> CheckResult:
     from kerkov.cli import input_parser
 
@@ -265,6 +308,7 @@ def run_checks() -> list[CheckResult]:
         check_source_paths(pages),
         check_denylist(pages),
         check_tool_pages(pages),
+        check_cli_options(pages),
         check_slash_commands(pages),
         check_config_settings(pages),
         check_ledger_vocabulary(pages),

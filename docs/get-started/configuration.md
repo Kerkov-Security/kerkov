@@ -1,30 +1,30 @@
 # Configuration
 
-Kerkov works out of the box with a single provider credential. This page covers
-how credentials and settings are resolved so you can go beyond the defaults; the
-[configuration reference](../reference/configuration.md) is the exhaustive list
-of every variable.
+Kerkov remembers your interface and provider separately. The
+[configuration reference](../reference/configuration.md) lists all settings.
 
-## Credentials come first
+## Choose a provider
 
-The only thing Kerkov needs to start is access to one model provider. You never
-have to put a key in a file:
+In the CLI and TUI, the provider picker opens if Kerkov needs a provider.
+You can choose **Continue without a provider** and open `/provider` later.
+In the [web console](../guides/web-console.md#providers-and-models), open
+**Manage providers** in the model selector.
 
-- On first launch, pick a provider and paste the key at the **masked prompt**.
-  Kerkov validates it, then stores it in your OS keyring (or a user-only file
-  under `~/.kerkov/` on headless systems).
-- Manage keys later with [`/auth`](../reference/slash-commands.md#auth) — add,
-  replace, or remove them without the value ever entering the conversation.
+| Provider | What to enter |
+|---|---|
+| Anthropic, Gemini, NVIDIA, OpenRouter, DeepSeek | Enter the API key at the masked prompt. |
+| Codex | Sign in through the browser when prompted. |
+| Ollama | Enter the server URL or accept the local default. |
+| [Custom](../guides/providers.md#custom-endpoints) | Supply the endpoint URL, model and context window. Enter a key only if the service needs one. |
 
-Because keys are entered this way, they stay out of your chat history and logs.
-Environment variables remain available for CI and other non-interactive use
-(see below).
+Use [`/auth`](../reference/slash-commands.md#auth) to manage keys outside
+chat. Saved keys use the OS keyring or a user-only fallback file. Environment
+variables are also available for non-interactive runs.
 
-Your provider choice is remembered too. Once a provider is successfully selected
-at startup or with [`/provider`](../reference/slash-commands.md#providers-and-models),
-Kerkov saves it in `~/.kerkov/settings.json` and uses it the next time you open
-Kerkov. No `.env` file is needed. Credentials and Codex sign-in tokens are stored
-separately from this non-secret preference.
+Selecting a provider successfully in the terminal saves its name in
+`~/.kerkov/settings.json` for next time. In the web console, switching the
+active model and saving the startup default are separate actions. Credentials
+and Codex sign-in tokens are stored separately from this preference.
 
 ## Where settings come from
 
