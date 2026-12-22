@@ -159,8 +159,20 @@ status; report anything that renders or responds wrongly in either.
 
 ## Composing long messages
 
-The prompt takes one line. For a multi-line message, `/prompt` opens
-`$VISUAL` or `$EDITOR` (vim, then nano, else `notepad` on Windows and `vi`
-elsewhere): the TUI hands the terminal over until you close the editor, then
-sends what you saved. Running agents pause while the editor is open.
-`/prompt <path>` sends a file's contents instead.
+Paste a multiline message directly into the prompt or use `ctrl+j` to add
+lines. Press `enter` when the whole message is ready.
+
+To compose in an editor, enter `/prompt`. Kerkov uses `$VISUAL`, then
+`$EDITOR`, then the first available editor from `vim` and `nano`. The last
+fallback is `notepad` on Windows and `vi` elsewhere. Running agents pause
+while the editor owns the terminal.
+
+Saving and closing the editor sends the text. Kerkov ignores lines whose
+first non-space character is `#`. Leave the draft blank or keep only the
+comment lines to cancel.
+
+To send an existing file, use `/prompt "notes for today.md"`. This keeps
+`#` headings and works even when the terminal cannot open an editor.
+Both an existing file and the editor's saved file must be UTF-8 text no
+larger than 100 KiB, including any comment lines. If Kerkov cannot read
+the file, it shows the error and sends nothing.

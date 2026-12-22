@@ -690,6 +690,30 @@ class ResumeTest(unittest.TestCase):
 
         _run([LLMResponse(content="Got it.", model="m")], body)
 
+    def test_invalid_editor_text_leaves_the_prompt_usable(self) -> None:
+        def fake_editor(command: list[str], check: bool) -> None:
+            Path(command[-1]).write_bytes(b"invalid\xff")
+
+        async def body(app, host, pilot):
+            with (
+                patch.object(app, "suspend", side_effect=contextlib.nullcontext),
+                patch(
+                    "kerkov.tui.runtime.host.subprocess.run", side_effect=fake_editor
+                ),
+            ):
+                await host.submit("/prompt")
+                await _wait_idle(app, pilot)
+
+            self.assertTrue(any("UTF-8" in text for text in _notice_texts(app)))
+            self.assertFalse(any(isinstance(r, UserRow) for r in app.store.rows))
+            await host.submit("try again")
+            await _wait_idle(app, pilot)
+            users = [r.text for r in app.store.rows if isinstance(r, UserRow)]
+            self.assertEqual(users, ["try again"])
+            self.assertEqual(host.conversation_history[-1].content, "Got it.")
+
+        _run([LLMResponse(content="Got it.", model="m")], body)
+
     def test_failed_editor_launch_resumes_the_terminal(self):
         failures = {
             "missing": FileNotFoundError("editor"),

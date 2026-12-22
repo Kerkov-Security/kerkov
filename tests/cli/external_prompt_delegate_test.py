@@ -54,6 +54,10 @@ class ResolveEditorTest(unittest.TestCase):
         with patch.dict(os.environ, env, clear=True):
             self.assertEqual(_resolve_editor(), ["nano"])
 
+    def test_blank_visual_falls_back_to_editor(self) -> None:
+        with patch.dict(os.environ, {"VISUAL": "  ", "EDITOR": "nano"}):
+            self.assertEqual(_resolve_editor(), ["nano"])
+
     def test_falls_back_to_vim_when_unset(self):
         env = {k: v for k, v in os.environ.items() if k not in {"VISUAL", "EDITOR"}}
         with patch.dict(os.environ, env, clear=True):
@@ -145,6 +149,22 @@ class LoadPromptFromFileTest(unittest.TestCase):
 
             self.assertFalse(result.success)
             self.assertIn("UTF-8", result.errorMessage)
+
+    def test_unreadable_file_returns_a_message(self) -> None:
+        with patch.object(Path, "open", side_effect=PermissionError):
+            result = self.delegate.load_prompt_from_file(__file__)
+
+        self.assertFalse(result.success)
+        self.assertIsNone(result.prompt)
+        self.assertIn("read", result.errorMessage)
+
+    def test_file_keeps_headings_and_normalizes_line_breaks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "input.md"
+            path.write_bytes(b"# Heading\r\nfirst\rsecond\n")
+            result = self.delegate.load_prompt_from_file(str(path))
+
+        self.assertEqual(result.prompt, "# Heading\nfirst\nsecond")
 
     def test_rejects_empty_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -252,6 +272,45 @@ class ComposePromptTest(unittest.TestCase):
 
         self.assertFalse(result.success)
         self.assertEqual(result.errorMessage, "no terminal handoff here")
+
+    def test_invalid_editor_setting_does_not_start_an_editor(self) -> None:
+        async def unexpected_editor(command: list[str]) -> None:
+            self.fail("Invalid editor setting must not start the editor")
+
+        with patch.dict(os.environ, {"VISUAL": '"unterminated'}):
+            result = _run(self.delegate.compose_prompt(unexpected_editor))
+
+        self.assertFalse(result.success)
+        self.assertIn("VISUAL", result.errorMessage)
+
+    def test_temp_file_creation_failure_is_reported(self) -> None:
+        with patch.object(tempfile, "mkstemp", side_effect=PermissionError):
+            result = _run(self.delegate.compose_prompt())
+
+        self.assertFalse(result.success)
+        self.assertIn("temporary prompt file", result.errorMessage)
+
+    def test_editor_can_remove_the_temporary_file(self) -> None:
+        async def remove_file(command: list[str]) -> None:
+            Path(command[-1]).unlink()
+
+        result = _run(self.delegate.compose_prompt(remove_file))
+        self.assertFalse(result.success)
+        self.assertIsNone(result.prompt)
+        self.assertTrue(result.errorMessage)
+
+    def test_invalid_editor_output_is_rejected_and_cleaned_up(self) -> None:
+        edited: list[Path] = []
+
+        async def write_bytes(command: list[str]) -> None:
+            edited.append(Path(command[-1]))
+            edited[0].write_bytes(b"draft\xff")
+
+        result = _run(self.delegate.compose_prompt(write_bytes))
+        self.assertFalse(result.success)
+        self.assertIn("UTF-8", result.errorMessage)
+        self.assertIsNone(result.prompt)
+        self.assertFalse(edited[0].exists())
 
     def test_editor_nonzero_exit(self):
         fake = [sys.executable, "-c", "import sys; sys.exit(2)"]
