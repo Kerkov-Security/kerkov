@@ -41,12 +41,35 @@ if TYPE_CHECKING:
 CODEX_MODELS_CLIENT_VERSION = "0.177.1"
 
 
-class CodexResponseError(ValueError):
+class CodexResponseError(ProviderAPIError):
     """A streamed backend failure or interrupted response that cannot be executed."""
 
 
 class CodexAccessError(CodexResponseError):
-    """OpenAI's cyber safeguards or access programs refused the request."""
+    """OpenAI's cyber safeguards or access programs refused the request.
+
+    A refusal OpenAI reported quotes its text, so `summary` keeps only Kerkov's
+    `next_step`.
+    """
+
+    def __init__(
+        self, message: str, *, next_step: Optional[str] = None, **kwargs: Any
+    ) -> None:
+        super().__init__(
+            message if next_step is None else f"{message} {next_step}", **kwargs
+        )
+        self.next_step = next_step
+
+    @property
+    def summary(self) -> str:
+        if self.next_step is None:
+            return super().summary
+        return f"OpenAI refused the request. {self.next_step}"
+
+    @property
+    def hint(self) -> Optional[str]:
+        # A refusal's 403 is not a credential problem.
+        return None
 
 
 _ACCESS_ERROR_HINTS = {
@@ -241,7 +264,10 @@ class CodexProvider(BaseLLMProvider):
                             f"Codex backend error {response.status_code}: {detail}"
                         )
                         self._raise_access_error(
-                            self._backend_error_code(response_body), message
+                            self._backend_error_code(response_body),
+                            message,
+                            status_code=response.status_code,
+                            secrets=credential_values(headers),
                         )
                         raise ProviderAPIError(
                             message,
@@ -293,11 +319,13 @@ class CodexProvider(BaseLLMProvider):
                                     else "Stream did not complete."
                                 )
                             message = f"Codex response failed: {stream_detail[:1000]}"
+                            secrets = credential_values(headers)
                             self._raise_access_error(
                                 error.get("code") if isinstance(error, dict) else None,
                                 message,
+                                secrets=secrets,
                             )
-                            raise CodexResponseError(message)
+                            raise CodexResponseError(message, secrets=secrets)
                         if event_type in (
                             "response.output_text.delta",
                             "response.content_part.added",
@@ -354,7 +382,8 @@ class CodexProvider(BaseLLMProvider):
         if completed_response is None:
             raise CodexResponseError(
                 "Codex response ended before completion. No tool calls from this "
-                "response were executed. Retry the request."
+                "response were executed. Retry the request.",
+                quotes_provider=False,
             )
         self._record_access_program(completed_response, access_program)
         content = "".join(content_parts).strip()
@@ -529,24 +558,28 @@ class CodexProvider(BaseLLMProvider):
                 if choice is DaybreakChoice.ON:
                     raise CodexAccessError(
                         "Daybreak is on, but the Codex model list could not be "
-                        "loaded to confirm access. Retry, or run `/daybreak auto`."
+                        "loaded to confirm access. Retry, or run `/daybreak auto`.",
+                        quotes_provider=False,
                     ) from exc
                 raise CodexAccessError(
                     "The Codex model list could not be loaded to confirm standard "
-                    "safeguards. No prompt was sent. Retry when the list is available."
+                    "safeguards. No prompt was sent. Retry when the list is available.",
+                    quotes_provider=False,
                 ) from exc
         if choice is DaybreakChoice.OFF:
             if not self.offers_standard_program():
                 raise CodexAccessError(
                     f"The Codex catalog does not list standard safeguards for "
-                    f"{self.model}. No prompt was sent. Choose a model that lists them."
+                    f"{self.model}. No prompt was sent. Choose a model that lists them.",
+                    quotes_provider=False,
                 )
             return STANDARD_PROGRAM
         program = self.offered_daybreak_program()
         if program is None:
             # Falling back would leave the operator believing Daybreak is active.
             raise CodexAccessError(
-                f"{self.daybreak_unavailable_detail()} Or run `/daybreak auto`."
+                f"{self.daybreak_unavailable_detail()} Or run `/daybreak auto`.",
+                quotes_provider=False,
             )
         return program
 
@@ -570,7 +603,14 @@ class CodexProvider(BaseLLMProvider):
                 self.reported_access_program,
             )
 
-    def _raise_access_error(self, code: Any, message: str) -> None:
+    def _raise_access_error(
+        self,
+        code: Any,
+        message: str,
+        *,
+        status_code: Optional[int] = None,
+        secrets: Sequence[str] = (),
+    ) -> None:
         """Raise with a next step when `code` is an access or cyber refusal."""
         if code == "cyber_policy":
             hint = (
@@ -583,7 +623,9 @@ class CodexProvider(BaseLLMProvider):
             hint = _ACCESS_ERROR_HINTS[code]
         else:
             return
-        raise CodexAccessError(f"{message} {hint}")
+        raise CodexAccessError(
+            message, next_step=hint, status_code=status_code, secrets=secrets
+        )
 
     def _resolve_responses_url(self) -> str:
         # Handles base forms:

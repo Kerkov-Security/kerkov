@@ -719,6 +719,24 @@ class CodexProviderTest(unittest.TestCase):
                 self.assertNotIn("private-reasoning", str(caught.exception))
                 self.assertIn("Codex response failed", str(caught.exception))
 
+    def test_stream_failure_hides_the_token_and_summarizes_without_its_text(self):
+        event = {
+            "type": "response.failed",
+            "response": {"error": {"message": "Bad bearer test-token for prompt"}},
+        }
+        client = _FakeAsyncClient(_FakeStreamResponse([_sse(event)]))
+        with patch(
+            "kerkov.providers.codex.provider.httpx.AsyncClient", return_value=client
+        ):
+            with self.assertRaises(CodexResponseError) as caught:
+                asyncio.run(self._provider().complete([]))
+        self.assertNotIn("test-token", str(caught.exception))
+        self.assertIn("Bad bearer <redacted> for prompt", str(caught.exception))
+        self.assertEqual(
+            caught.exception.summary,
+            "The provider reported an error during the response.",
+        )
+
     def test_truncated_stream_does_not_release_provisional_tool_calls(self):
         item = {
             "type": "function_call",
