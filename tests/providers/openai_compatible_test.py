@@ -245,6 +245,35 @@ def test_api_errors_carry_the_status_and_hide_the_sent_key() -> None:
     assert "<redacted>" in str(raised.value)
 
 
+def test_stream_errors_hide_the_sent_key() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        echoed = f"gateway rejected {request.headers['authorization']}"
+        event = json.dumps({"error": {"message": echoed}})
+        return httpx.Response(200, text=f"data: {event}\n\n")
+
+    provider = NvidiaProvider(
+        api_key="nvapi-private-key-0123",
+        base_url="https://integrate.api.nvidia.com/v1",
+        model="m",
+    )
+    client_type = httpx.AsyncClient
+    with patch(
+        "kerkov.providers.openai_compatible.httpx.AsyncClient",
+        side_effect=lambda **kwargs: client_type(
+            **kwargs, transport=httpx.MockTransport(respond)
+        ),
+    ):
+        with pytest.raises(ProviderAPIError, match="stream error") as raised:
+            asyncio.run(
+                provider.complete(
+                    [Message(role="user", content="go")], on_delta=lambda _: None
+                )
+            )
+
+    assert "nvapi-private-key-0123" not in str(raised.value)
+    assert "<redacted>" in str(raised.value)
+
+
 @pytest.mark.parametrize(
     "provider, status, message, expected",
     [(provider, 429, "slow down", "slow down") for provider in _PROVIDERS]

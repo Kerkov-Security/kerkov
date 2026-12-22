@@ -7,6 +7,8 @@ import unittest
 from typing import List
 from unittest.mock import AsyncMock, patch
 
+import httpx
+
 from kerkov.models.basic_models import Message
 
 
@@ -15,6 +17,7 @@ class _FakeResponse:
         self.status_code = status_code
         self._lines = lines
         self.text = ""
+        self.request = httpx.Request("POST", "https://provider.example/v1")
 
     async def aiter_lines(self):
         for line in self._lines:

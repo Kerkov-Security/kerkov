@@ -6,6 +6,7 @@ import pytest
 from kerkov.providers.base_provider import (
     ContextOverflowError,
     ProviderAPIError,
+    credential_values,
     describe_provider_failure,
     request_credentials,
 )
@@ -62,8 +63,38 @@ def test_statuses_whose_message_says_enough_have_no_hint(status) -> None:
     assert describe_provider_failure(error) == "failed"
 
 
+@pytest.mark.parametrize(
+    "status, summary",
+    [
+        (401, "The provider returned HTTP 401 Unauthorized."),
+        (599, "The provider returned HTTP 599."),
+        (None, "The provider reported an error during the response."),
+    ],
+)
+def test_summary_leaves_out_the_providers_text(status, summary) -> None:
+    error = ProviderAPIError("echoed sentinel-request-text", status_code=status)
+
+    assert error.summary == summary
+    assert "sentinel" not in describe_provider_failure(error, quote_provider=False)
+
+
+def test_a_message_kerkov_worded_is_its_own_summary() -> None:
+    error = ProviderAPIError(
+        "DeepSeek API error 402: Insufficient balance.",
+        status_code=402,
+        quotes_provider=False,
+    )
+
+    assert describe_provider_failure(error, quote_provider=False) == (
+        "DeepSeek API error 402: Insufficient balance."
+    )
+
+
 def test_other_failures_are_described_by_their_message() -> None:
-    assert describe_provider_failure(ContextOverflowError("too long")) == "too long"
+    error = ContextOverflowError("too long")
+
+    assert describe_provider_failure(error) == "too long"
+    assert describe_provider_failure(error, quote_provider=False) == "too long"
 
 
 def test_request_credentials_reads_bearer_and_key_headers() -> None:
@@ -79,3 +110,13 @@ def test_request_credentials_reads_bearer_and_key_headers() -> None:
 
 def test_request_credentials_without_a_request_is_empty() -> None:
     assert request_credentials(httpx.Response(401)) == ()
+
+
+def test_credential_values_match_names_and_schemes_in_any_case() -> None:
+    headers = {
+        "authorization": "bearer sk-lower-scheme",
+        "API-Key": "sk-azure-style",
+        "Content-Type": "application/json",
+    }
+
+    assert credential_values(headers) == ("sk-lower-scheme", "sk-azure-style")

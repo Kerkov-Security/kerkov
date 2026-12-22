@@ -1,6 +1,6 @@
 import json
 import uuid
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional
 
 import httpx
 
@@ -118,7 +118,9 @@ class OllamaProvider(BaseLLMProvider):
                         await response.aread()
                         self._raise_ollama_error(response)
                     data = await self._reconstruct_chat_stream(
-                        response.aiter_lines(), on_delta
+                        response.aiter_lines(),
+                        on_delta,
+                        secrets=request_credentials(response),
                     )
             else:
                 response = await client.post("/api/chat", json=payload)
@@ -199,6 +201,7 @@ class OllamaProvider(BaseLLMProvider):
             raise ProviderAPIError(
                 f"Ollama model '{self.model}' not found. Run: ollama pull {self.model}",
                 status_code=404,
+                quotes_provider=False,
             )
 
         self.logger.error(
@@ -226,7 +229,10 @@ class OllamaProvider(BaseLLMProvider):
         )
 
     async def _reconstruct_chat_stream(
-        self, lines: Any, on_delta: Optional[Callable[[str], None]]
+        self,
+        lines: Any,
+        on_delta: Optional[Callable[[str], None]],
+        secrets: Iterable[str] = (),
     ) -> Dict[str, Any]:
         """Fold Ollama's NDJSON chat stream into a single aggregated response."""
         content_parts: List[str] = []
@@ -246,7 +252,9 @@ class OllamaProvider(BaseLLMProvider):
             if chunk.get("error"):
                 self.logger.error(f"Ollama streaming error: {chunk['error']}")
                 self._raise_if_overflow(chunk["error"])
-                raise ProviderAPIError(f"Ollama streaming error: {chunk['error']}")
+                raise ProviderAPIError(
+                    f"Ollama streaming error: {chunk['error']}", secrets=secrets
+                )
             message = chunk.get("message") or {}
             fragment = message.get("content") or ""
             if fragment:

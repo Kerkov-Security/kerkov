@@ -12,8 +12,8 @@ from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCal
 from kerkov.providers.base_provider import (
     BaseLLMProvider,
     ProviderAPIError,
+    credential_values,
     current_conversation_id,
-    request_credentials,
 )
 from kerkov.providers.codex.auth import (
     CODEX_ORIGINATOR,
@@ -246,7 +246,7 @@ class CodexProvider(BaseLLMProvider):
                         raise ProviderAPIError(
                             message,
                             status_code=response.status_code,
-                            secrets=request_credentials(response),
+                            secrets=credential_values(headers),
                         )
 
                     async for line in response.aiter_lines():

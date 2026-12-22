@@ -566,12 +566,14 @@ class WebKerkovSession:
                 IncompleteStreamError,
                 ProviderAPIError,
             ) as exc:
+                logger.warning(f"Provider failure in web turn: {exc}")
+                # The provider's own text can echo request content, so the
+                # browser gets Kerkov's description and the log keeps the rest.
+                detail = describe_provider_failure(exc, quote_provider=False)
                 if run is not None:
                     run.failed = True
-                    run.record["detail"] = str(exc)
-                event_bus.emit(
-                    "provider.error", {"detail": describe_provider_failure(exc)}
-                )
+                    run.record["detail"] = detail
+                event_bus.emit("provider.error", {"detail": detail})
             except Exception as exc:
                 if run is not None:
                     run.failed = True

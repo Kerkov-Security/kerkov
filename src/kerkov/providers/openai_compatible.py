@@ -190,7 +190,11 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         async with client.stream("POST", "/chat/completions", json=payload) as response:
             if not await self._rejects_stream_options(response, payload):
                 await self._raise_for_stream_status(response)
-                return await reconstruct_openai_stream(response.aiter_lines(), on_delta)
+                return await reconstruct_openai_stream(
+                    response.aiter_lines(),
+                    on_delta,
+                    secrets=request_credentials(response),
+                )
         self.logger.warning(
             "%s rejects stream_options; streaming without token usage.", self.api_label
         )

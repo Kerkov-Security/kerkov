@@ -9,7 +9,7 @@ handles tool calls and usage unchanged. Content deltas are forwarded to
 """
 
 import json
-from typing import Any, AsyncIterator, Callable, Dict, Optional
+from typing import Any, AsyncIterator, Callable, Dict, Iterable, Optional
 
 from kerkov.providers.base_provider import IncompleteStreamError, ProviderAPIError
 
@@ -24,8 +24,12 @@ def _error_detail(chunk: Dict[str, Any]) -> str:
 async def reconstruct_openai_stream(
     lines: AsyncIterator[str],
     on_delta: Optional[Callable[[str], None]] = None,
+    secrets: Iterable[str] = (),
 ) -> Dict[str, Any]:
-    """Consume an SSE line iterator and return a non-streaming-shaped response."""
+    """Consume an SSE line iterator and return a non-streaming-shaped response.
+
+    `secrets` are the request's credentials, redacted from a stream error.
+    """
     content_parts = []
     reasoning_parts = []
     tool_calls_by_index: Dict[int, Dict[str, Any]] = {}
@@ -51,7 +55,8 @@ async def reconstruct_openai_stream(
         # content would be returned as a successful completion.
         if chunk.get("error"):
             raise ProviderAPIError(
-                f"OpenAI-compatible stream error: {_error_detail(chunk)}"
+                f"OpenAI-compatible stream error: {_error_detail(chunk)}",
+                secrets=secrets,
             )
 
         if chunk.get("model"):

@@ -55,5 +55,6 @@ class DeepSeekProvider(OpenAICompatibleProvider):
                 "DeepSeek API error 402: Insufficient balance. "
                 "Please top up your DeepSeek account.",
                 status_code=402,
+                quotes_provider=False,
             )
         super()._raise_for_status(response)

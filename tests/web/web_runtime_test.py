@@ -748,10 +748,13 @@ async def test_streamed_provider_failure_is_visible_and_next_turn_can_run(tmp_pa
 
 
 @pytest.mark.asyncio
-async def test_provider_api_failure_shows_its_message_and_hint(tmp_path):
+async def test_provider_api_failure_shows_a_local_description_and_hint(tmp_path):
     provider = _FakeProvider([])
     provider.complete = AsyncMock(
-        side_effect=ProviderAPIError("Endpoint API error 401: bad key", status_code=401)
+        side_effect=ProviderAPIError(
+            "Endpoint API error 401: bad key; you sent sentinel-echoed-prompt",
+            status_code=401,
+        )
     )
     bus = WebEventBus()
     session = WebKerkovSession(bus, config=_config(tmp_path), provider=provider)
@@ -762,9 +765,36 @@ async def test_provider_api_failure_shows_its_message_and_hint(tmp_path):
         events = bus.drain_nowait()
         (error,) = [event for event in events if event["type"] == "provider.error"]
         detail = error["payload"]["detail"]
-        assert detail.startswith("Endpoint API error 401: bad key ")
+        assert detail.startswith("The provider returned HTTP 401 Unauthorized. ")
         assert "API key" in detail
+        assert "sentinel" not in json.dumps(events)
         assert not any(event["type"] == "error" for event in events)
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_provider_failure_kerkov_worded_reaches_the_browser(tmp_path):
+    provider = _FakeProvider([])
+    provider.complete = AsyncMock(
+        side_effect=ProviderAPIError(
+            "Ollama model 'm' not found. Run: ollama pull m",
+            status_code=404,
+            quotes_provider=False,
+        )
+    )
+    bus = WebEventBus()
+    session = WebKerkovSession(bus, config=_config(tmp_path), provider=provider)
+    await session.initialize()
+    bus.drain_nowait()
+    try:
+        await session.handle_user_message("hello")
+        (error,) = [
+            event for event in bus.drain_nowait() if event["type"] == "provider.error"
+        ]
+        assert error["payload"]["detail"] == (
+            "Ollama model 'm' not found. Run: ollama pull m"
+        )
     finally:
         await session.aclose()
 

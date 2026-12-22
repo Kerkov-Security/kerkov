@@ -8,6 +8,7 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import copy
+from http import HTTPStatus
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -16,6 +17,7 @@ from typing import (
     Iterable,
     Iterator,
     List,
+    Mapping,
     Optional,
     Tuple,
 )
@@ -122,13 +124,17 @@ _REDACTED = "<redacted>"
 _MIN_REDACTED_SECRET_CHARS = 8
 _URL_USERINFO = re.compile(r"\b([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@]+@")
 _CREDENTIAL_HEADERS = ("authorization", "x-api-key", "api-key")
+_AUTH_SCHEME = re.compile(r"^(?:bearer|basic|token)\s+", re.IGNORECASE)
 
 
 class ProviderAPIError(ValueError):
-    """A provider's failure response; the message is safe to show in the browser.
+    """A provider's failure response, with request credentials redacted.
 
     Providers echo request keys and URLs back in error bodies, so construction
-    redacts each of `secrets` and the userinfo of every URL in the message.
+    redacts each of `secrets` and the userinfo of every URL in the message. The
+    message can still quote request content the provider echoed, so surfaces
+    beyond the local terminal show `summary` instead. A message Kerkov wrote
+    itself passes `quotes_provider=False` and is its own summary.
     """
 
     def __init__(
@@ -137,12 +143,28 @@ class ProviderAPIError(ValueError):
         *,
         status_code: Optional[int] = None,
         secrets: Iterable[str] = (),
+        quotes_provider: bool = True,
     ) -> None:
         for secret in secrets:
             if len(secret) >= _MIN_REDACTED_SECRET_CHARS:
                 message = message.replace(secret, _REDACTED)
         super().__init__(_URL_USERINFO.sub(r"\1", message))
         self.status_code = status_code
+        self.quotes_provider = quotes_provider
+
+    @property
+    def summary(self) -> str:
+        """The failure in Kerkov's words, without text the provider sent back."""
+        if not self.quotes_provider:
+            return str(self)
+        status = self.status_code
+        if status is None:
+            return "The provider reported an error during the response."
+        try:
+            phrase = f" {HTTPStatus(status).phrase}"
+        except ValueError:
+            phrase = ""
+        return f"The provider returned HTTP {status}{phrase}."
 
     @property
     def hint(self) -> Optional[str]:
@@ -157,10 +179,25 @@ class ProviderAPIError(ValueError):
         return None
 
 
-def describe_provider_failure(error: Exception) -> str:
-    """`error`'s message, then the operator hint of a provider status that has one."""
-    hint = error.hint if isinstance(error, ProviderAPIError) else None
-    return f"{error} {hint}" if hint else str(error)
+def describe_provider_failure(error: Exception, *, quote_provider: bool = True) -> str:
+    """`error`'s message, then the operator hint of a provider status that has one.
+
+    With `quote_provider` False a `ProviderAPIError` is described by its
+    `summary`, so nothing the provider sent back is repeated.
+    """
+    if not isinstance(error, ProviderAPIError):
+        return str(error)
+    text = str(error) if quote_provider else error.summary
+    hint = error.hint
+    return f"{text} {hint}" if hint else text
+
+
+def credential_values(headers: Mapping[str, str]) -> Tuple[str, ...]:
+    """The credential values among request `headers`, without their auth scheme."""
+    values = (
+        value for name, value in headers.items() if name.lower() in _CREDENTIAL_HEADERS
+    )
+    return tuple(_AUTH_SCHEME.sub("", value).strip() for value in values if value)
 
 
 def request_credentials(response: "httpx.Response") -> Tuple[str, ...]:
@@ -169,8 +206,7 @@ def request_credentials(response: "httpx.Response") -> Tuple[str, ...]:
         headers = response.request.headers
     except RuntimeError:  # A response built without a request.
         return ()
-    values = (headers.get(name, "") for name in _CREDENTIAL_HEADERS)
-    return tuple(value.removeprefix("Bearer ").strip() for value in values if value)
+    return credential_values(headers)
 
 
 class BaseLLMProvider(ABC):
