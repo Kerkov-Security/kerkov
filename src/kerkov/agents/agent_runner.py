@@ -48,6 +48,7 @@ from kerkov.core.run_workspace import (
     set_current_workspace,
 )
 from kerkov.models.basic_models import Message, ToolCall
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import BaseLLMProvider, provider_name
 from kerkov.tools.base_tool import BaseTool, ToolResult
 
@@ -81,6 +82,7 @@ class AgentRunner:
         max_iterations: Optional[int] = None,
         max_response_tokens: Optional[int] = None,
         temperature: Optional[float] = None,
+        reasoning_effort: Optional[ReasoningEffort] = None,
         engine: Optional[ConversationEngine] = None,
         session: Optional[AgentSession] = None,
         run_workspace: Optional[Path] = None,
@@ -107,6 +109,7 @@ class AgentRunner:
         self.max_iterations = max_iterations
         self.max_response_tokens = max_response_tokens
         self.temperature = temperature
+        self.reasoning_effort = reasoning_effort
         self.engine = engine or ConversationEngine()
         self.session = session
         # The agent's own context accounting. Shared with the session so the
@@ -132,6 +135,7 @@ class AgentRunner:
                 session.provider = self._provider_name
             if session.model is None and isinstance(self.provider.model, str):
                 session.model = self.provider.model
+            session.reasoning_effort = reasoning_effort
 
     async def run(self) -> AgentRunReport:
         """Run the agent loop to completion, return a structured report."""
@@ -176,10 +180,10 @@ class AgentRunner:
         routing_reason = (
             self.session.routing_reason if self.session is not None else None
         )
-        selection = f"Model: {provider_name} / {self.provider.model}"
-        if routing_tier:
-            selection += f" ({routing_tier})"
-        self.output.info(selection)
+        selection = self.session.model_label() if self.session is not None else ""
+        self.output.info(
+            f"Model: {selection or f'{provider_name} / {self.provider.model}'}"
+        )
         if routing_reason:
             self.output.info(f"Routing: {routing_reason}")
 
@@ -240,6 +244,7 @@ class AgentRunner:
             output=self.output,
             max_iterations=self.effective_max_iterations(),
             temperature=self.temperature,
+            reasoning_effort=self.reasoning_effort,
             max_response_tokens=self.max_response_tokens,
             engagement_store=self.engagement_store,
             knowledge_base=self.knowledge_base,

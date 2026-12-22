@@ -25,6 +25,9 @@ REASONING_EFFORT_DESCRIPTIONS: dict[ReasoningEffort, str] = {
 # What to assume of a model that takes effort but does not list its levels.
 COMMON_EFFORTS = (ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
 
+# Condensing history needs little reasoning, which would also use up its reserve.
+SUMMARY_EFFORT = ReasoningEffort.LOW
+
 _ORDER = list(ReasoningEffort)
 
 

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from kerkov.context.context_compactor import ContextCompactor, summary_limit_message
 from kerkov.context.history_fit import measure_history_fit
 from kerkov.models.basic_models import Message
+from kerkov.models.reasoning_effort import SUMMARY_EFFORT
 
 if TYPE_CHECKING:
     from kerkov.web.runtime.session import WebKerkovSession
@@ -79,6 +80,7 @@ async def prepare_history(
                 messages=[Message(role="user", content=prompt)],
                 temperature=0.0,
                 max_tokens=compactor.summary_reserve,
+                reasoning_effort=SUMMARY_EFFORT,
             )
         except Exception as exc:
             raise ProviderSelectionError(

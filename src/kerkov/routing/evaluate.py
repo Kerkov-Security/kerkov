@@ -23,6 +23,7 @@ from kerkov.agents.base_agent import BUILTIN_PROFILES
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.config_manager import get_config
 from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import BaseLLMProvider, provider_name
 from kerkov.providers.provider_manager import ProviderManager
 from kerkov.routing.policy import RoutingDecision, RoutingPolicy, TaskRoutingContext
@@ -121,6 +122,8 @@ async def run_arm(
                     knowledge_base=kb,
                     session=session,
                     run_workspace=root / "workspace",
+                    reasoning_effort=decision.reasoning_effort
+                    or ReasoningEffort.MEDIUM,
                     **RUN_SETTINGS,
                 )
                 report = await asyncio.wait_for(runner.run(), TIMEOUT_SECONDS)

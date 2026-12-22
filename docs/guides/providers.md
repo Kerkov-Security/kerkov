@@ -86,6 +86,11 @@ picker on `ctrl+x e`, and the web console has a selector beside the model. The
 choice is saved for future sessions; `REASONING_EFFORT` in the environment or a
 `.env` file overrides it at startup, and `/effort` tells you when it does.
 
+Agents start at the main conversation's level, or at `AGENT_REASONING_EFFORT` if
+you set it, and keep that level until they finish. With `/model auto`, small
+tasks use `low` and medium tasks use `medium`. Compaction summaries always use
+`low`. `/usage` lists calls by the level each one was sent.
+
 Reasoning counts toward `MAX_RESPONSE_TOKENS`, so a low cap can cut off replies
 at high levels. On Anthropic, changing the level invalidates cached conversation
 history, and the next turn writes the cache again.

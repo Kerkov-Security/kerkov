@@ -125,6 +125,7 @@ UNTRUSTED_DOTENV_SETTINGS = frozenset(
         "TOOL_OUTPUT_HEAD_CHARS",
         "TOOL_OUTPUT_TAIL_CHARS",
         "REASONING_EFFORT",
+        "AGENT_REASONING_EFFORT",
         "AGENT_TEMPERATURE",
         "AGENT_MAX_DEPTH",
         "AGENT_MAX_TOTAL",
@@ -280,6 +281,7 @@ class ConfigManager(BaseModel):
     )
     agent_temperature: Optional[float] = Field(None, alias="AGENT_TEMPERATURE")
     reasoning_effort: str = Field("medium", alias="REASONING_EFFORT")
+    agent_reasoning_effort: Optional[str] = Field(None, alias="AGENT_REASONING_EFFORT")
 
     # Web Search (WebSearchTool). The tool is only registered when the selected
     # provider's requirements can be met. Tavily can use the runtime credential
@@ -521,6 +523,17 @@ class ConfigManager(BaseModel):
         except ValueError as exc:
             raise ValueError(f"REASONING_EFFORT: {exc}") from exc
 
+    @field_validator("agent_reasoning_effort", mode="before")
+    @classmethod
+    def validate_agent_reasoning_effort(cls, v):
+        """Validate the level for agents; empty means the main conversation's."""
+        if v is None or (isinstance(v, str) and v.strip() == ""):
+            return None
+        try:
+            return parse_reasoning_effort(str(v)).value
+        except ValueError as exc:
+            raise ValueError(f"AGENT_REASONING_EFFORT: {exc}") from exc
+
     @field_validator("agent_temperature", mode="before")
     @classmethod
     def validate_agent_temperature(cls, v):
@@ -671,6 +684,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "TOOL_OUTPUT_HEAD_CHARS",
             "TOOL_OUTPUT_TAIL_CHARS",
             "REASONING_EFFORT",
+            "AGENT_REASONING_EFFORT",
             "AGENT_TEMPERATURE",
             "AGENT_MAX_DEPTH",
             "AGENT_MAX_TOTAL",

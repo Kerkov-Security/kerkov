@@ -81,7 +81,7 @@ from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
 )
 from kerkov.core.tool_output import summarize_parameters as _summarize_parameters
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
-from kerkov.models.reasoning_effort import ReasoningEffort
+from kerkov.models.reasoning_effort import SUMMARY_EFFORT, ReasoningEffort
 from kerkov.providers.base_provider import (
     BaseLLMProvider,
     conversation_scope,
@@ -1137,11 +1137,12 @@ class ConversationEngine:
         model = provider.model
         recorded_provider = provider_name(provider)
         response = None
+        sent = None
         status = "failed"
         try:
             with conversation_scope(
                 session.engagement_store.recorded_id, purpose=purpose
-            ):
+            ) as sent:
                 response = await provider.complete(**kwargs)
             status = "completed"
             return response
@@ -1157,6 +1158,7 @@ class ConversationEngine:
                     elapsed_seconds=time.monotonic() - started,
                     status=status,
                     purpose=purpose,
+                    reasoning_effort=sent.reasoning_effort if sent else None,
                 )
 
     async def _handle_tool_calls(
@@ -1748,6 +1750,7 @@ class ConversationEngine:
                     messages=[Message(role="user", content=prompt)],
                     temperature=0.0,
                     max_tokens=reserve,
+                    reasoning_effort=SUMMARY_EFFORT,
                 )
                 if response.output_limit_reached:
                     raise ValueError(summary_limit_message(reserve))

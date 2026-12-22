@@ -313,13 +313,16 @@ def summarize_engagement(
                 )
                 model = str(event.get("model", "unknown"))
                 tier = event.get("tier")
+                effort = event.get("reasoning_effort")
+                effort = effort if isinstance(effort, str) else None
                 group = groups.setdefault(
-                    (provider, model, tier),
+                    (provider, model, tier, effort),
                     {
                         **_empty_totals(),
                         "provider": provider,
                         "model": model,
                         "tier": tier,
+                        "reasoning_effort": effort,
                     },
                 )
                 call = _empty_totals()
@@ -363,7 +366,12 @@ def summarize_engagement(
     _finish_total(totals)
     by_model = sorted(
         groups.values(),
-        key=lambda row: (row["provider"], row["model"], row["tier"] or ""),
+        key=lambda row: (
+            row["provider"],
+            row["model"],
+            row["tier"] or "",
+            row["reasoning_effort"] or "",
+        ),
     )
     for group in by_model:
         _finish_total(group)
@@ -417,10 +425,13 @@ def format_summary(summary: dict) -> str:
             f"Unpriced usage: {total['unpriced_calls']} calls "
             "(missing rates or unmatched token totals)"
         )
-    lines.append("By provider/model/tier:")
+    lines.append("By provider/model/tier/effort:")
     for row in summary["by_model"]:
+        effort = (
+            f", {row['reasoning_effort']} effort" if row["reasoning_effort"] else ""
+        )
         lines.append(
-            f"  {row['provider']}/{row['model']} [{row['tier'] or 'unassigned'}]: "
+            f"  {row['provider']}/{row['model']} [{row['tier'] or 'unassigned'}{effort}]: "
             f"{row['calls']} calls, {row['prompt_tokens']} input / {row['completion_tokens']} output, "
             f"cache {row['cache_read_tokens']} read / {row['cache_creation_tokens']} written, "
             f"{row['model_seconds']:.2f}s, {_format_cost(row)}"

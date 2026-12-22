@@ -8,6 +8,7 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import copy
+from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -43,6 +44,18 @@ _COMPLETION_PURPOSE: ContextVar[str] = ContextVar(
 )
 
 
+@dataclass
+class SentOptions:
+    """What the provider put in one call, filled in while the call runs."""
+
+    reasoning_effort: Optional[ReasoningEffort] = None
+
+
+_SENT_OPTIONS: ContextVar[Optional[SentOptions]] = ContextVar(
+    "sent_options", default=None
+)
+
+
 _SENDABLE_CONVERSATION_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 
@@ -61,15 +74,24 @@ def _sendable_conversation_id(conversation_id: Optional[str]) -> Optional[str]:
 @contextmanager
 def conversation_scope(
     conversation_id: Optional[str], *, purpose: str = "completion"
-) -> Iterator[None]:
-    """Identify the conversation and purpose for this provider call."""
+) -> Iterator[SentOptions]:
+    """Identify this provider call, and collect the options it is sent with."""
+    sent = SentOptions()
     token = _CONVERSATION_ID.set(conversation_id)
     purpose_token = _COMPLETION_PURPOSE.set(purpose)
+    sent_token = _SENT_OPTIONS.set(sent)
     try:
-        yield
+        yield sent
     finally:
+        _SENT_OPTIONS.reset(sent_token)
         _COMPLETION_PURPOSE.reset(purpose_token)
         _CONVERSATION_ID.reset(token)
+
+
+def _record_sent_effort(effort: Optional[ReasoningEffort]) -> None:
+    sent = _SENT_OPTIONS.get()
+    if sent is not None:
+        sent.reasoning_effort = effort
 
 
 def current_conversation_id() -> Optional[str]:
@@ -221,6 +243,7 @@ class BaseLLMProvider(ABC):
         resolved = nearest_effort(requested, supported)
         if resolved is not requested:
             self._note_effort_change(requested, resolved)
+        _record_sent_effort(resolved)
         return resolved
 
     async def _supported_reasoning_efforts(
@@ -254,6 +277,7 @@ class BaseLLMProvider(ABC):
     def _remember_effort_rejection(self) -> None:
         """Stop sending effort to the current model after the API refused it."""
         self._effort_rejected_models.add(self.model)
+        _record_sent_effort(None)
         self.logger.warning(
             f"{self.model} rejected the reasoning effort field; retrying without "
             "it and leaving it out for the rest of this session."

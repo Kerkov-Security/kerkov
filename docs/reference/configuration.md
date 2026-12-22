@@ -42,7 +42,7 @@ applies such a file only partly:
   `SEARCH_PROVIDER`, `SEARCH_MAX_RESULTS`, the `*_TIMEOUT_SECONDS` settings,
   `READ_MAX_CHARS`, `CVE_CACHE_TTL_HOURS`, `KB_ENABLED`,
   `KB_CLIP_THRESHOLD_BYTES`, `MCP_ENABLED`, the `TOOL_OUTPUT_*` settings,
-  `REASONING_EFFORT`, `AGENT_TEMPERATURE`, the `AGENT_MAX_*` caps, `EXECUTION_ENABLED`,
+  `REASONING_EFFORT`, `AGENT_REASONING_EFFORT`, `AGENT_TEMPERATURE`, the `AGENT_MAX_*` caps, `EXECUTION_ENABLED`,
   `WRITE_TOOL_ENABLED`, `STREAM_OUTPUT`, `MAX_RATE_LIMIT`, `VERBOSITY`,
   `LOG_LEVEL` and `AUTO_SAVE_INTERVAL`. Values are taken literally, without
   `${VAR}` expansion.
@@ -232,6 +232,7 @@ approval gating — either of which can be pinned on its own. See the
 | `AGENT_MAX_BATCH` | `5` | Agents one `delegate` call may spawn at once. |
 | `AGENT_MAX_CONCURRENT` | `5` | Live agents allowed at the same time. |
 | `AGENT_MAX_ITERATIONS` | `30` | Tool-call iterations an agent may run before stopping. |
+| `AGENT_REASONING_EFFORT` | _(unset)_ | [Reasoning effort](../guides/providers.md#reasoning-effort) for agents: `low`, `medium`, `high`, `xhigh` or `max`. Unset, an agent starts at the main conversation's level. |
 | `AGENT_TEMPERATURE` | _(unset)_ | Sampling temperature for agents; unset uses the provider default. |
 | `AGENT_ROUTING_ENABLED` | `false` | Opt in to model routing for delegated agents using the active provider. Invalid routing settings fall back to manual model selection. |
 | `AGENT_ROUTING_SMALL_MODEL` | _(empty)_ | Model ID for eligible bounded extraction and formatting tasks using the built-in analysis profile with only `read` and `recall` tools. |

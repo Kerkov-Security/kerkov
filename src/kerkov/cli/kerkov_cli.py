@@ -236,6 +236,7 @@ class KerkovCLI(ProviderSetupExtension):
                 master_engagement_store=self.engagement_store,
                 knowledge_base_getter=lambda: self._knowledge_base,
                 temperature=self.config.agent_temperature,
+                effort_getter=lambda: self.reasoning_effort_manager.for_agents,
                 max_response_tokens=self.config.max_response_tokens,
                 review_gate=self.agent_review,
                 deny_rules=AgentDenyRules(rules_engine, self.approval_mode_manager),
