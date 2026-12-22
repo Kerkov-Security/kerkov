@@ -26,11 +26,12 @@ from kerkov.tui.runtime.approval import (
 )
 from kerkov.tui.runtime.store import (
     RULE_DENIAL_LABEL,
+    ApprovalOption,
     ApprovalRequest,
     ToolState,
     TranscriptStore,
 )
-from kerkov.tui.widgets.approval import call_text
+from kerkov.tui.widgets.approval import _option_label, call_text
 
 
 def _create_mock_tool(prompts_every_call: bool = False) -> MagicMock:
@@ -78,6 +79,12 @@ class EnablesYoloTest(unittest.TestCase):
 
 
 class ApprovalOptionsTest(unittest.TestCase):
+    def test_only_choices_with_shortcuts_show_numbers(self) -> None:
+        option = ApprovalOption(DENY, "Deny", "details")
+        self.assertEqual(_option_label(option, 1).plain, "1. Deny   (details)")
+        self.assertEqual(_option_label(option, 9).plain, "9. Deny   (details)")
+        self.assertEqual(_option_label(option, 10).plain, "   Deny   (details)")
+
     def test_one_save_option_per_scoped_rule(self):
         options = approval_options(
             _create_mock_tool(),

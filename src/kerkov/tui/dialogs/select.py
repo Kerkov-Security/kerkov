@@ -7,7 +7,7 @@ from typing import Optional, Sequence
 
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalGroup
 from textual.content import Content
 from textual.fuzzy import Matcher
 from textual.widgets import Input, OptionList, Static
@@ -27,6 +27,8 @@ class SelectOption:
 class SelectDialog(Dialog[str]):
     """Type to filter, arrows to move, `enter` to choose, `esc` to cancel."""
 
+    VERTICAL_BREAKPOINTS = [(0, "-short"), (18, "-regular")]
+
     BINDINGS = [
         Binding("down", "move(1)", show=False),
         Binding("up", "move(-1)", show=False),
@@ -36,13 +38,18 @@ class SelectDialog(Dialog[str]):
 
     DEFAULT_CSS = """
     SelectDialog OptionList {
-        height: auto;
-        max-height: 16;
         border: none;
         background: $surface;
     }
-    SelectDialog Input {
+    SelectDialog .dialog-header {
         margin-bottom: 1;
+    }
+    SelectDialog.-short .dialog-frame {
+        padding: 0 1;
+    }
+    SelectDialog.-short .dialog-header, SelectDialog.-short .dialog-title,
+    SelectDialog.-short .dialog-hint {
+        margin: 0;
     }
     """
 
@@ -62,9 +69,10 @@ class SelectDialog(Dialog[str]):
         self._visible: list[SelectOption] = list(options)
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog-frame"):
-            yield Static(self._title, classes="dialog-title", markup=False)
-            yield Input(placeholder=self._placeholder, id="select-filter")
+        with Vertical(classes="dialog-frame scrollable"):
+            with VerticalGroup(classes="dialog-header"):
+                yield Static(self._title, classes="dialog-title", markup=False)
+                yield Input(placeholder=self._placeholder, id="select-filter")
             yield OptionList(id="select-options")
             yield Static("↑/↓ move · enter choose · esc cancel", classes="dialog-hint")
 
@@ -76,6 +84,10 @@ class SelectDialog(Dialog[str]):
                     self.query_one(OptionList).highlighted = index
                     break
         self.query_one(Input).focus()
+
+    def on_resize(self) -> None:
+        if (rows := self.query_one_optional(OptionList)) is not None:
+            self.call_after_refresh(rows.scroll_to_highlight)
 
     def _refill(self, query: str) -> None:
         matcher = Matcher(query) if query else None

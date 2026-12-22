@@ -13,7 +13,8 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Optional
 
-from textual.binding import Binding
+from textual.binding import Binding, BindingsMap, Keymap
+from textual.keys import format_key
 
 if TYPE_CHECKING:
     from textual.app import App
@@ -104,6 +105,34 @@ class CommandRegistry:
         return bindings
 
 
+def direct_key_labels(
+    bindings: list[Binding], overrides: Keymap
+) -> dict[str, list[str]]:
+    """Keep displaced commands blank when a shortcut is reassigned."""
+    effective = BindingsMap(bindings)
+    effective.apply_keymap(overrides)
+    keys: dict[str, list[str]] = {
+        binding.id: [] for binding in bindings if binding.id is not None
+    }
+    for key, choices in effective.key_to_bindings.items():
+        binding = max(choices, key=lambda choice: choice.priority)
+        if binding.id is not None:
+            keys[binding.id].append(format_key(key))
+    return keys
+
+
+def key_hint(app: "App[Any]", command_id: str) -> str:
+    """Show one usable shortcut in a hint, leaving alternatives to Help."""
+    direct: dict[str, list[str]] = getattr(app, "direct_keys", {})
+    if keys := direct.get(command_id):
+        return keys[0]
+    leader_map: Optional[LeaderMap] = getattr(app, "leader_map", None)
+    leader = direct.get(LEADER_COMMAND_ID)
+    if leader and leader_map and (suffix := leader_map.key_for(command_id)):
+        return f"{leader[0]} {suffix}"
+    return ""
+
+
 @dataclass
 class KeyOverrides:
     """User key overrides, split by how they are applied."""
@@ -152,6 +181,9 @@ def parse_key_overrides(raw: Optional[str], registry: CommandRegistry) -> KeyOve
             if not leader_key:
                 overrides.errors.append(f"{command_id}: missing key after <leader>.")
                 continue
+            if leader_key in ("esc", "escape"):
+                overrides.errors.append(f"{command_id}: escape closes the leader menu.")
+                continue
             overrides.leader[command_id] = leader_key
         elif command.key is None:
             overrides.errors.append(
@@ -170,12 +202,31 @@ class LeaderMap:
         self, registry: CommandRegistry, overrides: Optional[dict[str, str]] = None
     ) -> None:
         self._registry = registry
-        keys: dict[str, str] = {}
+        self.errors: list[str] = []
+        custom: dict[str, list[str]] = {}
+        for command_id, key in (overrides or {}).items():
+            if registry.get(command_id) is not None:
+                custom.setdefault(key, []).append(command_id)
+
+        self._by_key: dict[str, str] = {}
+        for key, commands in custom.items():
+            if len(commands) == 1:
+                self._by_key[key] = commands[0]
+            else:
+                self.errors.append(
+                    f"<leader> {key} disabled. Assigned to {', '.join(commands)}."
+                )
+
+        # A conflicting chord must never fall through to its default (e.g. Quit).
+        rebound = set(self._by_key.values())
         for command in registry:
-            key = (overrides or {}).get(command.id, command.leader_key)
-            if key is not None:
-                keys[key] = command.id
-        self._by_key = keys
+            default = command.leader_key
+            if (
+                default is not None
+                and default not in custom
+                and command.id not in rebound
+            ):
+                self._by_key[default] = command.id
 
     def resolve(self, key: str) -> Optional[TuiCommand]:
         command_id = self._by_key.get(key)

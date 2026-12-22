@@ -19,33 +19,45 @@ tool-execution loop with operator approval.
 - Codex truncates this file at `project_doc_max_bytes` (32 KiB on disk by default;
   allow for CRLF). Keep rules and invariants here; mechanism and history in `docs/`.
 
+## Code Review Rules
+
+Review the full diff. For each new bug, cite the changed line, explain the trigger
+and impact, and suggest a regression test. Recheck prior findings without
+repeating comments.
+
+### Shared behavior
+
+- Trace changes through affected CLI, TUI, web and agent callers. Check provider
+  defaults, unsupported options and compatibility with saved settings.
+- Check that saved approvals match what the user granted. Flag credentials
+  written to logs, transcripts or saved rules.
+
+### Failure and recovery
+
+- Trace failed saves and restores of older transcripts. Flag lost history,
+  repeated tool calls and false confirmations that a change was saved.
+- Check cancellation and concurrent requests for blocked event loops, orphaned
+  tasks and two sessions writing the same engagement.
+
 ## Repository map
 
-| Path | Responsibility |
-| --- | --- |
-| `src/kerkov/cli/` | `main.py`, `kerkov_cli.py`, `input_parser.py`; terminal UI |
-| `src/kerkov/core/session/` | Modes, approvals and session state |
-| `src/kerkov/core/commands/` | `COMMAND_SPECS` registry shared by the CLI and web console |
-| `src/kerkov/web/` | Django/Channels console; `runtime/` adapts the shared engine |
-| `src/kerkov/core/conversation_engine.py` | Shared loop; `LoopSession`, `OutputSink`, `ApprovalStrategy` |
-| `src/kerkov/providers/` | `openai_compatible.py` base, `__init__.py` factory, `provider_manager.py` switching |
-| `src/kerkov/tools/` | `BaseTool`, tool implementations, and `tool_suite.py` registration |
-| `src/kerkov/agents/` | Profiles, loader, runner, budgets, supervisor, delegation/reports |
-| `src/kerkov/routing/` | Delegate model policy, usage/cost measurement, and fixture-only evaluation |
-| `src/kerkov/core/process/` | Supervisor, session registry, POSIX/Windows PTY adapters, command runner |
-| `src/kerkov/core/compliance/` | Cinc Docker assessments, profile snapshots, evidence imports and outcome parsing |
-| `src/kerkov/core/automation/` | Ansible invocation and immutable engagement profile snapshots |
-| `src/kerkov/core/labs.py`, `core/lab_*.py` | Proving Ground setup, power, private networking and cleanup |
-| `src/kerkov/core/knowledge_base/` | SQLite/FTS5 artifacts, embeddings and findings ledger |
-| `src/kerkov/core/engagement/` | `EngagementStore` transcript persistence and resume/restore |
-| `src/kerkov/core/proxy/`, `core/intel/`, `core/websearch/`, `core/browser/` | ZAP adapter/runtime, CVE sources/cache, search backends, browser automation |
-| `src/kerkov/core/` | Config, credentials, approvals, paths, workspaces, Docker and logs |
-| `src/kerkov/context/`, `src/kerkov/models/` | Tokens, compaction, skills and message models |
-| `config/`, `src/kerkov/config/` | Config, approvals and Ansible playbooks/callback |
-| `skills/`, `agents/` | Application `SKILL.md` skills and optional `AGENT.md` profiles |
-| `image/`, `compose.yaml` | Container image/runtime smoke test and the local Kerkov + ZAP stack |
-| `tests/` | Mirrors the `src/kerkov/` package layout |
-| `docs/` | MkDocs (`mkdocs.yml`); `background/` is unpublished |
+`tests/` mirrors `src/kerkov/`. Paths below are relative to `src/kerkov/`.
+
+- Interfaces live in `cli/`, `tui/` and `web/`. See `core/conversation_engine.py`
+  for the loop, `core/commands/` for the registry and `core/session/` for modes.
+- `providers/` holds `openai_compatible.py`, the factory in `__init__.py` and
+  `provider_manager.py`. `tools/tool_suite.py` registers tools.
+- `agents/` manages delegation. `routing/` tracks model policy and costs.
+  `context/` and `models/` cover compaction and messages.
+- `core/` owns config, credentials, paths, logs, Docker and approvals. Within it,
+  see `engagement/` for transcripts, `knowledge_base/` for the ledger, `process/`
+  for PTYs, `compliance/` for Cinc, `automation/` for Ansible, `labs.py` and
+  `lab_*.py` for Proving Ground, and `proxy/`, `intel/`, `websearch/` and
+  `browser/` for integrations.
+
+At the root, `config/` complements `src/kerkov/config/`. `skills/` and `agents/`
+hold skills and profiles. `image/` and `compose.yaml` define the local stack.
+MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
 
 ## Implementation conventions
 
@@ -282,17 +294,13 @@ tool-execution loop with operator approval.
 
 ## Modes, commands and approvals
 
-- `/mode` keeps the engagement (`core/session/system_prompt.py`) but first stops
-  running agents with `AgentSupervisor.stop_all()`, and refuses the switch if one
-  outlives it. Their reports still reach this conversation; do not discard them.
-  Modes shape the prompt only; do not gate tools or approvals on them.
-- Operational modes are security-team roles: `RED`, `PURPLE` (default) and
-  `BLUE` (`core/session/modes.py`); the internal enum is still `ModeType`. There
-  are no legacy mode aliases — the pre-refactor names (`recon`, `audit`,
-  `offensive`, `ctf`) are rejected by `--mode`/`/mode`, and a saved engagement
-  that recorded one fails to restore loudly (`EngagementRestoreError`) rather
-  than being silently remapped. `--mode` is terminal-CLI only; the web console
-  picks its mode with `/mode`.
+- `/mode` keeps the engagement and agent reports. Call `AgentSupervisor.stop_all()`
+  first and refuse to switch if an agent remains. Clear session grants on a
+  saved switch. Modes shape the prompt only. Never gate tools or approvals on them.
+- `ModeType` (`core/session/modes.py`) has `RED`, `PURPLE` (default) and `BLUE`.
+  `--mode` selects the CLI unless `--interface tui` is explicit. Web uses `/mode`.
+  Both reject `recon`, `audit`, `offensive` and `ctf`. Restoring those names must
+  raise `EngagementRestoreError`.
 - Verbosity and approval mode are independent axes (`core/session/`).
   `/autonomy` and `AUTONOMY_LEVEL` apply legacy presets to both. Level 4 and
   approval mode `yolo` are available without an additional opt-in setting.

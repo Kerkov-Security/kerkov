@@ -91,6 +91,18 @@ class RowsFromHistoryTest(unittest.TestCase):
         self.assertEqual(tool.state, ToolState.UNKNOWN)
         self.assertIsNone(tool.error)
 
+    def test_result_without_a_matching_call_keeps_its_own_row(self) -> None:
+        rows = _rows(
+            [
+                _assistant("", ("c1", "read", "{}")),
+                _result("c2", "read", ToolResult(success=True, output="other")),
+            ]
+        )
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0].state, ToolState.UNKNOWN)
+        self.assertEqual(rows[1].name, "tool")
+        self.assertEqual(rows[1].output, "other")
+
     def test_denied_and_interrupted_notices(self):
         rows = _rows(
             [

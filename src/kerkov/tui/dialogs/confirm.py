@@ -6,13 +6,13 @@ from typing import Optional
 
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalGroup
 from textual.widgets import Button, Static
 
-from kerkov.tui.dialogs.stack import Dialog
+from kerkov.tui.dialogs.stack import FormDialog
 
 
-class ConfirmDialog(Dialog[bool]):
+class ConfirmDialog(FormDialog[bool]):
     """`y` or the confirm button confirms; `n`, `esc` or cancel declines."""
 
     BINDINGS = [
@@ -26,8 +26,24 @@ class ConfirmDialog(Dialog[bool]):
         height: auto;
         margin-top: 1;
     }
-    ConfirmDialog Button {
+    ConfirmDialog #confirm {
         margin-right: 2;
+    }
+    ConfirmDialog.-short .dialog-buttons {
+        margin: 0;
+    }
+    ConfirmDialog.-narrow .dialog-buttons {
+        layout: vertical;
+    }
+    ConfirmDialog.-narrow Button {
+        width: 100%;
+        min-width: 0;
+    }
+    ConfirmDialog.-narrow #confirm {
+        margin: 0;
+    }
+    ConfirmDialog.-short Button, ConfirmDialog.-narrow Button {
+        border: none !important;
     }
     ConfirmDialog.danger > .dialog-frame {
         border-left: thick $error;
@@ -54,18 +70,17 @@ class ConfirmDialog(Dialog[bool]):
         return False
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog-frame"):
-            yield Static(self._title, classes="dialog-title", markup=False)
-            if self._message:
-                yield Static(self._message, markup=False)
-            with Horizontal(classes="dialog-buttons"):
-                yield Button(
-                    self._confirm_label,
-                    id="confirm",
-                    variant="error" if self._danger else "primary",
-                )
-                yield Button(self._cancel_label, id="cancel")
-            yield Static("y confirm · n / esc cancel", classes="dialog-hint")
+        with Vertical(classes="dialog-frame scrollable"):
+            yield self.description(self._title, self._message)
+            with VerticalGroup(classes="dialog-controls"):
+                with Horizontal(classes="dialog-buttons"):
+                    yield Button(
+                        self._confirm_label,
+                        id="confirm",
+                        variant="error" if self._danger else "primary",
+                    )
+                    yield Button(self._cancel_label, id="cancel")
+                yield Static("y confirm · n / esc cancel", classes="dialog-hint")
 
     def on_mount(self) -> None:
         # A dangerous confirmation starts on Cancel so a stray enter declines.

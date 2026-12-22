@@ -42,8 +42,9 @@ returned as-is. Cookie-authenticated targets need two opt-ins.
   Metadata reports the session's cookie *names* in `session_cookies`, and values
   in the response's `Set-Cookie` header are redacted. A target that repeats a
   cookie in its response body still puts it in the output. At most 32 sessions
-  holding cookies are kept, in memory only. They end with the connection and when
-  you start, clear, resume or switch mode into another conversation.
+  holding cookies are kept, in memory only. Switching roles leaves these cookies
+  in place. Clearing the conversation, opening another engagement or ending the
+  connection discards the jars.
 - `follow_redirects` walks `301`/`302`/`303`/`307`/`308` responses, carrying the
   session's cookies, and records the hops in `redirects` and the landing URL in
   `final_url`. A `303`, or a `301`/`302` after `POST`, becomes a bodiless `GET`.

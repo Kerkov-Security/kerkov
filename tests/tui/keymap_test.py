@@ -91,6 +91,14 @@ class KeyOverridesTest(unittest.TestCase):
             overrides = parse_key_overrides(raw, _create_mock_registry())
             self.assertEqual(len(overrides.errors), 1)
 
+    def test_escape_stays_available_to_close_the_leader_menu(self) -> None:
+        registry = _create_mock_registry()
+        overrides = parse_key_overrides('{"help.show":"<leader> escape"}', registry)
+        self.assertEqual(len(overrides.errors), 1)
+        self.assertEqual(
+            LeaderMap(registry, overrides.leader).key_for("help.show"), "h"
+        )
+
 
 class LeaderMapTest(unittest.TestCase):
     def test_defaults_and_overrides_resolve(self):
@@ -106,6 +114,33 @@ class LeaderMapTest(unittest.TestCase):
         ids = [command.id for _, command in LeaderMap(registry).entries()]
         order = [c.id for c in registry if c.id in ids]
         self.assertEqual(ids, order)
+
+    def test_explicit_chord_wins_over_default_in_either_order(self) -> None:
+        for commands in (builtin_commands(), reversed(builtin_commands())):
+            leader = LeaderMap(CommandRegistry(commands), {"help.show": "q"})
+            self.assertEqual(leader.resolve("q").id, "help.show")
+            self.assertIsNone(leader.resolve("h"))
+            self.assertIsNone(leader.key_for("app.quit"))
+
+    def test_ambiguous_chord_cannot_trigger_a_default_or_either_override(self) -> None:
+        bindings = {"sidebar.toggle": "q", "help.show": "q", "palette.open": "z"}
+        for order in (bindings, dict(reversed(bindings.items()))):
+            leader = LeaderMap(_create_mock_registry(), order)
+            self.assertIsNone(leader.resolve("q"))
+            self.assertIsNone(leader.key_for("app.quit"))
+            self.assertEqual(leader.key_for("palette.open"), "z")
+            self.assertEqual(leader.key_for("help.show"), "h")
+            self.assertEqual(leader.key_for("sidebar.toggle"), "b")
+            self.assertEqual(len(leader.errors), 1)
+            self.assertIn("help.show", leader.errors[0])
+            self.assertIn("sidebar.toggle", leader.errors[0])
+
+    def test_swapping_chords_keeps_both_commands(self) -> None:
+        leader = LeaderMap(
+            _create_mock_registry(), {"help.show": "b", "sidebar.toggle": "h"}
+        )
+        self.assertEqual(leader.resolve("b").id, "help.show")
+        self.assertEqual(leader.resolve("h").id, "sidebar.toggle")
 
 
 if __name__ == "__main__":
