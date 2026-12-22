@@ -59,7 +59,7 @@ against it rather than reviewed by eye. The checks:
 | `source-paths` | Every `src/kerkov/…py` path cited on a published page exists |
 | `denylist` | No removed symbol (the deleted shell stack) appears on a published page |
 | `tool-pages` | Every tool the suite can build has a reference page (via `TOOL_PAGES`) |
-| `cli-options` | The first two columns of the [CLI reference tables](../reference/cli.md) list each flag or positional argument and its choices, including setup options |
+| `cli-options` | The [CLI reference tables](../reference/cli.md) list each public flag and positional argument once, with exactly the choices the parser accepts |
 | `slash-commands` | The **Command** and **Aliases** columns in the [slash command reference](../reference/slash-commands.md) match the CLI registry |
 | `config-settings` | Every `ConfigManager` field has exactly one row with its declared default in the [configuration reference](../reference/configuration.md) |
 | `ledger-vocabulary` | Every `LedgerSection` value and `ledger` op appears in both the ledger reference and concept pages |
@@ -68,7 +68,12 @@ Without `--strict`, a check whose page does not exist yet reports **pending**
 rather than failing; `--strict` treats pending as failure, which is the mode CI
 runs. The lint has been strict-clean since the tool reference landed.
 
-For a new command, use inline code in the **Command** column. List each
+For a CLI option, put each spelling in its own code span in **Flag** or
+**Argument**. If the parser limits the accepted values, list each choice
+in inline code in the next column. Put examples and retired values in
+**Effect**. Free-form arguments can show a placeholder such as `<text>`.
+
+For a new slash command, use inline code in the **Command** column. List each
 alias in its own code span in the **Aliases** cell on the same row. Tables
 without aliases can omit that column. Mentions in prose, examples or the
 syntax of another command do not count.

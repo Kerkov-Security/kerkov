@@ -252,18 +252,28 @@ def check_cli_options(pages: list[str]) -> CheckResult:
         if headers[:2] not in (["Flag", "Argument"], ["Argument", "Values"]):
             continue
         for name in _code_spans(cells[0]):
-            rows.setdefault(name, set()).update(_code_spans(cells[1]))
+            if name in rows:
+                result.failures.append(f"{CLI_PAGE}: duplicate rows for {name}")
+            rows[name] = set(_code_spans(cells[1]))
 
     expected: dict[str, set[str]] = {}
     for argument in _cli_arguments(build_parser()):
         for name in argument.option_strings or [argument.dest]:
             expected.setdefault(name, set()).update(map(str, argument.choices or ()))
     for name, choices in expected.items():
-        if name not in rows:
+        documented = rows.pop(name, None)
+        if documented is None:
             result.failures.append(f"{CLI_PAGE}: no row for {name}")
             continue
-        for choice in sorted(choices - rows[name]):
+        # Free-form arguments can show placeholders or example values.
+        if not choices:
+            continue
+        for choice in sorted(choices - documented):
             result.failures.append(f"{CLI_PAGE}: {name} omits {choice}")
+        for choice in sorted(documented - choices):
+            result.failures.append(f"{CLI_PAGE}: {name} lists unknown choice {choice}")
+    for name in sorted(rows):
+        result.failures.append(f"{CLI_PAGE}: unknown argument {name}")
     return result
 
 
