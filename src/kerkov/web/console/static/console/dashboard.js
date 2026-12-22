@@ -38,6 +38,7 @@ const commandSuggestions = new CommandSuggestions({
   input,
   anchor: document.querySelector(".composer-field"),
 });
+const effortSelect = document.querySelector("#effort-select");
 const composerStartHint = document.querySelector("#composer-start-hint");
 // A resumed conversation may render no user message: history is paged and
 // compaction summarizes early turns. Clearing the conversation resets it.
@@ -54,6 +55,8 @@ let sessionReady = false;
 let busy = false;
 let idleEngineState = "Starting";
 let idleApprovalState = "normal";
+// The level the server last confirmed; the selector returns to it after a refusal.
+let reasoningEffort = effortSelect.value;
 // The last mode sent but not yet confirmed; a click is compared against this so
 // reverting a pending change still reaches the server.
 let requestedApprovalMode = null;
@@ -844,6 +847,9 @@ function syncControls() {
   for (const button of modeButtons) {
     button.disabled = !canInteract;
   }
+  effortSelect.disabled = !canInteract;
+  // A pending change keeps the requested level on show until the server answers.
+  if (!busy) effortSelect.value = reasoningEffort;
   ctfStartButton.disabled = !canInteract;
   ctfStopButton.disabled = !canInteract;
   renderApprovalPicker();
@@ -894,6 +900,12 @@ function setWorkflow(name) {
   ctfObjectiveState.textContent = ctfActive ? "Active in this engagement." : "Not active in this engagement.";
   ctfStartButton.hidden = ctfActive;
   ctfStopButton.hidden = !ctfActive;
+}
+
+function setReasoningEffort(level) {
+  if (typeof level !== "string") return;
+  reasoningEffort = level;
+  effortSelect.value = level;
 }
 
 function setMode(modeId, modeName) {
@@ -1207,6 +1219,7 @@ function handleSocketEvent(data) {
     if (payload.provider) {
       providerState.title = payload.provider.provider || "";
     }
+    setReasoningEffort(payload.reasoning_effort);
     providerPanel.setInitial(payload.provider, payload.provider_ready);
     commandSuggestions.setCommands(payload.commands || []);
     setMode(payload.mode, payload.mode_name);
@@ -1445,6 +1458,7 @@ function handleSocketEvent(data) {
     } else {
       appendActivity(payload.title, false, payload.detail);
     }
+    setReasoningEffort(payload.reasoning_effort);
     // Approval (and autonomy, which moves approval too) owns a status chip.
     if (typeof payload.approval_mode === "string") {
       idleApprovalState = payload.approval_mode;
@@ -1600,6 +1614,12 @@ for (const button of modeButtons) {
     }
   });
 }
+
+effortSelect.addEventListener("change", () => {
+  if (!submitUserMessage(`/effort ${effortSelect.value}`, { showInConversation: false, preserveDraft: true, preserveWelcome: true })) {
+    effortSelect.value = reasoningEffort;
+  }
+});
 
 for (const button of approvalOptions) {
   button.addEventListener("click", () => requestApprovalMode(button.dataset.approvalMode));

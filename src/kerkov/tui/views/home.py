@@ -87,7 +87,9 @@ def briefing_text(status: StatusState) -> Text:
     text.append("   /mode to switch\n", style="dim")
     text.append("provider   ", style="dim")
     provider = status.provider or "not set up"
-    text.append(f"{provider} · {status.model}" if status.model else provider)
+    text.append(
+        f"{provider} · {status.model_with_effort}" if status.model else provider
+    )
     text.append("\napprovals  ", style="dim")
     text.append(
         status.approval_mode,

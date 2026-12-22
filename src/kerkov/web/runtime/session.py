@@ -77,6 +77,7 @@ from kerkov.models.basic_models import Message, ToolCall
 from kerkov.providers.base_provider import BaseLLMProvider, ContextOverflowError
 from kerkov.providers.codex.provider import CodexResponseError
 from kerkov.providers.daybreak_command import run_daybreak_command
+from kerkov.providers.effort_command import run_effort_command
 from kerkov.providers.labels import active_provider_label
 from kerkov.tools.base_tool import BaseTool, ToolResult
 from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
@@ -136,6 +137,8 @@ def web_command(message: str) -> str | None:
         return "approval_info" if bare else "approval_change"
     if parsed.intent is Intent.AUTONOMY:
         return "autonomy_info" if bare else "autonomy_change"
+    if parsed.intent is Intent.EFFORT:
+        return "effort"
     if parsed.intent is Intent.DAYBREAK:
         return "daybreak"
     if parsed.intent is Intent.WORKFLOW:
@@ -180,6 +183,7 @@ class WebKerkovSession:
         self.verbosity_manager = self.state.verbosity_manager
         self.approval_mode_manager = self.state.approval_mode_manager
         self.autonomy_manager = self.state.autonomy_manager
+        self.reasoning_effort_manager = self.state.reasoning_effort_manager
         self.workspace_manager = self.state.workspace_manager
         self.skill_manager = self.state.skill_manager
         self.agent_manager = self.state.agent_manager
@@ -923,6 +927,10 @@ class WebKerkovSession:
             await run_mcp_command(self, message, bus)
             return True
 
+        if command == "effort":
+            await self._handle_effort_command(message, bus)
+            return True
+
         if command == "daybreak":
             await self._handle_daybreak_command(message, bus)
             return True
@@ -945,6 +953,25 @@ class WebKerkovSession:
             return True
 
         return False
+
+    async def _handle_effort_command(self, message: str, bus: WebEventBus) -> None:
+        argument = " ".join(message.split()[1:]) or None
+        try:
+            reply = await run_effort_command(
+                self.provider_manager, self.reasoning_effort_manager, argument
+            )
+        except ValueError as exc:
+            bus.emit("error", {"detail": str(exc)})
+            return
+        bus.emit(
+            "settings.changed" if reply.changed else "settings.info",
+            {
+                "setting": "effort",
+                "title": reply.title,
+                "detail": reply.detail,
+                "reasoning_effort": reply.effort.value,
+            },
+        )
 
     async def _handle_daybreak_command(self, message: str, bus: WebEventBus) -> None:
         argument = " ".join(message.split()[1:]) or None
@@ -1321,6 +1348,7 @@ class WebKerkovSession:
                 "tools": [tool.name for tool in self.tools],
                 "approval_mode": self.approval_mode_manager.current.value,
                 "verbosity": self.verbosity_manager.current.value,
+                "reasoning_effort": self.reasoning_effort_manager.current.value,
                 "commands": command_catalog(self.mode_manager),
                 "workflow": self.engagement_store.workflow,
                 "compliance": compliance_readiness(self),

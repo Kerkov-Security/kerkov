@@ -16,6 +16,7 @@ from textual.worker import Worker, WorkerState
 
 from kerkov.core.config_manager import save_user_setting
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.models.reasoning_effort import REASONING_EFFORT_DESCRIPTIONS
 from kerkov.tui.clipboard import copy_text
 from kerkov.tui.dialogs import SelectDialog, SelectOption
 from kerkov.tui.dialogs.confirm import ConfirmDialog
@@ -359,6 +360,22 @@ class KerkovTui(App[int]):
     def _copy(self, text: str, what: str) -> None:
         copy_text(self, text)
         self.notify(f"Copied {what} ({len(text):,} characters).", timeout=3)
+
+    def action_pick_effort(self) -> None:
+        self.run_worker(self._pick_effort(), group="effort", exit_on_error=False)
+
+    async def _pick_effort(self) -> None:
+        options = [
+            SelectOption(effort.value, effort.value, description)
+            for effort, description in REASONING_EFFORT_DESCRIPTIONS.items()
+        ]
+        chosen = await self.dialogs.open(
+            SelectDialog(
+                "Reasoning effort", options, default=self.status.reasoning_effort
+            )
+        )
+        if chosen is not None:
+            self.submit_text(f"/effort {chosen}")
 
     def action_pick_theme(self) -> None:
         self.run_worker(self._pick_theme(), group="theme", exit_on_error=False)

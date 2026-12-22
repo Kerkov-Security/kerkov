@@ -40,6 +40,7 @@ and `a|b` a choice. With no argument, the info-style commands (`/mode`,
 |---|---|---|---|
 | `/provider` | `/providers` | `/provider [<name>]` | Open the provider picker, or switch directly by name. Selecting Codex starts browser sign-in when needed; `custom` asks for an OpenAI-compatible endpoint. |
 | `/model` | `/models` | `/model [<name>]` | Open the model picker for the current provider, or switch directly by name. |
+| `/effort` | — | `/effort [low\|medium\|high\|xhigh\|max]` | Show or set [reasoning effort](../guides/providers.md#reasoning-effort). With no argument, shows the level and what the current model is sent. The choice is saved for future sessions. |
 | `/daybreak` | — | `/daybreak [on\|off\|auto]` | Show or set [OpenAI Daybreak](../guides/providers.md#openai-daybreak) access for the Codex provider. The choice is saved for future sessions. |
 
 ## Skills

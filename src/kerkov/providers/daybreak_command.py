@@ -1,12 +1,10 @@
 """The `/daybreak` command, shared by the terminal and web front ends."""
 
 import asyncio
-import os
 from dataclasses import dataclass
 from typing import Optional
 
-from kerkov.core.config_manager import load_user_setting, save_user_setting
-from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.saved_setting import override_notice, save_choice
 from kerkov.providers.codex.daybreak import (
     DaybreakChoice,
     parse_daybreak_choice,
@@ -18,8 +16,6 @@ from kerkov.providers.workers import run_provider_worker
 
 CATALOG_TIMEOUT_SECONDS = 15
 DAYBREAK_SETTING = "CODEX_DAYBREAK"
-
-logger = get_logger("DaybreakCommand")
 
 
 @dataclass(frozen=True)
@@ -59,42 +55,17 @@ async def run_daybreak_command(
     if choice is not None:
         manager.set_daybreak(choice)
 
+    default = DaybreakChoice.AUTO.value
     parts = [_describe(provider, catalog_loaded)]
     if choice is None:
-        parts.append(_override_notice())
+        parts.append(override_notice(DAYBREAK_SETTING, default=default))
     else:
         parts.append("Applies to new requests; running agents keep their setting.")
-        parts.append(_save_choice(choice))
+        parts.append(save_choice(DAYBREAK_SETTING, choice.value, default=default))
     return DaybreakReply(
         title=f"Daybreak: {provider.daybreak.value}",
         detail=" ".join(part for part in parts if part),
         changed=choice is not None,
-    )
-
-
-def _save_choice(choice: DaybreakChoice) -> str:
-    """Remember the choice for later sessions and say whether it will be used."""
-    try:
-        save_user_setting(DAYBREAK_SETTING, choice.value)
-    except (OSError, ValueError) as exc:
-        logger.warning("Could not save the Daybreak setting (%s)", type(exc).__name__)
-        return "The setting could not be saved, so it lasts for this session only."
-    return _override_notice() or "Saved for future sessions."
-
-
-def _override_notice() -> str:
-    """Explain an environment value that will replace the saved one at startup."""
-    saved = load_user_setting(DAYBREAK_SETTING)
-    override = os.environ.get(DAYBREAK_SETTING)
-    if saved is None or override is None:
-        return ""
-    # An empty value still overrides the saved setting, and means `auto`.
-    override = override.strip().lower() or DaybreakChoice.AUTO.value
-    if override == saved.strip().lower():
-        return ""
-    return (
-        f"{DAYBREAK_SETTING}={override} in the environment or .env overrides the "
-        f"saved setting ({saved}) when Kerkov starts. Remove it to use the saved one."
     )
 
 

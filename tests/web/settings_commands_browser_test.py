@@ -8,7 +8,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
 from .agent_panel_browser_test import emit
-from .browser_support import start_conversation
+from .browser_support import last_request, start_conversation
 
 # Mirrors the real catalog shape for /autonomy /verbosity /approval.
 COMMANDS = [
@@ -190,3 +190,47 @@ def test_unsupported_command_is_answered_in_the_conversation(console: Page) -> N
     detail = "Unknown command: /aproval. Did you mean /approval?"
     emit(page, "command.unsupported", {"detail": detail})
     expect(page.locator(".message.assistant").last).to_have_text(f"Kerkov{detail}")
+
+
+def test_effort_selector_sends_the_command_and_follows_the_server(
+    console: Page,
+) -> None:
+    page = console
+    emit(page, "session.ready", {"provider_ready": True, "reasoning_effort": "low"})
+    effort = page.get_by_label("Reasoning effort")
+    expect(effort).to_have_value("low")
+    page.get_by_label("Message", exact=True).fill("a draft")
+
+    effort.select_option("high")
+    request = last_request(page, "user.message")
+    assert request["message"] == "/effort high"
+    expect(effort).to_be_disabled()
+
+    emit(
+        page,
+        "settings.changed",
+        {"setting": "effort", "title": "t", "reasoning_effort": "high"},
+    )
+    emit(page, "user.message.complete", {"message_id": request["message_id"]})
+    expect(effort).to_be_enabled()
+    expect(effort).to_have_value("high")
+    expect(page.get_by_label("Message", exact=True)).to_have_value("a draft")
+
+
+def test_refused_effort_returns_to_the_confirmed_level(console: Page) -> None:
+    page = console
+    effort = page.get_by_label("Reasoning effort")
+    effort.select_option("max")
+    message_id = last_request(page, "user.message")["message_id"]
+    emit(page, "user.message.rejected", {"message_id": message_id, "detail": "Busy."})
+    expect(effort).to_have_value("medium")
+
+
+def test_typed_effort_command_updates_the_selector(console: Page) -> None:
+    page = console
+    emit(
+        page,
+        "settings.changed",
+        {"setting": "effort", "title": "t", "reasoning_effort": "xhigh"},
+    )
+    expect(page.get_by_label("Reasoning effort")).to_have_value("xhigh")
