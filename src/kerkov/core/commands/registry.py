@@ -119,9 +119,10 @@ COMMAND_SPECS: List[CommandSpec] = [
             summary="Compose a message in your editor, or send one loaded from a file.",
             syntax=["/prompt", "/prompt <path>"],
             details=(
-                "With no argument, opens your $EDITOR to compose a multi-line "
-                "message. With a path, loads the file's contents and sends it as "
-                "your next message. Useful for long or pre-written prompts."
+                "With no argument, opens $VISUAL or $EDITOR. Save and close to send. "
+                "Lines starting with # are ignored in the editor. "
+                "With a path, sends the file including # lines. "
+                "Both files must be UTF-8 text up to 100 KiB."
             ),
             examples=["/prompt", "/prompt ./notes/recon-brief.md"],
         ),
