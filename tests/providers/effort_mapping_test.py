@@ -11,6 +11,13 @@ import httpx
 import pytest
 from google.genai import errors, types
 
+from kerkov.core.conversation_engine import (
+    ConversationEngine,
+    LoopSession,
+    QuietSink,
+    WhitelistAutoApproval,
+)
+from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.models.basic_models import Message
 from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import conversation_scope
@@ -20,6 +27,7 @@ from kerkov.providers.nvidia_provider import NvidiaProvider
 from kerkov.providers.ollama_provider import OllamaProvider
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 from kerkov.providers.openrouter_provider import OpenRouterProvider
+from kerkov.routing.measurement import summarize_engagement
 
 LOW, MEDIUM, HIGH, XHIGH, MAX = ReasoningEffort
 HELLO = [Message(role="user", content="hi")]
@@ -79,6 +87,7 @@ def test_deepseek_rounds_to_its_three_levels(monkeypatch, effort, sent) -> None:
 
 def test_deepseek_history_without_reasoning_still_turns_thinking_off(
     monkeypatch,
+    tmp_path,
 ) -> None:
     seen = _serve(monkeypatch, _chat_reply)
     tool = MagicMock()
@@ -91,10 +100,25 @@ def test_deepseek_history_without_reasoning_still_turns_thinking_off(
         Message(role="user", content="go on"),
     ]
     provider = DeepSeekProvider("k", "https://api.deepseek.com", "deepseek-flash")
-    _complete(provider, MAX, history, tools=[tool])
+    store = EngagementStore(store_dir=tmp_path)
+    root = store.start_engagement("purple", provider.model, "s", "normal")
+    session = LoopSession(
+        provider=provider,
+        history=history,
+        tools=[tool],
+        approval=WhitelistAutoApproval(),
+        output=QuietSink(),
+        max_iterations=1,
+        engagement_store=store,
+        reasoning_effort=MAX,
+    )
+    asyncio.run(ConversationEngine().run_loop(session))
     (body,) = _bodies(seen)
     assert body["thinking"] == {"type": "disabled"}
     assert "reasoning_effort" not in body
+    (row,) = summarize_engagement(store.store_dir, root)["by_model"]
+    assert row["reasoning_effort"] is None
+    assert asyncio.run(provider.resolve_reasoning_effort(MAX)) is MAX
 
 
 @pytest.mark.parametrize(

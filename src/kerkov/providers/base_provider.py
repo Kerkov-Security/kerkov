@@ -88,12 +88,6 @@ def conversation_scope(
         _CONVERSATION_ID.reset(token)
 
 
-def _record_sent_effort(effort: Optional[ReasoningEffort]) -> None:
-    sent = _SENT_OPTIONS.get()
-    if sent is not None:
-        sent.reasoning_effort = effort
-
-
 def current_conversation_id() -> Optional[str]:
     """The id `conversation_scope` set, in a form safe to send in a header."""
     return _sendable_conversation_id(_CONVERSATION_ID.get())
@@ -243,8 +237,14 @@ class BaseLLMProvider(ABC):
         resolved = nearest_effort(requested, supported)
         if resolved is not requested:
             self._note_effort_change(requested, resolved)
-        _record_sent_effort(resolved)
+        self._record_sent_effort(resolved)
         return resolved
+
+    @staticmethod
+    def _record_sent_effort(effort: Optional[ReasoningEffort]) -> None:
+        sent = _SENT_OPTIONS.get()
+        if sent is not None:
+            sent.reasoning_effort = effort
 
     async def _supported_reasoning_efforts(
         self,
@@ -277,7 +277,7 @@ class BaseLLMProvider(ABC):
     def _remember_effort_rejection(self) -> None:
         """Stop sending effort to the current model after the API refused it."""
         self._effort_rejected_models.add(self.model)
-        _record_sent_effort(None)
+        self._record_sent_effort(None)
         self.logger.warning(
             f"{self.model} rejected the reasoning effort field; retrying without "
             "it and leaving it out for the rest of this session."
