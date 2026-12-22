@@ -523,6 +523,25 @@ class DialogBackdropTest(unittest.TestCase):
 
 
 class LeaderHintTest(unittest.TestCase):
+    def test_scrollbar_keeps_each_chord_on_one_rendered_line(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.press("ctrl+x")
+            for width, height in ((80, 8), (80, 5), (32, 10), (32, 12), (61, 5)):
+                with self.subTest(size=(width, height)):
+                    await pilot.resize_terminal(width, height)
+                    await pilot.pause()
+                    frame = app.screen.query_one(".dialog-frame")
+                    self.assertEqual(frame.max_scroll_x, 0)
+                    hint = frame.query_one("Static")
+                    lines = [
+                        hint.render_line(row).text for row in range(hint.size.height)
+                    ]
+                    for key, command in app.leader_map.entries():
+                        label = f"{key} {command.title.lower()}"
+                        self.assertTrue(any(label in line for line in lines), label)
+
+        _run(_create_mock_app(), body, size=(80, 8))
+
     def test_short_menu_pages_to_last_command_without_typing(self) -> None:
         async def body(app: KerkovTui, pilot: Any) -> None:
             app.active_prompt.text = "draft"

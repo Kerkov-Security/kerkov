@@ -54,7 +54,7 @@ class LeaderDialog(Dialog[str]):
         width: auto;
         max-width: 90%;
         max-height: 100%;
-        padding: 0 2;
+        padding: 0 2 0 1;
         scrollbar-size-vertical: 1;
     }
     LeaderDialog.-narrow > .dialog-frame {
@@ -75,7 +75,7 @@ class LeaderDialog(Dialog[str]):
         entries = [
             (key, command.title.lower()) for key, command in self._leader_map.entries()
         ]
-        # Allow for the left border and the widest frame padding.
+        # One left border, three cells of padding and a possible scrollbar.
         width = int(columns * LEADER_WIDTH_SHARE) - 5
         return leader_hint(key_label(self._leader_key), entries, width)
 
