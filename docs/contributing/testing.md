@@ -57,6 +57,12 @@ def test_prompt_accepts_text() -> None:
     asyncio.run(scenario())
 ```
 
+For timing-sensitive UI tests, patch the clock in the widget's module so
+Textual's own timers still run. Use an `asyncio.Event` to signal when a
+mocked startup step begins. Wait for the expected UI state with a timeout
+so the test can finish as soon as the state changes. See `SplashTest` in
+`tests/tui/home_test.py`.
+
 ### `tests/web/` is different
 
 Use `@pytest.mark.asyncio` for native async web tests. Pytest manages the

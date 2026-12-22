@@ -309,33 +309,46 @@ class HomeLayoutTest(unittest.TestCase):
 
 
 class SplashTest(unittest.TestCase):
+    def setUp(self) -> None:
+        # A loaded runner can spend the entire splash interval reaching the test.
+        # Only freeze the splash clock, leaving Textual's timer loop running.
+        self.clock = self.enterContext(
+            patch("kerkov.tui.views.home.monotonic", return_value=100.0)
+        )
+
+    async def _wait_for_close(self, home: HomeView, pilot: Any) -> None:
+        async with asyncio.timeout(5):
+            while home.splash_visible:
+                await pilot.pause()
+
     def test_late_poll_closes_a_ready_splash_by_elapsed_time(self) -> None:
         async def body(app: KerkovTui, pilot: Any) -> None:
             home = app.query_one(HomeView)
+            self.clock.return_value += SPLASH_MIN_SECONDS - 0.01
+            app.query_one(Splash)._tick()
+            await pilot.pause()
             self.assertTrue(home.splash_visible)
-            clock.return_value += SPLASH_MIN_SECONDS + 0.01
+            self.clock.return_value += 0.02
             app.query_one(Splash)._tick()
             await pilot.pause()
             self.assertFalse(home.splash_visible)
 
-        with (
-            patch("kerkov.tui.views.home.monotonic", return_value=100.0) as clock,
-            patch.object(Splash, "set_interval"),
-        ):
+        with patch.object(Splash, "set_interval"):
             _run_app(body, splash=True)
 
-    def test_without_a_host_it_closes_by_itself(self):
-        async def body(app, pilot):
+    def test_without_a_host_it_closes_by_itself(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
             home = app.query_one(HomeView)
             self.assertTrue(home.splash_visible)
-            await pilot.pause(1.5)
-            self.assertFalse(home.splash_visible)
+            self.clock.return_value += SPLASH_MIN_SECONDS + 0.01
+            await self._wait_for_close(home, pilot)
             self.assertIs(app.focused, app.active_prompt.input)
 
         _run_app(body, splash=True)
 
-    def test_typing_skips_it_and_keeps_the_text(self):
-        async def body(app, pilot):
+    def test_typing_skips_it_and_keeps_the_text(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            self.assertTrue(app.query_one(HomeView).splash_visible)
             await pilot.press(*"scan")
             await pilot.pause()
             self.assertFalse(app.query_one(HomeView).splash_visible)
@@ -343,8 +356,9 @@ class SplashTest(unittest.TestCase):
 
         _run_app(body, splash=True)
 
-    def test_escape_skips_it(self):
-        async def body(app, pilot):
+    def test_escape_skips_it(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            self.assertTrue(app.query_one(HomeView).splash_visible)
             await pilot.press("escape")
             await pilot.pause()
             self.assertFalse(app.query_one(HomeView).splash_visible)
@@ -382,12 +396,14 @@ class SplashTest(unittest.TestCase):
 
         _run_app(body, splash=True, show_launch_notice=True)
 
-    def test_it_stays_while_startup_runs_and_shows_the_phase(self):
+    def test_it_stays_while_startup_runs_and_shows_the_phase(self) -> None:
+        started = asyncio.Event()
         gate = asyncio.Event()
         with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
             host = _create_mock_host(Path(tmp), [])
 
-            async def slow_start_mcp():
+            async def slow_start_mcp() -> None:
+                started.set()
                 await gate.wait()
 
             host.start_mcp = slow_start_mcp
@@ -400,8 +416,11 @@ class SplashTest(unittest.TestCase):
                     splash=True,
                 )
                 async with app.run_test(size=(140, 40)) as pilot:
-                    await pilot.pause(1.5)
+                    await asyncio.wait_for(started.wait(), timeout=5)
+                    self.clock.return_value += SPLASH_MIN_SECONDS + 1
                     home = app.query_one(HomeView)
+                    app.query_one(Splash)._tick()
+                    await pilot.pause()
                     self.assertTrue(home.splash_visible)
                     phase = str(
                         app.query_one(Splash).query_one(".splash-phase").render()
@@ -409,12 +428,12 @@ class SplashTest(unittest.TestCase):
                     self.assertIn("starting MCP servers", phase)
                     gate.set()
                     await _wait_idle(app, pilot)
-                    await pilot.pause(0.3)
-                    self.assertFalse(home.splash_visible)
+                    await self._wait_for_close(home, pilot)
 
             asyncio.run(scenario())
 
-    def test_startup_resume_keeps_typing_in_the_session(self):
+    def test_startup_resume_keeps_typing_in_the_session(self) -> None:
+        started = asyncio.Event()
         gate = asyncio.Event()
         with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
             store = EngagementStore()
@@ -425,7 +444,8 @@ class SplashTest(unittest.TestCase):
             host = _create_mock_host(Path(tmp), [])
             host.startup_engagement_id = engagement_id
 
-            async def slow_start_mcp():
+            async def slow_start_mcp() -> None:
+                started.set()
                 await gate.wait()
 
             host.start_mcp = slow_start_mcp
@@ -438,11 +458,10 @@ class SplashTest(unittest.TestCase):
                     splash=True,
                 )
                 async with app.run_test(size=(140, 40)) as pilot:
-                    await pilot.pause(0.3)
+                    await asyncio.wait_for(started.wait(), timeout=5)
                     self.assertEqual(app.current_view, "session")
                     gate.set()
                     await _wait_idle(app, pilot)
-                    await pilot.pause(1.5)
                     self.assertFalse(app.query_one(HomeView).splash_visible)
                     await pilot.press(*"next")
                     self.assertEqual(app.session_view.prompt.text, "next")
