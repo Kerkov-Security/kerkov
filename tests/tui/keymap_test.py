@@ -99,8 +99,30 @@ class KeyOverridesTest(unittest.TestCase):
             LeaderMap(registry, overrides.leader).key_for("help.show"), "h"
         )
 
+    def test_leader_takes_one_key_even_when_the_key_is_a_comma(self) -> None:
+        registry = _create_mock_registry()
+        overrides = parse_key_overrides(
+            '{"sidebar.toggle":"<leader> ,", "help.show":"<leader> f2, f3"}',
+            registry,
+        )
+        self.assertEqual(len(overrides.errors), 1)
+        leader = LeaderMap(registry, overrides.leader)
+        self.assertEqual(leader.resolve("comma").id, "sidebar.toggle")
+        self.assertEqual(leader.key_for("help.show"), "h")
+
 
 class LeaderMapTest(unittest.TestCase):
+    def test_punctuation_and_its_event_name_conflict(self) -> None:
+        leader = LeaderMap(
+            _create_mock_registry(),
+            {"help.show": "?", "sidebar.toggle": "question_mark"},
+        )
+        self.assertEqual(len(leader.errors), 1)
+        self.assertIn("<leader> ?", leader.errors[0])
+        self.assertIsNone(leader.resolve("question_mark"))
+        self.assertEqual(leader.key_for("help.show"), "h")
+        self.assertEqual(leader.key_for("sidebar.toggle"), "b")
+
     def test_defaults_and_overrides_resolve(self):
         registry = _create_mock_registry()
         leader = LeaderMap(registry, {"sidebar.toggle": "s"})

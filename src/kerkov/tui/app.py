@@ -133,7 +133,14 @@ class KerkovTui(App[int]):
         if overrides.direct:
             self.set_keymap(overrides.direct)
         self.direct_keys = direct_key_labels(bindings, self._keymap)
-        self.leader_map = LeaderMap(self.commands, overrides.leader)
+        # Textual handles priority bindings before forwarding keys to a modal.
+        effective = self._bindings.copy()
+        effective.apply_keymap(self._keymap)
+        self.leader_map = LeaderMap(
+            self.commands,
+            overrides.leader,
+            priority_keys={key for key, binding in effective if binding.priority},
+        )
         self._key_override_errors = overrides.errors + self.leader_map.errors
         self.leader_key = key_hint(self, LEADER_COMMAND_ID)
         self.dialogs = DialogStack(self)
@@ -174,7 +181,13 @@ class KerkovTui(App[int]):
         if self._show_launch_notice and not self._splash:
             self.notify(LAUNCH_NOTICE, title="Experimental", timeout=8)
         for error in self._key_override_errors:
-            self.notify(error, title="Key bindings", severity="warning", timeout=10)
+            self.notify(
+                error,
+                title="Key bindings",
+                severity="warning",
+                timeout=10,
+                markup=False,
+            )
         self._apply_sidebar()
         self.active_prompt.focus_input()
 

@@ -67,7 +67,8 @@ class LeaderDialog(Dialog[str]):
 
     def _hint(self, columns: int) -> Text:
         entries = [
-            (key, command.title.lower()) for key, command in self._leader_map.entries()
+            (key_label(key), command.title.lower())
+            for key, command in self._leader_map.entries()
         ]
         # Allow for the frame's left border and two cells of padding on each side.
         width = int(columns * LEADER_WIDTH_SHARE) - 5

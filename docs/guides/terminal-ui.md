@@ -151,6 +151,10 @@ configured shortcuts. If you assign several keys to an action, hints show
 the first one. Help lists all direct alternatives and shows chords with the
 first leader key. Dialog controls such as `esc` to close stay the same.
 
+Use one key after `<leader>`. For example, `{"help.show": "<leader> ?"}`
+opens Help with `ctrl+x ?`. You can also write `question_mark` for `?`.
+Both spellings refer to the same key.
+
 A custom leader shortcut takes precedence over a default. With
 `{"help.show": "<leader> b"}`, `ctrl+x b` opens Help and the sidebar loses
 its shortcut without a warning. You can still search for **Toggle sidebar**
@@ -158,8 +162,10 @@ with `ctrl+p`. To swap the shortcuts, also set `"sidebar.toggle": "<leader> h"`.
 
 If two custom commands request the same shortcut after the leader, Kerkov
 disables that shortcut and names both commands in a startup warning.
-Their original shortcuts still work if available. The leader menu reserves
-`esc` for canceling.
+Their original shortcuts still work if available. The same fallback applies
+if a global shortcut would run first. For example, with the default keys
+`F1` always opens Help, so assigning `<leader> f1` to the sidebar gives a
+warning and keeps `ctrl+x b`. The leader menu reserves `esc` for canceling.
 
 ## Approvals
 

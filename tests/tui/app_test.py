@@ -355,6 +355,51 @@ class KeysTest(unittest.TestCase):
 
         _run(_create_mock_app(key_overrides='{"help.show":"<leader> b"}'), body)
 
+    def test_leader_punctuation_displays_and_opens_the_same_command(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.active_prompt.text = "draft"
+            await pilot.press("ctrl+x")
+            hint = app.screen.query_one(".dialog-frame > Static").render().plain
+            self.assertIn("? keys and commands", hint)
+            self.assertIn("/ toggle sidebar", hint)
+            await pilot.press("question_mark")
+            self.assertIsInstance(app.screen, HelpDialog)
+            self.assertIn("ctrl+x ?", app.screen._table.columns[2]._cells)
+            self.assertIn("ctrl+x /", app.screen._table.columns[2]._cells)
+            await pilot.press("escape")
+            self.assertEqual(app.active_prompt.text, "draft")
+
+        keys = '{"help.show":"<leader> ?", "sidebar.toggle":"<leader> slash"}'
+        _run(_create_mock_app(key_overrides=keys), body)
+
+    def test_global_shortcuts_cannot_be_advertised_as_leader_keys(self) -> None:
+        keys = '{"sidebar.toggle":"<leader> f1", "help.show":"<leader> ctrl+q"}'
+        app = _create_mock_app(key_overrides=keys)
+        self.assertEqual(len(app._key_override_errors), 2)
+        self.assertEqual(app.leader_map.key_for("sidebar.toggle"), "b")
+        self.assertEqual(app.leader_map.key_for("help.show"), "h")
+
+    def test_leader_respects_the_rebound_global_keys(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            self.assertEqual(len(app._key_override_errors), 1)
+            self.assertIn("f2", app._key_override_errors[0])
+            self.assertEqual(app.leader_map.key_for("app.quit"), "q")
+            app.show_view("session")
+            await pilot.press("ctrl+x", "f1")
+            self.assertEqual(app.sidebar_preference, "hide")
+            await pilot.press("f2")
+            self.assertIsInstance(app.screen, HelpDialog)
+
+        keys = (
+            '{"help.show":"f2", "sidebar.toggle":"<leader> f1", '
+            '"app.quit":"<leader> f2"}'
+        )
+        _run(_create_mock_app(key_overrides=keys), body)
+
+    def test_direct_binding_can_also_displace_a_default_chord(self) -> None:
+        app = _create_mock_app(key_overrides='{"help.show":"b"}')
+        self.assertIsNone(app.leader_map.key_for("sidebar.toggle"))
+
     def test_duplicate_chord_warns_and_cannot_quit_the_app(self) -> None:
         overrides = '{"help.show":"<leader> q", "sidebar.toggle":"<leader> q"}'
         app = _create_mock_app(key_overrides=overrides)
