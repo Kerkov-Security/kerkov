@@ -252,6 +252,7 @@ class ProviderPanel {
       this.selectedModel = this.models.includes(initial) ? initial : this.models[0] || "";
       this.clearError();
       if (!this.models.length) this.showError("No models were returned for this provider. Your current model is unchanged. Try again.", "models");
+      else if (this.acceptsAnyModel && payload.warning) this.showError(`${payload.warning} You can still type a model ID.`, "models");
       this.renderModels();
       return;
     }

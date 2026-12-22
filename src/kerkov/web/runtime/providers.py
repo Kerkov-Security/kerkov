@@ -389,11 +389,17 @@ class WebProviders:
             raise ProviderSelectionError("Unsupported provider selection.")
         return candidate
 
-    def _list_models(self, candidate: BaseLLMProvider) -> list[str]:
+    def _list_models(
+        self, candidate: BaseLLMProvider, *, allow_manual_entry: bool = False
+    ) -> tuple[list[str], Optional[str]]:
+        warning = None
         try:
             models = candidate.list_models()
         except ModelCatalogError as exc:
-            raise ProviderSelectionError(str(exc)) from None
+            if not allow_manual_entry or not accepts_any_model(candidate):
+                raise ProviderSelectionError(str(exc)) from None
+            models = [candidate.model]
+            warning = str(exc)
         if not isinstance(models, list) or len(models) > MAX_MODEL_COUNT:
             raise ProviderSelectionError("The provider returned an invalid model list.")
         if catalog_exposes_credential(models, candidate.api_key):
@@ -405,14 +411,15 @@ class WebProviders:
             raise ProviderSelectionError(
                 "No selectable models were returned. Check the provider and retry."
             )
-        return result
+        return result, warning
 
-    def _load_models(self, provider_id: str) -> tuple[list[str], str]:
+    def _load_models(self, provider_id: str) -> tuple[list[str], str, Optional[str]]:
         candidate = self._build_candidate(provider_id)
-        return self._list_models(candidate), candidate.model
+        models, warning = self._list_models(candidate, allow_manual_entry=True)
+        return models, candidate.model, warning
 
     async def _models(self, request_id: str, provider_id: str) -> None:
-        models, default = await asyncio.wait_for(
+        models, default, warning = await asyncio.wait_for(
             run_provider_worker(self._load_models, provider_id),
             timeout=PROVIDER_REQUEST_TIMEOUT_SECONDS,
         )
@@ -429,6 +436,7 @@ class WebProviders:
                 "provider": provider_id,
                 "models": models,
                 "selected_model": selected if selected in models else models[0],
+                **({"warning": warning} if warning else {}),
             },
         )
 
@@ -436,7 +444,7 @@ class WebProviders:
         candidate = self._build_candidate(provider_id)
         if accepts_any_model(candidate):
             candidate.set_model(model)
-        models = self._list_models(candidate)
+        models, _ = self._list_models(candidate, allow_manual_entry=True)
         if model not in models:
             raise ProviderSelectionError(
                 "That model is unavailable. Refresh the model list and choose again."

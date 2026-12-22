@@ -446,8 +446,12 @@ model ID, context window and, if it needs one, API key. Check **The service
 caches repeated prompts** if it offers prompt caching. Keys are kept per
 server, so changing the URL never sends the previous server's key, and a blank
 key field sends `CUSTOM_API_KEY` only to its own `CUSTOM_BASE_URL`. Leave the
-context window blank to use the size the server reports. In the model picker,
-type a model ID that is not listed to use it. See
+context window blank to use the size the server reports.
+
+If a configured custom endpoint's model list fails to load, choose **Retry**
+or type a model ID into the search box. Select the **Use** row for that ID,
+then **Use model**. Kerkov checks the model with a short request before
+switching. A failed check leaves your current model and conversation intact. See
 [Custom endpoints](providers.md#custom-endpoints).
 
 For Codex, select **Sign in with ChatGPT**, then **Continue to ChatGPT** to

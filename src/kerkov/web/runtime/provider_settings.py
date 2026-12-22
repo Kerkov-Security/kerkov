@@ -386,7 +386,7 @@ class WebProviderSettings:
         candidate, credential = self._candidate(provider_id, submitted)
         if model is not None and accepts_any_model(candidate):
             candidate.set_model(model)
-        models = self.providers._list_models(candidate)
+        models, _ = self.providers._list_models(candidate)
         if model is not None and model not in models:
             raise ProviderSelectionError(
                 "That model is unavailable. Refresh the model list and choose again."
