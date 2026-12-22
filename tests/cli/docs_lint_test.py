@@ -1,9 +1,10 @@
-"""The published CLI reference follows the argument parser."""
+"""The published references follow the CLI parser and configuration model."""
 
 import argparse
 from unittest.mock import MagicMock
 
 import pytest
+from pydantic import BaseModel, Field
 
 from scripts import docs_lint
 
@@ -53,3 +54,79 @@ def test_cli_options_require_table_entries_for_choices_and_subcommands(
         "reference/cli.md: component omits second",
         "reference/cli.md: no row for --timeout",
     ]
+
+
+def test_config_defaults_match_published_reference() -> None:
+    result = docs_lint.check_config_settings(docs_lint.published_pages())
+    assert result.status == "PASS", result.failures
+
+
+def test_config_defaults_require_a_unique_row_and_the_declared_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class ExampleConfig(BaseModel):
+        max_items: int = Field(10, alias="LIMIT")
+        enabled: bool = False
+        label: str = ""
+        name: str | None = None
+        level: str = "INFO"
+        size: int = 2
+        region: str
+
+    monkeypatch.setattr("kerkov.core.config_manager.ConfigManager", ExampleConfig)
+    page = """
+See `LIMIT` and `ENABLED`.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `LIMIT_OLD` | `10` | See `LIMIT`. |
+| `LABEL` | _(unset)_ | |
+| `NAME` | _(empty)_ | |
+| `LEVEL` | `INFO` | |
+| `LEVEL` | `DEBUG` | |
+| `SIZE` | `20` | Previously `2`. |
+| `REGION` | _(unset)_ | |
+
+```
+| Variable | Default | Effect |
+|---|---|---|
+| `LIMIT` | `10` | |
+```
+
+| Setting | Default | Effect |
+|---|---|---|
+| `ENABLED` | `true` | Set `false` to disable. |
+"""
+    monkeypatch.setattr(docs_lint, "_page_text", lambda _: page)
+
+    result = docs_lint.check_config_settings([docs_lint.CONFIGURATION_PAGE])
+
+    assert result.failures == [
+        "reference/configuration.md: no row for LIMIT",
+        "reference/configuration.md: ENABLED default should be `false`",
+        "reference/configuration.md: LABEL default should be _(empty)_",
+        "reference/configuration.md: NAME default should be _(unset)_",
+        "reference/configuration.md: duplicate rows for LEVEL",
+        "reference/configuration.md: SIZE default should be `2`",
+        "reference/configuration.md: REGION default should be _(required)_",
+    ]
+
+
+def test_config_defaults_do_not_run_factories(monkeypatch: pytest.MonkeyPatch) -> None:
+    def resolve_path() -> str:
+        raise AssertionError("The docs check must not resolve local paths")
+
+    class ExampleConfig(BaseModel):
+        local_path: str = Field(default_factory=resolve_path)
+
+    monkeypatch.setattr("kerkov.core.config_manager.ConfigManager", ExampleConfig)
+    page = """
+| Variable | Default | Effect |
+|---|---|---|
+| `LOCAL_PATH` | _(computed)_ | Depends on the installation. |
+"""
+    monkeypatch.setattr(docs_lint, "_page_text", lambda _: page)
+
+    result = docs_lint.check_config_settings([docs_lint.CONFIGURATION_PAGE])
+
+    assert result.status == "PASS", result.failures

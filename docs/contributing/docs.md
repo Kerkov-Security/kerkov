@@ -56,19 +56,25 @@ against it rather than reviewed by eye. The checks:
 | `tool-pages` | Every tool the suite can build has a reference page (via `TOOL_PAGES`) |
 | `cli-options` | The first two columns of the [CLI reference tables](../reference/cli.md) list each flag or positional argument and its choices, including setup options |
 | `slash-commands` | Every slash command and alias appears in `reference/slash-commands.md` |
-| `config-settings` | Every `ConfigManager` field has a row in `reference/configuration.md` |
+| `config-settings` | Every `ConfigManager` field has exactly one row with its declared default in the [configuration reference](../reference/configuration.md) |
 | `ledger-vocabulary` | Every `LedgerSection` value and `ledger` op appears in both the ledger reference and concept pages |
 
 Without `--strict`, a check whose page does not exist yet reports **pending**
 rather than failing; `--strict` treats pending as failure, which is the mode CI
 runs. The lint has been strict-clean since the tool reference landed.
 
-!!! danger "The lint checks existence, not truth"
-    `config-settings` proves a row for `MAX_TIMEOUT_SECONDS` exists; it cannot
-    prove the row describes it correctly. A page can name every tool and still
-    describe them all wrongly. The lint bounds the rot — it does not replace
-    reading the code. **Verify every behavioral claim against the code path, not
-    against `AGENTS.md` or an older page.** When they disagree, the code wins.
+For a new setting, put its environment name in the **Variable** or **Setting**
+column and its declared value in **Default**. Use inline code for both, with
+lowercase `true` and `false` for booleans. Write `_(unset)_` for `None`,
+`_(empty)_` for an empty string or tuple, `_(computed)_` for a default factory,
+and `_(required)_` for a field with no default. The checker reads field
+declarations without running factories.
+Describe runtime fallbacks and path lookup in **Effect**.
+
+!!! warning "Verify behavior in the code"
+    The lint checks the default value of `MAX_TIMEOUT_SECONDS`. It cannot tell
+    which requests use that timeout. Check the code before describing what a
+    setting does, even if the same claim appears in an older guide.
 
 ### Two maps a contributor touches
 

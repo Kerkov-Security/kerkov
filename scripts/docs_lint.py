@@ -22,6 +22,9 @@ from typing import Any, Iterator, Optional
 from unittest.mock import MagicMock
 
 import yaml
+from markdown_it import MarkdownIt
+from markdown_it.tree import SyntaxTreeNode
+from pydantic.fields import FieldInfo
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCS_DIR = REPO_ROOT / "docs"
@@ -262,6 +265,40 @@ def check_slash_commands(pages: list[str]) -> CheckResult:
     return result
 
 
+def _config_defaults(text: str) -> dict[str, list[str]]:
+    """Read the first two cells of each configuration table, excluding examples."""
+    defaults: dict[str, list[str]] = {}
+    document = SyntaxTreeNode(MarkdownIt().enable("table").parse(text))
+    for table in document.children:
+        if table.type != "table":
+            continue
+        rows = (
+            [cell.children[0].content for cell in row.children]
+            for row in table.walk()
+            if row.type == "tr"
+        )
+        if next(rows)[:2] not in (["Variable", "Default"], ["Setting", "Default"]):
+            continue
+        for name, default, *_ in rows:
+            defaults.setdefault(name, []).append(default)
+    return defaults
+
+
+def _config_default_cell(info: FieldInfo) -> str:
+    if info.is_required():
+        return "_(required)_"
+    if info.default_factory is not None:
+        return "_(computed)_"
+    value = info.default
+    if value is None:
+        return "_(unset)_"
+    if value in ("", ()):
+        return "_(empty)_"
+    if isinstance(value, bool):
+        return "`true`" if value else "`false`"
+    return f"`{value}`"
+
+
 def check_config_settings(pages: list[str]) -> CheckResult:
     from kerkov.core.config_manager import ConfigManager
 
@@ -270,11 +307,21 @@ def check_config_settings(pages: list[str]) -> CheckResult:
         result.pending = f"{CONFIGURATION_PAGE} is not published yet"
         return result
 
-    text = _page_text(CONFIGURATION_PAGE)
+    defaults = _config_defaults(_page_text(CONFIGURATION_PAGE))
     for field_name, info in ConfigManager.model_fields.items():
         env_name = info.alias or field_name.upper()
-        if not re.search(rf"\b{re.escape(env_name)}\b", text):
+        cells = defaults.get(f"`{env_name}`", [])
+        expected = _config_default_cell(info)
+        if not cells:
             result.failures.append(f"{CONFIGURATION_PAGE}: no row for {env_name}")
+        elif len(cells) > 1:
+            result.failures.append(
+                f"{CONFIGURATION_PAGE}: duplicate rows for {env_name}"
+            )
+        elif cells[0] != expected:
+            result.failures.append(
+                f"{CONFIGURATION_PAGE}: {env_name} default should be {expected}"
+            )
     return result
 
 
