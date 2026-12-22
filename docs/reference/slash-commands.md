@@ -20,7 +20,7 @@ and `a|b` a choice. With no argument, the info-style commands (`/mode`,
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
 | `/help` | — | `/help [<command>]` | List every command by category; pass a command for its full docs. |
-| `/prompt` | — | `/prompt [<path>]` | Compose a message in `$EDITOR`, or send one loaded from a file. |
+| `/prompt` | — | `/prompt [<path>]` | Compose a message in `$VISUAL` or `$EDITOR`, or [send a UTF-8 file](../guides/terminal-ui.md#composing-long-messages) up to 100 KiB. |
 | `/clear` | — | `/clear` | Clear history, token tracker, and session approval rules. Mode, autonomy, provider, and model are kept. |
 | `/q` | `quit`, `exit` | `/q` | Exit Kerkov and print the command to resume this engagement. `quit` and `exit` work only on their own, so a message such as "Exit code 137?" is sent as chat. |
 
@@ -38,8 +38,9 @@ and `a|b` a choice. With no argument, the info-style commands (`/mode`,
 
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
-| `/provider` | `/providers` | `/provider [<name>]` | Open the provider picker, or switch directly by name. Selecting Codex starts browser sign-in when needed. |
+| `/provider` | `/providers` | `/provider [<name>]` | Open the provider picker, or switch directly by name. Selecting Codex starts browser sign-in when needed; `custom` asks for an OpenAI-compatible endpoint. |
 | `/model` | `/models` | `/model [<name>]` | Open the model picker for the current provider, or switch directly by name. |
+| `/daybreak` | — | `/daybreak [on\|off\|auto]` | Show or set [OpenAI Daybreak](../guides/providers.md#openai-daybreak) access for the Codex provider. The choice is saved for future sessions. |
 
 ## Skills
 
@@ -63,6 +64,8 @@ mid-turn (POSIX TTY only).
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
 | `/engagements` | — | `/engagements [agents]` | List saved engagements, or the agent sub-runs behind them. |
+| `/feedback` | — | `/feedback good\|bad\|skip` or `/feedback correct <answer>` | Rate the latest direct answer, clear a rating or propose a corrected answer for local review. |
+| `/training` | — | `/training status`, `review [page]`, `approve <code>`, `revoke <code>` or `export` | [Review and export](../guides/engagements.md#review-local-training-examples) approved examples from the current conversation. |
 | `/resume` | — | `/resume [<id>]` | Resume a previous engagement; opening an agent sub-run's id shows it read-only. |
 | `/usage` | — | `/usage [<engagement-id>]` | Show [Context and Session total](../guides/providers.md#reading-token-usage) for the selected conversation, plus the combined total including agents. Cost estimates require `MODEL_PRICING_FILE`. |
 | `/asset` | `/assets` | `/asset [list] \| /asset add <kind> <value> ["name"] \| /asset remove <id>` | List, add, or remove the resources being defended in the current engagement. |

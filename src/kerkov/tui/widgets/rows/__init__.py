@@ -91,7 +91,7 @@ class AssistantMessageRow(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Markdown(self.row.text, parser_factory=markdown_parser)
-        yield Static("interrupted", classes="assistant-note")
+        yield Static("incomplete", classes="assistant-note")
 
     def on_mount(self) -> None:
         self.set_class(self.row.partial, "partial")

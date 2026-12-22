@@ -75,6 +75,111 @@ async def request(session, operation, **fields):
 
 
 @pytest.mark.asyncio
+async def test_direct_answer_feedback_persists_across_resume(session):
+    await session.initialize()
+    session.provider.responses = [LLMResponse(content="Four", model="fake-model")]
+    await session.handle_user_message("What is three plus two?")
+    [answer] = [
+        event["payload"]
+        for event in session.bus.drain_nowait()
+        if event["type"] == "assistant.message"
+    ]
+    tid = answer["turn_id"]
+    assert tid == session.conversation_history[-1].turn_id
+    path = session.engagement_store.store_dir
+    eid = session.engagement_store.engagement_id
+    transcript = path / f"{eid}.jsonl"
+    original = transcript.read_bytes()
+    assert b"metadata_update" in original
+    result = await request(
+        session, "training", action="correct", turn_id=tid, value="Five"
+    )
+    assert "review" in result["message"]
+    await request(session, "new")
+    restored = await request(session, "resume", engagement_id=eid)
+    assert restored["messages"][-1]["turn_id"] == tid
+    [row] = (await request(session, "training", action="review"))["previews"]
+    assert row["corrected"] and not row["approved"] and row["answer"] == "Five"
+    await request(session, "training", action="approve", value=row["code"])
+    await request(session, "training", action="export")
+    export = path / "training" / "exports" / f"{eid}.jsonl"
+    assert json.loads(export.read_text())["messages"] == [
+        {"role": "user", "content": "What is three plus two?"},
+        {"role": "assistant", "content": "Five"},
+    ]
+    assert original == transcript.read_bytes()
+    assert len(session.provider.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_output_limit_preserves_usage_and_excludes_partial_reply_on_resume(
+    session,
+):
+    await session.initialize()
+    text = "The first two months are January and"
+    session.provider.responses = [
+        LLMResponse(
+            content=text,
+            model="fake-model",
+            output_limit_reached=True,
+            usage=TokenUsage(prompt_tokens=10, completion_tokens=7, total_tokens=17),
+        )
+    ]
+    await session.handle_user_message("Name the first two months of the year.")
+    events = session.bus.drain_nowait()
+    [answer] = [e["payload"] for e in events if e["type"] == "assistant.message"]
+    assert answer["message"] == text
+    assert not answer["final"] and answer["partial"]
+    assert "turn_id" not in answer
+    assert "[Incomplete response]" in answer["html"]
+    assert answer["html"].count("output token limit") == 1
+    assert not any(
+        e["type"] == "log.warning" and "output token limit" in e["payload"]["message"]
+        for e in events
+    )
+    partial = session.conversation_history[-1]
+    assert partial.partial and partial.turn_id
+    eid = session.engagement_store.engagement_id
+    usage = session.engagement_store.store_dir / "usage" / f"{eid}.jsonl"
+    records = [json.loads(line) for line in usage.read_text().splitlines()]
+    [call] = [r for r in records if r["type"] == "model_call"]
+    assert call["usage"]["total_tokens"] == 17
+    assert records[-1]["type"] == "run_outcome"
+    assert records[-1]["status"] == "stuck"
+    await request(session, "new")
+    restored = await request(session, "resume", engagement_id=eid)
+    last = restored["messages"][-1]
+    assert last["content"] == text and last["partial"]
+    assert "turn_id" not in last
+    result = await request(session, "training", action="good", turn_id=partial.turn_id)
+    assert "completed direct reply" in result["detail"]
+    assert not (await request(session, "training", action="review"))["previews"]
+
+
+@pytest.mark.asyncio
+async def test_stale_busy_or_malformed_requests_do_not_rate_a_different_answer(session):
+    await session.initialize()
+    session.provider.responses = [LLMResponse(content="A", model="fake-model")]
+    await session.handle_user_message("Which letter comes first?")
+    tid = session.conversation_history[-1].turn_id
+    async with session._lock:
+        result = await request(session, "training", action="good", turn_id=tid)
+        assert "Wait" in result["detail"]
+    for fields in [
+        {"context_id": "stale", "action": "good", "turn_id": tid},
+        {"action": "good"},
+        {"action": []},
+        {"action": "good", "turn_id": "f" * 32},
+        {"action": "correct", "turn_id": tid, "value": {}},
+        {"action": "correct", "turn_id": tid, "value": "token: do-not-display"},
+        {"action": "export", "value": "../elsewhere"},
+    ]:
+        result = await request(session, "training", **fields)
+        assert result["detail"] and "do-not-display" not in str(result)
+    assert not (await request(session, "training", action="review"))["previews"]
+
+
+@pytest.mark.asyncio
 async def test_resume_keeps_provider_raw_history_workspace_and_ledger(session):
     await session.initialize()
     provider = session.provider
@@ -262,11 +367,29 @@ async def test_list_searches_all_conversations_before_paging_and_skips_bad_files
     assert len(page["engagements"]) == 20
     assert page["next_offset"] == 20
     page2 = await request(session, "list", offset=20)
+    assert page2["previous_id"] == page["engagements"][-1]["id"]
     assert len(page2["engagements"]) == 3
     assert page2["next_offset"] is None
     result = await request(session, "list", query="ASSESSMENT 22")
     assert len(result["engagements"]) == 1
     assert result["engagements"][0]["summary"] == "Assessment 22"
+
+
+@pytest.mark.asyncio
+async def test_list_reports_the_current_page_boundary_after_an_update(session):
+    oldest, oldest_id = saved(session)
+    for _ in range(21):
+        saved(session)
+    page = await request(session, "list")
+    oldest.append_message(Message.user_turn("A later question"))
+    more = await request(session, "list", offset=page["next_offset"])
+    assert more["previous_id"] != page["engagements"][-1]["id"]
+    refreshed = await request(session, "list")
+    assert refreshed["engagements"][0]["id"] == oldest_id
+    assert more["previous_id"] == refreshed["engagements"][-1]["id"]
+    assert (
+        len({row["id"] for row in refreshed["engagements"] + more["engagements"]}) == 22
+    )
 
 
 @pytest.mark.asyncio

@@ -684,24 +684,28 @@ class CredentialManager:
     def _persistent_storage_name(self) -> str:
         return str(getattr(self._persistent, "storage_name", "keyring"))
 
-    def get(self, spec: CredentialSpec) -> Optional[str]:
+    def get(self, spec: CredentialSpec, *, environment: bool = True) -> Optional[str]:
+        """The session, environment (unless `environment` is False), then stored value."""
         session_value = self._session.get(spec.key)
         if session_value:
             return session_value
 
-        environment_value = self._environment.get(spec.env_var)
+        environment_value = self._environment.get(spec.env_var) if environment else None
         if environment_value:
             return environment_value
 
         return self._read_persistent(spec)
 
-    def source(self, spec: CredentialSpec) -> Optional[str]:
+    def source(
+        self, spec: CredentialSpec, *, environment: bool = True
+    ) -> Optional[str]:
+        """Where `get` would read the value from, or None if it has none."""
         if self._session.get(spec.key):
             storage = self._persisted_session_storage.get(spec.key)
             if storage:
                 return f"session + {storage}"
             return "session"
-        if self._environment.get(spec.env_var):
+        if environment and self._environment.get(spec.env_var):
             return "environment"
         if self._read_persistent(spec):
             return self._persistent_storage_name()
@@ -761,8 +765,14 @@ class CredentialManager:
         self._persisted_session_storage[spec.key] = storage
         return CredentialSaveResult(persisted=True, storage=storage)
 
-    def delete(self, spec: CredentialSpec) -> Optional[str]:
-        """Delete session/persistent values and report immutable environment input."""
+    def delete(
+        self, spec: CredentialSpec, *, environment: bool = True
+    ) -> Optional[str]:
+        """Delete session/persistent values and report immutable environment input.
+
+        With `environment` False the environment variable is not this credential's
+        source, so it is not reported.
+        """
 
         self._session.delete(spec.key)
         self._persisted_session_storage.pop(spec.key, None)
@@ -775,7 +785,7 @@ class CredentialManager:
                 "persisted value could not be confirmed as removed."
             )
 
-        if self._environment.get(spec.env_var):
+        if environment and self._environment.get(spec.env_var):
             warnings.append(
                 f"{spec.env_var} is still supplied by the process environment; "
                 "remove it there to fully forget this credential."
@@ -838,6 +848,7 @@ SENSITIVE_CHILD_ENV_VARS = frozenset(
     {
         *(spec.env_var for spec in CREDENTIAL_ALIASES.values()),
         "OPENAI_API_KEY",
+        "CUSTOM_API_KEY",
         "CODEX_ACCESS_TOKEN",
         "CODEX_OAUTH_REFRESH_TOKEN",
         "CODEX_OAUTH_CLIENT_SECRET",

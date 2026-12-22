@@ -9,9 +9,27 @@ from kerkov.core.tool_output import (
     build_clipped_metadata,
     build_clipped_output,
     build_evicted_tool_clip,
+    history_error,
     normalize_tool_output,
     split_tool_output,
 )
+
+
+class HistoryErrorTest(unittest.TestCase):
+    def test_short_and_distinct_errors_are_preserved(self):
+        short = "Request rejected\nMissing name"
+        self.assertEqual(history_error(short, short, short), short)
+        distinct = "Error details " * 200
+        self.assertEqual(history_error(distinct, "output", "output"), distinct)
+
+    def test_single_line_duplicate_is_bounded_even_before_output_clipping(self):
+        body = "a" * 2000 + "MIDDLE" + "z" * 2000
+        self.assertEqual(history_error(body, body, body), "a" * 200 + "…")
+
+    def test_small_preview_budget_cannot_be_bypassed_by_the_header(self):
+        body = "start-MIDDLE-end"
+        preview, _ = normalize_tool_output(body, max_chars=8, head=5, tail=3)
+        self.assertNotIn("MIDDLE", history_error(body, body, preview))
 
 
 class NormalizeToolOutputTest(unittest.TestCase):

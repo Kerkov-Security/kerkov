@@ -1,0 +1,84 @@
+.turn-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  margin-top: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.turn-feedback button {
+  min-height: 30px;
+  padding: 4px 7px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.turn-feedback button:enabled:is(:hover, :focus-visible) {
+  background: var(--panel-soft);
+  border-color: var(--control-line);
+  color: var(--text);
+}
+
+.turn-feedback button:disabled { cursor: default; opacity: .58; }
+.turn-feedback span { flex-basis: 100%; overflow-wrap: anywhere; }
+.turn-feedback span:empty { display: none; }
+
+#training-dialog {
+  width: min(620px, calc(100% - 28px));
+  max-height: 85dvh;
+  overflow-y: auto;
+  padding: clamp(16px, 4vw, 26px);
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+
+#training-dialog::backdrop { background: #06081799; }
+#training-dialog header,
+#training-dialog footer:not([hidden]) {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+#training-dialog h2 { margin: 0 auto 0 0; font-size: 1.2rem; }
+#training-description, #training-status, #training-page {
+  color: var(--muted);
+  line-height: 1.5;
+  font-size: .9rem;
+}
+
+#training-correction textarea {
+  display: block;
+  width: 100%;
+  padding: 12px;
+  resize: vertical;
+  margin: 8px 0 14px;
+  font: inherit;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--control-line);
+  border-radius: 8px;
+}
+
+#training-examples section { border-top: 1px solid var(--line); padding: 18px 0; }
+#training-examples button + button { margin-left: 8px; }
+#training-examples h3 { margin: 0 0 12px; color: var(--accent); font-size: .96rem; }
+#training-examples strong { color: var(--muted); font-size: .84rem; }
+#training-examples p { white-space: pre-wrap; line-height: 1.5; margin: 4px 0 12px; }
+#training-dialog footer { border-top: 1px solid var(--line); padding-top: 16px; }
+#training-export { margin-left: auto; }
+
+@media (pointer: coarse) {
+  .turn-feedback button { min-height: 44px; min-width: 44px; }
+}

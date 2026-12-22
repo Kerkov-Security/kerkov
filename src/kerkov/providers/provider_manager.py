@@ -1,4 +1,4 @@
-from typing import Any, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Mapping, Optional
 
 from kerkov.core.config_manager import ConfigManager, get_config
 from kerkov.core.credentials import CredentialManager, get_credential_manager
@@ -6,6 +6,9 @@ from kerkov.core.logging.logger_factory import get_logger
 from kerkov.providers import create_initial_provider, create_provider_from_name
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.routing import RoutingPolicy
+
+if TYPE_CHECKING:
+    from kerkov.providers.codex.daybreak import DaybreakChoice
 
 logger = get_logger("ProviderManager")
 
@@ -22,14 +25,19 @@ class ProviderManager:
         self._provider: Optional[BaseLLMProvider] = None
         self.agent_routing_enabled = config.agent_routing_enabled
         self._agent_routing_policy: Optional[RoutingPolicy] = None
+        self._daybreak: Optional["DaybreakChoice"] = None
 
-    def initialize_provider(self):
+    def initialize_provider(self) -> None:
         logger.info(
             f"Initializing provider from config (provider={self._config.llm_provider})"
         )
         # Always refresh config so runtime auth state updates are picked up.
         self._config = get_config(reload=True)
-        self.set_provider(create_initial_provider(self._config, self._credentials))
+        provider = create_initial_provider(self._config, self._credentials)
+        if provider is None:
+            self.clear_provider()
+            return
+        self.set_provider(provider)
         self.get_agent_routing_policy()
         logger.info(f"Provider initialized: {self._provider.__class__.__name__}")
 
@@ -43,6 +51,19 @@ class ProviderManager:
             # Configured tiers belong to the provider selected when enabled.
             self.disable_agent_routing()
         self._provider = provider
+        if self._daybreak is not None:
+            self._apply_daybreak(self._daybreak)
+
+    def set_daybreak(self, choice: "DaybreakChoice") -> None:
+        """Set Daybreak for this session, including Codex providers selected later."""
+        self._daybreak = choice
+        self._apply_daybreak(choice)
+
+    def _apply_daybreak(self, choice: "DaybreakChoice") -> None:
+        from kerkov.providers.codex import CodexProvider
+
+        if isinstance(self._provider, CodexProvider):
+            self._provider.set_daybreak(choice)
 
     def clear_provider(self) -> None:
         """Return to provider-free setup mode."""
@@ -50,7 +71,7 @@ class ProviderManager:
         self._provider = None
         self.disable_agent_routing()
 
-    def switch_provider(self, provider_name: str):
+    def switch_provider(self, provider_name: str) -> None:
         self.set_provider(self.build_provider(provider_name))
 
     def enable_agent_routing(self) -> RoutingPolicy:

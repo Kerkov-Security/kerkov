@@ -6,6 +6,12 @@ from kerkov.core.credentials import (
     CredentialSpec,
     provider_credential_spec,
 )
+from kerkov.core.custom_endpoint import (
+    CUSTOM_PROVIDER,
+    custom_endpoint_key,
+    is_custom_provider,
+    normalize_custom_base_url,
+)
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.providers.base_provider import BaseLLMProvider
 
@@ -19,6 +25,7 @@ SUPPORTED_PROVIDERS = [
     "deepseek",
     "ollama",
     "codex",
+    CUSTOM_PROVIDER,
 ]
 
 
@@ -39,6 +46,12 @@ class MissingCodexAuthError(ValueError):
     provider_name = "codex"
 
 
+class CustomEndpointConfigError(ValueError):
+    """Raised when the custom endpoint is missing a setting or has an unsafe one."""
+
+    provider_name = CUSTOM_PROVIDER
+
+
 def list_providers() -> list[str]:
     return SUPPORTED_PROVIDERS.copy()
 
@@ -46,16 +59,8 @@ def list_providers() -> list[str]:
 def create_initial_provider(
     config: ConfigManager,
     credentials: Optional[CredentialManager] = None,
-) -> BaseLLMProvider:
-    """
-    Create an LLM provider instance based on configuration.
-
-    Args:
-        config: Loaded application configuration
-
-    Returns:
-        Initialized provider instance
-    """
+) -> Optional[BaseLLMProvider]:
+    """Create the configured provider, or return None for an unknown name."""
     provider_name = config.llm_provider.strip().lower()
     logger.info(f"Creating initial provider: '{provider_name}'")
     return _create_provider(config, provider_name, credentials)
@@ -95,7 +100,7 @@ def _create_provider(
             model=config.default_gemini_model,
         )
 
-    if provider_name in ("ollama"):
+    if provider_name == "ollama":
         if not config.ollama_base:
             logger.error("OLLAMA_BASE not found in .env file")
             raise ValueError("OLLAMA_BASE not found in .env file")
@@ -158,6 +163,7 @@ def _create_provider(
             )
 
         from kerkov.providers.codex import CodexProvider
+        from kerkov.providers.codex.daybreak import DaybreakChoice
 
         return CodexProvider(
             model=config.default_codex_model,
@@ -168,10 +174,45 @@ def _create_provider(
             config=config,
             extra_models=config.codex_extra_models,
             models_client_version=config.codex_models_client_version,
+            daybreak=DaybreakChoice(config.codex_daybreak),
         )
+
+    if is_custom_provider(provider_name):
+        return _create_custom_provider(config, credentials)
 
     logger.warning(f"Unsupported provider name: '{provider_name}'")
     return None
+
+
+def _create_custom_provider(
+    config: ConfigManager, credentials: Optional[CredentialManager]
+) -> BaseLLMProvider:
+    if not config.custom_base_url or not config.default_custom_model:
+        raise CustomEndpointConfigError(
+            "The custom endpoint needs a URL and a model. Run `/provider custom`, "
+            "or set CUSTOM_BASE_URL and DEFAULT_CUSTOM_MODEL."
+        )
+    try:
+        base_url = normalize_custom_base_url(config.custom_base_url)
+    except ValueError as exc:
+        raise CustomEndpointConfigError(f"CUSTOM_BASE_URL: {exc}") from exc
+
+    # Local servers often need no key, so a missing one is not an error.
+    api_key = custom_endpoint_key(base_url, config, credentials)
+
+    from kerkov.providers.openai_compatible import OpenAICompatibleProvider
+
+    return OpenAICompatibleProvider(
+        api_key=api_key or "",
+        base_url=base_url,
+        model=config.default_custom_model,
+        timeout_seconds=config.max_timeout_seconds,
+        provider_name=CUSTOM_PROVIDER,
+        context_tokens=config.custom_context_tokens,
+        caches_prompt_prefix=config.custom_caches_prompt_prefix,
+        replays_reasoning=config.custom_replays_reasoning,
+        unverified_endpoint=True,
+    )
 
 
 def _resolve_api_key(

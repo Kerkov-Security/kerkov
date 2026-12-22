@@ -159,6 +159,91 @@ def test_search_clears_previous_query_pagination_before_results_arrive(dashboard
     assert last_request(page, "engagement.list")["offset"] == 20
 
 
+def test_load_more_reloads_changed_pages_without_duplicate_sessions(dashboard):
+    page = dashboard
+    rows = [row(f"chat-{i}") for i in range(22, 0, -1)]
+    listing(page, rows[:20], next_offset=20)
+    page.locator("#engagement-more").click()
+    # The oldest conversation moved to the front while the first page was visible.
+    rows.insert(0, rows.pop())
+    listing(page, rows[20:], previous_id=rows[19]["id"])
+    assert last_request(page, "engagement.list")["offset"] == 0
+    listing(page, rows[:20], next_offset=20)
+    assert last_request(page, "engagement.list")["offset"] == 20
+    listing(page, rows[20:], previous_id=rows[19]["id"])
+    items = page.locator(".engagement-item")
+    assert items.evaluate_all("items => items.map(i => i.dataset.engagementId)") == [
+        r["id"] for r in rows
+    ]
+    items.nth(20).click()
+    expect(
+        page.get_by_role("button", name="Resume engagement", exact=True)
+    ).to_have_count(1)
+    expect(page.locator("#engagement-more")).to_be_hidden()
+
+
+def test_reloading_pages_keeps_a_selection_on_a_later_page(dashboard):
+    page = dashboard
+    more = page.locator("#engagement-more")
+    listing(page, [row("a"), row("b")], next_offset=2)
+    more.click()
+    listing(page, [row("c"), row("d")], previous_id="b", next_offset=4)
+    selected = page.locator('[data-engagement-id="c"]')
+    selected.click()
+    more.click()
+    listing(page, [row("d")], previous_id="c")
+    listing(page, [row("e"), row("a")], next_offset=2)
+    listing(page, [row("b"), row("c")], previous_id="a", next_offset=4)
+    listing(page, [row("d")], previous_id="c")
+    expect(selected).to_have_attribute("aria-pressed", "true")
+    page.locator("#engagement-resume").click()
+    assert last_request(page, "engagement.resume")["engagement_id"] == "c"
+
+
+def test_load_more_keeps_keyboard_focus_and_ignores_repeated_enter(dashboard):
+    page = dashboard
+    listing(page, [row("a")], next_offset=1)
+    more = page.locator("#engagement-more")
+    more.focus()
+    page.keyboard.press("Enter")
+    expect(more).to_be_focused()
+    expect(more).to_have_css("cursor", "not-allowed")
+    expect(more).to_have_css("opacity", "0.55")
+    page.keyboard.press("Enter")
+    assert [req["offset"] for req in sent(page, "engagement.list")].count(1) == 1
+    listing(page, [row("b")], previous_id="a", next_offset=2)
+    expect(more).to_be_focused()
+    expect(more).to_have_css("cursor", "pointer")
+    expect(more).to_have_css("opacity", "1")
+    page.keyboard.press("Enter")
+    listing(page, [row("c")], previous_id="b")
+    expect(page.locator('[data-engagement-id="c"]')).to_be_focused()
+
+
+def test_repeated_page_changes_stop_at_the_first_page(dashboard):
+    page = dashboard
+    more = page.locator("#engagement-more")
+    listing(page, [row("first")], next_offset=1)
+    more.click()
+    expect(more).to_be_disabled()
+    listing(page, [row("third")], previous_id="second")
+    listing(page, [row("second")], next_offset=1)
+    listing(page, [row("fourth")], previous_id="third")
+    listing(page, [row("third")], next_offset=1)
+    assert [req["offset"] for req in sent(page, "engagement.list")][-5:] == [
+        0,
+        1,
+        0,
+        1,
+        0,
+    ]
+    expect(more).to_be_enabled()
+    expect(page.locator(".engagement-item")).to_have_count(1)
+    expect(page.locator(".engagement-item")).to_have_attribute(
+        "data-engagement-id", "third"
+    )
+
+
 def test_draft_and_failed_resume_preserve_conversation(dashboard):
     page = dashboard
     select(page)
@@ -320,7 +405,7 @@ def test_resumed_history_renders_markdown_with_plain_notes(dashboard):
     expect(answer.locator(".markdown h2")).to_have_text("Findings")
     expect(answer.locator(".message-note")).to_have_text(
         "[Preview clipped. The full message remains in the saved engagement.]\n"
-        "[Interrupted response]"
+        "[Incomplete response]"
     )
     expect(page.locator(".message.user .message-body")).to_have_text("**scan** it")
 

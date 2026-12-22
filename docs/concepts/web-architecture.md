@@ -248,8 +248,13 @@ Provider selection requests carry a `request_id`. `provider.catalog` returns
 supported providers with canonical IDs, display labels, and configured flags,
 plus the active provider and model. It never returns credentials.
 `provider.models` takes a canonical `provider` ID and returns its model IDs and
-the suggested `selected_model`. `provider.switch` takes `provider` and `model`;
-success emits `provider.changed` with the active selection and provider metadata.
+the suggested `selected_model`. If a configured custom endpoint's catalog
+request fails, the response includes a safe `warning` and the configured model.
+The active model stays selected if it uses that same endpoint. The next switch
+can check the model directly without repeating the failed catalog request.
+Refreshing the list retries the catalog. `provider.switch` takes `provider`
+and `model`. Success emits `provider.changed` with the active selection and
+provider metadata.
 Failures emit `provider.selection_error` with `request_id`, `operation`, and a
 safe display message. The browser ignores replies to superseded requests.
 
@@ -275,13 +280,17 @@ Manage providers uses the same correlated request/error contract:
   safe endpoint metadata, and startup defaults. It never returns secret values.
 - `provider.test` validates a detached candidate with an optional submitted
   `api_key` or Ollama `base_url`, returning models without saving or switching.
+  A custom endpoint also requires `base_url` and `model` and accepts an optional
+  `context_tokens`; its check sends one minimal completion and returns the
+  settled context window. Its key is resolved for the submitted URL's origin.
 - `provider.configure` validates the same fields, then commits them with the
   requested `persist` preference and emits `provider.configured`. The active
   provider stays installed until a separate switch.
 - `provider.default` validates a provider/model pair and writes both startup
   settings atomically, then emits `provider.default_saved`. It requires the
-  validated key or Ollama endpoint to match the setup available to a future
-  session; temporary or overridden setup is rejected before writing defaults.
+  validated key, Ollama endpoint or custom endpoint URL to match the setup
+  available to a future session; temporary or overridden setup is rejected
+  before writing defaults.
 
 `provider.login` reserves its request ID before scheduling the shared
 `CodexLoginFlow`. Its listener wait and token exchange leave chat, engagement

@@ -289,7 +289,8 @@ re-serializes it at the top of each iteration into `LoopSession.ledger_block`, a
   **tail** — after the history and any cache breakpoint — so a ledger update never
   invalidates the cached system + tools + history prefix. This trades head-position
   salience for recency salience, to keep the cache warm.
-- **Ollama and Gemini** get it **high**, right after the base prompt, where it
+- **Ollama, Gemini and, by default, custom endpoints** get it **high**, right after
+  the base prompt, where it
   is most salient.
 
 Serialization is memoized on `ledger_revision()` and byte-stable across calls with

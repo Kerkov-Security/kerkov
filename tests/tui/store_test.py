@@ -36,6 +36,25 @@ def _create_mock_sink(stream: bool = True) -> tuple[TuiOutputSink, TranscriptSto
 
 
 class StreamingTest(unittest.TestCase):
+    def test_output_limit_marks_one_authoritative_row_as_partial(self):
+        for stream in (False, True):
+            with self.subTest(stream=stream):
+                sink, store = _create_mock_sink(stream=stream)
+                sink.start_turn()
+                if stream:
+                    sink.begin_assistant_stream()
+                    sink.assistant_delta("Preview")
+                    sink.end_assistant_stream()
+                sink.partial_response("January and")
+                sink.end_turn()
+                [row] = [r for r in store.rows if isinstance(r, AssistantRow)]
+                self.assertEqual(row.text, "January and")
+                self.assertTrue(row.partial)
+                self.assertFalse(row.streaming)
+                self.assertFalse(store.reply_unfinished)
+                [notice] = [r for r in store.rows if isinstance(r, NoticeRow)]
+                self.assertIn("output token limit", str(notice.body))
+
     def test_final_text_replaces_the_streamed_preview(self):
         sink, store = _create_mock_sink()
         events = []

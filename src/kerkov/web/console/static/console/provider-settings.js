@@ -15,7 +15,9 @@ class ProviderSettings {
     this.el("provider-settings-back").addEventListener("click", () => this.close());
     this.el("provider-settings-select").addEventListener("change", () => this.selectProvider());
     this.el("provider-api-key").addEventListener("input", () => this.render());
-    this.el("provider-base-url").addEventListener("input", () => this.render());
+    for (const id of ["provider-base-url", "provider-endpoint-model", "provider-context-tokens"]) {
+      this.el(id).addEventListener("input", () => this.render());
+    }
     this.el("provider-test").addEventListener("click", () => this.submit("test"));
     this.el("provider-save").addEventListener("click", () => this.submit("configure"));
     this.el("provider-login").addEventListener("click", () => this.login());
@@ -99,7 +101,10 @@ class ProviderSettings {
     this.notice = "";
     this.error = "";
     this.el("provider-persist").checked = false;
-    this.el("provider-base-url").value = this.selected?.base_url || "http://localhost:11434";
+    this.el("provider-base-url").value = this.selected?.base_url || (this.selected?.auth_kind === "local" ? "http://localhost:11434" : "");
+    this.el("provider-endpoint-model").value = this.selected?.model || "";
+    this.el("provider-context-tokens").value = this.selected?.context_tokens || "";
+    this.el("provider-caches-prompt").checked = !!this.selected?.caches_prompt_prefix;
     this.render();
   }
 
@@ -108,6 +113,10 @@ class ProviderSettings {
     if (this.locked || this.pending || this.settingsRequest || !provider) return false;
     if (provider.auth_kind === "oauth") return provider.configured;
     if (provider.auth_kind === "local") return !!this.el("provider-base-url").value.trim();
+    if (provider.auth_kind === "endpoint") {
+      return !!this.el("provider-base-url").value.trim() && !!this.el("provider-endpoint-model").value.trim()
+        && this.el("provider-context-tokens").validity.valid;
+    }
     return provider.configured || !!this.el("provider-api-key").value.trim();
   }
 
@@ -116,8 +125,14 @@ class ProviderSettings {
     const provider = this.selected;
     const request = { type: `provider.${operation}`, request_id: this.panel.requestId(), provider: provider.id };
     const apiKey = this.el("provider-api-key").value.trim();
-    if (provider.auth_kind === "api_key" && apiKey) request.api_key = apiKey;
-    if (provider.auth_kind === "local") request.base_url = this.el("provider-base-url").value.trim();
+    if (["api_key", "endpoint"].includes(provider.auth_kind) && apiKey) request.api_key = apiKey;
+    if (["local", "endpoint"].includes(provider.auth_kind)) request.base_url = this.el("provider-base-url").value.trim();
+    if (provider.auth_kind === "endpoint") {
+      request.model = this.el("provider-endpoint-model").value.trim();
+      const contextTokens = this.el("provider-context-tokens").value;
+      if (contextTokens) request.context_tokens = Number(contextTokens);
+      request.caches_prompt_prefix = this.el("provider-caches-prompt").checked;
+    }
     if (operation === "configure") request.persist = this.el("provider-persist").checked;
     this.startRequest(operation, request);
   }
@@ -273,6 +288,9 @@ class ProviderSettings {
     if (type === "provider.selection_error") {
       this.error = payload.detail || "The request failed. Try again.";
     } else {
+      if (payload.context_tokens && this.selected?.auth_kind === "endpoint") {
+        this.el("provider-context-tokens").value = payload.context_tokens;
+      }
       if (operation !== "test") this.clearSecret();
       if (operation === "test") {
         this.notice = `Connection verified${Array.isArray(payload.models) ? ` · ${payload.models.length} models available` : ""}.`
@@ -284,6 +302,14 @@ class ProviderSettings {
           provider.configured = true;
           if (provider.auth_kind === "local") {
             provider.base_url = payload.base_url || this.el("provider-base-url").value.trim();
+            this.el("provider-base-url").value = provider.base_url;
+          }
+          if (provider.auth_kind === "endpoint") {
+            Object.assign(provider, {
+              base_url: payload.base_url, model: payload.selected_model, context_tokens: payload.context_tokens,
+              caches_prompt_prefix: this.el("provider-caches-prompt").checked,
+              has_key: !!payload.has_key, label: payload.label || provider.label,
+            });
             this.el("provider-base-url").value = provider.base_url;
           }
           const option = Array.from(this.el("provider-settings-select").options).find((item) => item.value === provider.id);
@@ -321,16 +347,25 @@ class ProviderSettings {
     this.el("provider-manage").disabled = this.locked || this.saving;
     this.el("provider-settings-back").disabled = this.saving && this.pending?.operation !== "login";
     this.el("provider-settings-select").disabled = locked || !this.providers.length;
-    this.el("provider-key-fields").hidden = provider?.auth_kind !== "api_key";
-    this.el("provider-local-fields").hidden = provider?.auth_kind !== "local";
+    const endpoint = provider?.auth_kind === "endpoint";
+    this.el("provider-key-fields").hidden = !endpoint && provider?.auth_kind !== "api_key";
+    this.el("provider-local-fields").hidden = !endpoint && provider?.auth_kind !== "local";
+    this.el("provider-endpoint-fields").hidden = !endpoint;
+    this.text("provider-base-url-label", endpoint ? "Endpoint URL" : "Ollama URL");
+    this.el("provider-base-url").placeholder = endpoint ? "https://api.example.com/v1" : "http://localhost:11434";
+    this.text("provider-local-help", endpoint
+      ? "The address before /chat/completions, usually ending in /v1. Use https:// unless the server runs on the same computer as Kerkov."
+      : "Use the address reachable from the computer running Kerkov.");
     this.el("provider-oauth-guidance").hidden = provider?.auth_kind !== "oauth";
     this.el("provider-login").disabled = locked;
     this.el("provider-login").hidden = this.pending?.operation === "login";
     this.el("provider-login-cancel").hidden = this.pending?.operation !== "login" || !!this.pending?.committing;
     this.el("provider-login-cancel").disabled = !!this.pending?.cancelling;
     this.el("provider-persist-row").hidden = !provider || provider.auth_kind === "oauth";
-    this.text("provider-key-help", provider?.configured ? "Leave blank to keep the existing key. Keys are never displayed." : "Enter the API key for this provider.");
-    for (const id of ["provider-api-key", "provider-base-url", "provider-persist"]) this.el(id).disabled = locked;
+    this.text("provider-key-help", endpoint
+      ? (provider.has_key ? "Leave blank to keep this server's key. Another server needs its own key." : "Leave blank if the server needs no key.")
+      : provider?.configured ? "Leave blank to keep the existing key. Keys are never displayed." : "Enter the API key for this provider.");
+    for (const id of ["provider-api-key", "provider-base-url", "provider-endpoint-model", "provider-context-tokens", "provider-persist"]) this.el(id).disabled = locked;
     this.el("provider-test").disabled = !this.canSubmit();
     this.el("provider-save").disabled = !this.canSubmit() || provider?.auth_kind === "oauth";
     this.el("provider-save").hidden = provider?.auth_kind === "oauth";
@@ -339,7 +374,7 @@ class ProviderSettings {
     this.el("provider-default").disabled = !this.canDefault();
     this.text("provider-default", this.pending?.operation === "default" ? "Saving…" : "Save as default");
     const selection = this.defaultSelection;
-    this.text("provider-default-summary", selection?.provider && selection?.model ? `Default: ${this.panel.label(selection.provider)} / ${selection.model}` : "Save a default model from the model picker.");
+    this.text("provider-default-summary", selection?.provider && selection?.model ? `Default: ${this.panel.catalogLabel(selection.provider)} / ${selection.model}` : "Save a default model from the model picker.");
     this.text("provider-settings-status", this.settingsRequest ? "Loading provider settings…" : this.pending?.waiting && this.panel.connected ? this.notice : this.panel.blockedReason || this.notice);
     this.text("provider-settings-error", this.error);
     this.el("provider-settings-error").hidden = !this.error;

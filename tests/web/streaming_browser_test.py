@@ -112,20 +112,37 @@ def test_streamed_and_final_html_are_inert(dashboard: Page):
     assert page.evaluate("window.injected") is None
 
 
-def test_streaming_respects_reader_scroll_position(dashboard: Page):
+@pytest.mark.parametrize("delivery", ["deltas", "empty_stream", "nonstreaming"])
+@pytest.mark.parametrize("scrolled_back", [False, True])
+def test_reply_respects_reader_scroll_position(
+    dashboard: Page, delivery: str, scrolled_back: bool
+):
+    from .console_layout_browser_test import fill_stream, stream_gap_below
+
     page = dashboard
-    for index in range(20):
-        emit(
-            page,
-            "assistant.message",
-            {"message": f"Finding {index}\n" + "Evidence\n" * 8},
-        )
-    page.locator("#message-stream").evaluate("element => element.scrollTop = 0")
-    start(page)
-    delta(page, "A new finding\n" * 20)
-    assert page.locator("#message-stream").evaluate("element => element.scrollTop") == 0
-    complete(page, "Completed finding\n" * 20)
-    assert page.locator("#message-stream").evaluate("element => element.scrollTop") == 0
+    fill_stream(page)
+    stream = page.locator("#message-stream")
+    if scrolled_back:
+        stream.evaluate("s => s.scrollTop = 0")
+        assert stream_gap_below(page) > 100
+
+    def check_position():
+        if scrolled_back:
+            assert stream.evaluate("s => s.scrollTop") == 0
+        else:
+            assert stream_gap_below(page) < 2
+
+    reply = "Completed reply\n" * 20
+    if delivery == "nonstreaming":
+        emit(page, "assistant.message", {"message": reply, "final": True})
+    else:
+        start(page)
+        if delivery == "deltas":
+            delta(page, "Partial reply\n" * 20)
+            check_position()
+        complete(page, reply)
+    expect(stream.locator(".message.assistant").last).to_contain_text("Completed reply")
+    check_position()
 
 
 def test_stop_keeps_partial_and_stale_completion_cannot_end_next_stream(

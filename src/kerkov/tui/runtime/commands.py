@@ -69,7 +69,7 @@ def find_command(name: str) -> Optional[SlashCommand]:
 
 def suggest(text: str, limit: int = MAX_SUGGESTIONS) -> list[SlashCommand]:
     """Completions for a partly typed command name; prefix matches first."""
-    if not text.startswith("/") or " " in text:
+    if not text.startswith("/") or any(char.isspace() for char in text):
         return []
     query = text.lower()
     prefix = [

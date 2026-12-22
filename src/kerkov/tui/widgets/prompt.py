@@ -128,7 +128,7 @@ class CommandSuggestions(OptionList):
 
 
 class PromptBox(Vertical):
-    """Posts `PromptBox.Submitted` with the text and clears itself.
+    """Posts `PromptBox.Submitted` for the app to accept before clearing.
 
     `PromptBox.Changed` reports every edit, typed or set.
     """
@@ -214,9 +214,19 @@ class PromptBox(Vertical):
         self.input.text = value
         self.input.move_to_end()
 
+    def replace_draft(self, value: str) -> None:
+        """Replace the entire draft as a single undoable edit."""
+        field = self.input
+        if field.text == value:
+            return
+        field.history.checkpoint()
+        field.replace(
+            value, (0, 0), field.document.end, maintain_selection_offset=False
+        )
+        field.history.checkpoint()
+
     def clear(self) -> None:
-        # An edit rather than a reload, so ctrl+z brings a cleared draft back.
-        self.input.clear()
+        self.replace_draft("")
 
     def focus_input(self) -> None:
         self.input.focus()
@@ -277,7 +287,7 @@ class PromptBox(Vertical):
     def _fill(self, command: SlashCommand) -> None:
         value = command.name if command.runs_bare else f"{command.name} "
         self._filled = value
-        self.text = value
+        self.replace_draft(value)
         self._show_suggestions([])
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
@@ -300,7 +310,6 @@ class PromptBox(Vertical):
         if not text.strip():
             return
         self._show_suggestions([])
-        self.clear()
         self.post_message(self.Submitted(self, text))
 
 

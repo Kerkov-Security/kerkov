@@ -76,6 +76,8 @@ from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_no
 from kerkov.models.basic_models import Message, ToolCall
 from kerkov.providers.base_provider import BaseLLMProvider, ContextOverflowError
 from kerkov.providers.codex.provider import CodexResponseError
+from kerkov.providers.daybreak_command import run_daybreak_command
+from kerkov.providers.labels import active_provider_label
 from kerkov.tools.base_tool import BaseTool, ToolResult
 from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
 from kerkov.tools.http_profile_loader import load_http_profiles
@@ -106,7 +108,7 @@ from kerkov.web.runtime.mcp import (
 )
 from kerkov.web.runtime.output import WebOutputSink
 from kerkov.web.runtime.projects import ProjectPreparationRequest
-from kerkov.web.runtime.providers import WebProviders
+from kerkov.web.runtime.providers import WebProviders, provider_endpoint
 from kerkov.web.runtime.scripts import WebScripts
 from kerkov.web.runtime.workflows import run_workflow_command
 
@@ -134,6 +136,8 @@ def web_command(message: str) -> str | None:
         return "approval_info" if bare else "approval_change"
     if parsed.intent is Intent.AUTONOMY:
         return "autonomy_info" if bare else "autonomy_change"
+    if parsed.intent is Intent.DAYBREAK:
+        return "daybreak"
     if parsed.intent is Intent.WORKFLOW:
         return "workflow"
     if parsed.intent is Intent.MCP:
@@ -919,6 +923,10 @@ class WebKerkovSession:
             await run_mcp_command(self, message, bus)
             return True
 
+        if command == "daybreak":
+            await self._handle_daybreak_command(message, bus)
+            return True
+
         if command == "workflow":
             run_workflow_command(self, message, bus)
             return True
@@ -937,6 +945,18 @@ class WebKerkovSession:
             return True
 
         return False
+
+    async def _handle_daybreak_command(self, message: str, bus: WebEventBus) -> None:
+        argument = " ".join(message.split()[1:]) or None
+        try:
+            reply = await run_daybreak_command(self.provider_manager, argument)
+        except ValueError as exc:
+            bus.emit("error", {"detail": str(exc)})
+            return
+        bus.emit(
+            "settings.changed" if reply.changed else "settings.info",
+            {"setting": "daybreak", "title": reply.title, "detail": reply.detail},
+        )
 
     def _handle_settings_command(
         self, command: str, message: str, bus: WebEventBus
@@ -1072,11 +1092,12 @@ class WebKerkovSession:
 
         self._apply_system_prompt_if_needed()
         self._deliver_agent_reports()
-        self._append_message(
-            Message(
-                role="user", content=user_message, context_only=workflow_bus is not None
-            )
+        prompt = (
+            Message(role="user", content=user_message, context_only=True)
+            if workflow_bus is not None
+            else Message.user_turn(user_message)
         )
+        self._append_message(prompt)
         if interrupt.interrupt_requested.is_set():
             return
         await run_cancellable(
@@ -1112,10 +1133,12 @@ class WebKerkovSession:
                 compaction_warning_shown=self.compaction_warning_shown,
                 context_only=workflow_bus is not None,
             )
+            self.output.feedback_turn_id = prompt.turn_id
             with answered_by(self.elicitations):
                 await self.engine.run_loop(session)
             self.compaction_warning_shown = session.compaction_warning_shown
         finally:
+            self.output.feedback_turn_id = None
             if token is not None:
                 reset_current_workspace(token)
 
@@ -1285,7 +1308,15 @@ class WebKerkovSession:
                 "mode": current_mode.mode_type.value,
                 "mode_name": current_mode.name,
                 "provider_ready": provider_ready,
-                "provider": provider.get_model_info() if provider else None,
+                "provider": (
+                    {
+                        **provider.get_model_info(),
+                        "label": active_provider_label(provider),
+                        "endpoint": provider_endpoint(provider),
+                    }
+                    if provider
+                    else None
+                ),
                 "error": error,
                 "tools": [tool.name for tool in self.tools],
                 "approval_mode": self.approval_mode_manager.current.value,

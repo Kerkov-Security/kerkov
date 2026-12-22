@@ -6,6 +6,7 @@ from kerkov.cli.messages.approval_info_message import ApprovalInfoMessage
 from kerkov.cli.messages.autonomy_info_message import AutonomyInfoMessage
 from kerkov.cli.messages.clear_message import ClearMessage
 from kerkov.cli.messages.credentials_message import CredentialsMessage
+from kerkov.cli.messages.daybreak_message import DaybreakMessage
 from kerkov.cli.messages.engagements_message import EngagementsMessage
 from kerkov.cli.messages.general_message import GeneralMessage
 from kerkov.cli.messages.help_message import HelpMessage
@@ -31,6 +32,7 @@ from kerkov.cli.messages.switch_mode_message import SwitchModeMessage
 from kerkov.cli.messages.switch_model_message import SwitchModelMessage
 from kerkov.cli.messages.switch_provider_message import SwitchProviderMessage
 from kerkov.cli.messages.switch_verbosity_message import SwitchVerbosityMessage
+from kerkov.cli.messages.training_message import TrainingMessage
 from kerkov.cli.messages.unknown_command_message import UnknownCommandMessage
 from kerkov.cli.messages.usage_message import UsageMessage
 from kerkov.cli.messages.user_message import UserMessage
@@ -159,6 +161,10 @@ def _build_yolo(parts: List[str], raw_input: str) -> UserMessage:
     return YoloMessage(parts[1] if len(parts) > 1 else None)
 
 
+def _build_daybreak(parts: List[str], raw_input: str) -> UserMessage:
+    return DaybreakMessage(" ".join(parts[1:]) or None)
+
+
 def _build_prompt(parts: List[str], raw_input: str) -> UserMessage:
     remainder = raw_input[len("/prompt") :].strip()
     if not remainder:
@@ -272,6 +278,7 @@ _BUILDERS: Dict[Intent, CommandBuilder] = {
     Intent.YOLO: _build_yolo,
     Intent.PROVIDER: _build_provider,
     Intent.MODEL: _build_model,
+    Intent.DAYBREAK: _build_daybreak,
     Intent.SKILL: _build_skill,
     Intent.ASSET: lambda parts, raw_input: ResourceMessage(
         LedgerSection.ASSETS, raw_input
@@ -282,6 +289,8 @@ _BUILDERS: Dict[Intent, CommandBuilder] = {
     Intent.AGENTS: _build_agents,
     Intent.BACK: lambda parts, raw_input: BackMessage(),
     Intent.ENGAGEMENTS: _build_engagements,
+    Intent.FEEDBACK: lambda parts, raw: TrainingMessage.parse(raw, feedback=True),
+    Intent.TRAINING: lambda parts, raw: TrainingMessage.parse(raw, feedback=False),
     Intent.USAGE: _build_usage,
     Intent.RESUME: _build_resume,
     Intent.ZAP: _build_zap,

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from kerkov.cli.messages.user_message import UserMessage
+from kerkov.core.config_manager import get_config
 from kerkov.core.credentials import (
     ANTHROPIC_API_KEY,
     DEEPSEEK_API_KEY,
@@ -14,9 +15,17 @@ from kerkov.core.credentials import (
     OPENROUTER_API_KEY,
     TAVILY_API_KEY,
     ZAP_API_KEY,
+    CredentialManager,
     CredentialSpec,
     credential_spec_from_name,
     credential_storage_description,
+)
+from kerkov.core.custom_endpoint import (
+    CUSTOM_PROVIDER,
+    custom_credential_spec,
+    endpoint_host,
+    environment_key_applies,
+    is_custom_provider,
 )
 from kerkov.providers.codex.auth import codex_auth_state_is_configured
 
@@ -31,9 +40,83 @@ DISPLAY_CREDENTIALS = [
 ]
 
 
+def active_custom_url(cli: Any) -> Optional[str]:
+    """The URL of the active custom endpoint, or None if custom is not active."""
+
+    if cli.current_provider_name() != CUSTOM_PROVIDER:
+        return None
+    base_url = getattr(cli.provder_manager.provider, "base_url", None)
+    return base_url if isinstance(base_url, str) and base_url else None
+
+
+class CredentialTargets:
+    """Credential names resolved once against the custom endpoint in use.
+
+    The active custom provider's URL wins over the configured one, which the
+    environment can pin to a different endpoint than the one setup switched to.
+    """
+
+    def __init__(self, cli: Any) -> None:
+        self.credentials: CredentialManager = cli.credentials
+        self.config = get_config(reload=True)
+        self.custom_url = active_custom_url(cli) or self.config.custom_base_url
+
+    def custom_spec(self) -> Optional[CredentialSpec]:
+        """The custom endpoint's key, or None if no endpoint is set up."""
+
+        if not self.custom_url:
+            return None
+        try:
+            return custom_credential_spec(self.custom_url)
+        except ValueError:
+            return None
+
+    def display(self) -> list[tuple[str, CredentialSpec]]:
+        """Every credential to list, with the custom endpoint's if it is set up."""
+
+        custom = self.custom_spec()
+        return DISPLAY_CREDENTIALS + ([(CUSTOM_PROVIDER, custom)] if custom else [])
+
+    def find(self, name: str) -> Optional[CredentialSpec]:
+        if is_custom_provider(name):
+            return self.custom_spec()
+        return credential_spec_from_name(name)
+
+    def reads_environment(self, target: str) -> bool:
+        """Whether `target`'s environment variable supplies its key.
+
+        `CUSTOM_API_KEY` belongs only to the origin of its own `CUSTOM_BASE_URL`,
+        so another endpoint does not count it.
+        """
+
+        if not is_custom_provider(target):
+            return True
+        return bool(self.custom_url) and environment_key_applies(
+            self.custom_url, self.config
+        )
+
+    def source(self, target: str, spec: CredentialSpec) -> Optional[str]:
+        """Where `target`'s key comes from, or None if it has none."""
+
+        return self.credentials.source(spec, environment=self.reads_environment(target))
+
+    def delete(self, target: str, spec: CredentialSpec) -> Optional[str]:
+        """Remove `target`'s stored key, returning a warning if one remains."""
+
+        return self.credentials.delete(spec, environment=self.reads_environment(target))
+
+    def custom_label(self) -> str:
+        """Name the custom endpoint by its host, so the operator sees which one."""
+
+        host = endpoint_host(self.custom_url) if self.custom_url else None
+        return f"Custom endpoint ({host})" if host else "Custom endpoint"
+
+
 def canonical_credential_target(spec: CredentialSpec, fallback: str) -> str:
     """Return the provider/tool name used for active-provider comparisons."""
 
+    if is_custom_provider(fallback):
+        return CUSTOM_PROVIDER
     for target, known_spec in DISPLAY_CREDENTIALS:
         if spec == known_spec:
             return target
@@ -77,23 +160,31 @@ class CredentialsMessage(UserMessage):
             cli.console.print()
             return
 
-        spec = credential_spec_from_name(self.target)
+        targets = CredentialTargets(cli)
+        spec = targets.find(self.target)
+        if spec is None and is_custom_provider(self.target):
+            cli.console.print(
+                "[yellow]No custom endpoint is set up. Run `/provider custom` "
+                "first.[/yellow]"
+            )
+            cli.console.print()
+            return
         if spec is None:
             cli.console.print(
                 f"[bold red]Error:[/bold red] Unknown credential target "
                 f"'{self.target}'. Use anthropic, gemini, nvidia, openrouter, "
-                "deepseek, tavily, zap, or an uppercase profile variable such as "
-                "HTB_API_TOKEN."
+                "deepseek, custom, tavily, zap, or an uppercase profile variable "
+                "such as HTB_API_TOKEN."
             )
             cli.console.print()
             return
 
         if self.action == "remove":
-            warning = cli.credentials.delete(spec)
             target = canonical_credential_target(
                 spec,
                 self.target.strip().lower(),
             )
+            warning = targets.delete(target, spec)
             disconnected = await disconnect_active_provider(cli, target)
             cli.console.print(f"[green]✓[/green] Cleared available {spec.label}.")
             if warning:
@@ -133,8 +224,9 @@ class CredentialsMessage(UserMessage):
     def _show_status(cli) -> None:
         cli.console.print()
         cli.console.print("[bold]Credentials:[/bold]")
-        for name, spec in DISPLAY_CREDENTIALS:
-            source = cli.credentials.source(spec)
+        targets = CredentialTargets(cli)
+        for name, spec in targets.display():
+            source = targets.source(name, spec)
             status = f"configured ({source})" if source else "not configured"
             cli.console.print(f"  - {name}: {status}")
         codex_state_path = getattr(

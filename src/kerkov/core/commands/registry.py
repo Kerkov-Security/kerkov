@@ -119,9 +119,10 @@ COMMAND_SPECS: List[CommandSpec] = [
             summary="Compose a message in your editor, or send one loaded from a file.",
             syntax=["/prompt", "/prompt <path>"],
             details=(
-                "With no argument, opens your $EDITOR to compose a multi-line "
-                "message. With a path, loads the file's contents and sends it as "
-                "your next message. Useful for long or pre-written prompts."
+                "With no argument, opens $VISUAL or $EDITOR. Save and close to send. "
+                "Lines starting with # are ignored in the editor. "
+                "With a path, sends the file including # lines. "
+                "Both files must be UTF-8 text up to 100 KiB."
             ),
             examples=["/prompt", "/prompt ./notes/recon-brief.md"],
         ),
@@ -248,10 +249,17 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "With no name, opens an interactive provider picker and highlights "
                 "the active provider. `/providers` is a compatibility alias. "
                 "Providers: anthropic (alias claude), gemini (aliases google, "
-                "google-gemini), ollama, codex (alias openai-codex). Selecting "
-                "Codex starts browser sign-in when needed."
+                "google-gemini), nvidia, openrouter, deepseek, ollama, codex (alias "
+                "openai-codex), custom (alias openai-compatible). Selecting Codex "
+                "starts browser sign-in when needed; custom asks for the URL, key "
+                "and model of any OpenAI-compatible endpoint."
             ),
-            examples=["/provider", "/provider claude", "/provider codex"],
+            examples=[
+                "/provider",
+                "/provider claude",
+                "/provider codex",
+                "/provider custom",
+            ],
             related=["/model", "/auth", "/logout"],
         ),
     ),
@@ -278,6 +286,28 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "/models gpt-5.6-terra",
             ],
             related=["/provider"],
+        ),
+    ),
+    CommandSpec(
+        names=["/daybreak"],
+        intent=Intent.DAYBREAK,
+        help=HelpEntry(
+            category="Providers & Models",
+            summary="Show or set OpenAI Daybreak access for the Codex provider.",
+            syntax=["/daybreak", "/daybreak [on|off|auto]"],
+            details=(
+                "Daybreak reduces refusals on authorized security work for "
+                "accounts OpenAI has approved. `on` requests the tier your "
+                "account has for the current model: Blue, or Red for the "
+                "dedicated cyber models. `off` blocks prompts unless the model "
+                "catalog lists standard safeguards for the model. "
+                "`auto` leaves the choice to OpenAI. With no "
+                "argument, shows the setting and what the account offers. The "
+                "choice is saved for future sessions. CODEX_DAYBREAK in the "
+                "environment or .env overrides it at startup."
+            ),
+            examples=["/daybreak", "/daybreak on", "/daybreak off"],
+            related=["/provider", "/model"],
         ),
     ),
     # --- Skills -------------------------------------------------------------
@@ -363,6 +393,45 @@ COMMAND_SPECS: List[CommandSpec] = [
             ),
             examples=["/engagements", "/engagements agents"],
             related=["/resume", "/agents"],
+        ),
+    ),
+    CommandSpec(
+        names=["/feedback"],
+        intent=Intent.FEEDBACK,
+        help=HelpEntry(
+            category="Engagements",
+            summary="Rate the last direct answer or supply a correction locally.",
+            syntax=[
+                "/feedback good|bad|skip",
+                "/feedback correct <replacement answer>",
+            ],
+            details=(
+                "Good answers and corrections wait for review. Bad answers stay "
+                "out of the export. Skip clears your rating for this turn."
+            ),
+            examples=["/feedback good", "/feedback correct The total is 12."],
+            related=["/training"],
+        ),
+    ),
+    CommandSpec(
+        names=["/training"],
+        intent=Intent.TRAINING,
+        help=HelpEntry(
+            category="Engagements",
+            summary="Review and export approved examples from this conversation.",
+            syntax=[
+                "/training status",
+                "/training review [page]",
+                "/training approve <code>",
+                "/training revoke <code>",
+                "/training export",
+            ],
+            details=(
+                "Review the exact question and answer before approving their code. "
+                "Export writes approved examples to local JSONL. Nothing is uploaded."
+            ),
+            examples=["/training review", "/training export"],
+            related=["/feedback"],
         ),
     ),
     CommandSpec(

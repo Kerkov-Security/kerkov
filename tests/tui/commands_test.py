@@ -4,6 +4,8 @@ import asyncio
 import unittest
 from unittest.mock import MagicMock
 
+from textual import events
+
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.runtime.commands import (
     SlashCommand,
@@ -23,7 +25,9 @@ class SuggestTest(unittest.TestCase):
         self.assertIn("/provider", [c.name for c in suggest("/providers")])
 
     def test_text_with_arguments_or_without_slash_suggests_nothing(self):
-        self.assertEqual(suggest("/mode red"), [])
+        for separator in (" ", "\t", "\n", "\u00a0"):
+            with self.subTest(separator=separator):
+                self.assertEqual(suggest(f"/verbosity{separator}silent"), [])
         self.assertEqual(suggest("hello"), [])
 
     def test_bare_slash_lists_commands(self):
@@ -74,6 +78,34 @@ def _run(body) -> _RecordingApp:
 
 
 class PromptCompletionTest(unittest.TestCase):
+    def test_undo_restores_partial_command_and_suggestions(self) -> None:
+        async def body(app, pilot) -> None:
+            await pilot.press(*"/res", "tab")
+            self.assertEqual(app.active_prompt.text, "/resume")
+            await pilot.press("ctrl+z")
+            self.assertEqual(app.active_prompt.text, "/res")
+            self.assertTrue(app.active_prompt.suggestions_visible)
+            self.assertEqual(app.active_prompt.suggestion_names[0], "/resume")
+
+        self.assertEqual(_run(body).submitted, [])
+
+    def test_palette_replacement_is_one_undoable_edit(self) -> None:
+        command = SlashCommand("/note", (), "Note.", "Chat", ("/note <text>",))
+
+        async def body(app, pilot) -> None:
+            await pilot.press(*"draft", "ctrl+j", *"more", "shift+left")
+            prompt = app.active_prompt
+            selection = prompt.input.selection
+            app.offer_slash_command(command)
+            await pilot.pause()
+            self.assertEqual(prompt.text, "/note ")
+            self.assertEqual(prompt.input.cursor_location, (0, 6))
+            await pilot.press("ctrl+z")
+            self.assertEqual(prompt.text, "draft\nmore")
+            self.assertEqual(prompt.input.selection, selection)
+
+        self.assertEqual(_run(body).submitted, [])
+
     def test_typing_a_slash_shows_suggestions_and_tab_completes(self):
         async def body(app, pilot):
             await pilot.press(*"/res")
@@ -159,6 +191,19 @@ class PromptCompletionTest(unittest.TestCase):
 
         app = _run(body)
         self.assertEqual(app.submitted, ["/mode red"])
+
+    def test_newline_and_pasted_tab_preserve_command_arguments_on_enter(self):
+        async def body(app, pilot):
+            await pilot.press(*"/verbosity", "ctrl+j", *"silent", "enter")
+            await pilot.pause()
+            self.assertEqual(app.submitted, ["/verbosity\nsilent"])
+            app.post_message(events.Paste("/verbosity\tstandard"))
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+
+        app = _run(body)
+        self.assertEqual(app.submitted, ["/verbosity\nsilent", "/verbosity\tstandard"])
 
 
 if __name__ == "__main__":

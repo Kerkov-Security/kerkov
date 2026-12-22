@@ -31,6 +31,7 @@ def _emit_every_buffered_call(sink: BufferingSink) -> list:
     sink.warning("warning line")
     sink.error("error line")
     sink.assistant_text("thinking")
+    sink.partial_response("partial")
     sink.tool_pending_approval("exec", {"cmd": "ls"})
     sink.tool_start("exec", {"cmd": "ls"})
     sink.tool_succeeded("exec", result)
@@ -46,6 +47,7 @@ def _emit_every_buffered_call(sink: BufferingSink) -> list:
         ("warning", ("warning line",)),
         ("error", ("error line",)),
         ("assistant_text", ("thinking",)),
+        ("partial_response", ("partial",)),
         ("tool_pending_approval", ("exec", {"cmd": "ls"})),
         ("tool_start", ("exec", {"cmd": "ls"})),
         ("tool_succeeded", ("exec", result)),

@@ -15,6 +15,8 @@ from kerkov.core.json_state import load_json_file
 from kerkov.core.private_files import write_private_json
 
 DEFAULT_CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+# How Kerkov names itself to OpenAI at sign-in and on every request.
+CODEX_ORIGINATOR = "kerkov"
 DEFAULT_CODEX_TOKEN_URL = "https://auth.openai.com/oauth/token"
 DEFAULT_CODEX_REDIRECT_URI = "http://localhost:1455/auth/callback"
 DEFAULT_CODEX_SCOPE = "openid profile email offline_access"

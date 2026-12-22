@@ -40,7 +40,7 @@ from rich.syntax import Syntax
 from rich.text import Text
 
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
-from kerkov.context.context_compactor import ContextCompactor
+from kerkov.context.context_compactor import ContextCompactor, summary_limit_message
 from kerkov.context.token_tracker import (
     TokenSnapshot,
     TokenTracker,
@@ -76,8 +76,10 @@ from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
     build_clipped_metadata,
     build_clipped_output,
     format_bytes,
+    history_error,
     normalize_tool_output,
 )
+from kerkov.core.tool_output import summarize_parameters as _summarize_parameters
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import (
     BaseLLMProvider,
@@ -92,6 +94,9 @@ _T = TypeVar("_T")
 logger = get_logger("ConversationEngine")
 
 INTERRUPTED_NOTICE = "Interrupted by user"
+OUTPUT_LIMIT_NOTICE = (
+    "The provider reached its output token limit. The reply is incomplete."
+)
 KB_INGEST_SKIP_TOOLS = frozenset({"recall"})
 KB_CLIP_EXEMPT_TOOLS = frozenset({"read_url"})
 CONNECTION_OBSERVATION_TOOLS = frozenset(
@@ -269,21 +274,6 @@ def formatted_tool_result_success(content: str) -> Optional[bool]:
     )
 
 
-def _summarize_parameters(params: Optional[dict]) -> dict:
-    """Truncate tool parameters for artifact metadata.
-
-    A parameter can itself be a large payload (an HTTP body, a file write), and
-    the metadata column is not the place for a second copy of it.
-    """
-    summary: dict = {}
-    for key, value in (params or {}).items():
-        if isinstance(value, str) and len(value) > 200:
-            summary[key] = value[:200] + "..."
-        else:
-            summary[key] = value
-    return summary
-
-
 def artifact_title(tool_call: ToolCall) -> str:
     """Short human label for a stored artifact, e.g. "exec: nmap -sV 10.0.0.5"."""
     params = tool_call.parameters or {}
@@ -426,6 +416,11 @@ class OutputSink(ABC):
     def assistant_text(self, content: str) -> None:
         """Intermediate assistant text emitted alongside tool calls."""
         pass
+
+    def partial_response(self, content: str) -> None:
+        """Show the partial text and explain why the reply ended early."""
+        self.assistant_text(content)
+        self.warning(OUTPUT_LIMIT_NOTICE)
 
     @abstractmethod
     def final(self, content: str) -> None:
@@ -884,6 +879,7 @@ class LoopSession:
     # AgentRunner records one outcome for its whole run; main conversations
     # record one per turn. Neither changes the context-size token tracker.
     record_outcome: bool = True
+    outcome: Optional[str] = field(default=None, init=False)
     iterations: int = 0
     context_only: bool = False
 
@@ -962,7 +958,8 @@ class ConversationEngine:
 
                 if response.content:
                     if (
-                        session.retry_deferred_execution
+                        not response.output_limit_reached
+                        and session.retry_deferred_execution
                         and not non_interactive_retry_used
                         and looks_like_deferred_execution(response.content)
                     ):
@@ -989,17 +986,23 @@ class ConversationEngine:
                             role="assistant",
                             content=response.content,
                             raw_blocks=extract_raw_blocks(response.raw_response),
+                            partial=response.output_limit_reached,
                         ),
                     )
                     self._update_engagement_summary(session)
-                    session.output.final(response.content)
+                    if response.output_limit_reached:
+                        session.output.partial_response(response.content)
+                    else:
+                        session.output.final(response.content)
+                        finished = True
                     await self._check_compaction(session)
                     report_usage(response.usage)
                     session.output.info("")
-                    finished = True
                 else:
                     session.output.warning(
-                        "The provider returned no answer or tool calls. "
+                        OUTPUT_LIMIT_NOTICE
+                        if response.output_limit_reached
+                        else "The provider returned no answer or tool calls. "
                         "Retry the message or choose another model."
                     )
                     report_usage(response.usage)
@@ -1021,6 +1024,7 @@ class ConversationEngine:
             outcome = "cancelled"
             raise
         finally:
+            session.outcome = outcome
             if session.record_outcome and session.engagement_store is not None:
                 session.engagement_store.record_run_outcome(
                     status=outcome,
@@ -1123,7 +1127,8 @@ class ConversationEngine:
         provider response its usage is unknown. Never substitute zero for it.
         """
         if session.engagement_store is None:
-            return await session.provider.complete(**kwargs)
+            with conversation_scope(None, purpose=purpose):
+                return await session.provider.complete(**kwargs)
         started = time.monotonic()
         provider = session.provider
         model = provider.model
@@ -1131,7 +1136,9 @@ class ConversationEngine:
         response = None
         status = "failed"
         try:
-            with conversation_scope(session.engagement_store.recorded_id):
+            with conversation_scope(
+                session.engagement_store.recorded_id, purpose=purpose
+            ):
                 response = await provider.complete(**kwargs)
             status = "completed"
             return response
@@ -1426,14 +1433,21 @@ class ConversationEngine:
         ):
             metadata = build_clipped_metadata(metadata, artifact_id)
 
+        error = history_error(tool_result.error, tool_result.output, normalized)
         if artifact_id is not None and (kb_clip or meta.was_clipped):
             normalized = build_clipped_output(
                 tool_result.output, artifact_id, normalized_preview=normalized
             )
-        if normalized == tool_result.output and metadata == tool_result.metadata:
+        if (
+            normalized == tool_result.output
+            and metadata == tool_result.metadata
+            and error == tool_result.error
+        ):
             return tool_result, artifact_id
         return (
-            tool_result.model_copy(update={"output": normalized, "metadata": metadata}),
+            tool_result.model_copy(
+                update={"output": normalized, "metadata": metadata, "error": error}
+            ),
             artifact_id,
         )
 
@@ -1732,6 +1746,8 @@ class ConversationEngine:
                     temperature=0.0,
                     max_tokens=reserve,
                 )
+                if response.output_limit_reached:
+                    raise ValueError(summary_limit_message(reserve))
                 return response.content
 
         return summarize

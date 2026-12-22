@@ -147,6 +147,12 @@ class BufferingSink(OutputSink):
             return
         self._inner.assistant_text(content)
 
+    def partial_response(self, content: str) -> None:
+        if self._buffering:
+            self._record("partial_response", content)
+            return
+        self._inner.partial_response(content)
+
     def final(self, content: str) -> None:
         if self._buffering:
             self._record("final", content)

@@ -382,9 +382,15 @@ class ConversationTurnTest(unittest.TestCase):
             await pilot.press(*"first", "enter")
             await pilot.pause(0.1)
             self.assertTrue(app.busy)
-            await pilot.press(*"second", "enter")
+            await pilot.press(*"second", "shift+left", "shift+left")
+            field = app.active_prompt.input
+            selection = field.selection
+            await pilot.press("enter")
             await pilot.pause()
             self.assertEqual(app.active_prompt.text, "second")
+            self.assertEqual(field.selection, selection)
+            await pilot.press("ctrl+z")
+            self.assertEqual(app.active_prompt.text, "")
             gate.set()
             await _wait_idle(app, pilot)
 
@@ -818,6 +824,30 @@ class ResumeTest(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][0], "editor")
             users = [r.text for r in app.store.rows if isinstance(r, UserRow)]
             self.assertEqual(users, ["composed\nin the editor"])
+
+        _run([LLMResponse(content="Got it.", model="m")], body)
+
+    def test_invalid_editor_text_leaves_the_prompt_usable(self) -> None:
+        def fake_editor(command: list[str], check: bool) -> None:
+            Path(command[-1]).write_bytes(b"invalid\xff")
+
+        async def body(app, host, pilot):
+            with (
+                patch.object(app, "suspend", side_effect=contextlib.nullcontext),
+                patch(
+                    "kerkov.tui.runtime.host.subprocess.run", side_effect=fake_editor
+                ),
+            ):
+                await host.submit("/prompt")
+                await _wait_idle(app, pilot)
+
+            self.assertTrue(any("UTF-8" in text for text in _notice_texts(app)))
+            self.assertFalse(any(isinstance(r, UserRow) for r in app.store.rows))
+            await host.submit("try again")
+            await _wait_idle(app, pilot)
+            users = [r.text for r in app.store.rows if isinstance(r, UserRow)]
+            self.assertEqual(users, ["try again"])
+            self.assertEqual(host.conversation_history[-1].content, "Got it.")
 
         _run([LLMResponse(content="Got it.", model="m")], body)
 

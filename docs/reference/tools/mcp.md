@@ -310,8 +310,12 @@ Text blocks are joined into the output. When a server sends only
 `structuredContent`, that JSON is the output. Images, audio and binary
 resources are written to the run workspace as
 `mcp/<server>/<call-id>-<n>.<ext>` and the output names the path; base64 never
-enters the conversation. A result marked `isError` is a failed call whose
-message the model can read and correct.
+enters the conversation.
+
+When a server marks a result `isError`, Kerkov keeps a short error summary in
+the conversation header. The diagnostic follows the usual output limits.
+With the knowledge base enabled, `recall` can retrieve the full diagnostic
+even after compaction.
 
 A server that asks for a model completion (sampling) or the client's
 filesystem roots mid-call is declined, and the call fails with an error naming

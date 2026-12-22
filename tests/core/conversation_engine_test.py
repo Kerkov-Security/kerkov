@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import FrozenSet, List, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -51,7 +52,9 @@ from kerkov.tools.base_tool import (
     ToolResult,
 )
 from kerkov.tools.ledger_tool import LedgerTool
+from kerkov.tools.mcp.mcp_tool import McpTool
 from kerkov.tools.read_url_tool import ReadUrlTool
+from kerkov.tools.recall_tool import RecallTool
 
 
 def _run(coro):
@@ -157,6 +160,40 @@ def _make_session(
 
 
 class FinalResponseTest(unittest.TestCase):
+    def test_empty_output_limit_warns_without_recording_a_fake_answer(self):
+        provider = _make_provider(
+            [LLMResponse(content="", model="test", output_limit_reached=True)]
+        )
+        sink = _RecordingSink()
+        session = _make_session(provider, output=sink)
+        _run(ConversationEngine().run_loop(session))
+        assert not session.history
+        assert not sink.final_calls
+        assert "output token limit" in sink.warning_calls[-1]
+
+    def test_output_limit_keeps_the_partial_answer_and_raw_blocks_once(self):
+        text = "Let me check this."
+        raw = [{"role": "assistant", "content": text}]
+        provider = _make_provider(
+            [
+                LLMResponse(
+                    content=text,
+                    model="test",
+                    output_limit_reached=True,
+                    raw_response={"output": raw},
+                )
+            ]
+        )
+        sink = _RecordingSink()
+        session = _make_session(provider, output=sink, retry_deferred_execution=True)
+        _run(ConversationEngine().run_loop(session))
+        [message] = session.history
+        assert message.partial and message.content == text
+        assert message.raw_blocks == raw
+        assert not sink.final_calls
+        assert "output token limit" in sink.warning_calls[-1]
+        provider.complete.assert_awaited_once()
+
     def test_empty_response_warns_without_recording_a_fake_answer(self):
         provider = _make_provider([LLMResponse(content="", model="test")])
         sink = _RecordingSink()
@@ -622,6 +659,39 @@ class CompactionTest(unittest.TestCase):
                 if m.role == "assistant"
             )
         )
+
+    def test_truncated_summary_is_billed_but_cannot_replace_history(self):
+        tracker = TokenTracker()
+        tracker.total_tokens = 800
+        history = [Message(role="system", content="sys")] + [
+            Message(role="user" if i % 2 else "assistant", content=f"m{i}")
+            for i in range(1, 15)
+        ]
+        summary = LLMResponse(
+            content="Unfinished summary of",
+            model="test",
+            output_limit_reached=True,
+            usage=TokenUsage(
+                prompt_tokens=500, completion_tokens=200, total_tokens=700
+            ),
+        )
+        sink = _RecordingSink()
+        session = _make_session(
+            _make_provider([summary]),
+            history=list(history),
+            compactor=ContextCompactor(tracker, 1000, 0.65, 200),
+            token_tracker=tracker,
+            output=sink,
+        )
+        session.engagement_store = MagicMock()
+
+        _run(ConversationEngine()._check_compaction(session))
+
+        self.assertEqual(session.history, history)
+        session.engagement_store.override_engagement_messages.assert_not_called()
+        self.assertEqual(tracker.cumulative_tokens, 700)
+        self.assertIn("output token limit", sink.warning_calls[0])
+        self.assertIn("Raise SUMMARY_RESERVE_TOKENS above 200", sink.warning_calls[0])
 
     def test_compaction_forgets_the_cache_baseline(self):
         tracker = TokenTracker()
@@ -2498,6 +2568,61 @@ class KnowledgeBaseIngestionTest(unittest.TestCase):
             ],
         )
 
+    def test_mcp_error_body_stays_out_of_history_headers_and_eviction(self):
+        raw = "Request rejected\n" + "a" * 40_000 + "MIDDLE" + "z" * 40_000
+        tool = McpTool(
+            name="mcp__demo__echo",
+            server_key="demo",
+            original_name="echo",
+            description="Echo a message.",
+            input_schema={"type": "object"},
+            caller=AsyncMock(
+                return_value=SimpleNamespace(
+                    content=[SimpleNamespace(type="text", text=raw)], is_error=True
+                )
+            ),
+            timeout_seconds=5,
+        )
+        for kb in (self.kb, None):
+            with self.subTest(kb_enabled=kb is not None):
+                provider = _make_provider(
+                    [
+                        _tool_response(tool.name, {}),
+                        LLMResponse(content="ok", model="t"),
+                    ]
+                )
+                session = self._session(provider, [tool])
+                session.knowledge_base = kb
+                session.output.tool_failed = MagicMock()
+
+                _run(ConversationEngine().run_loop(session))
+
+                original = session.output.tool_failed.call_args.args[1]
+                self.assertEqual(original.output, raw)
+                self.assertEqual(original.error, raw)
+                message = session.history[1]
+                self.assertEqual(
+                    provider.complete.await_args.kwargs["messages"][1].content,
+                    message.content,
+                )
+                evicted, reclaimed = _over_threshold_compactor().evict_tool_results(
+                    [message]
+                )
+                self.assertGreater(reclaimed, 0)
+                for result in (message, evicted[0]):
+                    self.assertIn("Status: Failed", result.content)
+                    self.assertIn("Error: Request rejected", result.content)
+                    self.assertNotIn("MIDDLE", result.content)
+                    self.assertLess(len(result.content), 3000)
+                    if kb is not None:
+                        self.assertIn("artifact#1", result.content)
+                    else:
+                        self.assertNotIn("artifact#", result.content)
+                if kb is not None:
+                    self.assertEqual(
+                        _run(kb.get_artifact(message.artifact_ref)).body, raw
+                    )
+
     def test_large_failed_tool_output_is_normalized_even_when_kb_write_fails(self):
         raw = "failure details\n" + "x" * 7000 + "\nlast error"
         original = ToolResult(
@@ -2531,6 +2656,52 @@ class KnowledgeBaseIngestionTest(unittest.TestCase):
         session.knowledge_base.add_artifact.assert_awaited_once()
         self.assertEqual(
             session.knowledge_base.add_artifact.call_args.kwargs["body"], raw
+        )
+
+    def test_nested_request_bodies_stay_out_of_recall_history(self) -> None:
+        engine = ConversationEngine()
+        session = self._session(_make_provider([]), [])
+        recall = RecallTool(lambda: self.kb)
+        payload = "a" * 40_000 + "MIDDLE" + "z" * 40_000
+        result = ToolResult(success=True, output="sample accepted")
+        params = {"method": "POST", "json": {"description": payload}}
+        _, new_id = _run(
+            engine._ingest_and_clip(session, _tool_call("http", params), result)
+        )
+        stored = _run(self.kb.get_artifact(new_id))
+        self.assertEqual(stored.body, result.output)
+        self.assertLessEqual(len(json.dumps(stored.metadata["parameters"])), 1024)
+        self.assertEqual(params["json"]["description"], payload)
+
+        old_id = _run(
+            self.kb.add_artifact(
+                engagement_id="root-1",
+                body="legacy accepted",
+                metadata={"parameters": {"method": "POST", "json": [payload]}},
+            )
+        )
+        for request in (
+            {"query": "accepted"},
+            {"query": "accepted", "full": True},
+            {"query": f"artifact#{new_id}"},
+            {"query": f"artifact#{old_id}"},
+            {"query": f"artifact#{old_id} accepted"},
+        ):
+            with self.subTest(request=request):
+                recalled = _run(recall.execute(request))
+                self.assertTrue(recalled.success)
+                normalized, ref = _run(
+                    engine._ingest_and_clip(
+                        session, _tool_call("recall", request), recalled
+                    )
+                )
+                text = format_tool_result("recall", normalized, artifact_ref=ref)
+                self.assertIn("accepted", text)
+                self.assertIn("POST", text)
+                self.assertNotIn("MIDDLE", text)
+                self.assertLess(len(text), 3000)
+        self.assertEqual(
+            _run(self.kb.get_artifact(old_id)).metadata["parameters"]["json"], [payload]
         )
 
     def test_recall_output_is_not_re_indexed(self):
@@ -2800,6 +2971,24 @@ class HistoryFootprintTest(unittest.TestCase):
 
 
 class SummarizeParametersTest(unittest.TestCase):
+    def test_many_small_fields_and_long_keys_are_bounded_together(self) -> None:
+        for params in (
+            {f"field{i}": "日本語" for i in range(500)},
+            {"x" * 5000: 1},
+            {"items": [{"value": i} for i in range(1000)]},
+        ):
+            summary = _summarize_parameters(params)
+            self.assertLessEqual(len(json.dumps(summary)), 1024)
+
+    def test_escaped_unicode_values_leave_room_for_other_fields(self) -> None:
+        summary = _summarize_parameters({"method": "POST", "data": "東京" * 200})
+        self.assertEqual(summary["method"], "POST")
+        self.assertLessEqual(len(json.dumps(summary)), 1024)
+
+    def test_small_nested_parameters_keep_their_types(self) -> None:
+        params = {"json": [{"count": 2, "enabled": True, "name": "東京"}]}
+        self.assertEqual(_summarize_parameters(params), params)
+
     def test_large_string_parameters_are_truncated(self):
         summary = _summarize_parameters({"body": "z" * 5000, "method": "POST"})
 

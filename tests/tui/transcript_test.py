@@ -3,6 +3,7 @@
 import asyncio
 import unittest
 
+from textual import events
 from textual.app import App, ComposeResult
 
 from kerkov.core.conversation_engine import INTERRUPTED_NOTICE
@@ -16,6 +17,7 @@ from kerkov.tui.features.prompt_status import (
 from kerkov.tui.runtime.input import plain_text
 from kerkov.tui.runtime.output import TuiOutputSink
 from kerkov.tui.runtime.store import (
+    AssistantRow,
     NoticeRow,
     ToolRow,
     ToolState,
@@ -128,6 +130,147 @@ class WindowTest(unittest.TestCase):
 
         _run(_TranscriptApp(store), body)
 
+    def test_page_up_moves_one_page_across_a_batch_of_older_rows(self):
+        store = TranscriptStore()
+        rows = [
+            (
+                UserRow(store.next_id(), text=f"m{n}")
+                if n % 2 == 0
+                else AssistantRow(
+                    store.next_id(),
+                    text=f"**Reply {n}**\n\nSecond paragraph.\n\nThird.",
+                )
+            )
+            for n in range(REBUILD_ROWS + LOAD_BATCH)
+        ]
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            store.replace_rows(rows)
+            await pilot.pause()
+            transcript.scroll_home(animate=False)
+            await pilot.pause()
+            first = transcript.widget_for_row(rows[LOAD_BATCH].id)
+            top = first.region.y
+            page = transcript.scrollable_content_region.height
+            transcript.page_up()
+            await pilot.pause()
+            self.assertEqual(transcript.first_index, 0)
+            self.assertGreater(
+                transcript.children[1].region.height,
+                transcript.children[0].region.height,
+            )
+            self.assertEqual(first.region.y, top + page)
+            transcript.scroll_page_down(animate=False)
+            await pilot.pause()
+            self.assertEqual(first.region.y, top)
+
+        _run(_TranscriptApp(store), body)
+
+    def test_home_at_the_top_shows_the_newly_loaded_first_row(self):
+        store = TranscriptStore()
+        for n in range(REBUILD_ROWS + LOAD_BATCH):
+            store.add_user(f"m{n}")
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            transcript.scroll_home(animate=False)
+            await pilot.pause()
+            await pilot.press("home")
+            await pilot.pause()
+            self.assertEqual(transcript.first_index, 0)
+            self.assertEqual(transcript.scroll_y, 0)
+            self.assertTrue(transcript.children[0].region.overlaps(transcript.region))
+
+        _run(_TranscriptApp(store), body)
+
+    def test_rapid_page_up_reuses_the_anchor_until_layout_finishes(self):
+        store = TranscriptStore()
+        for n in range(REBUILD_ROWS + 2 * LOAD_BATCH):
+            store.add_user(f"m{n}")
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            transcript.scroll_home(animate=False)
+            await pilot.pause()
+            first = transcript.children[0]
+            top = first.region.y
+            page = transcript.scrollable_content_region.height
+            transcript.page_up()
+            transcript.action_page_up()
+            transcript._load_older_at_top()
+            await pilot.pause()
+            self.assertEqual(transcript.first_index, LOAD_BATCH)
+            self.assertEqual(first.region.y, top + 2 * page)
+
+        _run(_TranscriptApp(store), body)
+
+    def test_page_down_before_layout_returns_to_the_same_message(self):
+        store = TranscriptStore()
+        for n in range(REBUILD_ROWS + LOAD_BATCH):
+            store.add_user(f"m{n}")
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            transcript.scroll_home(animate=False)
+            await pilot.pause()
+            first = transcript.children[0]
+            top = first.region.y
+            transcript.page_up()
+            transcript.action_page_down()
+            await pilot.pause()
+            self.assertEqual(first.region.y, top)
+
+        _run(_TranscriptApp(store), body)
+
+    def test_arrows_and_wheel_scroll_during_a_page_load(self):
+        store = TranscriptStore()
+        for n in range(REBUILD_ROWS + LOAD_BATCH):
+            store.add_user(f"m{n}")
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            transcript.scroll_home(animate=False)
+            await pilot.pause()
+            first = transcript.children[0]
+            top = first.region.y
+            page = transcript.scrollable_content_region.height
+            transcript.page_up()
+            transcript.action_scroll_up()
+            transcript.action_scroll_up()
+            transcript.action_scroll_down()
+            transcript.post_message(
+                events.MouseScrollDown(transcript, 0, 0, 0, 1, 0, False, False, False)
+            )
+            await pilot.pause()
+            self.assertEqual(first.region.y, top + page + 1 - app.scroll_sensitivity_y)
+
+        _run(_TranscriptApp(store), body)
+
+    def test_page_up_from_partway_down_clamps_at_the_first_message(self):
+        store = TranscriptStore()
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            store.replace_rows(
+                [
+                    UserRow(store.next_id(), text=f"m{n}")
+                    for n in range(REBUILD_ROWS + 3)
+                ]
+            )
+            await pilot.pause()
+            transcript.scroll_to(y=5, animate=False)
+            await pilot.pause()
+            transcript.action_page_up()
+            await pilot.pause()
+            self.assertEqual(transcript.first_index, 0)
+            self.assertEqual(transcript.scroll_y, 0)
+            transcript.jump_to_latest()
+            await pilot.pause()
+            self.assertTrue(transcript.is_following)
+
+        _run(_TranscriptApp(store), body)
+
     def test_clear_removes_every_widget(self):
         store = TranscriptStore()
         store.add_user("a")
@@ -231,6 +374,25 @@ class StatusLineTest(unittest.TestCase):
 
 
 class InterruptNoticeTest(unittest.TestCase):
+    def test_partial_reply_has_a_neutral_label_live_and_after_rebuild(self):
+        store = TranscriptStore()
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            sink = TuiOutputSink(store)
+            sink.partial_response("January and")
+            await pilot.pause()
+            note = transcript.query_one(".assistant-note")
+            self.assertTrue(note.display)
+            self.assertEqual(str(note.render()), "incomplete")
+            store.replace_rows(store.rows)
+            await pilot.pause()
+            note = transcript.query_one(".assistant-note")
+            self.assertTrue(note.display)
+            self.assertEqual(str(note.render()), "incomplete")
+
+        _run(_TranscriptApp(store), body)
+
     def test_an_interrupted_stream_is_not_announced_twice(self):
         store = TranscriptStore()
         sink = TuiOutputSink(store)
