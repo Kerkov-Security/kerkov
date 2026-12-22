@@ -37,6 +37,18 @@ MODEL_LIST_TIMEOUT_SECONDS = 10
 CATALOG_MISSING_STATUSES = frozenset({403, 404, 405, 501})
 
 
+def _token_count(value: object) -> Optional[int]:
+    """Accept whole, non-negative counts without guessing or rounding."""
+    if isinstance(value, str) and value.strip().isdecimal():
+        try:
+            return int(value)
+        except ValueError:
+            return None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return value if type(value) is int and value >= 0 else None
+
+
 class OpenAICompatibleProvider(BaseLLMProvider):
     """Chat-completions transport, tool calls, replay and error handling.
 
@@ -86,7 +98,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             if value is not None:
                 setattr(self, name, value)
         self._reported_windows: Dict[str, int] = {}
-        self._reports_usage: Optional[bool] = None
+        self._reports_prompt_tokens: Optional[bool] = None
         self._accepts_stream_options = True
         self.logger.info(
             f"Initialized {type(self).__name__}: "
@@ -117,11 +129,11 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 "The endpoint does not report this model's context window, so "
                 "MAX_CONTEXT_TOKENS applies. Set CUSTOM_CONTEXT_TOKENS to correct it."
             )
-        if self._reports_usage is False:
+        if self._reports_prompt_tokens is False:
             notices.append(
-                "The endpoint does not report token usage, so Kerkov cannot compact "
-                "long conversations or show token counts. Use /clear before the "
-                "context window fills."
+                "The endpoint does not report token usage for the prompt. "
+                "Kerkov cannot compact long conversations or show the context "
+                "size. Use /clear before the context window fills."
             )
         return " ".join(notices) or None
 
@@ -179,7 +191,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             "%s rejects stream_options; streaming without token usage.", self.api_label
         )
         self._accepts_stream_options = False
-        self._reports_usage = False
+        self._reports_prompt_tokens = False
         del payload["stream_options"]
         return await self._stream_completion(client, payload, on_delta)
 
@@ -259,7 +271,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 f"{self.api_label} at {display_endpoint(self.base_url)} did not "
                 "return a chat completion."
             )
-        self._reports_usage = bool(data.get("usage"))
+        usage = self._parse_usage(data.get("usage"))
+        self._reports_prompt_tokens = bool(usage and usage.prompt_tokens)
 
     def list_models(self) -> List[str]:
         try:
@@ -345,7 +358,6 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         content = self._content_to_text(message.get("content"))
         raw_message = self._assistant_message_for_replay(message, content)
         tool_calls = self._parse_tool_calls(raw_message.get("tool_calls", []))
-        usage_data = data.get("usage") or {}
 
         # The sanitized message is the replay record: later turns send its tool
         # calls back so their results can be paired by id.
@@ -353,37 +365,47 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         return LLMResponse(
             content=content,
             model=data.get("model") or self.model,
-            usage=self._parse_usage(usage_data),
+            usage=self._parse_usage(data.get("usage")),
             tool_calls=tool_calls or None,
             raw_response=raw_response,
             output_limit_reached=choice.get("finish_reason") == "length",
         )
 
-    def _parse_usage(self, usage_data: Dict[str, Any]) -> Optional[TokenUsage]:
-        """Token usage, or None when the server reported no token counts."""
-        if all(
-            usage_data.get(key) is None
-            for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+    def _parse_usage(self, usage_data: object) -> Optional[TokenUsage]:
+        """Keep usable counters even if the endpoint omits or mangles the rest."""
+        if not isinstance(usage_data, dict):
+            return None
+        prompt = _token_count(usage_data.get("prompt_tokens"))
+        completion = _token_count(usage_data.get("completion_tokens"))
+        total = _token_count(usage_data.get("total_tokens"))
+        if prompt is None and completion is None and total is None:
+            return None
+        # A malformed component must not turn a partial sum into a billable total.
+        if total is None and (
+            (prompt is None and usage_data.get("prompt_tokens") is not None)
+            or (completion is None and usage_data.get("completion_tokens") is not None)
         ):
             return None
-        prompt_tokens = int(usage_data.get("prompt_tokens", 0) or 0)
-        completion_tokens = int(usage_data.get("completion_tokens", 0) or 0)
-        prompt_details = usage_data.get("prompt_tokens_details") or {}
-        cache_read = self._cache_read_tokens(usage_data)
+        details = usage_data.get("prompt_tokens_details")
+        cache_read = _token_count(self._cache_read_tokens(usage_data))
+        cache_write = (
+            _token_count(details.get("cache_write_tokens"))
+            if isinstance(details, dict)
+            else None
+        )
         return TokenUsage(
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            total_tokens=int(
-                usage_data.get("total_tokens") or prompt_tokens + completion_tokens
-            ),
-            cache_read_tokens=int(cache_read or 0),
-            cache_creation_tokens=int(prompt_details.get("cache_write_tokens", 0) or 0),
+            prompt_tokens=prompt or 0,
+            completion_tokens=completion or 0,
+            total_tokens=total or (prompt or 0) + (completion or 0),
+            cache_read_tokens=cache_read or 0,
+            cache_creation_tokens=cache_write or 0,
             cache_reported=cache_read is not None,
         )
 
     def _cache_read_tokens(self, usage_data: Dict[str, Any]) -> Any:
         """Cached prompt tokens, or None when the server does not report them."""
-        return (usage_data.get("prompt_tokens_details") or {}).get("cached_tokens")
+        details = usage_data.get("prompt_tokens_details")
+        return details.get("cached_tokens") if isinstance(details, dict) else None
 
     def _convert_messages(self, messages: List[Message]) -> List[Dict[str, Any]]:
         converted: List[Dict[str, Any]] = []

@@ -144,8 +144,10 @@ The command `/model auto` still enables automatic routing for future delegates.
 | LiteLLM proxy | `http://localhost:4000/v1` |
 
 The server must support tool calls for the selected model, or Kerkov can only
-chat. If it does not report token usage, Kerkov cannot show token counts or
-compact the conversation, and setup says so.
+chat. Setup warns when the server omits a usable prompt token count. Without
+that count, Kerkov cannot measure context size or compact the conversation.
+Missing or malformed usage data leaves the reply intact. Any valid total
+still counts toward session usage, even if the server omits cache details.
 
 Set `CUSTOM_REPLAYS_REASONING=true` in the environment or Kerkov's own `.env`
 if the model rejects follow-up requests that omit its `reasoning_content`, as
