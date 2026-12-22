@@ -5,6 +5,7 @@ import unittest
 
 from textual import events
 from textual.app import App, ComposeResult
+from textual.pilot import Pilot
 
 from kerkov.core.conversation_engine import INTERRUPTED_NOTICE
 from kerkov.tools.base_tool import ToolResult
@@ -58,6 +59,14 @@ def _run(app: _TranscriptApp, body) -> None:
             await body(app, pilot)
 
     asyncio.run(scenario())
+
+
+async def _settle_scroll(transcript: Transcript, pilot: Pilot[None]) -> None:
+    # Scroll callbacks run after layout. Their new row positions paint the next frame.
+    refreshed = asyncio.Event()
+    transcript.call_after_refresh(refreshed.set)
+    await asyncio.wait_for(refreshed.wait(), 5)
+    await pilot.pause()
 
 
 class WindowTest(unittest.TestCase):
@@ -149,12 +158,12 @@ class WindowTest(unittest.TestCase):
             store.replace_rows(rows)
             await pilot.pause()
             transcript.scroll_home(animate=False)
-            await pilot.pause()
+            await _settle_scroll(transcript, pilot)
             first = transcript.widget_for_row(rows[LOAD_BATCH].id)
             top = first.region.y
             page = transcript.scrollable_content_region.height
             transcript.page_up()
-            await pilot.pause()
+            await _settle_scroll(transcript, pilot)
             self.assertEqual(transcript.first_index, 0)
             self.assertGreater(
                 transcript.children[1].region.height,
@@ -162,7 +171,7 @@ class WindowTest(unittest.TestCase):
             )
             self.assertEqual(first.region.y, top + page)
             transcript.scroll_page_down(animate=False)
-            await pilot.pause()
+            await _settle_scroll(transcript, pilot)
             self.assertEqual(first.region.y, top)
 
         _run(_TranscriptApp(store), body)
