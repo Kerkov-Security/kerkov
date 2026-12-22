@@ -9,6 +9,16 @@ from .browser_support import change_role, start_conversation
 from .inventory_panel_browser_test import emit, last_request, sent
 
 
+def test_docs_opens_the_console_guide_in_a_separate_tab(dashboard: Page) -> None:
+    link = dashboard.get_by_role("link", name="Docs (opens in a new tab)", exact=True)
+    expect(link).to_be_visible()
+    expect(link).to_have_attribute(
+        "href", "https://kerkov-security.github.io/kerkov/guides/web-console/"
+    )
+    expect(link).to_have_attribute("target", "_blank")
+    assert {"noopener", "noreferrer"} <= set((link.get_attribute("rel") or "").split())
+
+
 def test_workflows_preserve_draft_and_do_not_start_runs(dashboard):
     page = dashboard
     page.locator("#welcome-proving-ground").click()
