@@ -183,6 +183,17 @@ class EngagementLifecycleTest(unittest.TestCase):
             self.store.update_workflow("ctf")
         assert not (self.store_dir / f"{self.eid}.jsonl").exists()
 
+    def test_update_mode_needs_the_transcript(self):
+        (self.store_dir / f"{self.eid}.jsonl").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.store.update_mode("Blue")
+        assert not (self.store_dir / f"{self.eid}.jsonl").exists()
+
+    def test_update_mode_needs_a_selected_engagement(self):
+        self.store.detach()
+        with self.assertRaises(ValueError):
+            self.store.update_mode("Blue")
+
     def test_append_does_not_recreate_a_deleted_transcript(self):
         (self.store_dir / f"{self.eid}.jsonl").unlink()
         self.store.append_message(_create_message(content="hi"))

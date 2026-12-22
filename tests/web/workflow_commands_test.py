@@ -216,6 +216,43 @@ async def test_a_mode_switch_that_cannot_be_saved_changes_nothing(
 
 
 @pytest.mark.asyncio
+async def test_a_mode_switch_without_its_transcript_waits_for_it(
+    tmp_path: Path,
+) -> None:
+    session = _session(tmp_path, _RecordingProvider())
+    try:
+        await session.handle_user_message("harden the host")
+        engagement_id = session.engagement_store.engagement_id
+        transcript = tmp_path / "engagements" / f"{engagement_id}.jsonl"
+        aside = transcript.with_name("moved-aside.jsonl")
+        session.bus.drain_nowait()
+
+        transcript.rename(aside)
+        await session.handle_user_message("/mode blue")
+
+        events = session.bus.drain_nowait()
+        assert not any(e["type"] == "mode.changed" for e in events)
+        error = next(e["payload"] for e in events if e["type"] == "error")
+        assert "Still in Purple" in error["detail"]
+        assert session.mode_manager.current_mode.mode_type == ModeType.PURPLE
+        assert not transcript.exists()
+
+        aside.rename(transcript)
+        await session.handle_user_message("/mode blue")
+
+        changed = next(
+            e["payload"]
+            for e in session.bus.drain_nowait()
+            if e["type"] == "mode.changed"
+        )
+        assert (changed["from"], changed["to"]) == ("purple", "blue")
+        reader = EngagementStore(store_dir=tmp_path / "engagements")
+        assert reader.load_engagement(engagement_id).metadata.mode == "Blue"
+    finally:
+        session.close()
+
+
+@pytest.mark.asyncio
 async def test_a_switch_note_that_cannot_be_saved_still_reports_the_switch(
     tmp_path: Path,
 ) -> None:

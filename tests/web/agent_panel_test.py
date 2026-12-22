@@ -16,6 +16,7 @@ from kerkov.agents.agent_tool import SpawnAgentTool
 from kerkov.agents.agent_wait_tool import AgentWaitTool
 from kerkov.agents.models import AgentRunReport
 from kerkov.core.config_manager import ConfigManager
+from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session.approval_rules import parse_rules
 from kerkov.models.basic_models import Message
 from kerkov.tools.base_tool import ToolResult
@@ -296,6 +297,10 @@ async def test_mode_info_and_invalid_mode_leave_current_agents_visible(
 @pytest.mark.asyncio
 async def test_mode_switch_stops_agents_before_it_shows(tmp_path: Path) -> None:
     web = _session(tmp_path)
+    web.engagement_store = EngagementStore(store_dir=tmp_path / "engagements")
+    web.engagement_store.start_engagement(
+        mode="Purple", model="m", verbosity="standard", approval_mode="normal"
+    )
     web.conversation_history = [Message(role="user", content="exploit it")]
     states: list[AgentState] = []
 
