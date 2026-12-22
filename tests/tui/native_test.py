@@ -7,14 +7,17 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from kerkov.models.basic_models import LLMResponse
+from textual.widgets import OptionList
+
+from kerkov.core.engagement.engagement_store import EngagementStore
+from kerkov.models.basic_models import LLMResponse, Message
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.dialogs import SelectDialog
 from kerkov.tui.dialogs.help import HelpDialog
 from kerkov.tui.dialogs.info import InfoDialog, WaitDialog
 from kerkov.tui.runtime.console import TuiConsole
 from kerkov.tui.runtime.store import NoticeRow, TranscriptStore, UserRow
-from tests.tui.host_test import _create_mock_host, _isolated, _wait_idle
+from tests.tui.host_test import _create_mock_host, _isolated, _notice_texts, _wait_idle
 
 
 async def _wait_for_screen(app: KerkovTui, pilot: Any, kind: type) -> None:
@@ -56,6 +59,76 @@ def _run(body, *, record: bool = False) -> None:
 
 
 class PickerTest(unittest.TestCase):
+    async def _pick_only_match(
+        self, app: KerkovTui, pilot: Any, command: str, query: str
+    ) -> str:
+        app.active_prompt.text = command
+        await pilot.press("enter")
+        await _wait_for_screen(app, pilot, SelectDialog)
+        await pilot.press(*query)
+        options = app.screen.query_one(OptionList)
+        self.assertEqual(options.option_count, 1)
+        prompt = str(options.get_option_at_index(0).prompt)
+        await pilot.press("enter")
+        await _wait_idle(app, pilot)
+        return prompt
+
+    def test_resume_and_engagements_find_older_conversations_by_model_and_summary(self):
+        async def body(app, host, pilot, engagement_id):
+            store = EngagementStore()
+            first = store.start_engagement("purple", "Quartz", "standard", "normal")
+            second = store.start_engagement("purple", "m", "standard", "normal")
+            store.update_summary("Orchard notes")
+            for _ in range(50):
+                store.start_engagement("purple", "m", "standard", "normal")
+
+            await self._pick_only_match(app, pilot, "/resume", "quartz")
+            self.assertEqual(host.engagement_store.engagement_id, first)
+            await self._pick_only_match(app, pilot, "/engagements", "orchard")
+            self.assertEqual(host.engagement_store.engagement_id, second)
+
+        _run(body)
+
+    def test_agent_search_opens_an_older_run_read_only_and_keeps_the_parent(self):
+        async def body(app, host, pilot, engagement_id):
+            store = EngagementStore()
+            parent = store.start_engagement("purple", "m", "standard", "normal")
+            store.update_summary("January notes")
+            for index in range(51):
+                store.start_engagement(
+                    "agent",
+                    "m",
+                    "standard",
+                    "normal",
+                    kind="agent",
+                    parent_engagement_id=parent,
+                    task_instruction=(
+                        "Review the outline and draft an introduction covering "
+                        "the decisions and next steps from the meeting in January"
+                        if index == 0
+                        else "Later draft"
+                    ),
+                )
+                if index == 0:
+                    store.append_message(
+                        Message(role="assistant", content="Early draft")
+                    )
+
+            await self._pick_only_match(app, pilot, "/resume", "january")
+            self.assertEqual(host.engagement_store.engagement_id, parent)
+            prompt = await self._pick_only_match(
+                app, pilot, "/engagements agents", "january"
+            )
+            self.assertIn("Review the outline", prompt)
+            self.assertLessEqual(len(prompt[prompt.index("Review") :]), 60)
+            self.assertNotIn("January", prompt)
+            self.assertEqual(host.engagement_store.engagement_id, parent)
+            notices = " ".join(_notice_texts(app))
+            self.assertIn("Early draft", notices)
+            self.assertIn("Read-only", notices)
+
+        _run(body)
+
     def test_bare_resume_opens_a_picker_and_resumes_the_choice(self):
         async def body(app, host, pilot, engagement_id):
             await pilot.press(*"/resume", "enter")

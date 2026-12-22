@@ -812,7 +812,7 @@ class EngagementStore:
 
     def list_engagements(
         self,
-        limit: int,
+        limit: Optional[int],
         kind: Optional[str] = None,
         *,
         query: str = "",
@@ -822,6 +822,7 @@ class EngagementStore:
 
         `kind` filters before the limit is applied — without it a directory of
         agent sub-runs can push every conversation out of the result.
+        Pass `limit=None` for all matches from the requested offset.
         """
         engagements: List[EngagementInfo] = []
         search = query.strip().casefold()
@@ -885,7 +886,8 @@ class EngagementStore:
                 continue
 
         engagements.sort(key=lambda s: s.updated_at, reverse=True)
-        return engagements[offset : offset + limit]
+        end = None if limit is None else offset + limit
+        return engagements[offset:end]
 
     def delete_engagement(self, engagement_id: str) -> bool:
         """Delete an engagement, the agent sub-runs beneath it and their KB share.

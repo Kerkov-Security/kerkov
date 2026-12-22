@@ -4,7 +4,7 @@ import asyncio
 import unittest
 from typing import Any, Callable, Coroutine
 
-from textual.widgets import Input
+from textual.widgets import Input, OptionList
 
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.dialogs import (
@@ -13,6 +13,7 @@ from kerkov.tui.dialogs import (
     SelectOption,
     TextPromptDialog,
 )
+from kerkov.tui.dialogs.engagements import PAGE_SIZE, EngagementDialog
 from kerkov.tui.status import StatusState
 
 OPTIONS = [
@@ -84,6 +85,51 @@ class SelectDialogTest(unittest.TestCase):
 
         dialog = SelectDialog("Provider", OPTIONS, default="ollama")
         self.assertEqual(_open_and_drive(dialog, keys), "ollama")
+
+
+class EngagementDialogTest(unittest.TestCase):
+    def test_page_controls_stay_visible_and_select_the_first_real_result(self):
+        options = [
+            SelectOption(str(n), f"Conversation {n}") for n in range(PAGE_SIZE + 1)
+        ]
+        dialog = EngagementDialog("History", options)
+
+        async def keys(pilot):
+            await pilot.resize_terminal(80, 24)
+            await pilot.pause()
+            rows = dialog.query_one(OptionList)
+            frame = dialog.query_one(".dialog-frame")
+            self.assertIn(rows.region, frame.content_region)
+            self.assertEqual(rows.option_count, PAGE_SIZE + 1)
+            rows.highlighted = PAGE_SIZE - 1
+            await pilot.press("pagedown", "enter")
+            self.assertEqual(rows.option_count, 2)
+            await pilot.press("up", "enter")
+            self.assertEqual(rows.option_count, PAGE_SIZE + 1)
+            rows.highlighted = PAGE_SIZE - 1
+            await pilot.press("down", "enter", "enter")
+
+        self.assertEqual(_open_and_drive(dialog, keys), str(PAGE_SIZE))
+
+    def test_filter_resets_the_page_and_prefers_literal_matches_to_fuzzy_ones(self):
+        options = [SelectOption(str(n), "Canada flyover") for n in range(PAGE_SIZE)] + [
+            SelectOption("older", "CAFE")
+        ]
+        dialog = EngagementDialog("History", options)
+
+        async def keys(pilot):
+            await pilot.press("c")
+            rows = dialog.query_one(OptionList)
+            rows.highlighted = PAGE_SIZE
+            await pilot.pause()
+            await pilot.click(rows, offset=(3, rows.content_region.height - 1))
+            self.assertEqual(rows.option_count, 2)
+            await pilot.press(*"afe")
+            self.assertEqual(dialog.query_one(Input).value, "cafe")
+            self.assertEqual(rows.option_count, PAGE_SIZE + 1)
+            await pilot.press("enter")
+
+        self.assertEqual(_open_and_drive(dialog, keys), "older")
 
 
 class ConfirmDialogTest(unittest.TestCase):
