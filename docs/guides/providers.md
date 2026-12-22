@@ -65,9 +65,9 @@ cost more output tokens and take longer, because reasoning is billed as output.
 
 Kerkov translates the level into each provider's own field and rounds it to the
 nearest one the model accepts, for example `xhigh` to `high`. If a model has no
-effort control, Kerkov leaves the field out. If the API still rejects it, Kerkov
-retries once without it and leaves it out for that model for the rest of the
-session.
+effort control, Kerkov leaves the field out. If the API rejects the setting
+before any text arrives, Kerkov retries once without it and leaves it out for
+that model for the rest of the session.
 
 | Provider | What Kerkov sends |
 |---|---|

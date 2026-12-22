@@ -113,6 +113,13 @@ class OpenRouterProvider(OpenAICompatibleProvider):
 
     api_label = "OpenRouter"
     effort_field = "reasoning"
+    # A missing reasoning_content or a general mention of reasoning is not
+    # a rejection of the reasoning object or its effort setting.
+    effort_error_pattern = (
+        r"\breasoning[._ ]effort\b"
+        r"|\b(?:field|parameter|option)\W+reasoning\b(?!\.\w)"
+        r"|\breasoning\W+(?:is )?(?:not supported|unsupported|not allowed)\b"
+    )
 
     def __init__(
         self,

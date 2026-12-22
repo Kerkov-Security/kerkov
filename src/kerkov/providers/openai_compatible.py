@@ -1,6 +1,7 @@
 """Shared base for providers that speak the OpenAI chat-completions format."""
 
 import json
+import re
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -72,6 +73,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     context_tokens: Optional[int] = None
     # Request field that carries the reasoning effort.
     effort_field: ClassVar[str] = "reasoning_effort"
+    effort_error_pattern: ClassVar[str] = r"\breasoning_effort\b"
     # Whether the model is known to take `reasoning_effort`.
     accepts_reasoning_effort: bool = False
     # Whether the endpoint is unknown, so `/models` and token usage may be absent.
@@ -235,7 +237,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         if self.effort_field not in payload or response.status_code not in (400, 422):
             return False
         detail = response.text.lower()
-        if "effort" not in detail and self.effort_field not in detail:
+        if not re.search(self.effort_error_pattern, detail):
             return False
         self._remember_effort_rejection()
         del payload[self.effort_field]
