@@ -522,7 +522,7 @@ class ProviderSetupExtension(ABC):
             self.console.print(
                 f"[bold red]Error:[/bold red] {str(exc)}", style="bold red"
             )
-            if configured.strip().lower() == "codex":
+            if configured_provider_id(configured) == "codex":
                 self.console.print(
                     "[dim]Starting without a provider. Select Codex from the "
                     "provider picker to sign in.[/dim]"
