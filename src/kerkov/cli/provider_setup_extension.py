@@ -44,7 +44,11 @@ from kerkov.providers import (
 )
 from kerkov.providers.base_provider import provider_name as get_provider_name
 from kerkov.providers.codex import run_codex_oauth_browser_login
-from kerkov.providers.labels import active_provider_label, provider_label
+from kerkov.providers.labels import (
+    active_provider_label,
+    configured_provider_id,
+    provider_label,
+)
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 from kerkov.providers.provider_manager import ProviderManager
 
@@ -587,7 +591,8 @@ class ProviderSetupExtension(ABC):
         selected = await self.input_manager.choose(
             "Select an LLM provider",
             options,
-            default=(current_provider or self.config.llm_provider.strip().lower()),
+            default=current_provider
+            or configured_provider_id(self.config.llm_provider),
         )
         if selected in {None, SETUP_LATER_PROVIDER}:
             return None
