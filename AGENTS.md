@@ -253,12 +253,12 @@ tool-execution loop with operator approval.
 - **Quit and switch paths must clean up.** `/q`, `Ctrl-C` and EOF must
   `await cancel_all()` or agents are orphaned; a `--message` one-shot instead
   waits, records the reports in the transcript and prints them, since there is no
-  next turn. CLI `/clear`, `/resume` and `/mode` go through
+  next turn. CLI `/clear` and `/resume` go through
   `settle_agents_for_conversation_switch()` (cancel, then
   `discard_pending_reports()`) because turn-boundary delivery fires against
   whatever conversation is live at the next turn — otherwise an in-flight
-  agent's report is filed under a different engagement. Web `/clear` and `/mode`
-  use `_reset_agents()` and retain the lifetime spawn budget.
+  agent's report is filed under a different engagement. Web `/clear`
+  uses `_reset_agents()` and retains the lifetime spawn budget.
 - `/agents` lists active and finished sessions and attaches to one agent's
   read-only output view; `/back` returns to the master. Focus changes must not
   restart agent work. `/agents review <name|id>` opts one agent out of
@@ -279,6 +279,10 @@ tool-execution loop with operator approval.
 
 ## Modes, commands and approvals
 
+- `/mode` keeps the engagement (`core/session/system_prompt.py`) but first stops
+  running agents with `AgentSupervisor.stop_all()`, and refuses the switch if one
+  outlives it. Their reports still reach this conversation; do not discard them.
+  Modes shape the prompt only; do not gate tools or approvals on them.
 - Operational modes are security-team roles: `RED`, `PURPLE` (default) and
   `BLUE` (`core/session/modes.py`); the internal enum is still `ModeType`. There
   are no legacy mode aliases — the pre-refactor names (`recon`, `audit`,
@@ -380,7 +384,7 @@ tool-execution loop with operator approval.
   credentials. Storage and reinjection do not mask them. Keep files local.
 - `WebInventory` exposes the ledger. Resource rows belong to the root even
   for agent writes. Roles provide context and grant no tool permissions.
-- **Engagement retirement ordering** for web `/clear`, `/mode` and new/resume
+- **Engagement retirement ordering** for web `/clear` and new/resume
   starts by detaching KB, ledger and workspace. Reset inventory, scripts and
   browser contexts. Cancel MCP calls, await `lab_controls.close()`, then settle
   agents and drain inventory/scripts reads. Release the claim, rotate context

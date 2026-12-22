@@ -267,21 +267,29 @@ def test_mcp_messages_and_load_errors_show_as_text(dashboard: Page) -> None:
     )
 
 
-def test_mode_change_starts_the_new_conversation_with_a_card(dashboard: Page) -> None:
+def test_mode_change_adds_a_card_to_the_conversation(dashboard: Page) -> None:
     page = dashboard
     message_id = submit(page, "/mode red", stoppable=False)
     emit(
         page,
         "mode.changed",
-        {"from": "purple", "to": "red", "name": "Red", "description": "Offense."},
+        {
+            "from": "purple",
+            "to": "red",
+            "name": "Red",
+            "description": "Offense.",
+            "workflow": None,
+            "ended_workflow": "CTF",
+            "stopped_agents": ["host-enum", "web-probe"],
+        },
     )
     _complete(page, message_id)
 
-    expect(page.locator("#message-stream > *:not([hidden])")).to_have_count(1)
     reply = page.locator(".command-reply")
     expect(reply.locator(".command-reply-title")).to_have_text("Mode switched to Red")
     expect(reply.locator(".command-reply-meta")).to_have_text(
-        "The previous conversation was cleared."
+        "CTF objective stopped. Stopped host-enum, web-probe; "
+        "findings arrive with your next message."
     )
     expect(reply.locator(".command-reply-body")).to_have_text("Offense.")
 

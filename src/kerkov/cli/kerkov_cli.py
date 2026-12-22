@@ -85,11 +85,18 @@ from kerkov.core.session.approval_rules import (
     ApprovalRulesEngine,
     default_approvals_source,
 )
-from kerkov.core.session.modes import ModeType
+from kerkov.core.session.modes import Mode, ModeType
+from kerkov.core.session.system_prompt import (
+    build_system_prompt,
+    mode_switch_message,
+    mode_switch_note_failure,
+    mode_switch_refusal,
+    mode_switch_save_failure,
+    record_mode_switch,
+    sync_mode_prompt,
+)
 from kerkov.core.session.verbosity_manager import Verbosity
 from kerkov.core.session.verbosity_prompts import (
-    VERBOSITY_MARKER,
-    VERBOSITY_PROMPTS,
     apply_verbosity_to_system_prompt,
 )
 from kerkov.models.basic_models import LLMResponse, Message
@@ -848,6 +855,84 @@ Type `/help` for commands · `/q` to exit
         self.console.print("[dim]Conversation history cleared[/dim]")
         self.console.print()
 
+    async def switch_mode(self, mode_type: ModeType) -> Optional[Mode]:
+        """Change the team role, keeping the engagement; None if it was refused."""
+        old = self.mode_manager.current_mode
+        if mode_type == old.mode_type:
+            return old
+        # Agents run under the old role's instructions, so they end before the
+        # new mode shows; one that will not stop keeps the old mode in place.
+        if not await self._stop_agents_for_mode_switch(old):
+            return None
+        if not self.conversation_history:
+            return self.mode_manager.switch_mode(mode_type)
+        try:
+            ended = record_mode_switch(
+                self.engagement_store, self.mode_manager.get_mode(mode_type)
+            )
+        except (OSError, ValueError) as exc:
+            failure = mode_switch_save_failure(old, exc)
+            self.console.print(f"[bold red]{escape(failure)}[/bold red]")
+            return None
+        new = self.mode_manager.switch_mode(mode_type)
+        self.tool_approval_helper.clear_session_rules()
+        self._sync_mode_prompt()
+        if ended:
+            self.console.print(f"[dim]{ended} objective stopped.[/dim]")
+        if len(self.conversation_history) > 1:
+            self._note_mode_switch(old, new)
+        return new
+
+    def _note_mode_switch(self, old: Mode, new: Mode) -> None:
+        # The mode is already saved, so a failed note warns without undoing it.
+        note = mode_switch_message(old, new)
+        self.conversation_history.append(note)
+        try:
+            self.engagement_store.append_message(note)
+        except OSError as exc:
+            warning = mode_switch_note_failure(new, exc)
+            self.console.print(f"[yellow]{escape(warning)}[/yellow]")
+
+    async def _stop_agents_for_mode_switch(self, current: Mode) -> bool:
+        if not self.agent_supervisor.active():
+            return True
+        self.agent_attach.detach()
+        self.console.print("[dim]Stopping running agents…[/dim]")
+        outcome = await self.agent_supervisor.stop_all()
+        if outcome.stopped:
+            names = ", ".join(escape(s.display_name()) for s in outcome.stopped)
+            self.console.print(
+                f"[dim]Stopped {names}; what they found arrives at your next turn.[/dim]"
+            )
+        if outcome.still_running:
+            refusal = mode_switch_refusal(
+                current, [s.display_name() for s in outcome.still_running]
+            )
+            self.console.print(f"[bold red]{escape(refusal)}[/bold red]")
+            return False
+        return True
+
+    def _sync_mode_prompt(self) -> None:
+        self._sync_prompt(
+            self.conversation_history,
+            self.mode_manager.current_mode,
+            self.verbosity_manager.current,
+        )
+
+    def _sync_prompt(
+        self, history: List[Message], mode: Mode, verbosity: Verbosity
+    ) -> None:
+        """Rebuild `history`'s system message for `mode` and `verbosity`."""
+        apply_verbosity_to_system_prompt(history, verbosity)
+        sync_mode_prompt(
+            history,
+            mode,
+            {tool.name for tool in self.tools},
+            self.skill_manager.get_catalog_summary(),
+            self.agent_manager.get_index_summary(disabled_tools(self.tools)),
+            verbosity,
+        )
+
     async def restore_engagement(
         self, engagement_id: str, *, clear_session_rules: bool = False
     ) -> Optional[Engangement]:
@@ -883,6 +968,11 @@ Type `/help` for commands · `/q` to exit
             ApprovalMode, metadata.approval_mode, engagement_id, "approval mode"
         )
         restored_workflow(metadata.workflow, engagement_id)
+        # Check the prompt resuming will send, not the one the file recorded:
+        # a mode switch after the transcript began leaves the old one saved.
+        self._sync_prompt(
+            engagement.messages, self.mode_manager.get_mode(mode_type), verbosity
+        )
         await self._check_saved_history_fits(engagement)
         saved_usage = await asyncio.to_thread(
             load_token_snapshot, reader.store_dir, engagement_id
@@ -905,7 +995,6 @@ Type `/help` for commands · `/q` to exit
         self.approval_mode_manager.set(approval_mode)
 
         self.conversation_history = engagement.messages
-        apply_verbosity_to_system_prompt(self.conversation_history, verbosity)
 
         workspace_path = self.workspace_manager.activate(engagement.metadata.id)
         self.tool_approval_helper.set_workspace(workspace_path)
@@ -1158,22 +1247,12 @@ Type `/help` for commands · `/q` to exit
         Also starts a new persistence engagement if needed.
         """
         if len(self.conversation_history) == 0:
-            system_prompt = self.mode_manager.current_mode.prompt_for(
-                {tool.name for tool in self.tools}
-            )
-
-            skill_index = self.skill_manager.get_catalog_summary()
-            if skill_index:
-                system_prompt += "\n\n" + skill_index
-
-            agent_index = self.agent_manager.get_index_summary(
-                disabled_tools(self.tools)
-            )
-            if agent_index:
-                system_prompt += "\n\n" + agent_index
-
-            system_prompt += (
-                VERBOSITY_MARKER + VERBOSITY_PROMPTS[self.verbosity_manager.current]
+            system_prompt = build_system_prompt(
+                self.mode_manager.current_mode,
+                {tool.name for tool in self.tools},
+                self.skill_manager.get_catalog_summary(),
+                self.agent_manager.get_index_summary(disabled_tools(self.tools)),
+                self.verbosity_manager.current,
             )
 
             system_message = Message(role="system", content=system_prompt)

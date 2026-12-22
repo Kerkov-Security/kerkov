@@ -234,7 +234,7 @@ def test_rejected_welcome_mode_switch_keeps_draft_and_current_mode(
     expect(page.locator(".activity-item")).to_contain_text("Busy")
 
 
-def test_mode_picker_in_an_existing_conversation_keeps_the_reset_notice(
+def test_mode_picker_keeps_an_existing_conversation(
     dashboard: Page,
 ) -> None:
     page = dashboard
@@ -252,7 +252,5 @@ def test_mode_picker_in_an_existing_conversation_keeps_the_reset_notice(
     emit(page, "mode.changed", {"from": "purple", "to": "blue", "name": "Blue"})
     emit(page, "user.message.complete", {"message_id": message_id})
     expect(page.locator("html")).to_have_attribute("data-workspace-mode", "blue")
-    expect(page.locator("#message-stream")).not_to_contain_text("Previous question")
-    expect(page.locator(".command-reply-meta")).to_have_text(
-        "The previous conversation was cleared."
-    )
+    expect(page.locator("#message-stream")).to_contain_text("Previous question")
+    expect(page.locator(".command-reply-title")).to_have_text("Mode switched to Blue")

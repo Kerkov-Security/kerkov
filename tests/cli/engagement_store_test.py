@@ -183,6 +183,17 @@ class EngagementLifecycleTest(unittest.TestCase):
             self.store.update_workflow("ctf")
         assert not (self.store_dir / f"{self.eid}.jsonl").exists()
 
+    def test_update_mode_needs_the_transcript(self):
+        (self.store_dir / f"{self.eid}.jsonl").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.store.update_mode("Blue")
+        assert not (self.store_dir / f"{self.eid}.jsonl").exists()
+
+    def test_update_mode_needs_a_selected_engagement(self):
+        self.store.detach()
+        with self.assertRaises(ValueError):
+            self.store.update_mode("Blue")
+
     def test_append_does_not_recreate_a_deleted_transcript(self):
         (self.store_dir / f"{self.eid}.jsonl").unlink()
         self.store.append_message(_create_message(content="hi"))
@@ -1087,6 +1098,20 @@ class ListingCacheTest(unittest.TestCase):
         infos, scans = self._list_counting_scans()
         assert scans == 1
         assert infos[self.ids[0]].summary == "first"
+
+    def test_an_entry_folded_before_mode_was_saved_is_rescanned(self):
+        self.store.update_mode("Blue")
+        cache = self.store_dir / "index" / f"{self.ids[2]}.json"
+        self._list_counting_scans()
+        record = json.loads(cache.read_text())
+        record["version"] = 2
+        record["metadata"]["mode"] = "red"
+        cache.write_text(json.dumps(record))
+
+        infos, scans = self._list_counting_scans()
+
+        assert scans == 1
+        assert infos[self.ids[2]].mode == "Blue"
 
     def test_delete_removes_the_cache_entry(self):
         self._list_counting_scans()

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -16,6 +16,7 @@ from kerkov.agents.agent_tool import SpawnAgentTool
 from kerkov.agents.agent_wait_tool import AgentWaitTool
 from kerkov.agents.models import AgentRunReport
 from kerkov.core.config_manager import ConfigManager
+from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session.approval_rules import parse_rules
 from kerkov.models.basic_models import Message
 from kerkov.tools.base_tool import ToolResult
@@ -199,7 +200,7 @@ async def test_close_unsubscribes_and_ignores_late_agent_callbacks(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("command", ["/clear", "clear", "/mode red"])
+@pytest.mark.parametrize("command", ["/clear", "clear"])
 async def test_conversation_reset_settles_agents_and_retires_old_callbacks_and_reports(
     tmp_path: Path, command: str
 ) -> None:
@@ -282,6 +283,7 @@ async def test_mode_info_and_invalid_mode_leave_current_agents_visible(
         await web.handle_user_message("/mode")
         await web.handle_user_message("/mode purple")
         await web.handle_user_message("/mode missing")
+        await web.handle_user_message("/mode red")
 
         assert web.agent_supervisor is supervisor
         assert web.agent_supervisor.get(agent.id) is agent
@@ -289,6 +291,84 @@ async def test_mode_info_and_invalid_mode_leave_current_agents_visible(
             event["type"] == "agents.reset" for event in web.bus.drain_nowait()
         )
     finally:
+        web.close()
+
+
+@pytest.mark.asyncio
+async def test_mode_switch_stops_agents_before_it_shows(tmp_path: Path) -> None:
+    web = _session(tmp_path)
+    web.engagement_store = EngagementStore(store_dir=tmp_path / "engagements")
+    web.engagement_store.start_engagement(
+        mode="Purple", model="m", verbosity="standard", approval_mode="normal"
+    )
+    web.conversation_history = [Message(role="user", content="exploit it")]
+    states: list[AgentState] = []
+
+    async def run(agent: AgentSession) -> AgentRunReport:
+        await agent.interrupt.interrupt_requested.wait()
+        return _report(agent, findings="one open port")
+
+    try:
+        agent = _spawn(web, run)
+        supervisor = web.agent_supervisor
+        await asyncio.sleep(0)
+        web.bus.drain_nowait()
+        switch = web.mode_manager.switch_mode
+        with patch.object(
+            web.mode_manager,
+            "switch_mode",
+            side_effect=lambda mode: (states.append(agent.state), switch(mode))[1],
+        ):
+            await web.handle_user_message("/mode blue")
+
+        assert states == [AgentState.CANCELLED]
+        (changed,) = [
+            event["payload"]
+            for event in web.bus.drain_nowait()
+            if event["type"] == "mode.changed"
+        ]
+        assert changed["to"] == "blue"
+        assert changed["stopped_agents"] == ["target-check"]
+        # The engagement carries on, so the agent's findings still belong to it.
+        assert web.agent_supervisor is supervisor
+        web._deliver_agent_reports()
+        assert "one open port" in web.conversation_history[-1].content
+    finally:
+        web.close()
+
+
+@pytest.mark.asyncio
+async def test_mode_stays_when_an_agent_will_not_stop(tmp_path: Path) -> None:
+    web = _session(tmp_path)
+    release = asyncio.Event()
+
+    async def run(agent: AgentSession) -> AgentRunReport:
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                pass
+        return _report(agent)
+
+    try:
+        agent = _spawn(web, run)
+        before = web.mode_manager.current_mode
+        await asyncio.sleep(0)
+        web.bus.drain_nowait()
+        stop_all = web.agent_supervisor.stop_all
+        with patch.object(
+            web.agent_supervisor, "stop_all", new=lambda: stop_all(timeout=0.05)
+        ):
+            await web.handle_user_message("/mode blue")
+
+        events = web.bus.drain_nowait()
+        assert not any(event["type"] == "mode.changed" for event in events)
+        (error,) = [e["payload"] for e in events if e["type"] == "error"]
+        assert "Mode not switched: target-check is still running" in error["detail"]
+        assert web.mode_manager.current_mode is before
+    finally:
+        release.set()
+        await asyncio.gather(agent.task_handle, return_exceptions=True)
         web.close()
 
 

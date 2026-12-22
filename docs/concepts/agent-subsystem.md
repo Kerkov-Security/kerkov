@@ -369,6 +369,12 @@ web session's `close()`, a cancelled parent tearing down its children) have no
 chance to await a grace window, and an interrupt-only request there would orphan
 the tasks.
 
+`/mode` uses `stop_all()`, because the new role must not show while an agent still
+works under the old one. It stops agents the same way but gives up after
+`STOP_CONFIRM_SECONDS` and names any still running, so the front end can refuse
+the switch. Reports are not discarded: the engagement carries on, and they arrive
+at its next turn.
+
 A graceful stop only works because the loop honours the interrupt, and that took
 a flag rather than the handle alone. `_handle_tool_calls` **absorbs**
 `InterruptedByUser`: it resets the handle, records a tool result so history stays

@@ -20,7 +20,10 @@ class SwitchModeMessage(UserMessage):
             return
 
         old_mode = cli.mode_manager.current_mode
-        new_mode = cli.mode_manager.switch_mode(new_mode_type)
+        new_mode = await cli.switch_mode(new_mode_type)
+        if new_mode is None:
+            cli.console.print()
+            return
 
         cli.console.print()
         cli.console.print(
@@ -28,14 +31,4 @@ class SwitchModeMessage(UserMessage):
             f"{old_mode.name} → {new_mode.name}"
         )
         cli.console.print(f"[dim]{new_mode.description}[/dim]")
-
         cli.console.print()
-        cli.console.print("[dim]Applying new system prompt[/dim]")
-        cli.console.print()
-
-        # A mode switch starts a fresh conversation (clear_history below), so
-        # outstanding agents must be settled first — their reports are addressed
-        # to the engagement being torn down. /clear already does this; /mode did
-        # not, orphaning agents and filing their reports under the new session.
-        await cli.settle_agents_for_conversation_switch()
-        cli.clear_history()

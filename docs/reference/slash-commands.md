@@ -28,7 +28,7 @@ and `a|b` a choice. With no argument, the info-style commands (`/mode`,
 
 | Command | Syntax | What it does |
 |---|---|---|
-| `/mode` | `/mode [red\|purple\|blue]` | Show or switch the operational mode (security-team role). Each carries its own system prompt and posture: red (offensive), purple (default), blue (defensive). The old names (`recon`, `audit`, `offensive`, `ctf`) are no longer accepted. |
+| `/mode` | `/mode [red\|purple\|blue]` | Show or switch the operational mode (security-team role), keeping the engagement. Each carries its own system prompt and posture: red (offensive), purple (default), blue (defensive). The old names (`recon`, `audit`, `offensive`, `ctf`) are no longer accepted. |
 | `/autonomy` | `/autonomy [<1-4\|guided\|standard\|aggressive\|autonomous>]` | Show or set the preset that adjusts verbosity **and** approval together. |
 | `/verbosity` | `/verbosity [guided\|standard\|aggressive\|silent]` | Change narration only, independent of approvals. |
 | `/approval` | `/approval [strict\|normal\|permissive\|yolo]` | Change approval gating only, independent of narration. |
@@ -160,8 +160,7 @@ recorded in the ledger. `apply` re-issues a completed preview's exact plan, and
 `reassess` repeats a run's assessment with its original asset and settings, so
 neither asks again. During a run, tool calls outside the plan are refused and
 the rest go through your approval mode; Esc or Ctrl-C stops it. Running a
-workflow in a mode outside its supported roles only warns, because `/mode` starts a
-new engagement. Runs need the interactive CLI: `--message` auto-approves tool
+workflow in a mode outside its supported roles only warns. Runs need the interactive CLI: `--message` auto-approves tool
 calls and cannot answer the setup prompts.
 
 Runs are stored in the engagement workspace, so the terminal and the
@@ -173,7 +172,7 @@ paths. A run ID may be shortened to a unique prefix of at least 6 characters.
 engagement, starting one if the conversation is empty. Every later turn carries
 the objective (speed, flag formats, recording flags with `ledger`, and the
 assumption that the named targets are intentional lab or competition systems)
-until `/workflow ctf stop`, `/clear` or `/mode`. The objective is saved with the
+until `/workflow ctf stop`, `/clear` or a `/mode` switch away from Red. The objective is saved with the
 engagement, so `/resume` restores it. Bare `/workflow ctf` shows whether it is
 active. CTF targets Red; starting it in another mode only warns. In the web
 console, `/workflow ctf` and its CTF page do the same; compliance runs start

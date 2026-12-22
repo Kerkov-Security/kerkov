@@ -20,6 +20,7 @@ from kerkov.core.engagement.engagement_store import EngagementStore, Engangement
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRulesEngine
 from kerkov.core.session.modes import ModeType
+from kerkov.core.session.system_prompt import sync_mode_prompt
 from kerkov.core.session.verbosity_manager import Verbosity
 from kerkov.core.session.verbosity_prompts import apply_verbosity_to_system_prompt
 from kerkov.core.training.privacy import direct_pair
@@ -27,6 +28,7 @@ from kerkov.core.training.review import FEEDBACK, ReviewError, run_action
 from kerkov.models.basic_models import Message
 from kerkov.providers.replay import is_missing_tool_result, replay_tool_calls
 from kerkov.routing.measurement import load_token_snapshot
+from kerkov.tools.tool_suite import disabled_tools
 from kerkov.web.runtime.compliance import compliance_readiness
 from kerkov.web.runtime.markdown_html import render_markdown
 from kerkov.web.runtime.provider_history import HISTORY_TOO_LARGE
@@ -330,6 +332,14 @@ class WebEngagements:
         self._owners[key] = session
         try:
             apply_verbosity_to_system_prompt(engagement.messages, verbosity)
+            sync_mode_prompt(
+                engagement.messages,
+                session.mode_manager.get_mode(mode),
+                {tool.name for tool in session.tools},
+                session.skill_manager.get_catalog_summary(),
+                session.agent_manager.get_index_summary(disabled_tools(session.tools)),
+                verbosity,
+            )
             try:
                 await asyncio.wait_for(
                     self._validate_history(engagement),

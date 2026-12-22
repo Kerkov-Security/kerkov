@@ -38,8 +38,10 @@ logger = get_logger("EngagementStore")
 DEFAULT_STORE_DIR = Path.home() / ".kerkov" / "engagements"
 
 METADATA_UPDATE = "metadata_update"
-MUTABLE_METADATA_FIELDS = ("summary", "verbosity", "approval_mode", "workflow")
-LISTING_CACHE_VERSION = 2
+MUTABLE_METADATA_FIELDS = ("summary", "mode", "verbosity", "approval_mode", "workflow")
+# Bump when the fold changes: an entry folded under the old rules is stale even
+# while its transcript's size and mtime still match.
+LISTING_CACHE_VERSION = 3
 
 
 def _read_records(path: Path) -> Iterator[tuple[int, Any]]:
@@ -622,6 +624,21 @@ class EngagementStore:
         if summary:
             self._update_metadata(summary=summary)
             self._summary = summary
+
+    def update_mode(self, mode: str, *, end_workflow: bool = False) -> None:
+        """Record the mode, and with `end_workflow` clear the workflow with it.
+
+        Unlike other settings, a failed write raises, a missing transcript
+        included: the caller keeps the old mode live, so a retry still has a
+        switch to save. Both fields share one record, so neither changes alone.
+        """
+        if not self._engagement_id:
+            raise ValueError("No engagement is selected.")
+        if end_workflow:
+            self._append_metadata_update(mode=mode, workflow=None)
+            self._workflow = None
+        else:
+            self._append_metadata_update(mode=mode)
 
     def update_verbosity(self, verbosity: str) -> None:
         """Update the verbosity in metadata."""

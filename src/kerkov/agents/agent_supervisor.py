@@ -43,6 +43,9 @@ logger = get_logger("AgentSupervisor")
 # so quitting never waits longer than one window.
 CANCEL_GRACE_SECONDS = 2.0
 
+# How long `stop_all` waits, grace included, before it names what is still up.
+STOP_CONFIRM_SECONDS = 10.0
+
 RunnerFactory = Callable[[AgentSession, Optional[Path]], AgentRunner]
 EventCallback = Callable[[AgentSession, str], None]
 
@@ -69,6 +72,14 @@ class WaitOutcome:
     reports: List[Tuple[AgentSession, AgentRunReport]]
     pending: List[AgentSession]
     unknown: List[str]
+
+
+@dataclass
+class StopOutcome:
+    """What `stop_all()` ended, and what outlived its deadline."""
+
+    stopped: List[AgentSession]
+    still_running: List[AgentSession]
 
 
 class AgentSupervisor:
@@ -325,15 +336,46 @@ class AgentSupervisor:
         One window, not one per agent: quitting must not scale its wait with
         the number of agents that happen to be running.
         """
-        targets = [
-            s
-            for s in self._sessions.values()
-            if s.task_handle is not None and not s.task_handle.done()
-        ]
+        targets = self._unsettled()
         for session in targets:
             self._ask_to_stop(session)
         await self._settle(targets)
         return [s.id for s in targets]
+
+    async def stop_all(self, timeout: float = STOP_CONFIRM_SECONDS) -> StopOutcome:
+        """Stop every live agent, giving up on any that outlasts `timeout`.
+
+        For a caller that must not go on while an agent runs: `cancel_all` waits
+        for as long as a task takes to unwind, so it could only hang. Reports
+        stay deliverable, because the conversation they belong to carries on.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        targets: Dict[str, AgentSession] = {}
+        # An agent can launch a child while it unwinds, so look again each pass.
+        while (running := self._unsettled()) and loop.time() < deadline:
+            handles = []
+            for session in running:
+                targets[session.id] = session
+                self._ask_to_stop(session)
+                if session.task_handle is not None:
+                    handles.append(session.task_handle)
+            await asyncio.wait(handles, timeout=min(self._cancel_grace, timeout))
+            for handle in handles:
+                if not handle.done():
+                    handle.cancel()
+            await asyncio.wait(handles, timeout=max(0.0, deadline - loop.time()))
+        return StopOutcome(
+            stopped=[s for s in targets.values() if s not in running],
+            still_running=running,
+        )
+
+    def _unsettled(self) -> List[AgentSession]:
+        return [
+            s
+            for s in self._sessions.values()
+            if s.task_handle is not None and not s.task_handle.done()
+        ]
 
     def request_cancel_all(self) -> List[str]:
         """Cancel everything outright — for synchronous teardown (`close()`)."""
