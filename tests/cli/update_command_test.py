@@ -17,9 +17,9 @@ def start(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     monkeypatch.setattr(update_command, "start_update", start)
     monkeypatch.setattr(update_command, "is_installed_build", lambda: True)
     monkeypatch.setattr(update_command.metadata, "version", lambda _: "1.0.0")
-    monkeypatch.setattr(
-        update_command, "manual_upgrade_command", lambda _: "manual command"
-    )
+    package = MagicMock()
+    package.read_text.side_effect = {"INSTALLER": "uv"}.get
+    monkeypatch.setattr(update_command.metadata, "distribution", lambda _: package)
     return start
 
 
@@ -40,8 +40,8 @@ def _run(latest: object, plan: UpdatePlan | None) -> tuple[int, str]:
     return code, output.getvalue()
 
 
-def _plan(tracks_git: bool = False) -> UpdatePlan:
-    return UpdatePlan(argv=["uv"], launchers=[], tracks_git=tracks_git)
+def _plan() -> UpdatePlan:
+    return UpdatePlan(argv=["uv"], launchers=[])
 
 
 def test_newer_release_starts_the_update(start: MagicMock) -> None:
@@ -60,10 +60,23 @@ def test_current_install_is_left_alone(start: MagicMock, latest: str) -> None:
     start.assert_not_called()
 
 
-def test_git_install_updates_without_a_new_release(start: MagicMock) -> None:
-    code, _ = _run("1.0.0", _plan(tracks_git=True))
-    assert code == 0
-    start.assert_called_once()
+@pytest.mark.parametrize("plan", [_plan(), None])
+def test_git_install_skips_release_lookup(
+    start: MagicMock, plan: UpdatePlan | None
+) -> None:
+    update_command.metadata.distribution("kerkov").read_text.side_effect = {
+        "INSTALLER": "uv",
+        "direct_url.json": '{"vcs_info":{"vcs":"git"}}',
+    }.get
+    code, output = _run(TimeoutError(), plan)
+    assert "up to date" not in output
+    if plan is None:
+        assert code == 1
+        assert "uv tool upgrade kerkov" in output
+        start.assert_not_called()
+    else:
+        assert code == 0
+        start.assert_called_once_with(plan)
 
 
 @pytest.mark.parametrize("failure", [httpx.ConnectError("offline"), TimeoutError(), ""])
@@ -74,10 +87,12 @@ def test_failed_lookup_is_reported(start: MagicMock, failure: object) -> None:
     start.assert_not_called()
 
 
-def test_unsupported_install_gets_the_manual_command(start: MagicMock) -> None:
+def test_unsupported_uv_install_gets_the_new_wheel(start: MagicMock) -> None:
     code, output = _run("1.1.0", None)
     assert code == 1
-    assert "manual command" in output
+    assert "original uv tool install" in output
+    assert "kerkov-1.1.0-py3-none-any.whl" in output
+    assert "install.ps1" not in output and "install.sh" not in output
     start.assert_not_called()
 
 

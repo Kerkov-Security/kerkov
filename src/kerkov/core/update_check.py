@@ -19,7 +19,7 @@ from kerkov.core.private_files import (
     prepare_private_data_dir,
     write_private_json,
 )
-from kerkov.core.self_update import plan_update, wheel_url
+from kerkov.core.self_update import plan_update, update_source, wheel_url
 from kerkov.core.tls import shared_tls_context
 
 _RELEASE_URL = "https://api.github.com/repos/Kerkov-Security/kerkov/releases/latest"
@@ -36,32 +36,36 @@ def parse_version(value: str) -> tuple[int, ...]:
     return tuple(map(int, parts))
 
 
-def manual_upgrade_command(latest: str) -> str:
-    distribution = metadata.distribution("kerkov")
-    installer = (distribution.read_text("INSTALLER") or "").strip()
-    if installer == "uv":
-        source = json.loads(distribution.read_text("direct_url.json") or "{}")
-        if source.get("vcs_info", {}).get("vcs") == "git":
-            return "uv tool upgrade kerkov"
+def manual_upgrade_instructions(latest: str | None) -> str:
+    source = update_source()
+    if source == "uv-git":
+        return "Run uv tool upgrade kerkov with your original tool and bin directories."
+    if latest is None:
+        return "Repeat your original installation command."
+    if source == "uv":
+        return (
+            "Repeat your original uv tool install command with the same options "
+            "and directories, replacing the wheel URL with " + wheel_url(latest)
+        )
     web = web_dependencies_available()
-    if installer == "pip":
+    if source == "pip":
         package = "kerkov[web]" if web else "kerkov"
-        return f'python -m pip install --upgrade "{package} @ {wheel_url(latest)}"'
+        return f'Run python -m pip install --upgrade "{package} @ {wheel_url(latest)}"'
     if sys.platform == "win32":
         command = f"irm {_INSTALL_URL}.ps1"
         return (
-            f"& ([scriptblock]::Create(({command}))) --web"
+            f"Run & ([scriptblock]::Create(({command}))) --web"
             if web
-            else f"{command} | iex"
+            else f"Run {command} | iex"
         )
-    return f"curl -fsSL {_INSTALL_URL}.sh | bash" + (" -s -- --web" if web else "")
+    return f"Run curl -fsSL {_INSTALL_URL}.sh | bash" + (" -s -- --web" if web else "")
 
 
 def _notice(latest: str, current: str) -> str:
     available = f"Kerkov {latest} is available (you have {current})."
     if plan_update(latest) is not None:
         return f"{available} Exit and run: kerkov update"
-    return f"{available} Upgrade with {manual_upgrade_command(latest)}"
+    return f"{available} {manual_upgrade_instructions(latest)}"
 
 
 def _save(cache: Path, now: float, latest: str) -> None:

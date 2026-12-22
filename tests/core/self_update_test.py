@@ -64,16 +64,21 @@ def test_uv_update_keeps_extras_and_install_directories(uv_tool: Path) -> None:
     assert plan.launchers == [bin_dir / "kerkov", bin_dir / "kerkov-web"]
 
 
-def test_git_install_stays_on_its_source(uv_tool: Path) -> None:
+@pytest.mark.parametrize("version", ["1.2.3", None])
+def test_git_install_stays_on_its_source(uv_tool: Path, version: str | None) -> None:
+    _write_receipt(uv_tool, '{ name = "kerkov" }, { name = "other" }')
     source = {"vcs_info": {"vcs": "git", "commit_id": "abc"}}
     with patch.object(
         self_update.metadata,
         "distribution",
         return_value=_create_mock_distribution("uv", source),
     ):
-        plan = self_update.plan_update("1.2.3")
-    assert plan is not None and plan.tracks_git
+        plan = self_update.plan_update(version)
+    assert plan is not None
     assert plan.argv[1:3] == ["tool", "upgrade"]
+    assert plan.environment["UV_TOOL_BIN_DIR"] == str(
+        uv_tool.parent.parent / "custom bin"
+    )
 
 
 def test_install_that_would_lose_packages_is_left_to_the_operator(

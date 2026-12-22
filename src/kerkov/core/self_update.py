@@ -51,7 +51,6 @@ class UpdatePlan:
     argv: list[str]
     launchers: list[Path]
     environment: dict[str, str] = field(default_factory=dict)
-    tracks_git: bool = False
 
 
 def wheel_url(version: str) -> str:
@@ -61,27 +60,41 @@ def wheel_url(version: str) -> str:
     )
 
 
-def plan_update(version: str) -> UpdatePlan | None:
-    """Return how to update this installation, or None if Kerkov cannot do it."""
+def update_source() -> str:
+    """Identify the update source independently of whether we can run the update."""
     distribution = metadata.distribution("kerkov")
     installer = (distribution.read_text("INSTALLER") or "").strip()
     if installer == "uv":
         source = json.loads(distribution.read_text("direct_url.json") or "{}")
-        tracks_git = source.get("vcs_info", {}).get("vcs") == "git"
-        return _uv_tool_plan(version, tracks_git)
-    if installer == "pip":
+        if source.get("vcs_info", {}).get("vcs") == "git":
+            return "uv-git"
+    return installer
+
+
+def plan_update(version: str | None) -> UpdatePlan | None:
+    """Return how to update this installation, or None if Kerkov cannot do it."""
+    source = update_source()
+    if source == "uv-git":
+        return _uv_tool_plan(None)
+    if version is None:
+        return None
+    if source == "uv":
+        return _uv_tool_plan(version)
+    if source == "pip":
         return _pip_plan(version)
     return None
 
 
-def _uv_tool_plan(version: str, tracks_git: bool) -> UpdatePlan | None:
+def _uv_tool_plan(version: str | None) -> UpdatePlan | None:
     environment = Path(sys.prefix)
     try:
         receipt = tomllib.loads(
             (environment / "uv-receipt.toml").read_text(encoding="utf-8")
         )["tool"]
-        # Reinstalling would drop packages added with `uv tool install --with`.
-        (requirement,) = receipt["requirements"]
+        requirements = receipt["requirements"]
+        # Only a wheel reinstall would drop packages added with --with.
+        if not requirements or (version is not None and len(requirements) != 1):
+            return None
         launchers = [
             Path(entry["install-path"])
             for entry in receipt["entrypoints"]
@@ -93,10 +106,10 @@ def _uv_tool_plan(version: str, tracks_git: bool) -> UpdatePlan | None:
     uv = _find_uv(bin_dir)
     if uv is None:
         return None
-    if tracks_git:
+    if version is None:
         action = ["upgrade", "--no-config", "kerkov"]
     else:
-        extras = ",".join(requirement.get("extras", []))
+        extras = ",".join(requirements[0].get("extras", []))
         package = f"kerkov[{extras}]" if extras else "kerkov"
         action = [
             "install",
@@ -112,7 +125,6 @@ def _uv_tool_plan(version: str, tracks_git: bool) -> UpdatePlan | None:
             "UV_TOOL_DIR": str(environment.parent),
             "UV_TOOL_BIN_DIR": str(bin_dir),
         },
-        tracks_git=tracks_git,
     )
 
 
