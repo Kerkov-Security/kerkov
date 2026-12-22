@@ -141,6 +141,18 @@ def test_provider_picker_preselects_active_provider_and_shows_model() -> None:
     assert SETUP_LATER_PROVIDER not in options
 
 
+def test_codex_alias_keeps_setup_available_after_a_startup_error() -> None:
+    cli = KerkovCLI.__new__(KerkovCLI)
+    cli.provder_manager = MagicMock(provider=None)
+    cli.provder_manager.initialize_provider.side_effect = RuntimeError("offline")
+    cli.config = SimpleNamespace(llm_provider="openai-codex")
+    cli.console = MagicMock()
+
+    asyncio.run(cli._initialize_provider())
+
+    assert "Starting without a provider" in _rendered_output(cli)
+
+
 def test_unreachable_configured_provider_falls_back_to_setup_mode() -> None:
     cli = KerkovCLI.__new__(KerkovCLI)
     provider = MagicMock()

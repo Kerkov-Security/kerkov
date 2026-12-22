@@ -466,6 +466,25 @@ def test_startup_enters_setup_mode(monkeypatch, environment, message) -> None:
     assert message in output.getvalue()
 
 
+@pytest.mark.parametrize(
+    "alias,expected",
+    [
+        (" OpenAI-Compatible ", "custom"),
+        ("claude", "anthropic"),
+        ("openai-codex", "codex"),
+    ],
+)
+def test_picker_preselects_the_configured_alias_without_an_active_provider(
+    alias: str, expected: str, monkeypatch
+) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", alias)
+    answers = _Answers(None)
+    cli, _ = _create_cli(answers)
+
+    assert asyncio.run(cli.select_provider_interactive()) == expected
+    assert expected in answers.options[0]
+
+
 def test_picker_shows_the_configured_host(monkeypatch) -> None:
     answers = _Answers("custom", "custom")
     cli, _ = _create_cli(answers)

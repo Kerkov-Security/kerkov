@@ -27,7 +27,11 @@ from kerkov.core.custom_endpoint import (
 )
 from kerkov.providers import create_provider_from_name
 from kerkov.providers.base_provider import BaseLLMProvider
-from kerkov.providers.labels import PROVIDER_LABELS, provider_label
+from kerkov.providers.labels import (
+    PROVIDER_LABELS,
+    configured_provider_id,
+    provider_label,
+)
 from kerkov.providers.model_catalog import ModelCatalogError
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 from kerkov.providers.workers import run_provider_worker
@@ -300,15 +304,13 @@ class WebProviderSettings:
             rows.append(row)
         # Report what a future startup will use, not this socket's old snapshot.
         saved = _load_user_settings()
-        provider_id = (
+        provider_id = configured_provider_id(
             os.environ.get(
                 "LLM_PROVIDER",
                 saved.get(
                     "LLM_PROVIDER", ConfigManager.model_fields["llm_provider"].default
                 ),
             )
-            .strip()
-            .lower()
         )
         field = MODEL_FIELDS.get(provider_id)
         model = (
