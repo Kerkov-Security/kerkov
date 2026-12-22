@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from rich.text import Text
 from textual.app import ComposeResult
@@ -122,7 +122,7 @@ class PromptStatusLine(Horizontal):
         self.query_one(".status-right", Static).update(status_right(status))
 
 
-def _prompt_status(app: "App[object]") -> PromptStatusLine:
+def _prompt_status(app: "App[Any]") -> PromptStatusLine:
     return PromptStatusLine()
 
 

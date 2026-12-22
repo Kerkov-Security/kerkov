@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Generic, Optional, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, Optional, TypeVar
 
 from textual.binding import Binding
 from textual.screen import ModalScreen
@@ -53,7 +53,7 @@ class Dialog(ModalScreen[Optional[T]], Generic[T]):
 class DialogStack:
     """Opens dialogs on an app and awaits their results."""
 
-    def __init__(self, app: "App[object]") -> None:
+    def __init__(self, app: "App[Any]") -> None:
         self._app = app
 
     @property

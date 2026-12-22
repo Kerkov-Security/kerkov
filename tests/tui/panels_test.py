@@ -294,6 +294,16 @@ class CopyTest(unittest.TestCase):
             self.assertFalse(copy_text(app, "abc"))
         app.copy_to_clipboard.assert_called_once_with("abc")
 
+    def test_copy_text_keeps_terminal_copy_when_windows_clipboard_fails(self) -> None:
+        app = MagicMock()
+        with (
+            patch("kerkov.tui.clipboard.sys.platform", "win32"),
+            patch("kerkov.tui.clipboard._windows_copy", side_effect=OSError) as native,
+        ):
+            self.assertFalse(copy_text(app, "abc"))
+        app.copy_to_clipboard.assert_called_once_with("abc")
+        native.assert_called_once_with("abc")
+
     @unittest.skipUnless(sys.platform == "win32", "Win32 clipboard")
     def test_windows_clipboard_round_trip(self):
         import ctypes

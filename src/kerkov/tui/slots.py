@@ -8,7 +8,7 @@ a one-line error in its place and the rest of the layout is unaffected.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from textual.containers import Vertical
 from textual.widget import Widget
@@ -37,7 +37,7 @@ SLOT_NAMES = (
     OVERLAY,
 )
 
-SlotFactory = Callable[["App[object]"], Optional[Widget]]
+SlotFactory = Callable[["App[Any]"], Optional[Widget]]
 
 
 @dataclass(frozen=True)

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Callable, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Optional
 
 from textual.binding import Binding
 
@@ -42,11 +42,9 @@ class TuiCommand:
     palette: bool = True
     priority: bool = True
     layer: str = "global"
-    enabled: Optional[Callable[["App[object]"], bool]] = field(
-        default=None, compare=False
-    )
+    enabled: Optional[Callable[["App[Any]"], bool]] = field(default=None, compare=False)
 
-    def is_enabled(self, app: "App[object]") -> bool:
+    def is_enabled(self, app: "App[Any]") -> bool:
         return self.enabled is None or bool(self.enabled(app))
 
 
@@ -68,13 +66,13 @@ class CommandRegistry:
     def get(self, command_id: str) -> Optional[TuiCommand]:
         return self._commands.get(command_id)
 
-    def __iter__(self) -> "Iterable[TuiCommand]":
+    def __iter__(self) -> Iterator[TuiCommand]:
         return iter(list(self._commands.values()))
 
     def __len__(self) -> int:
         return len(self._commands)
 
-    def palette_commands(self, app: "App[object]") -> list[TuiCommand]:
+    def palette_commands(self, app: "App[Any]") -> list[TuiCommand]:
         """Commands to list in the palette right now."""
         return [c for c in self if c.palette and c.is_enabled(app)]
 
