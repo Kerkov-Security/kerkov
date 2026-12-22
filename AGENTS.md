@@ -19,33 +19,45 @@ tool-execution loop with operator approval.
 - Codex truncates this file at `project_doc_max_bytes` (32 KiB on disk by default;
   allow for CRLF). Keep rules and invariants here; mechanism and history in `docs/`.
 
+## Code Review Rules
+
+Review the full diff. For each new bug, cite the changed line, explain the trigger
+and impact, and suggest a regression test. Recheck prior findings without
+repeating comments.
+
+### Shared behavior
+
+- Trace changes through affected CLI, TUI, web and agent callers. Check provider
+  defaults, unsupported options and compatibility with saved settings.
+- Check that saved approvals match what the user granted. Flag credentials
+  written to logs, transcripts or saved rules.
+
+### Failure and recovery
+
+- Trace failed saves and restores of older transcripts. Flag lost history,
+  repeated tool calls and false confirmations that a change was saved.
+- Check cancellation and concurrent requests for blocked event loops, orphaned
+  tasks and two sessions writing the same engagement.
+
 ## Repository map
 
-| Path | Responsibility |
-| --- | --- |
-| `src/kerkov/cli/` | `main.py`, `kerkov_cli.py`, `input_parser.py`; terminal UI |
-| `src/kerkov/core/session/` | Modes, approvals and session state |
-| `src/kerkov/core/commands/` | `COMMAND_SPECS` registry shared by the CLI and web console |
-| `src/kerkov/web/` | Django/Channels console; `runtime/` adapts the shared engine |
-| `src/kerkov/core/conversation_engine.py` | Shared loop; `LoopSession`, `OutputSink`, `ApprovalStrategy` |
-| `src/kerkov/providers/` | `openai_compatible.py` base, `__init__.py` factory, `provider_manager.py` switching |
-| `src/kerkov/tools/` | `BaseTool`, tool implementations, and `tool_suite.py` registration |
-| `src/kerkov/agents/` | Profiles, loader, runner, budgets, supervisor, delegation/reports |
-| `src/kerkov/routing/` | Delegate model policy, usage/cost measurement, and fixture-only evaluation |
-| `src/kerkov/core/process/` | Supervisor, session registry, POSIX/Windows PTY adapters, command runner |
-| `src/kerkov/core/compliance/` | Cinc Docker assessments, profile snapshots, evidence imports and outcome parsing |
-| `src/kerkov/core/automation/` | Ansible invocation and immutable engagement profile snapshots |
-| `src/kerkov/core/labs.py`, `core/lab_*.py` | Proving Ground setup, power, private networking and cleanup |
-| `src/kerkov/core/knowledge_base/` | SQLite/FTS5 artifacts, embeddings and findings ledger |
-| `src/kerkov/core/engagement/` | `EngagementStore` transcript persistence and resume/restore |
-| `src/kerkov/core/proxy/`, `core/intel/`, `core/websearch/`, `core/browser/` | ZAP adapter/runtime, CVE sources/cache, search backends, browser automation |
-| `src/kerkov/core/` | Config, credentials, approvals, paths, workspaces, Docker and logs |
-| `src/kerkov/context/`, `src/kerkov/models/` | Tokens, compaction, skills and message models |
-| `config/`, `src/kerkov/config/` | Config, approvals and Ansible playbooks/callback |
-| `skills/`, `agents/` | Application `SKILL.md` skills and optional `AGENT.md` profiles |
-| `image/`, `compose.yaml` | Container image/runtime smoke test and the local Kerkov + ZAP stack |
-| `tests/` | Mirrors the `src/kerkov/` package layout |
-| `docs/` | MkDocs (`mkdocs.yml`); `background/` is unpublished |
+`tests/` mirrors `src/kerkov/`. Paths below are relative to `src/kerkov/`.
+
+- Interfaces live in `cli/`, `tui/` and `web/`. See `core/conversation_engine.py`
+  for the loop, `core/commands/` for the registry and `core/session/` for modes.
+- `providers/` holds `openai_compatible.py`, the factory in `__init__.py` and
+  `provider_manager.py`. `tools/tool_suite.py` registers tools.
+- `agents/` manages delegation. `routing/` tracks model policy and costs.
+  `context/` and `models/` cover compaction and messages.
+- `core/` owns config, credentials, paths, logs, Docker and approvals. Within it,
+  see `engagement/` for transcripts, `knowledge_base/` for the ledger, `process/`
+  for PTYs, `compliance/` for Cinc, `automation/` for Ansible, `labs.py` and
+  `lab_*.py` for Proving Ground, and `proxy/`, `intel/`, `websearch/` and
+  `browser/` for integrations.
+
+At the root, `config/` complements `src/kerkov/config/`. `skills/` and `agents/`
+hold skills and profiles. `image/` and `compose.yaml` define the local stack.
+MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
 
 ## Implementation conventions
 
