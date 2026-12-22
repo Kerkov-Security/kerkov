@@ -17,6 +17,7 @@ from kerkov.tui.dialogs import SelectDialog, TextPromptDialog
 from kerkov.tui.dialogs.help import HelpDialog
 from kerkov.tui.dialogs.info import InfoDialog, WaitDialog
 from kerkov.tui.runtime.console import TuiConsole
+from kerkov.tui.runtime.host import TuiHost
 from kerkov.tui.runtime.store import NoticeRow, TranscriptStore, UserRow
 from tests.tui.host_test import _create_mock_host, _isolated, _notice_texts, _wait_idle
 
@@ -60,6 +61,80 @@ def _run(body, *, record: bool = False) -> None:
 
 
 class PickerTest(unittest.TestCase):
+    def test_resume_keeps_the_visible_draft_but_drops_old_edits(self) -> None:
+        async def body(
+            app: KerkovTui, host: TuiHost, pilot: Any, engagement_id: str
+        ) -> None:
+            other = EngagementStore().start_engagement(
+                "purple", "m", "standard", "normal"
+            )
+            self.assertIsNotNone(await host.restore_engagement(engagement_id))
+            await pilot.press(*"earlier", "ctrl+c", *"draft", "shift+left")
+            field = app.active_prompt.input
+            selection = field.selection
+            self.assertTrue(app.resume_engagement(other))
+            await _wait_idle(app, pilot)
+            self.assertEqual(host.engagement_store.engagement_id, other)
+            self.assertEqual(field.selection, selection)
+            self.assertEqual(field.text, "draft")
+            await pilot.press("ctrl+z")
+            self.assertEqual(field.text, "draft")
+            await pilot.press("x", "ctrl+z")
+            self.assertEqual(field.text, "draft")
+
+        _run(body, record=True)
+
+    def test_redo_cannot_bring_a_draft_into_another_conversation(self) -> None:
+        async def body(
+            app: KerkovTui, host: TuiHost, pilot: Any, engagement_id: str
+        ) -> None:
+            other = EngagementStore().start_engagement(
+                "purple", "m", "standard", "normal"
+            )
+            self.assertIsNotNone(await host.restore_engagement(engagement_id))
+            app.active_prompt.replace_draft("earlier")
+            await pilot.press("ctrl+z")
+            self.assertEqual(app.active_prompt.text, "")
+            self.assertTrue(app.resume_engagement(other))
+            await _wait_idle(app, pilot)
+            self.assertEqual(host.engagement_store.engagement_id, other)
+            await pilot.press("ctrl+y")
+            self.assertEqual(app.active_prompt.text, "")
+
+        _run(body, record=True)
+
+    def test_unsuccessful_or_same_conversation_resume_keeps_edits(self) -> None:
+        async def body(
+            app: KerkovTui, host: TuiHost, pilot: Any, engagement_id: str
+        ) -> None:
+            self.assertIsNotNone(await host.restore_engagement(engagement_id))
+            app.active_prompt.replace_draft("keep")
+            app.active_prompt.clear()
+            await pilot.press("ctrl+x", "r")
+            await _wait_for_screen(app, pilot, SelectDialog)
+            await pilot.press("escape")
+            await _wait_idle(app, pilot)
+            self.assertIsNone(await host.restore_engagement("missing"))
+            self.assertIsNotNone(await host.restore_engagement(engagement_id))
+            await pilot.press("ctrl+z")
+            self.assertEqual(app.active_prompt.text, "keep")
+
+        _run(body, record=True)
+
+    def test_new_conversation_discards_undo_even_on_home(self) -> None:
+        async def body(
+            app: KerkovTui, host: TuiHost, pilot: Any, engagement_id: None
+        ) -> None:
+            app.active_prompt.replace_draft("earlier")
+            app.active_prompt.clear()
+            await pilot.press("ctrl+x", "n")
+            await _wait_idle(app, pilot)
+            self.assertEqual(app.current_view, "home")
+            await pilot.press("ctrl+z")
+            self.assertEqual(app.active_prompt.text, "")
+
+        _run(body)
+
     async def _pick_only_match(
         self, app: KerkovTui, pilot: Any, command: str, query: str
     ) -> str:

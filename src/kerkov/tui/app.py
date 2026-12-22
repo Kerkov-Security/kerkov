@@ -282,6 +282,11 @@ class KerkovTui(App[int]):
 
     # Prompt ---------------------------------------------------------------
 
+    def clear_prompt_history(self) -> None:
+        """Forget old edits in both views without replacing the visible draft."""
+        for prompt in (self.query_one(HomeView).prompt, self.session_view.prompt):
+            prompt.input.history.clear()
+
     def _on_store_event(self, event: StoreEvent) -> None:
         # An approval is answered where the operator is looking: the agent view
         # (reviewing that agent) or else the session view.
