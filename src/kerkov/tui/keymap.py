@@ -181,6 +181,9 @@ def parse_key_overrides(raw: Optional[str], registry: CommandRegistry) -> KeyOve
             if not leader_key:
                 overrides.errors.append(f"{command_id}: missing key after <leader>.")
                 continue
+            if leader_key in ("esc", "escape"):
+                overrides.errors.append(f"{command_id}: escape closes the leader menu.")
+                continue
             overrides.leader[command_id] = leader_key
         elif command.key is None:
             overrides.errors.append(
@@ -199,12 +202,31 @@ class LeaderMap:
         self, registry: CommandRegistry, overrides: Optional[dict[str, str]] = None
     ) -> None:
         self._registry = registry
-        keys: dict[str, str] = {}
+        self.errors: list[str] = []
+        custom: dict[str, list[str]] = {}
+        for command_id, key in (overrides or {}).items():
+            if registry.get(command_id) is not None:
+                custom.setdefault(key, []).append(command_id)
+
+        self._by_key: dict[str, str] = {}
+        for key, commands in custom.items():
+            if len(commands) == 1:
+                self._by_key[key] = commands[0]
+            else:
+                self.errors.append(
+                    f"<leader> {key} disabled. Assigned to {', '.join(commands)}."
+                )
+
+        # A conflicting chord must never fall through to its default (e.g. Quit).
+        rebound = set(self._by_key.values())
         for command in registry:
-            key = (overrides or {}).get(command.id, command.leader_key)
-            if key is not None:
-                keys[key] = command.id
-        self._by_key = keys
+            default = command.leader_key
+            if (
+                default is not None
+                and default not in custom
+                and command.id not in rebound
+            ):
+                self._by_key[default] = command.id
 
     def resolve(self, key: str) -> Optional[TuiCommand]:
         command_id = self._by_key.get(key)

@@ -97,8 +97,8 @@ estimate also includes agent calls when you configure `MODEL_PRICING_FILE`.
 
 ## Keys
 
-Every action has a key, and `ctrl+p` searches all of them, slash commands
-included. `F1` lists every command with its keys and id. On narrow terminals
+Use `ctrl+p` to search the command palette, including slash commands.
+`F1` lists every command with its keys and id. On narrow terminals
 the shortcuts and id appear below each command name.
 In help and command output dialogs, use `↑` and `↓` to scroll one line at
 a time or `pageup` and `pagedown` to move by a screen. Press `esc` to close.
@@ -109,6 +109,9 @@ its dialog.
 | --- | --- |
 | `ctrl+p` | Command palette |
 | `ctrl+x` | Leader key; the next key picks a command |
+| `F1` / `ctrl+x h` | Keys and commands |
+| `ctrl+x b` | Toggle sidebar |
+| `ctrl+x q` | Quit |
 | `enter` / `ctrl+j` | Send the prompt / start a new line in it |
 | `esc` `esc` | Interrupt the running turn (the first press arms it) |
 | `ctrl+c` | Copy selected text, else clear the prompt, else interrupt the running turn, else quit |
@@ -140,6 +143,14 @@ and restart. The home screen, status line and help dialog show your
 configured shortcuts. If you assign several keys to an action, hints show
 the first one. Help lists all direct alternatives and shows chords with the
 first leader key. Dialog controls such as `esc` to close stay the same.
+
+A custom leader shortcut takes precedence over a default. For example,
+`{"help.show": "<leader> b"}` makes `ctrl+x b` open Help with the default
+leader key. To swap Help and the sidebar, also set `"sidebar.toggle": "<leader> h"`.
+If two custom commands request the same shortcut after the leader, Kerkov
+disables that shortcut and names both commands in a startup warning.
+Their original shortcuts still work if available. The leader menu reserves
+`esc` for canceling.
 
 ## Approvals
 

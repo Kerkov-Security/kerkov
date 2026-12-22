@@ -130,11 +130,11 @@ class KerkovTui(App[int]):
         bindings = self.commands.bindings()
         self._bindings = BindingsMap.merge([self._bindings, BindingsMap(bindings)])
         overrides = parse_key_overrides(key_overrides, self.commands)
-        self._key_override_errors = overrides.errors
         if overrides.direct:
             self.set_keymap(overrides.direct)
         self.direct_keys = direct_key_labels(bindings, self._keymap)
         self.leader_map = LeaderMap(self.commands, overrides.leader)
+        self._key_override_errors = overrides.errors + self.leader_map.errors
         self.leader_key = key_hint(self, LEADER_COMMAND_ID)
         self.dialogs = DialogStack(self)
         # Bumped whenever the engagement changes; a ledger read started before

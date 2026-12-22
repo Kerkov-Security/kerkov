@@ -344,6 +344,31 @@ class KeysTest(unittest.TestCase):
 
         _run(_create_mock_app(key_overrides=overrides), body)
 
+    def test_custom_chord_displaces_a_default_in_the_menu_and_on_keypress(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.press("ctrl+x")
+            hint = app.screen.query_one(".dialog-frame > Static").render().plain
+            self.assertIn("b keys and commands", hint)
+            self.assertNotIn("toggle sidebar", hint)
+            await pilot.press("b")
+            self.assertIsInstance(app.screen, HelpDialog)
+
+        _run(_create_mock_app(key_overrides='{"help.show":"<leader> b"}'), body)
+
+    def test_duplicate_chord_warns_and_cannot_quit_the_app(self) -> None:
+        overrides = '{"help.show":"<leader> q", "sidebar.toggle":"<leader> q"}'
+        app = _create_mock_app(key_overrides=overrides)
+        notify = MagicMock()
+        app.notify = notify  # type: ignore[method-assign]
+
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            self.assertIn("<leader> q", notify.call_args.args[0])
+            await pilot.press("ctrl+x", "q")
+            self.assertTrue(app.is_running)
+            self.assertEqual(len(app.screen_stack), 1)
+
+        _run(app, body)
+
     def test_bad_overrides_are_reported_not_fatal(self):
         app = _create_mock_app(key_overrides='{"nope": "f5"}')
         notify = MagicMock()
