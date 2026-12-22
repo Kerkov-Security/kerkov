@@ -10,6 +10,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
 from .agent_panel_browser_test import agent_snapshot, emit
+from .browser_support import change_role
 
 
 def requests(page: Page, event: str) -> list[dict[str, Any]]:
@@ -201,7 +202,7 @@ def test_session_commands_do_not_offer_stop(dashboard: Page) -> None:
     expect(page.locator("#stop-button")).to_be_hidden()
     expect(page.locator("#message-input")).to_be_disabled()
     emit(page, "user.message.complete", {"message_id": message_id})
-    page.locator('.mode-chip[aria-pressed="false"]').first.click()
+    change_role(page, "blue")
     expect(page.locator("#stop-button")).to_be_hidden()
     assert requests(page, "user.message.stop") == []
 
