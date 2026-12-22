@@ -223,6 +223,102 @@ def _stream(*chunks: Dict[str, Any]) -> httpx.Response:
     return httpx.Response(200, content="".join([*lines, "data: [DONE]\n\n"]).encode())
 
 
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(
+    "usage",
+    [
+        "n/a",
+        [1, 2],
+        {"prompt_tokens": "unknown"},
+        {"completion_tokens": -1},
+        {"prompt_tokens": 12, "completion_tokens": "n/a"},
+        {"prompt_tokens": -1, "completion_tokens": 3},
+        {"total_tokens": 0.5},
+        {"prompt_tokens": True},
+    ],
+)
+def test_unusable_usage_preserves_the_reply(streaming: bool, usage: Any) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["stream"]:
+            return _stream(
+                {"choices": [{"delta": {"content": "Hi"}}]}, {"usage": usage}
+            )
+        return httpx.Response(200, json={**_COMPLETION, "usage": usage})
+
+    deltas: List[str] = []
+    with _Server(respond) as server:
+        response = asyncio.run(
+            _create_provider().complete(
+                [Message(role="user", content="hello")],
+                on_delta=deltas.append if streaming else None,
+            )
+        )
+
+    assert response.content == "Hi"
+    assert response.usage is None
+    assert deltas == (["Hi"] if streaming else [])
+    assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "details", ["n/a", ["unknown"], {"cached_tokens": -1, "cache_write_tokens": "?"}]
+)
+def test_invalid_cache_details_keep_measured_usage(details: Any) -> None:
+    usage = {
+        "prompt_tokens": "12",
+        "completion_tokens": 3,
+        "prompt_tokens_details": details,
+    }
+    response = _create_provider()._parse_completion_response(
+        {**_COMPLETION, "usage": usage}
+    )
+
+    assert response.content == "Hi"
+    assert response.usage is not None
+    assert response.usage.prompt_tokens == 12
+    assert response.usage.total_tokens == 15
+    assert not response.usage.cache_reported
+    assert response.usage.cache_creation_tokens == 0
+
+
+def test_invalid_prompt_count_preserves_a_reported_total_and_cache_hit() -> None:
+    usage = {
+        "prompt_tokens": "unknown",
+        "completion_tokens": 3,
+        "total_tokens": 20,
+        "prompt_tokens_details": {"cached_tokens": 5},
+    }
+    response = _create_provider()._parse_completion_response(
+        {**_COMPLETION, "usage": usage}
+    )
+
+    assert response.usage is not None
+    assert response.usage.prompt_tokens == 0
+    assert response.usage.completion_tokens == 3
+    assert response.usage.total_tokens == 20
+    assert response.usage.cache_reported
+    assert response.usage.cache_read_tokens == 5
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        "unavailable",
+        {"prompt_tokens": None, "completion_tokens": None},
+        {"completion_tokens": 12},
+        {"total_tokens": 15},
+        {"prompt_tokens": 0, "completion_tokens": 0},
+    ],
+)
+def test_setup_warns_without_a_usable_prompt_count(usage: Any) -> None:
+    provider = _create_provider(context_tokens=8000)
+    completion = httpx.Response(200, json={**_COMPLETION, "usage": usage})
+    with _serve(httpx.Response(404), completion):
+        provider.check_model()
+
+    assert "cannot compact" in (provider.model_selection_notice or "")
+
+
 def test_streaming_retries_once_without_rejected_usage_option() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         if "stream_options" in json.loads(request.content):
