@@ -6,8 +6,13 @@ build and an accuracy lint.
 
 ## Serve it locally
 
+For a docs-only environment, use the same extras as the docs workflow.
+If you already have a [development environment](development.md#get-the-environment),
+append `--extra docs` to your full sync command instead. Syncing only the
+docs extra removes packages such as pytest and Django from that environment.
+
 ```bash
-uv sync --extra docs
+uv sync --locked --extra docs
 uv run mkdocs serve
 ```
 
@@ -22,8 +27,8 @@ uv run python scripts/docs_lint.py --strict
 uv run mkdocs build --strict
 ```
 
-Run both before pushing. The CI docs workflow gates any PR that touches
-`docs/**`, `mkdocs.yml`, `src/**`, or the lint script.
+Run both before pushing. The docs workflow checks PRs that touch `docs/**`,
+`mkdocs.yml`, `src/**`, `scripts/docs_lint.py` or `.github/workflows/docs.yml`.
 
 ### `mkdocs build --strict`
 
