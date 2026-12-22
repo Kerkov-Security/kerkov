@@ -18,10 +18,10 @@ kerkov --interface web   # starts the server and opens a browser
 kerkov-web runserver     # or start the server directly
 ```
 
-`kerkov` with no arguments and an interactive terminal asks whether to start
-the CLI or the web console on first launch, and can remember your choice;
-`--interface cli|web` overrides it. See the [CLI reference](../reference/cli.md)
-for the flag and the `INTERFACE` preference.
+On first launch in an interactive terminal, `kerkov` offers the CLI,
+the experimental full-screen TUI and the web console. Use
+`kerkov --interface web` to open the console for one run regardless of your
+[saved interface](../reference/configuration.md#interface-selection).
 
 Then open `http://127.0.0.1:8764/` (the `--interface web` path opens it for
 you). It reads the same `.env` and credentials as the CLI. To bind a different

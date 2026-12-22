@@ -22,8 +22,8 @@ if TYPE_CHECKING:
 console = Console()
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse command-line arguments."""
+def build_parser() -> argparse.ArgumentParser:
+    """Build the command-line parser without reading process arguments."""
     parser = argparse.ArgumentParser(
         description="Kerkov - Security-focused conversational AI CLI",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -78,7 +78,7 @@ Examples:
         type=str,
         choices=["red", "purple", "blue"],
         default=None,
-        help="Operational mode (default: purple); terminal CLI only",
+        help="Startup mode for the CLI or an explicit --interface tui (default: purple)",
     )
 
     engagement = parser.add_mutually_exclusive_group()
@@ -140,6 +140,12 @@ Examples:
         "browser web console (overrides the saved preference)",
     )
 
+    return parser
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse command-line arguments."""
+    parser = build_parser()
     args = parser.parse_args(argv)
     if args.resume is not None and not args.resume.strip():
         parser.error("--resume requires a nonblank engagement ID")

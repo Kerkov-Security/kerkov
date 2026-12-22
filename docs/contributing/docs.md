@@ -54,6 +54,7 @@ against it rather than reviewed by eye. The checks:
 | `source-paths` | Every `src/kerkov/…py` path cited on a published page exists |
 | `denylist` | No removed symbol (the deleted shell stack) appears on a published page |
 | `tool-pages` | Every tool the suite can build has a reference page (via `TOOL_PAGES`) |
+| `cli-options` | The first two columns of the [CLI reference tables](../reference/cli.md) list each flag or positional argument and its choices, including setup options |
 | `slash-commands` | Every slash command and alias appears in `reference/slash-commands.md` |
 | `config-settings` | Every `ConfigManager` field has a row in `reference/configuration.md` |
 | `ledger-vocabulary` | Every `LedgerSection` value and `ledger` op appears in both the ledger reference and concept pages |

@@ -1,7 +1,7 @@
 # Command-Line Interface
 
-Kerkov installs two console commands: `kerkov` (the interactive assistant) and
-`kerkov-web` (the web console). This page lists every flag on both.
+Kerkov installs two commands, `kerkov` and `kerkov-web`. This page lists the
+`kerkov` options and explains how to start the web console.
 
 ## `kerkov`
 
@@ -14,17 +14,17 @@ kerkov [--mode {red,purple,blue}] [--continue | --resume <id>]
 kerkov setup <component> [--timeout <seconds>]
 ```
 
-With no arguments and an interactive terminal, `kerkov` first asks whether to
-start the terminal CLI or the browser web console (and can remember the choice),
-then starts an interactive session in the default **purple** mode. Provider,
-model, mode, autonomy, and approvals can all be changed at runtime with
-[slash commands](slash-commands.md).
+In an interactive terminal, `kerkov` with no arguments asks you to choose
+`cli`, `tui` or `web` unless you have a saved preference. The default mode is
+**purple**. You can change the provider, model, mode, autonomy and approvals
+with [slash commands](slash-commands.md).
 
 ### Options
 
 | Flag | Argument | Default | Effect |
 |---|---|---|---|
-| `--mode` | `red`, `purple`, `blue` | `purple` | Operational mode (security-team role) at startup. The old names (`recon`, `audit`, `offensive`, `ctf`) are no longer accepted. Terminal CLI only: it starts the CLI over a saved `web` preference, and is refused with `--interface web` (pick the mode in the console instead). |
+| `-h`, `--help` | — | — | Print help and exit. Use `kerkov setup --help` for setup options. |
+| `--mode` | `red`, `purple`, `blue` | `purple` | Select the startup mode in the CLI or with an explicit `--interface tui`. In the web console use `/mode`. |
 | `--continue` | — | — | Resume the most recent engagement. |
 | `--resume` | `<engagement-id>` | — | Resume a specific engagement. If the id is an agent sub-run, it opens read-only. |
 | `--message` | `<text>` | — | Run one message non-interactively, then exit. Repeatable; messages run in order. |
@@ -38,9 +38,11 @@ model, mode, autonomy, and approvals can all be changed at runtime with
 
 Choose either `--continue` or `--resume <id>`. Both support `--message`.
 An empty or whitespace-only ID stops startup before any message is sent.
-Explicit `--interface web` rejects both engagement selectors,
-`--message`, and piped prompts. These inputs select the CLI automatically
-when the web console is only a saved preference.
+Without an explicit interface, `--continue`, `--resume`, `--mode`, `--message`
+and piped prompts select the CLI even if you saved `tui` or `web`. An explicit
+`--interface web` rejects these inputs. In an interactive terminal, use
+`kerkov --interface tui --continue` or `kerkov --interface tui --resume <id>`
+to resume in the [full-screen TUI](../guides/terminal-ui.md).
 
 There is deliberately no `--autonomy` flag: autonomy is a preset over the two
 independent axes above. Set the starting level with `AUTONOMY_LEVEL`, or change
@@ -93,8 +95,8 @@ silently; this is the explicit path.
 
 | Argument | Values | Effect |
 |---|---|---|
-| `component` | `opengrep` | The optional tool to install or verify. |
-| `--timeout` | seconds (default `180`) | Maximum time the setup step may take. |
+| `component` | `opengrep`, `ansible` | The OpenGrep setup can install the tool. The Ansible check only reports whether `ansible-playbook` is available. |
+| `--timeout` | seconds (default `180`) | Time limit for OpenGrep setup. |
 
 ```bash
 kerkov setup opengrep

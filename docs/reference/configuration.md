@@ -158,15 +158,14 @@ and [`/model`](slash-commands.md#providers-and-models).
 |---|---|---|
 | `INTERFACE` | _(prompt)_ | Saved startup interface, `cli`, `tui` (experimental) or `web`. Lives only in `~/.kerkov/settings.json`, not `.env`. With no saved value and an interactive terminal, `kerkov` asks on first launch and offers to remember the choice. |
 
-The [`--interface`](cli.md#kerkov) flag overrides the saved value for one run;
-`--message`, `--continue`, and `--resume` always use the CLI. Picking `web`
-launches the console (`kerkov-web`), which needs the `web` extra.
+The [`--interface`](cli.md#kerkov) flag overrides the saved value for one run.
+Choosing `web` launches the console, which requires the `web` extra.
 
-`tui` is the experimental full-screen terminal interface (see the
-[terminal UI guide](../guides/terminal-ui.md)). It needs an
-interactive terminal: one-shot (`--message`, piped stdin) and non-TTY runs use
-the CLI instead. `--interface tui` also takes `--continue` and `--resume`. A saved `tui`
-preference gives way to the CLI for `--mode`, as a saved `web` does.
+Without an explicit interface, `--mode`, `--continue` and `--resume` select
+the CLI even if you saved `tui` or `web`. Pass `--interface tui` alongside
+these flags to use the [full-screen terminal](../guides/terminal-ui.md).
+One-shot input (`--message` or piped prompts) and non-interactive terminals
+fall back to the CLI when you select `tui`.
 
 | Setting | Default | Effect |
 |---|---|---|
