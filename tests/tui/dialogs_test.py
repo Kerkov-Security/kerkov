@@ -188,6 +188,34 @@ class ScrollableDialogTest(unittest.TestCase):
 
 
 class ConfirmDialogTest(unittest.TestCase):
+    def test_short_screen_keeps_cancel_visible_and_focused(self) -> None:
+        dialog = ConfirmDialog(
+            "Change preferences?",
+            "Review each change before continuing. " * 12,
+            confirm_label="Apply change",
+            danger=True,
+        )
+
+        async def keys(pilot: Any) -> None:
+            for size in ((80, 24), (40, 12), (32, 8), (24, 10), (80, 24)):
+                await pilot.resize_terminal(*size)
+                await pilot.pause()
+                frame = dialog.query_one(".dialog-frame").content_region
+                for selector in ("#confirm", "#cancel", ".dialog-hint"):
+                    self.assertIn(dialog.query_one(selector).region, frame, size)
+                self.assertIs(pilot.app.focused, dialog.query_one("#cancel"))
+            await pilot.resize_terminal(40, 12)
+            await pilot.press("pagedown")
+            body = dialog.query_one(VerticalScroll)
+            self.assertGreater(body.scroll_y, 0)
+            await pilot.press("pageup")
+            self.assertEqual(body.scroll_y, 0)
+            await pilot.press("left")
+            self.assertIs(pilot.app.focused, dialog.query_one("#confirm"))
+            await pilot.press("right", "enter")
+
+        self.assertIs(_open_and_drive(dialog, keys), False)
+
     def test_y_confirms_and_n_declines(self):
         async def yes(pilot):
             await pilot.press("y")
@@ -213,6 +241,30 @@ class ConfirmDialogTest(unittest.TestCase):
 
 
 class TextPromptDialogTest(unittest.TestCase):
+    def test_masked_field_and_cancel_hint_stay_visible_on_resize(self) -> None:
+        dialog = TextPromptDialog(
+            "Private input", "Read this first. " * 30, password=True
+        )
+
+        async def keys(pilot: Any) -> None:
+            field = dialog.query_one(Input)
+            await pilot.press(*"sample")
+            for size in ((40, 12), (32, 8), (24, 10), (80, 24)):
+                await pilot.resize_terminal(*size)
+                await pilot.pause()
+                frame = dialog.query_one(".dialog-frame").content_region
+                self.assertIn(field.region, frame, size)
+                self.assertIn(dialog.query_one(".dialog-hint").region, frame, size)
+                self.assertIs(pilot.app.focused, field)
+                self.assertTrue(field.password)
+                self.assertEqual(field.value, "sample")
+            await pilot.resize_terminal(40, 12)
+            await pilot.press("pagedown")
+            self.assertGreater(dialog.query_one(VerticalScroll).scroll_y, 0)
+            await pilot.press("escape")
+
+        self.assertIsNone(_open_and_drive(dialog, keys))
+
     def test_enter_returns_the_text(self):
         async def keys(pilot):
             await pilot.press(*"10.0.0.5", "enter")
