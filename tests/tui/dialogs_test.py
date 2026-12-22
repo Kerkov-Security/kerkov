@@ -5,7 +5,7 @@ import unittest
 from typing import Any, Callable, Coroutine
 
 from textual.containers import VerticalScroll
-from textual.widgets import Input, OptionList
+from textual.widgets import Input, OptionList, Static
 
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.dialogs import (
@@ -159,6 +159,47 @@ class EngagementDialogTest(unittest.TestCase):
 
 
 class ScrollableDialogTest(unittest.TestCase):
+    def test_help_keeps_titles_shortcuts_and_ids_on_resize(self) -> None:
+        async def scenario() -> None:
+            app = KerkovTui(
+                StatusState(),
+                show_launch_notice=False,
+                key_overrides='{"help.show":"f2, f9", "leader":"ctrl+g"}',
+            )
+            async with app.run_test(size=(40, 9)) as pilot:
+                await pilot.press("f2")
+                dialog = app.screen
+                body = dialog.query_one(VerticalScroll)
+                content = body.query_one(Static)
+                frame = dialog.query_one(".dialog-frame")
+                for width, height in ((40, 9), (120, 40), (60, 20), (32, 8), (120, 40)):
+                    if (width, height) != app.size:
+                        await pilot.resize_terminal(width, height)
+                    await pilot.pause()
+                    lines = [
+                        content.render_line(y).text for y in range(content.size.height)
+                    ]
+                    text = " ".join(" ".join(lines).split())
+                    self.assertGreater(body.size.height, 0)
+                    self.assertIn(body.region, frame.content_region)
+                    self.assertIn(
+                        dialog.query_one(".dialog-hint").region, frame.content_region
+                    )
+                    self.assertEqual(body.max_scroll_x, 0)
+                    self.assertIn("Agents and processes", text, width)
+                    self.assertIn("f2, f9", text, width)
+                    self.assertIn("ctrl+g h", text, width)
+                    for command in app.commands:
+                        self.assertIn(command.id, text, width)
+                    if width == 120:
+                        self.assertIn("Command Key Leader Id", text)
+                    else:
+                        for command in app.commands:
+                            self.assertIn(command.title, text, width)
+                await pilot.press("escape")
+
+        asyncio.run(scenario())
+
     def test_help_and_command_output_scroll_inside_the_frame(self) -> None:
         async def check_body(pilot: Any) -> None:
             await pilot.pause()
