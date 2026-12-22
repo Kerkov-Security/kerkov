@@ -21,7 +21,12 @@ from textual.widgets.option_list import Option
 
 from kerkov.core.session.approval_rules import escape_display_controls
 from kerkov.tui.runtime.approval import DENY, DENY_WITH_MESSAGE
-from kerkov.tui.runtime.store import ApprovalAnswer, ApprovalRequest, TranscriptStore
+from kerkov.tui.runtime.store import (
+    ApprovalAnswer,
+    ApprovalOption,
+    ApprovalRequest,
+    TranscriptStore,
+)
 
 
 class ApprovalOptions(OptionList):
@@ -243,7 +248,7 @@ def _arguments(request: ApprovalRequest) -> str:
     return call
 
 
-def _option_label(option) -> Text:
+def _option_label(option: ApprovalOption) -> Text:
     label = Text(option.label)
     if option.detail:
         label.append(f"   ({option.detail})", style="dim")
