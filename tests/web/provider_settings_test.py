@@ -307,6 +307,26 @@ async def test_default_failure_preserves_previous_preferences(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider, model, warns",
+    [
+        (" Google-Gemini ", "new-model", False),
+        ("google", "NEW-MODEL", True),
+        ("GeminiProvider", "new-model", True),
+        ("anthropic", "new-model", True),
+    ],
+)
+async def test_default_warning_recognizes_provider_aliases_only(
+    session, setup_candidate, durable_gemini, monkeypatch, provider, model, warns
+):
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+    monkeypatch.setenv("DEFAULT_GEMINI_MODEL", model)
+    event = await request(session, "default", provider="gemini", model="new-model")
+    assert event["type"] == "provider.default_saved"
+    assert ("warning" in event["payload"]) is warns
+
+
+@pytest.mark.asyncio
 async def test_default_environment_precedence_is_preserved_and_reported(
     session, setup_candidate, monkeypatch, tmp_path, durable_gemini
 ):

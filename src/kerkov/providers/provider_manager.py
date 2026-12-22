@@ -27,13 +27,17 @@ class ProviderManager:
         self._agent_routing_policy: Optional[RoutingPolicy] = None
         self._daybreak: Optional["DaybreakChoice"] = None
 
-    def initialize_provider(self):
+    def initialize_provider(self) -> None:
         logger.info(
             f"Initializing provider from config (provider={self._config.llm_provider})"
         )
         # Always refresh config so runtime auth state updates are picked up.
         self._config = get_config(reload=True)
-        self.set_provider(create_initial_provider(self._config, self._credentials))
+        provider = create_initial_provider(self._config, self._credentials)
+        if provider is None:
+            self.clear_provider()
+            return
+        self.set_provider(provider)
         self.get_agent_routing_policy()
         logger.info(f"Provider initialized: {self._provider.__class__.__name__}")
 
@@ -67,7 +71,7 @@ class ProviderManager:
         self._provider = None
         self.disable_agent_routing()
 
-    def switch_provider(self, provider_name: str):
+    def switch_provider(self, provider_name: str) -> None:
         self.set_provider(self.build_provider(provider_name))
 
     def enable_agent_routing(self) -> RoutingPolicy:

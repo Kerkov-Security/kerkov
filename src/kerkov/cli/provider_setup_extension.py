@@ -417,7 +417,7 @@ class ProviderSetupExtension(ABC):
         model_selection_notice = getattr(candidate, "model_selection_notice", None)
         if isinstance(model_selection_notice, str) and model_selection_notice:
             self.console.print(f"[yellow]{model_selection_notice}[/yellow]")
-        selected_provider = self.current_provider_name()
+        selected_provider = get_provider_name(candidate)
         try:
             save_user_setting("LLM_PROVIDER", selected_provider)
         except Exception:
@@ -425,13 +425,17 @@ class ProviderSetupExtension(ABC):
                 "[yellow]The provider preference could not be saved; this "
                 "selection is active for this session only.[/yellow]"
             )
-        override = os.getenv("LLM_PROVIDER", "").strip().lower()
-        if override and override != selected_provider:
-            self.console.print(
-                "[yellow]LLM_PROVIDER in the environment or .env overrides this "
-                "saved selection on restart. Remove that override to use the "
-                "remembered provider.[/yellow]"
-            )
+        else:
+            override = os.getenv("LLM_PROVIDER")
+            if (
+                override is not None
+                and configured_provider_id(override) != selected_provider
+            ):
+                self.console.print(
+                    "[yellow]LLM_PROVIDER in the environment or .env overrides this "
+                    "saved selection on restart. Remove that override to use the "
+                    "remembered provider.[/yellow]"
+                )
         self.console.print(
             "[green]✓[/green] Switched provider to "
             f"{escape_rich_markup(active_provider_label(candidate))}"
