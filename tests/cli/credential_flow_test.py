@@ -192,7 +192,10 @@ def test_cancelled_codex_login_keeps_previous_provider_preference(
     cli.provder_manager.set_provider.assert_not_called()
 
 
-def test_provider_save_failure_keeps_session_usable_and_reports_warning() -> None:
+def test_provider_save_failure_keeps_session_usable_and_reports_warning(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
     candidate = MagicMock()
     candidate.validate_connection.return_value = True
     candidate.get_model_info.return_value = {"provider": "CodexProvider"}
@@ -209,6 +212,7 @@ def test_provider_save_failure_keeps_session_usable_and_reports_warning() -> Non
     rendered = " ".join(str(call) for call in cli.console.print.call_args_list)
     assert "provider preference could not be saved" in rendered
     assert "this session only" in rendered
+    assert "overrides this saved selection" not in rendered
 
 
 def test_existing_credential_switches_without_prompting_again() -> None:
@@ -424,8 +428,20 @@ def test_ollama_url_prompt_retries_invalid_input() -> None:
     assert "must start with http:// or https://" in rendered
 
 
-def test_provider_override_notice(user_settings_path, monkeypatch) -> None:
-    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+@pytest.mark.parametrize(
+    "override, warns",
+    [
+        ("gemini", True),
+        ("CodexProvider", True),
+        ("", True),
+        ("codex", False),
+        (" OpenAI-Codex ", False),
+    ],
+)
+def test_provider_override_notice(
+    user_settings_path, monkeypatch, override, warns
+) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", override)
     candidate = MagicMock()
     candidate.validate_connection.return_value = True
     candidate.get_model_info.return_value = {"provider": "CodexProvider"}
@@ -433,7 +449,7 @@ def test_provider_override_notice(user_settings_path, monkeypatch) -> None:
     assert asyncio.run(cli.activate_provider_interactive("codex"))
     assert json.loads(user_settings_path.read_text())["LLM_PROVIDER"] == "codex"
     rendered = " ".join(str(call) for call in cli.console.print.call_args_list)
-    assert "overrides this saved selection on restart" in rendered
+    assert ("overrides this saved selection on restart" in rendered) is warns
 
 
 def test_real_provider_classes_have_supported_canonical_names() -> None:

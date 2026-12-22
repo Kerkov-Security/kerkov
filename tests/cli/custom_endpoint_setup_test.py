@@ -430,6 +430,7 @@ def test_cancelled_setup_changes_nothing(user_settings_path) -> None:
 
 
 def test_activation_warns_when_the_environment_overrides_the_setup(monkeypatch) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", " OpenAI-Compatible ")
     monkeypatch.setenv("DEFAULT_CUSTOM_MODEL", "from-env")
     cli, output = _create_cli(_Answers(_URL, "", "m", "128000", None))
 
@@ -438,6 +439,7 @@ def test_activation_warns_when_the_environment_overrides_the_setup(monkeypatch) 
 
     assert cli.provder_manager.provider.model == "m"
     assert "DEFAULT_CUSTOM_MODEL in the environment" in output.getvalue()
+    assert "LLM_PROVIDER in the environment" not in output.getvalue()
 
 
 @pytest.mark.parametrize(

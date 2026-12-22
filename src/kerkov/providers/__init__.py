@@ -59,16 +59,8 @@ def list_providers() -> list[str]:
 def create_initial_provider(
     config: ConfigManager,
     credentials: Optional[CredentialManager] = None,
-) -> BaseLLMProvider:
-    """
-    Create an LLM provider instance based on configuration.
-
-    Args:
-        config: Loaded application configuration
-
-    Returns:
-        Initialized provider instance
-    """
+) -> Optional[BaseLLMProvider]:
+    """Create the configured provider, or return None for an unknown name."""
     provider_name = config.llm_provider.strip().lower()
     logger.info(f"Creating initial provider: '{provider_name}'")
     return _create_provider(config, provider_name, credentials)
@@ -108,7 +100,7 @@ def _create_provider(
             model=config.default_gemini_model,
         )
 
-    if provider_name in ("ollama"):
+    if provider_name == "ollama":
         if not config.ollama_base:
             logger.error("OLLAMA_BASE not found in .env file")
             raise ValueError("OLLAMA_BASE not found in .env file")

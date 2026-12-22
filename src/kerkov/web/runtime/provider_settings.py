@@ -139,11 +139,17 @@ def _ollama_endpoint(value: Any) -> tuple[str, str, int, str]:
 
 
 def _environment_warning(values: dict[str, str]) -> Optional[str]:
-    if any(os.environ.get(name) not in (None, value) for name, value in values.items()):
-        return (
-            "Saved preferences are overridden by environment settings when Kerkov "
-            "starts again. Update those settings to use this saved preference."
-        )
+    for name, value in values.items():
+        override = os.environ.get(name)
+        if override is None:
+            continue
+        if name == "LLM_PROVIDER":
+            override = configured_provider_id(override)
+        if override != value:
+            return (
+                "Saved preferences are overridden by environment settings when Kerkov "
+                "starts again. Update those settings to use this saved preference."
+            )
     return None
 
 
@@ -581,8 +587,9 @@ class WebProviderSettings:
         spec = credential_spec(
             provider_id, self.session.config.model_copy(update=result.settings)
         )
+        credential = result.credential
         saved = None
-        if spec is not None and result.credential:
+        if spec is not None and credential:
 
             def commit_credential() -> Optional[CredentialSaveResult]:
                 should_save = api_key is not None or (
@@ -590,9 +597,7 @@ class WebProviderSettings:
                 )
                 if not should_save or self.session._closed:
                     return None
-                return self.session.credentials.save(
-                    spec, result.credential, persist=persist
-                )
+                return self.session.credentials.save(spec, credential, persist=persist)
 
             saved = await self.commit_worker(commit_credential)
         if self.session._closed:
@@ -601,11 +606,9 @@ class WebProviderSettings:
             payload["persisted"] = saved.persisted
             if saved.storage:
                 payload["storage"] = credential_storage_description(saved.storage)
-            warning = saved.warning or (
-                _environment_warning({spec.env_var: result.credential})
-                if saved.persisted
-                else None
-            )
+            warning = saved.warning
+            if not warning and saved.persisted and spec is not None and credential:
+                warning = _environment_warning({spec.env_var: credential})
             if warning:
                 _add_warning(payload, warning)
         settings = result.settings

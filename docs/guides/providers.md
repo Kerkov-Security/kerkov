@@ -32,6 +32,11 @@ console's **Manage providers** panel recognize the aliases in the table.
 For example, `LLM_PROVIDER=openai-compatible` selects **Custom** and uses
 `DEFAULT_CUSTOM_MODEL` as its default model.
 
+When you save a provider, the terminal and web console warn if `LLM_PROVIDER`
+would change your selection on restart. Use the full name or a listed alias.
+For example, `openai-compatible` and `custom` are equivalent, and `llama`
+is an unknown provider. Model IDs remain case-sensitive.
+
 Selecting **codex** starts browser
 sign-in when it's needed; the resulting tokens are stored under
 `CODEX_STATE_PATH` and refreshed automatically.
