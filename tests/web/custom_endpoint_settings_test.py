@@ -45,6 +45,7 @@ class _Server:
 
     def __init__(self) -> None:
         self.catalog: Optional[dict[str, Any]] = None
+        self.catalog_error: Optional[httpx.Response | httpx.TimeoutException] = None
         self.key: Optional[str] = None
         self.completion: Callable[[], httpx.Response] = lambda: httpx.Response(
             200, json=_COMPLETION
@@ -57,6 +58,10 @@ class _Server:
         if self.key is not None and sent != f"Bearer {self.key}":
             return httpx.Response(401, json={"error": {"message": f"bad {sent}"}})
         if request.url.path.endswith("/models"):
+            if isinstance(self.catalog_error, httpx.TimeoutException):
+                raise self.catalog_error
+            if self.catalog_error is not None:
+                return self.catalog_error
             if self.catalog is None:
                 return httpx.Response(404)
             return httpx.Response(200, json=self.catalog)
@@ -134,6 +139,117 @@ async def test_setup_without_a_catalog_saves_selects_and_labels_the_endpoint(
     assert await session.provider.get_max_context_tokens() == 200_000
     assert session.provider.caches_prompt_prefix is True
     assert "sk-private" not in str([event, settings, listed, switched])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure, cause",
+    [
+        (httpx.Response(500, text="private body"), "HTTP 500"),
+        (httpx.Response(401, text="private body"), "HTTP 401"),
+        (httpx.Response(200, text="private body"), "unreadable model list"),
+        (httpx.ReadTimeout("private body"), "timed out"),
+    ],
+)
+async def test_custom_picker_checks_typed_model_when_catalog_fails(
+    session: WebKerkovSession,
+    server: _Server,
+    failure: httpx.Response | httpx.TimeoutException,
+    cause: str,
+) -> None:
+    await request(session, "configure", **_SETUP, context_tokens=8_000, persist=False)
+    original = session.provider
+    server.catalog_error = failure
+    server.requests.clear()
+
+    listing = await request(session, "models", provider="custom")
+
+    assert listing["type"] == "provider.models"
+    assert listing["payload"]["models"] == ["model-a"]
+    assert listing["payload"]["selected_model"] == "model-a"
+    assert cause in listing["payload"]["warning"]
+    assert "private body" not in str(listing)
+    assert session.provider is original
+    assert [r.method for r in server.requests] == ["GET"]
+
+    switched = await request(session, "switch", provider="custom", model="typed-id")
+
+    assert switched["type"] == "provider.changed"
+    assert switched["payload"]["active"]["model"] == "typed-id"
+    assert session.provider is not None
+    assert await session.provider.get_max_context_tokens() == 8_000
+    assert [r.method for r in server.requests] == ["GET", "POST"]
+    checks = [json.loads(r.content) for r in server.requests if r.method == "POST"]
+    assert len(checks) == 1
+    assert checks[0]["model"] == "typed-id"
+    assert checks[0]["messages"] == [{"role": "user", "content": "Hi"}]
+
+
+@pytest.mark.asyncio
+async def test_custom_picker_preserves_active_id_and_refreshes_after_failure(
+    session: WebKerkovSession, server: _Server
+) -> None:
+    await request(session, "configure", **_SETUP, context_tokens=8_000, persist=False)
+    await request(session, "switch", provider="custom", model="typed-id")
+    server.catalog_error = httpx.ReadTimeout("no reply")
+
+    listing = await request(session, "models", provider="custom")
+    assert listing["payload"]["models"] == ["typed-id", "model-a"]
+    assert listing["payload"]["selected_model"] == "typed-id"
+
+    server.catalog_error = None
+    server.catalog = {"data": [{"id": "other", "max_model_len": 4_096}]}
+    refreshed = await request(session, "models", provider="custom")
+    assert "warning" not in refreshed["payload"]
+    assert "other" in refreshed["payload"]["models"]
+    await request(session, "switch", provider="custom", model="other")
+    assert session.provider is not None
+    assert await session.provider.get_max_context_tokens() == 4_096
+
+
+@pytest.mark.asyncio
+async def test_catalog_failure_and_active_model_stay_with_their_endpoint(
+    session: WebKerkovSession, server: _Server
+) -> None:
+    await request(session, "configure", **_SETUP, context_tokens=8_000, persist=False)
+    await request(session, "switch", provider="custom", model="old-id")
+    server.catalog_error = httpx.Response(500)
+    await request(session, "models", provider="custom")
+
+    server.catalog_error = None
+    other = {**_SETUP, "base_url": _OTHER_URL}
+    await request(session, "configure", **other, context_tokens=8_000, persist=False)
+    server.catalog = {"data": [{"id": "new-id", "max_model_len": 2_048}]}
+    await request(session, "switch", provider="custom", model="new-id")
+    assert session.provider is not None
+    assert await session.provider.get_max_context_tokens() == 2_048
+
+    await request(session, "configure", **_SETUP, context_tokens=8_000, persist=False)
+    server.requests.clear()
+    server.catalog_error = httpx.Response(500)
+    listing = await request(session, "models", provider="custom")
+
+    assert listing["payload"]["models"] == ["model-a"]
+    assert listing["payload"]["selected_model"] == "model-a"
+    assert [r.method for r in server.requests] == ["GET"]
+
+
+@pytest.mark.asyncio
+async def test_failed_custom_check_after_catalog_error_keeps_current_provider(
+    session: WebKerkovSession, server: _Server
+) -> None:
+    await request(session, "configure", **_SETUP, context_tokens=8_000, persist=False)
+    original = session.provider
+    server.catalog_error = httpx.Response(500)
+    server.completion = lambda: httpx.Response(404, text="private body")
+    server.requests.clear()
+
+    event = await request(session, "switch", provider="custom", model="unknown")
+
+    assert event["type"] == "provider.selection_error"
+    assert "private body" not in str(event)
+    assert session.provider is original
+    assert [r.method for r in server.requests] == ["GET", "POST"]
 
 
 @pytest.mark.asyncio

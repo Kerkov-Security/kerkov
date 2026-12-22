@@ -715,6 +715,45 @@ def test_unlisted_model_can_be_typed_only_for_a_custom_endpoint(
     expect(page.locator(".provider-model-option")).to_have_count(0)
 
 
+@pytest.mark.parametrize("retry", [True, False])
+def test_custom_catalog_warning_allows_retry_and_manual_selection(
+    dashboard: Page,
+    retry: bool,
+) -> None:
+    page = dashboard
+    custom = {**CUSTOM, "configured": True, "any_model": True}
+    catalog(page, providers=[custom], active=None)
+    page.locator("#provider-picker").click()
+    listing = last_request(page, "provider.models")
+    emit(
+        page,
+        "provider.models",
+        {
+            "request_id": listing["request_id"],
+            "provider": "custom",
+            "models": ["model-a"],
+            "selected_model": "model-a",
+            "warning": "Custom returned HTTP 500 for its model list.",
+        },
+    )
+    expect(page.locator("#provider-error")).to_contain_text("HTTP 500")
+    expect(page.locator("#provider-retry")).to_be_visible()
+    if retry:
+        page.locator("#provider-retry").click()
+        assert last_request(page, "provider.models") != listing
+        models(page, ["model-a", "model-b"])
+        expect(page.locator("#provider-error")).to_be_hidden()
+        expect(page.locator("#provider-retry")).to_be_hidden()
+        expect(model_option(page, "model-b")).to_be_visible()
+        assert not sent(page, "provider.switch")
+        return
+    page.locator("#provider-model-search").fill("typed-id")
+    model_option(page, "Use “typed-id”").click()
+    expect(page.locator("#provider-error")).to_be_hidden()
+    page.locator("#provider-apply").click()
+    assert last_request(page, "provider.switch")["model"] == "typed-id"
+
+
 def test_selection_names_a_newly_set_up_endpoint_before_switching(
     dashboard: Page,
 ) -> None:

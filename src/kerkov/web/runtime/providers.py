@@ -107,6 +107,8 @@ class WebProviders:
         self.session = session
         self.switching = False
         self._candidate_lock = threading.Lock()
+        self._custom_catalog_request: Optional[str] = None
+        self._failed_custom_catalog: Optional[str] = None
         self._codex_token_manager: Optional[CodexTokenManager] = None
         self.codex_login = WebCodexLogin(self)
 
@@ -183,7 +185,7 @@ class WebProviders:
                 self.switching = False
             self.session._lock.release()
 
-    def active(self) -> Optional[dict[str, str]]:
+    def active(self) -> Optional[dict[str, Optional[str]]]:
         provider = self.session.provider
         if provider is None:
             return None
@@ -389,11 +391,22 @@ class WebProviders:
             raise ProviderSelectionError("Unsupported provider selection.")
         return candidate
 
-    def _list_models(self, candidate: BaseLLMProvider) -> list[str]:
+    def _list_models(
+        self, candidate: BaseLLMProvider, *, allow_manual_entry: bool = False
+    ) -> tuple[list[str], Optional[str]]:
+        warning = None
         try:
             models = candidate.list_models()
         except ModelCatalogError as exc:
-            raise ProviderSelectionError(str(exc)) from None
+            if not allow_manual_entry or not accepts_any_model(candidate):
+                raise ProviderSelectionError(str(exc)) from None
+            models = [candidate.model]
+            warning = str(exc)
+        return self._checked_models(candidate, models), warning
+
+    def _checked_models(
+        self, candidate: BaseLLMProvider, models: list[str]
+    ) -> list[str]:
         if not isinstance(models, list) or len(models) > MAX_MODEL_COUNT:
             raise ProviderSelectionError("The provider returned an invalid model list.")
         if catalog_exposes_credential(models, candidate.api_key):
@@ -407,21 +420,35 @@ class WebProviders:
             )
         return result
 
-    def _load_models(self, provider_id: str) -> tuple[list[str], str]:
+    def _load_models(
+        self, provider_id: str
+    ) -> tuple[list[str], BaseLLMProvider, Optional[str]]:
         candidate = self._build_candidate(provider_id)
-        return self._list_models(candidate), candidate.model
+        models, warning = self._list_models(candidate, allow_manual_entry=True)
+        return models, candidate, warning
 
     async def _models(self, request_id: str, provider_id: str) -> None:
-        models, default = await asyncio.wait_for(
+        if provider_id == CUSTOM_PROVIDER:
+            self._custom_catalog_request = request_id
+            self._failed_custom_catalog = None
+        models, candidate, warning = await asyncio.wait_for(
             run_provider_worker(self._load_models, provider_id),
             timeout=PROVIDER_REQUEST_TIMEOUT_SECONDS,
         )
+        endpoint = provider_endpoint(candidate)
+        if warning and request_id == self._custom_catalog_request:
+            self._failed_custom_catalog = endpoint
         active = self.active()
-        selected = (
-            active["model"]
-            if active is not None and active["provider"] == provider_id
-            else default
-        )
+        selected = candidate.model
+        if (
+            active is not None
+            and active["provider"] == provider_id
+            and active["endpoint"] == endpoint
+            and self._valid_model_id(active["model"])
+        ):
+            selected = active["model"]
+            if warning and selected not in models:
+                models = self._checked_models(candidate, [selected, *models])
         self._emit(
             "provider.models",
             {
@@ -429,14 +456,25 @@ class WebProviders:
                 "provider": provider_id,
                 "models": models,
                 "selected_model": selected if selected in models else models[0],
+                **({"warning": warning} if warning else {}),
             },
         )
 
-    def _validated_candidate(self, provider_id: str, model: str) -> BaseLLMProvider:
+    def _validated_candidate(
+        self, provider_id: str, model: str, failed_catalog: Optional[str]
+    ) -> BaseLLMProvider:
         candidate = self._build_candidate(provider_id)
         if accepts_any_model(candidate):
             candidate.set_model(model)
-        models = self._list_models(candidate)
+        # Leave the full switch timeout for the model check after a catalog failure.
+        if (
+            failed_catalog is not None
+            and accepts_any_model(candidate)
+            and provider_endpoint(candidate) == failed_catalog
+        ):
+            models = self._checked_models(candidate, [model])
+        else:
+            models, _ = self._list_models(candidate, allow_manual_entry=True)
         if model not in models:
             raise ProviderSelectionError(
                 "That model is unavailable. Refresh the model list and choose again."
@@ -458,7 +496,12 @@ class WebProviders:
         self, provider_id: str, model: str
     ) -> tuple[BaseLLMProvider, int, list[Message] | None]:
         candidate = await asyncio.wait_for(
-            run_provider_worker(self._validated_candidate, provider_id, model),
+            run_provider_worker(
+                self._validated_candidate,
+                provider_id,
+                model,
+                self._failed_custom_catalog,
+            ),
             timeout=PROVIDER_REQUEST_TIMEOUT_SECONDS,
         )
         max_context, max_output = await asyncio.wait_for(
@@ -539,6 +582,8 @@ class WebProviders:
                     session.token_tracker.invalidate_context()
                 session._configure_compactor(max_context)
                 session.provider_manager.set_provider(candidate)
+                if provider_id == CUSTOM_PROVIDER:
+                    self._failed_custom_catalog = None
                 self._emit(
                     "provider.changed",
                     {
