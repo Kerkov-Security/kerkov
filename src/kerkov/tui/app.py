@@ -262,13 +262,16 @@ class KerkovTui(App[int]):
             self.active_prompt.focus_input()
 
     def _apply_sidebar(self, width: Optional[int] = None) -> None:
-        if not self.is_mounted:
+        if not self.screen_stack:
+            return
+        session = self.query_one_optional(SessionView)
+        if session is None or not session.is_mounted:
             return
         # At most one right-hand pane: an open panel takes the sidebar's place.
         visible = sidebar_visible(
             self.sidebar_preference, self.size.width if width is None else width
         )
-        self.session_view.show_sidebar(visible and not self.session_view.panel.is_open)
+        session.show_sidebar(visible and not session.panel.is_open)
 
     def refresh_panes(self) -> None:
         self._apply_sidebar()

@@ -38,8 +38,11 @@ the model's conversation. See [Review local training examples](engagements.md#re
   prompt. They stay on home and do not open the new conversation's transcript.
 - **Session**: the transcript on the left and the sidebar on the right. The
   sidebar shows the engagement, token usage and cost, a ledger summary,
-  services and the workspace. It appears from 110 columns; `ctrl+x b`
-  toggles it, and the choice is saved. When you resume a long conversation,
+  services and the workspace. By default it appears at 110 columns and
+  hides when you resize the terminal below that width. Press `ctrl+x b`
+  to save a fixed choice. To follow the terminal width again, set
+  `TUI_SIDEBAR` to `auto` in `~/.kerkov/settings.json` and restart.
+  When you resume a long conversation,
   `pageup` moves back one screen at a time as older messages load. Press
   `end` from an empty prompt to return to the latest reply.
 - **Agent**: one delegated agent's output. Open it from the activity drawer
