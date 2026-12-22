@@ -754,8 +754,10 @@ def test_custom_catalog_warning_allows_retry_and_manual_selection(
     assert last_request(page, "provider.switch")["model"] == "typed-id"
 
 
+@pytest.mark.parametrize("configured_model", ["my-m", "new-id"])
 def test_selection_names_a_newly_set_up_endpoint_before_switching(
     dashboard: Page,
+    configured_model: str,
 ) -> None:
     page = dashboard
     old = {"label": "Custom (old.example)", "endpoint": "https://old.example/v1"}
@@ -768,14 +770,14 @@ def test_selection_names_a_newly_set_up_endpoint_before_switching(
     settings(page, [*PROVIDERS, {**custom, **old}])
     page.locator("#provider-settings-select").select_option("custom")
     page.locator("#provider-base-url").fill("https://new.example/v1")
-    page.locator("#provider-endpoint-model").fill("my-m")
+    page.locator("#provider-endpoint-model").fill(configured_model)
     page.locator("#provider-save").click()
     result(
         page,
         "configure",
         persisted=True,
         base_url="https://new.example/v1",
-        selected_model="my-m",
+        selected_model=configured_model,
         context_tokens=64000,
         has_key=False,
         label=new["label"],
@@ -790,16 +792,18 @@ def test_selection_names_a_newly_set_up_endpoint_before_switching(
             "active": active,
         },
     )
-    models(page, ["my-m"], selected="my-m")
+    models(page, ["my-m", "new-id"], selected=configured_model)
     page.locator("#provider-settings-back").click()
 
     expect(page.locator("#provider-picker-label")).to_have_text(
         "Custom (old.example) / my-m"
     )
     expect(page.locator("#provider-selection")).to_have_text(
-        "Custom (new.example) / my-m"
+        f"Custom (new.example) / {configured_model}"
     )
     expect(model_option(page, "my-m").locator(".provider-model-active")).to_have_count(
         0
     )
     expect(page.locator("#provider-apply")).to_be_enabled()
+    page.locator("#provider-apply").click()
+    assert last_request(page, "provider.switch")["model"] == configured_model

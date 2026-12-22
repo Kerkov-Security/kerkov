@@ -248,8 +248,7 @@ class ProviderPanel {
       this.modelsRequest = null;
       this.modelProvider = payload.provider;
       this.models = [...new Set((payload.models || []).filter((model) => typeof model === "string" && model))];
-      const initial = this.active?.provider === payload.provider ? this.active.model : payload.selected_model;
-      this.selectedModel = this.models.includes(initial) ? initial : this.models[0] || "";
+      this.selectedModel = this.models.includes(payload.selected_model) ? payload.selected_model : this.models[0] || "";
       this.clearError();
       if (!this.models.length) this.showError("No models were returned for this provider. Your current model is unchanged. Try again.", "models");
       else if (this.acceptsAnyModel && payload.warning) this.showError(`${payload.warning} You can still type a model ID.`, "models");
