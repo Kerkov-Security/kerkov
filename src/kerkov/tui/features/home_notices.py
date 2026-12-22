@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from rich.console import Group
 from textual.widgets import Static
@@ -54,7 +54,7 @@ class HomeNotices(Static):
         self.update(Group(*bodies))
 
 
-def _home_notices(app: "App[object]") -> Optional[HomeNotices]:
+def _home_notices(app: "App[Any]") -> Optional[HomeNotices]:
     store = getattr(app, "store", None)
     return HomeNotices(store) if store is not None else None
 

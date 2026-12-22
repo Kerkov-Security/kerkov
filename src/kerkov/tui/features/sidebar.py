@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from rich.console import Group
 from rich.text import Text
@@ -19,6 +19,9 @@ from kerkov.tui.widgets.sidebar import SIDEBAR_CONTENT_WIDTH
 
 if TYPE_CHECKING:
     from textual.app import App
+    from textual.visual import VisualType
+
+    _SectionBuilder = Callable[[StatusState], Optional[VisualType]]
 
 
 def plural(count: int, noun: str, plural_noun: Optional[str] = None) -> str:
@@ -128,7 +131,7 @@ class SidebarSection(Static):
     }
     """
 
-    def __init__(self, build: Callable[[StatusState], object], key: str) -> None:
+    def __init__(self, build: _SectionBuilder, key: str) -> None:
         super().__init__("", classes=f"sidebar-{key}")
         self._build = build
 
@@ -143,9 +146,9 @@ class SidebarSection(Static):
 
 
 def _section(
-    build: Callable[[StatusState], object], key: str
-) -> Callable[["App[object]"], SidebarSection]:
-    def factory(app: "App[object]") -> SidebarSection:
+    build: _SectionBuilder, key: str
+) -> Callable[["App[Any]"], SidebarSection]:
+    def factory(app: "App[Any]") -> SidebarSection:
         return SidebarSection(build, key)
 
     factory.__name__ = f"sidebar_{key}"

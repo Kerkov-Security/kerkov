@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from textual.widgets import Static
 
@@ -28,7 +28,7 @@ def home_hint_text(leader_key: str) -> str:
     return f"ctrl+p commands · {leader_key} leader · f1 help · ctrl+c quit"
 
 
-def _home_status(app: "App[object]") -> HomeStatusLine:
+def _home_status(app: "App[Any]") -> HomeStatusLine:
     return HomeStatusLine("", markup=False)
 
 
