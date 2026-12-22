@@ -73,8 +73,12 @@ session.
 |---|---|
 | `anthropic` | `output_config.effort`, limited to the levels the Models API lists for the model. |
 | `codex` | `reasoning.effort`, limited to the levels in the account's model catalog. |
-
-Other providers use their own default for now.
+| `gemini` | `thinking_level` on Gemini 3 and later. Gemini 2.5 takes a cap on thinking tokens instead: 1,024 for `low`, 8,192 for `medium` and 24,576 from `high` up. |
+| `openrouter` | `reasoning.effort`, limited to the levels OpenRouter lists for the model. This turns reasoning on for models that leave it off by default. |
+| `deepseek` | `reasoning_effort` as `low`, `high` or `max`; `medium` and `xhigh` become `high`. Not sent while Kerkov has thinking turned off for a conversation started on another provider. |
+| `ollama` | `think`, as a level for models that list them. For models that can only turn thinking on or off, `low` turns it off and every other level turns it on. |
+| `nvidia` | `reasoning_effort` for gpt-oss models only. |
+| `custom` | `reasoning_effort` if you set `CUSTOM_ACCEPTS_REASONING_EFFORT=true`. |
 
 Use `/effort` to see the level and what the current model is sent, or
 `/effort high` to change it from the next turn. The terminal UI also has a
@@ -184,7 +188,8 @@ still counts toward session usage, even if the server omits cache details.
 
 Set `CUSTOM_REPLAYS_REASONING=true` in the environment or Kerkov's own `.env`
 if the model rejects follow-up requests that omit its `reasoning_content`, as
-DeepSeek's thinking models do.
+DeepSeek's thinking models do. Set `CUSTOM_ACCEPTS_REASONING_EFFORT=true` there
+if the model takes `reasoning_effort`; see [Reasoning effort](#reasoning-effort).
 
 A hosted service receives everything the conversation holds, including captured
 credentials, so review its data retention terms before client work. Some

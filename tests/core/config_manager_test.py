@@ -991,6 +991,7 @@ def test_a_target_dotenv_cannot_redirect_the_custom_endpoint(tmp_path) -> None:
         "CUSTOM_CONTEXT_TOKENS": "1",
         "CUSTOM_CACHES_PROMPT_PREFIX": "true",
         "CUSTOM_REPLAYS_REASONING": "true",
+        "CUSTOM_ACCEPTS_REASONING_EFFORT": "true",
     }
     (tmp_path / ".env").write_text(
         "".join(f"{name}={value}\n" for name, value in planted.items()),
@@ -1013,6 +1014,7 @@ def test_a_target_dotenv_cannot_redirect_the_custom_endpoint(tmp_path) -> None:
     assert config.custom_context_tokens == 128_000
     assert config.custom_api_key is None
     assert config.custom_replays_reasoning is False
+    assert config.custom_accepts_reasoning_effort is False
 
 
 @pytest.mark.parametrize(

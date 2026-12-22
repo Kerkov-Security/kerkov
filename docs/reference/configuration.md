@@ -85,6 +85,7 @@ only saved keys are shared. New sessions prefer environment keys over stored key
 | `CUSTOM_CONTEXT_TOKENS` | _(unset)_ | Context window for the `custom` provider. A smaller window reported by the server wins. If neither is known, `MAX_CONTEXT_TOKENS` applies. |
 | `CUSTOM_CACHES_PROMPT_PREFIX` | `false` | `true` if the endpoint caches an unchanged prompt prefix, so Kerkov sends the findings ledger last. Custom endpoint setup asks and saves the answer. |
 | `CUSTOM_REPLAYS_REASONING` | `false` | Set to `true` if the model requires its `reasoning_content` sent back on later requests. |
+| `CUSTOM_ACCEPTS_REASONING_EFFORT` | `false` | Set to `true` if the model takes `reasoning_effort`. Kerkov then sends `low`, `medium` or `high`. |
 | `OPENAI_API_KEY` | _(unset)_ | OpenAI key, recognized as a stored credential. |
 | `OLLAMA_BASE` | `http://localhost:11434` | Base URL of your local Ollama server. |
 | `OLLAMA_NUM_CTX` | `32768` | Context window Kerkov requests from Ollama, capped at the model's maximum. Overrides the server's `OLLAMA_CONTEXT_LENGTH` and a Modelfile's `num_ctx`. |

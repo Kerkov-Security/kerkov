@@ -7,6 +7,7 @@ import httpx
 
 from kerkov.core.knowledge_base.findings_ledger import LEDGER_HEADER
 from kerkov.core.tls import shared_tls_context
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 
 _CACHE_BREAKPOINT = {"type": "ephemeral"}
@@ -90,10 +91,28 @@ def _is_ledger(message: Dict[str, Any]) -> bool:
     return isinstance(content, str) and content.startswith(LEDGER_HEADER)
 
 
+def _efforts_from_metadata(metadata: Dict[str, Any]) -> Tuple[ReasoningEffort, ...]:
+    """Levels the catalog lists for the model; empty if it offers no choice.
+
+    A null list means every level is accepted. A missing one means the model
+    reasons without letting the request choose how much.
+    """
+    reasoning = metadata.get("reasoning")
+    if not isinstance(reasoning, dict) or "supported_efforts" not in reasoning:
+        return ()
+    listed = reasoning["supported_efforts"]
+    if listed is None:
+        return tuple(ReasoningEffort)
+    if not isinstance(listed, list):
+        return ()
+    return tuple(level for level in ReasoningEffort if level.value in listed)
+
+
 class OpenRouterProvider(OpenAICompatibleProvider):
     """Hosted inference through OpenRouter API endpoints."""
 
     api_label = "OpenRouter"
+    effort_field = "reasoning"
 
     def __init__(
         self,
@@ -114,6 +133,19 @@ class OpenRouterProvider(OpenAICompatibleProvider):
         self.app_title = app_title
         self._context_window_cache: Dict[str, Optional[int]] = {}
         self._max_output_cache: Dict[str, Optional[int]] = {}
+        self._effort_cache: Dict[str, Optional[Tuple[ReasoningEffort, ...]]] = {}
+
+    async def _supported_reasoning_efforts(
+        self,
+    ) -> Optional[Tuple[ReasoningEffort, ...]]:
+        if not self._is_hosted_openrouter():
+            return ()
+        if self.model not in self._effort_cache:
+            await self._populate_model_token_caches()
+        return self._effort_cache.get(self.model)
+
+    def _effort_value(self, effort: ReasoningEffort) -> Dict[str, str]:
+        return {"effort": effort.value}
 
     def _adjust_payload(self, payload: Dict[str, Any]) -> None:
         # A custom OPENROUTER_BASE_URL may be any OpenAI-compatible server,
@@ -222,14 +254,17 @@ class OpenRouterProvider(OpenAICompatibleProvider):
 
     async def _populate_model_token_caches(self) -> None:
         context_window: Optional[int] = None
+        efforts: Optional[Tuple[ReasoningEffort, ...]] = None
         try:
             metadata = await self._fetch_model_metadata()
             context_window, _ = self._extract_model_token_limits(metadata)
+            efforts = _efforts_from_metadata(metadata)
         except Exception as exc:
             self.logger.warning(
                 f"Failed to retrieve OpenRouter model token limits: {exc}"
             )
         self._context_window_cache[self.model] = context_window
+        self._effort_cache[self.model] = efforts
         # Avoid sending OpenRouter's largest provider cap as per-turn
         # max_tokens.
         self._max_output_cache[self.model] = None

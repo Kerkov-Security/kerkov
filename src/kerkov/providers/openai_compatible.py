@@ -6,6 +6,7 @@ from typing import (
     Any,
     Callable,
     ClassVar,
+    Collection,
     Dict,
     List,
     Mapping,
@@ -16,7 +17,7 @@ import httpx
 
 from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
-from kerkov.models.reasoning_effort import ReasoningEffort
+from kerkov.models.reasoning_effort import COMMON_EFFORTS, ReasoningEffort
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.providers.model_catalog import (
     ModelCatalogError,
@@ -69,6 +70,10 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     declared_name: Optional[str] = None
     # The operator's cap on the context window, if one is configured.
     context_tokens: Optional[int] = None
+    # Request field that carries the reasoning effort.
+    effort_field: ClassVar[str] = "reasoning_effort"
+    # Whether the model is known to take `reasoning_effort`.
+    accepts_reasoning_effort: bool = False
     # Whether the endpoint is unknown, so `/models` and token usage may be absent.
     unverified_endpoint: bool = False
 
@@ -83,6 +88,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         context_tokens: Optional[int] = None,
         caches_prompt_prefix: Optional[bool] = None,
         replays_reasoning: Optional[bool] = None,
+        accepts_reasoning_effort: Optional[bool] = None,
         unverified_endpoint: Optional[bool] = None,
     ) -> None:
         super().__init__(api_key=api_key, model=model)
@@ -93,6 +99,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             "context_tokens": context_tokens,
             "caches_prompt_prefix": caches_prompt_prefix,
             "replays_reasoning": replays_reasoning,
+            "accepts_reasoning_effort": accepts_reasoning_effort,
             "unverified_endpoint": unverified_endpoint,
         }
         for name, value in overrides.items():
@@ -162,6 +169,9 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             payload["tool_choice"] = "auto"
         if streaming and self._accepts_stream_options:
             payload["stream_options"] = {"include_usage": True}
+        effort = await self.resolve_reasoning_effort(reasoning_effort)
+        if effort is not None:
+            payload[self.effort_field] = self._effort_value(effort)
         self._adjust_payload(payload)
 
         async with httpx.AsyncClient(
@@ -174,6 +184,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 data = await self._stream_completion(client, payload, on_delta)
             else:
                 response = await client.post("/chat/completions", json=payload)
+                if self._drops_refused_effort(response, payload):
+                    response = await client.post("/chat/completions", json=payload)
                 self._raise_for_status(response)
                 data = response.json()
 
@@ -186,25 +198,56 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         on_delta: Optional[Callable[[str], None]],
     ) -> Dict[str, Any]:
         async with client.stream("POST", "/chat/completions", json=payload) as response:
-            if not await self._rejects_stream_options(response, payload):
-                await self._raise_for_stream_status(response)
+            if response.status_code >= 400:
+                await response.aread()
+            if not (
+                self._drops_refused_stream_options(response, payload)
+                or self._drops_refused_effort(response, payload)
+            ):
+                self._raise_for_status(response)
                 return await reconstruct_openai_stream(response.aiter_lines(), on_delta)
+        return await self._stream_completion(client, payload, on_delta)
+
+    def _drops_refused_stream_options(
+        self, response: httpx.Response, payload: Dict[str, Any]
+    ) -> bool:
+        """Remove the usage option from `payload` if an older server refused it."""
+        if (
+            "stream_options" not in payload
+            or response.status_code not in (400, 422)
+            or not (
+                "stream_options" in response.text or "include_usage" in response.text
+            )
+        ):
+            return False
         self.logger.warning(
             "%s rejects stream_options; streaming without token usage.", self.api_label
         )
         self._accepts_stream_options = False
         self._reports_prompt_tokens = False
         del payload["stream_options"]
-        return await self._stream_completion(client, payload, on_delta)
+        return True
 
-    async def _rejects_stream_options(
+    def _drops_refused_effort(
         self, response: httpx.Response, payload: Dict[str, Any]
     ) -> bool:
-        """Whether an older server refused the request for its usage option."""
-        if "stream_options" not in payload or response.status_code not in (400, 422):
+        """Remove the effort field from `payload` if the API refused it."""
+        if self.effort_field not in payload or response.status_code not in (400, 422):
             return False
-        await response.aread()
-        return "stream_options" in response.text or "include_usage" in response.text
+        detail = response.text.lower()
+        if "effort" not in detail and self.effort_field not in detail:
+            return False
+        self._remember_effort_rejection()
+        del payload[self.effort_field]
+        return True
+
+    async def _supported_reasoning_efforts(
+        self,
+    ) -> Optional[Collection[ReasoningEffort]]:
+        return COMMON_EFFORTS if self.accepts_reasoning_effort else ()
+
+    def _effort_value(self, effort: ReasoningEffort) -> Any:
+        return effort.value
 
     def validate_connection(self) -> bool:
         """Check the endpoint and key without requiring an inference call."""
@@ -576,12 +619,6 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 )
             )
         return parsed
-
-    async def _raise_for_stream_status(self, response: httpx.Response) -> None:
-        """Read the body of a failed streaming response, then raise as usual."""
-        if response.status_code >= 400:
-            await response.aread()
-            self._raise_for_status(response)
 
     @classmethod
     def _raise_for_status(cls, response: httpx.Response) -> None:
