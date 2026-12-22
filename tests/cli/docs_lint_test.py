@@ -1,10 +1,27 @@
 """The published CLI reference follows the argument parser."""
 
 import argparse
+from unittest.mock import MagicMock
 
 import pytest
 
 from scripts import docs_lint
+
+
+def test_instantiate_supplies_required_arguments_and_preserves_defaults() -> None:
+    class Example:
+        def __init__(
+            self, required: object, /, default: str = "kept", *, option: object
+        ) -> None:
+            self.required = required
+            self.default = default
+            self.option = option
+
+    instance = docs_lint._instantiate(Example)
+
+    assert isinstance(instance.required, MagicMock)
+    assert isinstance(instance.option, MagicMock)
+    assert instance.default == "kept"
 
 
 def test_cli_options_match_published_reference() -> None:

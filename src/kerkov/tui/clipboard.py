@@ -28,19 +28,18 @@ _OPEN_ATTEMPTS = 5
 _OPEN_RETRY_SECONDS = 0.01
 
 
-def copy_text(app: "App[object]", text: str) -> bool:
+def copy_text(app: "App[Any]", text: str) -> bool:
     """Copy `text`; True when a native clipboard also took it."""
     app.copy_to_clipboard(text)
-    if sys.platform != "win32":
-        return False
-    try:
-        return _windows_copy(text)
-    except Exception as exc:
-        logger.warning(f"Windows clipboard copy failed: {exc}")
-        return False
+    if sys.platform == "win32":
+        try:
+            return _windows_copy(text)
+        except Exception as exc:
+            logger.warning(f"Windows clipboard copy failed: {exc}")
+    return False
 
 
-def paste_text(app: "App[object]") -> str:
+def paste_text(app: "App[Any]") -> str:
     """The system clipboard's text where it can be read, else the app's own.
 
     Where the terminal pastes itself (bracketed paste), `ctrl+v` never reaches
@@ -63,6 +62,8 @@ def _libraries() -> tuple[Any, Any]:
     import ctypes
     from ctypes import wintypes
 
+    if not hasattr(ctypes, "WinDLL"):
+        raise OSError("The Windows clipboard requires WinDLL")
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     user32.CreateWindowExW.restype = wintypes.HWND

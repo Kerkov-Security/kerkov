@@ -396,17 +396,16 @@ class KerkovTui(App[int]):
         self.notify(f"Approval mode: {mode.value}", timeout=3)
 
     async def confirm_yolo(self) -> bool:
-        return bool(
-            await self.dialogs.open(
-                ConfirmDialog(
-                    "Turn off tool approvals?",
-                    "YOLO runs every tool call without asking, including commands "
-                    "against targets, for the rest of this session.",
-                    confirm_label="Enable YOLO",
-                    danger=True,
-                )
+        confirmed = await self.dialogs.open(
+            ConfirmDialog(
+                "Turn off tool approvals?",
+                "YOLO runs every tool call without asking, including commands "
+                "against targets, for the rest of this session.",
+                confirm_label="Enable YOLO",
+                danger=True,
             )
         )
+        return bool(confirmed)
 
     @property
     def starting(self) -> bool:

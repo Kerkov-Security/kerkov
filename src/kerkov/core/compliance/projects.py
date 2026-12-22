@@ -20,7 +20,7 @@ from typing import Any, Callable, TypeVar
 from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 from kerkov.core.automation.profiles import read_document
 from kerkov.core.compliance.cinc_runtime import (

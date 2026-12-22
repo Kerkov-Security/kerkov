@@ -11,7 +11,7 @@ import shutil
 import struct
 import tarfile
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import cache
@@ -20,7 +20,7 @@ from typing import IO, Any, TypeVar
 from zoneinfo import available_timezones
 
 import httpx
-import yaml  # type: ignore[import-untyped]
+import yaml
 from bs4 import BeautifulSoup
 
 from kerkov.core.lab_catalog import fetch_catalog
@@ -86,15 +86,14 @@ def _tcp_ports(service: dict[str, object]) -> tuple[int, ...]:
 class _ComposeLoader(yaml.SafeLoader):
     def construct_mapping(
         self, node: yaml.MappingNode, deep: bool = False
-    ) -> dict[str, object]:
+    ) -> dict[Hashable, object]:
         # SafeLoader otherwise merges mappings and silently keeps the last TZ.
         keys = {
             key.value for key, _ in node.value if key.tag == "tag:yaml.org,2002:str"
         }
         if len(keys) != len(node.value):
             raise yaml.YAMLError
-        mapping: dict[str, object] = super().construct_mapping(node, deep=deep)
-        return mapping
+        return super().construct_mapping(node, deep=deep)
 
 
 @cache

@@ -125,8 +125,7 @@ def _page_text(page: str) -> str:
 def _instantiate(cls: type) -> Any:
     """Build a tool with stand-ins, to read the name it registers under."""
 
-    signature = inspect.signature(cls.__init__)
-    parameters = list(signature.parameters.values())[1:]
+    parameters = inspect.signature(cls).parameters.values()
     args = [
         MagicMock()
         for p in parameters
