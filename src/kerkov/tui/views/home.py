@@ -296,6 +296,7 @@ class HomeView(Vertical):
     HomeView {{
         align: center middle;
         height: 1fr;
+        overflow-y: auto;
         layers: base splash;
     }}
     HomeView #home-column {{
@@ -373,6 +374,9 @@ class HomeView(Vertical):
 
     def on_mount(self) -> None:
         self._fit(self.app.size)
+        # Suggestions, wrapped input and recent conversations can grow the
+        # column without resizing the terminal.
+        self.watch(self, "virtual_size", self._reveal_prompt)
         store = getattr(self.app, "store", None)
         if store is not None:
             self._unsubscribe = store.subscribe(self._on_store_event)
@@ -384,6 +388,13 @@ class HomeView(Vertical):
 
     def on_resize(self, event: events.Resize) -> None:
         self._fit(self.app.size)
+        self._reveal_prompt()
+
+    def _reveal_prompt(self) -> None:
+        if self.max_scroll_y and self.prompt.has_focus_within:
+            prompt = self.prompt
+            target = prompt if prompt.size.height <= self.size.height else prompt.input
+            self.scroll_to_widget(target, animate=False)
 
     def on_show(self) -> None:
         self.load_recent()
@@ -394,6 +405,8 @@ class HomeView(Vertical):
         self.set_class(
             width < PORTRAIT_MIN_WIDTH or height < PORTRAIT_MIN_HEIGHT, "-no-portrait"
         )
+        if height < SHORT_HEIGHT and self.recent.options.has_focus:
+            self.prompt.focus_input()
         self.set_class(height < SHORT_HEIGHT, "-short")
         self.set_class(height < TINY_HEIGHT or width < TINY_WIDTH, "-tiny")
 
@@ -422,6 +435,7 @@ class HomeView(Vertical):
     def on_prompt_box_changed(self, event: PromptBox.Changed) -> None:
         if event.text:
             self.dismiss_splash()
+        self._reveal_prompt()
 
     def _splash_finished(self) -> None:
         # A resume may already have left home; focus follows the active view.

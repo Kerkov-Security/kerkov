@@ -33,9 +33,12 @@ the model's conversation. See [Review local training examples](engagements.md#re
   top goes back). The circuit line in the active mode's colour is lit; the
   other two are dimmed. Below 100 columns or 30 rows the portrait is hidden;
   very short terminals also hide the recent list and the MCP line, and below 18
-  rows or 50 columns the logo goes too. Startup warnings, such as a provider
-  that could not be reached or an MCP server that failed, show under the
-  prompt. They stay on home and do not open the new conversation's transcript.
+  rows or 50 columns the logo goes too. If resizing hides the list while
+  you're using it, focus returns to the prompt. Home scrolls to keep the
+  prompt visible as you type or open command suggestions. Startup warnings,
+  such as a provider that could not be reached or an MCP server that failed,
+  show under the prompt. They stay on home and do not open the new
+  conversation's transcript.
 - **Session**: the transcript on the left and the sidebar on the right. The
   sidebar shows the engagement, token usage and cost, a ledger summary,
   services and the workspace. By default it appears at 110 columns and

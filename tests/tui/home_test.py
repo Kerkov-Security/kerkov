@@ -202,6 +202,51 @@ class HomeLayoutTest(unittest.TestCase):
 
         _run_app(body, size=(60, 16))
 
+    def test_slash_suggestions_keep_the_input_visible_with_recent_conversations(
+        self,
+    ) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            home = app.query_one(HomeView)
+            home.recent.show([_create_mock_info(f"e{i}") for i in range(5)])
+            await pilot.pause()
+            await pilot.press("/")
+            await pilot.pause()
+            self.assertTrue(home.prompt.suggestions_visible)
+            self.assertIn(home.prompt.region, home.region)
+            await pilot.resize_terminal(80, 10)
+            await pilot.pause()
+            self.assertIn(home.prompt.region, home.region)
+            await pilot.resize_terminal(80, 8)
+            await pilot.pause()
+            self.assertIn(home.prompt.input.region, home.region)
+            await pilot.press("down", "tab")
+            self.assertFalse(home.prompt.suggestions_visible)
+            self.assertIn(home.prompt.input.region, home.region)
+
+        _run_app(body, size=(80, 24))
+
+    def test_multiline_draft_stays_visible_when_recent_conversations_arrive(
+        self,
+    ) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            home = app.query_one(HomeView)
+            draft = "\n".join(f"line {i}" for i in range(10))
+            home.prompt.text = draft
+            await pilot.pause()
+            home.recent.show([_create_mock_info(f"e{i}") for i in range(5)])
+            await pilot.pause()
+            self.assertIn(home.prompt.input.region, home.region)
+            await pilot.press("down")
+            self.assertIs(app.focused, home.recent.options)
+            await pilot.resize_terminal(80, 18)
+            await pilot.pause()
+            self.assertIs(app.focused, home.prompt.input)
+            self.assertIn(home.prompt.input.region, home.region)
+            await pilot.press("x")
+            self.assertEqual(home.prompt.text, draft + "x")
+
+        _run_app(body, size=(80, 24))
+
     def test_short_terminals_keep_the_briefing_to_three_lines(self):
         heights: dict[tuple[int, int], int] = {}
         summary = EngagementSummary(services=(("mcp", "1/1 connected · 2 tools"),))
