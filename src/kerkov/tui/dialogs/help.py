@@ -39,17 +39,17 @@ class _HelpTable(Table):
 
     def add_group(self, name: str) -> None:
         self.add_row(Text(name, style="bold"), "", "", "")
-        self.compact.append(name + "\n", style="bold")
+        self.compact.append(name + "\n", style="bold underline")
 
     def add_command(self, title: str, key: str, leader: str, command_id: str) -> None:
         self.add_row(Text(f"  {title}"), key, leader, command_id)
         self._key_width = max(self._key_width, cell_len(key))
         self._leader_width = max(self._leader_width, cell_len(leader))
         self._id_width = max(self._id_width, cell_len(command_id))
-        self.compact.append(title + "\n")
+        self.compact.append(f"  {title}\n")
         if shortcuts := " · ".join(filter(None, (key, leader))):
-            self.compact.append(shortcuts + "\n", style="bold")
-        self.compact.append(command_id + "\n", style="dim")
+            self.compact.append(f"  {shortcuts}\n", style="bold")
+        self.compact.append(f"  {command_id}\n", style="dim")
 
     def __rich_console__(
         self, console: Console, options: ConsoleOptions

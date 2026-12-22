@@ -166,14 +166,15 @@ class ScrollableDialogTest(unittest.TestCase):
                 show_launch_notice=False,
                 key_overrides='{"help.show":"f2, f9", "leader":"ctrl+g"}',
             )
-            async with app.run_test(size=(120, 40)) as pilot:
+            async with app.run_test(size=(40, 9)) as pilot:
                 await pilot.press("f2")
                 dialog = app.screen
                 body = dialog.query_one(VerticalScroll)
                 content = body.query_one(Static)
                 frame = dialog.query_one(".dialog-frame")
-                for width, height in ((120, 40), (60, 20), (40, 9), (32, 8), (120, 40)):
-                    await pilot.resize_terminal(width, height)
+                for width, height in ((40, 9), (120, 40), (60, 20), (32, 8), (120, 40)):
+                    if (width, height) != app.size:
+                        await pilot.resize_terminal(width, height)
                     await pilot.pause()
                     lines = [
                         content.render_line(y).text for y in range(content.size.height)
