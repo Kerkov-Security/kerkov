@@ -53,6 +53,10 @@ the model's conversation. See [Review local training examples](engagements.md#re
   goes back. Your draft in the main conversation keeps its selection,
   cursor position and undo history while you look at an agent.
 
+On a narrow home screen, the footer hides whole shortcuts to keep Help
+visible. In a short leader menu, use `pageup` and `pagedown` to scroll to
+the other commands. A custom leader shortcut on either key takes precedence.
+
 The prompt bar takes the colour of the mode (RED, PURPLE, BLUE). The line
 under it shows the turn state on the left; on the right it shows running
 agents and processes, context use, cost and `ctrl+p commands`. On a narrow

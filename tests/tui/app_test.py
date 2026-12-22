@@ -523,6 +523,62 @@ class DialogBackdropTest(unittest.TestCase):
 
 
 class LeaderHintTest(unittest.TestCase):
+    def test_short_menu_pages_to_last_command_without_typing(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.active_prompt.text = "draft"
+            await pilot.press("ctrl+x")
+            frame = app.screen.query_one(".dialog-frame")
+            self.assertGreater(frame.max_scroll_y, 0)
+            await pilot.press("pagedown")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, LeaderDialog)
+            self.assertEqual(frame.scroll_y, frame.max_scroll_y)
+            await pilot.press("pageup")
+            await pilot.pause()
+            self.assertEqual(frame.scroll_y, 0)
+            await pilot.press("pagedown", "escape")
+            self.assertEqual(app.active_prompt.text, "draft")
+            self.assertIs(app.focused, app.active_prompt.input)
+
+        _run(_create_mock_app(), body, size=(32, 10))
+
+    def test_assigned_page_key_still_selects_a_command(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.press("ctrl+x", "pagedown")
+            self.assertIsInstance(app.screen, HelpDialog)
+
+        app = _create_mock_app(key_overrides='{"help.show":"<leader> pagedown"}')
+        _run(app, body, size=(32, 10))
+
+    def test_footer_displays_only_whole_shortcuts_as_width_changes(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            line = app.query_one(HomeStatusLine)
+            for width in (54, 40, 28, 20, 10, 80):
+                await pilot.resize_terminal(width, 20)
+                await pilot.pause()
+                labels = str(line.render())
+                self.assertLessEqual(cell_len(labels), line.size.width)
+                self.assertIn("f2 help", labels)
+                for label in labels.split(" · "):
+                    self.assertIn(
+                        label,
+                        ("ctrl+p commands", "ctrl+x leader", "f2 help", "ctrl+c quit"),
+                    )
+            self.assertEqual(
+                labels, "ctrl+p commands · ctrl+x leader · f2 help · ctrl+c quit"
+            )
+
+        _run(_create_mock_app(key_overrides='{"help.show":"f2"}'), body)
+
+    def test_long_help_key_leaves_room_for_other_hints(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.pause()
+            footer = str(app.query_one(HomeStatusLine).render())
+            self.assertEqual(footer, "ctrl+p commands")
+
+        app = _create_mock_app(key_overrides='{"help.show":"ctrl+shift+f12"}')
+        _run(app, body, size=(16, 18))
+
     def test_chords_reflow_when_the_terminal_resizes(self) -> None:
         async def body(app: KerkovTui, pilot: Any) -> None:
             await pilot.press("ctrl+x")

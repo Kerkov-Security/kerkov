@@ -6,7 +6,7 @@ from rich.cells import cell_len, set_cell_size
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
-from textual.containers import Vertical
+from textual.containers import VerticalScroll
 from textual.widgets import Static
 
 from kerkov.tui.dialogs.help import key_label
@@ -42,6 +42,8 @@ class LeaderDialog(Dialog[str]):
     key from being typed into the input.
     """
 
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (32, "-wide")]
+
     DEFAULT_CSS = """
     /* Centred: toasts stack at the bottom right and would cover it there. */
     LeaderDialog {
@@ -53,6 +55,10 @@ class LeaderDialog(Dialog[str]):
         max-width: 90%;
         max-height: 100%;
         padding: 0 2;
+        scrollbar-size-vertical: 1;
+    }
+    LeaderDialog.-narrow > .dialog-frame {
+        padding: 0 1;
     }
     LeaderDialog .dialog-frame > Static {
         width: auto;
@@ -69,12 +75,12 @@ class LeaderDialog(Dialog[str]):
         entries = [
             (key, command.title.lower()) for key, command in self._leader_map.entries()
         ]
-        # Allow for the frame's left border and two cells of padding on each side.
+        # Allow for the left border and the widest frame padding.
         width = int(columns * LEADER_WIDTH_SHARE) - 5
         return leader_hint(key_label(self._leader_key), entries, width)
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog-frame"):
+        with VerticalScroll(classes="dialog-frame", can_focus=False):
             yield Static(self._hint(self.app.size.width))
 
     def on_resize(self, event: events.Resize) -> None:
@@ -89,6 +95,14 @@ class LeaderDialog(Dialog[str]):
             self.dismiss(None)
             return
         command = self._leader_map.resolve(event.key)
+        if command is None and event.key in ("pageup", "pagedown"):
+            frame = self.query_one(VerticalScroll)
+            if frame.max_scroll_y:
+                if event.key == "pageup":
+                    frame.scroll_page_up(animate=False)
+                else:
+                    frame.scroll_page_down(animate=False)
+                return
         if command is None:
             self.app.bell()
         self.dismiss(command.id if command else None)
