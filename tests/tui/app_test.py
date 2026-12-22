@@ -14,9 +14,11 @@ from kerkov.core.session.modes import ModeType
 from kerkov.tui.app import HIDE_CURSOR, SIDEBAR_SETTING, KerkovTui
 from kerkov.tui.dialogs.help import HelpDialog, help_table
 from kerkov.tui.dialogs.leader import LeaderDialog, leader_hint
+from kerkov.tui.features.status import HomeStatusLine
 from kerkov.tui.keymap import CommandRegistry, LeaderMap, builtin_commands
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import mode_accent
+from kerkov.tui.views.home import Briefing
 from kerkov.tui.widgets.prompt import PromptBox
 
 
@@ -349,6 +351,68 @@ class KeysTest(unittest.TestCase):
         app.notify = notify  # type: ignore[method-assign]
         _run(app, body)
         self.assertIn("nope: no such command.", notify.call_args.args[0])
+
+    def test_shortcut_hints_follow_the_active_keys(self) -> None:
+        overrides = (
+            '{"palette.open":"f4", "help.show":"f2", "approval.cycle":"f6", '
+            '"leader":"ctrl+g", "prompt.clear_or_quit":"f7", "turn.interrupt":"f8"}'
+        )
+
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            self.assertEqual(
+                str(app.query_one(HomeStatusLine).render()),
+                "f4 commands · ctrl+g leader · f2 help · f7 quit",
+            )
+            self.assertIn("f6 to cycle", str(app.query_one(Briefing).render()))
+            await pilot.press("f2")
+            self.assertIsInstance(app.screen, HelpDialog)
+            self.assertIn(
+                "f4 searches", str(app.screen.query_one(".dialog-hint").render())
+            )
+            await pilot.press("escape", "f4")
+            self.assertEqual(len(app.screen_stack), 2)
+            await pilot.press("escape")
+            app.show_view("session")
+            app.status = app.status.with_changes(busy=True)
+            await pilot.pause()
+            self.assertIn("f4 commands", str(app.query_one(".status-right").render()))
+            self.assertIn("f8 interrupt", str(app.query_one(".status-left").render()))
+            app.status = app.status.with_changes(interrupt_armed=True)
+            await pilot.pause()
+            self.assertIn("f8 again", str(app.query_one(".status-left").render()))
+
+        _run(_create_mock_app(key_overrides=overrides), body)
+
+    def test_reassigned_key_no_longer_advertises_the_displaced_command(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            footer = str(app.query_one(HomeStatusLine).render())
+            self.assertIn("ctrl+p help", footer)
+            self.assertNotIn("ctrl+p commands", footer)
+            await pilot.press("ctrl+p")
+            self.assertIsInstance(app.screen, HelpDialog)
+            self.assertEqual(
+                str(app.screen.query_one(".dialog-hint").render()), "esc close"
+            )
+
+        _run(_create_mock_app(key_overrides='{"help.show":"ctrl+p"}'), body)
+
+    def test_multiple_shortcuts_are_formatted_like_the_keys_you_press(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            footer = str(app.query_one(HomeStatusLine).render())
+            self.assertIn("? help", footer)
+            self.assertIn("ctrl+g leader", footer)
+            await pilot.press("question_mark")
+            self.assertIsInstance(app.screen, HelpDialog)
+            table = app.screen._table
+            self.assertIn("?, f9", table.columns[1]._cells)
+            self.assertIn("ctrl+g h", table.columns[2]._cells)
+            await pilot.press("escape", "f9")
+            self.assertIsInstance(app.screen, HelpDialog)
+            await pilot.press("escape", "ctrl+x", "h")
+            self.assertIsInstance(app.screen, HelpDialog)
+
+        keys = '{"help.show":"question_mark, f9", "leader":"ctrl+g, ctrl+x"}'
+        _run(_create_mock_app(key_overrides=keys), body)
 
 
 class DialogBackdropTest(unittest.TestCase):

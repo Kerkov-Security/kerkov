@@ -128,8 +128,12 @@ completes, `↑`/`↓` move and `esc` closes. A space, newline or pasted tab aft
 the command name closes suggestions so `enter` sends the full command and its
 arguments.
 
-Rebind keys with `TUI_KEYBINDINGS`; see the
-[configuration reference](../reference/configuration.md#interface-selection).
+The table shows the default keys. To change them, set
+[`TUI_KEYBINDINGS`](../reference/configuration.md#interface-selection)
+and restart. The home screen, status line and help dialog show your
+configured shortcuts. If you assign several keys to an action, hints show
+the first one. Help lists all direct alternatives and shows chords with the
+first leader key. Dialog controls such as `esc` to close stay the same.
 
 ## Approvals
 
