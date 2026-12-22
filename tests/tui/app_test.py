@@ -177,6 +177,23 @@ class SidebarTest(unittest.TestCase):
             "auto",
         )
 
+    def test_sidebar_follows_a_resize_while_help_is_open(self) -> None:
+        async def body(app, pilot):
+            app.show_view("session")
+            sidebar = app.session_view.sidebar
+            for width, expected in ((90, False), (140, True)):
+                await pilot.press("f1")
+                await pilot.pause()
+                self.assertIsInstance(app.screen, HelpDialog)
+                await pilot.resize_terminal(width, 30)
+                await pilot.pause()
+                await pilot.press("escape")
+                await pilot.pause()
+                self.assertNotIsInstance(app.screen, HelpDialog)
+                self.assertEqual(sidebar.display, expected)
+
+        _run(_create_mock_app(), body)
+
     def test_auto_follows_each_resize_not_the_one_before(self):
         async def body(app, pilot):
             app.show_view("session")

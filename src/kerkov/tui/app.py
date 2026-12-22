@@ -264,7 +264,7 @@ class KerkovTui(App[int]):
     def _apply_sidebar(self, width: Optional[int] = None) -> None:
         if not self.screen_stack:
             return
-        session = self.query_one_optional(SessionView)
+        session = self.default_screen.query_one_optional(SessionView)
         if session is None or not session.is_mounted:
             return
         # At most one right-hand pane: an open panel takes the sidebar's place.
