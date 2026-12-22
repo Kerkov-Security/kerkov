@@ -171,7 +171,8 @@ and [modes](https://kerkov-security.github.io/kerkov/guides/modes-and-autonomy/)
 ## Contributing
 
 ```bash
-uv sync --locked --extra dev --extra test --extra web
+uv sync --locked --extra dev --extra test --extra web --extra automation
+uv run python -m playwright install chromium
 uv run python -m flake8 --select=E301,E302,E303,E305,E306 src tests
 uv run python -m pytest tests
 ```

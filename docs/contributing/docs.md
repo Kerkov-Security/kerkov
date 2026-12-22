@@ -7,7 +7,7 @@ build and an accuracy lint.
 ## Serve it locally
 
 ```bash
-uv sync --extra docs
+uv sync --locked --extra docs
 uv run mkdocs serve
 ```
 
@@ -22,8 +22,8 @@ uv run python scripts/docs_lint.py --strict
 uv run mkdocs build --strict
 ```
 
-Run both before pushing. The CI docs workflow gates any PR that touches
-`docs/**`, `mkdocs.yml`, `src/**`, or the lint script.
+Run both before pushing. The docs workflow checks PRs that touch `docs/**`,
+`mkdocs.yml`, `src/**`, `scripts/docs_lint.py` or `.github/workflows/docs.yml`.
 
 ### `mkdocs build --strict`
 
