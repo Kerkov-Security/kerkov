@@ -178,10 +178,60 @@ async def test_custom_picker_checks_typed_model_when_catalog_fails(
     assert switched["payload"]["active"]["model"] == "typed-id"
     assert session.provider is not None
     assert await session.provider.get_max_context_tokens() == 8_000
+    assert [r.method for r in server.requests] == ["GET", "POST"]
     checks = [json.loads(r.content) for r in server.requests if r.method == "POST"]
     assert len(checks) == 1
     assert checks[0]["model"] == "typed-id"
     assert checks[0]["messages"] == [{"role": "user", "content": "Hi"}]
+
+
+@pytest.mark.asyncio
+async def test_custom_picker_preserves_active_id_and_refreshes_after_failure(
+    session: WebKerkovSession, server: _Server
+) -> None:
+    await request(session, "configure", **_SETUP, context_tokens=8_000, persist=False)
+    await request(session, "switch", provider="custom", model="typed-id")
+    server.catalog_error = httpx.ReadTimeout("no reply")
+
+    listing = await request(session, "models", provider="custom")
+    assert listing["payload"]["models"] == ["typed-id", "model-a"]
+    assert listing["payload"]["selected_model"] == "typed-id"
+
+    server.catalog_error = None
+    server.catalog = {"data": [{"id": "other", "max_model_len": 4_096}]}
+    refreshed = await request(session, "models", provider="custom")
+    assert "warning" not in refreshed["payload"]
+    assert "other" in refreshed["payload"]["models"]
+    await request(session, "switch", provider="custom", model="other")
+    assert session.provider is not None
+    assert await session.provider.get_max_context_tokens() == 4_096
+
+
+@pytest.mark.asyncio
+async def test_catalog_failure_and_active_model_stay_with_their_endpoint(
+    session: WebKerkovSession, server: _Server
+) -> None:
+    await request(session, "configure", **_SETUP, context_tokens=8_000, persist=False)
+    await request(session, "switch", provider="custom", model="old-id")
+    server.catalog_error = httpx.Response(500)
+    await request(session, "models", provider="custom")
+
+    server.catalog_error = None
+    other = {**_SETUP, "base_url": _OTHER_URL}
+    await request(session, "configure", **other, context_tokens=8_000, persist=False)
+    server.catalog = {"data": [{"id": "new-id", "max_model_len": 2_048}]}
+    await request(session, "switch", provider="custom", model="new-id")
+    assert session.provider is not None
+    assert await session.provider.get_max_context_tokens() == 2_048
+
+    await request(session, "configure", **_SETUP, context_tokens=8_000, persist=False)
+    server.requests.clear()
+    server.catalog_error = httpx.Response(500)
+    listing = await request(session, "models", provider="custom")
+
+    assert listing["payload"]["models"] == ["model-a"]
+    assert listing["payload"]["selected_model"] == "model-a"
+    assert [r.method for r in server.requests] == ["GET"]
 
 
 @pytest.mark.asyncio

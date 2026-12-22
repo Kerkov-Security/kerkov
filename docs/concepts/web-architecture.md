@@ -249,8 +249,10 @@ supported providers with canonical IDs, display labels, and configured flags,
 plus the active provider and model. It never returns credentials.
 `provider.models` takes a canonical `provider` ID and returns its model IDs and
 the suggested `selected_model`. If a configured custom endpoint's catalog
-request fails, the response includes a safe `warning` and the configured model
-so the user can retry or enter a model ID. `provider.switch` takes `provider`
+request fails, the response includes a safe `warning` and the configured model.
+The active model stays selected if it uses that same endpoint. The next switch
+can check the model directly without repeating the failed catalog request.
+Refreshing the list retries the catalog. `provider.switch` takes `provider`
 and `model`. Success emits `provider.changed` with the active selection and
 provider metadata.
 Failures emit `provider.selection_error` with `request_id`, `operation`, and a
