@@ -123,6 +123,7 @@ class KerkovCLI(ProviderSetupExtension):
     # A `--message` one-shot has no follow-up turn, so a plan-only answer gets
     # one nudge to act; workflow turns also carry transient prompts but don't.
     _non_interactive: bool = False
+    _one_shot_failed: bool = False
     # How the operator opens the agent list; front ends name their own key.
     AGENTS_VIEW_HINT = "Ctrl-O to view"
 
@@ -718,19 +719,21 @@ class KerkovCLI(ProviderSetupExtension):
 
     async def run_non_interactive(
         self, inputs: List[str], *, show_welcome: bool = False
-    ) -> None:
-        """Process one or more inputs without starting the prompt loop."""
+    ) -> bool:
+        """Process all inputs in order and report whether every turn completed."""
         if show_welcome:
             self._display_welcome()
 
         self.tool_approval_helper.non_interactive_auto_approve = True
         self._non_interactive = True
+        self._one_shot_failed = False
         self._transient_system_prompts.append(NON_INTERACTIVE_EXECUTION_PROMPT)
         try:
             for raw_input in inputs:
                 user_message = InputParser.parse_for_message_type(raw_input)
                 await self._execute_user_message_safely(user_message)
             await self._settle_agents_non_interactive()
+            return not self._one_shot_failed
         finally:
             self.tool_approval_helper.non_interactive_auto_approve = False
             self._non_interactive = False
@@ -766,6 +769,8 @@ class KerkovCLI(ProviderSetupExtension):
         try:
             await user_message.execute(self)
         except Exception as exc:
+            if self._non_interactive:
+                self._one_shot_failed = True
             error_type = type(exc).__name__
             logger.error(
                 "Unhandled CLI message failure (type=%s, message_type=%s)",
@@ -970,6 +975,8 @@ Type `/help` for commands · `/q` to exit
         """Whether a provider can take a turn, explaining how to pick one if not."""
         if self.provder_manager.provider:
             return True
+        if self._non_interactive:
+            self._one_shot_failed = True
         self.console.print(
             "[bold yellow]No provider is currently initialized.[/bold yellow]",
         )
@@ -1067,6 +1074,8 @@ Type `/help` for commands · `/q` to exit
                 await self._stop_switcher_watch()
                 self.input_manager.release_raw_mode()
                 self._compaction_warning_shown = session.compaction_warning_shown
+                if self._non_interactive and session.outcome != "completed":
+                    self._one_shot_failed = True
 
         self._announce_turn_end(last_response)
 
@@ -1258,4 +1267,4 @@ Type `/help` for commands · `/q` to exit
 
     def quit(self) -> None:
         self.print_resume_command()
-        sys.exit(0)
+        sys.exit(1 if self._non_interactive and self._one_shot_failed else 0)
