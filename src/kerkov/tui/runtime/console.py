@@ -7,8 +7,10 @@ transcript, rendered natively, without each handler being rewritten.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import io
+from threading import Thread, current_thread
 from typing import Any, Iterator, Optional
 
 from rich.console import Console, Group, RenderableType
@@ -54,6 +56,14 @@ def markup_text(message: str, style: str = "") -> Text:
     return resolvable_text(text)
 
 
+def _writer() -> asyncio.Task[Any] | Thread:
+    """Identify the caller even for synchronous prints outside the event loop."""
+    try:
+        return asyncio.current_task() or current_thread()
+    except RuntimeError:
+        return current_thread()
+
+
 class TuiConsole(Console):
     def __init__(self, store: TranscriptStore, width: int = CAPTURE_WIDTH) -> None:
         super().__init__(
@@ -64,19 +74,24 @@ class TuiConsole(Console):
             legacy_windows=False,
         )
         self._store = store
-        self._captures: list[list[RenderableType]] = []
+        self._dialogs: dict[asyncio.Task[Any] | Thread, list[RenderableType]] = {}
 
     @contextlib.contextmanager
-    def capture(self) -> Iterator[list[RenderableType]]:
-        """Collect prints into a list (for a dialog) instead of the transcript."""
+    def capture_dialog(self) -> Iterator[list[RenderableType]]:
+        """Keep dialog output local to the caller across awaits and nested captures."""
+        writer = _writer()
+        previous = self._dialogs.get(writer)
         captured: list[RenderableType] = []
-        self._captures.append(captured)
+        self._dialogs[writer] = captured
         try:
             yield captured
         finally:
-            self._captures.remove(captured)
+            if previous is None:
+                del self._dialogs[writer]
+            else:
+                self._dialogs[writer] = previous
 
-    def print(  # type: ignore[override]
+    def print(
         self,
         *objects: Any,
         sep: str = " ",
@@ -90,8 +105,8 @@ class TuiConsole(Console):
         if not renderables:
             return
         body = renderables[0] if len(renderables) == 1 else Group(*renderables)
-        if self._captures:
-            self._captures[-1].append(body)
+        if self._dialogs and (captured := self._dialogs.get(_writer())) is not None:
+            captured.append(body)
         else:
             self._store.add_notice(body)
 
