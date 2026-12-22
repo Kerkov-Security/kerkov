@@ -147,6 +147,11 @@ choices are:
 - deny;
 - deny with a message to the model.
 
+Use the arrow keys and press `Enter` to confirm, or press `Esc` to deny.
+The first nine choices show their shortcuts. Press the matching ASCII digit
+(`1` through `9`) to select a numbered choice directly. Other digit characters
+leave the request pending.
+
 The call's arguments are listed one per line as JSON, so strings are quoted
 (`"true"` is a string, `true` a boolean) and newlines and backslashes appear
 escaped, exactly as they will be sent. Rule tiers and approval modes

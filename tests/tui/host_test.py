@@ -956,6 +956,26 @@ class ResumeTest(unittest.TestCase):
 
 
 class ApprovalPromptTest(unittest.TestCase):
+    def test_only_displayed_ascii_digits_can_pick_an_option(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await pilot.press(*"echo it", "enter")
+            await _wait_for_approval(app, pilot)
+            request = app.store.pending_approval
+            options = app.session_view.query_one(ApprovalPrompt).options
+            await pilot.press("down")
+            self.assertEqual(options.highlighted, 1)
+            for key in ("0", "9", "٠", "²", "①", "１", "٢"):
+                await pilot.press(key)
+                self.assertIs(app.store.pending_approval, request, key)
+                self.assertEqual(options.highlighted, 1, key)
+                self.assertIs(app.focused, options, key)
+            await pilot.press("escape")
+            await _wait_idle(app, pilot)
+            tool = next(r for r in app.store.rows if isinstance(r, ToolRow))
+            self.assertEqual(tool.state, ToolState.DENIED)
+
+        _run(_echo_turn(follow_up="Understood."), body)
+
     def test_deny_with_message_reaches_the_model(self):
         async def body(app, host, pilot):
             await pilot.press(*"echo it", "enter")
