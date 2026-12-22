@@ -62,7 +62,11 @@ def fit_start(text: str, width: int) -> str:
     length = cell_len(text)
     if width <= 0 or length <= width:
         return text
-    return "…" + Segment(text).split_cells(length - width + 1)[1].text
+    tail = Segment(text).split_cells(length - width + 1)[1].text
+    # Rich pads a split wide character. Preserve real spaces in the path.
+    if not text.endswith(tail):
+        tail = tail.removeprefix(" ")
+    return "…" + tail
 
 
 def status_right(

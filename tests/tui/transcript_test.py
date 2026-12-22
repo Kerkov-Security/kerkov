@@ -385,6 +385,8 @@ class StatusLineTest(unittest.TestCase):
             self.assertLessEqual(cell_len(clipped), width)
             self.assertTrue(clipped.endswith("/test"))
         self.assertEqual(fit_start(path, 1), "…")
+        self.assertEqual(fit_start(path, 9), "…录/test")
+        self.assertEqual(fit_start("~/a b/test", 8), "… b/test")
 
     def test_a_long_left_side_keeps_its_end(self):
         path = "~/.kerkov/workspaces/2026-12-03-d8c8c1a0"
