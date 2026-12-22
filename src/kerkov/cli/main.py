@@ -310,11 +310,11 @@ async def _run_session(
     if not non_interactive_inputs:
         await cli.prompt_missing_mcp_keys()
     if non_interactive_inputs:
-        completed = await cli.run_non_interactive(
+        exit_status = await cli.run_non_interactive(
             non_interactive_inputs, show_welcome=show_welcome
         )
-        if not completed:
-            sys.exit(1)
+        if exit_status:
+            sys.exit(exit_status)
     else:
         check = start_update_check(
             cli.config.update_check,

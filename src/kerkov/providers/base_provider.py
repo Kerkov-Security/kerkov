@@ -8,6 +8,7 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import copy
+from enum import StrEnum
 from http import HTTPStatus
 from typing import (
     TYPE_CHECKING,
@@ -127,6 +128,13 @@ _CREDENTIAL_HEADERS = ("authorization", "x-api-key", "api-key")
 _AUTH_SCHEME = re.compile(r"^(?:bearer|basic|token)\s+", re.IGNORECASE)
 
 
+class FailureReason(StrEnum):
+    """Stable failure causes, saved in usage logs and read by scripts."""
+
+    POLICY_REFUSAL = "policy_refusal"
+    ACCESS = "access"
+
+
 class ProviderAPIError(ValueError):
     """A provider's failure response, with request credentials redacted.
 
@@ -136,6 +144,8 @@ class ProviderAPIError(ValueError):
     beyond the local terminal show `summary` instead. A message Kerkov wrote
     itself passes `quotes_provider=False` and is its own summary.
     """
+
+    failure_reason: Optional[FailureReason] = None
 
     def __init__(
         self,
@@ -177,6 +187,11 @@ class ProviderAPIError(ValueError):
         if status is not None and status >= 500:
             return "The provider reported a server error; try again shortly."
         return None
+
+
+def failure_reason(error: BaseException) -> Optional[FailureReason]:
+    """The machine-readable cause of `error`, or None when it is unclassified."""
+    return error.failure_reason if isinstance(error, ProviderAPIError) else None
 
 
 def describe_provider_failure(error: Exception, *, quote_provider: bool = True) -> str:

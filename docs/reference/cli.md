@@ -82,7 +82,8 @@ echo "summarize the findings ledger" | kerkov --no-welcome
 ```
 
 The [exit status](../guides/non-interactive.md#exit-status) is `1` if any
-requested turn fails to run or complete, even if a later turn succeeds.
+requested turn fails to run or complete, even if a later turn succeeds. It is
+`3` if the only failures are OpenAI cyber-policy refusals.
 
 Both non-interactive paths auto-approve tool calls, so they can list and show
 saved workflow runs but refuse to start one (`/workflow compliance assess` and

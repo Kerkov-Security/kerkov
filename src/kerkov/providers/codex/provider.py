@@ -11,6 +11,7 @@ from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import (
     BaseLLMProvider,
+    FailureReason,
     ProviderAPIError,
     credential_values,
     current_conversation_id,
@@ -53,12 +54,18 @@ class CodexAccessError(CodexResponseError):
     """
 
     def __init__(
-        self, message: str, *, next_step: Optional[str] = None, **kwargs: Any
+        self,
+        message: str,
+        *,
+        next_step: Optional[str] = None,
+        reason: FailureReason = FailureReason.ACCESS,
+        **kwargs: Any,
     ) -> None:
         super().__init__(
             message if next_step is None else f"{message} {next_step}", **kwargs
         )
         self.next_step = next_step
+        self.failure_reason = reason
 
     @property
     def summary(self) -> str:
@@ -612,7 +619,9 @@ class CodexProvider(BaseLLMProvider):
         secrets: Sequence[str] = (),
     ) -> None:
         """Raise with a next step when `code` is an access or cyber refusal."""
+        reason = FailureReason.ACCESS
         if code == "cyber_policy":
+            reason = FailureReason.POLICY_REFUSAL
             hint = (
                 "OpenAI blocked this request with Daybreak on."
                 if self.daybreak is DaybreakChoice.ON
@@ -624,7 +633,11 @@ class CodexProvider(BaseLLMProvider):
         else:
             return
         raise CodexAccessError(
-            message, next_step=hint, status_code=status_code, secrets=secrets
+            message,
+            next_step=hint,
+            reason=reason,
+            status_code=status_code,
+            secrets=secrets,
         )
 
     def _resolve_responses_url(self) -> str:
