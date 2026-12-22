@@ -2,7 +2,9 @@
 
 import asyncio
 import unittest
+from pathlib import Path
 
+from rich.cells import cell_len
 from textual import events
 from textual.app import App, ComposeResult
 from textual.pilot import Pilot
@@ -370,10 +372,19 @@ class StatusLineTest(unittest.TestCase):
         self.assertEqual(status_right(StatusState()), "ctrl+p commands")
 
     def test_home_is_shortened(self):
-        from pathlib import Path
+        home = Path.home()
+        self.assertEqual(short_path(str(home)), "~")
+        self.assertEqual(short_path(str(home / "x")), str(Path("~") / "x"))
+        sibling = f"{home}-backup"
+        self.assertEqual(short_path(sibling), sibling)
 
-        path = str(Path.home() / "x")
-        self.assertTrue(short_path(path).startswith("~"))
+    def test_wide_path_keeps_its_end_within_the_available_cells(self) -> None:
+        path = "~/一些很长的目录/记录/test"
+        for width in (8, 9, 12):
+            clipped = fit_start(path, width)
+            self.assertLessEqual(cell_len(clipped), width)
+            self.assertTrue(clipped.endswith("/test"))
+        self.assertEqual(fit_start(path, 1), "…")
 
     def test_a_long_left_side_keeps_its_end(self):
         path = "~/.kerkov/workspaces/2026-12-03-d8c8c1a0"

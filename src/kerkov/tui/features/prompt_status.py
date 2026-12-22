@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
+from rich.cells import cell_len
+from rich.segment import Segment
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal
@@ -18,27 +20,36 @@ from kerkov.tui.widgets.tools.registry import SPINNER_FRAMES
 if TYPE_CHECKING:
     from textual.app import App
 
+STATUS_GAP = 2
+MIN_PATH_CELLS = 16
+
 
 def short_path(path: Optional[str]) -> str:
     if not path:
         return ""
     try:
-        home = str(Path.home())
-    except RuntimeError:
+        relative = Path(path).relative_to(Path.home())
+    except (RuntimeError, ValueError):
         return path
-    return "~" + path[len(home) :] if path.startswith(home) else path
+    return str(Path("~") / relative)
 
 
 def status_left(
-    status: StatusState, frame: int = 0, *, interrupt_key: str = "esc"
+    status: StatusState,
+    frame: int = 0,
+    *,
+    interrupt_key: str = "esc",
+    width: Optional[int] = None,
 ) -> str:
     if status.busy:
         spinner = SPINNER_FRAMES[frame % len(SPINNER_FRAMES)]
         if not interrupt_key:
             return f"{spinner} working"
-        if status.interrupt_armed:
-            return f"{spinner} {interrupt_key} again to interrupt"
-        return f"{spinner} {interrupt_key} interrupt"
+        action = "again to interrupt" if status.interrupt_armed else "interrupt"
+        hint = f"{spinner} {interrupt_key} {action}"
+        if width is not None and cell_len(hint) > width:
+            return f"{interrupt_key} again" if status.interrupt_armed else interrupt_key
+        return hint
     if status.workspace:
         return short_path(status.workspace)
     if status.engagement_id:
@@ -48,12 +59,15 @@ def status_left(
 
 def fit_start(text: str, width: int) -> str:
     """`text` cut from its start to fit `width`, keeping the distinctive end."""
-    if width <= 0 or len(text) <= width:
+    length = cell_len(text)
+    if width <= 0 or length <= width:
         return text
-    return "…" + text[len(text) - width + 1 :]
+    return "…" + Segment(text).split_cells(length - width + 1)[1].text
 
 
-def status_right(status: StatusState, *, palette_key: str = "ctrl+p") -> str:
+def status_right(
+    status: StatusState, *, palette_key: str = "ctrl+p", width: Optional[int] = None
+) -> str:
     parts: list[str] = []
     if status.agents_running:
         n = status.agents_running
@@ -69,6 +83,9 @@ def status_right(status: StatusState, *, palette_key: str = "ctrl+p") -> str:
         parts.append(cost.removesuffix(" spent"))
     if palette_key:
         parts.append(f"{palette_key} commands")
+    if width is not None:
+        while parts and cell_len(" · ".join(parts)) > width:
+            parts.pop()
     return " · ".join(parts)
 
 
@@ -91,7 +108,6 @@ class PromptStatusLine(Horizontal):
     }
     PromptStatusLine .status-right {
         width: auto;
-        margin-left: 2;
     }
     PromptStatusLine.armed .status-left {
         color: $warning;
@@ -104,7 +120,9 @@ class PromptStatusLine(Horizontal):
 
     def compose(self) -> ComposeResult:
         yield Static("", classes="status-left", markup=False)
-        yield StatusCounts("", classes="status-right", markup=False)
+        counts = StatusCounts("", classes="status-right", markup=False)
+        counts.styles.margin = (0, 0, 0, STATUS_GAP)
+        yield counts
 
     def on_mount(self) -> None:
         self.watch(self.app, "status", self._show, init=True)
@@ -121,15 +139,28 @@ class PromptStatusLine(Horizontal):
 
     def _show(self, status: StatusState) -> None:
         self.set_class(status.interrupt_armed, "armed")
-        left_widget = self.query_one(".status-left", Static)
-        # A workspace path differs only at its end, where the engagement is.
         left = status_left(
-            status, self._frame, interrupt_key=key_hint(self.app, "turn.interrupt")
+            status,
+            self._frame,
+            interrupt_key=key_hint(self.app, "turn.interrupt"),
+            width=self.size.width,
         )
-        left = fit_start(left, left_widget.size.width)
-        left_widget.update(Text(left, no_wrap=True, overflow="ellipsis"))
-        right = status_right(status, palette_key=key_hint(self.app, "palette.open"))
-        self.query_one(".status-right", Static).update(right)
+        # Reserve the interrupt hint or the distinctive end of a workspace path.
+        reserve = cell_len(left) if status.busy else min(cell_len(left), MIN_PATH_CELLS)
+        right = status_right(
+            status,
+            palette_key=key_hint(self.app, "palette.open"),
+            width=self.size.width - reserve - STATUS_GAP,
+        )
+        counts = self.query_one(".status-right", Static)
+        counts.display = bool(right)
+        counts.update(right)
+        if not status.busy:
+            available = self.size.width - (cell_len(right) + STATUS_GAP if right else 0)
+            left = fit_start(left, available)
+        self.query_one(".status-left", Static).update(
+            Text(left, no_wrap=True, overflow="ellipsis")
+        )
 
 
 def _prompt_status(app: "App[Any]") -> PromptStatusLine:
