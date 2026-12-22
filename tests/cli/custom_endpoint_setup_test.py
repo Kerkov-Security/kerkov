@@ -589,6 +589,59 @@ def test_model_picker_checks_a_typed_id_without_resending_history(
     cli._reconfigure_context_for_provider.assert_awaited_once()
 
 
+@pytest.mark.parametrize(
+    "status", [500, 401, pytest.param(200, id="unreadable-catalog")]
+)
+def test_model_picker_still_checks_a_typed_id_after_catalog_failure(
+    status: int,
+) -> None:
+    answers = _Answers(TYPE_MODEL_ID, "alternate")
+    cli, output = _create_cli(answers)
+    provider = OpenAICompatibleProvider(
+        "", _URL, "current", provider_name="custom", unverified_endpoint=True
+    )
+    cli.provder_manager.set_provider(provider)
+    requests: List[httpx.Request] = []
+    catalog = httpx.Response(status, text="private body")
+    with (
+        _serve(_server(catalog), requests),
+        patch.object(answers, "choose", wraps=answers.choose) as choose,
+    ):
+        asyncio.run(ModelInfoMessage().execute(cli))
+
+    assert "still type a model ID" in output.getvalue()
+    assert "private body" not in output.getvalue()
+    assert choose.await_args.kwargs["default"] == "current"
+    assert {"current", TYPE_MODEL_ID} <= answers.options[0].keys()
+    assert [r.method for r in requests] == ["GET", "POST"]
+    check = json.loads(requests[1].content)
+    assert check["model"] == provider.model == "alternate"
+    assert check["messages"] == [{"role": "user", "content": "Hi"}]
+    cli._reconfigure_context_for_provider.assert_awaited_once()
+
+
+def test_model_picker_can_cancel_typed_entry_after_catalog_timeout() -> None:
+    answers = _Answers(TYPE_MODEL_ID)
+    cli, output = _create_cli(answers)
+    provider = OpenAICompatibleProvider(
+        "", _URL, "current", provider_name="custom", unverified_endpoint=True
+    )
+    cli.provder_manager.set_provider(provider)
+    cli.provder_manager.agent_routing_enabled = True
+    with (
+        patch.object(provider, "list_models", side_effect=asyncio.TimeoutError),
+        patch.object(OpenAICompatibleProvider, "check_model") as check,
+    ):
+        asyncio.run(ModelInfoMessage().execute(cli))
+
+    assert "still type a model ID" in output.getvalue()
+    assert {"current", TYPE_MODEL_ID} <= answers.options[0].keys()
+    check.assert_not_called()
+    assert provider.model == "current"
+    assert cli.provder_manager.agent_routing_enabled
+    cli._reconfigure_context_for_provider.assert_not_awaited()
+
+
 def test_model_picker_leaves_the_active_model_alone_on_rejection() -> None:
     cli, output = _create_cli(_Answers(TYPE_MODEL_ID, "unknown"))
     provider = OpenAICompatibleProvider(

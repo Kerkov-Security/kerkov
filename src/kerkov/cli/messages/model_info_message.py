@@ -60,34 +60,41 @@ class ModelInfoMessage(UserMessage):
         console.print(f"[bold]Main conversation model:[/bold] {escape(current_model)}")
         console.print(f"[dim]Agent model routing: {routing_mode}[/dim]")
 
-        try:
-            models = await asyncio.wait_for(
-                asyncio.to_thread(provider.list_models),
-                timeout=MODEL_LIST_TIMEOUT_SECONDS,
-            )
-        except asyncio.TimeoutError:
-            console.print()
-            console.print(
-                "[bold yellow]Timed out listing models after "
-                f"{MODEL_LIST_TIMEOUT_SECONDS} seconds.[/bold yellow]"
-            )
-            console.print(
-                "[dim]Try again later or switch directly with /model <name>.[/dim]"
-            )
-            console.print()
-            return
-        except Exception as exc:
-            console.print()
-            console.print(f"[bold red]Error listing models:[/bold red] {exc}")
-            console.print()
-            return
-
         custom_provider = (
             provider
             if isinstance(provider, OpenAICompatibleProvider)
             and provider.unverified_endpoint
             else None
         )
+        try:
+            models = await asyncio.wait_for(
+                asyncio.to_thread(provider.list_models),
+                timeout=MODEL_LIST_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:
+            if custom_provider is not None:
+                console.print(
+                    "[yellow]Could not list models. You can still type a model ID."
+                    "[/yellow]"
+                )
+                models = [current_model]
+            elif isinstance(exc, asyncio.TimeoutError):
+                console.print()
+                console.print(
+                    "[bold yellow]Timed out listing models after "
+                    f"{MODEL_LIST_TIMEOUT_SECONDS} seconds.[/bold yellow]"
+                )
+                console.print(
+                    "[dim]Try again later or switch directly with /model <name>.[/dim]"
+                )
+                console.print()
+                return
+            else:
+                console.print()
+                console.print(f"[bold red]Error listing models:[/bold red] {exc}")
+                console.print()
+                return
+
         if not models and custom_provider is None:
             console.print()
             console.print(

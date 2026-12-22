@@ -124,9 +124,10 @@ goes to your credential store. Run `/provider custom` again to change them.
 use, or of the configured one when another provider is active.
 
 To try an unlisted model in the CLI or TUI, open `/model` or `/models` and
-choose **Type a model ID…**. Kerkov checks a new ID by sending only “Hi” to
-the current endpoint. Cancelling or failing the check leaves the active model
-and routing unchanged. A successful switch lasts for this session and keeps
+choose **Type a model ID…**. This option stays available if the current
+endpoint's model list fails to load or times out. Kerkov checks a new ID by
+sending only “Hi” to that endpoint. Cancelling or failing the check leaves the
+active model and routing unchanged. A successful switch lasts for this session and keeps
 your configured context limit. You can even enter a model named `auto` here.
 The command `/model auto` still enables automatic routing for future delegates.
 
