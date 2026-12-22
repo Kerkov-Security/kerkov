@@ -23,9 +23,9 @@ Use `/feedback` to rate or correct the last direct answer. The
 the model's conversation. See [Review local training examples](engagements.md#review-local-training-examples).
 
 - **Loading screen**: the Kerkov portrait draws in while the provider and MCP
-  servers connect, with the current startup step underneath. It closes once
-  startup finishes; typing, `esc` or a click skips it, and typed text stays in
-  the prompt.
+  servers connect, with the current startup step underneath. It closes when
+  startup has finished and the screen has been visible for at least 0.9 seconds.
+  Typing, `esc` or a click skips it. Typed text stays in the prompt.
 - **Home**: the portrait beside a briefing of the mode, provider and model,
   approval mode and, when `mcp.json` lists servers, how many are connected and
   the tools they expose, then your recent conversations. `↓` from the prompt

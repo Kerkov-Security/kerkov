@@ -139,28 +139,30 @@ class PromptStatusLine(Horizontal):
             self._show(status)
 
     def on_resize(self) -> None:
-        self.call_after_refresh(self._show, self.app.status)  # type: ignore[attr-defined]
+        self._show(self.app.status)  # type: ignore[attr-defined]
 
     def _show(self, status: StatusState) -> None:
         self.set_class(status.interrupt_armed, "armed")
+        # The hidden session has no width until its first layout.
+        width = self.size.width or None
         left = status_left(
             status,
             self._frame,
             interrupt_key=key_hint(self.app, "turn.interrupt"),
-            width=self.size.width,
+            width=width,
         )
         # Reserve the interrupt hint or the distinctive end of a workspace path.
         reserve = cell_len(left) if status.busy else min(cell_len(left), MIN_PATH_CELLS)
         right = status_right(
             status,
             palette_key=key_hint(self.app, "palette.open"),
-            width=self.size.width - reserve - STATUS_GAP,
+            width=width - reserve - STATUS_GAP if width is not None else None,
         )
         counts = self.query_one(".status-right", Static)
         counts.display = bool(right)
         counts.update(right)
-        if not status.busy:
-            available = self.size.width - (cell_len(right) + STATUS_GAP if right else 0)
+        if not status.busy and width is not None:
+            available = width - (cell_len(right) + STATUS_GAP if right else 0)
             left = fit_start(left, available)
         self.query_one(".status-left", Static).update(
             Text(left, no_wrap=True, overflow="ellipsis")
