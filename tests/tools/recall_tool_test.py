@@ -125,6 +125,33 @@ class SnippetSearchTest(_RecallTestCase):
             )
         )
 
+    def test_non_ascii_terms_must_match_like_ascii_ones(self):
+        tokyo_id = self._add(body="backup 東京支店 café", source="exec")
+        lima_id = self._add(body="backup Lima", source="exec")
+
+        for query, expected_ids in (
+            ("東京支店", [tokyo_id]),
+            ("backup 東京支店", [tokyo_id]),
+            ("café", [tokyo_id]),
+            ("backup Lima", [lima_id]),
+        ):
+            with self.subTest(query=query):
+                result = self._execute(query=query)
+
+                hit_ids = [hit["artifact_id"] for hit in result.metadata["hits"]]
+                self.assertEqual(hit_ids, expected_ids)
+                self.assertEqual(result.metadata["match"], "all_terms")
+
+    def test_unmatched_non_ascii_term_is_labelled_as_any_term(self):
+        self._add(body="backup 東京支店", source="exec")
+        self._add(body="backup Lima", source="exec")
+
+        result = self._execute(query="backup 大阪支店")
+
+        self.assertEqual(result.metadata["count"], 2)
+        self.assertEqual(result.metadata["match"], "any_term")
+        self.assertIn("matches every term of 'backup 大阪支店'", result.output)
+
 
 class ArtifactExpansionTest(_RecallTestCase):
     def test_artifact_reference_query_returns_the_full_body(self):

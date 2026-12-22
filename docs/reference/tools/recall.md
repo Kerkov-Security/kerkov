@@ -40,6 +40,18 @@ results are looser: `10.0.0.5 smb` can return SMB output for a different host. W
 the fallback fires, the output opens with a notice saying no artifact matched every
 term, and metadata `match` is `any_term` instead of `all_terms`.
 
+Whitespace and ASCII punctuation other than `_ . : / @ -` separate terms, so
+`10.0.0.5` and `/etc/passwd` each stay one term. Every other character, including
+non-ASCII punctuation and emoji, stays in its term, and SQLite's FTS5 tokenizer
+splits that term exactly as it split the stored text, so searching for a copied
+stretch of stored text finds it. A term with no letter or digit, such as a lone
+emoji, is ignored.
+
+The tokenizer matches whole words, and text written without spaces is one word:
+`東京` does not find `東京支店`. It also treats combining vowel signs in scripts such
+as Devanagari as separators, so a word matches by its base letters and `दिन` also
+finds `दान`.
+
 ### `source` matches the target too
 
 `source` is checked against both the tool name and the artifact's title, and the

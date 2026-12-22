@@ -16,9 +16,9 @@ the keyword hits when enabled.
 
 import asyncio
 import json
-import re
 import sqlite3
 import threading
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -69,9 +69,10 @@ logger = get_logger("EngagementKB")
 SCHEMA_VERSION = 8
 _LAB_PROVIDERS = {"vulhub": "docker", "vulnhub": "virtualbox"}
 
-# Keeps IPs, ports, paths, hashes and CVE ids intact as phrase queries; drops
-# the punctuation that would otherwise be read as FTS5 operator syntax.
-_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_.:/@-]+")
+# Keeps IPs, ports, paths, hashes and CVE ids intact as phrase queries; other
+# ASCII punctuation separates terms, dropping what FTS5 would otherwise read as
+# operator syntax.
+_TERM_JOINERS = frozenset("_.:/@-")
 
 # A spawn chain is bounded by AGENT_MAX_DEPTH, but the walk is defensive: a
 # hand-edited or corrupted metadata header must not hang the CLI.
@@ -385,6 +386,30 @@ def _source_filter(source: str) -> Tuple[str, List[Any]]:
     )
 
 
+def _query_terms(raw: str) -> List[str]:
+    """Split free text at whitespace and ASCII punctuation other than joiners.
+
+    Non-ASCII characters stay in their term, so FTS5 tokenizes each quoted
+    term exactly as it tokenized the stored text. unicode61 classifies emoji,
+    combining marks and newer punctuation differently from `unicodedata`, so
+    splitting them here would make an exact copy of the stored text miss.
+    A term without a letter or digit is dropped, since it may tokenize to an
+    empty phrase, which no row matches.
+    """
+    kept = "".join(_term_char_or_space(ch) for ch in raw)
+    return [t for t in kept.split() if any(_is_letter_or_digit(ch) for ch in t)]
+
+
+def _term_char_or_space(ch: str) -> str:
+    if ch.isascii() and not ch.isalnum() and ch not in _TERM_JOINERS:
+        return " "
+    return ch
+
+
+def _is_letter_or_digit(ch: str) -> bool:
+    return unicodedata.category(ch)[0] in "LN"
+
+
 def build_match_query(raw: str, operator: str = "AND") -> Optional[str]:
     """Turn a free-text query into a safe FTS5 MATCH expression.
 
@@ -394,7 +419,7 @@ def build_match_query(raw: str, operator: str = "AND") -> Optional[str]:
     as a phrase instead, which both neutralizes the syntax and keeps dotted
     forms like `10.0.0.5` matching as a unit under the default tokenizer.
     """
-    tokens = [t for t in _TOKEN_PATTERN.findall(raw) if t.strip("._:/@-")]
+    tokens = _query_terms(raw)
     if not tokens:
         return None
     quoted = ['"' + t.replace('"', '""') + '"' for t in tokens]
