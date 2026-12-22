@@ -102,6 +102,8 @@ included. `F1` lists every command with its keys and id. On narrow terminals
 the shortcuts and id appear below each command name.
 In help and command output dialogs, use `↑` and `↓` to scroll one line at
 a time or `pageup` and `pagedown` to move by a screen. Press `esc` to close.
+In confirmation and text prompts, `pageup` and `pagedown` scroll the
+instructions while the buttons or input stay in view. Use `esc` to cancel.
 Background notices still appear in the transcript while a command prepares
 its dialog.
 
