@@ -66,8 +66,9 @@ runs. The lint has been strict-clean since the tool reference landed.
 For a new setting, put its environment name in the **Variable** or **Setting**
 column and its declared value in **Default**. Use inline code for both, with
 lowercase `true` and `false` for booleans. Write `_(unset)_` for `None`,
-`_(empty)_` for an empty string or tuple, and `_(computed)_` for a default
-factory. The checker reads field declarations without running factories.
+`_(empty)_` for an empty string or tuple, `_(computed)_` for a default factory,
+and `_(required)_` for a field with no default. The checker reads field
+declarations without running factories.
 Describe runtime fallbacks and path lookup in **Effect**.
 
 !!! warning "Verify behavior in the code"

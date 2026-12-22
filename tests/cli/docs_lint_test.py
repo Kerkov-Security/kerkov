@@ -71,6 +71,7 @@ def test_config_defaults_require_a_unique_row_and_the_declared_value(
         name: str | None = None
         level: str = "INFO"
         size: int = 2
+        region: str
 
     monkeypatch.setattr("kerkov.core.config_manager.ConfigManager", ExampleConfig)
     page = """
@@ -84,6 +85,7 @@ See `LIMIT` and `ENABLED`.
 | `LEVEL` | `INFO` | |
 | `LEVEL` | `DEBUG` | |
 | `SIZE` | `20` | Previously `2`. |
+| `REGION` | _(unset)_ | |
 
 ```
 | Variable | Default | Effect |
@@ -106,6 +108,7 @@ See `LIMIT` and `ENABLED`.
         "reference/configuration.md: NAME default should be _(unset)_",
         "reference/configuration.md: duplicate rows for LEVEL",
         "reference/configuration.md: SIZE default should be `2`",
+        "reference/configuration.md: REGION default should be _(required)_",
     ]
 
 
