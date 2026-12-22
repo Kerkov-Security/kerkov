@@ -395,8 +395,10 @@ conversation such a call is shown as **Tool outcome unknown**, with its activity
 group expanded. Streamed provider failures
 appear as errors instead of silently finishing a turn with no answer. A provider
 error names the HTTP status and, where you can act on it, a next step such as
-checking the API key; the provider's own response text can echo request
-content, so it goes to the server log instead of the browser.
+checking the API key; when OpenAI refuses a Codex request under its access
+programs, it names the next step, such as `/daybreak on`. The provider's own
+response text can echo request content, so it goes to the server log instead of
+the browser.
 
 Recent messages appear first; **Load earlier messages** retrieves older messages
 from the transcript as it was opened. Saved tool results appear as collapsed

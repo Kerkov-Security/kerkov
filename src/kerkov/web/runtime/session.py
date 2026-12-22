@@ -74,7 +74,6 @@ from kerkov.providers.base_provider import (
     ProviderAPIError,
     describe_provider_failure,
 )
-from kerkov.providers.codex.provider import CodexResponseError
 from kerkov.providers.daybreak_command import run_daybreak_command
 from kerkov.providers.labels import active_provider_label
 from kerkov.tools.base_tool import BaseTool, ToolResult
@@ -559,8 +558,6 @@ class WebKerkovSession:
                 )
             except InterruptedByUser:
                 event_bus.emit("log.info", {"message": "Run stopped by user"})
-            except CodexResponseError as exc:
-                event_bus.emit("provider.error", {"detail": str(exc)})
             except (
                 ContextOverflowError,
                 IncompleteStreamError,

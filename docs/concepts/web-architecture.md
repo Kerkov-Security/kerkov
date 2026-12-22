@@ -109,7 +109,8 @@ Initial event families:
   reads can trigger `token.cache_miss`.
 - `mode.info`, `mode.changed`
 - `provider.error` (Kerkov's description of a failed provider call: the HTTP
-  status and an operator hint, never the provider's response text)
+  status and an operator hint, or the next step for a Codex access refusal,
+  never the provider's response text)
 - `provider.catalog`, `provider.models`, `provider.changed`, `provider.selection_error`
 - `provider.settings`, `provider.tested`, `provider.configured`, `provider.default_saved`
 - `provider.login_ready`, `provider.login_waiting`, `provider.login_committing`

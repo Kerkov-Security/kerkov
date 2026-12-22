@@ -737,10 +737,12 @@ async def test_streamed_provider_failure_is_visible_and_next_turn_can_run(tmp_pa
     bus.drain_nowait()
     try:
         await session.handle_user_message("hello")
-        error = next(
-            event for event in bus.drain_nowait() if event["type"] == "provider.error"
+        events = bus.drain_nowait()
+        (error,) = [event for event in events if event["type"] == "provider.error"]
+        assert error["payload"]["detail"] == (
+            "The provider reported an error during the response."
         )
-        assert "No tool output" in error["payload"]["detail"]
+        assert "No tool output" not in json.dumps(events)
         await session.handle_user_message("try again")
         assert any(event["type"] == "assistant.message" for event in bus.drain_nowait())
     finally:
@@ -795,6 +797,60 @@ async def test_a_provider_failure_kerkov_worded_reaches_the_browser(tmp_path):
         assert error["payload"]["detail"] == (
             "Ollama model 'm' not found. Run: ollama pull m"
         )
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.parametrize("status_code", [403, None])
+@pytest.mark.asyncio
+async def test_a_codex_refusal_shows_its_next_step_without_openai_text(
+    tmp_path, status_code
+):
+    from kerkov.providers.codex.provider import CodexAccessError
+
+    provider = _FakeProvider([])
+    provider.complete = AsyncMock(
+        side_effect=CodexAccessError(
+            "Codex response failed: refused sentinel-echoed-prompt",
+            next_step="Run `/daybreak on` and retry.",
+            status_code=status_code,
+        )
+    )
+    bus = WebEventBus()
+    session = WebKerkovSession(bus, config=_config(tmp_path), provider=provider)
+    await session.initialize()
+    bus.drain_nowait()
+    try:
+        await session.handle_user_message("hello")
+        events = bus.drain_nowait()
+        (error,) = [event for event in events if event["type"] == "provider.error"]
+        assert error["payload"]["detail"] == (
+            "OpenAI refused the request. Run `/daybreak on` and retry."
+        )
+        assert "sentinel" not in json.dumps(events)
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_kerkov_worded_codex_failure_reaches_the_browser(tmp_path):
+    from kerkov.providers.codex.provider import CodexAccessError
+
+    message = "Daybreak is not offered for m on this account. Or run `/daybreak auto`."
+    provider = _FakeProvider([])
+    provider.complete = AsyncMock(
+        side_effect=CodexAccessError(message, quotes_provider=False)
+    )
+    bus = WebEventBus()
+    session = WebKerkovSession(bus, config=_config(tmp_path), provider=provider)
+    await session.initialize()
+    bus.drain_nowait()
+    try:
+        await session.handle_user_message("hello")
+        (error,) = [
+            event for event in bus.drain_nowait() if event["type"] == "provider.error"
+        ]
+        assert error["payload"]["detail"] == message
     finally:
         await session.aclose()
 
