@@ -18,6 +18,14 @@ if TYPE_CHECKING:
 MODEL_LIST_TIMEOUT_SECONDS = 10
 
 
+def _custom_catalog_error(exc: Exception) -> str:
+    if isinstance(exc, ModelCatalogError):
+        return escape(str(exc))
+    if isinstance(exc, asyncio.TimeoutError):
+        return f"Timed out listing models after {MODEL_LIST_TIMEOUT_SECONDS} seconds."
+    return "Could not list models."
+
+
 async def _checked_model_id(
     cli: "KerkovCLI", provider: OpenAICompatibleProvider
 ) -> Optional[str]:
@@ -74,8 +82,8 @@ class ModelInfoMessage(UserMessage):
         except Exception as exc:
             if custom_provider is not None:
                 console.print(
-                    "[yellow]Could not list models. You can still type a model ID."
-                    "[/yellow]"
+                    f"[yellow]{_custom_catalog_error(exc)} "
+                    "You can still type a model ID.[/yellow]"
                 )
                 models = [current_model]
             elif isinstance(exc, asyncio.TimeoutError):

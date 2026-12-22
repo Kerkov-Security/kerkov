@@ -609,6 +609,8 @@ def test_model_picker_still_checks_a_typed_id_after_catalog_failure(
     ):
         asyncio.run(ModelInfoMessage().execute(cli))
 
+    cause = "unreadable model list" if status == 200 else f"HTTP {status}"
+    assert cause in output.getvalue()
     assert "still type a model ID" in output.getvalue()
     assert "private body" not in output.getvalue()
     assert choose.await_args.kwargs["default"] == "current"
@@ -634,6 +636,7 @@ def test_model_picker_can_cancel_typed_entry_after_catalog_timeout() -> None:
     ):
         asyncio.run(ModelInfoMessage().execute(cli))
 
+    assert "Timed out listing models" in output.getvalue()
     assert "still type a model ID" in output.getvalue()
     assert {"current", TYPE_MODEL_ID} <= answers.options[0].keys()
     check.assert_not_called()
