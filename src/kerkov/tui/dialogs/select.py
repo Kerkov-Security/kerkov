@@ -21,6 +21,7 @@ class SelectOption:
     value: str
     label: str
     description: str = ""
+    description_preview: str = ""
 
 
 class SelectDialog(Dialog[str]):
@@ -134,6 +135,7 @@ class SelectDialog(Dialog[str]):
 
 def _option_content(option: SelectOption, matcher: Optional[Matcher]) -> Content:
     label = matcher.highlight(option.label) if matcher else Content(option.label)
-    if option.description:
-        label = label + Content.styled(f"  {option.description}", "dim")
+    description = option.description_preview or option.description
+    if description:
+        label = label + Content.styled(f"  {description}", "dim")
     return label

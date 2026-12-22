@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Optional
 
+from kerkov.agents.agent_session import truncate_task
 from kerkov.cli.messages.engagements_message import EngagementsMessage
 from kerkov.cli.messages.help_message import HelpMessage
 from kerkov.cli.messages.mcp_message import McpMessage
@@ -37,11 +38,13 @@ def conversation_option(info: EngagementInfo) -> SelectOption:
 
 
 def agent_run_option(info: EngagementInfo) -> SelectOption:
+    parent = f"parent {info.parent_engagement_id or '?'}"
     task = " ".join((info.task_instruction or info.summary).split())
     return SelectOption(
         info.id,
         f"{info.id}  {info.agent_type or 'agent'}",
-        f"parent {info.parent_engagement_id or '?'}  {task}".strip(),
+        f"{parent}  {task}".rstrip(),
+        description_preview=f"{parent}  {truncate_task(task, limit=60)}".rstrip(),
     )
 
 

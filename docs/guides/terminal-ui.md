@@ -68,8 +68,9 @@ Changing the search takes you back to the first page. Press `enter` on a
 conversation to resume it or `esc` to leave your current conversation unchanged.
 
 `/engagements agents` opens a separate picker. Search by run ID, profile,
-parent ID or saved task description. Selecting a run opens its transcript
-read-only and keeps the current conversation active.
+parent ID or any part of the saved task description, including text beyond
+the 60-character preview. Selecting a run opens its transcript read-only and
+keeps the current conversation active.
 
 ## Token usage
 
