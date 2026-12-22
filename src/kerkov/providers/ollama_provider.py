@@ -204,16 +204,15 @@ class OllamaProvider(BaseLLMProvider):
                 quotes_provider=False,
             )
 
-        self.logger.error(
-            f"Ollama API error: status={response.status_code}, detail={detail}"
-        )
-        self._raise_if_overflow(detail)
-        raise ProviderAPIError(
+        error = ProviderAPIError(
             f"Ollama API error {response.status_code} at {response.request.url}: "
             f"{detail}",
             status_code=response.status_code,
             secrets=request_credentials(response),
         )
+        self.logger.error("%s", error)
+        self._raise_if_overflow(detail)
+        raise error
 
     def _raise_if_overflow(self, detail: Any) -> None:
         text = str(detail).lower()
@@ -250,11 +249,12 @@ class OllamaProvider(BaseLLMProvider):
             # `error` and no `message`/`done`; skipping it would return the
             # truncated content so far as a successful answer.
             if chunk.get("error"):
-                self.logger.error(f"Ollama streaming error: {chunk['error']}")
-                self._raise_if_overflow(chunk["error"])
-                raise ProviderAPIError(
+                error = ProviderAPIError(
                     f"Ollama streaming error: {chunk['error']}", secrets=secrets
                 )
+                self.logger.error("%s", error)
+                self._raise_if_overflow(chunk["error"])
+                raise error
             message = chunk.get("message") or {}
             fragment = message.get("content") or ""
             if fragment:
