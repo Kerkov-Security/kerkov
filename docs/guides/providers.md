@@ -107,7 +107,7 @@ Kerkov asks for five things and checks them before switching:
    endpoint, so changing the URL never sends one service's key to another.
    `CUSTOM_API_KEY` from the environment belongs to the `CUSTOM_BASE_URL` set
    beside it, and no other endpoint receives it.
-3. **Model**, chosen from the server's list or typed if it has none. Kerkov sends
+3. **Model**, chosen from the server's list or entered by hand. Kerkov sends
    a one-word test request to confirm the model answers.
 4. **Context window**. Kerkov offers the size the server reports, if any. Enter a
    smaller number to compact sooner and spend less per call.
@@ -122,6 +122,14 @@ The URL, model, context window and caching answer are saved in
 goes to your credential store. Run `/provider custom` again to change them.
 `/auth` and `/logout` with the `custom` target manage the key of the endpoint in
 use, or of the configured one when another provider is active.
+
+To try an unlisted model in the CLI or TUI, open `/model` or `/models` and
+choose **Type a model ID…**. This option stays available if the current
+endpoint's model list fails to load or times out. Kerkov checks a new ID by
+sending only “Hi” to that endpoint. Cancelling or failing the check leaves the
+active model and routing unchanged. A successful switch lasts for this session and keeps
+your configured context limit. You can even enter a model named `auto` here.
+The command `/model auto` still enables automatic routing for future delegates.
 
 | Server | Typical URL |
 |---|---|
