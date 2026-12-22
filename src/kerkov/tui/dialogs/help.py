@@ -12,7 +12,7 @@ from textual.containers import Vertical, VerticalScroll
 from textual.widgets import Static
 
 from kerkov.tui.dialogs.stack import Dialog
-from kerkov.tui.keymap import CommandRegistry, LeaderMap
+from kerkov.tui.keymap import CommandRegistry, LeaderMap, key_hint
 
 
 def key_label(key: Optional[str]) -> str:
@@ -40,7 +40,7 @@ def help_table(
             table.add_row(
                 Text(f"  {command.title}"),
                 key_label(direct_keys.get(command.id, command.key)),
-                f"{key_label(leader_key)} {leader}" if leader else "",
+                f"{leader_key} {leader}" if leader_key and leader else "",
                 command.id,
             )
     return table
@@ -66,6 +66,6 @@ class HelpDialog(Dialog[None]):
             yield Static("Keys and commands", classes="dialog-title")
             with VerticalScroll():
                 yield Static(self._table)
-            yield Static(
-                "ctrl+p searches every command · esc close", classes="dialog-hint"
-            )
+            palette = key_hint(self.app, "palette.open")
+            hint = f"{palette} searches every command · " if palette else ""
+            yield Static(f"{hint}esc close", classes="dialog-hint", markup=False)

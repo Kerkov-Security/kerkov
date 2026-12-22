@@ -13,7 +13,8 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Optional
 
-from textual.binding import Binding
+from textual.binding import Binding, BindingsMap, Keymap
+from textual.keys import format_key
 
 if TYPE_CHECKING:
     from textual.app import App
@@ -102,6 +103,32 @@ class CommandRegistry:
                 )
             )
         return bindings
+
+
+def direct_key_labels(bindings: list[Binding], overrides: Keymap) -> dict[str, str]:
+    """Keep displaced commands blank when a shortcut is reassigned."""
+    effective = BindingsMap(bindings)
+    effective.apply_keymap(overrides)
+    keys: dict[str, list[str]] = {
+        binding.id: [] for binding in bindings if binding.id is not None
+    }
+    for key, choices in effective.key_to_bindings.items():
+        binding = max(choices, key=lambda choice: choice.priority)
+        if binding.id is not None:
+            keys[binding.id].append(format_key(key))
+    return {command_id: ", ".join(values) for command_id, values in keys.items()}
+
+
+def key_hint(app: "App[Any]", command_id: str) -> str:
+    """The direct key for a hint, or the configured leader chord."""
+    direct: dict[str, str] = getattr(app, "direct_keys", {})
+    if key := direct.get(command_id):
+        return key
+    leader_map: Optional[LeaderMap] = getattr(app, "leader_map", None)
+    leader = direct.get(LEADER_COMMAND_ID)
+    if leader and leader_map and (suffix := leader_map.key_for(command_id)):
+        return f"{leader} {suffix}"
+    return ""
 
 
 @dataclass

@@ -24,7 +24,6 @@ from kerkov.tui.dialogs.leader import LeaderDialog
 from kerkov.tui.dialogs.stack import DialogStack
 from kerkov.tui.features import register_builtin_features
 from kerkov.tui.keymap import (
-    DEFAULT_LEADER_KEY,
     LEADER_COMMAND_ID,
     CommandRegistry,
     LeaderMap,
@@ -32,6 +31,8 @@ from kerkov.tui.keymap import (
     approval_commands,
     builtin_commands,
     conversation_commands,
+    direct_key_labels,
+    key_hint,
     panel_commands,
     parse_key_overrides,
 )
@@ -126,15 +127,14 @@ class KerkovTui(App[int]):
         super().__init__()
         # Registry commands are added per instance so features can contribute
         # commands; Textual's keymap then applies user overrides by binding id.
-        self._bindings = BindingsMap.merge(
-            [self._bindings, BindingsMap(self.commands.bindings())]
-        )
+        bindings = self.commands.bindings()
+        self._bindings = BindingsMap.merge([self._bindings, BindingsMap(bindings)])
         overrides = parse_key_overrides(key_overrides, self.commands)
         self._key_override_errors = overrides.errors
-        self._direct_keys = dict(overrides.direct)
         if overrides.direct:
             self.set_keymap(overrides.direct)
-        self.leader_key = overrides.direct.get(LEADER_COMMAND_ID, DEFAULT_LEADER_KEY)
+        self.direct_keys = direct_key_labels(bindings, self._keymap)
+        self.leader_key = self.direct_keys[LEADER_COMMAND_ID]
         self.leader_map = LeaderMap(self.commands, overrides.leader)
         self.dialogs = DialogStack(self)
         # Bumped whenever the engagement changes; a ledger read started before
@@ -442,15 +442,13 @@ class KerkovTui(App[int]):
     def submit_text(self, text: str, *, show_session: bool = True) -> bool:
         """Run operator input as a turn; False if it was refused."""
         if self.busy:
-            self.notify(
-                (
-                    "Kerkov is still starting. Send this once it is ready."
-                    if self.starting
-                    else "A turn is running. Press esc twice to interrupt it."
-                ),
-                severity="warning",
-                timeout=4,
-            )
+            if self.starting:
+                message = "Kerkov is still starting. Send this once it is ready."
+            else:
+                message = "A turn is running."
+                if key := key_hint(self, "turn.interrupt"):
+                    message += f" Press {key} twice to interrupt it."
+            self.notify(message, severity="warning", timeout=4, markup=False)
             return False
         if self._submit_handler is None:
             self.notify("No conversation host is attached.", severity="warning")
@@ -593,7 +591,7 @@ class KerkovTui(App[int]):
 
     def action_show_help(self) -> None:
         table = help_table(
-            self.commands, self.leader_map, self.leader_key, self._direct_keys
+            self.commands, self.leader_map, self.leader_key, self.direct_keys
         )
         self.push_screen(HelpDialog(table))
 
@@ -626,7 +624,10 @@ class KerkovTui(App[int]):
             # The reflex to stop a turn must not end the session.
             self._ctrl_c_interrupted = True
             host.request_interrupt()
-            self.notify("Interrupting the turn. Press ctrl+c again to quit.", timeout=4)
+            message = "Interrupting the turn."
+            if key := key_hint(self, "prompt.clear_or_quit"):
+                message += f" Press {key} again to quit."
+            self.notify(message, timeout=4, markup=False)
             return
         await self.action_quit()
 

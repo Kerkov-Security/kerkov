@@ -43,6 +43,7 @@ from kerkov.core.update_check import start_update_check
 from kerkov.models.basic_models import LLMResponse
 from kerkov.providers.labels import active_provider_label
 from kerkov.tui.dialogs.info import WaitDialog
+from kerkov.tui.keymap import key_hint
 from kerkov.tui.runtime.agents import TuiAgentAttach
 from kerkov.tui.runtime.approval import (
     TuiApprovalHelper,
@@ -284,10 +285,11 @@ class TuiHost(KerkovCLI):
             return
         # A transcript row would outlast the agents it counts; the status line
         # keeps the live count, and the report itself lands in the transcript.
+        message = f"{running} agent{'' if running == 1 else 's'} still running."
+        if key := key_hint(self.app, "activity.toggle"):
+            message += f" Press {key} to view."
         self.app.notify(
-            f"{running} agent{'' if running == 1 else 's'} still running — "
-            f"{self.AGENTS_VIEW_HINT}; they report back automatically.",
-            timeout=6,
+            f"{message} Reports arrive automatically.", timeout=6, markup=False
         )
 
     def _announce_report(

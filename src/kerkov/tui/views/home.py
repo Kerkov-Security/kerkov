@@ -16,6 +16,7 @@ from textual.widgets.option_list import Option
 
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.session.modes import ModeType
+from kerkov.tui.keymap import key_hint
 from kerkov.tui.runtime.store import StoreEvent
 from kerkov.tui.slots import HOME_FOOTER, Slot
 from kerkov.tui.status import StatusState
@@ -78,7 +79,7 @@ def time_ago(iso_timestamp: str, now: Optional[datetime] = None) -> str:
     return then.strftime("%Y-%m-%d")
 
 
-def briefing_text(status: StatusState) -> Text:
+def briefing_text(status: StatusState, *, cycle_key: str = "shift+tab") -> Text:
     """Mode, provider, approvals and any MCP servers, one labelled line each."""
     text = Text(no_wrap=True, overflow="ellipsis")
     text.append("mode       ", style="dim")
@@ -93,7 +94,8 @@ def briefing_text(status: StatusState) -> Text:
         status.approval_mode,
         style=APPROVAL_CHIP_STYLES.get(status.approval_mode, ""),
     )
-    text.append("   shift+tab to cycle", style="dim")
+    if cycle_key:
+        text.append(f"   {cycle_key} to cycle", style="dim")
     mcp = dict(status.summary.services).get("mcp")
     if mcp is not None:
         text.append("\nmcp        ", style="dim")
@@ -129,7 +131,9 @@ class Briefing(Static):
         self.watch(self.app, "status", self._show, init=True)
 
     def _show(self, status: StatusState) -> None:
-        self.update(briefing_text(status))
+        self.update(
+            briefing_text(status, cycle_key=key_hint(self.app, "approval.cycle"))
+        )
 
 
 class RecentList(OptionList):

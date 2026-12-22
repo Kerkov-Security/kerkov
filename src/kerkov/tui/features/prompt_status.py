@@ -10,6 +10,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal
 from textual.widgets import Static
 
+from kerkov.tui.keymap import key_hint
 from kerkov.tui.slots import PROMPT_STATUS, SlotRegistry
 from kerkov.tui.status import StatusState
 from kerkov.tui.widgets.tools.registry import SPINNER_FRAMES
@@ -28,12 +29,16 @@ def short_path(path: Optional[str]) -> str:
     return "~" + path[len(home) :] if path.startswith(home) else path
 
 
-def status_left(status: StatusState, frame: int = 0) -> str:
+def status_left(
+    status: StatusState, frame: int = 0, *, interrupt_key: str = "esc"
+) -> str:
     if status.busy:
         spinner = SPINNER_FRAMES[frame % len(SPINNER_FRAMES)]
+        if not interrupt_key:
+            return f"{spinner} working"
         if status.interrupt_armed:
-            return f"{spinner} esc again to interrupt"
-        return f"{spinner} esc interrupt"
+            return f"{spinner} {interrupt_key} again to interrupt"
+        return f"{spinner} {interrupt_key} interrupt"
     if status.workspace:
         return short_path(status.workspace)
     if status.engagement_id:
@@ -48,7 +53,7 @@ def fit_start(text: str, width: int) -> str:
     return "…" + text[len(text) - width + 1 :]
 
 
-def status_right(status: StatusState) -> str:
+def status_right(status: StatusState, *, palette_key: str = "ctrl+p") -> str:
     parts: list[str] = []
     if status.agents_running:
         n = status.agents_running
@@ -62,7 +67,8 @@ def status_right(status: StatusState) -> str:
     cost = status.summary.cost
     if cost is not None:
         parts.append(cost.removesuffix(" spent"))
-    parts.append("ctrl+p commands")
+    if palette_key:
+        parts.append(f"{palette_key} commands")
     return " · ".join(parts)
 
 
@@ -117,9 +123,13 @@ class PromptStatusLine(Horizontal):
         self.set_class(status.interrupt_armed, "armed")
         left_widget = self.query_one(".status-left", Static)
         # A workspace path differs only at its end, where the engagement is.
-        left = fit_start(status_left(status, self._frame), left_widget.size.width)
+        left = status_left(
+            status, self._frame, interrupt_key=key_hint(self.app, "turn.interrupt")
+        )
+        left = fit_start(left, left_widget.size.width)
         left_widget.update(Text(left, no_wrap=True, overflow="ellipsis"))
-        self.query_one(".status-right", Static).update(status_right(status))
+        right = status_right(status, palette_key=key_hint(self.app, "palette.open"))
+        self.query_one(".status-right", Static).update(right)
 
 
 def _prompt_status(app: "App[Any]") -> PromptStatusLine:
