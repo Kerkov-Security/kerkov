@@ -55,7 +55,10 @@ the model's conversation. See [Review local training examples](engagements.md#re
 
 The prompt bar takes the colour of the mode (RED, PURPLE, BLUE). The line
 under it shows the turn state on the left; on the right it shows running
-agents and processes, context use, cost and `ctrl+p commands`.
+agents and processes, context use, cost and `ctrl+p commands`. On a narrow
+terminal, the status line drops items from the right to keep the interrupt
+key or the end of the workspace path visible. The leader menu adjusts its
+columns when you resize the terminal.
 
 When several agents finish together, the main conversation handles their
 reports in one turn. You can keep typing during the reply. Pressing `enter`

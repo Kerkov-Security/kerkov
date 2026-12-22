@@ -5,6 +5,7 @@ import unittest
 from typing import Any, Callable, Coroutine
 from unittest.mock import MagicMock, call, patch
 
+from rich.cells import cell_len
 from textual.events import Resize
 from textual.geometry import Size
 from textual.selection import Selection
@@ -16,6 +17,7 @@ from kerkov.tui.dialogs.help import HelpDialog, help_table
 from kerkov.tui.dialogs.leader import LeaderDialog, leader_hint
 from kerkov.tui.features.status import HomeStatusLine
 from kerkov.tui.keymap import CommandRegistry, LeaderMap, builtin_commands
+from kerkov.tui.runtime.summary import EngagementSummary
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import mode_accent
 from kerkov.tui.views.home import Briefing
@@ -383,6 +385,43 @@ class KeysTest(unittest.TestCase):
 
         _run(_create_mock_app(key_overrides=overrides), body)
 
+    def test_busy_status_keeps_the_shortcut_visible_as_counts_change(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.show_view("session")
+            app.status = app.status.with_changes(
+                busy=True,
+                interrupt_armed=True,
+                agents_running=2,
+                processes_running=3,
+                context_tokens=850,
+                context_limit=1000,
+                summary=EngagementSummary(cost="$12.34 spent"),
+            )
+            for width in (80, 110, 40, 140):
+                await pilot.resize_terminal(width, 24)
+                await pilot.pause()
+                left = app.query_one(".status-left")
+                right = app.query_one(".status-right")
+                hint = str(left.render())
+                self.assertIn("ctrl+g again to interrupt", hint)
+                self.assertLessEqual(cell_len(hint), left.size.width)
+                self.assertLessEqual(right.region.right, left.parent.region.right)
+            self.assertIn("$12.34", str(right.render()))
+            self.assertIn("ctrl+p commands", str(right.render()))
+            await pilot.resize_terminal(20, 24)
+            await pilot.pause()
+            self.assertEqual(str(left.render()), "ctrl+g again")
+            self.assertFalse(right.display)
+            app.status = StatusState(workspace="~/目录/子目录/folder")
+            await pilot.pause()
+            self.assertTrue(str(left.render()).endswith("/folder"))
+            await pilot.resize_terminal(80, 24)
+            await pilot.pause()
+            self.assertTrue(right.display)
+            self.assertEqual(str(left.render()), "~/目录/子目录/folder")
+
+        _run(_create_mock_app(key_overrides='{"turn.interrupt":"ctrl+g"}'), body)
+
     def test_reassigned_key_no_longer_advertises_the_displaced_command(self) -> None:
         async def body(app: KerkovTui, pilot: Any) -> None:
             footer = str(app.query_one(HomeStatusLine).render())
@@ -430,6 +469,28 @@ class DialogBackdropTest(unittest.TestCase):
 
 
 class LeaderHintTest(unittest.TestCase):
+    def test_chords_reflow_when_the_terminal_resizes(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.press("ctrl+x")
+            for width, height in [(80, 24), (40, 12), (32, 12), (120, 30)]:
+                await pilot.resize_terminal(width, height)
+                await pilot.pause()
+                frame = app.screen.query_one(".dialog-frame")
+                self.assertEqual(frame.max_scroll_x, 0)
+                self.assertEqual(frame.max_scroll_y, 0)
+                text = frame.query_one("Static").render().plain
+                for key, command in app.leader_map.entries():
+                    self.assertIn(f"{key} {command.title.lower()}", text)
+            await pilot.press("h")
+            self.assertIsInstance(app.screen, HelpDialog)
+
+        _run(_create_mock_app(), body)
+
+    def test_leader_columns_allow_for_wide_characters(self) -> None:
+        entries = [("a", "打开"), ("b", "关闭")]
+        hint = leader_hint("ctrl+x", entries, width=13)
+        self.assertTrue(all(cell_len(line) <= 13 for line in hint.plain.splitlines()))
+
     def test_every_chord_is_listed_within_the_width(self):
         entries = [("r", "resume a conversation"), ("a", "agents"), ("t", "theme")]
         hint = leader_hint("ctrl+x", entries, width=30).plain
