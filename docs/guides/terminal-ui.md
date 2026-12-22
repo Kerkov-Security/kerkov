@@ -50,7 +50,8 @@ the model's conversation. See [Review local training examples](engagements.md#re
   `end` from an empty prompt to return to the latest reply.
 - **Agent**: one delegated agent's output. Open it from the activity drawer
   (`ctrl+x a`), with `/agents <name>`, or by clicking a `delegate` row. `esc`
-  goes back.
+  goes back. Your draft in the main conversation keeps its selection,
+  cursor position and undo history while you look at an agent.
 
 The prompt bar takes the colour of the mode (RED, PURPLE, BLUE). The line
 under it shows the turn state on the left; on the right it shows running

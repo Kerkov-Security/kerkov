@@ -70,6 +70,25 @@ def _log_text(log) -> str:
 
 
 class AgentViewTest(unittest.TestCase):
+    def test_returning_to_the_prompt_keeps_selection_and_undo(self) -> None:
+        async def body(app: KerkovTui, host: Any, pilot: Any) -> None:
+            _create_mock_session(host)
+            app.show_view("session")
+            await pilot.pause()
+            await pilot.press(*"draft", "ctrl+j", *"line", "shift+left")
+            prompt = app.active_prompt
+            selection = prompt.input.selection
+            app.show_agent_view("a1")
+            await pilot.pause()
+            await pilot.press("escape")
+            self.assertEqual(app.current_view, "session")
+            self.assertIs(app.focused, prompt.input)
+            self.assertEqual(prompt.input.selection, selection)
+            await pilot.press("ctrl+z")
+            self.assertEqual(prompt.text, "draft\n")
+
+        _run([], body)
+
     def test_header_and_drawer_show_the_agents_own_session_total(self):
         session = AgentSession(id="a1", agent_run_id="r", profile="p", task="t")
         session.token_tracker = TokenTracker()

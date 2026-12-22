@@ -232,19 +232,23 @@ class KerkovTui(App[int]):
         self.show_view("agent")
 
     def show_view(self, name: str) -> None:
-        """Switch between `home` and `session`, keeping unsent prompt text."""
+        """Switch views without disturbing the operator's draft or selection."""
         if name == self.current_view:
             return
         detaching = self.host if self.current_view == "agent" else None
         if detaching is not None:
             # Leaving the agent view detaches: review stops applying.
             detaching.agent_focus.focus_master()
-        pending = self.active_prompt.text
+        previous = self.active_prompt
         if self.current_view == "home":
             # The loading screen covers home only; a resume moves past it.
             self.query_one(HomeView).dismiss_splash()
         self.query_one("#views", ContentSwitcher).current = name
-        self.active_prompt.text = pending
+        prompt = self.active_prompt
+        # The agent and session share a prompt. Reloading it clears undo history.
+        if prompt is not previous:
+            prompt.text = previous.text
+            prompt.input.selection = previous.input.selection
         self.focus_input_area()
         self._apply_sidebar()
         if detaching is not None:
