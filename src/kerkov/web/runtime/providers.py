@@ -447,8 +447,10 @@ class WebProviders:
             and self._valid_model_id(active["model"])
         ):
             selected = active["model"]
-            if warning and selected not in models:
-                models = self._checked_models(candidate, [selected, *models])
+            if accepts_any_model(candidate) and selected not in models:
+                models = self._checked_models(
+                    candidate, [selected, *models[: MAX_MODEL_COUNT - 1]]
+                )
         self._emit(
             "provider.models",
             {

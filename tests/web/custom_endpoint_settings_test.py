@@ -186,6 +186,38 @@ async def test_custom_picker_checks_typed_model_when_catalog_fails(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("catalog", [None, {"data": []}, {"data": [{"id": "other"}]}])
+async def test_custom_picker_keeps_an_unlisted_active_model(
+    session: WebKerkovSession, server: _Server, catalog: Optional[dict[str, Any]]
+) -> None:
+    await request(session, "configure", **_SETUP, context_tokens=8_000, persist=False)
+    await request(session, "switch", provider="custom", model="typed-id")
+    server.catalog = catalog
+
+    listing = await request(session, "models", provider="custom")
+
+    assert listing["payload"]["selected_model"] == "typed-id"
+    assert listing["payload"]["models"].count("typed-id") == 1
+    assert "model-a" in listing["payload"]["models"]
+    assert "warning" not in listing["payload"]
+
+
+@pytest.mark.asyncio
+async def test_custom_picker_reserves_room_for_active_model_in_full_catalog(
+    session: WebKerkovSession, server: _Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("kerkov.web.runtime.providers.MAX_MODEL_COUNT", 2)
+    await request(session, "configure", **_SETUP, context_tokens=8_000, persist=False)
+    await request(session, "switch", provider="custom", model="typed-id")
+    server.catalog = {"data": [{"id": "model-a"}, {"id": "other"}]}
+
+    listing = await request(session, "models", provider="custom")
+
+    assert listing["payload"]["selected_model"] == "typed-id"
+    assert listing["payload"]["models"] == ["typed-id", "model-a"]
+
+
+@pytest.mark.asyncio
 async def test_custom_picker_preserves_active_id_and_refreshes_after_failure(
     session: WebKerkovSession, server: _Server
 ) -> None:
@@ -201,6 +233,7 @@ async def test_custom_picker_preserves_active_id_and_refreshes_after_failure(
     server.catalog = {"data": [{"id": "other", "max_model_len": 4_096}]}
     refreshed = await request(session, "models", provider="custom")
     assert "warning" not in refreshed["payload"]
+    assert refreshed["payload"]["selected_model"] == "typed-id"
     assert "other" in refreshed["payload"]["models"]
     await request(session, "switch", provider="custom", model="other")
     assert session.provider is not None
