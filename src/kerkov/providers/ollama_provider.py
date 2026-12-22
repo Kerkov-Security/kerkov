@@ -231,7 +231,9 @@ class OllamaProvider(BaseLLMProvider):
             or "think" not in response.text.lower()
         ):
             return False
-        self._remember_effort_rejection()
+        # Compaction forces false even on models that only accept named levels.
+        if current_completion_purpose() != "compaction":
+            self._remember_effort_rejection()
         del payload["think"]
         return True
 

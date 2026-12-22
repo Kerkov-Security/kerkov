@@ -331,6 +331,24 @@ def test_ollama_compaction_never_thinks(monkeypatch) -> None:
     assert _ollama_think(seen) == [False]
 
 
+@pytest.mark.parametrize("streaming", [False, True])
+def test_ollama_compaction_refusal_keeps_named_levels(monkeypatch, streaming) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={"thinking": {"values": ["low", "high"]}})
+        if json.loads(request.content).get("think") is False:
+            return httpx.Response(400, json={"error": "think must be a level"})
+        return httpx.Response(200, json={"message": {"content": "ok"}, "done": True})
+
+    seen = _serve(monkeypatch, respond)
+    provider = OllamaProvider("http://localhost:11434", "m")
+    with conversation_scope("c", purpose="compaction"):
+        on_delta = MagicMock() if streaming else None
+        assert _complete(provider, LOW, on_delta=on_delta).content == "ok"
+    _complete(provider, HIGH)
+    assert _ollama_think(seen) == [False, "omitted", "high"]
+
+
 # Gemini --------------------------------------------------------------------
 
 
