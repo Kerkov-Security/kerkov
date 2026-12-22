@@ -41,6 +41,16 @@ class Dialog(ModalScreen[Optional[T]], Generic[T]):
         color: $text-muted;
         margin-top: 1;
     }
+    Dialog .scrollable > .dialog-title, Dialog .scrollable > .dialog-header {
+        dock: top;
+    }
+    Dialog .scrollable > .dialog-hint {
+        dock: bottom;
+    }
+    Dialog .scrollable > VerticalScroll {
+        height: auto;
+        max-height: 100%;
+    }
     """
 
     def cancel_value(self) -> Optional[T]:

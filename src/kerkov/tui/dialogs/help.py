@@ -51,10 +51,6 @@ class HelpDialog(Dialog[None]):
     HelpDialog > .dialog-frame {
         width: 84;
     }
-    HelpDialog VerticalScroll {
-        height: auto;
-        max-height: 30;
-    }
     """
 
     def __init__(self, table: Table) -> None:
@@ -62,7 +58,7 @@ class HelpDialog(Dialog[None]):
         self._table = table
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog-frame"):
+        with Vertical(classes="dialog-frame scrollable"):
             yield Static("Keys and commands", classes="dialog-title")
             with VerticalScroll():
                 yield Static(self._table)
