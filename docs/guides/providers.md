@@ -1,7 +1,7 @@
 # Providers and Models
 
-Kerkov works with the model you prefer. Seven providers are supported, and you
-switch between them — and between models within a provider — at runtime without
+Kerkov works with the model you prefer. Seven named providers are supported, plus
+any other OpenAI-compatible endpoint, and you switch between them — and between models within a provider — at runtime without
 changing anything else about the workflow.
 
 | Provider | Aliases | Authentication |
@@ -13,6 +13,7 @@ changing anything else about the workflow.
 | `deepseek` | — | API key |
 | `ollama` | — | Local server URL; no key by default |
 | `codex` | `openai-codex` | Browser-based OAuth sign-in |
+| `custom` | `openai-compatible` | Your endpoint's URL; API key if it needs one |
 
 ## Choosing a provider
 
@@ -25,7 +26,18 @@ kerkov › /provider claude
 ```
 
 With no argument, [`/provider`](../reference/slash-commands.md#providers-and-models)
-opens a picker and highlights the active one. Selecting **codex** starts browser
+opens a picker and highlights the active provider. If none is active, the
+terminal picker highlights the startup provider. Both the picker and the web
+console's **Manage providers** panel recognize the aliases in the table.
+For example, `LLM_PROVIDER=openai-compatible` selects **Custom** and uses
+`DEFAULT_CUSTOM_MODEL` as its default model.
+
+When you save a provider, the terminal and web console warn if `LLM_PROVIDER`
+would change your selection on restart. Use the full name or a listed alias.
+For example, `openai-compatible` and `custom` are equivalent, and `llama`
+is an unknown provider. Model IDs remain case-sensitive.
+
+Selecting **codex** starts browser
 sign-in when it's needed; the resulting tokens are stored under
 `CODEX_STATE_PATH` and refreshed automatically.
 
@@ -44,6 +56,112 @@ kerkov › /model claude-sonnet-4-5-20250929
 The picker lists what the current provider offers; switching provider resets the
 model to that provider's default unless you pick another.
 
+## OpenAI Daybreak
+
+[Daybreak](https://help.openai.com/en/articles/20001258-openai-daybreak-trusted-access)
+reduces refusals on authorized security work for accounts OpenAI has approved.
+Kerkov requests it only through the **codex** provider, and it is not requested
+unless you turn it on:
+
+```text
+kerkov › /daybreak
+kerkov › /daybreak on
+```
+
+`/daybreak` alone shows the setting and what your account offers for the current
+model. `on` requests the tier OpenAI lists for that model, so there is no Blue or
+Red setting: general models use Blue, and the dedicated cyber models use Red if
+your organization is approved for it. If the model has no Daybreak tier on your
+account, Kerkov says which models do and leaves the setting unchanged. The
+default Codex model may be one that needs Red approval.
+
+`off` requires standard safeguards. You can select it offline. Kerkov sends
+your prompt only if the Codex catalog lists standard safeguards for the model.
+If the catalog is unavailable or the model lacks that information, the request
+stops and `off` stays selected. The default, `auto`, leaves the choice to OpenAI.
+
+The setting applies to new requests and agents. Kerkov saves it in
+`~/.kerkov/settings.json` for future terminal and web sessions.
+[`CODEX_DAYBREAK`](../reference/configuration.md#codex-oauth) in the environment
+or a trusted `.env` overrides the saved choice at startup, and `/daybreak` tells
+you when it does.
+
+While it is `on`, a request to a model without a Daybreak tier fails instead of
+running without it. This includes models that `/model auto` picks for agents.
+
+Daybreak does not change Kerkov's approvals or widen your scope. You remain
+responsible for authorization to test each target and for OpenAI's terms, which
+prohibit customer-facing use and sharing access with third parties.
+
+## Custom endpoints
+
+The `custom` provider talks to any server that implements the OpenAI
+chat-completions API: a hosted service without its own entry above, a gateway, or
+a local server.
+
+```text
+kerkov › /provider custom
+```
+
+Kerkov asks for five things and checks them before switching:
+
+1. **Endpoint URL**, the address before `/chat/completions`. It usually ends in
+   `/v1`. `http://` is accepted only for a server on this computer, because
+   requests carry engagement data, including captured credentials.
+2. **API key**. Press Enter if the server needs none. Keys are stored per
+   endpoint, so changing the URL never sends one service's key to another.
+   `CUSTOM_API_KEY` from the environment belongs to the `CUSTOM_BASE_URL` set
+   beside it, and no other endpoint receives it.
+3. **Model**, chosen from the server's list or entered by hand. Kerkov sends
+   a one-word test request to confirm the model answers.
+4. **Context window**. Kerkov offers the size the server reports, if any. Enter a
+   smaller number to compact sooner and spend less per call.
+5. **Prompt caching**. Answer yes if the service caches a repeated prompt
+   prefix, usually advertised as cached or discounted input tokens. Kerkov then
+   sends the changing findings ledger last, so later turns read the rest from
+   the cache. Otherwise the ledger stays near the top, where the model weighs it
+   most. If you are not sure, answer no.
+
+The URL, model, context window and caching answer are saved in
+`~/.kerkov/settings.json`; the key
+goes to your credential store. Run `/provider custom` again to change them.
+`/auth` and `/logout` with the `custom` target manage the key of the endpoint in
+use, or of the configured one when another provider is active.
+
+To try an unlisted model in the CLI or TUI, open `/model` or `/models` and
+choose **Type a model ID…**. This option stays available if the current
+endpoint's model list fails to load or times out. Kerkov checks a new ID by
+sending only “Hi” to that endpoint. Cancelling or failing the check leaves the
+active model and routing unchanged. A successful switch lasts for this session and keeps
+your configured context limit. You can even enter a model named `auto` here.
+The command `/model auto` still enables automatic routing for future delegates.
+
+| Server | Typical URL |
+|---|---|
+| vLLM | `http://localhost:8000/v1` |
+| LM Studio | `http://localhost:1234/v1` |
+| llama.cpp server | `http://localhost:8080/v1` |
+| LiteLLM proxy | `http://localhost:4000/v1` |
+
+The server must support tool calls for the selected model, or Kerkov can only
+chat. Setup warns when the server omits a usable prompt token count. Without
+that count, Kerkov cannot measure context size or compact the conversation.
+Missing or malformed usage data leaves the reply intact. Any valid total
+still counts toward session usage, even if the server omits cache details.
+
+Set `CUSTOM_REPLAYS_REASONING=true` in the environment or Kerkov's own `.env`
+if the model rejects follow-up requests that omit its `reasoning_content`, as
+DeepSeek's thinking models do.
+
+A hosted service receives everything the conversation holds, including captured
+credentials, so review its data retention terms before client work. Some
+services also run their own server-side tools, such as web search; Kerkov does
+not request them, and anything a service runs on its own is outside Kerkov's
+approvals.
+
+In the web console, choose **Custom** under **Manage providers** and fill in the
+same five values.
+
 ## Credentials
 
 API keys are entered at a **masked prompt** — with [`/auth`](../reference/slash-commands.md#auth),
@@ -59,7 +177,7 @@ Environment variables remain available for CI and non-interactive use: set
 Remove a stored credential with [`/logout`](../reference/slash-commands.md#auth).
 
 In the [web console](web-console.md#providers-and-models), **Manage providers**
-offers API-key entry, connection testing, and Ollama endpoint settings. Use
+offers API-key entry, connection testing, and Ollama and custom endpoint settings. Use
 **Save as default** in the model picker to persist a startup provider/model.
 For Codex, choose **Sign in with ChatGPT** and follow **Continue to ChatGPT**.
 Use a browser on the same computer as Kerkov to receive the local callback.
@@ -102,6 +220,27 @@ per-response output by `MAX_RESPONSE_TOKENS`; compaction runs at
 conversations, within the selected model's limits and your cost budget. What
 survives compaction is covered under [Memory](memory.md).
 
+## Reading token usage
+
+**Context** is the size of the latest measured conversation, including the
+prompt and reply. It can shrink after compaction. Until the next measured
+reply, the new size is unknown. A missing or zero prompt count also leaves
+the size unknown. On a cache hit without a prompt size, the session total
+includes the provider's reported total or, if absent, the reported output.
+`/usage` shows the cache counts separately and leaves the cost of that call
+unknown.
+
+**Session total (main only)** adds up the tokens processed by every call in
+the main conversation, including repeated history, retries and summaries.
+For example, two calls of 1,000 and 1,200 tokens show a context of 1,200
+and a session total of 2,200. A new conversation starts at zero. Resuming
+restores the saved counts. Missing usage leaves a partial subtotal or
+`unknown` if no count is available.
+
+In the terminal, `/agents` shows each agent's own session total. Use
+`/usage` to compare the main conversation with the combined total for the
+engagement and its agents.
+
 ## Prompt caching
 
 Every call re-sends the whole conversation. Providers that cache prompts read
@@ -110,11 +249,18 @@ a fraction of the input price and returns the first token sooner. It changes
 cost and speed, not what the model sees or how large the context is.
 
 Each turn's token line shows the cached share when the provider reports it,
-for example `Tokens: 98412 in (96100 cached, 97%), 640 out, 99052 total`; the
-web console shows it as **Cached** under **Session context**. Providers that
-do not report cache reads (Ollama, and OpenAI-compatible servers that omit
+for example `98,412 in (96100 cached, 97%), 640 out`. The web console shows
+it as **Cached** under **Session context**. If the provider reports cache
+reads without a positive prompt size, both views show the count alone.
+An update with only session totals leaves the last cache reading in place.
+Providers that do not report cache reads (Ollama, and OpenAI-compatible servers that omit
 `prompt_tokens_details.cached_tokens`) show the plain line or **Not reported**,
 never zero. `/usage` totals cache reads and writes for an engagement.
+
+Codex routes each request to its cache by a key, which Kerkov sets to the
+engagement ID the transcript records. A conversation therefore keeps reading its
+own cached prefix after `/resume` or a switch away from Codex and back, and each
+agent has its own key. The key travels with the request, never in the prompt.
 
 When a call reads markedly fewer tokens from the cache than the previous call
 to the same model, Kerkov reports that the **cache read dropped** and by how

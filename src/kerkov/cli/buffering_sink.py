@@ -9,6 +9,7 @@ have printed and replays it, in order, once focus returns.
 import contextlib
 from typing import Any, ContextManager, List, Optional, Tuple
 
+from kerkov.context.token_tracker import TokenSnapshot
 from kerkov.core.conversation_engine import ConsoleSink, OutputSink
 from kerkov.models.basic_models import TokenUsage
 from kerkov.tools.base_tool import ToolResult
@@ -146,6 +147,12 @@ class BufferingSink(OutputSink):
             return
         self._inner.assistant_text(content)
 
+    def partial_response(self, content: str) -> None:
+        if self._buffering:
+            self._record("partial_response", content)
+            return
+        self._inner.partial_response(content)
+
     def final(self, content: str) -> None:
         if self._buffering:
             self._record("final", content)
@@ -170,11 +177,13 @@ class BufferingSink(OutputSink):
             return
         self._inner.tool_failed(tool_name, result)
 
-    def token_usage(self, usage: Optional[TokenUsage]) -> None:
+    def token_usage(
+        self, usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot] = None
+    ) -> None:
         if self._buffering:
-            self._record("token_usage", usage)
+            self._record("token_usage", usage, snapshot)
             return
-        self._inner.token_usage(usage)
+        self._inner.token_usage(usage, snapshot)
 
     def cache_miss(self, dropped_tokens: int) -> None:
         if self._buffering:

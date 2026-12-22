@@ -2,20 +2,27 @@
 
 import errno
 from http import HTTPStatus
-from typing import Any, Callable, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set
 from urllib.parse import urlsplit
 
 import httpx
+
+# How OpenAI-compatible servers name a model's context window in `/models`.
+_CONTEXT_WINDOW_KEYS = ("max_model_len", "context_length", "context_window")
 
 _REFUSED_ERRNOS = {errno.ECONNREFUSED, 10061}  # 10061 is Windows WSAECONNREFUSED.
 
 
 class ModelCatalogError(Exception):
-    """A model catalog failed to load; the message is safe to show the operator.
+    """A catalog or model check failed; the message is safe to show the operator.
 
     Messages name the provider, its scheme/host/port and the cause only. They
     never carry a credential, request header, URL path or response body.
     """
+
+    def __init__(self, message: str, status_code: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def fetch_model_ids(
@@ -26,17 +33,38 @@ def fetch_model_ids(
     id_key: str,
 ) -> List[str]:
     """Fetch a catalog with `fetch` and return the ids under `list_key`/`id_key`."""
-    payload = _fetch_payload(label, base_url, fetch)
+    entries = fetch_model_entries(label, base_url, fetch, list_key, id_key)
+    return [entry[id_key] for entry in entries]
+
+
+def fetch_model_entries(
+    label: str,
+    base_url: str,
+    fetch: Callable[[], httpx.Response],
+    list_key: str,
+    id_key: str,
+) -> List[Dict[str, Any]]:
+    """Fetch a catalog and return its entries that carry a usable id."""
+    payload = fetch_payload(label, base_url, fetch)
     entries = payload.get(list_key) if isinstance(payload, dict) else None
     if not isinstance(entries, list):
-        raise _unreadable(label, base_url)
+        raise _unreadable(label, base_url, "model list")
     return [
-        entry[id_key]
+        entry
         for entry in entries
         if isinstance(entry, dict)
         and isinstance(entry.get(id_key), str)
         and entry[id_key]
     ]
+
+
+def context_window(entry: Dict[str, Any]) -> Optional[int]:
+    """The context window a catalog entry reports, if any."""
+    for key in _CONTEXT_WINDOW_KEYS:
+        value = entry.get(key)
+        if type(value) is int and value > 0:
+            return value
+    return None
 
 
 def display_endpoint(base_url: str) -> str:
@@ -51,9 +79,13 @@ def display_endpoint(base_url: str) -> str:
     return f"{parts.scheme}://{host}"
 
 
-def _fetch_payload(
-    label: str, base_url: str, fetch: Callable[[], httpx.Response]
+def fetch_payload(
+    label: str,
+    base_url: str,
+    fetch: Callable[[], httpx.Response],
+    subject: str = "model list",
 ) -> Any:
+    """Return the decoded body, raising `ModelCatalogError` on any failure."""
     endpoint = display_endpoint(base_url)
     # `from None` keeps the transport exception, whose text can hold the full
     # URL, out of any traceback logged further up.
@@ -71,17 +103,18 @@ def _fetch_payload(
     if response.status_code >= 400:
         raise ModelCatalogError(
             f"{label} at {endpoint} returned {_status(response.status_code)} "
-            "for its model list."
+            f"for its {subject}.",
+            status_code=response.status_code,
         )
     try:
         return response.json()
     except ValueError:
-        raise _unreadable(label, base_url) from None
+        raise _unreadable(label, base_url, subject) from None
 
 
-def _unreadable(label: str, base_url: str) -> ModelCatalogError:
+def _unreadable(label: str, base_url: str, subject: str) -> ModelCatalogError:
     return ModelCatalogError(
-        f"{label} at {display_endpoint(base_url)} returned an unreadable model list."
+        f"{label} at {display_endpoint(base_url)} returned an unreadable {subject}."
     )
 
 

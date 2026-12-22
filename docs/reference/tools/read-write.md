@@ -77,8 +77,8 @@ write into the workspace does not grant writes to `~/.ssh`.
 never match a second time, and writing it down would copy whatever the file held
 — a key, a token, a captured hash — into `approvals.yaml` in cleartext.
 
-Set [`WRITE_TOOL_ENABLED=false`](../configuration.md#tool-execution) to refuse
-every write regardless of approval mode.
+Set [`WRITE_TOOL_ENABLED=false`](../configuration.md#tool-execution) to leave
+`write` out of the model's tools, regardless of approval mode.
 
 ### Returns
 

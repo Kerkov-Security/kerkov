@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 from rich.console import Console
 
 from kerkov.cli.buffering_sink import BufferingSink
+from kerkov.context.token_tracker import TokenSnapshot
 from kerkov.core.conversation_engine import ConsoleSink, OutputSink
 from kerkov.models.basic_models import TokenUsage
 from kerkov.tools.base_tool import ToolResult
@@ -30,11 +31,13 @@ def _emit_every_buffered_call(sink: BufferingSink) -> list:
     sink.warning("warning line")
     sink.error("error line")
     sink.assistant_text("thinking")
+    sink.partial_response("partial")
     sink.tool_pending_approval("exec", {"cmd": "ls"})
     sink.tool_start("exec", {"cmd": "ls"})
     sink.tool_succeeded("exec", result)
     sink.tool_failed("exec", failure)
-    sink.token_usage(usage)
+    snapshot = TokenSnapshot(3, 10, True)
+    sink.token_usage(usage, snapshot)
     sink.cache_miss(4096)
     sink.final("done")
     sink.end_turn()
@@ -44,11 +47,12 @@ def _emit_every_buffered_call(sink: BufferingSink) -> list:
         ("warning", ("warning line",)),
         ("error", ("error line",)),
         ("assistant_text", ("thinking",)),
+        ("partial_response", ("partial",)),
         ("tool_pending_approval", ("exec", {"cmd": "ls"})),
         ("tool_start", ("exec", {"cmd": "ls"})),
         ("tool_succeeded", ("exec", result)),
         ("tool_failed", ("exec", failure)),
-        ("token_usage", (usage,)),
+        ("token_usage", (usage, snapshot)),
         ("cache_miss", (4096,)),
         ("final", ("done",)),
         ("end_turn", ()),

@@ -7,6 +7,7 @@ rather than beside either caller so `ConversationEngine` and `ContextCompactor`,
 which already depend on each other, share one definition.
 """
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Any, Dict, Iterator, Optional, Tuple
@@ -19,6 +20,8 @@ TOOL_OUTPUT_MARKER = "Output:\n"
 EVICTED_HEAD_CHARS = 400
 EVICTED_TAIL_CHARS = 200
 METADATA_VALUE_MAX_CHARS = 800
+ERROR_SUMMARY_MAX_CHARS = 200
+PARAMETER_SUMMARY_MAX_BYTES = 1024
 TOOL_OUTPUT_MAX_CHARS = 6000
 TOOL_OUTPUT_HEAD_CHARS = 1500
 TOOL_OUTPUT_TAIL_CHARS = 500
@@ -135,6 +138,20 @@ def normalize_tool_output(
     )
 
 
+def history_error(error: Optional[str], output: str, preview: str) -> Optional[str]:
+    """Summarize an error that duplicates the output, as MCP failures do."""
+    if not error or error != output:
+        return error
+    if len(error) <= ERROR_SUMMARY_MAX_CHARS and error == preview:
+        return error
+
+    # Eviction keeps the header even for results below the initial clip limit.
+    first_line = error[:ERROR_SUMMARY_MAX_CHARS].splitlines()[0].strip()
+    if not first_line or first_line not in preview:
+        return "See tool output for error details."
+    return first_line + "…"
+
+
 def format_bytes(size: int) -> str:
     if size < 1024:
         return f"{size} B"
@@ -161,6 +178,33 @@ def build_clipped_output(
         f"recall(query='<keywords>'). Preview follows.]"
     )
     return f"{reference}\n\n{normalized_preview}"
+
+
+def _fits_json_budget(value: Any, remaining: int) -> bool:
+    # The KB writes ASCII-escaped JSON. Stop counting large containers as
+    # soon as they exceed the budget instead of building a second full copy.
+    try:
+        for chunk in json.JSONEncoder(default=str).iterencode(value):
+            remaining -= len(chunk)
+            if remaining < 0:
+                return False
+    except (RecursionError, TypeError, ValueError):
+        return False
+    return True
+
+
+def summarize_parameters(params: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Limit individual payloads first to keep smaller fields in the summary."""
+    summary: Dict[str, Any] = {}
+    for key, value in (params or {}).items():
+        if isinstance(value, str) and len(value) > 200:
+            value = value[:200] + "..."
+        if not _fits_json_budget(value, METADATA_VALUE_MAX_CHARS):
+            value = "[omitted]"
+        summary[key] = value
+    if not _fits_json_budget(summary, PARAMETER_SUMMARY_MAX_BYTES):
+        return {"...": "[parameters omitted]"}
+    return summary
 
 
 def build_clipped_metadata(

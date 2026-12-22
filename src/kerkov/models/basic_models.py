@@ -1,6 +1,7 @@
+import uuid
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class TokenUsage(BaseModel):
@@ -40,6 +41,7 @@ class LLMResponse(BaseModel):
     usage: Optional[TokenUsage] = None
     tool_calls: Optional[List[ToolCall]] = None
     raw_response: Optional[Any] = None
+    output_limit_reached: bool = False
 
 
 class Message(BaseModel):
@@ -60,11 +62,17 @@ class Message(BaseModel):
     # body and keep the handle. Both persist, so the marks survive /resume.
     summary_level: Optional[int] = None
     artifact_ref: Optional[int] = None
-    # True for an assistant turn that was cut off mid-stream by a user interrupt
-    # and recorded so the visible partial text is not lost from history.
+    # An interrupted stream or provider output limit left this reply incomplete.
     partial: bool = False
     # Workflow history is model context, excluded from visible chat on resume.
     context_only: bool = False
     # ISO 8601 UTC time the message was first persisted; set by the engagement
     # store so a compaction rewrite keeps each surviving message's own time.
     timestamp: Optional[str] = None
+    # A local correlation key, never part of a provider request.
+    turn_id: Optional[str] = Field(default=None, exclude=True)
+
+    @classmethod
+    def user_turn(cls, content: str) -> "Message":
+        """Start a visible operator turn, distinct from injected user-role context."""
+        return cls(role="user", content=content, turn_id=uuid.uuid4().hex)

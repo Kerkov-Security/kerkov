@@ -81,6 +81,11 @@ only saved keys are shared. New sessions prefer environment keys over stored key
 | `OPENROUTER_APP_TITLE` | _(unset)_ | Optional `X-Title` header for OpenRouter app attribution. |
 | `DEEPSEEK_API_KEY` | _(unset)_ | API key for the `deepseek` provider. |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek API endpoint. |
+| `CUSTOM_BASE_URL` | _(unset)_ | API base URL of the `custom` provider, usually ending in `/v1`. Must use `https://` unless the server is on this computer. |
+| `CUSTOM_API_KEY` | _(unset)_ | API key for the `custom` provider; leave unset if the server needs none. Sent only to the origin of the `CUSTOM_BASE_URL` set in the same environment, never to a URL saved by setup. Keys entered at a prompt are stored per endpoint. |
+| `CUSTOM_CONTEXT_TOKENS` | _(unset)_ | Context window for the `custom` provider. A smaller window reported by the server wins. If neither is known, `MAX_CONTEXT_TOKENS` applies. |
+| `CUSTOM_CACHES_PROMPT_PREFIX` | `false` | `true` if the endpoint caches an unchanged prompt prefix, so Kerkov sends the findings ledger last. Custom endpoint setup asks and saves the answer. |
+| `CUSTOM_REPLAYS_REASONING` | `false` | Set to `true` if the model requires its `reasoning_content` sent back on later requests. |
 | `OPENAI_API_KEY` | _(unset)_ | OpenAI key, recognized as a stored credential. |
 | `OLLAMA_BASE` | `http://localhost:11434` | Base URL of your local Ollama server. |
 | `OLLAMA_NUM_CTX` | `32768` | Context window Kerkov requests from Ollama, capped at the model's maximum. Overrides the server's `OLLAMA_CONTEXT_LENGTH` and a Modelfile's `num_ctx`. |
@@ -119,13 +124,23 @@ to a previously configured refresh token or `CODEX_ACCOUNT_ID`.
 
 The Codex model picker shows models the service lists for your account and
 the client version Kerkov supports. If models are missing after sign-in,
-update Kerkov and reopen `/model` or refresh the web console's model list.
+update Kerkov and reopen `/model` or refresh the web console's model list, or
+add them with `CODEX_EXTRA_MODELS`.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `CODEX_EXTRA_MODELS` | _(unset)_ | Comma-separated model slugs added to the Codex model list, for models the service hides or does not list for Kerkov's client version. The service still decides whether your account may use them; a refused model fails when you send a message. A hidden model's context window is taken from the service's catalog when it is there; otherwise `MAX_CONTEXT_TOKENS` applies. |
+| `CODEX_MODELS_CLIENT_VERSION` | _(Kerkov's pinned version)_ | Codex client version sent when listing models, as a dotted version such as `0.177.1`. A newer version can list newer models, but those may need protocol behavior Kerkov does not implement yet. |
+| `CODEX_DAYBREAK` | `auto` | Startup setting for [OpenAI Daybreak](../guides/providers.md#openai-daybreak). `on` requests the tier your account has for the model. `off` blocks prompts unless the catalog lists standard safeguards for the model. `auto` leaves the choice to OpenAI. `/daybreak` changes it and saves the choice to `~/.kerkov/settings.json`; environment and `.env` values override the saved choice. |
+
+Set these in the environment or Kerkov's own `.env`; a `.env` in the working
+directory cannot set them.
 
 ## Provider and model selection
 
 | Variable | Default | Effect |
 |---|---|---|
-| `LLM_PROVIDER` | `gemini` | Startup provider fallback; environment and `.env` values override the saved choice. One of `anthropic`, `gemini`, `nvidia`, `openrouter`, `deepseek`, `ollama`, `codex`. |
+| `LLM_PROVIDER` | `gemini` | Startup provider fallback; environment and `.env` values override the saved choice. One of `anthropic`, `gemini`, `nvidia`, `openrouter`, `deepseek`, `ollama`, `codex`, `custom`. |
 | `DEFAULT_ANTHROPIC_MODEL` | `claude-sonnet-4-5-20250929` | Model used when the provider is `anthropic`. |
 | `DEFAULT_GEMINI_MODEL` | `gemini-2.5-flash` | Model used when the provider is `gemini`. |
 | `DEFAULT_NVIDIA_MODEL` | `z-ai/glm-5.2` | Model used when the provider is `nvidia`. |
@@ -133,6 +148,7 @@ update Kerkov and reopen `/model` or refresh the web console's model list.
 | `DEFAULT_DEEPSEEK_MODEL` | `deepseek-flash` | Model used when the provider is `deepseek`. |
 | `DEFAULT_OLLAMA_MODEL` | `gpt-oss` | Model used when the provider is `ollama`. |
 | `DEFAULT_CODEX_MODEL` | `gpt-6.1-sol` | Model used when the provider is `codex`. |
+| `DEFAULT_CUSTOM_MODEL` | _(unset)_ | Model used when the provider is `custom`. Required for that provider. |
 
 Switch either at runtime with [`/provider`](slash-commands.md#providers-and-models)
 and [`/model`](slash-commands.md#providers-and-models).
@@ -143,15 +159,14 @@ and [`/model`](slash-commands.md#providers-and-models).
 |---|---|---|
 | `INTERFACE` | _(prompt)_ | Saved startup interface, `cli`, `tui` (experimental) or `web`. Lives only in `~/.kerkov/settings.json`, not `.env`. With no saved value and an interactive terminal, `kerkov` asks on first launch and offers to remember the choice. |
 
-The [`--interface`](cli.md#kerkov) flag overrides the saved value for one run;
-`--message`, `--continue`, and `--resume` always use the CLI. Picking `web`
-launches the console (`kerkov-web`), which needs the `web` extra.
+The [`--interface`](cli.md#kerkov) flag overrides the saved value for one run.
+Choosing `web` launches the console, which requires the `web` extra.
 
-`tui` is the experimental full-screen terminal interface (see the
-[terminal UI guide](../guides/terminal-ui.md)). It needs an
-interactive terminal: one-shot (`--message`, piped stdin) and non-TTY runs use
-the CLI instead. `--interface tui` also takes `--continue` and `--resume`. A saved `tui`
-preference gives way to the CLI for `--mode`, as a saved `web` does.
+Without an explicit interface, `--mode`, `--continue` and `--resume` select
+the CLI even if you saved `tui` or `web`. Pass `--interface tui` alongside
+these flags to use the [full-screen terminal](../guides/terminal-ui.md).
+One-shot input (`--message` or piped prompts) and non-interactive terminals
+fall back to the CLI when you select `tui`.
 
 | Setting | Default | Effect |
 |---|---|---|
@@ -165,12 +180,21 @@ preference gives way to the CLI for `--mode`, as a saved `web` does.
 | Variable | Default | Effect |
 |---|---|---|
 | `MAX_CONTEXT_TOKENS` | `50000` | Fallback context budget when the provider reports no window. A provider-reported supported window takes precedence, including Codex catalog windows. |
-| `MAX_RESPONSE_TOKENS` | _(unset)_ | Cap on tokens per model response; unset uses the provider default. |
+| `MAX_RESPONSE_TOKENS` | _(unset)_ | Cap on tokens per model response. Ollama receives this as `num_predict`. Leave it unset to use the provider default. |
 | `COMPACTION_THRESHOLD_PCT` | `0.65` | Fraction of the effective context window at which compaction runs. |
-| `SUMMARY_RESERVE_TOKENS` | `2000` | Tokens reserved for the compaction summary. |
+| `SUMMARY_RESERVE_TOKENS` | `2000` | Output tokens reserved for each compaction summary. If the provider reports that it reached this limit, Kerkov keeps the original history. Raise `SUMMARY_RESERVE_TOKENS` to give the model more room. |
 | `TOOL_OUTPUT_MAX_CHARS` | `6000` | Tool output above this is normalized (collapsed, then head/tail trimmed) for history. |
 | `TOOL_OUTPUT_HEAD_CHARS` | `1500` | Characters kept from the start of over-long tool output. |
 | `TOOL_OUTPUT_TAIL_CHARS` | `500` | Characters kept from the end of over-long tool output. |
+
+For summaries, Kerkov asks Ollama to [disable optional reasoning](https://docs.ollama.com/capabilities/thinking)
+with `think: false`. Models that require reasoning can still spend part of the
+summary budget on it. Regular chat keeps the model's default thinking behavior.
+
+If the history is too long for a new model in the web console, the current
+model summarizes it before the switch. Each summary is also limited to a
+quarter of the new model's history budget. If that cap is too small, choose a
+model with a larger context window.
 
 ## Skills
 
@@ -203,8 +227,8 @@ permission, is logged and skipped; the remaining roots still load.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `EXECUTION_ENABLED` | `true` | Master switch for local execution: `exec`, `container_lifecycle`, `sbom_generate`, `vulnerability_scan`, `sast_scan`, `ansible`, `compliance_scan`, and `zap`'s managed-container startup. `process` is not gated — it drives sessions `exec` already started. |
-| `WRITE_TOOL_ENABLED` | `true` | Master switch for the `write` tool. |
+| `EXECUTION_ENABLED` | `true` | Master switch for local execution. When `false`, `exec`, `process`, `container_lifecycle`, `sbom_generate`, `vulnerability_scan`, `sast_scan`, `ansible` and `compliance_scan` are not offered to the model, and `zap` cannot start its managed container. |
+| `WRITE_TOOL_ENABLED` | `true` | Master switch for the `write` tool. When `false`, it is not offered to the model. |
 | `REQUIRE_SUDO_APPROVAL` | `true` | Reserved; declared but not read by the runtime. The packaged `sudo` deny rule in `approvals.yaml` restricts matching `exec` calls; it does not constrain Ansible playbooks or `compliance_scan` target-side sudo. Those require their own tool approvals. |
 | `MAX_TIMEOUT_SECONDS` | `60` | Request timeout for provider API calls, and the `http` tool's fallback timeout. Not a command timeout: `exec` carries its own `timeout` (default `120`). |
 | `MAX_RATE_LIMIT` | `10` | Reserved; not currently read by the runtime. |

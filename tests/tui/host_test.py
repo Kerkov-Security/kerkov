@@ -348,9 +348,15 @@ class ConversationTurnTest(unittest.TestCase):
             await pilot.press(*"first", "enter")
             await pilot.pause(0.1)
             self.assertTrue(app.busy)
-            await pilot.press(*"second", "enter")
+            await pilot.press(*"second", "shift+left", "shift+left")
+            field = app.active_prompt.input
+            selection = field.selection
+            await pilot.press("enter")
             await pilot.pause()
             self.assertEqual(app.active_prompt.text, "second")
+            self.assertEqual(field.selection, selection)
+            await pilot.press("ctrl+z")
+            self.assertEqual(app.active_prompt.text, "")
             gate.set()
             await _wait_idle(app, pilot)
 
@@ -542,8 +548,7 @@ class ResumeTest(unittest.TestCase):
                     host=host, save_setting=MagicMock(), show_launch_notice=False
                 )
                 async with app.run_test(size=(140, 40)) as pilot:
-                    await app.workers.wait_for_complete()
-                    await pilot.pause()
+                    await _wait_idle(app, pilot)
                     rows = self._visible(app.store.rows)
                     self.assertEqual(
                         [type(r) for r in rows],
@@ -556,6 +561,7 @@ class ResumeTest(unittest.TestCase):
                     self.assertEqual(tool.output, "echo:hi")
                     self.assertEqual(app.current_view, "session")
                     self.assertEqual(app.status.engagement_id, engagement_id)
+                    self.assertFalse(app.status.usage_complete)
                     transcript = app.session_view.transcript
                     self.assertEqual(transcript.mounted_rows, len(app.store.rows))
 
@@ -583,10 +589,15 @@ class ResumeTest(unittest.TestCase):
 
             asyncio.run(scenario())
 
-    def test_a_resumed_conversation_shows_its_recorded_context_size(self):
+    def test_clear_and_resume_restore_context_and_session_total(self):
         with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
             host = _create_mock_host(
-                Path(tmp), [LLMResponse(content="hi", model="m", usage=_usage(7))]
+                Path(tmp),
+                [
+                    LLMResponse(content="hi", model="m", usage=_usage(7)),
+                    LLMResponse(content="next", model="m", usage=_usage(3)),
+                    LLMResponse(content="unknown usage", model="m"),
+                ],
             )
 
             async def scenario() -> None:
@@ -602,11 +613,22 @@ class ResumeTest(unittest.TestCase):
                     await pilot.press("enter")
                     await _wait_idle(app, pilot)
                     self.assertEqual(app.status.context_tokens, 0)
+                    self.assertEqual(app.status.session_tokens, 0)
                     app.active_prompt.text = f"/resume {engagement_id}"
                     await pilot.press("enter")
                     await _wait_idle(app, pilot)
                     self.assertEqual(host.token_tracker.total_tokens, 0)
                     self.assertEqual(app.status.context_tokens, 17)
+                    self.assertEqual(app.status.session_tokens, 17)
+                    await pilot.press(*"more", "enter")
+                    await _wait_idle(app, pilot)
+                    self.assertEqual(app.status.context_tokens, 13)
+                    self.assertEqual(app.status.session_tokens, 30)
+                    self.assertTrue(app.status.usage_complete)
+                    await pilot.press(*"again", "enter")
+                    await _wait_idle(app, pilot)
+                    self.assertEqual(app.status.session_tokens, 30)
+                    self.assertFalse(app.status.usage_complete)
 
             asyncio.run(scenario())
 
@@ -665,6 +687,30 @@ class ResumeTest(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][0], "editor")
             users = [r.text for r in app.store.rows if isinstance(r, UserRow)]
             self.assertEqual(users, ["composed\nin the editor"])
+
+        _run([LLMResponse(content="Got it.", model="m")], body)
+
+    def test_invalid_editor_text_leaves_the_prompt_usable(self) -> None:
+        def fake_editor(command: list[str], check: bool) -> None:
+            Path(command[-1]).write_bytes(b"invalid\xff")
+
+        async def body(app, host, pilot):
+            with (
+                patch.object(app, "suspend", side_effect=contextlib.nullcontext),
+                patch(
+                    "kerkov.tui.runtime.host.subprocess.run", side_effect=fake_editor
+                ),
+            ):
+                await host.submit("/prompt")
+                await _wait_idle(app, pilot)
+
+            self.assertTrue(any("UTF-8" in text for text in _notice_texts(app)))
+            self.assertFalse(any(isinstance(r, UserRow) for r in app.store.rows))
+            await host.submit("try again")
+            await _wait_idle(app, pilot)
+            users = [r.text for r in app.store.rows if isinstance(r, UserRow)]
+            self.assertEqual(users, ["try again"])
+            self.assertEqual(host.conversation_history[-1].content, "Got it.")
 
         _run([LLMResponse(content="Got it.", model="m")], body)
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from kerkov.context.context_compactor import ContextCompactor
+from kerkov.context.context_compactor import ContextCompactor, summary_limit_message
 from kerkov.context.history_fit import measure_history_fit
 from kerkov.models.basic_models import Message
 
@@ -49,11 +49,13 @@ async def prepare_history(
     if session.provider is None or budget <= 0:
         raise ProviderSelectionError(HISTORY_TOO_LARGE)
 
+    reserve = session.config.summary_reserve_tokens
+    switch_limit = max(1, budget // 4)
     compactor = ContextCompactor(
         session.token_tracker,
         max_context,
         session.config.compaction_threshold_pct,
-        min(session.config.summary_reserve_tokens, max(1, budget // 4)),
+        min(reserve, switch_limit),
         ledger_active=session.findings_ledger is not None,
     )
     # A recent window suitable for the old model may alone exceed the new one.
@@ -62,11 +64,18 @@ async def prepare_history(
     compactor.PRESERVE_RECENT_BYTES = min(
         compactor.PRESERVE_RECENT_BYTES, recent_budget
     )
-    provider = session.provider
+    loop = session.kernel.build_loop_session(
+        history=history,
+        tools=session.tools,
+        approval=session.approval_strategy,
+        output=session.output,
+    )
 
     async def summarize(prompt: str) -> str:
         try:
-            response = await provider.complete(
+            response = await session.engine.request_completion(
+                loop,
+                purpose="compaction",
                 messages=[Message(role="user", content=prompt)],
                 temperature=0.0,
                 max_tokens=compactor.summary_reserve,
@@ -77,9 +86,9 @@ async def prepare_history(
                 "the switch. Check its access, choose a larger-context model, "
                 "or start a new conversation."
             ) from exc
-        if response.usage:
-            session.token_tracker.record_side_spend(
-                response.usage.prompt_tokens, response.usage.completion_tokens
+        if response.output_limit_reached:
+            raise ProviderSelectionError(
+                summary_limit_message(reserve, switch_limit=switch_limit)
             )
         if not response.content.strip():
             raise ProviderSelectionError(

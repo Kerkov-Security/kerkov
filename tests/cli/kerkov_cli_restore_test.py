@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from rich.console import Console
 
 from kerkov.cli.kerkov_cli import KerkovCLI
-from kerkov.context.token_tracker import TokenTracker
+from kerkov.context.token_tracker import TokenSnapshot, TokenTracker
 from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.engagement.engagement_store import (
     EngagementMetadata,
@@ -21,7 +21,7 @@ from kerkov.core.engagement.engagement_store import (
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.modes import ModeType
 from kerkov.core.session.verbosity_manager import Verbosity
-from kerkov.models.basic_models import Message
+from kerkov.models.basic_models import Message, TokenUsage
 
 
 def _create_engagement(messages, **overrides):
@@ -73,6 +73,7 @@ class _RestoreFixture(unittest.TestCase):
         cli.approval_mode_manager = MagicMock()
         cli.workspace_manager = MagicMock()
         cli.tool_approval_helper = MagicMock()
+        cli.token_tracker = TokenTracker()
         cli.conversation_history = []
         cli.config = MagicMock(
             kb_enabled=kb_enabled, kb_embeddings=False, kb_embedding_provider=None
@@ -83,6 +84,29 @@ class _RestoreFixture(unittest.TestCase):
 
 class RestoreEngagementTest(_RestoreFixture):
     """Tests for the shared resume state-restoration helper."""
+
+    def test_resume_replaces_prior_usage_and_restores_only_this_conversation(self):
+        cli = self._create_cli(kb_enabled=False)
+        cli.token_tracker.record_usage(999)
+        store = EngagementStore(self.store_dir)
+        saved = store.start_engagement("purple", "test", "standard", "normal")
+        for size in (100, 200):
+            store.record_model_call(
+                provider="test",
+                model="test",
+                usage=TokenUsage(prompt_tokens=size),
+                elapsed_seconds=1,
+                status="completed",
+            )
+        asyncio.run(cli.restore_engagement(saved))
+        self.assertEqual(cli.token_tracker.snapshot(), TokenSnapshot(200, 300, True))
+        self.assertEqual(cli.token_tracker.total_tokens, 0)
+        cli.token_tracker.record_usage(150)
+        self.assertEqual(cli.token_tracker.snapshot(), TokenSnapshot(150, 450, True))
+
+        cli.console = MagicMock()
+        cli.clear_history()
+        self.assertEqual(cli.token_tracker.snapshot(), TokenSnapshot(None, 0, True))
 
     def test_returns_none_when_engagement_missing(self):
         cli = self._create_cli()
@@ -249,11 +273,13 @@ class RejectedResumeKeepsTheLiveStoreTest(_RestoreFixture):
 
     def _assert_refused_and_isolated(self, cli, current, rejected_path):
         before = rejected_path.read_bytes()
+        cli.token_tracker.record_usage(135)
         with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
             with self.assertRaises(EngagementRestoreError):
                 asyncio.run(cli.restore_engagement("abc123"))
 
         self.assertEqual(cli.engagement_store.engagement_id, current)
+        self.assertEqual(cli.token_tracker.snapshot(), TokenSnapshot(135, 135, True))
         cli.engagement_store.append_message(Message(role="user", content="next turn"))
         self.assertEqual(rejected_path.read_bytes(), before)
         resumed = EngagementStore(store_dir=self.store_dir).load_engagement(current)

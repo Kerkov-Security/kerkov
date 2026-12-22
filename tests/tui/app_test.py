@@ -5,6 +5,8 @@ import unittest
 from typing import Any, Callable, Coroutine
 from unittest.mock import MagicMock, call, patch
 
+from textual.events import Resize
+from textual.geometry import Size
 from textual.selection import Selection
 from textual.widgets import ContentSwitcher
 
@@ -109,6 +111,30 @@ class TerminalCursorTest(unittest.TestCase):
 
 
 class SidebarTest(unittest.TestCase):
+    def test_early_resize_leaves_the_initial_sidebar_to_the_mounted_view(self) -> None:
+        app = _create_mock_app()
+        size = Size(88, 30)
+        app.on_resize(Resize(size, size))
+
+        async def body(app, pilot):
+            app.show_view("session")
+            self.assertTrue(app.session_view.sidebar.display)
+
+        _run(app, body, size=(140, 40))
+
+    def test_late_resize_after_session_teardown_is_ignored(self) -> None:
+        app = _create_mock_app()
+
+        async def body(app, pilot):
+            app.show_view("session")
+            await pilot.resize_terminal(90, 30)
+            await pilot.pause()
+            self.assertFalse(app.session_view.sidebar.display)
+
+        _run(app, body)
+        size = Size(140, 40)
+        app.on_resize(Resize(size, size))
+
     def test_auto_shows_on_wide_and_hides_on_narrow_terminals(self):
         async def wide(app, pilot):
             app.show_view("session")
@@ -150,6 +176,23 @@ class SidebarTest(unittest.TestCase):
             _create_mock_app(sidebar_preference="sideways").sidebar_preference,
             "auto",
         )
+
+    def test_sidebar_follows_a_resize_while_help_is_open(self) -> None:
+        async def body(app, pilot):
+            app.show_view("session")
+            sidebar = app.session_view.sidebar
+            for width, expected in ((90, False), (140, True)):
+                await pilot.press("f1")
+                await pilot.pause()
+                self.assertIsInstance(app.screen, HelpDialog)
+                await pilot.resize_terminal(width, 30)
+                await pilot.pause()
+                await pilot.press("escape")
+                await pilot.pause()
+                self.assertNotIsInstance(app.screen, HelpDialog)
+                self.assertEqual(sidebar.display, expected)
+
+        _run(_create_mock_app(), body)
 
     def test_auto_follows_each_resize_not_the_one_before(self):
         async def body(app, pilot):

@@ -1,0 +1,57 @@
+name: Claude PR Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request number to review"
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: claude-pr-review-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Review
+    # Automatic reviews cover ready, same-repository PRs by the listed authors;
+    # fork PRs get no secrets. Dispatch to review any PR on demand.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (contains(fromJSON('["jianyihuang"]'), github.event.pull_request.user.login) &&
+       !github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      # The base branch supplies the review instructions (CLAUDE.md, AGENTS.md,
+      # the review-pr skill), so a PR cannot rewrite how it is reviewed. The
+      # skill fetches the PR head into its own worktree.
+      - name: Check out default branch
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      # github_token scopes Claude's gh/git access to this job's permissions
+      # instead of the broader Claude GitHub App installation token.
+      - name: Review with Claude
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          # APPROVE requires Actions PR approvals at both org and repository level.
+          prompt: "/review-pr ${{ github.event.pull_request.number || inputs.pr }} --post --auto-verdict"
+          claude_args: >-
+            --model claude-opus-5-5
+            --allowedTools "Read,Grep,Glob,Write,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh api:*),Bash(git fetch:*),Bash(git worktree:*),Bash(git -C:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(rm:*)"
+            --disallowedTools "Bash(uv:*),Bash(python:*),Bash(python3:*),Bash(pip:*),Bash(git push:*)"
+            --append-system-prompt "You are running unattended in GitHub Actions; nobody reads the terminal, so the posted review is the deliverable. Use ${{ runner.temp }} as the scratchpad directory. Do not install dependencies or run project code or tests. Read the PR's earlier reviews and review comments first; do not repeat a finding that was already raised, and note in the review body any earlier finding the new commits fixed. Do not add signatures, attribution or 'Generated with' footers to the review."

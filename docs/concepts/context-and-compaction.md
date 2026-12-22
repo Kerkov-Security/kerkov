@@ -137,14 +137,17 @@ artifact index is built from the whole group, not from the partial summaries.
 
 ### A failed summary keeps the turn
 
-If any chunk summary or merge is empty or contains only whitespace, Kerkov
-discards the entire compaction attempt. As with a provider error or a rejected
-request, `_check_compaction` catches the failure. The history is left as it was,
-the failure is logged, and the operator sees one warning per turn (per run for
-an agent), like the warning for a compaction that found nothing to compact. The turn's answer has already been shown and persisted, so
-the turn still completes, and compaction retries after the next response. An
-operator stop during compaction still ends it quietly, and an agent's
-terminating `report` still ends the run before the compaction check.
+Kerkov discards the entire compaction attempt if any chunk summary or merge is
+empty or contains only whitespace. It also rejects partial summaries when
+Ollama, Anthropic or an OpenAI-compatible provider reports that it reached
+the output limit. If this happens, increase
+[`SUMMARY_RESERVE_TOKENS`](../reference/configuration.md#context-and-compaction).
+
+`_check_compaction` keeps the original history, logs the failure and warns the
+operator once per turn (once per run for an agent). The turn's answer has
+already been shown and saved, so the turn completes and compaction retries
+after the next response. An operator stop during compaction ends it quietly,
+and an agent's terminating `report` ends the run before the compaction check.
 
 ## Carrying artifact handles deterministically
 

@@ -307,6 +307,26 @@ async def test_default_failure_preserves_previous_preferences(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider, model, warns",
+    [
+        (" Google-Gemini ", "new-model", False),
+        ("google", "NEW-MODEL", True),
+        ("GeminiProvider", "new-model", True),
+        ("anthropic", "new-model", True),
+    ],
+)
+async def test_default_warning_recognizes_provider_aliases_only(
+    session, setup_candidate, durable_gemini, monkeypatch, provider, model, warns
+):
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+    monkeypatch.setenv("DEFAULT_GEMINI_MODEL", model)
+    event = await request(session, "default", provider="gemini", model="new-model")
+    assert event["type"] == "provider.default_saved"
+    assert ("warning" in event["payload"]) is warns
+
+
+@pytest.mark.asyncio
 async def test_default_environment_precedence_is_preserved_and_reported(
     session, setup_candidate, monkeypatch, tmp_path, durable_gemini
 ):
@@ -890,6 +910,26 @@ async def test_reverse_proxy_path_survives_setup_and_default(
     event = await request(session, "default", provider="ollama", model="new-model")
     assert event["type"] == "provider.default_saved"
     assert json.loads(settings_file.read_text())["OLLAMA_BASE"] == url
+
+
+@pytest.mark.asyncio
+async def test_settings_resolves_startup_aliases_before_looking_up_the_model(
+    session, settings_file, monkeypatch
+):
+    settings_file.write_text(
+        json.dumps({"LLM_PROVIDER": "google-gemini", "DEFAULT_GEMINI_MODEL": "saved"})
+    )
+    event = await request(session, "settings")
+    assert event["payload"]["default"] == {"provider": "gemini", "model": "saved"}
+
+    monkeypatch.setenv("LLM_PROVIDER", " OpenAI-Compatible ")
+    monkeypatch.setenv("DEFAULT_CUSTOM_MODEL", "local-model")
+    event = await request(session, "settings")
+    assert event["payload"]["default"] == {"provider": "custom", "model": "local-model"}
+
+    monkeypatch.setenv("LLM_PROVIDER", "GeminiProvider")
+    event = await request(session, "settings")
+    assert event["payload"]["default"] == {"provider": "", "model": ""}
 
 
 @pytest.mark.asyncio

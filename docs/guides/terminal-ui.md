@@ -18,6 +18,10 @@ and non-interactive terminals always use the CLI.
 
 ## Layout
 
+Use `/feedback` to rate or correct the last direct answer. The
+`/training review` dialog shows the proposed examples without adding them to
+the model's conversation. See [Review local training examples](engagements.md#review-local-training-examples).
+
 - **Loading screen**: the Kerkov portrait draws in while the provider and MCP
   servers connect, with the current startup step underneath. It closes once
   startup finishes; typing, `esc` or a click skips it, and typed text stays in
@@ -33,9 +37,14 @@ and non-interactive terminals always use the CLI.
   that could not be reached or an MCP server that failed, show under the
   prompt. They stay on home and do not open the new conversation's transcript.
 - **Session**: the transcript on the left and the sidebar on the right. The
-  sidebar shows the engagement, context use and cost, a ledger summary,
-  services and the workspace. It appears from 110 columns; `ctrl+x b`
-  toggles it, and the choice is saved.
+  sidebar shows the engagement, token usage and cost, a ledger summary,
+  services and the workspace. By default it appears at 110 columns and
+  hides when you resize the terminal below that width. Press `ctrl+x b`
+  to save a fixed choice. To follow the terminal width again, set
+  `TUI_SIDEBAR` to `auto` in `~/.kerkov/settings.json` and restart.
+  When you resume a long conversation,
+  `pageup` moves back one screen at a time as older messages load. Press
+  `end` from an empty prompt to return to the latest reply.
 - **Agent**: one delegated agent's output. Open it from the activity drawer
   (`ctrl+x a`), with `/agents <name>`, or by clicking a `delegate` row. `esc`
   goes back.
@@ -43,6 +52,41 @@ and non-interactive terminals always use the CLI.
 The prompt bar takes the colour of the mode (RED, PURPLE, BLUE). The line
 under it shows the turn state on the left; on the right it shows running
 agents and processes, context use, cost and `ctrl+p commands`.
+
+When several agents finish together, the main conversation handles their
+reports in one turn. You can keep typing during the reply. Pressing `enter`
+while the turn is running keeps your draft, selection and undo history.
+Press `enter` again when the turn finishes to send it.
+
+## Finding a saved conversation
+
+Press `ctrl+x r` or type `/resume` or `/engagements` to open the same picker.
+Type part of the ID, summary, mode or model to search all saved conversations.
+The picker shows 50 results per page. Literal matches come first, followed by
+fuzzy matches, with the most recent first in each group.
+
+Use `↑` and `↓` to move, or `pageup` and `pagedown` to move faster. Select
+**Next page** or **Previous page** with `enter` to browse more results.
+Changing the search takes you back to the first page. Press `enter` on a
+conversation to resume it or `esc` to leave your current conversation unchanged.
+
+`/engagements agents` opens a separate picker. Search by run ID, profile,
+parent ID or any part of the saved task description, including text beyond
+the 60-character preview. Selecting a run opens its transcript read-only and
+keeps the current conversation active.
+
+## Token usage
+
+**Context** shows the current conversation size in tokens and the percentage
+of the model's context window it uses. **Session total (main only)** counts
+input and output across calls, including repeated history and compaction.
+This total carries over on resume and resets when you start a new
+conversation. If usage is missing, the sidebar marks the known count as
+**partial** or shows **unknown** when no count is available.
+
+The activity drawer and each agent's header show that agent's own
+**Session total**. Use `/usage` for the combined count. The sidebar's cost
+estimate also includes agent calls when you configure `MODEL_PRICING_FILE`.
 
 ## Keys
 
@@ -66,13 +110,17 @@ included. `F1` lists every command with its keys and id.
 
 The prompt takes several lines: pasting a request, log or stack trace keeps
 every line, and `ctrl+j` (or `shift+enter`, where the terminal sends it)
-starts a new one. `ctrl+z` brings back a draft that `ctrl+c` cleared. While
-a turn runs, the first `ctrl+c` on an empty prompt interrupts it and a second
-one quits; quitting mid-turn still saves the reply streamed so far.
+starts a new one. Press `ctrl+z` to undo a slash completion or restore the
+draft you had before clearing it with `ctrl+c` or filling in a command from
+the palette. Each of these actions takes one undo step. While a turn runs,
+the first `ctrl+c` on an empty prompt interrupts it and a second one quits.
+Quitting mid-turn still saves the reply streamed so far.
 
 On a focused tool row, `enter` expands it, `o` opens its full output and `c`
 copies it. Typing `/` in the prompt opens command completion: `tab`
-completes, `↑`/`↓` move and `esc` closes.
+completes, `↑`/`↓` move and `esc` closes. A space, newline or pasted tab after
+the command name closes suggestions so `enter` sends the full command and its
+arguments.
 
 Rebind keys with `TUI_KEYBINDINGS`; see the
 [configuration reference](../reference/configuration.md#interface-selection).
@@ -114,8 +162,20 @@ status; report anything that renders or responds wrongly in either.
 
 ## Composing long messages
 
-The prompt takes one line. For a multi-line message, `/prompt` opens
-`$VISUAL` or `$EDITOR` (vim, then nano, else `notepad` on Windows and `vi`
-elsewhere): the TUI hands the terminal over until you close the editor, then
-sends what you saved. Running agents pause while the editor is open.
-`/prompt <path>` sends a file's contents instead.
+Paste a multiline message directly into the prompt or use `ctrl+j` to add
+lines. Press `enter` when the whole message is ready.
+
+To compose in an editor, enter `/prompt`. Kerkov uses `$VISUAL`, then
+`$EDITOR`, then the first available editor from `vim` and `nano`. The last
+fallback is `notepad` on Windows and `vi` elsewhere. Running agents pause
+while the editor owns the terminal.
+
+Saving and closing the editor sends the text. Kerkov ignores lines whose
+first non-space character is `#`. Leave the draft blank or keep only the
+comment lines to cancel.
+
+To send an existing file, use `/prompt "notes for today.md"`. This keeps
+`#` headings and works even when the terminal cannot open an editor.
+Both an existing file and the editor's saved file must be UTF-8 text no
+larger than 100 KiB, including any comment lines. If Kerkov cannot read
+the file, it shows the error and sends nothing.

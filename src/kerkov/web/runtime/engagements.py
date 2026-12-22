@@ -7,6 +7,7 @@ import logging
 import re
 import uuid
 import weakref
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from kerkov.context.history_fit import saved_history_fits
@@ -21,8 +22,11 @@ from kerkov.core.session.approval_rules import ApprovalRulesEngine
 from kerkov.core.session.modes import ModeType
 from kerkov.core.session.verbosity_manager import Verbosity
 from kerkov.core.session.verbosity_prompts import apply_verbosity_to_system_prompt
+from kerkov.core.training.privacy import direct_pair
+from kerkov.core.training.review import FEEDBACK, ReviewError, run_action
 from kerkov.models.basic_models import Message
 from kerkov.providers.replay import is_missing_tool_result, replay_tool_calls
+from kerkov.routing.measurement import load_token_snapshot
 from kerkov.web.runtime.compliance import compliance_readiness
 from kerkov.web.runtime.markdown_html import render_markdown
 from kerkov.web.runtime.provider_history import HISTORY_TOO_LARGE
@@ -42,6 +46,7 @@ ENGAGEMENT_REQUESTS = {
     "engagement.resume",
     "engagement.new",
     "engagement.history",
+    "engagement.training",
 }
 ENGAGEMENT_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
 PAGE_SIZE = 20
@@ -139,7 +144,7 @@ class WebEngagements:
                     {"request_id": request_id, **self._history(before)},
                 )
                 return
-            if operation not in {"resume", "new"}:
+            if operation not in {"resume", "new", "training"}:
                 raise EngagementRequestError("Unsupported engagement operation.")
             session = self.session
             if (
@@ -151,7 +156,9 @@ class WebEngagements:
                     "Wait for the current message, provider change, and agents to finish."
                 )
             async with session._lock:
-                if operation == "new":
+                if operation == "training":
+                    await self._training(content, request_id)
+                elif operation == "new":
                     await session._handle_web_command("/clear", session.bus)
                     self._emit(
                         "engagement.started",
@@ -159,7 +166,7 @@ class WebEngagements:
                     )
                 else:
                     await self._resume(content.get("engagement_id"), request_id)
-        except EngagementRequestError as exc:
+        except (EngagementRequestError, ReviewError) as exc:
             self._emit(
                 "engagement.error",
                 {"request_id": request_id, "operation": operation, "detail": str(exc)},
@@ -175,6 +182,27 @@ class WebEngagements:
                 },
             )
 
+    async def _training(self, content: dict[str, Any], request_id: str) -> None:
+        action = content.get("action")
+        value = content.get("value", "")
+        turn_id = content.get("turn_id", "")
+        if (
+            not isinstance(action, str)
+            or not isinstance(value, str)
+            or not isinstance(turn_id, str)
+            or (action in FEEDBACK and not re.fullmatch("[0-9a-f]{32}", turn_id))
+        ):
+            raise EngagementRequestError("Invalid training request.")
+        result = await asyncio.to_thread(
+            run_action,
+            self.session.engagement_store,
+            tuple(self.session.conversation_history),
+            action,
+            value,
+            turn_id=turn_id,
+        )
+        self._emit("engagement.training", {"request_id": request_id, **asdict(result)})
+
     async def _list(self, content: dict[str, Any], request_id: str) -> None:
         query = content.get("query", "")
         offset = content.get("offset", 0)
@@ -182,13 +210,16 @@ class WebEngagements:
             raise EngagementRequestError("Search must be at most 200 characters.")
         if type(offset) is not int or not 0 <= offset <= 1_000_000:
             raise EngagementRequestError("Invalid engagement page.")
+        # Read the preceding row in the same sorted listing as the new page.
+        overlap = 1 if offset else 0
         rows = await asyncio.to_thread(
             self.session.engagement_store.list_engagements,
-            PAGE_SIZE + 1,
+            PAGE_SIZE + 1 + overlap,
             kind="conversation",
             query=query,
-            offset=offset,
+            offset=offset - overlap,
         )
+        previous_id = rows.pop(0).id if offset and rows else None
         active = self.session.inventory.engagement_id
         self._emit(
             "engagement.list",
@@ -196,6 +227,7 @@ class WebEngagements:
                 "request_id": request_id,
                 "query": query,
                 "offset": offset,
+                "previous_id": previous_id,
                 "next_offset": offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None,
                 "active_id": active,
                 "engagements": [
@@ -309,6 +341,9 @@ class WebEngagements:
                     "out. Your current conversation is unchanged. Retry or choose "
                     "another model."
                 ) from None
+            restored = await asyncio.to_thread(
+                load_token_snapshot, store.store_dir, metadata.id
+            )
             if self._is_closed():
                 return
             await session._retire_engagement()
@@ -328,7 +363,7 @@ class WebEngagements:
             session.conversation_history = engagement.messages
             self._history_messages = list(session.conversation_history)
             self._tool_names = _tool_call_names(self._history_messages)
-            session.token_tracker.reset()
+            session.token_tracker.restore(restored)
             session.compactor = None
             session.compaction_warning_shown = False
             session.workspace_path = workspace
@@ -348,6 +383,7 @@ class WebEngagements:
                     "approval_mode": approval.value,
                     "verbosity": verbosity.value,
                     "saved_model": metadata.model,
+                    "token_usage": asdict(restored),
                     "workflow": session.engagement_store.workflow,
                     "compliance": compliance_readiness(session),
                     **self._history(),
@@ -411,6 +447,8 @@ class WebEngagements:
                 if name is not None:
                     row["tool_name"] = name
             if message.role == "assistant":
+                if cursor >= 2 and direct_pair(history[cursor - 2], message):
+                    row["turn_id"] = message.turn_id
                 html = render_markdown(text)
                 # Rendering can grow a bounded preview past a whole page; such a
                 # row stays plain text so it still fits and the cursor advances.

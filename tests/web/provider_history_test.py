@@ -6,10 +6,11 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage
+from kerkov.routing.measurement import load_token_snapshot
 from kerkov.web.runtime import providers as provider_runtime
 from kerkov.web.runtime.provider_history import prepare_history
 from kerkov.web.runtime.providers import ProviderSelectionError
-from tests.web.provider_runtime_test import candidate, request, session
+from tests.web.provider_runtime_test import candidate, session
 
 
 def long_history(session):
@@ -22,6 +23,29 @@ def long_history(session):
             )
         )
     session.token_tracker.record_usage(80_000)
+    session.engagement_store.record_model_call(
+        provider="anthropic",
+        model=session.provider.model,
+        usage=TokenUsage(prompt_tokens=80_000, total_tokens=80_000),
+        elapsed_seconds=0.1,
+        status="completed",
+    )
+
+
+async def _switch(session):
+    session.bus.drain_nowait()
+    await session.handle_provider_message(
+        {
+            "type": "provider.switch",
+            "request_id": "switch",
+            "provider": "gemini",
+            "model": "new-model",
+        }
+    )
+    events = session.bus.drain_nowait()
+    [event] = [item for item in events if item["type"] != "token.usage"]
+    usage = [item["payload"] for item in events if item["type"] == "token.usage"]
+    return event, usage
 
 
 @pytest.mark.asyncio
@@ -43,7 +67,7 @@ async def test_smaller_model_compacts_with_old_provider_before_first_completion(
     )
     monkeypatch.setattr(old, "complete", summary)
 
-    event = await request(session, "switch", provider="gemini", model="new-model")
+    event, usage = await _switch(session)
 
     assert event["type"] == "provider.changed"
     assert session.provider is candidate
@@ -55,6 +79,13 @@ async def test_smaller_model_compacts_with_old_provider_before_first_completion(
     assert sum(len(message.content) for message in history) < 30_000
     assert session.token_tracker.total_tokens == 80_000
     assert session.token_tracker.cumulative_tokens == 80_330
+    assert usage == [
+        {"context_tokens": None, "session_tokens": 80_330, "complete": True}
+    ]
+    assert (
+        load_token_snapshot(session.engagement_store.store_dir, engagement_id)
+        == session.token_tracker.snapshot()
+    )
     restored = session.engagement_store.load_engagement(engagement_id)
     assert [m.content for m in restored.messages] == [m.content for m in history]
     await session.handle_user_message("continue")
@@ -64,7 +95,10 @@ async def test_smaller_model_compacts_with_old_provider_before_first_completion(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["error", "empty", "too_large", "uncompactable"])
+@pytest.mark.parametrize(
+    "failure",
+    ["error", "empty", "truncated", "thinking_only", "too_large", "uncompactable"],
+)
 async def test_history_preparation_failure_preserves_session(
     session, candidate, monkeypatch, failure
 ):
@@ -80,7 +114,12 @@ async def test_history_preparation_failure_preserves_session(
     history = list(session.conversation_history)
     summary = AsyncMock(
         return_value=LLMResponse(
-            content="" if failure == "empty" else "x" * 240_000,
+            content={
+                "empty": "",
+                "thinking_only": "",
+                "truncated": "Partial summary",
+            }.get(failure, "x" * 240_000),
+            output_limit_reached=failure in {"truncated", "thinking_only"},
             model=old.model,
         )
     )
@@ -92,18 +131,51 @@ async def test_history_preparation_failure_preserves_session(
         session.engagement_store, "override_engagement_messages", persistence
     )
 
-    event = await request(session, "switch", provider="gemini", model="new-model")
+    event, usage = await _switch(session)
 
     assert event["type"] == "provider.selection_error"
+    if failure == "uncompactable":
+        assert not usage
+    else:
+        assert usage == [
+            {"context_tokens": 80_000, "session_tokens": 80_000, "complete": False}
+        ]
     assert "private-key" not in str(event)
     if failure == "error":
         assert "current provider could not summarize" in event["payload"]["detail"]
+    if failure in {"truncated", "thinking_only"}:
+        detail = event["payload"]["detail"]
+        assert "output token limit" in detail
+        assert "Raise SUMMARY_RESERVE_TOKENS above 2000" in detail
+        assert "larger" not in detail
     assert session.provider is old
     assert session.compactor.max_tokens == 200_000
     assert session.conversation_history == history
     persistence.assert_not_called()
     assert not candidate.requests
     assert not session.providers.switching
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("max_output, limit", [(8000, 2000), (12000, 1000)])
+async def test_switch_explains_when_the_destination_limits_the_summary(
+    session, monkeypatch, max_output, limit
+):
+    long_history(session)
+    session.tools = []
+    summary = AsyncMock(
+        return_value=LLMResponse(
+            content="Partial", model=session.provider.model, output_limit_reached=True
+        )
+    )
+    monkeypatch.setattr(session.provider, "complete", summary)
+
+    with pytest.raises(ProviderSelectionError) as error:
+        await prepare_history(session, 16_000, max_output)
+
+    assert summary.await_args.kwargs["max_tokens"] == limit
+    assert "larger context" in str(error.value)
+    assert ("Raise SUMMARY_RESERVE_TOKENS" in str(error.value)) == (limit == 2000)
 
 
 @pytest.mark.asyncio
@@ -116,7 +188,8 @@ async def test_effective_output_limit_and_ledger_are_reserved(
     monkeypatch.setattr(
         candidate, "get_max_output_tokens", AsyncMock(return_value=8_000)
     )
-    event = await request(session, "switch", provider="gemini", model="new-model")
+    event, usage = await _switch(session)
+    assert not usage
     assert event["type"] == "provider.selection_error"
     assert session.provider is not candidate
     session.conversation_history[:] = [Message(role="system", content="instructions")]
@@ -261,6 +334,6 @@ async def test_history_preparation_has_its_own_longer_budget(
     monkeypatch.setattr(old, "complete", summarize)
     monkeypatch.setattr(provider_runtime, "PROVIDER_REQUEST_TIMEOUT_SECONDS", 0.05)
     monkeypatch.setattr(provider_runtime, "PROVIDER_HISTORY_TIMEOUT_SECONDS", 1.0)
-    event = await request(session, "switch", provider="gemini", model="new-model")
+    event, _ = await _switch(session)
     assert event["type"] == "provider.changed"
     assert session.provider is candidate

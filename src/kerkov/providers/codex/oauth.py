@@ -16,6 +16,7 @@ import httpx
 
 from kerkov.core.config_manager import ConfigManager
 from kerkov.providers.codex.auth import (
+    CODEX_ORIGINATOR,
     DEFAULT_CODEX_AUTHORIZE_URL,
     DEFAULT_CODEX_CLIENT_ID,
     DEFAULT_CODEX_REDIRECT_URI,
@@ -240,7 +241,7 @@ def _build_authorize_url(
         "code_challenge_method": "S256",
         "id_token_add_organizations": "true",
         "codex_cli_simplified_flow": "true",
-        "originator": "pi",
+        "originator": CODEX_ORIGINATOR,
         "access_type": "offline",
         "prompt": "consent",
     }

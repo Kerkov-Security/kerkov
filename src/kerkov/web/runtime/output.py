@@ -5,8 +5,10 @@ from __future__ import annotations
 import re
 import time
 import uuid
+from dataclasses import asdict
 from typing import Any, ContextManager, Optional
 
+from kerkov.context.token_tracker import TokenSnapshot
 from kerkov.core.conversation_engine import OutputSink, cache_miss_message
 from kerkov.models.basic_models import TokenUsage
 from kerkov.tools.base_tool import ToolResult
@@ -14,6 +16,10 @@ from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.markdown_html import render_markdown
 
 _RICH_TAG_RE = re.compile(r"\[/?[^\]]+\]")
+_OUTPUT_LIMIT_NOTE = (
+    '<p class="message-note">[Incomplete response] '
+    "The provider reached its output token limit.</p>"
+)
 
 
 def _plain(label: str) -> str:
@@ -57,6 +63,7 @@ class WebOutputSink(OutputSink):
         self._stream = stream
         self._stream_id: Optional[str] = None
         self._stream_open = False
+        self.feedback_turn_id: Optional[str] = None
 
     @property
     def supports_streaming(self) -> bool:
@@ -78,6 +85,10 @@ class WebOutputSink(OutputSink):
         if self._stream_open:
             self._stream_open = False
             self._bus.emit("assistant.stream.end", {"stream_id": self._stream_id})
+
+    def iteration_start(self, n: int) -> None:
+        if n > 1:
+            self.feedback_turn_id = None
 
     def start_turn(self) -> None:
         self._turn_started_at = time.monotonic()
@@ -105,10 +116,15 @@ class WebOutputSink(OutputSink):
     def assistant_text(self, content: str) -> None:
         self._assistant_message(content, final=False)
 
+    def partial_response(self, content: str) -> None:
+        self._assistant_message(content, final=False, partial=True)
+
     def final(self, content: str) -> None:
         self._assistant_message(content, final=True)
 
-    def _assistant_message(self, content: str, *, final: bool) -> None:
+    def _assistant_message(
+        self, content: str, *, final: bool, partial: bool = False
+    ) -> None:
         # The completed provider text is authoritative, even if a provider
         # supplied no deltas or its final text differs from the preview.
         payload: dict[str, Any] = {
@@ -116,8 +132,13 @@ class WebOutputSink(OutputSink):
             "html": render_markdown(content),
             "final": final,
         }
+        if partial:
+            payload["partial"] = True
+            payload["html"] += _OUTPUT_LIMIT_NOTE
         if self._stream_id is not None:
             payload["stream_id"] = self._stream_id
+        if final and self.feedback_turn_id:
+            payload["turn_id"] = self.feedback_turn_id
         self._stream_id = None
         self._bus.emit(
             "assistant.message",
@@ -165,20 +186,14 @@ class WebOutputSink(OutputSink):
             },
         )
 
-    def token_usage(self, usage: Optional[TokenUsage]) -> None:
-        if not usage:
-            return
-        self._bus.emit(
-            "token.usage",
-            {
-                "prompt_tokens": usage.prompt_tokens,
-                "completion_tokens": usage.completion_tokens,
-                "total_tokens": usage.total_tokens,
-                "cache_read_tokens": usage.cache_read_tokens,
-                "cache_creation_tokens": usage.cache_creation_tokens,
-                "cache_reported": usage.cache_reported,
-            },
-        )
+    def token_usage(
+        self, usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot] = None
+    ) -> None:
+        payload = usage.model_dump() if usage is not None else {}
+        if snapshot is not None:
+            payload.update(asdict(snapshot))
+        if payload:
+            self._bus.emit("token.usage", payload)
 
     def cache_miss(self, dropped_tokens: int) -> None:
         self._bus.emit(

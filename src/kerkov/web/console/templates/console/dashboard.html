@@ -8,7 +8,7 @@
     <link rel="icon" type="image/png" href="{% static 'console/brand/favicon.png' %}">
     <script src="{% static 'console/theme.js' %}?v=2"></script>
     <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=15">
-    <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=1">
+    <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=2">
     <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=4">
     <link rel="stylesheet" href="{% static 'console/agents.css' %}?v=3">
@@ -22,11 +22,13 @@
     <script src="{% static 'console/host-compliance.js' %}?v=30" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
     <script src="{% static 'console/inventory.js' %}?v=20" defer></script>
-    <script src="{% static 'console/provider-settings.js' %}?v=4" defer></script>
-    <script src="{% static 'console/providers.js' %}?v=2" defer></script>
+    <script src="{% static 'console/provider-settings.js' %}?v=5" defer></script>
+    <script src="{% static 'console/providers.js' %}?v=3" defer></script>
     <script src="{% static 'console/network-map.js' %}?v=8" defer></script>
     <link rel="stylesheet" href="{% static 'console/engagements.css' %}?v=6">
-    <script src="{% static 'console/engagements.js' %}?v=5" defer></script>
+    <link rel="stylesheet" href="{% static 'console/training.css' %}?v=1">
+    <script src="{% static 'console/training.js' %}?v=1" defer></script>
+    <script src="{% static 'console/engagements.js' %}?v=7" defer></script>
     <link rel="stylesheet" href="{% static 'console/scripts.css' %}?v=2">
     <script src="{% static 'console/scripts.js' %}?v=1" defer></script>
     <link rel="stylesheet" href="{% static 'console/browser.css' %}?v=4">
@@ -40,7 +42,7 @@
     <link rel="stylesheet" href="{% static 'console/mcp.css' %}?v=2">
     <script src="{% static 'console/mcp.js' %}?v=4" defer></script>
     <script src="{% static 'console/elicitation.js' %}?v=1" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=48" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=50" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -444,6 +446,7 @@
               <header class="engagement-heading">
                 <h2 class="view-title" id="engagement-heading">Engagements</h2>
                 <div class="engagement-actions">
+                  <button id="training-review" class="inventory-button" type="button" title="Review training examples from the active conversation" disabled>Review examples</button>
                   <button id="engagement-refresh" class="inventory-button" type="button" aria-label="Refresh engagements" title="Refresh engagements" disabled><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg></button>
                   <button id="engagement-new" class="inventory-button inventory-primary" type="button" disabled>+ New engagement</button>
                 </div>
@@ -534,7 +537,8 @@
                     <div><dt>Engine</dt><dd id="engine-state" role="status" aria-live="polite">Starting</dd></div>
                     <div><dt>Model</dt><dd id="provider-state">Waiting</dd></div>
                     <div><dt>Approval</dt><dd id="approval-state">Normal</dd></div>
-                    <div><dt>Tokens</dt><dd id="token-state">0</dd></div>
+                    <div><dt>Context</dt><dd id="token-state" title="Tokens in the main conversation at the latest measured completion">0</dd></div>
+                    <div><dt>Session total <small>(main only)</small></dt><dd id="session-total-state" title="Tokens processed across calls, including compaction and excluding delegated agents">0</dd></div>
                     <div><dt>Cached</dt><dd id="cache-state" title="Prompt tokens the provider read from its cache on the last call">—</dd></div>
                     <div id="mcp-context" hidden><dt>MCP</dt><dd id="mcp-context-state">—</dd></div>
                   </dl>
@@ -855,6 +859,26 @@
         </footer>
       </main>
     </div>
+    <dialog id="training-dialog" aria-labelledby="training-heading" aria-describedby="training-description">
+      <header>
+        <h2 id="training-heading">Local training examples</h2>
+        <button type="button" class="provider-close" aria-label="Close training review">×</button>
+      </header>
+      <p id="training-description">Only the active conversation is included. Nothing is uploaded.</p>
+      <form id="training-correction" hidden>
+        <label for="training-answer">Corrected answer</label>
+        <textarea id="training-answer" rows="6" maxlength="8192" autocomplete="off" spellcheck="false" required></textarea>
+        <button class="inventory-button inventory-primary" type="submit">Save for review</button>
+      </form>
+      <p id="training-status" role="status"></p>
+      <div id="training-examples"></div>
+      <footer>
+        <button type="button" id="training-prev" class="inventory-button">Previous</button>
+        <span id="training-page"></span>
+        <button type="button" id="training-next" class="inventory-button">Next</button>
+        <button type="button" id="training-export" class="inventory-button inventory-primary">Export approved JSONL</button>
+      </footer>
+    </dialog>
     <dialog id="provider-dialog" class="provider-dialog" aria-labelledby="provider-heading" aria-describedby="provider-description">
       <header class="provider-dialog-header">
         <h2 id="provider-heading">Provider and model</h2>
@@ -883,9 +907,24 @@
           <p id="provider-key-help" class="provider-status"></p>
         </div>
         <div id="provider-local-fields" class="provider-settings-field" hidden>
-          <label for="provider-base-url" class="provider-label">Ollama URL</label>
+          <label id="provider-base-url-label" for="provider-base-url" class="provider-label">Ollama URL</label>
           <input id="provider-base-url" type="url" autocomplete="off" spellcheck="false" placeholder="http://localhost:11434" aria-describedby="provider-local-help">
           <p id="provider-local-help" class="provider-status">Use the address reachable from the computer running Kerkov.</p>
+        </div>
+        <div id="provider-endpoint-fields" hidden>
+          <div class="provider-settings-field">
+            <label for="provider-endpoint-model" class="provider-label">Model ID</label>
+            <input id="provider-endpoint-model" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="256">
+          </div>
+          <div class="provider-settings-field">
+            <label for="provider-context-tokens" class="provider-label">Context window (tokens)</label>
+            <input id="provider-context-tokens" type="number" min="1" step="1" autocomplete="off" aria-describedby="provider-context-help">
+            <p id="provider-context-help" class="provider-status">Leave blank to use the size the server reports. Enter less to compact sooner and spend less per call.</p>
+          </div>
+          <div class="provider-settings-field">
+            <label class="provider-persist provider-option"><input id="provider-caches-prompt" type="checkbox" aria-describedby="provider-caching-help"><span>The service caches repeated prompts</span></label>
+            <p id="provider-caching-help" class="provider-status">Kerkov then sends the changing findings ledger last, so later turns read from the cache. Leave unchecked if unsure.</p>
+          </div>
         </div>
         <div id="provider-oauth-guidance" class="provider-status" hidden>
           <p>Sign in with your ChatGPT account. Your login is saved securely on the computer running Kerkov.</p>

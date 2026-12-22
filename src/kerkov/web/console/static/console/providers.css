@@ -79,6 +79,7 @@
 #provider-settings-back { margin: 0 0 20px; }
 .provider-persist { display: flex; align-items: center; gap: 9px; margin: 22px 0 16px; font-size: 12px; color: var(--muted); }
 .provider-dialog .provider-persist input { width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--accent); }
+.provider-persist.provider-option { margin: 0 0 6px; }
 .provider-settings-actions { margin-top: 20px; }
 .provider-settings-default { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--soft-line); overflow-wrap: anywhere; }
 #provider-oauth-guidance code { font: 11px/1.6 var(--mono); color: var(--text); }

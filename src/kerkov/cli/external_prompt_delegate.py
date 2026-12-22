@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
@@ -23,6 +24,10 @@ EditorRunner = Callable[[list[str]], Awaitable[None]]
 
 class EditorUnavailableError(Exception):
     """The front end cannot hand the terminal to an editor right now."""
+
+
+class _PromptFileError(Exception):
+    """A prompt could not be read, with a message for the operator."""
 
 
 async def run_editor_in_thread(command: list[str]) -> None:
@@ -46,8 +51,11 @@ def _resolve_editor() -> list[str]:
     posix = sys.platform != "win32"
     for env_var in ("VISUAL", "EDITOR"):
         value = os.environ.get(env_var)
-        if value:
-            return shlex.split(value, posix=posix)
+        if value and value.strip():
+            command = shlex.split(value, posix=posix)
+            if not command or not command[0].strip():
+                raise ValueError("Empty editor command")
+            return command
 
     for candidate in ("vim", "nano"):
         if shutil.which(candidate):
@@ -63,33 +71,35 @@ def _strip_comments(text: str) -> str:
     return "\n".join(lines).strip()
 
 
+def _read_prompt_text(raw_path: str) -> str:
+    try:
+        path = Path(raw_path).expanduser()
+        if not path.is_file():
+            raise _PromptFileError(f"Not a file: {path}")
+        with path.open("rb") as stream:
+            data = stream.read(MAX_PROMPT_BYTES + 1)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise _PromptFileError(
+            "Could not read the prompt file. Check the path and permissions."
+        ) from exc
+
+    if len(data) > MAX_PROMPT_BYTES:
+        raise _PromptFileError(f"Prompt file too large (max {MAX_PROMPT_BYTES} bytes).")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise _PromptFileError("File is not valid UTF-8 text.") from exc
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 class ExternalPromptDelegate:
 
     def load_prompt_from_file(self, raw_path: str) -> LoadPromptFromFileResult:
-        path = Path(raw_path).expanduser()
-
-        if not path.is_file():
-            return LoadPromptFromFileResult(
-                success=False,
-                errorMessage=f"Not a file: {path}",
-            )
-
-        size = path.stat().st_size
-        if size > MAX_PROMPT_BYTES:
-            return LoadPromptFromFileResult(
-                success=False,
-                errorMessage=f"File too large ({size} bytes, max {MAX_PROMPT_BYTES}).",
-            )
-
         try:
-            content = path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            return LoadPromptFromFileResult(
-                success=False,
-                errorMessage="File is not valid UTF-8 text.",
-            )
+            content = _read_prompt_text(raw_path).strip()
+        except _PromptFileError as exc:
+            return LoadPromptFromFileResult(success=False, errorMessage=str(exc))
 
-        content = content.strip()
         if not content:
             return LoadPromptFromFileResult(
                 success=False,
@@ -104,10 +114,17 @@ class ExternalPromptDelegate:
     async def compose_prompt(
         self, run_editor: EditorRunner = run_editor_in_thread
     ) -> ComposePromptResult:
-        editor_cmd = _resolve_editor()
-
-        fd, tmp_path = tempfile.mkstemp(prefix="kerkov-prompt-", suffix=".md")
         try:
+            editor_cmd = _resolve_editor()
+        except ValueError:
+            return ComposePromptResult(
+                success=False,
+                errorMessage="Invalid editor command. Check $VISUAL and $EDITOR.",
+            )
+
+        tmp_path: Optional[str] = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(prefix="kerkov-prompt-", suffix=".md")
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(_HEADER)
 
@@ -125,22 +142,25 @@ class ExternalPromptDelegate:
                 )
             except subprocess.CalledProcessError as exc:
                 return ComposePromptResult(
-                    success=False, errorMessage=f"Editor exited with error: {exc}"
+                    success=False,
+                    errorMessage=f"Editor exited with error (status {exc.returncode}).",
                 )
-
-            size = os.path.getsize(tmp_path)
-            if size > MAX_PROMPT_BYTES:
+            except OSError:
                 return ComposePromptResult(
                     success=False,
-                    errorMessage=f"Prompt too large ({size} bytes, max {MAX_PROMPT_BYTES}).",
+                    errorMessage="Could not start the editor. Check $VISUAL and $EDITOR.",
                 )
 
-            with open(tmp_path, "r", encoding="utf-8") as f:
-                content = _strip_comments(f.read())
-
-            return ComposePromptResult(success=True, prompt=content)
+            text = await asyncio.to_thread(_read_prompt_text, tmp_path)
+            return ComposePromptResult(success=True, prompt=_strip_comments(text))
+        except _PromptFileError as exc:
+            return ComposePromptResult(success=False, errorMessage=str(exc))
+        except OSError:
+            return ComposePromptResult(
+                success=False,
+                errorMessage="Could not create the temporary prompt file.",
+            )
         finally:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
+            if tmp_path is not None:
+                with suppress(OSError):
+                    os.unlink(tmp_path)

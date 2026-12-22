@@ -372,8 +372,8 @@ class AgentRunner:
 
         Three paths:
         1. The agent called `report` → use the captured payload.
-        2. The agent stopped emitting tool calls without calling `report`
-           → wrap its final text as `status="completed"`.
+        2. A direct text reply is partial if it hit the output limit,
+           otherwise completed.
         3. Anything else (max_iterations, no last response) → `stuck`.
         """
         if captured:
@@ -392,7 +392,7 @@ class AgentRunner:
             and not last_response.tool_calls
         ):
             return AgentRunReport(
-                status="completed",
+                status="partial" if last_response.output_limit_reached else "completed",
                 findings=last_response.content,
                 next_steps="",
                 agent_type=self.profile.name,

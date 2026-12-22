@@ -55,6 +55,30 @@ async def test_legacy_conversations_list_and_resume_with_saved_approval(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("runtime")
+async def test_websocket_routes_training_through_engagement_admission():
+    socket = _communicator()
+    assert (await socket.connect())[0]
+    try:
+        await _until(socket, "session.ready")
+        await socket.send_json_to({"type": "engagement.list", "request_id": "list"})
+        listing = await _until(socket, "engagement.list")
+        await socket.send_json_to(
+            {
+                "type": "engagement.training",
+                "action": "status",
+                "request_id": "status",
+                "context_id": listing["context_id"],
+            }
+        )
+        result = await _until(socket, "engagement.error")
+        assert result["operation"] == "training"
+        assert "conversation" in result["detail"]
+    finally:
+        await socket.disconnect()
+
+
+@pytest.mark.asyncio
 async def test_list_and_resume_round_trip(runtime):
     socket = _communicator()
     assert (await socket.connect())[0]

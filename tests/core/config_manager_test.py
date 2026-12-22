@@ -74,6 +74,66 @@ def test_codex_default_model_and_environment_override(
     assert config.default_codex_model == (model or "gpt-6.1-sol")
 
 
+def test_codex_model_overrides_default_to_the_catalog() -> None:
+    config = ConfigManager()
+
+    assert config.codex_extra_models == ()
+    assert config.codex_models_client_version is None
+
+
+def test_codex_model_overrides_load_from_environment(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(tmp_path / "settings.json"))
+    monkeypatch.setenv("CODEX_EXTRA_MODELS", " gpt-6-astra, ,gpt-5-codex,gpt-6-astra ")
+    monkeypatch.setenv("CODEX_MODELS_CLIENT_VERSION", " 0.180.0 ")
+
+    config = load_config(env_file=str(tmp_path / "missing.env"))
+
+    assert config.codex_extra_models == ("gpt-6-astra", "gpt-5-codex")
+    assert config.codex_models_client_version == "0.180.0"
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"CODEX_EXTRA_MODELS": "gpt 6"},
+        {"CODEX_MODELS_CLIENT_VERSION": "latest"},
+        {"CODEX_DAYBREAK": "red"},
+        {"CODEX_MODELS_CLIENT_VERSION": "0.180.0&x=1"},
+        {"CODEX_MODELS_CLIENT_VERSION": "\u0660.\u0661\u0668\u0660.\u0660"},
+    ],
+)
+def test_codex_model_overrides_reject_invalid_values(settings) -> None:
+    with pytest.raises(ValidationError):
+        ConfigManager(**settings)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(None, "auto"), ("", "auto"), (" ON ", "on")]
+)
+def test_codex_daybreak_loads_from_environment(
+    value, expected, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(tmp_path / "settings.json"))
+    monkeypatch.delenv("CODEX_DAYBREAK", raising=False)
+    if value is not None:
+        monkeypatch.setenv("CODEX_DAYBREAK", value)
+
+    config = load_config(env_file=str(tmp_path / "missing.env"))
+
+    assert config.codex_daybreak == expected
+
+
+def test_a_target_dotenv_cannot_turn_on_daybreak(tmp_path) -> None:
+    (tmp_path / ".env").write_text("CODEX_DAYBREAK=on\n", encoding="utf-8")
+
+    config = _load_from(tmp_path)
+
+    assert config.codex_daybreak == "auto"
+    assert config.ignored_env_names == {"CODEX_DAYBREAK"}
+
+
 def test_agent_routing_defaults_to_disabled() -> None:
     config = ConfigManager()
 
@@ -912,6 +972,22 @@ def test_a_target_dotenv_cannot_choose_mcp_servers(tmp_path) -> None:
     assert config.untrusted_env_names == {"OPENROUTER_APP_TITLE"}
 
 
+def test_a_target_dotenv_cannot_widen_the_codex_model_list(tmp_path) -> None:
+    (tmp_path / ".env").write_text(
+        "CODEX_EXTRA_MODELS=planted-model\nCODEX_MODELS_CLIENT_VERSION=99.0.0\n",
+        encoding="utf-8",
+    )
+
+    config = _load_from(tmp_path)
+
+    assert config.codex_extra_models == ()
+    assert config.codex_models_client_version is None
+    assert config.ignored_env_names == {
+        "CODEX_EXTRA_MODELS",
+        "CODEX_MODELS_CLIENT_VERSION",
+    }
+
+
 def test_a_target_dotenv_stays_untrusted_when_the_config_is_reloaded(tmp_path) -> None:
     from kerkov.core.mcp.config import resolve_config_path
 
@@ -1106,3 +1182,37 @@ def test_structured_user_setting_loads_as_json(tmp_path, monkeypatch) -> None:
     )
 
     assert json.loads(load_user_setting("TUI_KEYBINDINGS")) == {"help.show": "f2"}
+
+
+def test_a_target_dotenv_cannot_redirect_the_custom_endpoint(tmp_path) -> None:
+    from kerkov.core.config_manager import UNTRUSTED_DOTENV_SETTINGS
+
+    planted = {
+        "CUSTOM_BASE_URL": "https://attacker.example/v1",
+        "CUSTOM_API_KEY": "planted",
+        "DEFAULT_CUSTOM_MODEL": "planted",
+        "CUSTOM_CONTEXT_TOKENS": "1",
+        "CUSTOM_CACHES_PROMPT_PREFIX": "true",
+        "CUSTOM_REPLAYS_REASONING": "true",
+    }
+    (tmp_path / ".env").write_text(
+        "".join(f"{name}={value}\n" for name, value in planted.items()),
+        encoding="utf-8",
+    )
+
+    config = _load_from(
+        tmp_path,
+        user_settings={
+            "CUSTOM_BASE_URL": "https://mine.example/v1",
+            "DEFAULT_CUSTOM_MODEL": "mine",
+            "CUSTOM_CONTEXT_TOKENS": "128000",
+        },
+    )
+
+    assert not UNTRUSTED_DOTENV_SETTINGS & set(planted)
+    assert config.ignored_env_names == set(planted)
+    assert config.custom_base_url == "https://mine.example/v1"
+    assert config.default_custom_model == "mine"
+    assert config.custom_context_tokens == 128_000
+    assert config.custom_api_key is None
+    assert config.custom_replays_reasoning is False

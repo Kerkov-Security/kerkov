@@ -15,6 +15,7 @@ from kerkov.cli.input_parser import InputParser
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.agents_message import AgentsMessage, BackMessage
 from kerkov.cli.messages.general_message import GeneralMessage
+from kerkov.context.token_tracker import TokenTracker
 
 
 def _run(coro):
@@ -262,6 +263,19 @@ class AgentsReviewParsingTest(unittest.TestCase):
 
 
 class AgentsPickerTest(unittest.TestCase):
+
+    def test_table_labels_agent_totals_and_marks_missing_usage(self):
+        session = _create_mock_session()
+        session.token_tracker = TokenTracker()
+        session.token_tracker.record_usage(1_000)
+        session.token_tracker.record_call(None)
+        cli = _create_mock_cli(session)
+        cli.input_manager.choose = _create_mock_chooser(None)
+        _run(AgentsMessage().execute(cli))
+        table = cli.console.print.call_args_list[0].args[0]
+        column = next(c for c in table.columns if c.header == "Session total")
+        self.assertEqual(list(column.cells), ["1,000 (partial)"])
+        self.assertEqual(table.caption, "Session total (agents only): 1,000 (partial)")
 
     def test_picker_lists_master_and_every_agent(self):
         cli = _create_mock_cli(

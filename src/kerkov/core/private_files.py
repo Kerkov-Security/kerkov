@@ -136,6 +136,18 @@ def write_private_json(
     path: Path, data: Mapping[str, Any], *, managed_parent: Path, prefix: str
 ) -> None:
     """Atomically replace a JSON file with owner-only permissions."""
+    write_private_text(
+        path,
+        json.dumps(dict(data), indent=2, sort_keys=True) + "\n",
+        managed_parent=managed_parent,
+        prefix=prefix,
+    )
+
+
+def write_private_text(
+    path: Path, text: str, *, managed_parent: Path, prefix: str
+) -> None:
+    """Publish a complete private text file in one replacement."""
     prepare_private_parent(path.parent, managed_parent=managed_parent)
     fd, name = tempfile.mkstemp(prefix=prefix, dir=str(path.parent))
     temporary = Path(name)
@@ -144,8 +156,7 @@ def write_private_json(
             os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             fd = -1
-            json.dump(dict(data), stream, indent=2, sort_keys=True)
-            stream.write("\n")
+            stream.write(text)
         os.replace(temporary, path)
     finally:
         if fd >= 0:

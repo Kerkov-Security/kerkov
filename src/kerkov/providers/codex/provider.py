@@ -2,18 +2,25 @@ import asyncio
 import json
 import platform
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import httpx
 
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import BaseLLMProvider, current_conversation_id
 from kerkov.providers.codex.auth import (
+    CODEX_ORIGINATOR,
     CodexAuthConfig,
     CodexTokenManager,
     extract_account_id_from_jwt,
+)
+from kerkov.providers.codex.daybreak import (
+    STANDARD_PROGRAM,
+    DaybreakChoice,
+    daybreak_program,
+    program_label,
 )
 from kerkov.providers.replay import replay_tool_calls
 from kerkov.providers.tool_arguments import parse_tool_arguments
@@ -25,11 +32,32 @@ if TYPE_CHECKING:
 # The catalog gates models by Codex wire-protocol capability, not Kerkov's
 # package version. Keep this pinned to the response/tool contract implemented
 # by this provider; advancing it can expose models that need newer semantics.
+# CODEX_MODELS_CLIENT_VERSION overrides it per deployment at the operator's risk.
 CODEX_MODELS_CLIENT_VERSION = "0.177.1"
 
 
 class CodexResponseError(ValueError):
     """A streamed backend failure or interrupted response that cannot be executed."""
+
+
+class CodexAccessError(CodexResponseError):
+    """OpenAI's cyber safeguards or access programs refused the request."""
+
+
+_ACCESS_ERROR_HINTS = {
+    "invalid_access_program": (
+        "This model needs a different access program. Choose another model with "
+        "/model, or run `/daybreak auto`."
+    ),
+    "unsupported_access_program": (
+        "This model does not support the requested access program. Choose another "
+        "model with /model, or run `/daybreak auto`."
+    ),
+    "access_program_not_enabled": (
+        "Daybreak is not enabled for this account or workspace. Check its status "
+        "with OpenAI, or run `/daybreak auto`."
+    ),
+}
 
 
 class CodexModelNotAvailableError(ValueError):
@@ -41,7 +69,10 @@ class CodexModelNotAvailableError(ValueError):
         available_models: Optional[List[str]] = None,
     ) -> None:
         self.model = model
-        self.available_models = available_models or []
+        # Operator-added slugs stay in the catalog, so the rejected one can be there.
+        self.available_models = [
+            slug for slug in available_models or [] if slug != model
+        ]
         message = (
             f"Codex model '{model}' is not available for this ChatGPT account. "
             "Run /models to see available models, then switch with /model <name>."
@@ -72,16 +103,28 @@ class CodexProvider(BaseLLMProvider):
         session_id: Optional[str] = None,
         timeout_seconds: int = 60,
         config: Optional[ConfigManager] = None,
+        extra_models: Sequence[str] = (),
+        models_client_version: Optional[str] = None,
+        daybreak: DaybreakChoice = DaybreakChoice.AUTO,
     ):
         super().__init__(api_key=access_token or "", model=model)
         self.base_url = base_url.rstrip("/")
         self.access_token = access_token
         self.timeout_seconds = timeout_seconds
+        self.extra_models = tuple(dict.fromkeys(extra_models))
+        self.models_client_version = (
+            models_client_version or CODEX_MODELS_CLIENT_VERSION
+        )
         self.session_id = session_id
         self.account_id = account_id or extract_account_id_from_jwt(access_token or "")
         self._temperature_warned = False
         self._available_models: Optional[List[str]] = None
         self._model_context_windows: Dict[str, int] = {}
+        self.daybreak = daybreak
+        # The catalog's access programs by model; None until it has loaded.
+        self._model_access_programs: Optional[Dict[str, Tuple[str, ...]]] = None
+        self._daybreak_enrollment_required = False
+        self.reported_access_program: Optional[str] = None
         self.model_selection_notice: Optional[str] = None
         self.token_manager = (
             CodexTokenManager(
@@ -136,11 +179,17 @@ class CodexProvider(BaseLLMProvider):
             "parallel_tool_calls": True,
         }
 
-        if self.session_id:
-            payload["prompt_cache_key"] = self.session_id
+        # Read once, so the key and header cannot disagree across a 401 retry.
+        cache_key = current_conversation_id() or self.session_id
+        if cache_key:
+            payload["prompt_cache_key"] = cache_key
 
         if tools:
             payload["tools"] = [self._convert_tool(tool) for tool in tools]
+
+        access_program = await self._requested_access_program()
+        if access_program is not None:
+            payload["access_programs"] = {"cyber": access_program}
 
         url = self._resolve_responses_url()
         content_parts: List[str] = []
@@ -150,6 +199,7 @@ class CodexProvider(BaseLLMProvider):
         # Function-call arguments stream as their own delta events keyed by the
         # item id; a terminal item can echo them empty, so accumulate here.
         argument_buffers: Dict[str, str] = {}
+        done_items: List[Dict[str, Any]] = []
         completed_response: Optional[Dict[str, Any]] = None
 
         async with httpx.AsyncClient(
@@ -157,7 +207,7 @@ class CodexProvider(BaseLLMProvider):
         ) as client:
             has_retried_after_refresh = False
             while True:
-                headers = self._build_headers()
+                headers = self._build_headers(cache_key)
                 async with client.stream(
                     "POST", url, headers=headers, json=payload
                 ) as response:
@@ -182,9 +232,13 @@ class CodexProvider(BaseLLMProvider):
                                 self.model,
                                 self._available_models,
                             )
-                        raise ValueError(
+                        message = (
                             f"Codex backend error {response.status_code}: {detail}"
                         )
+                        self._raise_access_error(
+                            self._backend_error_code(response_body), message
+                        )
+                        raise ValueError(message)
 
                     async for line in response.aiter_lines():
                         if not line or not line.startswith("data:"):
@@ -229,9 +283,12 @@ class CodexProvider(BaseLLMProvider):
                                     if isinstance(reason, str)
                                     else "Stream did not complete."
                                 )
-                            raise CodexResponseError(
-                                f"Codex response failed: {stream_detail[:1000]}"
+                            message = f"Codex response failed: {stream_detail[:1000]}"
+                            self._raise_access_error(
+                                error.get("code") if isinstance(error, dict) else None,
+                                message,
                             )
+                            raise CodexResponseError(message)
                         if event_type in (
                             "response.output_text.delta",
                             "response.content_part.added",
@@ -273,6 +330,9 @@ class CodexProvider(BaseLLMProvider):
                             "response.output_item.added",
                             "response.output_item.done",
                         ):
+                            item = event.get("item")
+                            if event_type.endswith(".done") and isinstance(item, dict):
+                                done_items.append(item)
                             self._collect_tool_calls_from_event(
                                 event,
                                 tool_calls,
@@ -287,13 +347,23 @@ class CodexProvider(BaseLLMProvider):
                 "Codex response ended before completion. No tool calls from this "
                 "response were executed. Retry the request."
             )
+        self._record_access_program(completed_response, access_program)
         content = "".join(content_parts).strip()
         usage = self._extract_usage(completed_response)
         raw_response = (
             completed_response.copy() if isinstance(completed_response, dict) else {}
         )
         if raw_output_items_by_id:
-            raw_response["output"] = list(raw_output_items_by_id.values())
+            completed_output = raw_response.get("output")
+            raw_response["output"] = self._output_with_resolved_calls(
+                (
+                    completed_output
+                    if isinstance(completed_output, list) and completed_output
+                    else done_items
+                ),
+                raw_output_items_by_id,
+                argument_buffers,
+            )
         return LLMResponse(
             content=content,
             model=self.model,
@@ -342,7 +412,7 @@ class CodexProvider(BaseLLMProvider):
                 headers["accept"] = "application/json"
                 response = client.get(
                     url,
-                    params={"client_version": CODEX_MODELS_CLIENT_VERSION},
+                    params={"client_version": self.models_client_version},
                     headers=headers,
                 )
                 if (
@@ -367,26 +437,144 @@ class CodexProvider(BaseLLMProvider):
 
         models: List[str] = []
         context_windows: Dict[str, int] = {}
+        access_programs: Dict[str, Tuple[str, ...]] = {}
+        enrollment_required = False
         for item in raw_models:
             if not isinstance(item, dict):
                 continue
-            if str(item.get("visibility", "list")).lower() != "list":
-                continue
             slug = item.get("slug") or item.get("id")
-            if isinstance(slug, str) and slug and slug not in models:
+            if not isinstance(slug, str) or not slug:
+                continue
+            if str(item.get("visibility", "list")).lower() == "list":
+                if slug in models:
+                    continue
                 models.append(slug)
-                window = item.get("context_window")
-                if type(window) is int and window > 0:
-                    context_windows[slug] = window
+            elif slug not in self.extra_models:
+                continue
+            # Hidden entries still describe an operator-added model.
+            access = item.get("available_access_programs")
+            if isinstance(access, dict):
+                offered = access.get("cyber")
+                if isinstance(offered, list):
+                    access_programs.setdefault(
+                        slug, tuple(name for name in offered if isinstance(name, str))
+                    )
+                if access.get("daybreak_availability") == "enrollment_required":
+                    enrollment_required = True
+            window = item.get("context_window")
+            if type(window) is int and window > 0:
+                context_windows.setdefault(slug, window)
+        # Operator-added slugs bypass the catalog; the backend still decides
+        # whether the account may use them.
+        models.extend(slug for slug in self.extra_models if slug not in models)
 
         self._available_models = models
         self._model_context_windows = context_windows
+        self._model_access_programs = access_programs
+        self._daybreak_enrollment_required = enrollment_required
         return models
 
     def set_model(self, model: str):
         if self._available_models is not None and model not in self._available_models:
             raise CodexModelNotAvailableError(model, self._available_models)
         super().set_model(model)
+        self.reported_access_program = None
+
+    def set_daybreak(self, choice: DaybreakChoice) -> None:
+        self.daybreak = choice
+        self.reported_access_program = None
+
+    def offered_daybreak_program(self) -> Optional[str]:
+        """The Daybreak program the loaded catalog lists for the current model."""
+        return daybreak_program(self._offered_programs(self.model))
+
+    def offers_standard_program(self) -> bool:
+        return STANDARD_PROGRAM in self._offered_programs(self.model)
+
+    def daybreak_unavailable_detail(self) -> str:
+        """Why the current model cannot use Daybreak, and which models can."""
+        detail = f"Daybreak is not offered for {self.model} on this account."
+        models = [
+            f"{model} ({program_label(program)})"
+            for model in self._available_models or []
+            if (program := daybreak_program(self._offered_programs(model)))
+        ]
+        if models:
+            return f"{detail} Switch with /model to: {', '.join(models)}."
+        if self._daybreak_enrollment_required:
+            return f"{detail} OpenAI reports that the account is not enrolled."
+        return f"{detail} The model list offers it for no other model."
+
+    def _offered_programs(self, model: str) -> Tuple[str, ...]:
+        return (self._model_access_programs or {}).get(model, ())
+
+    async def _requested_access_program(self) -> Optional[str]:
+        """Resolve the Daybreak setting for this request against the catalog."""
+        choice = self.daybreak
+        if choice is DaybreakChoice.AUTO:
+            return None
+        if self._model_access_programs is None:
+            try:
+                await asyncio.to_thread(self.list_models)
+            except Exception as exc:
+                if choice is DaybreakChoice.ON:
+                    raise CodexAccessError(
+                        "Daybreak is on, but the Codex model list could not be "
+                        "loaded to confirm access. Retry, or run `/daybreak auto`."
+                    ) from exc
+                raise CodexAccessError(
+                    "The Codex model list could not be loaded to confirm standard "
+                    "safeguards. No prompt was sent. Retry when the list is available."
+                ) from exc
+        if choice is DaybreakChoice.OFF:
+            if not self.offers_standard_program():
+                raise CodexAccessError(
+                    f"The Codex catalog does not list standard safeguards for "
+                    f"{self.model}. No prompt was sent. Choose a model that lists them."
+                )
+            return STANDARD_PROGRAM
+        program = self.offered_daybreak_program()
+        if program is None:
+            # Falling back would leave the operator believing Daybreak is active.
+            raise CodexAccessError(
+                f"{self.daybreak_unavailable_detail()} Or run `/daybreak auto`."
+            )
+        return program
+
+    def _record_access_program(
+        self, response: Dict[str, Any], requested: Optional[str]
+    ) -> None:
+        """Keep the program OpenAI says it applied; absence proves nothing."""
+        programs = response.get("access_programs")
+        applied = programs.get("cyber") if isinstance(programs, dict) else None
+        if "access_programs" in response and programs is None:
+            self.reported_access_program = STANDARD_PROGRAM
+        elif isinstance(applied, str) and applied.strip():
+            self.reported_access_program = applied
+        else:
+            self.reported_access_program = None
+            return
+        if requested is not None and self.reported_access_program != requested:
+            self.logger.warning(
+                "Requested Codex access program '%s', but the response reports '%s'.",
+                requested,
+                self.reported_access_program,
+            )
+
+    def _raise_access_error(self, code: Any, message: str) -> None:
+        """Raise with a next step when `code` is an access or cyber refusal."""
+        if code == "cyber_policy":
+            hint = (
+                "OpenAI blocked this request with Daybreak on."
+                if self.daybreak is DaybreakChoice.ON
+                else "If this is authorized work and OpenAI has approved your "
+                "account for Daybreak, run `/daybreak on` and retry."
+            )
+        elif isinstance(code, str) and code in _ACCESS_ERROR_HINTS:
+            hint = _ACCESS_ERROR_HINTS[code]
+        else:
+            return
+        raise CodexAccessError(f"{message} {hint}")
 
     def _resolve_responses_url(self) -> str:
         # Handles base forms:
@@ -408,22 +596,22 @@ class CodexProvider(BaseLLMProvider):
             base = f"{base}/codex"
         return f"{base}/models"
 
-    def _build_headers(self) -> Dict[str, str]:
+    def _build_headers(self, cache_key: Optional[str] = None) -> Dict[str, str]:
         machine = platform.machine().lower() or "unknown"
         system = platform.system().lower() or "unknown"
         release = platform.release().lower() or "unknown"
-        user_agent = f"pi ({system}/{release}/{machine})"
+        user_agent = f"{CODEX_ORIGINATOR} ({system}/{release}/{machine})"
         headers = {
             "Authorization": f"Bearer {self.access_token}",
             "chatgpt-account-id": self.account_id or "",
             "OpenAI-Beta": "responses=experimental",
-            "originator": "pi",
+            "originator": CODEX_ORIGINATOR,
             "User-Agent": user_agent,
             "accept": "text/event-stream",
             "content-type": "application/json",
         }
-        if self.session_id:
-            headers["session_id"] = self.session_id
+        if cache_key:
+            headers["session_id"] = cache_key
         return headers
 
     def _extract_instructions(self, messages: List[Message]) -> str:
@@ -488,7 +676,7 @@ class CodexProvider(BaseLLMProvider):
                         for block in message.raw_blocks
                     )
                 ):
-                    items.extend(message.raw_blocks)
+                    items.extend(self._blocks_with_visible_text(message))
                     continue
 
                 calls = (
@@ -535,6 +723,27 @@ class CodexProvider(BaseLLMProvider):
                     }
                 )
         return items
+
+    @staticmethod
+    def _blocks_with_visible_text(message: Message) -> List[Dict[str, Any]]:
+        """Replay raw blocks, restoring text older transcripts dropped from them."""
+        blocks = list(message.raw_blocks or [])
+        if (
+            message.role != "assistant"
+            or not message.content
+            or any(block.get("type") == "message" for block in blocks)
+        ):
+            return blocks
+        text_item = {
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": message.content}],
+        }
+        first_call = next(
+            (i for i, b in enumerate(blocks) if b.get("type") == "function_call"),
+            len(blocks),
+        )
+        return blocks[:first_call] + [text_item] + blocks[first_call:]
 
     @staticmethod
     def _is_replayable_output_item(block: Any) -> bool:
@@ -584,10 +793,7 @@ class CodexProvider(BaseLLMProvider):
             if tool_call is None:
                 continue
 
-            dedupe_key = (
-                tool_call.call_id
-                or f"{tool_call.tool_name}:{json.dumps(tool_call.parameters, sort_keys=True)}"
-            )
+            dedupe_key = self._tool_call_key(tool_call)
             existing_index = tool_call_index_by_id.get(dedupe_key)
             if existing_index is None:
                 tool_call_index_by_id[dedupe_key] = len(tool_calls)
@@ -599,6 +805,42 @@ class CodexProvider(BaseLLMProvider):
             # Replay must send the same arguments the call was executed or
             # rejected with, so the raw item moves with the call.
             raw_output_items_by_id[dedupe_key] = item
+
+    def _output_with_resolved_calls(
+        self,
+        output: List[Any],
+        resolved_calls: Dict[str, Dict[str, Any]],
+        argument_buffers: Dict[str, str],
+    ) -> List[Any]:
+        """Swap each function call in `output` for its resolved item, once, in place.
+
+        Text and reasoning items keep their positions so replay sends the model
+        what it produced; calls never seen in `output` are appended.
+        """
+        merged: List[Any] = []
+        emitted: set[str] = set()
+        for item in output:
+            if not isinstance(item, dict) or item.get("type") != "function_call":
+                merged.append(item)
+                continue
+            tool_call = self._tool_call_from_item(
+                self._item_with_resolved_arguments(item, argument_buffers)
+            )
+            key = self._tool_call_key(tool_call) if tool_call else None
+            if key is not None and key in resolved_calls and key not in emitted:
+                emitted.add(key)
+                merged.append(resolved_calls[key])
+        merged.extend(
+            item for key, item in resolved_calls.items() if key not in emitted
+        )
+        return merged
+
+    @staticmethod
+    def _tool_call_key(tool_call: ToolCall) -> str:
+        return (
+            tool_call.call_id
+            or f"{tool_call.tool_name}:{json.dumps(tool_call.parameters, sort_keys=True)}"
+        )
 
     @staticmethod
     def _supersedes(new: ToolCall, existing: ToolCall) -> bool:
@@ -696,6 +938,20 @@ class CodexProvider(BaseLLMProvider):
             cache_read_tokens=int(cached or 0),
             cache_reported=cached is not None,
         )
+
+    @staticmethod
+    def _backend_error_code(body: bytes) -> Optional[str]:
+        try:
+            payload = json.loads(body)
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        for error in (payload.get("error"), payload.get("detail"), payload):
+            code = error.get("code") if isinstance(error, dict) else None
+            if isinstance(code, str):
+                return code
+        return None
 
     @staticmethod
     def _backend_error_detail(body: bytes) -> str:

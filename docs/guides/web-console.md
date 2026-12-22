@@ -18,10 +18,10 @@ kerkov --interface web   # starts the server and opens a browser
 kerkov-web runserver     # or start the server directly
 ```
 
-`kerkov` with no arguments and an interactive terminal asks whether to start
-the CLI or the web console on first launch, and can remember your choice;
-`--interface cli|web` overrides it. See the [CLI reference](../reference/cli.md)
-for the flag and the `INTERFACE` preference.
+On first launch in an interactive terminal, `kerkov` offers the CLI,
+the experimental full-screen TUI and the web console. Use
+`kerkov --interface web` to open the console for one run regardless of your
+[saved interface](../reference/configuration.md#interface-selection).
 
 Then open `http://127.0.0.1:8764/` (the `--interface web` path opens it for
 you). It reads the same `.env` and credentials as the CLI. To bind a different
@@ -57,11 +57,13 @@ Stopping during generation keeps the text already received and saves it as a
 partial assistant message in the engagement. The console labels unfinished text
 **Partial response**, including when a provider fails or the connection closes.
 Text left visible after a provider failure or disconnect is a preview and may
-not have been saved. Streaming leaves your scroll position in place when you
-are reading earlier messages.
+not have been saved. If you scroll up to read earlier messages, new replies
+leave your position in place whether they arrive in chunks or all at once.
+Scroll back to the bottom to follow incoming replies again.
 
 Slash commands typed in the composer (`/help`, `/clear`, `/mode`,
-`/verbosity`, `/approval`, `/autonomy` and `/mcp`) never reach the model, except
+`/verbosity`, `/approval`, `/autonomy`, `/daybreak` and `/mcp`) never reach the
+model, except
 `/mcp prompt`, which sends the server's prompt as your message. Each of the
 others answers with a reply card under the command. The card has a coloured edge,
 red with ✗ when the command failed, so it is not mistaken for the model's
@@ -98,6 +100,14 @@ resume an engagement.
 Opening a workflow leaves the mode unchanged and waits for you to start a run.
 Select **Session context** to collapse or reopen the session details and
 approval controls.
+
+**Context** shows the size of the main conversation in tokens at the latest
+measured reply. After compaction, it reads **unknown** until the next measured
+reply. **Session total** adds the input and output tokens processed across
+all calls for the main conversation, including repeated history and compaction.
+It excludes delegated agents. If usage is missing, the panel marks the known
+subtotal **partial** or shows **unknown**. **Cached** shows how much of the
+last prompt the provider read from its cache.
 
 The welcome screen stays until the conversation starts. Background notices
 that arrive first, such as a provider that is not ready, wait behind a line
@@ -339,12 +349,21 @@ are separate actions and do not offer Stop.
 
 ## Saved engagements
 
+Use the thumbs or **Correct** below a completed direct reply to save local
+feedback. **Review examples** lets you inspect each proposed question and
+answer, approve or discard it and export the approved pairs as JSONL.
+See [Review local training examples](engagements.md#review-local-training-examples)
+for eligibility, storage and removal.
+
 The **Engagements** tab lists saved conversations,
 most recently updated first. It uses the same local storage as CLI engagements;
 agent sub-runs are hidden. Search matches the session ID, summary (or first user
 message when no summary exists), operating mode, and saved model. **Load more
-sessions** pages through matching results. Changing the search starts again at
-the first page and clears the previous results while the new results load.
+sessions** pages through matching results. If another session changes the
+page order while you browse, the console reloads the affected list. If the
+order changes again during that refresh, it returns to the first page.
+Changing the search starts again at the first page and clears the previous
+results while the new results load.
 
 Conversations saved before the separate verbosity and approval settings were
 introduced also appear. Their legacy autonomy preset supplies those settings;
@@ -361,8 +380,9 @@ tools just to open the conversation. Before switching, the console checks that t
 history, tool schemas, and findings fit the active model with room for its reply.
 If they do not fit, choose a larger-context model and retry; your current
 conversation stays open and neither transcript is changed. With no active
-provider, this check runs when you select a model instead. Token usage starts at
-zero for the resumed browser session. Finished agents are not restarted, and old
+provider, this check runs when you select a model instead. Resume restores
+**Context** and **Session total** from saved usage. Starting a new conversation
+resets both counts. Finished agents are not restarted, and old
 session-only approval rules are cleared. Saved `yolo` engagements restore their
 approval mode directly.
 
@@ -420,6 +440,19 @@ address in user settings. If credential persistence is unavailable, the console
 reports that the key is available only for the current browser connection.
 Unsaved keys are isolated from other tabs and discarded on disconnect. Keys are
 never returned to the browser or placed in browser storage.
+
+To use any other OpenAI-compatible server, choose **Custom** and enter its URL,
+model ID, context window and, if it needs one, API key. Check **The service
+caches repeated prompts** if it offers prompt caching. Keys are kept per
+server, so changing the URL never sends the previous server's key, and a blank
+key field sends `CUSTOM_API_KEY` only to its own `CUSTOM_BASE_URL`. Leave the
+context window blank to use the size the server reports.
+
+If a configured custom endpoint's model list fails to load, choose **Retry**
+or type a model ID into the search box. Select the **Use** row for that ID,
+then **Use model**. Kerkov checks the model with a short request before
+switching. A failed check leaves your current model and conversation intact. See
+[Custom endpoints](providers.md#custom-endpoints).
 
 For Codex, select **Sign in with ChatGPT**, then **Continue to ChatGPT** to
 authorize in a new tab. Return to the console and choose a Codex model after
@@ -958,9 +991,11 @@ harvested secrets or raw tool output; treat it as working memory, not a
 sanitized report.
 
 The list refreshes when a run or agent turn finishes and when the workspace is
-created; **Refresh** requests the current files. Clearing the conversation,
-changing mode, and resuming a saved engagement all reset the view to that
-engagement's workspace. Scripts appear only once the engagement has started.
+created; **Refresh** requests the current files. When the selected file's size
+or modification time changes, the view reloads it, and **Copy** stays disabled
+until the new contents arrive. Clearing the conversation, changing mode, and
+resuming a saved engagement all reset the view to that engagement's workspace.
+Scripts appear only once the engagement has started.
 
 ## Following agents
 

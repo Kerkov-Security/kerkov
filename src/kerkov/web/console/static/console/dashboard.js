@@ -20,6 +20,7 @@ const approvalTray = document.querySelector("#approval-tray");
 const approvalList = document.querySelector("#approval-list");
 const approvalOptions = Array.from(document.querySelectorAll(".approval-option"));
 const tokenState = document.querySelector("#token-state");
+const sessionTotalState = document.querySelector("#session-total-state");
 const cacheState = document.querySelector("#cache-state");
 const workspaceTitle = document.querySelector("#workspace-title");
 const modeButtons = Array.from(document.querySelectorAll(".mode-chip"));
@@ -188,6 +189,7 @@ const engagementPanel = new EngagementPanel({
     window.requestAnimationFrame(() => input.focus());
   },
   onResumed: (payload) => {
+    engagementPanel.training.reset();
     finishAssistantStream();
     stream.replaceChildren();
     discardHeldActivity();
@@ -202,10 +204,11 @@ const engagementPanel = new EngagementPanel({
     requestedApprovalMode = null;
     approvalState.textContent = idleApprovalState;
     renderApprovalPicker();
-    resetTokenUsage();
+    showTokenCounts(payload.token_usage || {});
+    cacheState.textContent = "—";
     resumedSavedHistory = Boolean(payload.messages?.length) || (payload.before !== null && payload.before !== undefined);
     renderSavedHistory(payload);
-    appendActivity("Engagement resumed", false, `Saved model: ${payload.saved_model}. Your currently selected model remains active. Token usage starts from this resume.`);
+    appendActivity("Engagement resumed", false, `Saved model: ${payload.saved_model}. Your currently selected model remains active.`);
     inventoryPanel.refresh();
     scriptsPanel.reset();
     scriptsPanel.refresh();
@@ -243,9 +246,12 @@ function renderSavedHistory(payload, prepend = false) {
     const labels = { user: "You", assistant: "Kerkov" };
     const role = Object.hasOwn(labels, message.role) ? message.role : "assistant";
     const article = appendMessage(role, labels[role], message.content, message.html);
+    if (role === "assistant" && !message.partial && !message.truncated) {
+      engagementPanel.training.attach(article, message.turn_id);
+    }
     const notes = [
       message.truncated && "[Preview clipped. The full message remains in the saved engagement.]",
-      message.partial && "[Interrupted response]",
+      message.partial && "[Incomplete response]",
     ].filter(Boolean);
     if (notes.length) {
       const note = document.createElement("p");
@@ -270,7 +276,8 @@ function renderSavedHistory(payload, prepend = false) {
     });
     stream.prepend(earlier);
   }
-  stream.scrollTop = prepend ? previousTop + stream.scrollHeight - previousHeight : stream.scrollHeight;
+  if (prepend) stream.scrollTop = previousTop + stream.scrollHeight - previousHeight;
+  else scrollToLatest();
 }
 
 const SAVED_TOOL_TITLES = {
@@ -344,7 +351,6 @@ function appendMessage(kind, label, text, html) {
 
   article.append(heading, messageBody(text, html));
   stream.append(article);
-  scrollToLatest();
   return article;
 }
 
@@ -488,13 +494,8 @@ function handleAssistantStream(type, payload) {
   }
   const followLatest = isFollowingLatest();
   if (!assistantStream.article) {
-    const previousScroll = stream.scrollTop;
     assistantStream.article = appendMessage("assistant", "Kerkov · Responding…", "");
     assistantStream.article.setAttribute("aria-busy", "true");
-    if (!followLatest) {
-      stream.scrollTop = previousScroll;
-      followingLatest = false;
-    }
   }
   const body = assistantStream.article.querySelector(".message-body");
   // Keep provider output inert, including HTML-looking text, and append only
@@ -505,22 +506,22 @@ function handleAssistantStream(type, payload) {
 }
 
 function completeAssistantMessage(payload) {
+  let article = null;
   if (payload.stream_id) {
     if (!assistantStream || assistantStream.id !== payload.stream_id) return;
-    const article = assistantStream.article;
-    if (article) {
-      const followLatest = isFollowingLatest();
-      article.querySelector(".message-body").replaceWith(messageBody(payload.message, payload.html));
-      article.querySelector(".message-label").textContent = "Kerkov";
-      article.removeAttribute("aria-busy");
-      if (followLatest) scrollToLatest();
-    } else {
-      appendMessage("assistant", "Kerkov", payload.message, payload.html);
-    }
+    article = assistantStream.article;
     assistantStream = null;
-    return;
   }
-  appendMessage("assistant", "Kerkov", payload.message, payload.html);
+  const followLatest = isFollowingLatest();
+  if (article) {
+    article.querySelector(".message-body").replaceWith(messageBody(payload.message, payload.html));
+    article.querySelector(".message-label").textContent = "Kerkov";
+    article.removeAttribute("aria-busy");
+  } else {
+    article = appendMessage("assistant", "Kerkov", payload.message, payload.html);
+  }
+  if (payload.final) engagementPanel.training.attach(article, payload.turn_id);
+  if (followLatest) scrollToLatest();
 }
 
 function scrollToLatest() {
@@ -536,15 +537,27 @@ function isFollowingLatest() {
   return stream.scrollHeight - stream.scrollTop - stream.clientHeight < 48;
 }
 
+function showTokenCounts(usage) {
+  const context = "context_tokens" in usage ? usage.context_tokens : usage.total_tokens;
+  tokenState.textContent = context?.toLocaleString() ?? "unknown";
+  const total = usage.session_tokens;
+  sessionTotalState.textContent = usage.complete
+    ? total.toLocaleString()
+    : total ? `${total.toLocaleString()} (partial)` : "unknown";
+}
+
 function showTokenUsage(usage) {
-  tokenState.textContent = Number(usage.total_tokens || 0).toLocaleString();
+  showTokenCounts(usage);
+  if (!("cache_reported" in usage) && !("prompt_tokens" in usage)) return;
   if (!usage.cache_reported) {
     cacheState.textContent = "Not reported";
     return;
   }
   const cached = Number(usage.cache_read_tokens || 0);
-  const share = Math.floor((cached * 100) / Math.max(Number(usage.prompt_tokens || 0), 1));
-  cacheState.textContent = `${cached.toLocaleString()} (${share}%)`;
+  const prompt = Number(usage.prompt_tokens);
+  cacheState.textContent = prompt > 0
+    ? `${cached.toLocaleString()} (${Math.floor(cached * 100 / prompt)}%)`
+    : cached.toLocaleString();
 }
 
 function showCacheReadDrop(payload) {
@@ -553,6 +566,7 @@ function showCacheReadDrop(payload) {
 
 function resetTokenUsage() {
   tokenState.textContent = "0";
+  sessionTotalState.textContent = "0";
   cacheState.textContent = "—";
 }
 
@@ -1243,6 +1257,7 @@ function handleSocketEvent(data) {
       syncControls();
       if (pendingSubmission.showInConversation) {
         appendMessage("user", "You", pendingSubmission.message);
+        scrollToLatest();
         if (!pendingSubmission.preserveDraft) {
           input.value = "";
           resizeInput();
@@ -1424,6 +1439,7 @@ function handleSocketEvent(data) {
 
   if (data.type === "command.unsupported") {
     appendMessage("assistant", "Kerkov", payload.detail || "Unknown command.");
+    scrollToLatest();
     return;
   }
 

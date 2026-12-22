@@ -99,15 +99,9 @@ The public adapter surface no longer leaks signal numbers: `ProcessAdapter.kill(
 - **Windows Terminal or another VT-enabled host** for full xterm fidelity. ConPTY honors `ESC[?2004h/l` (bracketed paste) and the cursor-position and device-attributes replies, so the supervisor's `answer_terminal_queries` (see [Terminal Query Handling](#terminal-query-handling)) and the `key_encoder` xterm modifier sequences (`ESC[1;5A` for Ctrl+Up, etc.) work unchanged. Classic `conhost.exe` is more limited — key encoding still emits the same bytes, but some sequences may not be interpreted.
 - **`psutil`** is used for process-tree enumeration during a forced kill; if it is unavailable the backend falls back to `taskkill /F /T` alone.
 
-`pywinpty` and `psutil` are gated by environment markers in `pyproject.toml` and install only on `win32`.
-
-!!! warning "`ptyprocess` is not gated, though it is meant to be"
-    `pyproject.toml` declares `ptyprocess>=0.7.0` **twice** — once unmarked and
-    once with `sys_platform != "win32"` — so it installs on Windows too, where
-    it is unusable. Nothing breaks, because `pty_adapter.py` selects the backend
-    by `sys.platform` and never imports it there; the cost is an unnecessary
-    Windows dependency. The fix is deleting the unmarked declaration, and it is
-    a packaging defect rather than a documentation one.
+The environment markers in `pyproject.toml` match the platform check in
+`pty_adapter.py`. Kerkov requires `pywinpty` and `psutil` on Windows and
+`ptyprocess` on POSIX systems.
 
 ---
 
@@ -528,12 +522,10 @@ if adapter is None:
 
 The supervisor falls back to the child adapter if PTY spawn fails — in a
 container with no `/dev/ptmx`, say, or when the host is out of pseudo-terminals.
-This makes PTY a best-effort upgrade. A *missing* `ptyprocess` is not one of
-these cases: `pty_adapter.py` imports its backend at module import time, so an
-absent library is an `ImportError` at startup rather than a fallback at spawn. The fallback is **logged at warning level**,
-not silent: a run that quietly lost its terminal features would otherwise be
-diagnosed by its symptoms. The resolved choice is also reported to the caller as
-`ManagedRun.stdio_mode`.
+The supervisor logs the fallback at warning level and reports the selected mode
+in `ManagedRun.stdio_mode`. The fallback only covers spawn failures.
+`pty_adapter.py` imports the platform backend at startup, so a missing
+`ptyprocess` on POSIX raises `ImportError` before the supervisor can start a child.
 
 ### Cancellation-Safe Spawn
 

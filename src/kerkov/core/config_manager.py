@@ -5,9 +5,10 @@ Configuration management for Kerkov
 import json
 import logging
 import os
+import re
 import threading
 from pathlib import Path, PurePath
-from typing import Dict, FrozenSet, Mapping, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from dotenv import dotenv_values, load_dotenv
 from pydantic import (
@@ -43,6 +44,11 @@ SUPPORTED_USER_SETTINGS = frozenset(
         "DEFAULT_DEEPSEEK_MODEL",
         "DEFAULT_OLLAMA_MODEL",
         "DEFAULT_CODEX_MODEL",
+        "CODEX_DAYBREAK",
+        "DEFAULT_CUSTOM_MODEL",
+        "CUSTOM_BASE_URL",
+        "CUSTOM_CONTEXT_TOKENS",
+        "CUSTOM_CACHES_PROMPT_PREFIX",
         "OLLAMA_BASE",
         "SEARCH_BASE_URL",
         "SEARCH_PROVIDER",
@@ -176,6 +182,19 @@ class ConfigManager(BaseModel):
     _untrusted_env_file: Optional[str] = PrivateAttr(None)
     _untrusted_env_names: FrozenSet[str] = PrivateAttr(frozenset())
     _ignored_env_names: FrozenSet[str] = PrivateAttr(frozenset())
+    _custom_api_key_url: Optional[str] = PrivateAttr(None)
+
+    def model_post_init(self, context: Any) -> None:
+        self._custom_api_key_url = self.custom_base_url
+
+    @property
+    def custom_api_key_url(self) -> Optional[str]:
+        """The endpoint `CUSTOM_API_KEY` was configured for; no other receives it.
+
+        `load_config()` takes it from the environment's own `CUSTOM_BASE_URL`, so
+        a URL saved by setup, or applied to a copy, does not inherit the key.
+        """
+        return self._custom_api_key_url
 
     @property
     def untrusted_env_file(self) -> Optional[str]:
@@ -225,6 +244,15 @@ class ConfigManager(BaseModel):
     deepseek_base_url: str = Field(
         "https://api.deepseek.com", alias="DEEPSEEK_BASE_URL"
     )
+    custom_api_key: Optional[str] = Field(None, alias="CUSTOM_API_KEY")
+    custom_base_url: Optional[str] = Field(None, alias="CUSTOM_BASE_URL")
+    custom_context_tokens: Optional[int] = Field(
+        None, alias="CUSTOM_CONTEXT_TOKENS", gt=0
+    )
+    custom_caches_prompt_prefix: bool = Field(
+        False, alias="CUSTOM_CACHES_PROMPT_PREFIX"
+    )
+    custom_replays_reasoning: bool = Field(False, alias="CUSTOM_REPLAYS_REASONING")
     ollama_base: Optional[str] = Field("http://localhost:11434", alias="OLLAMA_BASE")
     ollama_num_ctx: int = Field(DEFAULT_OLLAMA_NUM_CTX, alias="OLLAMA_NUM_CTX", gt=0)
     codex_access_token: Optional[str] = Field(None)
@@ -258,6 +286,12 @@ class ConfigManager(BaseModel):
         "deepseek-flash", alias="DEFAULT_DEEPSEEK_MODEL"
     )
     default_codex_model: str = Field("gpt-6.1-sol", alias="DEFAULT_CODEX_MODEL")
+    default_custom_model: Optional[str] = Field(None, alias="DEFAULT_CUSTOM_MODEL")
+    codex_extra_models: Tuple[str, ...] = Field((), alias="CODEX_EXTRA_MODELS")
+    codex_models_client_version: Optional[str] = Field(
+        None, alias="CODEX_MODELS_CLIENT_VERSION"
+    )
+    codex_daybreak: str = Field("auto", alias="CODEX_DAYBREAK")
     max_context_tokens: int = Field(50000, alias="MAX_CONTEXT_TOKENS")
     max_response_tokens: Optional[int] = Field(None, alias="MAX_RESPONSE_TOKENS")
     compaction_threshold_pct: float = Field(0.65, alias="COMPACTION_THRESHOLD_PCT")
@@ -476,6 +510,45 @@ class ConfigManager(BaseModel):
         except ValueError as e:
             raise ValueError(f"{SKILLS_EXTRA_DIRS_KEY} {e}")
 
+    @field_validator("codex_extra_models", mode="before")
+    @classmethod
+    def validate_codex_extra_models(cls, v):
+        """Parse a comma-separated list of Codex model slugs."""
+        if v is None:
+            return ()
+        items = v.split(",") if isinstance(v, str) else v
+        slugs = tuple(dict.fromkeys(str(item).strip() for item in items))
+        slugs = tuple(slug for slug in slugs if slug)
+        invalid = [slug for slug in slugs if any(char.isspace() for char in slug)]
+        if invalid:
+            raise ValueError(
+                f"CODEX_EXTRA_MODELS entries must not contain whitespace: {invalid}"
+            )
+        return slugs
+
+    @field_validator("codex_models_client_version", mode="before")
+    @classmethod
+    def validate_codex_models_client_version(cls, v):
+        """Validate a dotted Codex client version; empty means the pinned default."""
+        if v is None or (isinstance(v, str) and v.strip() == ""):
+            return None
+        version = str(v).strip()
+        if not re.fullmatch(r"[0-9]+(\.[0-9]+){1,3}", version):
+            raise ValueError(
+                "CODEX_MODELS_CLIENT_VERSION must be a dotted version such as "
+                f"0.177.1, got {v!r}"
+            )
+        return version
+
+    @field_validator("codex_daybreak", mode="before")
+    @classmethod
+    def validate_codex_daybreak(cls, v):
+        """Validate the Daybreak setting; empty means `auto`."""
+        choice = str(v or "auto").strip().lower() or "auto"
+        if choice not in ("auto", "on", "off"):
+            raise ValueError(f"CODEX_DAYBREAK must be auto, on or off, got {v!r}")
+        return choice
+
     @field_validator("agent_temperature", mode="before")
     @classmethod
     def validate_agent_temperature(cls, v):
@@ -567,6 +640,11 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "OPENROUTER_APP_TITLE",
             "DEEPSEEK_API_KEY",
             "DEEPSEEK_BASE_URL",
+            "CUSTOM_API_KEY",
+            "CUSTOM_BASE_URL",
+            "CUSTOM_CONTEXT_TOKENS",
+            "CUSTOM_CACHES_PROMPT_PREFIX",
+            "CUSTOM_REPLAYS_REASONING",
             "OLLAMA_BASE",
             "OLLAMA_NUM_CTX",
             "LLM_PROVIDER",
@@ -577,6 +655,10 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "DEFAULT_OPENROUTER_MODEL",
             "DEFAULT_DEEPSEEK_MODEL",
             "DEFAULT_CODEX_MODEL",
+            "DEFAULT_CUSTOM_MODEL",
+            "CODEX_EXTRA_MODELS",
+            "CODEX_MODELS_CLIENT_VERSION",
+            "CODEX_DAYBREAK",
             "MAX_CONTEXT_TOKENS",
             "MAX_RESPONSE_TOKENS",
             "COMPACTION_THRESHOLD_PCT",
@@ -673,6 +755,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
                 config_dict[_codex_runtime_field_name(env_key)] = str(value)
 
     config = ConfigManager(**config_dict)
+    config._custom_api_key_url = environment_config.get("CUSTOM_BASE_URL")
     if untrusted_sources:
         # One working-directory `.env` in practice, so reporting any one of the
         # recorded sources names the file the operator has to look at.

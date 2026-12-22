@@ -6,12 +6,15 @@ from unittest.mock import patch
 
 import pytest
 
+from kerkov.context.token_tracker import TokenSnapshot, TokenTracker
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.models.basic_models import Message, TokenUsage
+from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 from kerkov.routing.measurement import (
     format_summary,
     last_context_tokens,
     load_prices,
+    load_token_snapshot,
     summarize_engagement,
 )
 
@@ -65,6 +68,102 @@ def test_last_context_is_the_latest_completions_prompt_and_output(tmp_path):
     _call(store, _usage(300, 40))
     store.record_run_outcome(status="completed", elapsed_seconds=1, iterations=1)
     assert last_context_tokens(tmp_path, store.engagement_id) == 340
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        340, 460, True
+    )
+
+
+def test_output_alone_cannot_restore_a_context_size(tmp_path):
+    store = _store(tmp_path)
+    _call(store, _usage(100, 20))
+    _call(store, _usage(0, 7))
+    assert last_context_tokens(tmp_path, store.engagement_id) is None
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        None, 127, True
+    )
+
+
+@pytest.mark.parametrize("reported_total", [4807, None])
+def test_cache_hit_without_prompt_size_keeps_reported_tokens_on_resume(
+    tmp_path, reported_total
+):
+    store = _store(tmp_path)
+    provider = OpenAICompatibleProvider("test", "https://example.invalid", "model")
+    tracker = TokenTracker()
+    hit = provider._parse_usage(
+        {
+            "completion_tokens": 7,
+            "total_tokens": reported_total,
+            "prompt_tokens_details": {"cached_tokens": 4800},
+        }
+    )
+    for usage in (_usage(100, 10), hit):
+        tracker.record_call(usage)
+        tracker.update_context(usage.prompt_tokens, usage.completion_tokens)
+        _call(store, usage)
+
+    expected = 110 + (reported_total or 7)
+    assert tracker.snapshot() == TokenSnapshot(None, expected, True)
+    assert load_token_snapshot(tmp_path, store.engagement_id) == tracker.snapshot()
+    summary = summarize_engagement(tmp_path, store.engagement_id, PRICES)
+    for row in (summary["totals"], summary["agents"][0], summary["by_model"][0]):
+        assert row["total_tokens"] == expected
+        assert row["prompt_tokens"] == 100
+        assert row["completion_tokens"] == 17
+        assert row["cache_read_tokens"] == 4800
+        assert row["unknown_usage_calls"] == 0
+        assert row["unpriced_calls"] == 1
+        assert row["estimated_cost_usd"] is None
+        assert row["known_cost_usd"] == pytest.approx(0.0012)
+
+
+def test_cache_counts_above_a_positive_prompt_size_are_still_invalid(tmp_path):
+    store = _store(tmp_path)
+    _call(store, TokenUsage(prompt_tokens=50, cache_read_tokens=51))
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        None, 0, False
+    )
+    totals = summarize_engagement(tmp_path, store.engagement_id, PRICES)["totals"]
+    assert totals["unknown_usage_calls"] == 1
+    assert totals["estimated_cost_usd"] is None
+
+
+def test_resumed_totals_use_only_the_selected_sidecar_and_keep_unknowns(tmp_path):
+    root = _store(tmp_path)
+    agent = _store(tmp_path, root.engagement_id)
+    _call(root, _usage(100, 20))
+    _call(root, _usage(50, 10), purpose="compaction")
+    _call(agent, _usage(30_000))
+    assert load_token_snapshot(tmp_path, root.engagement_id) == TokenSnapshot(
+        None, 180, True
+    )
+    _call(root, None)
+    _call(root, TokenUsage(prompt_tokens=100, completion_tokens=20, total_tokens=150))
+    assert load_token_snapshot(tmp_path, root.engagement_id) == TokenSnapshot(
+        120, 330, False
+    )
+    text = format_summary(summarize_engagement(tmp_path, root.engagement_id))
+    assert "Context: 120 | Session total (main only): 330 (partial)" in text
+    assert "Session total (including agents): 30,330 (partial)" in text
+
+
+def test_missing_or_damaged_measurements_do_not_block_resume(tmp_path):
+    store = _store(tmp_path)
+    path = tmp_path / "usage" / f"{store.engagement_id}.jsonl"
+    path.unlink()
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        None, 0, False
+    )
+    _call(store, _usage(123))
+    with path.open("a") as handle:
+        handle.write("truncated")
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        None, 123, False
+    )
+    path.write_bytes(b"\xff")
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        None, 0, False
+    )
 
 
 def test_last_context_is_unknown_after_a_compaction_or_without_usage(tmp_path):
@@ -105,6 +204,21 @@ def test_a_write_cut_off_mid_line_does_not_swallow_the_next_record(tmp_path):
     summary = summarize_engagement(tmp_path, store.engagement_id)
     assert summary["totals"]["calls"] == 2
     assert summary["agents"][0]["measurement_complete"] is False
+
+
+def test_usage_finds_root_and_child_despite_torn_utf8_in_transcripts(tmp_path):
+    root = _store(tmp_path)
+    child = _store(tmp_path, root.engagement_id)
+    for store in (root, child):
+        _call(store, _usage(100, 20))
+        with (tmp_path / f"{store.engagement_id}.jsonl").open("ab") as handle:
+            handle.write(b'{"type":"message","content":"\xe2\x82\n')
+    (tmp_path / "bad.jsonl").write_bytes(b"[]\n")
+
+    summary = summarize_engagement(tmp_path, root.engagement_id)
+    assert summary["totals"]["total_tokens"] == 240
+    assert summary["totals"]["measurement_complete"] is True
+    assert root.parent_engagement_id_of(child.engagement_id) == root.engagement_id
 
 
 def test_cumulative_tree_includes_main_and_nested_agents_once(tmp_path):
