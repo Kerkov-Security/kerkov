@@ -64,7 +64,46 @@ def test_cli_options_require_table_entries_for_choices_and_subcommands(
         "reference/cli.md: --interface omits tui",
         "reference/cli.md: component omits second",
         "reference/cli.md: no row for --timeout",
+        "reference/cli.md: unknown argument --timeout-old",
     ]
+
+
+def test_cli_options_reject_obsolete_names_choices_and_duplicate_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("-m", "--mode", choices=["red", "purple", "blue"])
+    parser.add_argument("--resume")
+    parser.add_argument("--hidden", help=argparse.SUPPRESS)
+    setup = parser.add_subparsers().add_parser("setup", add_help=False)
+    setup.add_argument("component", choices=["first", "second"])
+    setup.add_argument("--timeout", type=int)
+    monkeypatch.setattr("kerkov.cli.main.build_parser", lambda: parser)
+    page = """
+| Flag | Argument | Effect |
+|---|---|---|
+| `-m`, `--mode` | `red`, `purple`, `blue`, `audit` | See `--example`. |
+| `--resume`, `--retired` | `<id>` | |
+| `--resume` | `<id>` | |
+| `--hidden` | — | |
+
+| Argument | Values | Effect |
+|---|---|---|
+| `component` | `first`, `second`, `removed` | |
+| `--timeout` | seconds (default `180`) | |
+"""
+    monkeypatch.setattr(docs_lint, "_page_text", lambda _: page)
+
+    result = docs_lint.check_cli_options([docs_lint.CLI_PAGE])
+
+    assert set(result.failures) == {
+        "reference/cli.md: -m lists unknown choice audit",
+        "reference/cli.md: --mode lists unknown choice audit",
+        "reference/cli.md: unknown argument --retired",
+        "reference/cli.md: unknown argument --hidden",
+        "reference/cli.md: duplicate rows for --resume",
+        "reference/cli.md: component lists unknown choice removed",
+    }
 
 
 def test_slash_commands_match_published_reference() -> None:
