@@ -390,13 +390,21 @@ class KeysTest(unittest.TestCase):
 
     def test_multiple_shortcuts_are_formatted_like_the_keys_you_press(self) -> None:
         async def body(app: KerkovTui, pilot: Any) -> None:
-            self.assertIn("?, f9 help", str(app.query_one(HomeStatusLine).render()))
+            footer = str(app.query_one(HomeStatusLine).render())
+            self.assertIn("? help", footer)
+            self.assertIn("ctrl+g leader", footer)
             await pilot.press("question_mark")
             self.assertIsInstance(app.screen, HelpDialog)
+            table = app.screen._table
+            self.assertIn("?, f9", table.columns[1]._cells)
+            self.assertIn("ctrl+g h", table.columns[2]._cells)
             await pilot.press("escape", "f9")
             self.assertIsInstance(app.screen, HelpDialog)
+            await pilot.press("escape", "ctrl+x", "h")
+            self.assertIsInstance(app.screen, HelpDialog)
 
-        _run(_create_mock_app(key_overrides='{"help.show":"question_mark, f9"}'), body)
+        keys = '{"help.show":"question_mark, f9", "leader":"ctrl+g, ctrl+x"}'
+        _run(_create_mock_app(key_overrides=keys), body)
 
 
 class DialogBackdropTest(unittest.TestCase):

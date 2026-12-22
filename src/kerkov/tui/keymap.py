@@ -105,7 +105,9 @@ class CommandRegistry:
         return bindings
 
 
-def direct_key_labels(bindings: list[Binding], overrides: Keymap) -> dict[str, str]:
+def direct_key_labels(
+    bindings: list[Binding], overrides: Keymap
+) -> dict[str, list[str]]:
     """Keep displaced commands blank when a shortcut is reassigned."""
     effective = BindingsMap(bindings)
     effective.apply_keymap(overrides)
@@ -116,18 +118,18 @@ def direct_key_labels(bindings: list[Binding], overrides: Keymap) -> dict[str, s
         binding = max(choices, key=lambda choice: choice.priority)
         if binding.id is not None:
             keys[binding.id].append(format_key(key))
-    return {command_id: ", ".join(values) for command_id, values in keys.items()}
+    return keys
 
 
 def key_hint(app: "App[Any]", command_id: str) -> str:
-    """The direct key for a hint, or the configured leader chord."""
-    direct: dict[str, str] = getattr(app, "direct_keys", {})
-    if key := direct.get(command_id):
-        return key
+    """Show one usable shortcut in a hint, leaving alternatives to Help."""
+    direct: dict[str, list[str]] = getattr(app, "direct_keys", {})
+    if keys := direct.get(command_id):
+        return keys[0]
     leader_map: Optional[LeaderMap] = getattr(app, "leader_map", None)
     leader = direct.get(LEADER_COMMAND_ID)
     if leader and leader_map and (suffix := leader_map.key_for(command_id)):
-        return f"{leader} {suffix}"
+        return f"{leader[0]} {suffix}"
     return ""
 
 

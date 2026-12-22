@@ -24,7 +24,7 @@ def help_table(
     registry: CommandRegistry,
     leader_map: LeaderMap,
     leader_key: str,
-    direct_keys: dict[str, str],
+    direct_keys: dict[str, list[str]],
 ) -> Table:
     """A grouped table of every command with its direct and leader keys."""
     table = Table(box=None, expand=True, show_header=True, header_style="bold")
@@ -37,9 +37,10 @@ def help_table(
         table.add_row(Text(group, style="bold"), "", "", "")
         for command in members:
             leader = leader_map.key_for(command.id)
+            keys = direct_keys.get(command.id)
             table.add_row(
                 Text(f"  {command.title}"),
-                key_label(direct_keys.get(command.id, command.key)),
+                ", ".join(keys) if keys is not None else key_label(command.key),
                 f"{leader_key} {leader}" if leader_key and leader else "",
                 command.id,
             )

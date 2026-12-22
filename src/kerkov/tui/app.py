@@ -134,8 +134,8 @@ class KerkovTui(App[int]):
         if overrides.direct:
             self.set_keymap(overrides.direct)
         self.direct_keys = direct_key_labels(bindings, self._keymap)
-        self.leader_key = self.direct_keys[LEADER_COMMAND_ID]
         self.leader_map = LeaderMap(self.commands, overrides.leader)
+        self.leader_key = key_hint(self, LEADER_COMMAND_ID)
         self.dialogs = DialogStack(self)
         # Bumped whenever the engagement changes; a ledger read started before
         # then must not open the panel on the retired engagement's entries.

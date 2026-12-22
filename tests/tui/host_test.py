@@ -1335,7 +1335,9 @@ class TurnContextTest(unittest.TestCase):
         _run(
             [],
             body,
-            key_overrides='{"prompt.clear_or_quit":"f7","turn.interrupt":"f8"}',
+            key_overrides=(
+                '{"prompt.clear_or_quit":"f7, ctrl+c","turn.interrupt":"f8, f9"}'
+            ),
         )
 
     def test_the_first_message_leaves_startup_notices_on_home(self):
@@ -1414,5 +1416,5 @@ class TurnContextTest(unittest.TestCase):
         _run(
             [LLMResponse(content="hi", model="m", usage=_usage(1))],
             body,
-            key_overrides='{"leader":"ctrl+g", "activity.toggle":"<leader> d"}',
+            key_overrides='{"leader":"ctrl+g, ctrl+x", "activity.toggle":"<leader> d"}',
         )

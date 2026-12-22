@@ -96,7 +96,7 @@ def _sigint_left_to_the_editor() -> Iterator[None]:
 class TuiHost(KerkovCLI):
     input_manager: TuiInputManager  # type: ignore[assignment]
 
-    AGENTS_VIEW_HINT = "ctrl+x a to view"
+    AGENTS_VIEW_HINT = "/agents to view"
 
     def __init__(self, mode: Optional[ModeType] = None) -> None:
         self.store = TranscriptStore()
