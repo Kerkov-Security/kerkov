@@ -171,6 +171,7 @@ def _create_provider(
             )
 
         from kerkov.providers.codex import CodexProvider
+        from kerkov.providers.codex.daybreak import DaybreakChoice
 
         return CodexProvider(
             model=config.default_codex_model,
@@ -181,6 +182,7 @@ def _create_provider(
             config=config,
             extra_models=config.codex_extra_models,
             models_client_version=config.codex_models_client_version,
+            daybreak=DaybreakChoice(config.codex_daybreak),
         )
 
     if is_custom_provider(provider_name):

@@ -286,6 +286,28 @@ COMMAND_SPECS: List[CommandSpec] = [
             related=["/provider"],
         ),
     ),
+    CommandSpec(
+        names=["/daybreak"],
+        intent=Intent.DAYBREAK,
+        help=HelpEntry(
+            category="Providers & Models",
+            summary="Show or set OpenAI Daybreak access for the Codex provider.",
+            syntax=["/daybreak", "/daybreak [on|off|auto]"],
+            details=(
+                "Daybreak reduces refusals on authorized security work for "
+                "accounts OpenAI has approved. `on` requests the tier your "
+                "account has for the current model: Blue, or Red for the "
+                "dedicated cyber models. `off` blocks prompts unless the model "
+                "catalog lists standard safeguards for the model. "
+                "`auto` leaves the choice to OpenAI. With no "
+                "argument, shows the setting and what the account offers. The "
+                "choice is saved for future sessions. CODEX_DAYBREAK in the "
+                "environment or .env overrides it at startup."
+            ),
+            examples=["/daybreak", "/daybreak on", "/daybreak off"],
+            related=["/provider", "/model"],
+        ),
+    ),
     # --- Skills -------------------------------------------------------------
     CommandSpec(
         names=["/skill"],

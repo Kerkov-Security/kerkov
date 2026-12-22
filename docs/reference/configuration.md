@@ -130,8 +130,9 @@ add them with `CODEX_EXTRA_MODELS`.
 |---|---|---|
 | `CODEX_EXTRA_MODELS` | _(unset)_ | Comma-separated model slugs added to the Codex model list, for models the service hides or does not list for Kerkov's client version. The service still decides whether your account may use them; a refused model fails when you send a message. A hidden model's context window is taken from the service's catalog when it is there; otherwise `MAX_CONTEXT_TOKENS` applies. |
 | `CODEX_MODELS_CLIENT_VERSION` | _(Kerkov's pinned version)_ | Codex client version sent when listing models, as a dotted version such as `0.177.1`. A newer version can list newer models, but those may need protocol behavior Kerkov does not implement yet. |
+| `CODEX_DAYBREAK` | `auto` | Startup setting for [OpenAI Daybreak](../guides/providers.md#openai-daybreak). `on` requests the tier your account has for the model. `off` blocks prompts unless the catalog lists standard safeguards for the model. `auto` leaves the choice to OpenAI. `/daybreak` changes it and saves the choice to `~/.kerkov/settings.json`; environment and `.env` values override the saved choice. |
 
-Set both in the environment or Kerkov's own `.env`; a `.env` in the working
+Set these in the environment or Kerkov's own `.env`; a `.env` in the working
 directory cannot set them.
 
 ## Provider and model selection

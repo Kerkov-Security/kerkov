@@ -19,6 +19,7 @@ class Intent(Enum):
     YOLO = "yolo"
     PROVIDER = "provider"
     MODEL = "model"
+    DAYBREAK = "daybreak"
     SKILL = "skill"
     ASSET = "asset"
     TARGET = "target"

@@ -98,6 +98,7 @@ def test_codex_model_overrides_load_from_environment(tmp_path, monkeypatch) -> N
     [
         {"CODEX_EXTRA_MODELS": "gpt 6"},
         {"CODEX_MODELS_CLIENT_VERSION": "latest"},
+        {"CODEX_DAYBREAK": "red"},
         {"CODEX_MODELS_CLIENT_VERSION": "0.180.0&x=1"},
         {"CODEX_MODELS_CLIENT_VERSION": "\u0660.\u0661\u0668\u0660.\u0660"},
     ],
@@ -105,6 +106,32 @@ def test_codex_model_overrides_load_from_environment(tmp_path, monkeypatch) -> N
 def test_codex_model_overrides_reject_invalid_values(settings) -> None:
     with pytest.raises(ValidationError):
         ConfigManager(**settings)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(None, "auto"), ("", "auto"), (" ON ", "on")]
+)
+def test_codex_daybreak_loads_from_environment(
+    value, expected, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(tmp_path / "settings.json"))
+    monkeypatch.delenv("CODEX_DAYBREAK", raising=False)
+    if value is not None:
+        monkeypatch.setenv("CODEX_DAYBREAK", value)
+
+    config = load_config(env_file=str(tmp_path / "missing.env"))
+
+    assert config.codex_daybreak == expected
+
+
+def test_a_target_dotenv_cannot_turn_on_daybreak(tmp_path) -> None:
+    (tmp_path / ".env").write_text("CODEX_DAYBREAK=on\n", encoding="utf-8")
+
+    config = _load_from(tmp_path)
+
+    assert config.codex_daybreak == "auto"
+    assert config.ignored_env_names == {"CODEX_DAYBREAK"}
 
 
 def test_agent_routing_defaults_to_disabled() -> None:

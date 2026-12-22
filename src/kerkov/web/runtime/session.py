@@ -69,6 +69,7 @@ from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_no
 from kerkov.models.basic_models import Message, ToolCall
 from kerkov.providers.base_provider import BaseLLMProvider, ContextOverflowError
 from kerkov.providers.codex.provider import CodexResponseError
+from kerkov.providers.daybreak_command import run_daybreak_command
 from kerkov.providers.labels import active_provider_label
 from kerkov.tools.base_tool import BaseTool, ToolResult
 from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
@@ -128,6 +129,8 @@ def web_command(message: str) -> str | None:
         return "approval_info" if bare else "approval_change"
     if parsed.intent is Intent.AUTONOMY:
         return "autonomy_info" if bare else "autonomy_change"
+    if parsed.intent is Intent.DAYBREAK:
+        return "daybreak"
     if parsed.intent is Intent.WORKFLOW:
         return "workflow"
     if parsed.intent is Intent.MCP:
@@ -898,6 +901,10 @@ class WebKerkovSession:
             await run_mcp_command(self, message, bus)
             return True
 
+        if command == "daybreak":
+            await self._handle_daybreak_command(message, bus)
+            return True
+
         if command == "workflow":
             run_workflow_command(self, message, bus)
             return True
@@ -916,6 +923,18 @@ class WebKerkovSession:
             return True
 
         return False
+
+    async def _handle_daybreak_command(self, message: str, bus: WebEventBus) -> None:
+        argument = " ".join(message.split()[1:]) or None
+        try:
+            reply = await run_daybreak_command(self.provider_manager, argument)
+        except ValueError as exc:
+            bus.emit("error", {"detail": str(exc)})
+            return
+        bus.emit(
+            "settings.changed" if reply.changed else "settings.info",
+            {"setting": "daybreak", "title": reply.title, "detail": reply.detail},
+        )
 
     def _handle_settings_command(
         self, command: str, message: str, bus: WebEventBus
