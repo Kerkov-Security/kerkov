@@ -306,6 +306,7 @@ class TuiHost(KerkovCLI):
         for notice in kept:
             self.store.add_notice(notice.body, notice.level)
         if self.app is not None:
+            self.app.clear_prompt_history()
             self.app.close_panel()
             self.app.show_view("home")
             self.app.notify("New conversation.", timeout=3)
@@ -323,6 +324,7 @@ class TuiHost(KerkovCLI):
     async def restore_engagement(
         self, engagement_id: str, *, clear_session_rules: bool = False
     ) -> Optional[Engangement]:
+        previous_id = self.engagement_store.engagement_id
         engagement = await super().restore_engagement(
             engagement_id, clear_session_rules=clear_session_rules
         )
@@ -332,6 +334,8 @@ class TuiHost(KerkovCLI):
                 rows_from_history(self.store, self.conversation_history)
             )
             if self.app is not None:
+                if engagement.metadata.id != previous_id:
+                    self.app.clear_prompt_history()
                 self.app.close_panel()
                 self.app.show_view("session")
             self.refresh_status()

@@ -77,6 +77,11 @@ Use `↑` and `↓` to move, or `pageup` and `pagedown` to move faster. Select
 Changing the search takes you back to the first page. Press `enter` on a
 conversation to resume it or `esc` to leave your current conversation unchanged.
 
+Starting a new conversation or resuming a different one resets the prompt's
+undo and redo history. Any visible draft stays in the prompt for you to
+review before sending. Canceling the picker or failing to load a conversation
+keeps the edit history.
+
 `/engagements agents` opens a separate picker. Search by run ID, profile,
 parent ID or any part of the saved task description, including text beyond
 the 60-character preview. Selecting a run opens its transcript read-only and
