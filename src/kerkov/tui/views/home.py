@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+from time import monotonic
 from typing import TYPE_CHECKING, Callable, Optional
 
 from rich.text import Text
@@ -258,6 +259,7 @@ class Splash(Vertical):
             yield Static("", classes="splash-phase", markup=False)
 
     def on_mount(self) -> None:
+        self._started_at = monotonic()
         portrait = self.query_one(Portrait)
         portrait.display = self.app.size.height >= SPLASH_PORTRAIT_MIN_HEIGHT
         portrait.reveal()
@@ -269,7 +271,7 @@ class Splash(Vertical):
             return
         self._ticks += 1
         starting = getattr(self.app, "starting", False)
-        elapsed = self._ticks * SPLASH_POLL_SECONDS
+        elapsed = monotonic() - self._started_at
         if not starting and elapsed >= SPLASH_MIN_SECONDS:
             self.finish()
             return

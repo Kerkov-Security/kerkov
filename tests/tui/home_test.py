@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Callable, Coroutine, Optional
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from rich.color import Color
 from textual.widget import Widget
@@ -21,6 +21,7 @@ from kerkov.tui.runtime.summary import EngagementSummary
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import mode_accent
 from kerkov.tui.views.home import (
+    SPLASH_MIN_SECONDS,
     Briefing,
     HomeView,
     RecentList,
@@ -308,6 +309,21 @@ class HomeLayoutTest(unittest.TestCase):
 
 
 class SplashTest(unittest.TestCase):
+    def test_late_poll_closes_a_ready_splash_by_elapsed_time(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            home = app.query_one(HomeView)
+            self.assertTrue(home.splash_visible)
+            clock.return_value += SPLASH_MIN_SECONDS + 0.01
+            app.query_one(Splash)._tick()
+            await pilot.pause()
+            self.assertFalse(home.splash_visible)
+
+        with (
+            patch("kerkov.tui.views.home.monotonic", return_value=100.0) as clock,
+            patch.object(Splash, "set_interval"),
+        ):
+            _run_app(body, splash=True)
+
     def test_without_a_host_it_closes_by_itself(self):
         async def body(app, pilot):
             home = app.query_one(HomeView)

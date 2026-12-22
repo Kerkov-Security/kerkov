@@ -15,6 +15,7 @@ from kerkov.core.session.modes import ModeType
 from kerkov.tui.app import HIDE_CURSOR, SIDEBAR_SETTING, KerkovTui
 from kerkov.tui.dialogs.help import HelpDialog, help_table
 from kerkov.tui.dialogs.leader import LeaderDialog, leader_hint
+from kerkov.tui.features.prompt_status import PromptStatusLine
 from kerkov.tui.features.status import HomeStatusLine
 from kerkov.tui.keymap import CommandRegistry, LeaderMap, builtin_commands
 from kerkov.tui.runtime.summary import EngagementSummary
@@ -384,6 +385,34 @@ class KeysTest(unittest.TestCase):
             self.assertIn("f8 again", str(app.query_one(".status-left").render()))
 
         _run(_create_mock_app(key_overrides=overrides), body)
+
+    def test_first_session_frame_has_a_clickable_status_hint(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.pause()
+            app.show_view("session")
+            line = app.query_one(PromptStatusLine)
+            counts = line.query_one(".status-right")
+            self.assertTrue(counts.display)
+            self.assertIn("f4 commands", str(counts.render()))
+            await pilot.pause()
+            self.assertGreater(counts.size.width, 0)
+            await pilot.click(".status-right")
+            await pilot.pause()
+            self.assertTrue(app.session_view.drawer.is_open)
+
+        _run(_create_mock_app(key_overrides='{"palette.open":"f4"}'), body)
+
+    def test_resize_does_not_replay_an_older_status(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.show_view("session")
+            await pilot.pause()
+            line = app.query_one(PromptStatusLine)
+            line.on_resize()
+            app.status = app.status.with_changes(workspace="~/newest")
+            await pilot.pause()
+            self.assertEqual(str(line.query_one(".status-left").render()), "~/newest")
+
+        _run(_create_mock_app(), body)
 
     def test_busy_status_keeps_the_shortcut_visible_as_counts_change(self) -> None:
         async def body(app: KerkovTui, pilot: Any) -> None:
