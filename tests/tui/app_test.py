@@ -75,12 +75,20 @@ class ViewTest(unittest.TestCase):
         _run(_create_mock_app(submit_handler=submit), body)
         handler.assert_not_called()
 
-    def test_switching_views_keeps_unsent_text(self):
-        async def body(app, pilot):
-            await pilot.press(*"half")
+    def test_switching_views_keeps_unsent_text_and_selection(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.press(*"half", "ctrl+j", *"way", "shift+left")
+            selection = app.active_prompt.input.selection
             app.show_view("session")
+            await pilot.pause()
             self.assertEqual(app.query_one(ContentSwitcher).current, "session")
-            self.assertEqual(app.active_prompt.text, "half")
+            self.assertEqual(app.active_prompt.text, "half\nway")
+            self.assertEqual(app.active_prompt.input.selection, selection)
+            await pilot.press("s")
+            self.assertEqual(app.active_prompt.text, "half\nwas")
+            app.show_view("home")
+            await pilot.pause()
+            self.assertEqual(app.active_prompt.text, "half\nwas")
 
         _run(_create_mock_app(), body)
 
