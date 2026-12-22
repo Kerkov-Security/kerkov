@@ -348,9 +348,15 @@ class ConversationTurnTest(unittest.TestCase):
             await pilot.press(*"first", "enter")
             await pilot.pause(0.1)
             self.assertTrue(app.busy)
-            await pilot.press(*"second", "enter")
+            await pilot.press(*"second", "shift+left", "shift+left")
+            field = app.active_prompt.input
+            selection = field.selection
+            await pilot.press("enter")
             await pilot.pause()
             self.assertEqual(app.active_prompt.text, "second")
+            self.assertEqual(field.selection, selection)
+            await pilot.press("ctrl+z")
+            self.assertEqual(app.active_prompt.text, "")
             gate.set()
             await _wait_idle(app, pilot)
 
