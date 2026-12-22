@@ -98,6 +98,8 @@ Every action has a key, and `ctrl+p` searches all of them, slash commands
 included. `F1` lists every command with its keys and id.
 In help and command output dialogs, use `↑` and `↓` to scroll one line at
 a time or `pageup` and `pagedown` to move by a screen. Press `esc` to close.
+Background notices still appear in the transcript while a command prepares
+its dialog.
 
 | Key | Action |
 | --- | --- |

@@ -250,11 +250,80 @@ class OutputDialogTest(unittest.TestCase):
     def test_capture_redirects_prints_away_from_the_transcript(self):
         store = TranscriptStore()
         console = TuiConsole(store)
-        with console.capture() as captured:
+        with console.capture_dialog() as captured:
             console.print("inside")
         console.print("outside")
         self.assertEqual(len(captured), 1)
         self.assertEqual([r.body.plain for r in store.rows], ["outside"])
+
+    def test_empty_inner_capture_restores_the_outer_dialog(self) -> None:
+        store = TranscriptStore()
+        console = TuiConsole(store)
+        with console.capture_dialog() as outer:
+            with console.capture_dialog() as inner:
+                pass
+            console.print("outer")
+        self.assertEqual([item.plain for item in outer], ["outer"])
+        self.assertEqual(inner, [])
+        self.assertEqual(store.rows, [])
+
+    def test_overlapping_dialogs_keep_background_notices_in_the_transcript(
+        self,
+    ) -> None:
+        async def scenario() -> None:
+            store = TranscriptStore()
+            console = TuiConsole(store)
+            entered = asyncio.Event()
+            finish = asyncio.Event()
+
+            async def notice() -> None:
+                console.print("background")
+
+            async def show_dialog() -> None:
+                with console.capture_dialog() as first:
+                    console.print("start")
+                    entered.set()
+                    await finish.wait()
+                    console.print("end")
+                self.assertEqual([item.plain for item in first], ["start", "end"])
+
+            task = asyncio.create_task(show_dialog())
+            await entered.wait()
+            console.print("notice")
+            with console.capture_dialog() as second:
+                console.print("other")
+                await asyncio.create_task(notice())
+                finish.set()
+                await task
+            self.assertEqual([item.plain for item in second], ["other"])
+            self.assertEqual(
+                [row.body.plain for row in store.rows], ["notice", "background"]
+            )
+
+        asyncio.run(scenario())
+
+    def test_cancelling_a_dialog_restores_the_transcript(self) -> None:
+        async def scenario() -> None:
+            store = TranscriptStore()
+            console = TuiConsole(store)
+            entered = asyncio.Event()
+
+            async def command() -> None:
+                try:
+                    with console.capture_dialog():
+                        entered.set()
+                        await asyncio.Event().wait()
+                finally:
+                    console.print("cancelled")
+
+            task = asyncio.create_task(command())
+            await entered.wait()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertEqual([row.body.plain for row in store.rows], ["cancelled"])
+
+        asyncio.run(scenario())
 
 
 class CodexSignInTest(unittest.TestCase):

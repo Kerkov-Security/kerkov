@@ -86,20 +86,20 @@ def rows_from_history(store: TranscriptStore, messages: Iterable[Message]) -> li
                 )
             pending = {}
             for call in replay_tool_calls(message.raw_blocks):
-                row = ToolRow(
+                call_row = ToolRow(
                     store.next_id(),
                     name=call.name,
                     params=call.arguments_dict(),
                     state=ToolState.STARTING,
                 )
-                pending[call.call_id] = row
-                rows.append(row)
+                pending[call.call_id] = call_row
+                rows.append(call_row)
         elif message.role == "tool":
-            row = pending.pop(message.call_id or "", None)
-            if row is None:
-                row = ToolRow(store.next_id(), name="tool")
-                rows.append(row)
-            _apply_result(row, message.content)
+            result_row = pending.pop(message.call_id or "", None)
+            if result_row is None:
+                result_row = ToolRow(store.next_id(), name="tool")
+                rows.append(result_row)
+            _apply_result(result_row, message.content)
     for row in rows:
         if isinstance(row, ToolRow) and row.state is ToolState.STARTING:
             row.state = ToolState.UNKNOWN
