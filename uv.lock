@@ -1545,6 +1545,7 @@ dev = [
     { name = "virtualenv" },
 ]
 docs = [
+    { name = "markdown-it-py" },
     { name = "mkdocs" },
     { name = "mkdocs-git-revision-date-localized-plugin" },
     { name = "mkdocs-material" },
@@ -1592,6 +1593,7 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.19.0" },
     { name = "keyring", specifier = ">=25.0.0" },
     { name = "lxml", specifier = ">=4.9.0" },
+    { name = "markdown-it-py", marker = "extra == 'docs'", specifier = ">=3.0.0" },
     { name = "markdown-it-py", marker = "extra == 'web'", specifier = ">=3.0.0" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6,<2.0" },
