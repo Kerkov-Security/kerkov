@@ -21,6 +21,7 @@ from kerkov.core.process.supervisor import ProcessSupervisor
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRule, ApprovalRulesEngine
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.providers.ollama_provider import OllamaProvider
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
@@ -47,6 +48,7 @@ class _FakeProvider(BaseLLMProvider):
         max_tokens: Optional[int] = None,
         tools: Optional[list[BaseTool]] = None,
         on_delta: Optional[Callable[[str], None]] = None,
+        reasoning_effort: Optional[ReasoningEffort] = None,
     ) -> LLMResponse:
         self.requests.append(messages)
         return self.responses.pop(0)

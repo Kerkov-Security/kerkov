@@ -42,7 +42,7 @@ applies such a file only partly:
   `SEARCH_PROVIDER`, `SEARCH_MAX_RESULTS`, the `*_TIMEOUT_SECONDS` settings,
   `READ_MAX_CHARS`, `CVE_CACHE_TTL_HOURS`, `KB_ENABLED`,
   `KB_CLIP_THRESHOLD_BYTES`, `MCP_ENABLED`, the `TOOL_OUTPUT_*` settings,
-  `AGENT_TEMPERATURE`, the `AGENT_MAX_*` caps, `EXECUTION_ENABLED`,
+  `REASONING_EFFORT`, `AGENT_TEMPERATURE`, the `AGENT_MAX_*` caps, `EXECUTION_ENABLED`,
   `WRITE_TOOL_ENABLED`, `STREAM_OUTPUT`, `MAX_RATE_LIMIT`, `VERBOSITY`,
   `LOG_LEVEL` and `AUTO_SAVE_INTERVAL`. Values are taken literally, without
   `${VAR}` expansion.
@@ -140,6 +140,7 @@ directory cannot set them.
 | Variable | Default | Effect |
 |---|---|---|
 | `LLM_PROVIDER` | `gemini` | Startup provider fallback; environment and `.env` values override the saved choice. One of `anthropic`, `gemini`, `nvidia`, `openrouter`, `deepseek`, `ollama`, `codex`, `custom`. |
+| `REASONING_EFFORT` | `medium` | How much the model [reasons before it answers](../guides/providers.md#reasoning-effort): `low`, `medium`, `high`, `xhigh` or `max`. Environment and `.env` values override a value saved in `~/.kerkov/settings.json`. |
 | `DEFAULT_ANTHROPIC_MODEL` | `claude-sonnet-4-5-20250929` | Model used when the provider is `anthropic`. |
 | `DEFAULT_GEMINI_MODEL` | `gemini-2.5-flash` | Model used when the provider is `gemini`. |
 | `DEFAULT_NVIDIA_MODEL` | `z-ai/glm-5.2` | Model used when the provider is `nvidia`. |

@@ -56,6 +56,30 @@ kerkov › /model claude-sonnet-4-5-20250929
 The picker lists what the current provider offers; switching provider resets the
 model to that provider's default unless you pick another.
 
+## Reasoning effort
+
+`REASONING_EFFORT` sets how much the model reasons before it answers: `low`,
+`medium` (the default), `high`, `xhigh` or `max`. Higher levels help with steps
+that need judgement, such as choosing the next move from scan output. They also
+cost more output tokens and take longer, because reasoning is billed as output.
+
+Kerkov translates the level into each provider's own field and rounds it to the
+nearest one the model accepts, for example `xhigh` to `high`. If a model has no
+effort control, Kerkov leaves the field out. If the API still rejects it, Kerkov
+retries once without it and leaves it out for that model for the rest of the
+session.
+
+| Provider | What Kerkov sends |
+|---|---|
+| `anthropic` | `output_config.effort`, limited to the levels the Models API lists for the model. |
+| `codex` | `reasoning.effort`, limited to the levels in the account's model catalog. |
+
+Other providers use their own default for now.
+
+Reasoning counts toward `MAX_RESPONSE_TOKENS`, so a low cap can cut off replies
+at high levels. On Anthropic, changing the level invalidates cached conversation
+history, and the next turn writes the cache again.
+
 ## OpenAI Daybreak
 
 [Daybreak](https://help.openai.com/en/articles/20001258-openai-daybreak-trusted-access)

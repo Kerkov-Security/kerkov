@@ -1,9 +1,10 @@
 import asyncio
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
 import anthropic
 
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers import BaseLLMProvider
 from kerkov.providers.replay import replay_tool_calls
 
@@ -42,20 +43,33 @@ def _is_thinking_binding_mismatch(error: Exception) -> bool:
     ) and _THINKING_BINDING_MISMATCH in str(error)
 
 
+def _is_effort_rejection(error: Exception) -> bool:
+    return isinstance(error, anthropic.BadRequestError) and "effort" in str(error)
+
+
+def _efforts_from_capabilities(
+    capabilities: Any,
+) -> Optional[Tuple[ReasoningEffort, ...]]:
+    """Levels the Models API lists for a model, or None if it lists nothing."""
+    effort = getattr(capabilities, "effort", None)
+    if getattr(effort, "supported", None) is False:
+        return ()
+    levels = tuple(
+        level
+        for level in ReasoningEffort
+        if getattr(getattr(effort, level.value, None), "supported", None) is True
+    )
+    return levels or None
+
+
 class AnthropicProvider(BaseLLMProvider):
 
     def __init__(self, api_key: str, model: str) -> None:
-        """
-        Initialize the Gemini provider.
-
-        Args:
-            api_key: Google API key
-            model: Model name (default: gemini-pro)
-        """
         super().__init__(api_key, model)
         self.client = anthropic.AsyncAnthropic(api_key=self.api_key)
         self._context_window_cache: Dict[str, Optional[int]] = {}
         self._max_output_cache: Dict[str, Optional[int]] = {}
+        self._effort_cache: Dict[str, Optional[Tuple[ReasoningEffort, ...]]] = {}
         # The model that rejected replayed thinking; requests to it drop
         # mismatched blocks instead. A model switch leaves it behind.
         self._drops_mismatched_thinking_for: Optional[str] = None
@@ -72,30 +86,31 @@ class AnthropicProvider(BaseLLMProvider):
         max_tokens: Optional[int] = None,
         tools: Optional[List["BaseTool"]] = None,
         on_delta: Optional[Callable[[str], None]] = None,
+        reasoning_effort: Optional[ReasoningEffort] = None,
     ) -> LLMResponse:
         self.logger.info(
             f"complete() called: model={self.model}, "
             f"messages={len(messages)}, temp={temperature}, "
-            f"max_tokens={max_tokens}, tools={len(tools) if tools else 0}"
+            f"max_tokens={max_tokens}, tools={len(tools) if tools else 0}, "
+            f"effort={reasoning_effort.value if reasoning_effort else None}"
         )
 
-        request = self._build_request(messages, temperature, max_tokens, tools)
-        try:
-            message = await self._stream_message(request, on_delta)
-        except anthropic.BadRequestError as e:
-            if self._drops_mismatched_thinking() or not _is_thinking_binding_mismatch(
-                e
-            ):
-                raise
-            # The 400 arrives before any text streams, so retrying cannot
-            # repeat output. Keep dropping for this model, as the API requires.
-            self.logger.warning(
-                f"{self.model} rejected replayed thinking blocks; dropping "
-                "mismatched blocks for the rest of this session"
+        while True:
+            request = self._build_request(
+                messages,
+                temperature,
+                max_tokens,
+                tools,
+                await self.resolve_reasoning_effort(reasoning_effort),
             )
-            self._drops_mismatched_thinking_for = self.model
-            request = self._build_request(messages, temperature, max_tokens, tools)
-            message = await self._stream_message(request, on_delta)
+            try:
+                message = await self._stream_message(request, on_delta)
+                break
+            except anthropic.BadRequestError as e:
+                # The 400 arrives before any text streams, so retrying cannot
+                # repeat output. Each adjustment is remembered, so it is made once.
+                if not self._adjust_to_rejection(e, request):
+                    raise
 
         content = ""
         tool_calls = []
@@ -127,6 +142,32 @@ class AnthropicProvider(BaseLLMProvider):
             output_limit_reached=getattr(message, "stop_reason", None) == "max_tokens",
         )
 
+    def _adjust_to_rejection(
+        self, error: anthropic.BadRequestError, request: Dict[str, Any]
+    ) -> bool:
+        """Drop what the model refused from later requests; False if unrelated."""
+        if (
+            _is_thinking_binding_mismatch(error)
+            and not self._drops_mismatched_thinking()
+        ):
+            self.logger.warning(
+                f"{self.model} rejected replayed thinking blocks; dropping "
+                "mismatched blocks for the rest of this session"
+            )
+            self._drops_mismatched_thinking_for = self.model
+            return True
+        if "output_config" in request and _is_effort_rejection(error):
+            self._remember_effort_rejection()
+            return True
+        return False
+
+    async def _supported_reasoning_efforts(
+        self,
+    ) -> Optional[Tuple[ReasoningEffort, ...]]:
+        if self.model not in self._effort_cache:
+            await self._populate_model_caches()
+        return self._effort_cache.get(self.model)
+
     async def _stream_message(
         self, request: Dict[str, Any], on_delta: Optional[Callable[[str], None]]
     ) -> Any:
@@ -152,6 +193,7 @@ class AnthropicProvider(BaseLLMProvider):
         temperature: Optional[float],
         max_tokens: Optional[int],
         tools: Optional[List["BaseTool"]],
+        effort: Optional[ReasoningEffort] = None,
     ) -> Dict[str, Any]:
         """Assemble the Messages API request with rolling cache breakpoints.
 
@@ -193,6 +235,8 @@ class AnthropicProvider(BaseLLMProvider):
         }
         if temperature is not None and accepts_sampling_params(self.model):
             request["temperature"] = temperature
+        if effort is not None:
+            request["output_config"] = {"effort": effort.value}
         if self._drops_mismatched_thinking():
             request["thinking"] = {
                 "type": "adaptive",
@@ -394,30 +438,32 @@ class AnthropicProvider(BaseLLMProvider):
     async def get_max_context_tokens(self) -> Optional[int]:
         if self.model in self._context_window_cache:
             return self._context_window_cache[self.model]
-        await self._populate_model_token_caches()
+        await self._populate_model_caches()
         return self._context_window_cache.get(self.model)
 
     async def get_max_output_tokens(self) -> Optional[int]:
         if self.model in self._max_output_cache:
             return self._max_output_cache[self.model]
-        await self._populate_model_token_caches()
+        await self._populate_model_caches()
         return self._max_output_cache.get(self.model)
 
-    async def _populate_model_token_caches(self) -> None:
-        """Fetch model metadata once and cache both context and output limits."""
+    async def _populate_model_caches(self) -> None:
+        """Fetch model metadata once and cache its limits and effort levels."""
         window: Optional[int] = None
         max_output: Optional[int] = None
+        efforts: Optional[Tuple[ReasoningEffort, ...]] = None
         try:
             model_info = await self.client.models.retrieve(model_id=self.model)
-            # Fields `max_input_tokens` / `max_output_tokens` may not be modeled
-            # by older SDK versions, but anthropic BaseModel has extra='allow'
-            # so they're preserved as passthrough attributes.
             window = getattr(model_info, "max_input_tokens", None)
-            max_output = getattr(model_info, "max_output_tokens", None)
+            max_output = getattr(model_info, "max_tokens", None)
+            efforts = _efforts_from_capabilities(
+                getattr(model_info, "capabilities", None)
+            )
         except Exception as e:
             self.logger.warning(f"Failed to retrieve model token limits: {e}")
         self._context_window_cache[self.model] = window
         self._max_output_cache[self.model] = max_output
+        self._effort_cache[self.model] = efforts
 
     def validate_connection(self) -> bool:
         self.logger.info(f"Validating connection to Anthropic (model={self.model})")
