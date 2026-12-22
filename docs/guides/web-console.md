@@ -163,10 +163,11 @@ in the console. Previews are not saved or sent to the model. To save evidence,
 ask for a `browser` screenshot.
 
 Browsers run headless on the Kerkov server. Each console connection owns its
-sessions, shared with its agents. Clearing the conversation, changing mode,
-starting or resuming another engagement, or disconnecting closes them.
-**Stop** interrupts the current turn and leaves established browser sessions
-available. A saved engagement restores its transcript, not live browser state.
+sessions, shared with its agents. **Changing roles leaves open browsers
+and their sign-ins in place.** Selecting **Stop** also leaves established
+sessions open. Clearing the conversation, starting or resuming another
+engagement, or disconnecting closes them. Resuming restores the transcript
+without reopening the browsers.
 
 Choose a session mode before opening a browser:
 
@@ -973,9 +974,10 @@ the default highlights and inspector. Panning preserves the selection.
 The map refreshes with inventory updates from the conversation and its agents.
 Until you zoom, pan, or move a card, refreshes re-fit the map to show new hosts;
 afterwards they keep your view, and **Fit** shows the whole map again.
-**Refresh** requests the latest saved relationships. Clearing the conversation
-or changing mode clears the map; after a disconnect, the last received map
-remains readable. The map requires the engagement knowledge base to be available.
+**Refresh** requests the latest saved relationships. Switching roles keeps the
+map. Clearing the conversation clears the map. After a disconnect, the last
+received map remains readable. The map requires the engagement knowledge base
+to be available.
 
 ## Scripts
 
@@ -998,8 +1000,8 @@ sanitized report.
 The list refreshes when a run or agent turn finishes and when the workspace is
 created; **Refresh** requests the current files. When the selected file's size
 or modification time changes, the view reloads it, and **Copy** stays disabled
-until the new contents arrive. Clearing the conversation, changing mode, and
-resuming a saved engagement all reset the view to that engagement's workspace.
+until the new contents arrive. Switching roles keeps the current workspace.
+Clearing the conversation or opening another engagement resets the view.
 Scripts appear only once the engagement has started.
 
 ## Following agents
@@ -1043,11 +1045,10 @@ context** shows how many servers are connected and the tools they expose, in
 the warning colour while any configured server is not connected. Startup
 warnings and failed servers appear in the activity feed.
 
-Connections belong to the browser connection, not to an engagement. Clearing the
-conversation, changing mode and opening another engagement cancel MCP calls
-still running but keep the servers connected, so a stateful server keeps its
-state. Closing the tab or losing the connection closes them; a second tab starts
-its own.
+Each console tab has its own MCP connections. Switching roles keeps the
+connections and server state. Clearing the conversation or opening another
+engagement cancels outstanding MCP calls but keeps the servers connected.
+Closing the tab or losing the connection closes them.
 
 **Settings → MCP servers** shows each server's transport, connection state,
 auth state and how many of its tools are exposed; expand a server for the

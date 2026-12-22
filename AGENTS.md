@@ -279,17 +279,13 @@ tool-execution loop with operator approval.
 
 ## Modes, commands and approvals
 
-- `/mode` keeps the engagement (`core/session/system_prompt.py`) but first stops
-  running agents with `AgentSupervisor.stop_all()`, and refuses the switch if one
-  outlives it. Their reports still reach this conversation; do not discard them.
-  Modes shape the prompt only; do not gate tools or approvals on them.
-- Operational modes are security-team roles: `RED`, `PURPLE` (default) and
-  `BLUE` (`core/session/modes.py`); the internal enum is still `ModeType`. There
-  are no legacy mode aliases — the pre-refactor names (`recon`, `audit`,
-  `offensive`, `ctf`) are rejected by `--mode`/`/mode`, and a saved engagement
-  that recorded one fails to restore loudly (`EngagementRestoreError`) rather
-  than being silently remapped. `--mode` is terminal-CLI only; the web console
-  picks its mode with `/mode`.
+- `/mode` keeps the engagement and agent reports. Call `AgentSupervisor.stop_all()`
+  first and refuse to switch if an agent remains. Clear session grants on a
+  saved switch. Modes shape the prompt only. Never gate tools or approvals on them.
+- `ModeType` (`core/session/modes.py`) has `RED`, `PURPLE` (default) and `BLUE`.
+  `--mode` selects the CLI unless `--interface tui` is explicit. Web uses `/mode`.
+  Both reject `recon`, `audit`, `offensive` and `ctf`. Restoring those names must
+  raise `EngagementRestoreError`.
 - Verbosity and approval mode are independent axes (`core/session/`).
   `/autonomy` and `AUTONOMY_LEVEL` apply legacy presets to both. Level 4 and
   approval mode `yolo` are available without an additional opt-in setting.
