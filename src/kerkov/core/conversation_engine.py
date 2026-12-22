@@ -84,6 +84,7 @@ from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCal
 from kerkov.providers.base_provider import (
     BaseLLMProvider,
     conversation_scope,
+    describe_provider_failure,
     provider_name,
 )
 from kerkov.tools.base_tool import BaseTool, ToolResult
@@ -1719,8 +1720,9 @@ class ConversationEngine:
             return
 
         session.compaction_failed_warning_shown = True
+        detail = describe_provider_failure(error, quote_provider=False)
         session.output.warning(
-            f"Context compaction failed ({str(error) or type(error).__name__}). "
+            f"Context compaction failed ({detail or type(error).__name__}). "
             "History was kept as is; compaction will be retried after the next "
             "response"
         )

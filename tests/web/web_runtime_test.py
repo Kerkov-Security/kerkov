@@ -14,6 +14,7 @@ import pytest
 from pydantic import Field
 
 from kerkov.agents.agent_tool import SpawnAgentTool
+from kerkov.context.context_compactor import ContextCompactor
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.process.session_registry import SessionRegistry
@@ -771,6 +772,34 @@ async def test_provider_api_failure_shows_a_local_description_and_hint(tmp_path)
         assert "API key" in detail
         assert "sentinel" not in json.dumps(events)
         assert not any(event["type"] == "error" for event in events)
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_compaction_warning_omits_echoed_provider_text(tmp_path: Path) -> None:
+    provider = _FakeProvider([LLMResponse(content="Complete", model="fake-model")])
+    bus = WebEventBus()
+    session = WebKerkovSession(bus, config=_config(tmp_path), provider=provider)
+    await session.initialize()
+    try:
+        failure = ProviderAPIError("sentinel-echoed-prompt", status_code=401)
+        with (
+            patch.object(ContextCompactor, "should_compact", return_value=True),
+            patch.object(ContextCompactor, "compact", side_effect=failure),
+        ):
+            await session.handle_user_message("hello")
+        events = bus.drain_nowait()
+        assert any(event["type"] == "assistant.message" for event in events)
+        warning = next(
+            event["payload"]["message"]
+            for event in events
+            if event["type"] == "log.warning"
+            and "Context compaction failed" in event["payload"]["message"]
+        )
+        assert "HTTP 401 Unauthorized" in warning
+        assert "API key" in warning
+        assert "sentinel" not in json.dumps(events)
     finally:
         await session.aclose()
 

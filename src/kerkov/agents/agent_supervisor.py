@@ -35,6 +35,7 @@ from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.knowledge_base.engagement_kb import resolve_root_engagement_id
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.run_workspace import RunWorkspaceManager, ensure_workspace_dirs
+from kerkov.providers.base_provider import ProviderAPIError, describe_provider_failure
 
 logger = get_logger("AgentSupervisor")
 
@@ -385,7 +386,12 @@ class AgentSupervisor:
             raise
         except Exception as e:
             logger.error(f"Agent {session.id} ({session.profile}) raised: {e!r}")
-            session.report = self._stub_report(session, f"Agent crashed: {e!r}")
+            detail = (
+                describe_provider_failure(e, quote_provider=False)
+                if isinstance(e, ProviderAPIError)
+                else repr(e)
+            )
+            session.report = self._stub_report(session, f"Agent crashed: {detail}")
             self._finish(session, AgentState.FAILED)
             return session.report
 

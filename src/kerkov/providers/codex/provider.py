@@ -14,6 +14,7 @@ from kerkov.providers.base_provider import (
     ProviderAPIError,
     credential_values,
     current_conversation_id,
+    redact_provider_message,
 )
 from kerkov.providers.codex.auth import (
     CODEX_ORIGINATOR,
@@ -318,14 +319,15 @@ class CodexProvider(BaseLLMProvider):
                                     if isinstance(reason, str)
                                     else "Stream did not complete."
                                 )
-                            message = f"Codex response failed: {stream_detail[:1000]}"
-                            secrets = credential_values(headers)
+                            detail = redact_provider_message(
+                                stream_detail, credential_values(headers)
+                            )
+                            message = f"Codex response failed: {detail[:1000]}"
                             self._raise_access_error(
                                 error.get("code") if isinstance(error, dict) else None,
                                 message,
-                                secrets=secrets,
                             )
-                            raise CodexResponseError(message, secrets=secrets)
+                            raise CodexResponseError(message)
                         if event_type in (
                             "response.output_text.delta",
                             "response.content_part.added",

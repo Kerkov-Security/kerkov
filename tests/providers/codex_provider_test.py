@@ -737,6 +737,22 @@ class CodexProviderTest(unittest.TestCase):
             "The provider reported an error during the response.",
         )
 
+    def test_stream_failure_redacts_a_token_crossing_the_detail_limit(self):
+        detail = "x" * 995 + "test-token private tail"
+        event = {
+            "type": "response.failed",
+            "response": {"error": {"message": detail}},
+        }
+        client = _FakeAsyncClient(_FakeStreamResponse([_sse(event)]))
+        with patch(
+            "kerkov.providers.codex.provider.httpx.AsyncClient", return_value=client
+        ):
+            with self.assertRaises(CodexResponseError) as caught:
+                asyncio.run(self._provider().complete([]))
+        message = str(caught.exception)
+        self.assertNotIn("test-", message)
+        self.assertEqual(len(message.removeprefix("Codex response failed: ")), 1000)
+
     def test_truncated_stream_does_not_release_provisional_tool_calls(self):
         item = {
             "type": "function_call",

@@ -127,6 +127,14 @@ _CREDENTIAL_HEADERS = ("authorization", "x-api-key", "api-key")
 _AUTH_SCHEME = re.compile(r"^(?:bearer|basic|token)\s+", re.IGNORECASE)
 
 
+def redact_provider_message(message: str, secrets: Iterable[str]) -> str:
+    """Remove credentials and URL userinfo before limiting a provider message."""
+    for secret in secrets:
+        if len(secret) >= _MIN_REDACTED_SECRET_CHARS:
+            message = message.replace(secret, _REDACTED)
+    return _URL_USERINFO.sub(r"\1", message)
+
+
 class ProviderAPIError(ValueError):
     """A provider's failure response, with request credentials redacted.
 
@@ -145,10 +153,7 @@ class ProviderAPIError(ValueError):
         secrets: Iterable[str] = (),
         quotes_provider: bool = True,
     ) -> None:
-        for secret in secrets:
-            if len(secret) >= _MIN_REDACTED_SECRET_CHARS:
-                message = message.replace(secret, _REDACTED)
-        super().__init__(_URL_USERINFO.sub(r"\1", message))
+        super().__init__(redact_provider_message(message, secrets))
         self.status_code = status_code
         self.quotes_provider = quotes_provider
 
