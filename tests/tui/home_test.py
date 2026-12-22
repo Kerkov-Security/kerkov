@@ -10,6 +10,7 @@ from typing import Any, Callable, Coroutine, Optional
 from unittest.mock import MagicMock
 
 from rich.color import Color
+from textual.widget import Widget
 from textual.widgets import ContentSwitcher
 
 from kerkov.core.engagement.engagement_store import EngagementInfo, EngagementStore
@@ -202,6 +203,20 @@ class HomeLayoutTest(unittest.TestCase):
 
         _run_app(body, size=(60, 16))
 
+    async def _assert_visible(
+        self, pilot: Any, home: HomeView, target: Widget, *, with_recent: bool = False
+    ) -> None:
+        # Textual lays out the recent list and paints the scroll in separate frames.
+        for _ in range(10):
+            await pilot.pause()
+            if with_recent and not (
+                home.recent.options.region.height and home.scroll_y
+            ):
+                continue
+            if target.region.height and target.region in home.region:
+                return
+        self.fail(f"{target.region} in {home.region}, scroll offset {home.scroll_y}")
+
     def test_slash_suggestions_keep_the_input_visible_with_recent_conversations(
         self,
     ) -> None:
@@ -210,18 +225,15 @@ class HomeLayoutTest(unittest.TestCase):
             home.recent.show([_create_mock_info(f"e{i}") for i in range(5)])
             await pilot.pause()
             await pilot.press("/")
-            await pilot.pause()
+            await self._assert_visible(pilot, home, home.prompt, with_recent=True)
             self.assertTrue(home.prompt.suggestions_visible)
-            self.assertIn(home.prompt.region, home.region)
             await pilot.resize_terminal(80, 10)
-            await pilot.pause()
-            self.assertIn(home.prompt.region, home.region)
+            await self._assert_visible(pilot, home, home.prompt)
             await pilot.resize_terminal(80, 8)
-            await pilot.pause()
-            self.assertIn(home.prompt.input.region, home.region)
+            await self._assert_visible(pilot, home, home.prompt.input)
             await pilot.press("down", "tab")
+            await self._assert_visible(pilot, home, home.prompt.input)
             self.assertFalse(home.prompt.suggestions_visible)
-            self.assertIn(home.prompt.input.region, home.region)
 
         _run_app(body, size=(80, 24))
 
@@ -234,14 +246,12 @@ class HomeLayoutTest(unittest.TestCase):
             home.prompt.text = draft
             await pilot.pause()
             home.recent.show([_create_mock_info(f"e{i}") for i in range(5)])
-            await pilot.pause()
-            self.assertIn(home.prompt.input.region, home.region)
+            await self._assert_visible(pilot, home, home.prompt.input, with_recent=True)
             await pilot.press("down")
             self.assertIs(app.focused, home.recent.options)
             await pilot.resize_terminal(80, 18)
-            await pilot.pause()
+            await self._assert_visible(pilot, home, home.prompt.input)
             self.assertIs(app.focused, home.prompt.input)
-            self.assertIn(home.prompt.input.region, home.region)
             await pilot.press("x")
             self.assertEqual(home.prompt.text, draft + "x")
 

@@ -376,7 +376,7 @@ class HomeView(Vertical):
         self._fit(self.app.size)
         # Suggestions, wrapped input and recent conversations can grow the
         # column without resizing the terminal.
-        self.watch(self, "virtual_size", self._reveal_prompt)
+        self.watch(self, "virtual_size", self._schedule_prompt_scroll)
         store = getattr(self.app, "store", None)
         if store is not None:
             self._unsubscribe = store.subscribe(self._on_store_event)
@@ -388,13 +388,17 @@ class HomeView(Vertical):
 
     def on_resize(self, event: events.Resize) -> None:
         self._fit(self.app.size)
-        self._reveal_prompt()
+        self._schedule_prompt_scroll()
+
+    def _schedule_prompt_scroll(self) -> None:
+        # Measure after layout so a queued scroll can't use pre-resize coordinates.
+        self.call_after_refresh(self._reveal_prompt)
 
     def _reveal_prompt(self) -> None:
         if self.max_scroll_y and self.prompt.has_focus_within:
             prompt = self.prompt
             target = prompt if prompt.size.height <= self.size.height else prompt.input
-            self.scroll_to_widget(target, animate=False)
+            self.scroll_to_widget(target, animate=False, immediate=True)
 
     def on_show(self) -> None:
         self.load_recent()
@@ -435,7 +439,7 @@ class HomeView(Vertical):
     def on_prompt_box_changed(self, event: PromptBox.Changed) -> None:
         if event.text:
             self.dismiss_splash()
-        self._reveal_prompt()
+        self._schedule_prompt_scroll()
 
     def _splash_finished(self) -> None:
         # A resume may already have left home; focus follows the active view.
