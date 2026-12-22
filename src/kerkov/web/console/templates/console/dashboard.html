@@ -7,7 +7,7 @@
     <title>Kerkov Web Console</title>
     <link rel="icon" type="image/png" href="{% static 'console/brand/favicon.png' %}">
     <script src="{% static 'console/theme.js' %}?v=2"></script>
-    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=15">
+    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=16">
     <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=2">
     <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=4">
@@ -32,7 +32,7 @@
     <link rel="stylesheet" href="{% static 'console/scripts.css' %}?v=2">
     <script src="{% static 'console/scripts.js' %}?v=1" defer></script>
     <link rel="stylesheet" href="{% static 'console/browser.css' %}?v=4">
-    <link rel="stylesheet" href="{% static 'console/navigation.css' %}?v=3">
+    <link rel="stylesheet" href="{% static 'console/navigation.css' %}?v=4">
     <script src="{% static 'console/browser.js' %}?v=4" defer></script>
     <script src="{% static 'console/command-suggestions.js' %}?v=3" defer></script>
     <script src="{% static 'console/htb.js' %}?v=2" defer></script>
@@ -42,7 +42,7 @@
     <link rel="stylesheet" href="{% static 'console/mcp.css' %}?v=2">
     <script src="{% static 'console/mcp.js' %}?v=4" defer></script>
     <script src="{% static 'console/elicitation.js' %}?v=1" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=50" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=51" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -68,15 +68,10 @@
             <h1 id="workspace-title">{{ default_mode.name }} Workspace</h1>
           </div>
           <div class="workspace-run-controls">
-            <section class="header-mode" aria-label="Operating mode">
-              <div class="mode-list" role="group" aria-label="Operating mode">
-                {% for mode in modes %}
-                  <button class="mode-chip{% if mode.mode_type == default_mode.mode_type %} active{% endif %}" type="button" data-mode="{{ mode.mode_type.value }}" title="{{ mode.description }}" aria-pressed="{% if mode.mode_type == default_mode.mode_type %}true{% else %}false{% endif %}" disabled>
-                    <span class="mode-indicator" aria-hidden="true"></span>{{ mode.name }}
-                  </button>
-                {% endfor %}
-              </div>
-            </section>
+            <button id="mode-picker" class="header-mode" type="button" aria-haspopup="dialog" aria-controls="mode-dialog" title="Change team role" disabled>
+              Role <span class="mode-indicator" aria-hidden="true"></span><strong id="mode-name">{{ default_mode.name }}</strong>
+              <svg class="icon" aria-hidden="true"><use href="#icon-chevron"/></svg>
+            </button>
             <button id="stop-button" type="button" aria-label="Stop main run" title="Stop the main run" disabled hidden>Stop</button>
             <span class="socket-state" id="socket-state" role="status" aria-live="polite">Connecting</span>
           </div>
@@ -859,6 +854,25 @@
         </footer>
       </main>
     </div>
+    <dialog id="mode-dialog" class="provider-dialog" aria-labelledby="mode-heading" aria-describedby="mode-effects">
+      <form id="mode-form">
+        <h2 id="mode-heading">Change team role</h2>
+        <p id="mode-effects" class="provider-description">
+          Your conversation and workspace stay open. Changing roles stops running agents and clears approvals granted for this session.
+          <span id="mode-objective-warning" hidden>Leaving Red also ends the active CTF objective.</span>
+        </p>
+        <label class="provider-label" for="mode-select">Team role</label>
+        <select id="mode-select" autofocus>
+          {% for mode in modes %}
+            <option value="{{ mode.mode_type.value }}" title="{{ mode.description }}"{% if mode.mode_type == default_mode.mode_type %} selected{% endif %}>{{ mode.name }}</option>
+          {% endfor %}
+        </select>
+        <div class="provider-settings-actions">
+          <button type="button" class="provider-secondary" id="mode-cancel">Cancel</button>
+          <button type="submit" class="provider-primary" id="mode-apply" disabled>Change role</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="training-dialog" aria-labelledby="training-heading" aria-describedby="training-description">
       <header>
         <h2 id="training-heading">Local training examples</h2>

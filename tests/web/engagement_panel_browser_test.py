@@ -97,9 +97,8 @@ def test_resume_replaces_transcript_restores_mode_and_keeps_provider(dashboard):
     expect(page.locator("#approval-state")).to_have_text("strict")
     expect(page.locator("#workspace-title")).to_have_text("Blue Workspace")
     expect(page.locator("html")).to_have_attribute("data-workspace-mode", "blue")
-    expect(page.locator('.mode-chip[data-mode="blue"]')).to_have_attribute(
-        "aria-pressed", "true"
-    )
+    expect(page.locator("#mode-name")).to_have_text("Blue")
+    expect(page.locator("#mode-select")).to_have_value("blue")
     expect(page.locator("#provider-state")).to_have_text("current-model")
 
 

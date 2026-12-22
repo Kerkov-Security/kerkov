@@ -23,7 +23,10 @@ const tokenState = document.querySelector("#token-state");
 const sessionTotalState = document.querySelector("#session-total-state");
 const cacheState = document.querySelector("#cache-state");
 const workspaceTitle = document.querySelector("#workspace-title");
-const modeButtons = Array.from(document.querySelectorAll(".mode-chip"));
+const modePicker = document.querySelector("#mode-picker");
+const modeDialog = document.querySelector("#mode-dialog");
+const modeSelect = document.querySelector("#mode-select");
+const modeApply = document.querySelector("#mode-apply");
 const ctfObjectiveState = document.querySelector("#ctf-objective-state");
 const ctfStartButton = document.querySelector("#ctf-start");
 const ctfStopButton = document.querySelector("#ctf-stop");
@@ -841,9 +844,8 @@ function syncControls() {
   workflowStop.disabled = !canStop || stopping;
   workflowStop.textContent = stopping ? "Stopping…" : "Stop workflow";
   syncApprovalTray();
-  for (const button of modeButtons) {
-    button.disabled = !canInteract;
-  }
+  modePicker.disabled = !canInteract;
+  if (!canInteract && modeDialog.open) modeDialog.close();
   ctfStartButton.disabled = !canInteract;
   ctfStopButton.disabled = !canInteract;
   renderApprovalPicker();
@@ -891,6 +893,7 @@ function requestApprovalMode(mode) {
 function setWorkflow(name) {
   activeWorkflow = name || null;
   const ctfActive = activeWorkflow === "ctf";
+  document.querySelector("#mode-objective-warning").hidden = !ctfActive;
   ctfObjectiveState.textContent = ctfActive ? "Active in this engagement." : "Not active in this engagement.";
   ctfStartButton.hidden = ctfActive;
   ctfStopButton.hidden = !ctfActive;
@@ -898,15 +901,12 @@ function setWorkflow(name) {
 
 function setMode(modeId, modeName) {
   if (!modeId) return;
+  if (modeDialog.open) modeDialog.close();
   document.documentElement.dataset.workspaceMode = modeId;
-  for (const button of modeButtons) {
-    const active = button.dataset.mode === modeId;
-    button.classList.toggle("active", active);
-    button.setAttribute("aria-pressed", String(active));
-  }
-  if (modeName) {
-    workspaceTitle.textContent = `${modeName} Workspace`;
-  }
+  modeSelect.value = modeId;
+  const name = modeName || modeSelect.selectedOptions[0]?.textContent || modeId;
+  document.querySelector("#mode-name").textContent = name;
+  workspaceTitle.textContent = `${name} Workspace`;
 }
 
 function trimActivity() {
@@ -1592,14 +1592,21 @@ ctfStopButton.addEventListener("click", () => {
   submitUserMessage("/workflow ctf stop", { showInConversation: false });
 });
 
-for (const button of modeButtons) {
-  button.addEventListener("click", () => {
-    const mode = button.dataset.mode;
-    if (mode && button.getAttribute("aria-pressed") !== "true") {
-      submitUserMessage(`/mode ${mode}`, { showInConversation: false, preserveWelcome: true });
-    }
-  });
-}
+modePicker.addEventListener("click", () => {
+  modeSelect.value = document.documentElement.dataset.workspaceMode;
+  modeApply.disabled = true;
+  modeDialog.showModal();
+});
+modeSelect.addEventListener("change", () => {
+  modeApply.disabled = modeSelect.value === document.documentElement.dataset.workspaceMode;
+});
+document.querySelector("#mode-cancel").addEventListener("click", () => modeDialog.close());
+document.querySelector("#mode-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!modeDialog.open || modePicker.disabled || modeApply.disabled) return;
+  modeDialog.close();
+  submitUserMessage(`/mode ${modeSelect.value}`, { showInConversation: false, preserveWelcome: true });
+});
 
 for (const button of approvalOptions) {
   button.addEventListener("click", () => requestApprovalMode(button.dataset.approvalMode));

@@ -91,14 +91,15 @@ Choose **Expand console** beside the navigation to hide the header and footer.
 Press Escape to return. If a menu or dialog is open, Escape dismisses it first.
 The theme button in the header switches between light and dark themes.
 
-Use **Red**, **Purple**, or **Blue** in the header to switch operating modes.
-Switching keeps the engagement: the conversation, assets, findings and workspace
-all stay. It does reset approvals granted this session, and stops the CTF
-objective when leaving Red. Running agents are stopped first, and what they found
-arrives with your next message. If an agent does not stop, the console reports
-that the mode did not change. The accent color
-follows the active mode in both light and dark themes, including when you
-resume an engagement.
+The **Role** button in the header shows the current team role. To switch,
+choose another role and select **Change role**. **Cancel** or Escape closes
+the dialog without sending a command. You can also use `/mode` in the composer.
+
+Switching keeps your conversation, draft, assets, findings and workspace.
+It clears approvals granted for this session and ends the CTF objective when
+you leave Red. Running agents stop first and their reports arrive with your
+next message. If an agent cannot stop, the role stays the same. The header and
+accent color change once the server confirms the switch.
 
 Opening a workflow leaves the mode unchanged and waits for you to start a run.
 Select **Session context** to collapse or reopen the session details and
