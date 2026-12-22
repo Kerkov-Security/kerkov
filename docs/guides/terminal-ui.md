@@ -95,7 +95,8 @@ estimate also includes agent calls when you configure `MODEL_PRICING_FILE`.
 ## Keys
 
 Every action has a key, and `ctrl+p` searches all of them, slash commands
-included. `F1` lists every command with its keys and id.
+included. `F1` lists every command with its keys and id. On narrow terminals
+the shortcuts and id appear below each command name.
 In help and command output dialogs, use `↑` and `↓` to scroll one line at
 a time or `pageup` and `pagedown` to move by a screen. Press `esc` to close.
 Background notices still appear in the transcript while a command prepares
