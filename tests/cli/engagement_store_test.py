@@ -835,6 +835,14 @@ class ListEngagementsTest(unittest.TestCase):
         engagements = self.store.list_engagements(limit=3)
         assert len(engagements) == 3
 
+    def test_no_limit_returns_all_remaining_matches_in_order(self):
+        ids = [
+            self.store.start_engagement("purple", model, "standard", "normal")
+            for model in ("notes-a", "notes-b", "other", "notes-c")
+        ]
+        matches = self.store.list_engagements(limit=None, query="notes", offset=1)
+        self.assertEqual([info.id for info in matches], [ids[1], ids[0]])
+
     def test_list_skips_malformed_files(self):
         bad_path = self.store_dir / "garbage.jsonl"
         bad_path.write_text("not valid json\n", encoding="utf-8")

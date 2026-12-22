@@ -5,6 +5,7 @@ choices: the resume and engagement pickers, and output dialogs for `/usage`,
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Optional
 
 from kerkov.cli.messages.engagements_message import EngagementsMessage
@@ -14,14 +15,13 @@ from kerkov.cli.messages.resume_message import ResumeMessage
 from kerkov.cli.messages.training_message import TrainingMessage
 from kerkov.cli.messages.usage_message import UsageMessage
 from kerkov.cli.messages.user_message import UserMessage
-from kerkov.core.engagement.engagement_store import EngagementInfo
-from kerkov.tui.dialogs import SelectDialog, SelectOption
+from kerkov.core.engagement.engagement_store import EngagementInfo, EngagementStore
+from kerkov.tui.dialogs import SelectOption
+from kerkov.tui.dialogs.engagements import EngagementDialog
 from kerkov.tui.dialogs.info import InfoDialog
 
 if TYPE_CHECKING:
     from kerkov.tui.runtime.host import TuiHost
-
-PICKER_LIMIT = 50
 
 
 def _updated(info: EngagementInfo) -> str:
@@ -32,12 +32,12 @@ def conversation_option(info: EngagementInfo) -> SelectOption:
     return SelectOption(
         info.id,
         f"{info.id}  {info.mode}  {info.message_count} messages",
-        f"{_updated(info)}  {info.summary or ''}".strip(),
+        f"{_updated(info)}  {info.model}  {info.summary}".strip(),
     )
 
 
 def agent_run_option(info: EngagementInfo) -> SelectOption:
-    task = " ".join((info.task_instruction or "").split())[:60]
+    task = " ".join((info.task_instruction or info.summary).split())
     return SelectOption(
         info.id,
         f"{info.id}  {info.agent_type or 'agent'}",
@@ -45,22 +45,35 @@ def agent_run_option(info: EngagementInfo) -> SelectOption:
     )
 
 
+def _engagement_options(store: EngagementStore, agents: bool) -> list[SelectOption]:
+    kind = "agent" if agents else "conversation"
+    build = agent_run_option if agents else conversation_option
+    return [build(info) for info in store.list_engagements(limit=None, kind=kind)]
+
+
 async def pick_engagement(host: "TuiHost", *, agents: bool = False) -> Optional[str]:
     """Choose a saved conversation (or agent sub-run); None when cancelled."""
     app = host.app
     if app is None:
         return None
-    kind = "agent" if agents else "conversation"
-    infos = host.engagement_store.list_engagements(limit=PICKER_LIMIT, kind=kind)
-    if not infos:
+    options = await asyncio.to_thread(
+        _engagement_options, host.engagement_store, agents
+    )
+    if not options:
         app.notify(
             "No agent sub-runs saved." if agents else "No saved engagements.",
             timeout=4,
         )
         return None
-    build = agent_run_option if agents else conversation_option
     title = "Agent sub-runs (opens read-only)" if agents else "Resume a conversation"
-    return await app.dialogs.open(SelectDialog(title, [build(i) for i in infos]))
+    placeholder = (
+        "Search by ID, profile, parent or task"
+        if agents
+        else "Search by ID, summary, mode or model"
+    )
+    return await app.dialogs.open(
+        EngagementDialog(title, options, placeholder=placeholder)
+    )
 
 
 async def _show_output(host: "TuiHost", title: str, message: UserMessage) -> None:

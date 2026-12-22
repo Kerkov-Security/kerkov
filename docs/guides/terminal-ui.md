@@ -55,6 +55,22 @@ reports in one turn. You can keep typing during the reply. Pressing `enter`
 while the turn is running leaves your draft in the prompt. Press `enter` again
 when the turn finishes to send it.
 
+## Finding a saved conversation
+
+Press `ctrl+x r` or type `/resume` or `/engagements` to open the same picker.
+Type part of the ID, summary, mode or model to search all saved conversations.
+The picker shows 50 results per page. Literal matches come first, followed by
+fuzzy matches, with the most recent first in each group.
+
+Use `↑` and `↓` to move, or `pageup` and `pagedown` to move faster. Select
+**Next page** or **Previous page** with `enter` to browse more results.
+Changing the search takes you back to the first page. Press `enter` on a
+conversation to resume it or `esc` to leave your current conversation unchanged.
+
+`/engagements agents` opens a separate picker. Search by run ID, profile,
+parent ID or saved task description. Selecting a run opens its transcript
+read-only and keeps the current conversation active.
+
 ## Token usage
 
 **Context** shows the current conversation size in tokens and the percentage

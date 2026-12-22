@@ -77,8 +77,6 @@ class SelectDialog(Dialog[str]):
         self.query_one(Input).focus()
 
     def _refill(self, query: str) -> None:
-        option_list = self.query_one(OptionList)
-        option_list.clear_options()
         matcher = Matcher(query) if query else None
         scored: list[tuple[float, int, SelectOption]] = []
         for index, option in enumerate(self._options):
@@ -88,12 +86,23 @@ class SelectDialog(Dialog[str]):
                 scored.append((score, index, option))
         if matcher:
             scored.sort(key=lambda item: (-item[0], item[1]))
-        self._visible = [option for _, _, option in scored]
+        self._show_options([option for _, _, option in scored], matcher)
+
+    def _show_options(
+        self,
+        options: list[SelectOption],
+        matcher: Optional[Matcher] = None,
+        *,
+        highlighted: int = 0,
+    ) -> None:
+        self._visible = options
+        option_list = self.query_one(OptionList)
+        option_list.clear_options()
         option_list.add_options(
             [Option(_option_content(option, matcher)) for option in self._visible]
         )
         if self._visible:
-            option_list.highlighted = 0
+            option_list.highlighted = highlighted
 
     def on_input_changed(self, event: Input.Changed) -> None:
         event.stop()
@@ -117,7 +126,10 @@ class SelectDialog(Dialog[str]):
     def _choose(self, index: Optional[int]) -> None:
         if index is None or not 0 <= index < len(self._visible):
             return
-        self.dismiss(self._visible[index].value)
+        self._select(self._visible[index])
+
+    def _select(self, option: SelectOption) -> None:
+        self.dismiss(option.value)
 
 
 def _option_content(option: SelectOption, matcher: Optional[Matcher]) -> Content:
