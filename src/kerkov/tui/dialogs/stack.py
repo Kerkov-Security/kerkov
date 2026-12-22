@@ -47,7 +47,7 @@ class Dialog(ModalScreen[Optional[T]], Generic[T]):
     Dialog .scrollable > .dialog-hint {
         dock: bottom;
     }
-    Dialog .scrollable > VerticalScroll, Dialog .scrollable > OptionList {
+    Dialog .scrollable > VerticalScroll {
         height: auto;
         max-height: 100%;
     }

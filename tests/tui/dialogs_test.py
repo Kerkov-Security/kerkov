@@ -124,9 +124,12 @@ class EngagementDialogTest(unittest.TestCase):
             frame = dialog.query_one(".dialog-frame")
             self.assertIn(rows.region, frame.content_region)
             self.assertEqual(rows.option_count, PAGE_SIZE + 1)
+            page_height = rows.size.height
             rows.highlighted = PAGE_SIZE - 1
             await pilot.press("pagedown", "enter")
+            await pilot.pause()
             self.assertEqual(rows.option_count, 2)
+            self.assertEqual(rows.size.height, page_height)
             await pilot.press("up", "enter")
             self.assertEqual(rows.option_count, PAGE_SIZE + 1)
             rows.highlighted = PAGE_SIZE - 1
