@@ -223,6 +223,39 @@ def _stream(*chunks: Dict[str, Any]) -> httpx.Response:
     return httpx.Response(200, content="".join([*lines, "data: [DONE]\n\n"]).encode())
 
 
+def test_streamed_content_parts_match_the_complete_reply() -> None:
+    parts = [
+        {"type": "text", "text": "Hello"},
+        ", ",
+        {"type": "image_url", "image_url": {"url": "https://example.org"}},
+        {"content": "world"},
+        "!",
+    ]
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["stream"]:
+            return _stream(
+                {"choices": [{"delta": {"content": parts[:2]}}]},
+                {"choices": [{"delta": {"content": parts[2:3]}}]},
+                {"choices": [{"delta": {"content": parts[3]}}]},
+                {"choices": [{"delta": {"content": "!"}, "finish_reason": "length"}]},
+                {"choices": [], "usage": _COMPLETION["usage"]},
+            )
+        choice = {"message": {"content": parts}, "finish_reason": "length"}
+        return httpx.Response(200, json={**_COMPLETION, "choices": [choice]})
+
+    provider = _create_provider()
+    prompt = [Message(role="user", content="hello")]
+    deltas: List[str] = []
+    with _Server(respond):
+        plain = asyncio.run(provider.complete(prompt))
+        streamed = asyncio.run(provider.complete(prompt, on_delta=deltas.append))
+
+    assert deltas == ["Hello, ", "world", "!"]
+    assert streamed.content == "Hello, world!"
+    assert streamed == plain
+
+
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize(
     "usage",

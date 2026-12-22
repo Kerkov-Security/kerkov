@@ -14,6 +14,20 @@ from typing import Any, AsyncIterator, Callable, Dict, Optional
 from kerkov.providers.base_provider import IncompleteStreamError
 
 
+def content_to_text(content: Any) -> str:
+    """Extract text from a chat message or streaming delta."""
+    if content is None:
+        return ""
+    if isinstance(content, list):
+        return "".join(
+            content_to_text(part) for part in content if isinstance(part, (str, dict))
+        )
+    if isinstance(content, dict):
+        text = content.get("text") or content.get("content")
+        return str(text) if text else ""
+    return str(content)
+
+
 def _error_detail(chunk: Dict[str, Any]) -> str:
     error = chunk["error"]
     if isinstance(error, dict):
@@ -68,7 +82,7 @@ async def reconstruct_openai_stream(
             if isinstance(reasoning, str):
                 reasoning_parts.append(reasoning)
 
-            text = delta.get("content")
+            text = content_to_text(delta.get("content"))
             if text:
                 content_parts.append(text)
                 if on_delta is not None:
