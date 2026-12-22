@@ -144,9 +144,11 @@ configured shortcuts. If you assign several keys to an action, hints show
 the first one. Help lists all direct alternatives and shows chords with the
 first leader key. Dialog controls such as `esc` to close stay the same.
 
-A custom leader shortcut takes precedence over a default. For example,
-`{"help.show": "<leader> b"}` makes `ctrl+x b` open Help with the default
-leader key. To swap Help and the sidebar, also set `"sidebar.toggle": "<leader> h"`.
+A custom leader shortcut takes precedence over a default. With
+`{"help.show": "<leader> b"}`, `ctrl+x b` opens Help and the sidebar loses
+its shortcut without a warning. You can still search for **Toggle sidebar**
+with `ctrl+p`. To swap the shortcuts, also set `"sidebar.toggle": "<leader> h"`.
+
 If two custom commands request the same shortcut after the leader, Kerkov
 disables that shortcut and names both commands in a startup warning.
 Their original shortcuts still work if available. The leader menu reserves
