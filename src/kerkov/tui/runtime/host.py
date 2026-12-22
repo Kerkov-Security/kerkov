@@ -94,6 +94,7 @@ def _sigint_left_to_the_editor() -> Iterator[None]:
 
 
 class TuiHost(KerkovCLI):
+    console: TuiConsole
     input_manager: TuiInputManager  # type: ignore[assignment]
 
     AGENTS_VIEW_HINT = "/agents to view"
@@ -140,7 +141,7 @@ class TuiHost(KerkovCLI):
     def _create_input_manager(self) -> TuiInputManager:  # type: ignore[override]
         return TuiInputManager()
 
-    def _create_approval_helper(  # type: ignore[override]
+    def _create_approval_helper(
         self, rules_engine: ApprovalRulesEngine
     ) -> TuiApprovalHelper:
         return TuiApprovalHelper(self.input_manager, self.store, rules_engine)
