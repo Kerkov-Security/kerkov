@@ -52,8 +52,8 @@ agents and processes, context use, cost and `ctrl+p commands`.
 
 When several agents finish together, the main conversation handles their
 reports in one turn. You can keep typing during the reply. Pressing `enter`
-while the turn is running leaves your draft in the prompt. Press `enter` again
-when the turn finishes to send it.
+while the turn is running keeps your draft, selection and undo history.
+Press `enter` again when the turn finishes to send it.
 
 ## Finding a saved conversation
 
@@ -107,9 +107,11 @@ included. `F1` lists every command with its keys and id.
 
 The prompt takes several lines: pasting a request, log or stack trace keeps
 every line, and `ctrl+j` (or `shift+enter`, where the terminal sends it)
-starts a new one. `ctrl+z` brings back a draft that `ctrl+c` cleared. While
-a turn runs, the first `ctrl+c` on an empty prompt interrupts it and a second
-one quits; quitting mid-turn still saves the reply streamed so far.
+starts a new one. Press `ctrl+z` to undo a slash completion or restore the
+draft you had before clearing it with `ctrl+c` or filling in a command from
+the palette. Each of these actions takes one undo step. While a turn runs,
+the first `ctrl+c` on an empty prompt interrupts it and a second one quits.
+Quitting mid-turn still saves the reply streamed so far.
 
 On a focused tool row, `enter` expands it, `o` opens its full output and `c`
 copies it. Typing `/` in the prompt opens command completion: `tab`

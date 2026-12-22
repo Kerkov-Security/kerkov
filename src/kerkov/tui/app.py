@@ -430,9 +430,12 @@ class KerkovTui(App[int]):
             self.host.deliver_waiting_reports()
 
     def on_prompt_box_submitted(self, event: PromptBox.Submitted) -> None:
-        if not self.submit_text(event.text):
-            # Nothing was sent: give the text back rather than lose it.
-            event.prompt.text = event.text
+        # A queued Enter must never clear a newer draft or submit it twice.
+        if event.prompt.text != event.text:
+            return
+        if self.submit_text(event.text, show_session=False):
+            event.prompt.clear()
+            self.show_view("session")
 
     def submit_text(self, text: str, *, show_session: bool = True) -> bool:
         """Run operator input as a turn; False if it was refused."""
@@ -568,7 +571,7 @@ class KerkovTui(App[int]):
             self.submit_text(command.name)
             return
         prompt = self.active_prompt
-        prompt.text = f"{command.name} "
+        prompt.replace_draft(f"{command.name} ")
         prompt.focus_input()
 
     def action_leader(self) -> None:

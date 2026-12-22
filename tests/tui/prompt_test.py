@@ -9,6 +9,7 @@ from textual import events
 
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.status import StatusState
+from kerkov.tui.widgets.prompt import PromptBox
 
 
 def _create_mock_app(**kwargs: Any) -> KerkovTui:
@@ -87,6 +88,36 @@ class MultiLineTest(unittest.TestCase):
             self.assertEqual(app.active_prompt.text, "draft")
 
         _run(_create_mock_app(), body)
+
+    def test_clear_is_separate_from_a_preceding_deletion(self) -> None:
+        async def body(app, pilot) -> None:
+            await pilot.press(*"draft!", "backspace", "ctrl+c", "ctrl+z")
+            self.assertEqual(app.active_prompt.text, "draft")
+            await pilot.press("ctrl+z")
+            self.assertEqual(app.active_prompt.text, "draft!")
+
+        _run(_create_mock_app(), body)
+
+    def test_queued_enter_does_not_overwrite_a_newer_draft(self) -> None:
+        sent: list[str] = []
+
+        async def submit(text: str) -> None:
+            sent.append(text)
+
+        async def body(app, pilot) -> None:
+            prompt = app.active_prompt
+            prompt.text = "earlier"
+            prompt.post_message(PromptBox.Submitted(prompt, prompt.text))
+            prompt.text = "updated draft"
+            await pilot.pause()
+            self.assertEqual(app.active_prompt.text, "updated draft")
+            self.assertEqual(sent, [])
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertEqual(app.active_prompt.text, "")
+
+        _run(_create_mock_app(submit_handler=submit), body)
+        self.assertEqual(sent, ["updated draft"])
 
 
 class PassedKeysTest(unittest.TestCase):

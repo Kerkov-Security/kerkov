@@ -78,6 +78,34 @@ def _run(body) -> _RecordingApp:
 
 
 class PromptCompletionTest(unittest.TestCase):
+    def test_undo_restores_partial_command_and_suggestions(self) -> None:
+        async def body(app, pilot) -> None:
+            await pilot.press(*"/res", "tab")
+            self.assertEqual(app.active_prompt.text, "/resume")
+            await pilot.press("ctrl+z")
+            self.assertEqual(app.active_prompt.text, "/res")
+            self.assertTrue(app.active_prompt.suggestions_visible)
+            self.assertEqual(app.active_prompt.suggestion_names[0], "/resume")
+
+        self.assertEqual(_run(body).submitted, [])
+
+    def test_palette_replacement_is_one_undoable_edit(self) -> None:
+        command = SlashCommand("/note", (), "Note.", "Chat", ("/note <text>",))
+
+        async def body(app, pilot) -> None:
+            await pilot.press(*"draft", "ctrl+j", *"more", "shift+left")
+            prompt = app.active_prompt
+            selection = prompt.input.selection
+            app.offer_slash_command(command)
+            await pilot.pause()
+            self.assertEqual(prompt.text, "/note ")
+            self.assertEqual(prompt.input.cursor_location, (0, 6))
+            await pilot.press("ctrl+z")
+            self.assertEqual(prompt.text, "draft\nmore")
+            self.assertEqual(prompt.input.selection, selection)
+
+        self.assertEqual(_run(body).submitted, [])
+
     def test_typing_a_slash_shows_suggestions_and_tab_completes(self):
         async def body(app, pilot):
             await pilot.press(*"/res")
