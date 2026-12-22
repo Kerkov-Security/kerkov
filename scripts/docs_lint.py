@@ -204,6 +204,28 @@ def check_tool_pages(pages: list[str]) -> CheckResult:
     return result
 
 
+def _table_rows(text: str) -> Iterator[tuple[list[str], list[SyntaxTreeNode]]]:
+    """Yield each top-level table's headers and inline cells, excluding examples."""
+    document = SyntaxTreeNode(MarkdownIt().enable("table").parse(text))
+    for table in document.children:
+        if table.type != "table":
+            continue
+        rows = (
+            [cell.children[0] for cell in row.children]
+            for row in table.walk()
+            if row.type == "tr"
+        )
+        headers = [cell.content for cell in next(rows)]
+        for cells in rows:
+            yield headers, cells
+
+
+def _code_spans(cell: SyntaxTreeNode) -> Iterator[str]:
+    for node in cell.children:
+        if node.type == "code_inline" and node.content.strip():
+            yield node.content.strip()
+
+
 def _cli_arguments(parser: argparse.ArgumentParser) -> Iterator[argparse.Action]:
     # argparse has no public iterator over registered arguments.
     for action in parser._actions:
@@ -225,13 +247,12 @@ def check_cli_options(pages: list[str]) -> CheckResult:
         result.pending = f"{CLI_PAGE} is not published yet"
         return result
 
-    rows = {}
-    for line in _page_text(CLI_PAGE).splitlines():
-        cells = line.strip().split("|")
-        if len(cells) < 4 or cells[0]:
+    rows: dict[str, set[str]] = {}
+    for headers, cells in _table_rows(_page_text(CLI_PAGE)):
+        if headers[:2] not in (["Flag", "Argument"], ["Argument", "Values"]):
             continue
-        for name in re.findall(r"`([^`]+)`", cells[1]):
-            rows[name] = set(re.findall(r"`([^`]+)`", cells[2]))
+        for name in _code_spans(cells[0]):
+            rows.setdefault(name, set()).update(_code_spans(cells[1]))
 
     expected: dict[str, set[str]] = {}
     for argument in _cli_arguments(build_parser()):
@@ -254,33 +275,41 @@ def check_slash_commands(pages: list[str]) -> CheckResult:
         result.pending = f"{SLASH_COMMANDS_PAGE} is not published yet"
         return result
 
-    text = _page_text(SLASH_COMMANDS_PAGE)
+    entries: dict[str, set[str]] = {}
+    for headers, cells in _table_rows(_page_text(SLASH_COMMANDS_PAGE)):
+        if headers[0] != "Command":
+            continue
+        for invocation in _code_spans(cells[0]):
+            name = invocation.split()[0]
+            aliases = entries.setdefault(name, set())
+            if "Aliases" in headers:
+                aliases.update(_code_spans(cells[headers.index("Aliases")]))
+
     for command in input_parser.COMMANDS:
-        for name in command.names:
-            if not re.search(rf"(?<![\w/]){re.escape(name)}\b", text):
-                result.failures.append(
-                    f"{SLASH_COMMANDS_PAGE}: no entry for {name}"
-                    + (f" (alias of {command.name})" if name != command.name else "")
-                )
+        name = command.name
+        if name not in entries:
+            result.failures.append(f"{SLASH_COMMANDS_PAGE}: no row for {name}")
+            continue
+        documented = entries.pop(name)
+        expected = set(command.aliases)
+        for alias in sorted(expected - documented):
+            result.failures.append(f"{SLASH_COMMANDS_PAGE}: {name} omits alias {alias}")
+        for alias in sorted(documented - expected):
+            result.failures.append(
+                f"{SLASH_COMMANDS_PAGE}: {name} lists unknown alias {alias}"
+            )
+    for name in sorted(entries):
+        result.failures.append(f"{SLASH_COMMANDS_PAGE}: unknown command {name}")
     return result
 
 
 def _config_defaults(text: str) -> dict[str, list[str]]:
     """Read the first two cells of each configuration table, excluding examples."""
     defaults: dict[str, list[str]] = {}
-    document = SyntaxTreeNode(MarkdownIt().enable("table").parse(text))
-    for table in document.children:
-        if table.type != "table":
+    for headers, cells in _table_rows(text):
+        if headers[:2] not in (["Variable", "Default"], ["Setting", "Default"]):
             continue
-        rows = (
-            [cell.children[0].content for cell in row.children]
-            for row in table.walk()
-            if row.type == "tr"
-        )
-        if next(rows)[:2] not in (["Variable", "Default"], ["Setting", "Default"]):
-            continue
-        for name, default, *_ in rows:
-            defaults.setdefault(name, []).append(default)
+        defaults.setdefault(cells[0].content, []).append(cells[1].content)
     return defaults
 
 

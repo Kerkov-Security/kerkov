@@ -41,10 +41,21 @@ def test_cli_options_require_table_entries_for_choices_and_subcommands(
     setup.add_argument("--timeout")
     monkeypatch.setattr("kerkov.cli.main.build_parser", lambda: parser)
     page = """
-    | `--interface` | `cli` | See `tui` below. |
-    | `component` | `first` | Example with `second` |
-    | `--timeout-old` | seconds | Replaced by `--timeout` |
-    """
+| Flag | Argument | Effect |
+|---|---|---|
+| `--interface` | `cli` | See `tui` below. |
+
+| Argument | Values | Effect |
+|---|---|---|
+| `component` | `first` | Example with `second` |
+| `--timeout-old` | seconds | Replaced by `--timeout` |
+
+```
+| Flag | Argument | Effect |
+|---|---|---|
+| `--timeout` | seconds | |
+```
+"""
     monkeypatch.setattr(docs_lint, "_page_text", lambda _: page)
 
     result = docs_lint.check_cli_options([docs_lint.CLI_PAGE])
@@ -54,6 +65,51 @@ def test_cli_options_require_table_entries_for_choices_and_subcommands(
         "reference/cli.md: component omits second",
         "reference/cli.md: no row for --timeout",
     ]
+
+
+def test_slash_commands_match_published_reference() -> None:
+    result = docs_lint.check_slash_commands(docs_lint.published_pages())
+    assert result.status == "PASS", result.failures
+
+
+def test_slash_commands_check_names_and_aliases_on_their_own_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from kerkov.cli import input_parser
+
+    names = {"/q", "/provider", "/model", "/help"}
+    commands = [command for command in input_parser.COMMANDS if command.name in names]
+    monkeypatch.setattr(input_parser, "COMMANDS", commands)
+    page = """
+Use `/help` or `exit`.
+
+| Command | Aliases | Syntax | What it does |
+|---|---|---|---|
+| `/q` | `quit` | `/q` | Also accepts `exit`. |
+| `/provider` | `/models` | `/provider` | See `/providers`. |
+| `/model` | `/providers` | `/model` | |
+| `/help-old` | — | `/help` | |
+
+```
+| Command | Aliases |
+|---|---|
+| `/q` | `exit` |
+| `/help` | — |
+```
+"""
+    monkeypatch.setattr(docs_lint, "_page_text", lambda _: page)
+
+    result = docs_lint.check_slash_commands([docs_lint.SLASH_COMMANDS_PAGE])
+
+    assert set(result.failures) == {
+        "reference/slash-commands.md: no row for /help",
+        "reference/slash-commands.md: unknown command /help-old",
+        "reference/slash-commands.md: /q omits alias exit",
+        "reference/slash-commands.md: /provider omits alias /providers",
+        "reference/slash-commands.md: /provider lists unknown alias /models",
+        "reference/slash-commands.md: /model omits alias /models",
+        "reference/slash-commands.md: /model lists unknown alias /providers",
+    }
 
 
 def test_config_defaults_match_published_reference() -> None:
