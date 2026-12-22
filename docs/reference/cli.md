@@ -24,7 +24,7 @@ with [slash commands](slash-commands.md).
 | Flag | Argument | Default | Effect |
 |---|---|---|---|
 | `-h`, `--help` | — | — | Print help and exit. Use `kerkov setup --help` for setup options. |
-| `--mode` | `red`, `purple`, `blue` | `purple` | Select the startup mode in the CLI or with an explicit `--interface tui`. In the web console use `/mode`. |
+| `--mode` | `red`, `purple`, `blue` | `purple` | Select the starting [team role](../guides/modes-and-autonomy.md#modes) in the CLI or with an explicit `--interface tui`. In the web console use the **Role** button or `/mode`. |
 | `--continue` | — | — | Resume the most recent engagement. |
 | `--resume` | `<engagement-id>` | — | Resume a specific engagement. If the id is an agent sub-run, it opens read-only. |
 | `--message` | `<text>` | — | Run one message non-interactively, then exit. Repeatable; messages run in order. |

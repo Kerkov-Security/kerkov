@@ -83,7 +83,7 @@ async def _show_output(host: "TuiHost", title: str, message: UserMessage) -> Non
     app = host.app
     if app is None:
         return
-    with host.console.capture() as captured:  # type: ignore[attr-defined]
+    with host.console.capture_dialog() as captured:
         await message.execute(host)
     await app.dialogs.open(InfoDialog(title, captured))
 

@@ -5,6 +5,7 @@ import unittest
 from typing import Any, Callable, Coroutine
 from unittest.mock import MagicMock, call, patch
 
+from rich.cells import cell_len
 from textual.events import Resize
 from textual.geometry import Size
 from textual.selection import Selection
@@ -14,9 +15,13 @@ from kerkov.core.session.modes import ModeType
 from kerkov.tui.app import HIDE_CURSOR, SIDEBAR_SETTING, KerkovTui
 from kerkov.tui.dialogs.help import HelpDialog, help_table
 from kerkov.tui.dialogs.leader import LeaderDialog, leader_hint
+from kerkov.tui.features.prompt_status import PromptStatusLine
+from kerkov.tui.features.status import HomeStatusLine
 from kerkov.tui.keymap import CommandRegistry, LeaderMap, builtin_commands
+from kerkov.tui.runtime.summary import EngagementSummary
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import mode_accent
+from kerkov.tui.views.home import Briefing
 from kerkov.tui.widgets.prompt import PromptBox
 
 
@@ -75,12 +80,20 @@ class ViewTest(unittest.TestCase):
         _run(_create_mock_app(submit_handler=submit), body)
         handler.assert_not_called()
 
-    def test_switching_views_keeps_unsent_text(self):
-        async def body(app, pilot):
-            await pilot.press(*"half")
+    def test_switching_views_keeps_unsent_text_and_selection(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.press(*"half", "ctrl+j", *"way", "shift+left")
+            selection = app.active_prompt.input.selection
             app.show_view("session")
+            await pilot.pause()
             self.assertEqual(app.query_one(ContentSwitcher).current, "session")
-            self.assertEqual(app.active_prompt.text, "half")
+            self.assertEqual(app.active_prompt.text, "half\nway")
+            self.assertEqual(app.active_prompt.input.selection, selection)
+            await pilot.press("s")
+            self.assertEqual(app.active_prompt.text, "half\nwas")
+            app.show_view("home")
+            await pilot.pause()
+            self.assertEqual(app.active_prompt.text, "half\nwas")
 
         _run(_create_mock_app(), body)
 
@@ -331,6 +344,31 @@ class KeysTest(unittest.TestCase):
 
         _run(_create_mock_app(key_overrides=overrides), body)
 
+    def test_custom_chord_displaces_a_default_in_the_menu_and_on_keypress(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.press("ctrl+x")
+            hint = app.screen.query_one(".dialog-frame > Static").render().plain
+            self.assertIn("b keys and commands", hint)
+            self.assertNotIn("toggle sidebar", hint)
+            await pilot.press("b")
+            self.assertIsInstance(app.screen, HelpDialog)
+
+        _run(_create_mock_app(key_overrides='{"help.show":"<leader> b"}'), body)
+
+    def test_duplicate_chord_warns_and_cannot_quit_the_app(self) -> None:
+        overrides = '{"help.show":"<leader> q", "sidebar.toggle":"<leader> q"}'
+        app = _create_mock_app(key_overrides=overrides)
+        notify = MagicMock()
+        app.notify = notify  # type: ignore[method-assign]
+
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            self.assertIn("<leader> q", notify.call_args.args[0])
+            await pilot.press("ctrl+x", "q")
+            self.assertTrue(app.is_running)
+            self.assertEqual(len(app.screen_stack), 1)
+
+        _run(app, body)
+
     def test_bad_overrides_are_reported_not_fatal(self):
         app = _create_mock_app(key_overrides='{"nope": "f5"}')
         notify = MagicMock()
@@ -341,6 +379,133 @@ class KeysTest(unittest.TestCase):
         app.notify = notify  # type: ignore[method-assign]
         _run(app, body)
         self.assertIn("nope: no such command.", notify.call_args.args[0])
+
+    def test_shortcut_hints_follow_the_active_keys(self) -> None:
+        overrides = (
+            '{"palette.open":"f4", "help.show":"f2", "approval.cycle":"f6", '
+            '"leader":"ctrl+g", "prompt.clear_or_quit":"f7", "turn.interrupt":"f8"}'
+        )
+
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            self.assertEqual(
+                str(app.query_one(HomeStatusLine).render()),
+                "f4 commands · ctrl+g leader · f2 help · f7 quit",
+            )
+            self.assertIn("f6 to cycle", str(app.query_one(Briefing).render()))
+            await pilot.press("f2")
+            self.assertIsInstance(app.screen, HelpDialog)
+            self.assertIn(
+                "f4 searches", str(app.screen.query_one(".dialog-hint").render())
+            )
+            await pilot.press("escape", "f4")
+            self.assertEqual(len(app.screen_stack), 2)
+            await pilot.press("escape")
+            app.show_view("session")
+            app.status = app.status.with_changes(busy=True)
+            await pilot.pause()
+            self.assertIn("f4 commands", str(app.query_one(".status-right").render()))
+            self.assertIn("f8 interrupt", str(app.query_one(".status-left").render()))
+            app.status = app.status.with_changes(interrupt_armed=True)
+            await pilot.pause()
+            self.assertIn("f8 again", str(app.query_one(".status-left").render()))
+
+        _run(_create_mock_app(key_overrides=overrides), body)
+
+    def test_first_session_frame_has_a_clickable_status_hint(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.pause()
+            app.show_view("session")
+            line = app.query_one(PromptStatusLine)
+            counts = line.query_one(".status-right")
+            self.assertTrue(counts.display)
+            self.assertIn("f4 commands", str(counts.render()))
+            await pilot.pause()
+            self.assertGreater(counts.size.width, 0)
+            await pilot.click(".status-right")
+            await pilot.pause()
+            self.assertTrue(app.session_view.drawer.is_open)
+
+        _run(_create_mock_app(key_overrides='{"palette.open":"f4"}'), body)
+
+    def test_resize_does_not_replay_an_older_status(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.show_view("session")
+            await pilot.pause()
+            line = app.query_one(PromptStatusLine)
+            line.on_resize()
+            app.status = app.status.with_changes(workspace="~/newest")
+            await pilot.pause()
+            self.assertEqual(str(line.query_one(".status-left").render()), "~/newest")
+
+        _run(_create_mock_app(), body)
+
+    def test_busy_status_keeps_the_shortcut_visible_as_counts_change(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.show_view("session")
+            app.status = app.status.with_changes(
+                busy=True,
+                interrupt_armed=True,
+                agents_running=2,
+                processes_running=3,
+                context_tokens=850,
+                context_limit=1000,
+                summary=EngagementSummary(cost="$12.34 spent"),
+            )
+            for width in (80, 110, 40, 140):
+                await pilot.resize_terminal(width, 24)
+                await pilot.pause()
+                left = app.query_one(".status-left")
+                right = app.query_one(".status-right")
+                hint = str(left.render())
+                self.assertIn("ctrl+g again to interrupt", hint)
+                self.assertLessEqual(cell_len(hint), left.size.width)
+                self.assertLessEqual(right.region.right, left.parent.region.right)
+            self.assertIn("$12.34", str(right.render()))
+            self.assertIn("ctrl+p commands", str(right.render()))
+            await pilot.resize_terminal(20, 24)
+            await pilot.pause()
+            self.assertEqual(str(left.render()), "ctrl+g again")
+            self.assertFalse(right.display)
+            app.status = StatusState(workspace="~/目录/子目录/folder")
+            await pilot.pause()
+            self.assertTrue(str(left.render()).endswith("/folder"))
+            await pilot.resize_terminal(80, 24)
+            await pilot.pause()
+            self.assertTrue(right.display)
+            self.assertEqual(str(left.render()), "~/目录/子目录/folder")
+
+        _run(_create_mock_app(key_overrides='{"turn.interrupt":"ctrl+g"}'), body)
+
+    def test_reassigned_key_no_longer_advertises_the_displaced_command(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            footer = str(app.query_one(HomeStatusLine).render())
+            self.assertIn("ctrl+p help", footer)
+            self.assertNotIn("ctrl+p commands", footer)
+            await pilot.press("ctrl+p")
+            self.assertIsInstance(app.screen, HelpDialog)
+            self.assertEqual(
+                str(app.screen.query_one(".dialog-hint").render()), "esc close"
+            )
+
+        _run(_create_mock_app(key_overrides='{"help.show":"ctrl+p"}'), body)
+
+    def test_multiple_shortcuts_are_formatted_like_the_keys_you_press(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            footer = str(app.query_one(HomeStatusLine).render())
+            self.assertIn("? help", footer)
+            self.assertIn("ctrl+g leader", footer)
+            await pilot.press("question_mark")
+            self.assertIsInstance(app.screen, HelpDialog)
+            table = app.screen._table
+            self.assertIn("?, f9", table.columns[1]._cells)
+            self.assertIn("ctrl+g h", table.columns[2]._cells)
+            await pilot.press("escape", "f9")
+            self.assertIsInstance(app.screen, HelpDialog)
+            await pilot.press("escape", "ctrl+x", "h")
+            self.assertIsInstance(app.screen, HelpDialog)
+
+        keys = '{"help.show":"question_mark, f9", "leader":"ctrl+g, ctrl+x"}'
+        _run(_create_mock_app(key_overrides=keys), body)
 
 
 class DialogBackdropTest(unittest.TestCase):
@@ -358,6 +523,28 @@ class DialogBackdropTest(unittest.TestCase):
 
 
 class LeaderHintTest(unittest.TestCase):
+    def test_chords_reflow_when_the_terminal_resizes(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.press("ctrl+x")
+            for width, height in [(80, 24), (40, 12), (32, 12), (120, 30)]:
+                await pilot.resize_terminal(width, height)
+                await pilot.pause()
+                frame = app.screen.query_one(".dialog-frame")
+                self.assertEqual(frame.max_scroll_x, 0)
+                self.assertEqual(frame.max_scroll_y, 0)
+                text = frame.query_one("Static").render().plain
+                for key, command in app.leader_map.entries():
+                    self.assertIn(f"{key} {command.title.lower()}", text)
+            await pilot.press("h")
+            self.assertIsInstance(app.screen, HelpDialog)
+
+        _run(_create_mock_app(), body)
+
+    def test_leader_columns_allow_for_wide_characters(self) -> None:
+        entries = [("a", "打开"), ("b", "关闭")]
+        hint = leader_hint("ctrl+x", entries, width=13)
+        self.assertTrue(all(cell_len(line) <= 13 for line in hint.plain.splitlines()))
+
     def test_every_chord_is_listed_within_the_width(self):
         entries = [("r", "resume a conversation"), ("a", "agents"), ("t", "theme")]
         hint = leader_hint("ctrl+x", entries, width=30).plain

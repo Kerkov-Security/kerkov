@@ -137,7 +137,8 @@ class Portrait(Static):
             self._reveal_timer = None
 
     def redraw(self) -> None:
-        mode = getattr(self.app.status, "mode", ModeType.PURPLE)
+        status: Optional[StatusState] = getattr(self.app, "status", None)
+        mode = status.mode if status is not None else ModeType.PURPLE
         theme = self.app.current_theme
         self.drawn_mode = mode
         self.update(

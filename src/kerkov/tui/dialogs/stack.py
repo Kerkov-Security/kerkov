@@ -6,7 +6,9 @@ import asyncio
 from typing import TYPE_CHECKING, Any, Generic, Optional, TypeVar
 
 from textual.binding import Binding
+from textual.containers import VerticalScroll
 from textual.screen import ModalScreen
+from textual.widgets import Static
 
 if TYPE_CHECKING:
     from textual.app import App
@@ -41,6 +43,16 @@ class Dialog(ModalScreen[Optional[T]], Generic[T]):
         color: $text-muted;
         margin-top: 1;
     }
+    Dialog .scrollable > .dialog-title, Dialog .scrollable > .dialog-header {
+        dock: top;
+    }
+    Dialog .scrollable > .dialog-hint {
+        dock: bottom;
+    }
+    Dialog .scrollable > VerticalScroll {
+        height: auto;
+        max-height: 100%;
+    }
     """
 
     def cancel_value(self) -> Optional[T]:
@@ -48,6 +60,45 @@ class Dialog(ModalScreen[Optional[T]], Generic[T]):
 
     def action_cancel(self) -> None:
         self.dismiss(self.cancel_value())
+
+
+class FormDialog(Dialog[T]):
+    """Keep the controls focused while the operator pages through a long prompt."""
+
+    VERTICAL_BREAKPOINTS = [(0, "-short"), (18, "-regular")]
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (46, "-wide")]
+    BINDINGS = [
+        Binding("pageup", "page_prompt(-1)", show=False),
+        Binding("pagedown", "page_prompt(1)", show=False),
+    ]
+
+    DEFAULT_CSS = """
+    FormDialog .dialog-controls {
+        dock: bottom;
+    }
+    FormDialog.-short > .dialog-frame, FormDialog.-narrow > .dialog-frame {
+        max-height: 100%;
+        padding: 0 1;
+    }
+    FormDialog.-short .dialog-title, FormDialog.-short .dialog-hint {
+        margin: 0;
+    }
+    """
+
+    def description(self, title: str, message: str) -> VerticalScroll:
+        lines = [Static(title, classes="dialog-title", markup=False)]
+        if message:
+            lines.append(Static(message, markup=False))
+        body = VerticalScroll(*lines)
+        body.can_focus = False
+        return body
+
+    def action_page_prompt(self, direction: int) -> None:
+        body = self.query_one(VerticalScroll)
+        if direction < 0:
+            body.scroll_page_up(animate=False)
+        else:
+            body.scroll_page_down(animate=False)
 
 
 class DialogStack:

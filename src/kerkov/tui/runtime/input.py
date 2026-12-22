@@ -27,13 +27,9 @@ if TYPE_CHECKING:
 
 def plain_text(value: AnyFormattedText) -> str:
     """Flatten prompt_toolkit formatted text (including HTML markup)."""
-    if isinstance(value, str):
-        try:
-            value = HTML(value)
-        except Exception:
-            return value
     try:
-        return fragment_list_to_text(to_formatted_text(value))
+        formatted = HTML(value) if isinstance(value, str) else value
+        return fragment_list_to_text(to_formatted_text(formatted))
     except Exception:
         return str(value)
 

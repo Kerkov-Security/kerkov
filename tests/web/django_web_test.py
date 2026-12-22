@@ -53,8 +53,9 @@ def test_dashboard_renders() -> None:
     assert b"do not expose it to a network" in response.content
     assert b"Under development." not in response.content
     assert b"experimental" not in response.content
-    assert b'data-mode="purple"' in response.content
-    assert b'aria-pressed="true"' in response.content
+    assert b'data-workspace-mode="purple"' in response.content
+    assert b'aria-controls="mode-dialog"' in response.content
+    assert b'id="mode-name">Purple</strong>' in response.content
     assert b'id="send-button" type="submit" disabled' in response.content
     assert settings.KERKOV_WEB_ACCESS_TOKEN.encode() not in response.content
     cookie = response.cookies[settings.KERKOV_WEB_ACCESS_COOKIE_NAME]

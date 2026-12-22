@@ -4,83 +4,74 @@
     This section is for people changing Kerkov's code. To *use* Kerkov, start
     with [Get started](../get-started/install.md).
 
-Kerkov targets Python 3.10 through 3.14 and uses [uv](https://docs.astral.sh/uv/)
-for everything — dependencies, the lock file, and running commands.
+Kerkov supports Python **3.11.5 through 3.14**. For development, use Python
+**3.13**, the version in `.python-version` that CI uses. [uv](https://docs.astral.sh/uv/)
+manages the interpreter, environment and lock file.
 
 ## Get the environment
 
 ```bash
 git clone https://github.com/Kerkov-Security/kerkov.git
 cd kerkov
-uv sync --locked --extra dev --extra test
+uv sync --locked --extra dev --extra test --extra web --extra automation
+uv run python -m playwright install chromium
 ```
 
-`--extra dev` brings in the formatters, linters, and type checker; `--extra test`
-brings in the test runner. Add `--extra web` if you are working on the web
-console, and `--extra docs` for the documentation site (see
-[Working on the docs](docs.md)). `--locked` installs exactly what `uv.lock`
-pins; when you change a dependency, edit `pyproject.toml`, run `uv lock`, and
-re-run the locked sync.
+This installs the same extras as the unit test workflow. The full suite
+includes the Django console and its browser tests. The automation extra
+includes Ansible on supported systems. On a fresh Ubuntu runner, CI uses
+`uv run python -m playwright install --with-deps chromium` to install the
+system libraries too.
 
-Run anything in the environment with `uv run`:
+To build the documentation in the same environment, append `--extra docs`
+to the sync command. See [Working on the docs](docs.md). For a dependency
+change, edit `pyproject.toml`, run `uv lock` and repeat the locked sync.
+
+Start the app or run the tests with `uv run`.
 
 ```bash
 uv run kerkov
-uv run python -m pytest tests -n auto
+KERKOV_REQUIRE_BROWSER=1 uv run python -m pytest tests -n auto
 ```
 
-The second line is the test command CI runs. [Testing](testing.md) covers
-running a single file and the web tests.
+The second command uses POSIX shell syntax. [Testing](testing.md) covers
+PowerShell, smaller runs and limiting the worker count.
 
 ## The checks CI runs
 
-The `Unit Tests` workflow gates every pull request on two commands:
+The `Unit Tests` workflow runs these checks on pull requests and pushes to
+`main`.
 
 | Check | Command | What it enforces |
 |---|---|---|
 | Blank lines | `uv run python -m flake8 --select=E301,E302,E303,E305,E306 src tests` | The PEP 8 blank-line rules, nothing else |
-| Tests | `uv run python -m pytest tests -n auto` | The whole suite, split across CPU cores by `pytest-xdist` |
+| Tests | `uv run python -m pytest tests -n auto` | The full suite with `KERKOV_REQUIRE_BROWSER=1`, distributed by `pytest-xdist` |
 
-A change under `docs/`, `mkdocs.yml`, or `src/` also runs the two docs gates
-described in [Working on the docs](docs.md).
+Changes to `docs/`, `src/`, `mkdocs.yml`, `scripts/docs_lint.py` or the docs
+workflow also run the checks in [Working on the docs](docs.md).
 
 ## Local checks
 
-Four more tools are configured in `pyproject.toml`, but no workflow runs them, so
-a change that fails them still merges. Run them before you push anyway, and run
-the formatters first because they rewrite files.
+`pyproject.toml` configures these local checks. Limit formatting to the files
+you edited. The examples below use the terminal keymap.
 
 | Check | Command | What it enforces |
 |---|---|---|
-| Format | `uv run black src/ tests/` | Black, line length **88**, target 3.10 |
-| Imports | `uv run isort src/ tests/` | isort, **black profile**, line length 88 |
-| Types | `uv run mypy src/` | The strict flag family (see below) |
+| Format | `uv run black src/kerkov/tui/keymap.py` | Black, line length **88**, Python 3.11 target |
+| Imports | `uv run isort src/kerkov/tui/keymap.py` | isort, **black profile**, line length 88 |
+| Types | `uv run mypy src/` | The individual settings under `[tool.mypy]` |
 | Security lint | `uv run bandit -c pyproject.toml -r src/` | Common insecure patterns |
 
-Black and isort are configured in `pyproject.toml` to agree with each other, so
-running both in either order converges. Bandit reads `[tool.bandit]` only when
-given `-c pyproject.toml`; with it, Bandit skips `B101` (its `assert_used` check)
-and excludes `tests/`.
+Pass `-c pyproject.toml` to Bandit to use the project's exclusions, including
+`tests/` and the `B101` check for assertions. Compare mypy and Bandit output
+against the same commands on `main` to identify new findings.
 
-Because nothing enforces mypy or Bandit, neither is clean on `main`: both report
-existing findings. Compare against a run on `main` and make sure your change adds
-none, rather than expecting zero output.
+### Type checking
 
-### Type checking is strict
-
-`[tool.mypy]` does not set the single `strict = true` switch, but it turns on the
-flags that make up strict mode — `disallow_untyped_defs`,
-`disallow_incomplete_defs`, `disallow_untyped_decorators`, `no_implicit_optional`,
-`warn_return_any`, `warn_redundant_casts`, `warn_unused_ignores`, `warn_no_return`,
-`warn_unreachable`, and `strict_equality`. In practice: every function needs type
-hints, and nothing untyped slips through.
-
-!!! warning "Use `Optional[T]`, not `T | None`"
-    `python_version` is pinned to `3.10`. Write `Optional[T]` and
-    `from typing import Optional`, not the `T | None` shorthand, so the code type-checks
-    and runs on the oldest supported interpreter. This is the one type-hint rule
-    worth memorizing — it is easy to get wrong and mypy will not always flag it on
-    a newer local interpreter.
+Mypy targets Python 3.11. The configured flags require typed function
+definitions and warn about unreachable code, redundant casts and unused
+ignores. Annotate parameters and return values. For a value that can be
+`None`, follow the surrounding code's choice of `Optional[T]` or `T | None`.
 
 ## Code style beyond the formatters
 
@@ -103,8 +94,8 @@ Black owns whitespace and line wrapping, but two conventions are on you:
 
 ## Conventions that shape the code
 
-- **Async everywhere.** Every provider `complete()` and every tool `run()` is
-  `async`. Use `asyncio`, not threads, for concurrency.
+- **Async code.** Provider `complete()` and tool `run()` methods are async.
+  Keep blocking SDK, network and process calls off the shared event loop.
 - **Abstract base classes.** Providers extend
   [`BaseLLMProvider`](writing-a-provider.md); tools extend
   [`BaseTool`](writing-a-tool.md).

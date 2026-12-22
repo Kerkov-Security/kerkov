@@ -419,8 +419,10 @@ stderr is written to `~/.kerkov/logs/mcp/<server>.log` rather than the terminal.
 
 The [web console](../../guides/web-console.md#mcp-servers) connects its own
 servers for each browser connection and closes them when that connection
-closes; clearing, changing mode and opening another engagement behave as in the
-CLI. It uses stored keys and OAuth logins but cannot enter them, so `/mcp key`
+closes. As in the CLI, clearing the conversation or opening another engagement
+cancels outstanding calls and keeps the connections. Changing roles keeps the
+same engagement and server state. The console uses stored keys and OAuth logins
+but cannot enter them, so `/mcp key`
 and `/mcp login` stay in the CLI; `/mcp connect` in the console then picks up
 what they stored.
 

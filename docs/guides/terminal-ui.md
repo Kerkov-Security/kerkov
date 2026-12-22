@@ -23,9 +23,9 @@ Use `/feedback` to rate or correct the last direct answer. The
 the model's conversation. See [Review local training examples](engagements.md#review-local-training-examples).
 
 - **Loading screen**: the Kerkov portrait draws in while the provider and MCP
-  servers connect, with the current startup step underneath. It closes once
-  startup finishes; typing, `esc` or a click skips it, and typed text stays in
-  the prompt.
+  servers connect, with the current startup step underneath. It closes when
+  startup has finished and the screen has been visible for at least 0.9 seconds.
+  Typing, `esc` or a click skips it. Typed text stays in the prompt.
 - **Home**: the portrait beside a briefing of the mode, provider and model,
   approval mode and, when `mcp.json` lists servers, how many are connected and
   the tools they expose, then your recent conversations. `↓` from the prompt
@@ -50,11 +50,15 @@ the model's conversation. See [Review local training examples](engagements.md#re
   `end` from an empty prompt to return to the latest reply.
 - **Agent**: one delegated agent's output. Open it from the activity drawer
   (`ctrl+x a`), with `/agents <name>`, or by clicking a `delegate` row. `esc`
-  goes back.
+  goes back. Your draft in the main conversation keeps its selection,
+  cursor position and undo history while you look at an agent.
 
 The prompt bar takes the colour of the mode (RED, PURPLE, BLUE). The line
 under it shows the turn state on the left; on the right it shows running
-agents and processes, context use, cost and `ctrl+p commands`.
+agents and processes, context use, cost and `ctrl+p commands`. On a narrow
+terminal, the status line drops items from the right to keep the interrupt
+key or the end of the workspace path visible. The leader menu adjusts its
+columns when you resize the terminal.
 
 When several agents finish together, the main conversation handles their
 reports in one turn. You can keep typing during the reply. Pressing `enter`
@@ -72,6 +76,11 @@ Use `↑` and `↓` to move, or `pageup` and `pagedown` to move faster. Select
 **Next page** or **Previous page** with `enter` to browse more results.
 Changing the search takes you back to the first page. Press `enter` on a
 conversation to resume it or `esc` to leave your current conversation unchanged.
+
+Starting a new conversation or resuming a different one resets the prompt's
+undo and redo history. Any visible draft stays in the prompt for you to
+review before sending. Canceling the picker or failing to load a conversation
+keeps the edit history.
 
 `/engagements agents` opens a separate picker. Search by run ID, profile,
 parent ID or any part of the saved task description, including text beyond
@@ -93,13 +102,23 @@ estimate also includes agent calls when you configure `MODEL_PRICING_FILE`.
 
 ## Keys
 
-Every action has a key, and `ctrl+p` searches all of them, slash commands
-included. `F1` lists every command with its keys and id.
+Use `ctrl+p` to search the command palette, including slash commands.
+`F1` lists every command with its keys and id. On narrow terminals
+the shortcuts and id appear below each command name.
+In help and command output dialogs, use `↑` and `↓` to scroll one line at
+a time or `pageup` and `pagedown` to move by a screen. Press `esc` to close.
+In confirmation and text prompts, `pageup` and `pagedown` scroll the
+instructions while the buttons or input stay in view. Use `esc` to cancel.
+Background notices still appear in the transcript while a command prepares
+its dialog.
 
 | Key | Action |
 | --- | --- |
 | `ctrl+p` | Command palette |
 | `ctrl+x` | Leader key; the next key picks a command |
+| `F1` / `ctrl+x h` | Keys and commands |
+| `ctrl+x b` | Toggle sidebar |
+| `ctrl+x q` | Quit |
 | `enter` / `ctrl+j` | Send the prompt / start a new line in it |
 | `esc` `esc` | Interrupt the running turn (the first press arms it) |
 | `ctrl+c` | Copy selected text, else clear the prompt, else interrupt the running turn, else quit |
@@ -126,8 +145,22 @@ completes, `↑`/`↓` move and `esc` closes. A space, newline or pasted tab aft
 the command name closes suggestions so `enter` sends the full command and its
 arguments.
 
-Rebind keys with `TUI_KEYBINDINGS`; see the
-[configuration reference](../reference/configuration.md#interface-selection).
+The table shows the default keys. To change them, set
+[`TUI_KEYBINDINGS`](../reference/configuration.md#interface-selection)
+and restart. The home screen, status line and help dialog show your
+configured shortcuts. If you assign several keys to an action, hints show
+the first one. Help lists all direct alternatives and shows chords with the
+first leader key. Dialog controls such as `esc` to close stay the same.
+
+A custom leader shortcut takes precedence over a default. With
+`{"help.show": "<leader> b"}`, `ctrl+x b` opens Help and the sidebar loses
+its shortcut without a warning. You can still search for **Toggle sidebar**
+with `ctrl+p`. To swap the shortcuts, also set `"sidebar.toggle": "<leader> h"`.
+
+If two custom commands request the same shortcut after the leader, Kerkov
+disables that shortcut and names both commands in a startup warning.
+Their original shortcuts still work if available. The leader menu reserves
+`esc` for canceling.
 
 ## Approvals
 
@@ -140,6 +173,11 @@ choices are:
   the rule it writes;
 - deny;
 - deny with a message to the model.
+
+Use the arrow keys and press `enter` to confirm, or press `esc` to deny.
+The first nine choices show their shortcuts. Press the matching ASCII digit
+(`1` through `9`) to select a numbered choice directly. Other digit characters
+leave the request pending.
 
 The call's arguments are listed one per line as JSON, so strings are quoted
 (`"true"` is a string, `true` a boolean) and newlines and backslashes appear
