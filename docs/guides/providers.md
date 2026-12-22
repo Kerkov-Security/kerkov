@@ -143,8 +143,11 @@ The command `/model auto` still enables automatic routing for future delegates.
 | llama.cpp server | `http://localhost:8080/v1` |
 | LiteLLM proxy | `http://localhost:4000/v1` |
 
-The server must support tool calls for the selected model, or Kerkov can only
-chat. Setup warns when the server omits a usable prompt token count. Without
+Kerkov reads reply text from plain strings and lists of text parts, including
+when the server streams the reply. The server must support tool calls for the
+selected model, or Kerkov can only chat.
+
+Setup warns when the server omits a usable prompt token count. Without
 that count, Kerkov cannot measure context size or compact the conversation.
 Missing or malformed usage data leaves the reply intact. Any valid total
 still counts toward session usage, even if the server omits cache details.

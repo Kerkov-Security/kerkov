@@ -24,7 +24,7 @@ from kerkov.providers.model_catalog import (
     fetch_model_entries,
     fetch_payload,
 )
-from kerkov.providers.openai_stream import reconstruct_openai_stream
+from kerkov.providers.openai_stream import content_to_text, reconstruct_openai_stream
 from kerkov.providers.tool_arguments import parse_tool_arguments
 
 if TYPE_CHECKING:
@@ -355,7 +355,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         choices = data.get("choices", [])
         choice = choices[0] if choices else {}
         message = choice.get("message", {})
-        content = self._content_to_text(message.get("content"))
+        content = content_to_text(message.get("content"))
         raw_message = self._assistant_message_for_replay(message, content)
         tool_calls = self._parse_tool_calls(raw_message.get("tool_calls", []))
 
@@ -446,7 +446,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             # A Responses turn splits its text and calls into sibling items;
             # they must rejoin as one chat turn or the text is sent twice.
             if block.get("type") == "message" and block.get("role") == "assistant":
-                text = self._content_to_text(block.get("content"))
+                text = content_to_text(block.get("content"))
                 if text:
                     text_parts.append(text)
                 continue
@@ -478,7 +478,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         return converted
 
     def _sanitize_assistant_message(self, message: Dict[str, Any]) -> Dict[str, Any]:
-        content = self._content_to_text(message.get("content"))
+        content = content_to_text(message.get("content"))
         sanitized: Dict[str, Any] = {
             "role": "assistant",
             "content": content or self.empty_assistant_content,
@@ -594,27 +594,6 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             error = payload.get("error", {})
             detail = error.get("message", error) if isinstance(error, dict) else error
         raise ValueError(f"{cls.api_label} API error {response.status_code}: {detail}")
-
-    @staticmethod
-    def _content_to_text(content: Any) -> str:
-        if content is None:
-            return ""
-        if isinstance(content, str):
-            return content
-        if isinstance(content, dict):
-            text = content.get("text") or content.get("content")
-            return str(text) if text else ""
-        if isinstance(content, list):
-            parts: List[str] = []
-            for item in content:
-                if isinstance(item, str):
-                    parts.append(item)
-                elif isinstance(item, dict):
-                    text = item.get("text") or item.get("content")
-                    if text:
-                        parts.append(str(text))
-            return "".join(parts)
-        return str(content)
 
     @staticmethod
     def _arguments_to_json(arguments: Any) -> str:
