@@ -1,13 +1,22 @@
 import json
 import uuid
-from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Optional,
+    Tuple,
+)
 
 import httpx
 
 from kerkov.core.config_manager import DEFAULT_OLLAMA_NUM_CTX
 from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
-from kerkov.models.reasoning_effort import ReasoningEffort
+from kerkov.models.reasoning_effort import COMMON_EFFORTS, ReasoningEffort
 from kerkov.providers.base_provider import (
     BaseLLMProvider,
     ContextOverflowError,
@@ -22,6 +31,24 @@ from kerkov.providers.tool_arguments import parse_tool_arguments
 
 if TYPE_CHECKING:
     from kerkov.tools.base_tool import BaseTool
+
+
+def _thinking_values(metadata: Dict[str, Any]) -> Tuple[Any, ...]:
+    """What `think` may be set to: level names, booleans, or nothing.
+
+    Older servers report only that a model can think. Of those models, gpt-oss
+    takes levels and the rest take a boolean.
+    """
+    thinking = metadata.get("thinking")
+    if isinstance(thinking, dict) and isinstance(thinking.get("values"), list):
+        return tuple(thinking["values"])
+    if "thinking" not in (metadata.get("capabilities") or []):
+        return ()
+    details = metadata.get("details")
+    family = details.get("family") if isinstance(details, dict) else None
+    if family in ("gptoss", "gpt-oss"):
+        return tuple(level.value for level in COMMON_EFFORTS)
+    return (True, False)
 
 
 class OllamaProvider(BaseLLMProvider):
@@ -48,6 +75,7 @@ class OllamaProvider(BaseLLMProvider):
         self.timeout_seconds = timeout_seconds
         self.num_ctx = num_ctx
         self._context_window_cache: Dict[str, Optional[int]] = {}
+        self._thinking_cache: Dict[str, Tuple[Any, ...]] = {}
         self.logger.info(
             f"Initialized OllamaProvider: model='{model}', "
             f"base_url='{self.base_url}', timeout={timeout_seconds}s, "
@@ -103,6 +131,10 @@ class OllamaProvider(BaseLLMProvider):
         if current_completion_purpose() == "compaction":
             # Reasoning shares num_predict with the summary text.
             payload["think"] = False
+        else:
+            effort = await self.resolve_reasoning_effort(reasoning_effort)
+            if effort is not None:
+                payload["think"] = self._think_value(effort)
 
         if tools:
             payload["tools"] = [
@@ -114,21 +146,7 @@ class OllamaProvider(BaseLLMProvider):
             timeout=self.timeout_seconds,
             verify=await shared_tls_context(),
         ) as client:
-            if streaming:
-                async with client.stream("POST", "/api/chat", json=payload) as response:
-                    if response.status_code >= 400:
-                        await response.aread()
-                        self._raise_ollama_error(response)
-                    data = await self._reconstruct_chat_stream(
-                        response.aiter_lines(),
-                        on_delta,
-                        secrets=request_credentials(response),
-                    )
-            else:
-                response = await client.post("/api/chat", json=payload)
-                if response.status_code >= 400:
-                    self._raise_ollama_error(response)
-                data = response.json()
+            data = await self._request_chat(client, payload, on_delta)
 
         message = data.get("message", {}) if isinstance(data, dict) else {}
         content = (message.get("content") or "") if isinstance(message, dict) else ""
@@ -189,6 +207,70 @@ class OllamaProvider(BaseLLMProvider):
                 else data
             ),
         )
+
+    async def _request_chat(
+        self,
+        client: httpx.AsyncClient,
+        payload: Dict[str, Any],
+        on_delta: Optional[Callable[[str], None]],
+    ) -> Dict[str, Any]:
+        """Send the request, once more without `think` if the model refuses it."""
+        if not payload["stream"]:
+            response = await client.post("/api/chat", json=payload)
+            if self._drops_refused_think(response, payload):
+                response = await client.post("/api/chat", json=payload)
+            if response.status_code >= 400:
+                self._raise_ollama_error(response)
+            data: Dict[str, Any] = response.json()
+            return data
+        async with client.stream("POST", "/api/chat", json=payload) as response:
+            if response.status_code < 400:
+                return await self._reconstruct_chat_stream(
+                    response.aiter_lines(),
+                    on_delta,
+                    secrets=request_credentials(response),
+                )
+            await response.aread()
+            if not self._drops_refused_think(response, payload):
+                self._raise_ollama_error(response)
+        return await self._request_chat(client, payload, on_delta)
+
+    def _drops_refused_think(
+        self, response: httpx.Response, payload: Dict[str, Any]
+    ) -> bool:
+        if (
+            "think" not in payload
+            or response.status_code != 400
+            or "think" not in response.text.lower()
+        ):
+            return False
+        # Compaction forces false even on models that only accept named levels.
+        if current_completion_purpose() != "compaction":
+            self._remember_effort_rejection()
+        del payload["think"]
+        return True
+
+    async def _supported_reasoning_efforts(self) -> Tuple[ReasoningEffort, ...]:
+        # Loads the metadata if this is the model's first use.
+        await self.get_max_context_tokens()
+        values = self._thinking_cache.get(self.model, ())
+        levels = tuple(level for level in ReasoningEffort if level.value in values)
+        if levels:
+            return levels
+        return tuple(ReasoningEffort) if True in values else ()
+
+    def _think_value(self, effort: ReasoningEffort) -> Any:
+        """The level name, or on/off for a model without levels: `low` is off."""
+        values = self._thinking_cache.get(self.model, ())
+        if effort.value in values:
+            return effort.value
+        return effort is not ReasoningEffort.LOW or False not in values
+
+    def describe_reasoning_effort(self, resolved: ReasoningEffort) -> str:
+        value = self._think_value(resolved)
+        if isinstance(value, bool):
+            return "thinking on" if value else "thinking off"
+        return resolved.value
 
     def _raise_ollama_error(self, response: httpx.Response) -> None:
         detail = response.text
@@ -309,6 +391,7 @@ class OllamaProvider(BaseLLMProvider):
                 response.raise_for_status()
                 data = response.json()
 
+            self._thinking_cache[self.model] = _thinking_values(data)
             model_info = data.get("model_info", {})
             for key, value in model_info.items():
                 if "context_length" in key:

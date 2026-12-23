@@ -1586,7 +1586,7 @@ requires-dist = [
     { name = "cryptography", marker = "extra == 'security'", specifier = ">=50.0.1" },
     { name = "django", marker = "extra == 'web'", specifier = ">=5.2.17,<6.0" },
     { name = "flake8", marker = "extra == 'dev'", specifier = ">=6.0.0" },
-    { name = "google-genai", specifier = ">=1.0.0" },
+    { name = "google-genai", specifier = ">=1.51.0" },
     { name = "httpx", specifier = ">=0.25.0" },
     { name = "isort", marker = "extra == 'dev'", specifier = ">=5.12.0" },
     { name = "jinja2", specifier = ">=3.1.0" },

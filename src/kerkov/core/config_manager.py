@@ -227,6 +227,9 @@ class ConfigManager(BaseModel):
         False, alias="CUSTOM_CACHES_PROMPT_PREFIX"
     )
     custom_replays_reasoning: bool = Field(False, alias="CUSTOM_REPLAYS_REASONING")
+    custom_accepts_reasoning_effort: bool = Field(
+        False, alias="CUSTOM_ACCEPTS_REASONING_EFFORT"
+    )
     ollama_base: Optional[str] = Field("http://localhost:11434", alias="OLLAMA_BASE")
     ollama_num_ctx: int = Field(DEFAULT_OLLAMA_NUM_CTX, alias="OLLAMA_NUM_CTX", gt=0)
     codex_access_token: Optional[str] = Field(None)
@@ -614,6 +617,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "CUSTOM_CONTEXT_TOKENS",
             "CUSTOM_CACHES_PROMPT_PREFIX",
             "CUSTOM_REPLAYS_REASONING",
+            "CUSTOM_ACCEPTS_REASONING_EFFORT",
             "OLLAMA_BASE",
             "OLLAMA_NUM_CTX",
             "LLM_PROVIDER",
