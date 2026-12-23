@@ -41,7 +41,7 @@ exists.
 | `delegate` | [Delegate and agent_wait](delegate.md) | CLI level, always |
 | `agent_wait` | [Delegate and agent_wait](delegate.md) | CLI level, always |
 | `mcp__<server>__<tool>` | [MCP servers](mcp.md) | CLI level, one per tool on each connected server in `mcp.json` |
-| `local_browser_*` | [Local browser](local-browser.md) | CLI level, only while connected with `/browser local`; never given to agents |
+| `local_browser_*` | [Local browser](local-browser.md) | CLI and web, only while connected with `/browser local`; never given to agents |
 
 Five tools are registered by the front end rather than the suite because they
 need something that does not exist when tools are built: `recall` and `ledger`

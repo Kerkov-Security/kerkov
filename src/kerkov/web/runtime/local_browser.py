@@ -1,0 +1,77 @@
+"""`/browser` in the web console: the operator's own Chrome or Edge."""
+
+from __future__ import annotations
+
+from typing import Any, Sequence
+
+from kerkov.core.browser.local_browser import LocalBrowserError
+from kerkov.core.browser.local_browser_command import (
+    BROWSER_CACHE_NOTE,
+    BROWSER_CONNECTING,
+    BROWSER_DISCONNECTED,
+    BROWSER_NEEDS_MCP,
+    BROWSER_NOT_CONNECTED,
+    BROWSER_USAGE,
+    BrowserCommand,
+    browser_status_lines,
+    parse_browser_command,
+)
+from kerkov.core.cancellable_task import (
+    EventInterrupt,
+    InterruptedByUser,
+    run_cancellable,
+)
+from kerkov.web.runtime.events import WebEventBus
+
+
+async def run_browser_command(
+    session: Any, message: str, bus: WebEventBus, interrupt: EventInterrupt
+) -> None:
+    """Answer one `/browser` command with a reply card."""
+    command = parse_browser_command(message)
+    if command.action == "invalid":
+        _reply(bus, "Invalid /browser command", [BROWSER_USAGE], failed=True)
+    elif command.action == "status":
+        lines = browser_status_lines(session.local_browser.status())
+        _reply(bus, "Local browser", lines)
+    elif command.action == "off":
+        if await session.disconnect_local_browser():
+            lines = [BROWSER_DISCONNECTED, BROWSER_CACHE_NOTE]
+            _reply(bus, "Local browser disconnected", lines)
+        else:
+            _reply(bus, BROWSER_NOT_CONNECTED, [], failed=True)
+    else:
+        await _connect(session, command, bus, interrupt)
+
+
+async def _connect(
+    session: Any, command: BrowserCommand, bus: WebEventBus, interrupt: EventInterrupt
+) -> None:
+    title = "Local browser not connected"
+    if not session.config.mcp_enabled:
+        _reply(bus, title, [BROWSER_NEEDS_MCP], failed=True)
+        return
+    _reply(bus, "Connecting your browser", [BROWSER_CONNECTING])
+    try:
+        status = await run_cancellable(
+            session.local_browser.connect(command.browser, command.profile),
+            interrupt.interrupt_requested,
+        )
+    except InterruptedByUser:
+        _reply(bus, title, ["Stopped before the connection was approved."], failed=True)
+        return
+    except LocalBrowserError as exc:
+        _reply(bus, title, [str(exc)], failed=True)
+        return
+    session.register_mcp_tools()
+    lines = [*browser_status_lines(status), BROWSER_CACHE_NOTE]
+    _reply(bus, "Local browser connected", lines)
+
+
+def _reply(
+    bus: WebEventBus, title: str, lines: Sequence[str], *, failed: bool = False
+) -> None:
+    bus.emit(
+        "local_browser.result",
+        {"title": title, "detail": "\n".join(lines), "failed": failed},
+    )

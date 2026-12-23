@@ -55,8 +55,11 @@ It is true that Kerkov *stores* this data locally and adds no telemetry. It is
 the LLM provider you chose, and the conversation includes:
 
 - the tool output the model reasons over,
-- any artifact you pull back with `recall`, and
-- the injected findings ledger — **credentials and flags included**.
+- any artifact you pull back with `recall`,
+- the injected findings ledger — **credentials and flags included**, and
+- the text of pages Kerkov reads in your own browser while
+  [`/browser local`](../reference/tools/local-browser.md) is connected, including
+  account details shown on them.
 
 So against a hosted provider (Anthropic, Gemini, NVIDIA NIM, OpenRouter,
 DeepSeek, Codex, or a remote custom endpoint), every turn transmits the ledger's secrets in cleartext to that
