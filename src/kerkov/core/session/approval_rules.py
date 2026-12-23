@@ -366,7 +366,9 @@ def allow_rule_choices(
             )
         )
 
-    choices.append(AllowRuleChoice(label="this exact call", rule=exact))
+    # With every argument volatile the "exact" rule is the whole tool; say so.
+    label = "this exact call" if exact.params or not params else f"any {tool.name} call"
+    choices.append(AllowRuleChoice(label=label, rule=exact))
     return choices
 
 

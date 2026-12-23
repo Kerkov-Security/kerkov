@@ -1,0 +1,165 @@
+"""Tools that act in the operator's own Chrome or Edge through Playwright MCP."""
+
+from __future__ import annotations
+
+import copy
+from typing import Any, Dict, List, Mapping, Optional
+
+from kerkov.core.approval_scope import (
+    ApprovalScope,
+    escape_glob_literal,
+    split_approval_url,
+)
+from kerkov.core.process.ansi_strip import strip_ansi
+from kerkov.tools.base_tool import ToolParams, ToolResult
+from kerkov.tools.mcp.mcp_tool import McpCaller, McpTool
+
+SERVER_KEY = "local_browser"
+
+# Dropped so that a saved approval cannot do more than its name says: `filename`
+# turns a read into a file write, `submit` and `slowly` let typing press Enter,
+# and a tab opened with a `url` would skip the per-site navigation approval.
+_WITHHELD_ARGUMENTS: Mapping[str, tuple[str, ...]] = {
+    "browser_snapshot": ("filename",),
+    "browser_find": ("filename",),
+    "browser_type": ("submit", "slowly"),
+    "browser_tabs": ("url", "isolatedContext"),
+}
+# The approval prompt shows `element`; `target` alone is a bare reference.
+_REQUIRED_ARGUMENTS: Mapping[str, tuple[str, ...]] = {
+    "browser_click": ("element",),
+    "browser_type": ("element",),
+}
+
+
+class LocalBrowserTool(McpTool):
+    """One pinned Playwright MCP tool; only the main assistant may hold it.
+
+    Unlike other MCP tools its approvals may be saved: Kerkov pins the server and
+    chooses the tools. Page content is still untrusted.
+    """
+
+    prompts_every_call = False
+
+    def __init__(
+        self,
+        *,
+        original_name: str,
+        description: str,
+        input_schema: Dict[str, Any],
+        caller: McpCaller,
+        timeout_seconds: float,
+    ) -> None:
+        super().__init__(
+            name=f"local_{original_name}",
+            server_key=SERVER_KEY,
+            original_name=original_name,
+            description=description,
+            input_schema=_narrowed_schema(original_name, input_schema),
+            caller=caller,
+            timeout_seconds=timeout_seconds,
+        )
+        self.description = f"[Operator's own browser] {description.strip()}"
+
+    def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
+        return ApprovalScope.whole_tool()
+
+    async def run(self, toolParams: ToolParams) -> ToolResult:
+        result = await super().run(toolParams)
+        output = strip_ansi(result.output)
+        if result.success and not output.strip():
+            output = "Done. The page may have changed; look before the next action."
+        error = strip_ansi(result.error) if result.error else result.error
+        return result.model_copy(update={"output": output, "error": error})
+
+
+class LocalBrowserElementTool(LocalBrowserTool):
+    """Click and type: element references are reassigned on every page."""
+
+    def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
+        # A rule pinned to `e12` would match an unrelated element elsewhere, and
+        # typed text must not reach the rules file, so only the whole tool is left.
+        return ApprovalScope.whole_tool(volatile=params)
+
+
+class LocalBrowserNavigateTool(LocalBrowserTool):
+    """Navigation, limited to web pages and approved per site."""
+
+    def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
+        url = params.get("url")
+        if not url:
+            return ApprovalScope.exact_only()
+        try:
+            parts = split_approval_url(str(url))
+        except ValueError:
+            return ApprovalScope(saveable=False)
+        origin = escape_glob_literal(f"{parts.scheme}://{parts.netloc}")
+        return ApprovalScope.matching(
+            {"url": f"{origin}/*"},
+            exact_overrides={"url": escape_glob_literal(parts.geturl())},
+        )
+
+    def validate_params(self, toolParams: ToolParams) -> Optional[str]:
+        error = super().validate_params(toolParams)
+        if error:
+            return error
+        # Going to `chrome://` moves the operator's tab there and then loses it.
+        try:
+            split_approval_url(str((toolParams.model_extra or {})["url"]))
+        except ValueError:
+            return "url: only http and https pages can be opened"
+        return None
+
+
+class LocalBrowserTabsTool(LocalBrowserTool):
+    """List, open, select and close the tabs this session may use."""
+
+    def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
+        return ApprovalScope.keeping(params, ["action"])
+
+
+_TOOL_CLASSES: Dict[str, type[LocalBrowserTool]] = {
+    "browser_navigate": LocalBrowserNavigateTool,
+    "browser_snapshot": LocalBrowserTool,
+    "browser_find": LocalBrowserTool,
+    "browser_wait_for": LocalBrowserTool,
+    "browser_click": LocalBrowserElementTool,
+    "browser_type": LocalBrowserElementTool,
+    "browser_press_key": LocalBrowserTool,
+    "browser_tabs": LocalBrowserTabsTool,
+}
+
+
+def build_local_browser_tools(
+    discovered: List[Any], *, caller: McpCaller, timeout_seconds: float
+) -> List[LocalBrowserTool]:
+    """The allowed tools among those the server advertised, in a stable order."""
+    offered = {info.name: info for info in discovered}
+    return [
+        tool_class(
+            original_name=name,
+            description=offered[name].description,
+            input_schema=offered[name].input_schema,
+            caller=caller,
+            timeout_seconds=timeout_seconds,
+        )
+        for name, tool_class in sorted(_TOOL_CLASSES.items())
+        if name in offered
+    ]
+
+
+def _narrowed_schema(name: str, schema: Dict[str, Any]) -> Dict[str, Any]:
+    narrowed = copy.deepcopy(schema)
+    properties = narrowed.get("properties", {})
+    for argument in _WITHHELD_ARGUMENTS.get(name, ()):
+        properties.pop(argument, None)
+    required = list(narrowed.get("required", []))
+    required += [
+        argument
+        for argument in _REQUIRED_ARGUMENTS.get(name, ())
+        if argument in properties and argument not in required
+    ]
+    narrowed["required"] = [argument for argument in required if argument in properties]
+    # Refuses the withheld arguments instead of forwarding them.
+    narrowed["additionalProperties"] = False
+    return narrowed

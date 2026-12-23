@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
+from importlib.metadata import version
 from itertools import chain
 from pathlib import Path
 from typing import (
@@ -421,6 +422,7 @@ class McpConnection:
             command=self.server.command or "",
             args=list(self.server.args),
             env=dict(self.server.env),
+            cwd=self.server.cwd,
         )
         _capture_stdio_pids()
         log_path = server_log_path(self.key)
@@ -431,9 +433,16 @@ class McpConnection:
         )
 
     def _client_options(self) -> Dict[str, Any]:
-        if not self.server.config.elicitation:
-            return {}
-        return {"elicitation_callback": elicitation_callback(self.key)}
+        options: Dict[str, Any] = {}
+        if self.server.config.elicitation:
+            options["elicitation_callback"] = elicitation_callback(self.key)
+        if self.server.client_name:
+            from mcp.types import Implementation
+
+            options["client_info"] = Implementation(
+                name=self.server.client_name, version=version("kerkov")
+            )
+        return options
 
     @asynccontextmanager
     async def _open_http_client(self) -> AsyncIterator[Any]:
