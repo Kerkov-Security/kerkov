@@ -6,6 +6,7 @@ import httpx
 
 from kerkov.models.basic_models import Message
 from kerkov.models.reasoning_effort import ReasoningEffort
+from kerkov.providers.base_provider import ProviderAPIError
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 
 
@@ -18,6 +19,12 @@ class DeepSeekProvider(OpenAICompatibleProvider):
 
     async def _supported_reasoning_efforts(self) -> Collection[ReasoningEffort]:
         return (ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX)
+
+    def describe_reasoning_effort(self, resolved: ReasoningEffort) -> str:
+        return (
+            f"{resolved.value} unless tools are enabled and a prior reply lacks "
+            "reasoning. In that case, Kerkov disables thinking and omits effort"
+        )
 
     def _adjust_payload(self, payload: Dict[str, Any]) -> None:
         if "tools" not in payload:
@@ -55,8 +62,10 @@ class DeepSeekProvider(OpenAICompatibleProvider):
     @classmethod
     def _raise_for_status(cls, response: httpx.Response) -> None:
         if response.status_code == 402:
-            raise ValueError(
+            raise ProviderAPIError(
                 "DeepSeek API error 402: Insufficient balance. "
-                "Please top up your DeepSeek account."
+                "Please top up your DeepSeek account.",
+                status_code=402,
+                quotes_provider=False,
             )
         super()._raise_for_status(response)

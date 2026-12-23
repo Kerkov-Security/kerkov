@@ -178,11 +178,11 @@ SAST contains ERROR findings: Yes
 
 ## Failing the build
 
-`kerkov --message` prints the verdict but the process **exits `0`** regardless
-of it — the gate decision lives in the output and the
-[findings ledger](../reference/tools/ledger.md), not the exit status. It exits
-`0` even when the run goes wrong: a provider error mid-turn is printed, not
-raised. The printed `BUILD SHOULD FAIL` above does **not**, on its own, fail the
+`kerkov --message` prints the verdict but a completed turn **exits `0`**
+regardless of it — the gate decision lives in the output and the
+[findings ledger](../reference/tools/ledger.md), not the exit status. A nonzero
+[exit status](../guides/non-interactive.md#exit-status) means a turn failed or
+did not complete. The printed `BUILD SHOULD FAIL` above does **not**, on its own, fail the
 pipeline, and a clean exit does not mean the scans ran.
 
 To turn the verdict into a build-failing exit status, ask the model to end its

@@ -165,6 +165,11 @@ class AgentRunner:
                         else 0
                     ),
                     report_status=report.status if report is not None else None,
+                    failure_reason=(
+                        self._loop_session.failure_reason
+                        if self._loop_session is not None
+                        else None
+                    ),
                 )
 
     async def _run(self) -> AgentRunReport:

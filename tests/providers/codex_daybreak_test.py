@@ -16,6 +16,7 @@ from kerkov.core.config_manager import (
     load_config,
 )
 from kerkov.providers import create_provider_from_name
+from kerkov.providers.base_provider import describe_provider_failure
 from kerkov.providers.codex import CodexAccessError, CodexProvider
 from kerkov.providers.codex.daybreak import DaybreakChoice
 from kerkov.providers.daybreak_command import run_daybreak_command
@@ -166,13 +167,16 @@ def test_on_fails_before_sending_when_the_model_has_no_tier(model):
     assert backend.payloads == []
     assert f"{GENERAL} (Daybreak Blue)" in str(caught.value)
     assert f"{CYBER} (Daybreak Red)" in str(caught.value)
+    assert caught.value.summary == str(caught.value)
+    assert caught.value.failure_reason == "access"
 
 
 @pytest.mark.parametrize("choice", [DaybreakChoice.ON, DaybreakChoice.OFF])
 def test_unreadable_catalog_blocks_explicit_choices(choice):
     with _Backend(catalog_status=500) as backend:
-        with pytest.raises(CodexAccessError, match="could not be loaded"):
+        with pytest.raises(CodexAccessError, match="could not be loaded") as caught:
             asyncio.run(_create_provider(daybreak=choice).complete([]))
+        assert caught.value.failure_reason == "access"
         assert backend.payloads == []
 
 
@@ -217,6 +221,12 @@ def test_access_refusals_keep_the_cause_and_add_a_next_step(
 
     assert "Refused by OpenAI." in str(caught.value)
     assert hint in str(caught.value)
+    assert caught.value.summary.startswith("OpenAI refused the request. ")
+    assert hint in caught.value.summary
+    assert "Refused by OpenAI." not in caught.value.summary
+    assert describe_provider_failure(caught.value) == str(caught.value)
+    expected = "policy_refusal" if code == "cyber_policy" else "access"
+    assert caught.value.failure_reason == expected
 
 
 def test_other_backend_errors_are_not_access_errors():

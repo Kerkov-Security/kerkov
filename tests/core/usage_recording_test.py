@@ -1,6 +1,7 @@
 """Usage follows requests, including retries and interrupted/failed runs."""
 
 import asyncio
+import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -15,7 +16,10 @@ from kerkov.core.conversation_engine import (
     QuietSink,
     WhitelistAutoApproval,
 )
+from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
+from kerkov.providers.base_provider import FailureReason
+from kerkov.providers.codex import CodexAccessError
 
 
 def provider(responses):
@@ -98,6 +102,34 @@ def test_failed_or_cancelled_request_has_unknown_usage(error, status):
         )
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "error,reason",
+    [
+        (
+            CodexAccessError("blocked", reason=FailureReason.POLICY_REFUSAL),
+            "policy_refusal",
+        ),
+        (CodexAccessError("not enabled"), "access"),
+        (RuntimeError("down"), None),
+    ],
+)
+def test_failed_events_store_the_reason(tmp_path, error, reason):
+    store = EngagementStore(store_dir=tmp_path)
+    engagement_id = store.start_engagement(
+        mode="purple", model="small", verbosity="standard", approval_mode="normal"
+    )
+    run = session(provider([error]))
+    run.engagement_store = store
+    with pytest.raises(type(error)):
+        asyncio.run(ConversationEngine().run_loop(run))
+
+    lines = (tmp_path / "usage" / f"{engagement_id}.jsonl").read_text().splitlines()
+    events = {event["type"]: event for event in map(json.loads, lines)}
+    for name in ("model_call", "run_outcome"):
+        assert events[name]["status"] == "failed"
+        assert events[name]["failure_reason"] == reason
 
 
 def test_empty_response_is_still_a_billable_call():

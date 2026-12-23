@@ -9,14 +9,18 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import copy
 from dataclasses import dataclass
+from enum import StrEnum
+from http import HTTPStatus
 from typing import (
     TYPE_CHECKING,
     Any,
     Callable,
     Collection,
     Dict,
+    Iterable,
     Iterator,
     List,
+    Mapping,
     Optional,
     Set,
     Tuple,
@@ -31,6 +35,8 @@ from kerkov.models.reasoning_effort import (
 )
 
 if TYPE_CHECKING:
+    import httpx
+
     from kerkov.tools.base_tool import BaseTool
 
 
@@ -134,6 +140,116 @@ class ContextOverflowError(ValueError):
 
 class IncompleteStreamError(ValueError):
     """A streamed response that ended before the provider signalled completion."""
+
+
+_REDACTED = "<redacted>"
+# Shorter values are placeholders such as Ollama's, and replacing them would
+# mangle ordinary words in the message.
+_MIN_REDACTED_SECRET_CHARS = 8
+_URL_USERINFO = re.compile(r"\b([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@]+@")
+_CREDENTIAL_HEADERS = ("authorization", "x-api-key", "api-key")
+_AUTH_SCHEME = re.compile(r"^(?:bearer|basic|token)\s+", re.IGNORECASE)
+
+
+class FailureReason(StrEnum):
+    """Stable failure causes, saved in usage logs and read by scripts."""
+
+    POLICY_REFUSAL = "policy_refusal"
+    ACCESS = "access"
+
+
+def redact_provider_message(message: str, secrets: Iterable[str]) -> str:
+    """Remove credentials and URL userinfo before limiting a provider message."""
+    for secret in secrets:
+        if len(secret) >= _MIN_REDACTED_SECRET_CHARS:
+            message = message.replace(secret, _REDACTED)
+    return _URL_USERINFO.sub(r"\1", message)
+
+
+class ProviderAPIError(ValueError):
+    """A provider's failure response, with request credentials redacted.
+
+    Providers echo request keys and URLs back in error bodies, so construction
+    redacts each of `secrets` and the userinfo of every URL in the message. The
+    message can still quote request content the provider echoed, so surfaces
+    beyond the local terminal show `summary` instead. A message Kerkov wrote
+    itself passes `quotes_provider=False` and is its own summary.
+    """
+
+    failure_reason: Optional[FailureReason] = None
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: Optional[int] = None,
+        secrets: Iterable[str] = (),
+        quotes_provider: bool = True,
+    ) -> None:
+        super().__init__(redact_provider_message(message, secrets))
+        self.status_code = status_code
+        self.quotes_provider = quotes_provider
+
+    @property
+    def summary(self) -> str:
+        """The failure in Kerkov's words, without text the provider sent back."""
+        if not self.quotes_provider:
+            return str(self)
+        status = self.status_code
+        if status is None:
+            return "The provider reported an error during the response."
+        try:
+            phrase = f" {HTTPStatus(status).phrase}"
+        except ValueError:
+            phrase = ""
+        return f"The provider returned HTTP {status}{phrase}."
+
+    @property
+    def hint(self) -> Optional[str]:
+        """What the operator can do about this status, if it suggests something."""
+        status = self.status_code
+        if status in (401, 403):
+            return "Check the provider's API key or sign-in."
+        if status == 429:
+            return "The provider is rate limiting requests; wait and try again."
+        if status is not None and status >= 500:
+            return "The provider reported a server error; try again shortly."
+        return None
+
+
+def failure_reason(error: BaseException) -> Optional[FailureReason]:
+    """The machine-readable cause of `error`, or None when it is unclassified."""
+    return error.failure_reason if isinstance(error, ProviderAPIError) else None
+
+
+def describe_provider_failure(error: Exception, *, quote_provider: bool = True) -> str:
+    """`error`'s message, then the operator hint of a provider status that has one.
+
+    With `quote_provider` False a `ProviderAPIError` is described by its
+    `summary`, so nothing the provider sent back is repeated.
+    """
+    if not isinstance(error, ProviderAPIError):
+        return str(error)
+    text = str(error) if quote_provider else error.summary
+    hint = error.hint
+    return f"{text} {hint}" if hint else text
+
+
+def credential_values(headers: Mapping[str, str]) -> Tuple[str, ...]:
+    """The credential values among request `headers`, without their auth scheme."""
+    values = (
+        value for name, value in headers.items() if name.lower() in _CREDENTIAL_HEADERS
+    )
+    return tuple(_AUTH_SCHEME.sub("", value).strip() for value in values if value)
+
+
+def request_credentials(response: "httpx.Response") -> Tuple[str, ...]:
+    """The credential header values sent with the request `response` answers."""
+    try:
+        headers = response.request.headers
+    except RuntimeError:  # A response built without a request.
+        return ()
+    return credential_values(headers)
 
 
 class BaseLLMProvider(ABC):

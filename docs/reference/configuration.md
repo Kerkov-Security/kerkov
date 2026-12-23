@@ -347,7 +347,7 @@ See [MCP servers](tools/mcp.md) for the file format and lookup order.
 | Variable | Default | Effect |
 |---|---|---|
 | `WORKSPACE_DIR` | `~/.kerkov/workspaces` | Root for per-engagement working directories. On POSIX, each engagement's directory is created owner-only (`0700`). An existing override root outside `~/.kerkov` is not chmodded. |
-| `LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
+| `LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`). A turn that fails in the CLI shows only the error; its traceback goes to the session log, and `DEBUG` also prints it on screen. |
 | `KERKOV_LOGGING_DIR` | `~/.kerkov/logs` | Directory for session logs (`kerkov_<timestamp>.log`) and MCP server stderr (`mcp/<server>.log`). Read from the process environment when the first logger is created, so set it there rather than in `.env`. A new directory is created owner-only on POSIX and log files are `0600`. Each run prunes all but the newest 20 session logs in it. Logs carry tool names, call IDs and argument names, never argument values or model text. |
 | `AUDIT_LOG_PATH` | `data/logs/audit.log` | Reserved; not currently read by the runtime. |
 | `SESSION_DIR` | `data/sessions` | Reserved; not currently read by the runtime. |
