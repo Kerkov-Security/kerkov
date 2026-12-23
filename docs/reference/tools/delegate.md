@@ -194,6 +194,7 @@ Collect whatever has finished, without blocking on the rest:
 | [`AGENT_MAX_BATCH`](../configuration.md#agents) | `5` | Agents one `delegate` may spawn at once. |
 | [`AGENT_MAX_CONCURRENT`](../configuration.md#agents) | `5` | Live agents at the same time. |
 | [`AGENT_MAX_ITERATIONS`](../configuration.md#agents) | `30` | Tool-call iterations an agent may run before stopping. |
+| [`AGENT_REASONING_EFFORT`](../configuration.md#agents) | _(unset)_ | Reasoning effort for agents; unset uses the main conversation's level. |
 | [`AGENT_TEMPERATURE`](../configuration.md#agents) | _(unset)_ | Sampling temperature for agents. |
 
 ## Related

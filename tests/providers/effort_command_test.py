@@ -61,10 +61,14 @@ def settings_path(tmp_path, monkeypatch):
     return path
 
 
-def _run(provider, argument, efforts=None):
+def _run(provider, argument, efforts=None, routing=False):
     efforts = efforts or ReasoningEffortManager()
     return asyncio.run(
-        run_effort_command(SimpleNamespace(provider=provider), efforts, argument)
+        run_effort_command(
+            SimpleNamespace(provider=provider, agent_routing_enabled=routing),
+            efforts,
+            argument,
+        )
     )
 
 
@@ -110,6 +114,17 @@ def test_cache_rewrite_is_mentioned_only_when_it_happens():
     assert "prompt cache" in _run(_Provider(levels, caches=True), "high").detail
     assert "prompt cache" not in _run(_Provider(levels, caches=True), "medium").detail
     assert "prompt cache" not in _run(_Provider(levels), "high").detail
+
+
+def test_reports_the_level_agents_use():
+    levels = _Provider(tuple(ReasoningEffort))
+    assert "New agents use the same level." in _run(levels, None).detail
+    assert "New agents" not in _run(levels, "high").detail
+    efforts = ReasoningEffortManager(agent_override=ReasoningEffort.LOW)
+    for argument in (None, "high"):
+        detail = _run(levels, argument, efforts).detail
+        assert "New agents use low (AGENT_REASONING_EFFORT)." in detail
+    assert "low for small tasks" in _run(levels, None, routing=True).detail
 
 
 def test_works_before_a_provider_is_selected():

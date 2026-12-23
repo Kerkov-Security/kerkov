@@ -179,6 +179,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         if effort is not None:
             payload[self.effort_field] = self._effort_value(effort)
         self._adjust_payload(payload)
+        if self.effort_field not in payload:
+            self._record_sent_effort(None)
 
         async with httpx.AsyncClient(
             base_url=self.base_url,

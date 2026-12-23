@@ -91,7 +91,12 @@ def build_session_state(
         approval_mode_manager=approval_mode_manager,
         autonomy_manager=autonomy_manager,
         reasoning_effort_manager=ReasoningEffortManager(
-            ReasoningEffort(config.reasoning_effort)
+            ReasoningEffort(config.reasoning_effort),
+            agent_override=(
+                ReasoningEffort(config.agent_reasoning_effort)
+                if config.agent_reasoning_effort
+                else None
+            ),
         ),
         workspace_manager=RunWorkspaceManager(config.workspace_dir),
         skill_manager=SkillManager(),

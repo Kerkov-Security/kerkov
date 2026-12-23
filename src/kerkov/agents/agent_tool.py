@@ -49,6 +49,7 @@ from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.models.basic_models import Message
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import BaseLLMProvider, provider_name
 from kerkov.routing import RoutingDecision, RoutingPolicy, TaskRoutingContext
 from kerkov.tools.base_tool import (
@@ -59,6 +60,7 @@ from kerkov.tools.base_tool import (
 
 ProviderGetter = Callable[[], Optional[BaseLLMProvider]]
 KnowledgeBaseGetter = Callable[[], Optional[EngagementKnowledgeBase]]
+EffortGetter = Callable[[], ReasoningEffort]
 RoutingGetter = Callable[[], Optional[RoutingPolicy]]
 
 
@@ -181,6 +183,7 @@ class SpawnAgentTool(BaseTool):
         master_engagement_store: Optional[EngagementStore] = None,
         knowledge_base_getter: Optional[KnowledgeBaseGetter] = None,
         temperature: Optional[float] = None,
+        effort_getter: Optional[EffortGetter] = None,
         max_response_tokens: Optional[int] = None,
         review_gate: Optional[AgentReviewGate] = None,
         routing_getter: Optional[RoutingGetter] = None,
@@ -206,6 +209,7 @@ class SpawnAgentTool(BaseTool):
         # a later batch) instead of being sealed in a per-agent file.
         self._knowledge_base_getter = knowledge_base_getter
         self._temperature = temperature
+        self._effort_getter = effort_getter
         self._max_response_tokens = max_response_tokens
         # Lets an attached operator review this agent's calls; None keeps the
         # whitelist auto-approval agents run with by default.
@@ -421,6 +425,7 @@ class SpawnAgentTool(BaseTool):
         routing_policy: Optional[RoutingPolicy] = None,
     ) -> Callable[[AgentSession, Optional[Path]], AgentRunner]:
         """Close over one task spec; the supervisor calls this to build its runner."""
+        configured_effort = self._effort_getter() if self._effort_getter else None
 
         def build(session: AgentSession, workspace: Optional[Path]) -> AgentRunner:
             profile = self._agent_manager.get_profile(task.agent_type)
@@ -450,6 +455,7 @@ class SpawnAgentTool(BaseTool):
             session.model = decision.model
             session.routing_tier = decision.tier
             session.routing_reason = decision.reason
+            session.reasoning_effort = decision.reasoning_effort or configured_effort
             # Capture the parent while delegate is executing. Cancellation can
             # arrive after its execution-call context has already been reset.
             parent_store = self._master_engagement_store
@@ -516,6 +522,7 @@ class SpawnAgentTool(BaseTool):
         profile = self._agent_manager.get_profile(task.agent_type)
         assert profile is not None  # validate_params already checked
 
+        effort = session.reasoning_effort
         granted = self._pool_tools(profile.effective_tools(task.allowed_tools))
         agent_tools = self._granted_tools(profile, task)
         withheld = sorted(t.name for t in granted if t.prompts_every_call)
@@ -551,6 +558,7 @@ class SpawnAgentTool(BaseTool):
                 master_engagement_store=self._master_engagement_store,
                 knowledge_base_getter=self._knowledge_base_getter,
                 temperature=self._temperature,
+                effort_getter=(lambda: effort) if effort is not None else None,
                 max_response_tokens=self._max_response_tokens,
                 review_gate=self._review_gate,
                 routing_getter=lambda: routing_policy,
@@ -585,6 +593,7 @@ class SpawnAgentTool(BaseTool):
             depth=target_depth,
             max_iterations=self._max_iterations,
             temperature=self._temperature,
+            reasoning_effort=effort,
             max_response_tokens=self._max_response_tokens,
             session=session,
             run_workspace=workspace,
@@ -644,8 +653,7 @@ class SpawnAgentTool(BaseTool):
             lines.append(f"- {session.label()}: {session.task}")
             if session.model:
                 lines.append(
-                    f"  Model: {session.provider} / {session.model} "
-                    f"[{session.routing_tier}] — {session.routing_reason}"
+                    f"  Model: {session.model_label()} — {session.routing_reason}"
                 )
         ids = ", ".join(f'"{s.id}"' for s in sessions)
         lines.append(
@@ -669,6 +677,9 @@ class SpawnAgentTool(BaseTool):
                         "model": s.model,
                         "routing_tier": s.routing_tier,
                         "routing_reason": s.routing_reason,
+                        "reasoning_effort": (
+                            s.reasoning_effort.value if s.reasoning_effort else None
+                        ),
                     }
                     for s in sessions
                 ],

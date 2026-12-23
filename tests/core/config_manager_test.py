@@ -1051,3 +1051,12 @@ def test_reasoning_effort_precedence(
 def test_reasoning_effort_rejects_unknown_levels() -> None:
     with pytest.raises(ValidationError, match="REASONING_EFFORT.*low, medium"):
         ConfigManager(REASONING_EFFORT="off")
+
+
+def test_agent_reasoning_effort_is_optional() -> None:
+    assert ConfigManager(AGENT_REASONING_EFFORT="").agent_reasoning_effort is None
+    assert ConfigManager(AGENT_REASONING_EFFORT="XHigh").agent_reasoning_effort == (
+        "xhigh"
+    )
+    with pytest.raises(ValidationError, match="AGENT_REASONING_EFFORT.*low, medium"):
+        ConfigManager(AGENT_REASONING_EFFORT="off")

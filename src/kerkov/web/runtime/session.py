@@ -321,6 +321,7 @@ class WebKerkovSession:
                 master_engagement_store=self.engagement_store,
                 knowledge_base_getter=lambda: self.knowledge_base,
                 temperature=self.config.agent_temperature,
+                effort_getter=lambda: self.reasoning_effort_manager.for_agents,
                 max_response_tokens=self.config.max_response_tokens,
                 deny_rules=self._agent_deny_rules,
             )

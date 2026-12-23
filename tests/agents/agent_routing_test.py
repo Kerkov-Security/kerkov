@@ -259,7 +259,9 @@ class AgentRoutingTest(unittest.TestCase):
         self.assertIn("anthropic / small-model", result.output)
         saved = self.store.load_engagement(session.engagement_id).metadata
         self.assertEqual(saved.provider, "anthropic")
-        self.assertIn("Model: anthropic / small-model (small)", session.events.buffer)
+        self.assertIn(
+            "Model: anthropic / small-model (small, low effort)", session.events.buffer
+        )
 
     def test_invalid_startup_routing_falls_back_to_manual_delegation(self):
         manager = ProviderManager(

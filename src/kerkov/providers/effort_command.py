@@ -40,6 +40,7 @@ async def run_effort_command(
             f"{REASONING_EFFORT_DESCRIPTIONS[previous]}.",
             await _describe_sent(provider, previous),
             override_notice(EFFORT_SETTING, default=default),
+            _describe_agents(manager, efforts),
         ]
     else:
         effort = efforts.set(parse_reasoning_effort(argument))
@@ -47,6 +48,7 @@ async def run_effort_command(
             await _describe_sent(provider, effort),
             _next_turn_notice(provider, effort is not previous),
             save_choice(EFFORT_SETTING, effort.value, default=default),
+            _describe_agents(manager, efforts) if efforts.agent_override else "",
         ]
     return EffortReply(
         title=f"Reasoning effort: {efforts.current.value}",
@@ -54,6 +56,17 @@ async def run_effort_command(
         effort=efforts.current,
         changed=argument is not None,
     )
+
+
+def _describe_agents(manager: ProviderManager, efforts: ReasoningEffortManager) -> str:
+    override = efforts.agent_override
+    if override is None:
+        text = "New agents use the same level"
+    else:
+        text = f"New agents use {override.value} (AGENT_REASONING_EFFORT)"
+    if manager.agent_routing_enabled:
+        text += ", except low for small tasks and medium for medium ones"
+    return f"{text}."
 
 
 def _next_turn_notice(provider: Optional[BaseLLMProvider], changed: bool) -> str:
