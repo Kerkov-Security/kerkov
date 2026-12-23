@@ -60,7 +60,13 @@ class _Provider(BaseLLMProvider):
         return fork
 
     async def complete(
-        self, messages, temperature=None, max_tokens=None, tools=None, on_delta=None
+        self,
+        messages,
+        temperature=None,
+        max_tokens=None,
+        tools=None,
+        on_delta=None,
+        reasoning_effort=None,
     ):
         self.backend.requests.append((self, self.model, tools))
         if self.backend.handler is not None:

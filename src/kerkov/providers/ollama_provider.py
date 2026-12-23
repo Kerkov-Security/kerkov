@@ -7,6 +7,7 @@ import httpx
 from kerkov.core.config_manager import DEFAULT_OLLAMA_NUM_CTX
 from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import (
     BaseLLMProvider,
     ContextOverflowError,
@@ -60,6 +61,7 @@ class OllamaProvider(BaseLLMProvider):
         max_tokens: Optional[int] = None,
         tools: Optional[List["BaseTool"]] = None,
         on_delta: Optional[Callable[[str], None]] = None,
+        reasoning_effort: Optional[ReasoningEffort] = None,
     ) -> LLMResponse:
         """
         Generate a completion from Ollama.

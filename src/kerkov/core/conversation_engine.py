@@ -81,6 +81,7 @@ from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
 )
 from kerkov.core.tool_output import summarize_parameters as _summarize_parameters
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import (
     BaseLLMProvider,
     FailureReason,
@@ -844,6 +845,7 @@ class LoopSession:
     output: OutputSink
     max_iterations: int
     temperature: Optional[float] = None
+    reasoning_effort: Optional[ReasoningEffort] = None
     max_response_tokens: Optional[int] = None
     engagement_store: Optional[EngagementStore] = None
     knowledge_base: Optional[EngagementKnowledgeBase] = None
@@ -1086,6 +1088,7 @@ class ConversationEngine:
                 max_tokens=max_response_tokens,
                 tools=session.tools,
                 on_delta=on_delta,
+                reasoning_effort=session.reasoning_effort,
             )
 
         try:

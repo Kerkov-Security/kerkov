@@ -8,6 +8,7 @@ from google import genai
 from google.genai import types
 
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.providers.replay import replay_tool_calls
 from kerkov.providers.workers import ProviderWorkersBusy, run_provider_worker
@@ -76,6 +77,7 @@ class GeminiProvider(BaseLLMProvider):
         max_tokens: Optional[int] = None,
         tools: Optional[List["BaseTool"]] = None,
         on_delta: Optional[Callable[[str], None]] = None,
+        reasoning_effort: Optional[ReasoningEffort] = None,
     ) -> LLMResponse:
         """
         Generate a completion from Gemini.

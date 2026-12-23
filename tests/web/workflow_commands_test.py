@@ -15,6 +15,7 @@ from kerkov.core.session.system_prompt import sync_mode_prompt
 from kerkov.core.session.verbosity_manager import Verbosity
 from kerkov.core.workflows.registry import CTF_OVERLAY
 from kerkov.models.basic_models import LLMResponse, Message
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.tools.base_tool import BaseTool
 from kerkov.web.runtime.events import WebEventBus
@@ -33,6 +34,7 @@ class _RecordingProvider(BaseLLMProvider):
         max_tokens: Optional[int] = None,
         tools: Optional[list[BaseTool]] = None,
         on_delta: Optional[Callable[[str], None]] = None,
+        reasoning_effort: Optional[ReasoningEffort] = None,
     ) -> LLMResponse:
         self.requests.append(messages)
         return LLMResponse(content="ok", model="fake-model")

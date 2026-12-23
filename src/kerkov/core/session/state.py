@@ -28,7 +28,9 @@ from kerkov.core.session.autonomy_manager import (
 )
 from kerkov.core.session.mode_manager import ModeManager
 from kerkov.core.session.modes import ModeType
+from kerkov.core.session.reasoning_effort_manager import ReasoningEffortManager
 from kerkov.core.session.verbosity_manager import Verbosity, VerbosityManager
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.provider_manager import ProviderManager
 
 
@@ -43,6 +45,7 @@ class SessionState:
     verbosity_manager: VerbosityManager
     approval_mode_manager: ApprovalModeManager
     autonomy_manager: AutonomyManager
+    reasoning_effort_manager: ReasoningEffortManager
     workspace_manager: RunWorkspaceManager
     skill_manager: SkillManager
     agent_manager: AgentManager
@@ -87,6 +90,9 @@ def build_session_state(
         verbosity_manager=verbosity_manager,
         approval_mode_manager=approval_mode_manager,
         autonomy_manager=autonomy_manager,
+        reasoning_effort_manager=ReasoningEffortManager(
+            ReasoningEffort(config.reasoning_effort)
+        ),
         workspace_manager=RunWorkspaceManager(config.workspace_dir),
         skill_manager=SkillManager(),
         agent_manager=AgentManager(),

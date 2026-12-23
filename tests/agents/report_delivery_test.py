@@ -24,6 +24,7 @@ from kerkov.agents.report_format import (
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.agents_message import AgentReportWakeMessage
 from kerkov.core.session.kernel import SessionKernel
+from kerkov.core.session.reasoning_effort_manager import ReasoningEffortManager
 
 
 def _run(coro):
@@ -103,6 +104,7 @@ def _create_mock_cli() -> KerkovCLI:
     # get_response builds the turn through the kernel, which reads config,
     # provider, store and token tracker off SessionState.
     cli.state = SimpleNamespace(
+        reasoning_effort_manager=ReasoningEffortManager(),
         config=cli.config,
         provider_manager=cli.provder_manager,
         engagement_store=cli.engagement_store,

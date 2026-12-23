@@ -16,6 +16,7 @@ import httpx
 
 from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import (
     BaseLLMProvider,
     ProviderAPIError,
@@ -148,6 +149,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         max_tokens: Optional[int] = None,
         tools: Optional[List["BaseTool"]] = None,
         on_delta: Optional[Callable[[str], None]] = None,
+        reasoning_effort: Optional[ReasoningEffort] = None,
     ) -> LLMResponse:
         streaming = on_delta is not None
         payload: Dict[str, Any] = {
