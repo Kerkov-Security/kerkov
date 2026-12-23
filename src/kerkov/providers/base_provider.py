@@ -349,6 +349,10 @@ class BaseLLMProvider(ABC):
         """
         return ()
 
+    def describe_reasoning_effort(self, resolved: ReasoningEffort) -> str:
+        """What the request carries for a resolved level, in the operator's words."""
+        return resolved.value
+
     def _note_effort_change(
         self, requested: ReasoningEffort, resolved: Optional[ReasoningEffort]
     ) -> None:

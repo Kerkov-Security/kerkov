@@ -501,6 +501,7 @@ class TuiHost(KerkovCLI):
             approval_mode=self.approval_mode_manager.current.value,
             provider=provider,
             model=model,
+            reasoning_effort=self.reasoning_effort_manager.current.value,
             engagement_id=self.engagement_store.engagement_id,
             workspace=str(workspace) if workspace else None,
             busy=self.running or self.store.busy,

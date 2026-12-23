@@ -76,6 +76,12 @@ session.
 
 Other providers use their own default for now.
 
+Use `/effort` to see the level and what the current model is sent, or
+`/effort high` to change it from the next turn. The terminal UI also has a
+picker on `ctrl+x e`, and the web console has a selector beside the model. The
+choice is saved for future sessions; `REASONING_EFFORT` in the environment or a
+`.env` file overrides it at startup, and `/effort` tells you when it does.
+
 Reasoning counts toward `MAX_RESPONSE_TOKENS`, so a low cap can cut off replies
 at high levels. On Anthropic, changing the level invalidates cached conversation
 history, and the next turn writes the cache again.

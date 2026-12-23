@@ -65,7 +65,7 @@ leave your position in place whether they arrive in chunks or all at once.
 Scroll back to the bottom to follow incoming replies again.
 
 Slash commands typed in the composer (`/help`, `/clear`, `/mode`,
-`/verbosity`, `/approval`, `/autonomy`, `/daybreak` and `/mcp`) never reach the
+`/verbosity`, `/approval`, `/autonomy`, `/effort`, `/daybreak` and `/mcp`) never reach the
 model, except
 `/mcp prompt`, which sends the server's prompt as your message. Each of the
 others answers with a reply card under the command. The card has a coloured edge,
@@ -435,6 +435,10 @@ configured provider, search its available models, and apply a selection to the
 next message. The console uses the same saved credentials and configured
 endpoints as the CLI. Providers that still need credentials are marked as
 unconfigured; open **Manage providers** in the selector to set them up.
+
+The **Effort** selector beside it sets how much the model reasons, from the next
+message on. It is unavailable while Kerkov is working. See
+[Reasoning effort](providers.md#reasoning-effort).
 
 Enter an API key for Anthropic, Gemini, NVIDIA, OpenRouter, or DeepSeek, or set
 the HTTP(S) server address for Ollama, including a reverse-proxy path prefix

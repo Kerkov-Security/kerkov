@@ -131,6 +131,7 @@ its dialog.
 | `ctrl+x a` | Activity drawer: agents and processes |
 | `ctrl+x l` / `ctrl+x o` | Ledger browser / full tool output |
 | `ctrl+x y` / `ctrl+x c` | Copy last response / copy tool output |
+| `ctrl+x e` | Reasoning effort picker |
 | `ctrl+x t` | Theme |
 | `pageup` `pagedown` `end` | Scroll the transcript; jump to latest |
 
