@@ -15,6 +15,7 @@ from kerkov.core.config_manager import USER_SETTINGS_FILE_ENV_VAR
 from kerkov.core.session.reasoning_effort_manager import ReasoningEffortManager
 from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.deepseek_provider import DeepSeekProvider
 from kerkov.providers.effort_command import run_effort_command
 
 
@@ -73,6 +74,16 @@ def test_no_argument_reports_without_saving(settings_path):
     assert "m-1 is sent medium." in reply.detail
     assert not reply.changed
     assert not settings_path.exists()
+
+
+@pytest.mark.parametrize("argument", [None, "high"])
+def test_deepseek_preview_explains_when_history_disables_thinking(argument):
+    provider = DeepSeekProvider("key", "https://api.deepseek.com", "deepseek-flash")
+    detail = _run(provider, argument).detail
+    assert (
+        "sent high unless tools are enabled and a prior reply lacks reasoning" in detail
+    )
+    assert "disables thinking and omits effort" in detail
 
 
 @pytest.mark.parametrize(

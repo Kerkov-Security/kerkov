@@ -19,6 +19,12 @@ class DeepSeekProvider(OpenAICompatibleProvider):
     async def _supported_reasoning_efforts(self) -> Collection[ReasoningEffort]:
         return (ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX)
 
+    def describe_reasoning_effort(self, resolved: ReasoningEffort) -> str:
+        return (
+            f"{resolved.value} unless tools are enabled and a prior reply lacks "
+            "reasoning. In that case, Kerkov disables thinking and omits effort"
+        )
+
     def _adjust_payload(self, payload: Dict[str, Any]) -> None:
         if "tools" not in payload:
             return
