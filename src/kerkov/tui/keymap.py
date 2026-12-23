@@ -11,10 +11,18 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Optional
+from typing import (
+    TYPE_CHECKING,
+    AbstractSet,
+    Any,
+    Callable,
+    Iterable,
+    Iterator,
+    Optional,
+)
 
 from textual.binding import Binding, BindingsMap, Keymap
-from textual.keys import format_key
+from textual.keys import _character_to_key, format_key
 
 if TYPE_CHECKING:
     from textual.app import App
@@ -129,7 +137,7 @@ def key_hint(app: "App[Any]", command_id: str) -> str:
     leader_map: Optional[LeaderMap] = getattr(app, "leader_map", None)
     leader = direct.get(LEADER_COMMAND_ID)
     if leader and leader_map and (suffix := leader_map.key_for(command_id)):
-        return f"{leader[0]} {suffix}"
+        return f"{leader[0]} {format_key(suffix)}"
     return ""
 
 
@@ -162,8 +170,14 @@ def parse_key_overrides(raw: Optional[str], registry: CommandRegistry) -> KeyOve
         return overrides
 
     for command_id, value in data.items():
+        if not command_id.isprintable():
+            overrides.errors.append(f"Invalid command id {command_id!a}.")
+            continue
         if not isinstance(value, str) or not value.strip():
             overrides.errors.append(f"{command_id}: key must be a non-empty string.")
+            continue
+        if not value.isprintable():
+            overrides.errors.append(f"{command_id}: use a printable key or key name.")
             continue
         key = value.strip()
         if command_id == LEADER_COMMAND_ID:
@@ -184,6 +198,11 @@ def parse_key_overrides(raw: Optional[str], registry: CommandRegistry) -> KeyOve
             if leader_key in ("esc", "escape"):
                 overrides.errors.append(f"{command_id}: escape closes the leader menu.")
                 continue
+            if ("," in leader_key and leader_key != ",") or len(leader_key.split()) > 1:
+                overrides.errors.append(
+                    f"{command_id}: expected one key after <leader>."
+                )
+                continue
             overrides.leader[command_id] = leader_key
         elif command.key is None:
             overrides.errors.append(
@@ -195,35 +214,52 @@ def parse_key_overrides(raw: Optional[str], registry: CommandRegistry) -> KeyOve
     return overrides
 
 
+def _leader_key(key: str) -> str:
+    """Use Textual's event name so '?' and 'question_mark' share one binding."""
+    return _character_to_key(key) if len(key) == 1 else key
+
+
 class LeaderMap:
     """Keys accepted after the leader chord, defaults plus overrides."""
 
     def __init__(
-        self, registry: CommandRegistry, overrides: Optional[dict[str, str]] = None
+        self,
+        registry: CommandRegistry,
+        overrides: Optional[dict[str, str]] = None,
+        *,
+        priority_keys: AbstractSet[str] = frozenset(),
     ) -> None:
         self._registry = registry
         self.errors: list[str] = []
         custom: dict[str, list[str]] = {}
         for command_id, key in (overrides or {}).items():
             if registry.get(command_id) is not None:
-                custom.setdefault(key, []).append(command_id)
+                custom.setdefault(_leader_key(key), []).append(command_id)
 
         self._by_key: dict[str, str] = {}
         for key, commands in custom.items():
-            if len(commands) == 1:
+            label = format_key(key)
+            if key in priority_keys:
+                self.errors.append(
+                    f"{', '.join(commands)}: {label} is already a global shortcut. "
+                    "Choose a different key after <leader>."
+                )
+            elif len(commands) == 1:
                 self._by_key[key] = commands[0]
             else:
                 self.errors.append(
-                    f"<leader> {key} disabled. Assigned to {', '.join(commands)}."
+                    f"<leader> {label} disabled. Assigned to {', '.join(commands)}."
                 )
 
         # A conflicting chord must never fall through to its default (e.g. Quit).
         rebound = set(self._by_key.values())
         for command in registry:
-            default = command.leader_key
+            if command.leader_key is None:
+                continue
+            default = _leader_key(command.leader_key)
             if (
-                default is not None
-                and default not in custom
+                default not in custom
+                and default not in priority_keys
                 and command.id not in rebound
             ):
                 self._by_key[default] = command.id
