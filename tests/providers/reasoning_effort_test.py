@@ -118,6 +118,42 @@ def test_anthropic_omits_the_field(supported, effort) -> None:
     assert "output_config" not in _anthropic_sent(provider)[0]
 
 
+@pytest.mark.parametrize("use_sdk", [True, False], ids=["sdk", "raw-capabilities"])
+@pytest.mark.parametrize("supported", [True, False])
+def test_anthropic_reads_effort_from_models_api(use_sdk: bool, supported: bool) -> None:
+    provider = _create_mock_anthropic()
+    effort = {level.value: {"supported": supported} for level in LEVELS}
+    model = {
+        "id": provider.model,
+        "type": "model",
+        "created_at": "2026-01-01T00:00:00Z",
+        "display_name": "Test",
+        "capabilities": {"effort": {"supported": supported, **effort}},
+    }
+
+    async def run() -> None:
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, json=model))
+        async with anthropic.AsyncAnthropic(
+            api_key="test-key", http_client=httpx.AsyncClient(transport=transport)
+        ) as client:
+            if use_sdk:
+                provider.client.models = client.models
+            else:
+                # SDK 0.77 preserves capabilities as untyped JSON.
+                provider.client.models.retrieve.return_value = types.SimpleNamespace(
+                    **model
+                )
+            await provider.complete(HELLO, reasoning_effort=MAX)
+
+    asyncio.run(run())
+
+    (sent,) = _anthropic_sent(provider)
+    if supported:
+        assert sent["output_config"] == {"effort": "max"}
+    else:
+        assert "output_config" not in sent
+
+
 def test_anthropic_looks_capabilities_up_once_with_the_token_limits() -> None:
     provider = _create_mock_anthropic(outcomes=[None, None])
 

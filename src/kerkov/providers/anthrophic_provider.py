@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
 import anthropic
@@ -47,17 +48,24 @@ def _is_effort_rejection(error: Exception) -> bool:
     return isinstance(error, anthropic.BadRequestError) and "effort" in str(error)
 
 
+def _model_field(value: Any, name: str) -> Any:
+    """Older SDKs preserve untyped Models API fields as dictionaries."""
+    if isinstance(value, Mapping):
+        return value.get(name)
+    return getattr(value, name, None)
+
+
 def _efforts_from_capabilities(
     capabilities: Any,
 ) -> Optional[Tuple[ReasoningEffort, ...]]:
     """Levels the Models API lists for a model, or None if it lists nothing."""
-    effort = getattr(capabilities, "effort", None)
-    if getattr(effort, "supported", None) is False:
+    effort = _model_field(capabilities, "effort")
+    if _model_field(effort, "supported") is False:
         return ()
     levels = tuple(
         level
         for level in ReasoningEffort
-        if getattr(getattr(effort, level.value, None), "supported", None) is True
+        if _model_field(_model_field(effort, level.value), "supported") is True
     )
     return levels or None
 
@@ -454,10 +462,10 @@ class AnthropicProvider(BaseLLMProvider):
         efforts: Optional[Tuple[ReasoningEffort, ...]] = None
         try:
             model_info = await self.client.models.retrieve(model_id=self.model)
-            window = getattr(model_info, "max_input_tokens", None)
-            max_output = getattr(model_info, "max_tokens", None)
+            window = _model_field(model_info, "max_input_tokens")
+            max_output = _model_field(model_info, "max_tokens")
             efforts = _efforts_from_capabilities(
-                getattr(model_info, "capabilities", None)
+                _model_field(model_info, "capabilities")
             )
         except Exception as e:
             self.logger.warning(f"Failed to retrieve model token limits: {e}")
