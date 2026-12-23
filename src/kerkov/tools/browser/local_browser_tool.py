@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import ipaddress
+import socket
 from typing import Any, Dict, List, Mapping, Optional
 
 from kerkov.core.approval_scope import (
@@ -105,9 +107,13 @@ class LocalBrowserNavigateTool(LocalBrowserTool):
             return error
         # Going to `chrome://` moves the operator's tab there and then loses it.
         try:
-            split_approval_url(str((toolParams.model_extra or {})["url"]))
+            parts = split_approval_url(str((toolParams.model_extra or {})["url"]))
         except ValueError:
             return "url: only http and https pages can be opened"
+        # Kerkov's own web console may be open in this browser, where a page
+        # could steer the assistant into approving its own calls.
+        if _is_this_computer(parts.hostname or ""):
+            return "url: addresses on this computer need the isolated `browser`"
         return None
 
 
@@ -146,6 +152,21 @@ def build_local_browser_tools(
         for name, tool_class in sorted(_TOOL_CLASSES.items())
         if name in offered
     ]
+
+
+def _is_this_computer(host: str) -> bool:
+    name = host.rstrip(".").lower()
+    if name == "localhost" or name.endswith(".localhost"):
+        return True
+    try:
+        # Browsers also accept short and numeric forms such as `127.1`.
+        address = ipaddress.ip_address(
+            name if ":" in name else socket.inet_ntoa(socket.inet_aton(name))
+        )
+    except (OSError, ValueError):
+        return False
+    mapped = getattr(address, "ipv4_mapped", None) or address
+    return mapped.is_loopback or mapped.is_unspecified
 
 
 def _narrowed_schema(name: str, schema: Dict[str, Any]) -> Dict[str, Any]:

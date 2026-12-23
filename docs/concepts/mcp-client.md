@@ -324,7 +324,8 @@ drop or change it.
   name says: `filename` writes files, `submit` and `slowly` can press Enter, and
   a new tab's `url` would skip the per-site navigation approval. Element
   references change on every page, so a saved click or typing rule covers the
-  whole tool.
+  whole tool. Navigation refuses loopback addresses: Kerkov's own web console may
+  be open in the same browser, where the assistant could approve its own calls.
 - **Page content.** `--no-webmcp` stops a page registering tools of its own, and
   `--snapshot-mode none` stops the server writing a snapshot file after each
   action.

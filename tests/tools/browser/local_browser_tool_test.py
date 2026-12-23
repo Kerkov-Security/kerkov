@@ -107,6 +107,14 @@ def test_script_tools_are_never_offered() -> None:
         ("navigate", {"url": "file:///etc/passwd"}),
         ("navigate", {"url": "javascript:alert(1)"}),
         ("navigate", {}),
+        # Kerkov's own console may be open in the operator's browser.
+        ("navigate", {"url": "http://localhost:8000/"}),
+        ("navigate", {"url": "http://console.localhost./"}),
+        ("navigate", {"url": "http://127.1:8000/"}),
+        ("navigate", {"url": "http://2130706433/"}),
+        ("navigate", {"url": "http://0.0.0.0/"}),
+        ("navigate", {"url": "http://[::1]/"}),
+        ("navigate", {"url": "http://[::ffff:127.0.0.1]/"}),
     ],
 )
 def test_calls_outside_the_narrowed_tools_never_reach_the_browser(name, params) -> None:
@@ -115,6 +123,13 @@ def test_calls_outside_the_narrowed_tools_never_reach_the_browser(name, params) 
     result = asyncio.run(_tools(calls)[name].execute(params))
 
     assert not result.success and calls == []
+
+
+@pytest.mark.parametrize("host", ["ctf.example", "10.10.10.5", "localhost.example"])
+def test_other_hosts_can_be_opened(host: str) -> None:
+    result = asyncio.run(_tools()["navigate"].execute({"url": f"http://{host}/"}))
+
+    assert result.success
 
 
 def test_a_silent_success_tells_the_model_to_look() -> None:
