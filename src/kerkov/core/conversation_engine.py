@@ -83,8 +83,10 @@ from kerkov.core.tool_output import summarize_parameters as _summarize_parameter
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import (
     BaseLLMProvider,
+    FailureReason,
     conversation_scope,
     describe_provider_failure,
+    failure_reason,
     provider_name,
 )
 from kerkov.tools.base_tool import BaseTool, ToolResult
@@ -881,6 +883,7 @@ class LoopSession:
     # record one per turn. Neither changes the context-size token tracker.
     record_outcome: bool = True
     outcome: Optional[str] = field(default=None, init=False)
+    failure_reason: Optional[FailureReason] = field(default=None, init=False)
     iterations: int = 0
     context_only: bool = False
 
@@ -899,6 +902,7 @@ class ConversationEngine:
         last_response: Optional[LLMResponse] = None
         started = time.monotonic()
         outcome = "failed"
+        session.failure_reason = None
         session.iterations = 0
         finished = False
         tracker = session.token_tracker
@@ -1024,6 +1028,9 @@ class ConversationEngine:
         except asyncio.CancelledError:
             outcome = "cancelled"
             raise
+        except Exception as exc:
+            session.failure_reason = failure_reason(exc)
+            raise
         finally:
             session.outcome = outcome
             if session.record_outcome and session.engagement_store is not None:
@@ -1031,6 +1038,7 @@ class ConversationEngine:
                     status=outcome,
                     elapsed_seconds=time.monotonic() - started,
                     iterations=session.iterations,
+                    failure_reason=session.failure_reason,
                 )
             # A failed request or a late completion discarded by Stop can
             # change the session total without delivering a response above.
@@ -1136,6 +1144,7 @@ class ConversationEngine:
         recorded_provider = provider_name(provider)
         response = None
         status = "failed"
+        reason = None
         try:
             with conversation_scope(
                 session.engagement_store.recorded_id, purpose=purpose
@@ -1146,6 +1155,9 @@ class ConversationEngine:
         except (asyncio.CancelledError, InterruptedByUser):
             status = "cancelled"
             raise
+        except Exception as exc:
+            reason = failure_reason(exc)
+            raise
         finally:
             if session.engagement_store is not None:
                 session.engagement_store.record_model_call(
@@ -1155,6 +1167,7 @@ class ConversationEngine:
                     elapsed_seconds=time.monotonic() - started,
                     status=status,
                     purpose=purpose,
+                    failure_reason=reason,
                 )
 
     async def _handle_tool_calls(
