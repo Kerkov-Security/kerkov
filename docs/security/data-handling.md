@@ -75,8 +75,9 @@ share the result. The request goes to
 `https://api.github.com/repos/Kerkov-Security/kerkov/releases/latest`.
 The request respects HTTPS proxy settings. GitHub sees the connecting IP
 address. Kerkov sends GitHub no credentials, installed version or engagement
-data. The notice shows an upgrade command. Kerkov never
-downloads or installs an update automatically.
+data. The notice shows how to upgrade. Kerkov never downloads or installs an
+update automatically; [`kerkov update`](../reference/cli.md#kerkov-update) does
+so when you run it, even with `UPDATE_CHECK=false`.
 
 To prevent this request, set `UPDATE_CHECK=false` in the process environment
 before starting Kerkov. Source checkouts, `--message` and piped runs skip it.

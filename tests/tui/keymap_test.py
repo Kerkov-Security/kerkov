@@ -91,6 +91,28 @@ class KeyOverridesTest(unittest.TestCase):
             overrides = parse_key_overrides(raw, _create_mock_registry())
             self.assertEqual(len(overrides.errors), 1)
 
+    def test_nonprintable_keys_leave_defaults_and_valid_overrides_intact(self) -> None:
+        registry = _create_mock_registry()
+        for key in (r"<leader> \u0001", r"<leader> \ud800", r"f1,\u0000", r"\udfff"):
+            with self.subTest(key=key):
+                overrides = parse_key_overrides(
+                    '{"help.show":"' + key + '","sidebar.toggle":"<leader> s"}',
+                    registry,
+                )
+                self.assertEqual(len(overrides.errors), 1)
+                self.assertIn("help.show", overrides.errors[0])
+                self.assertTrue(overrides.errors[0].isprintable())
+                self.assertEqual(overrides.direct, {})
+                self.assertEqual(overrides.leader, {"sidebar.toggle": "s"})
+                leader = LeaderMap(registry, overrides.leader)
+                self.assertEqual(leader.key_for("help.show"), "h")
+
+    def test_invalid_command_ids_are_escaped_in_warnings(self) -> None:
+        overrides = parse_key_overrides(r'{"\udfff":"f2"}', _create_mock_registry())
+        self.assertEqual(len(overrides.errors), 1)
+        self.assertIn(r"\udfff", overrides.errors[0])
+        self.assertTrue(overrides.errors[0].isprintable())
+
     def test_escape_stays_available_to_close_the_leader_menu(self) -> None:
         registry = _create_mock_registry()
         overrides = parse_key_overrides('{"help.show":"<leader> escape"}', registry)
@@ -99,8 +121,30 @@ class KeyOverridesTest(unittest.TestCase):
             LeaderMap(registry, overrides.leader).key_for("help.show"), "h"
         )
 
+    def test_leader_takes_one_key_even_when_the_key_is_a_comma(self) -> None:
+        registry = _create_mock_registry()
+        overrides = parse_key_overrides(
+            '{"sidebar.toggle":"<leader> ,", "help.show":"<leader> f2, f3"}',
+            registry,
+        )
+        self.assertEqual(len(overrides.errors), 1)
+        leader = LeaderMap(registry, overrides.leader)
+        self.assertEqual(leader.resolve("comma").id, "sidebar.toggle")
+        self.assertEqual(leader.key_for("help.show"), "h")
+
 
 class LeaderMapTest(unittest.TestCase):
+    def test_punctuation_and_its_event_name_conflict(self) -> None:
+        leader = LeaderMap(
+            _create_mock_registry(),
+            {"help.show": "?", "sidebar.toggle": "question_mark"},
+        )
+        self.assertEqual(len(leader.errors), 1)
+        self.assertIn("<leader> ?", leader.errors[0])
+        self.assertIsNone(leader.resolve("question_mark"))
+        self.assertEqual(leader.key_for("help.show"), "h")
+        self.assertEqual(leader.key_for("sidebar.toggle"), "b")
+
     def test_defaults_and_overrides_resolve(self):
         registry = _create_mock_registry()
         leader = LeaderMap(registry, {"sidebar.toggle": "s"})

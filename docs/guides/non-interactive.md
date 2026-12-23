@@ -32,11 +32,29 @@ EOF
 
 ## Exit status
 
-For both `--message` and piped input, Kerkov exits with `0` when all requested
-turns complete. It exits with `1` if a prompt has no provider, a request fails,
-or a turn ends without completing, for example when the model returns no
-answer or reaches the iteration limit. A read-only agent transcript also
-cannot accept a prompt.
+For both `--message` and piped input:
+
+| Status | Meaning |
+| --- | --- |
+| `0` | All requested turns completed. |
+| `1` | A turn failed or did not complete, for any reason other than a policy refusal. |
+| `2` | The command-line arguments are invalid. |
+| `3` | OpenAI's cyber policy refused a prompt, and nothing else failed. |
+
+Status `1` covers a prompt with no provider, a failed request, and a turn that
+ends without an answer or reaches the iteration limit. It also covers a prompt
+sent to a read-only agent transcript, and setup problems such as a failed
+sign-in, an unavailable model or an account without
+[Daybreak](providers.md) access.
+
+Status `3` comes from the **codex** provider's `cyber_policy` error, whatever
+the Daybreak setting. If a run has both a refusal and another failure, it exits
+with `1`. To get a separate result for each prompt, run one prompt per process.
+
+Failed `model_call` and `run_outcome` events in
+`~/.kerkov/engagements/usage/<engagement-id>.jsonl` also carry a
+`failure_reason`: `policy_refusal`, `access` for a Daybreak or safeguard access
+problem, or `null` for other failures.
 
 Kerkov continues through later inputs in order. A later success or `/q`
 preserves an earlier failure. Local commands such as `/help` can run without

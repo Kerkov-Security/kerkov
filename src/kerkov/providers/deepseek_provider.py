@@ -6,6 +6,7 @@ import httpx
 
 from kerkov.models.basic_models import Message
 from kerkov.models.reasoning_effort import ReasoningEffort
+from kerkov.providers.base_provider import ProviderAPIError
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 
 
@@ -61,8 +62,10 @@ class DeepSeekProvider(OpenAICompatibleProvider):
     @classmethod
     def _raise_for_status(cls, response: httpx.Response) -> None:
         if response.status_code == 402:
-            raise ValueError(
+            raise ProviderAPIError(
                 "DeepSeek API error 402: Insufficient balance. "
-                "Please top up your DeepSeek account."
+                "Please top up your DeepSeek account.",
+                status_code=402,
+                quotes_provider=False,
             )
         super()._raise_for_status(response)

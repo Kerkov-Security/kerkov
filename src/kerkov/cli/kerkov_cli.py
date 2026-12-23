@@ -6,6 +6,7 @@ Interactive CLI for Kerkov
 
 import asyncio
 import sys
+import traceback
 from functools import cached_property
 from html import escape as escape_html
 from pathlib import Path
@@ -73,7 +74,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
 )
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
 from kerkov.core.labs import ManagedLabs
-from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.logging.logger_factory import get_logger, session_log_path
 from kerkov.core.mcp.config import resolve_config_path
 from kerkov.core.mcp.elicitation import answered_by
 from kerkov.core.mcp.manager import McpManager
@@ -100,7 +101,18 @@ from kerkov.core.session.verbosity_prompts import (
     apply_verbosity_to_system_prompt,
 )
 from kerkov.models.basic_models import LLMResponse, Message
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import (
+    BaseLLMProvider,
+    ContextOverflowError,
+    FailureReason,
+    IncompleteStreamError,
+    ProviderAPIError,
+    describe_provider_failure,
+)
+from kerkov.providers.codex.provider import (
+    CodexModelNotAvailableError,
+    CodexResponseError,
+)
 from kerkov.routing.measurement import load_token_snapshot
 from kerkov.tools.base_tool import BaseTool
 from kerkov.tools.http_profile_loader import load_http_profiles
@@ -113,6 +125,20 @@ from kerkov.tools.tool_suite import ToolSuite, disabled_tools
 console = Console()
 
 logger = get_logger("KerkovCLI")
+
+# One-shot exit statuses; argparse already uses 2 for invalid arguments.
+EXIT_FAILURE = 1
+EXIT_POLICY_REFUSAL = 3
+
+# Failures the provider reported: their message says what went wrong, and a
+# traceback into Kerkov would only bury it.
+_PROVIDER_FAILURES = (
+    ProviderAPIError,
+    ContextOverflowError,
+    IncompleteStreamError,
+    CodexResponseError,
+    CodexModelNotAvailableError,
+)
 
 NON_INTERACTIVE_EXECUTION_PROMPT = """
 NON-INTERACTIVE EXECUTION MODE:
@@ -130,7 +156,7 @@ class KerkovCLI(ProviderSetupExtension):
     # A `--message` one-shot has no follow-up turn, so a plan-only answer gets
     # one nudge to act; workflow turns also carry transient prompts but don't.
     _non_interactive: bool = False
-    _one_shot_failed: bool = False
+    _one_shot_status: int = 0
     # How the operator opens the agent list; front ends name their own key.
     AGENTS_VIEW_HINT = "Ctrl-O to view"
 
@@ -727,26 +753,39 @@ class KerkovCLI(ProviderSetupExtension):
 
     async def run_non_interactive(
         self, inputs: List[str], *, show_welcome: bool = False
-    ) -> bool:
-        """Process all inputs in order and report whether every turn completed."""
+    ) -> int:
+        """Process all inputs in order and return the run's exit status."""
         if show_welcome:
             self._display_welcome()
 
         self.tool_approval_helper.non_interactive_auto_approve = True
         self._non_interactive = True
-        self._one_shot_failed = False
+        self._one_shot_status = 0
         self._transient_system_prompts.append(NON_INTERACTIVE_EXECUTION_PROMPT)
         try:
             for raw_input in inputs:
                 user_message = InputParser.parse_for_message_type(raw_input)
                 await self._execute_user_message_safely(user_message)
             await self._settle_agents_non_interactive()
-            return not self._one_shot_failed
+            return self._one_shot_status
         finally:
             self.tool_approval_helper.non_interactive_auto_approve = False
             self._non_interactive = False
             if self._transient_system_prompts:
                 self._transient_system_prompts.pop()
+
+    def _record_one_shot_failure(self, reason: Optional[FailureReason] = None) -> None:
+        """Fold a failure into the exit status; mixed causes exit `EXIT_FAILURE`."""
+        if not self._non_interactive:
+            return
+        status = (
+            EXIT_POLICY_REFUSAL
+            if reason is FailureReason.POLICY_REFUSAL
+            else EXIT_FAILURE
+        )
+        if self._one_shot_status not in (0, status):
+            status = EXIT_FAILURE
+        self._one_shot_status = status
 
     async def _settle_agents_non_interactive(self) -> None:
         """Let detached agents finish before a one-shot invocation exits.
@@ -777,8 +816,7 @@ class KerkovCLI(ProviderSetupExtension):
         try:
             await user_message.execute(self)
         except Exception as exc:
-            if self._non_interactive:
-                self._one_shot_failed = True
+            self._record_one_shot_failure()
             error_type = type(exc).__name__
             logger.error(
                 "Unhandled CLI message failure (type=%s, message_type=%s)",
@@ -1067,8 +1105,7 @@ Type `/help` for commands · `/q` to exit
         """Whether a provider can take a turn, explaining how to pick one if not."""
         if self.provder_manager.provider:
             return True
-        if self._non_interactive:
-            self._one_shot_failed = True
+        self._record_one_shot_failure()
         self.console.print(
             "[bold yellow]No provider is currently initialized.[/bold yellow]",
         )
@@ -1148,28 +1185,34 @@ Type `/help` for commands · `/q` to exit
             try:
                 last_response = await self.engine.run_loop(session)
             except Exception as e:
-                logger.error(f"Exception in KerkovCLI turn: {e}")
-                # Through the sink, not the console: a turn that fails while the
-                # user is attached to an agent must not jump the buffer either.
-                self.output_sink.error(f"Error: {escape(str(e))}")
-                from kerkov.providers.codex import (
-                    CodexAccessError,
-                    CodexModelNotAvailableError,
-                )
-
-                if isinstance(e, (CodexAccessError, CodexModelNotAvailableError)):
-                    return
-                import traceback
-
-                self.output_sink.info(escape(traceback.format_exc()))
+                self._report_turn_error(e)
             finally:
                 await self._stop_switcher_watch()
                 self.input_manager.release_raw_mode()
                 self._compaction_warning_shown = session.compaction_warning_shown
                 if self._non_interactive and session.outcome != "completed":
-                    self._one_shot_failed = True
+                    self._record_one_shot_failure(session.failure_reason)
 
         self._announce_turn_end(last_response)
+
+    def _report_turn_error(self, error: Exception) -> None:
+        """Show why a turn failed, keeping the traceback in the session log."""
+        expected = isinstance(error, _PROVIDER_FAILURES)
+        if expected:
+            logger.warning(f"Provider failure in KerkovCLI turn: {error}")
+        else:
+            logger.exception(f"Exception in KerkovCLI turn: {error}")
+        # Through the sink, not the console: a turn that fails while the user is
+        # attached to an agent must not jump the buffer either.
+        self.output_sink.error(f"Error: {escape(describe_provider_failure(error))}")
+        log_path = session_log_path()
+        if self.config.log_level == "DEBUG":
+            trace = "".join(traceback.format_exception(error))
+            self.output_sink.info(escape(trace))
+        elif not expected and log_path:
+            self.output_sink.info(
+                f"The traceback is in the session log: {escape(log_path)}"
+            )
 
     def _announce_turn_end(self, last_response: Optional[LLMResponse]) -> None:
         """Surface a turn that ended with no visible text, or left agents running."""
@@ -1349,4 +1392,4 @@ Type `/help` for commands · `/q` to exit
 
     def quit(self) -> None:
         self.print_resume_command()
-        sys.exit(1 if self._non_interactive and self._one_shot_failed else 0)
+        sys.exit(self._one_shot_status if self._non_interactive else 0)

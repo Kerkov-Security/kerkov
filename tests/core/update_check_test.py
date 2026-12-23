@@ -131,9 +131,7 @@ def test_concurrent_checks_share_a_claim_but_cancellation_allows_retry(
             await asyncio.Event().wait()
             raise AssertionError("unreachable")
 
-        with patch.object(
-            update_check, "_latest_release", side_effect=offline
-        ) as fetch:
+        with patch.object(update_check, "latest_release", side_effect=offline) as fetch:
             task = update_check.start_update_check(True, messages.append)
             assert task is not None
             await asyncio.wait_for(started.wait(), timeout=2)
@@ -194,13 +192,34 @@ def test_environment_can_disable_update_checks(monkeypatch, tmp_path: Path) -> N
 def test_upgrade_command_matches_the_installer_and_keeps_web(
     platform: str, web: bool, installed: MagicMock
 ) -> None:
+    update_check.metadata.distribution("kerkov").read_text.side_effect = {}.get
     with (
         patch.object(update_check.sys, "platform", platform),
         patch.object(update_check, "web_dependencies_available", return_value=web),
     ):
-        command = update_check._upgrade_command("1.0.0")
+        command = update_check.manual_upgrade_instructions("1.0.0")
     assert ("install.ps1" if platform == "win32" else "install.sh") in command
     assert ("--web" in command) is web
+
+
+def test_notice_names_both_versions_and_the_update_command(
+    installed: MagicMock,
+) -> None:
+    with patch.object(update_check, "plan_update", return_value=MagicMock()):
+        assert _notices() == [
+            "Kerkov 0.10.0 is available (you have 0.9.0). Exit and run: kerkov update"
+        ]
+
+
+def test_notice_keeps_the_manual_command_when_kerkov_cannot_update(
+    installed: MagicMock,
+) -> None:
+    with patch.object(update_check, "plan_update", return_value=None):
+        (notice,) = _notices()
+    assert "kerkov update" not in notice
+    assert "original uv tool install" in notice
+    assert "same options and directories" in notice
+    assert "kerkov-0.10.0-py3-none-any.whl" in notice
 
 
 def test_manual_wheel_upgrade_targets_the_new_version(installed: MagicMock) -> None:
@@ -208,7 +227,7 @@ def test_manual_wheel_upgrade_targets_the_new_version(installed: MagicMock) -> N
         "INSTALLER": "pip"
     }.get
     with patch.object(update_check, "web_dependencies_available", return_value=True):
-        command = update_check._upgrade_command("1.0.0")
+        command = update_check.manual_upgrade_instructions("1.0.0")
     assert 'pip install --upgrade "kerkov[web] @ ' in command
     assert command.endswith('/v1.0.0/kerkov-1.0.0-py3-none-any.whl"')
 
@@ -218,4 +237,4 @@ def test_uv_git_install_stays_on_its_existing_source(installed: MagicMock) -> No
         "INSTALLER": "uv",
         "direct_url.json": '{"vcs_info":{"vcs":"git","commit_id":"abc123"}}',
     }.get
-    assert update_check._upgrade_command("1.0.0") == "uv tool upgrade kerkov"
+    assert "uv tool upgrade kerkov" in update_check.manual_upgrade_instructions("1.0.0")

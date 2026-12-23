@@ -74,8 +74,13 @@ from kerkov.core.update_check import start_update_check
 from kerkov.core.workflows.compliance import ComplianceRun
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_notice
 from kerkov.models.basic_models import Message, ToolCall
-from kerkov.providers.base_provider import BaseLLMProvider, ContextOverflowError
-from kerkov.providers.codex.provider import CodexResponseError
+from kerkov.providers.base_provider import (
+    BaseLLMProvider,
+    ContextOverflowError,
+    IncompleteStreamError,
+    ProviderAPIError,
+    describe_provider_failure,
+)
 from kerkov.providers.daybreak_command import run_daybreak_command
 from kerkov.providers.effort_command import run_effort_command
 from kerkov.providers.labels import active_provider_label
@@ -564,13 +569,19 @@ class WebKerkovSession:
                 )
             except InterruptedByUser:
                 event_bus.emit("log.info", {"message": "Run stopped by user"})
-            except CodexResponseError as exc:
-                event_bus.emit("provider.error", {"detail": str(exc)})
-            except ContextOverflowError as exc:
+            except (
+                ContextOverflowError,
+                IncompleteStreamError,
+                ProviderAPIError,
+            ) as exc:
+                logger.warning(f"Provider failure in web turn: {exc}")
+                # The provider's own text can echo request content, so the
+                # browser gets Kerkov's description and the log keeps the rest.
+                detail = describe_provider_failure(exc, quote_provider=False)
                 if run is not None:
                     run.failed = True
-                    run.record["detail"] = str(exc)
-                event_bus.emit("provider.error", {"detail": str(exc)})
+                    run.record["detail"] = detail
+                event_bus.emit("provider.error", {"detail": detail})
             except Exception as exc:
                 if run is not None:
                     run.failed = True

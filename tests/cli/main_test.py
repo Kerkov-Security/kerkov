@@ -18,6 +18,8 @@ from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session.modes import ModeType
 from kerkov.models.basic_models import LLMResponse
+from kerkov.providers.base_provider import FailureReason
+from kerkov.providers.codex import CodexAccessError, CodexModelNotAvailableError
 
 
 def _create_mock_cli() -> MagicMock:
@@ -158,7 +160,7 @@ class MainTest(unittest.TestCase):
 
     def test_run_cli_stops_processes_after_a_one_shot_message(self):
         cli = _create_mock_cli()
-        cli.run_non_interactive = AsyncMock()
+        cli.run_non_interactive = AsyncMock(return_value=0)
 
         with patch("kerkov.core.update_check.start_update_check") as check:
             asyncio.run(main._run_cli(cli, non_interactive_inputs=["scan target"]))
@@ -599,6 +601,36 @@ class OneShotStatusTest(unittest.TestCase):
         self.assertEqual(self.cli._transient_system_prompts, [])
         self.cli.shutdown_processes.assert_awaited_once()
         self.cli.shutdown_mcp.assert_awaited_once()
+
+    def _exit_status(self, failures: list[Exception]) -> object:
+        self.provider.complete.side_effect = [*failures, self.answer]
+        messages = [arg for _ in range(len(failures) + 1) for arg in ("--message", "x")]
+        with self.assertRaises(SystemExit) as caught:
+            self._run(*messages)
+        return caught.exception.code
+
+    def test_policy_refusals_have_their_own_exit_status(self) -> None:
+        refusal = CodexAccessError("blocked", reason=FailureReason.POLICY_REFUSAL)
+        access = CodexAccessError("Daybreak is not enabled")
+        for failures, expected in (
+            ([refusal], 3),
+            ([refusal, refusal], 3),
+            ([access], 1),
+            ([CodexModelNotAvailableError("test", [])], 1),
+            ([refusal, access], 1),
+            ([access, refusal], 1),
+            ([refusal, RuntimeError("offline")], 1),
+        ):
+            with self.subTest(failures=failures):
+                self.assertEqual(self._exit_status(failures), expected)
+
+    def test_quit_keeps_the_policy_refusal_status(self) -> None:
+        self.provider.complete.side_effect = CodexAccessError(
+            "blocked", reason=FailureReason.POLICY_REFUSAL
+        )
+        with self.assertRaises(SystemExit) as caught:
+            self._run(stdin="hello\n/q\n")
+        self.assertEqual(caught.exception.code, 3)
 
     def test_empty_answer_fails_piped_input(self) -> None:
         self.provider.complete.return_value = LLMResponse(model="test", content="")
