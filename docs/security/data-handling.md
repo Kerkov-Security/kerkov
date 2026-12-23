@@ -102,6 +102,8 @@ Kerkov also contacts the network when you use these features.
   forwarding is needed.
 - **Docker image pulls** happen the first time Kerkov manages OWASP ZAP or
   SearXNG.
+- **`/browser local`** downloads the pinned Playwright MCP server from npm the
+  first time. Your browser then loads whatever pages Kerkov opens in it.
 - **`kerkov setup opengrep`** downloads the OpenGrep release from GitHub (and
   verifies it against the SHA-256 digest in GitHub's release metadata).
 
