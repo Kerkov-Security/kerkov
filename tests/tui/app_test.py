@@ -540,6 +540,13 @@ class LeaderHintTest(unittest.TestCase):
 
         _run(_create_mock_app(), body)
 
+    def test_chords_take_priority_over_the_heading_in_short_terminals(self) -> None:
+        entries = [("a", "one"), ("b", "two"), ("c", "end")]
+        compact = leader_hint("ctrl+x", entries, width=13, height=2).plain
+        self.assertEqual(compact.splitlines(), ["a one   b two", "c end"])
+        roomy = leader_hint("ctrl+x", entries, width=13, height=3).plain
+        self.assertEqual(roomy, f"ctrl+x\n{compact}")
+
     def test_leader_columns_allow_for_wide_characters(self) -> None:
         entries = [("a", "打开"), ("b", "关闭")]
         hint = leader_hint("ctrl+x", entries, width=13)

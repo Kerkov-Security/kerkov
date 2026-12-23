@@ -17,16 +17,22 @@ LEADER_WIDTH_SHARE = 0.9
 LEADER_COLUMN_GAP = 3
 
 
-def leader_hint(leader: str, entries: list[tuple[str, str]], width: int) -> Text:
-    """The leader key, then every chord in as many columns as `width` holds."""
-    text = Text(leader, style="dim")
+def leader_hint(
+    leader: str, entries: list[tuple[str, str]], width: int, height: int | None = None
+) -> Text:
+    """Show every chord, including the leader heading when it fits."""
     if not entries:
-        return text
+        return Text(leader, style="dim")
     cell = max(cell_len(key) + 1 + cell_len(title) for key, title in entries)
     columns = max(1, (width + LEADER_COLUMN_GAP) // (cell + LEADER_COLUMN_GAP))
+    rows = (len(entries) + columns - 1) // columns
+    text = Text()
+    if height is None or rows < height:
+        text.append(leader, style="dim")
     for index, (key, title) in enumerate(entries):
         if index % columns == 0:
-            text.append("\n")
+            if text:
+                text.append("\n")
         else:
             text.append(" " * LEADER_COLUMN_GAP)
         text.append(key, style="bold")
@@ -71,7 +77,9 @@ class LeaderDialog(Dialog[str]):
         ]
         # Allow for the frame's left border and two cells of padding on each side.
         width = int(columns * LEADER_WIDTH_SHARE) - 5
-        return leader_hint(key_label(self._leader_key), entries, width)
+        return leader_hint(
+            key_label(self._leader_key), entries, width, self.app.size.height
+        )
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog-frame"):
