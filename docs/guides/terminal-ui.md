@@ -153,7 +153,9 @@ first leader key. Dialog controls such as `esc` to close stay the same.
 
 Use one key after `<leader>`. For example, `{"help.show": "<leader> ?"}`
 opens Help with `ctrl+x ?`. You can also write `question_mark` for `?`.
-Both spellings refer to the same key.
+Both spellings refer to the same key. Use names such as `tab` for control
+keys. Kerkov skips entries containing nonprinting characters and shows
+a startup warning.
 
 A custom leader shortcut takes precedence over a default. With
 `{"help.show": "<leader> b"}`, `ctrl+x b` opens Help and the sidebar loses

@@ -425,6 +425,15 @@ class KeysTest(unittest.TestCase):
         _run(app, body)
         self.assertIn("nope: no such command.", notify.call_args.args[0])
 
+    def test_bad_unicode_in_a_shortcut_does_not_prevent_startup(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            self.assertEqual(len(app._key_override_errors), 1)
+            await pilot.press("ctrl+x", "h")
+            self.assertIsInstance(app.screen, HelpDialog)
+
+        keys = r'{"help.show":"<leader> \ud800"}'
+        _run(_create_mock_app(key_overrides=keys), body)
+
     def test_shortcut_hints_follow_the_active_keys(self) -> None:
         overrides = (
             '{"palette.open":"f4", "help.show":"f2", "approval.cycle":"f6", '

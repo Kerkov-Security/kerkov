@@ -170,8 +170,14 @@ def parse_key_overrides(raw: Optional[str], registry: CommandRegistry) -> KeyOve
         return overrides
 
     for command_id, value in data.items():
+        if not command_id.isprintable():
+            overrides.errors.append(f"Invalid command id {command_id!a}.")
+            continue
         if not isinstance(value, str) or not value.strip():
             overrides.errors.append(f"{command_id}: key must be a non-empty string.")
+            continue
+        if not value.isprintable():
+            overrides.errors.append(f"{command_id}: use a printable key or key name.")
             continue
         key = value.strip()
         if command_id == LEADER_COMMAND_ID:
