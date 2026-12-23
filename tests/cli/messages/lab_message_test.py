@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from kerkov.cli.input_parser import InputParser
+from kerkov.core.browser.local_browser import LocalBrowser
 from kerkov.core.cancellable_task import EventInterrupt
 from kerkov.core.knowledge_base.models import LedgerSection
 from kerkov.core.lab_diagnostics import LabNetwork
@@ -250,6 +251,7 @@ def test_only_safe_errors_reach_the_terminal(cli):
 def test_conversation_switch_and_exit_close_session_forwards(cli, monkeypatch):
     cli.agent_attach = MagicMock()
     cli.mcp = None
+    cli.local_browser = LocalBrowser()
     cli.shutdown_agents = AsyncMock()
     cli.tools = []
     cli.agent_supervisor.discard_pending_reports.return_value = 0

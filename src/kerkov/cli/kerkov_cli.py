@@ -50,6 +50,8 @@ from kerkov.cli.provider_setup_extension import (
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.history_fit import measure_history_fit, saved_history_fits
+from kerkov.core.browser.local_browser import LocalBrowser
+from kerkov.core.browser.local_browser_command import BROWSER_DISCONNECTED
 from kerkov.core.config_manager import get_config
 from kerkov.core.conversation_engine import (
     ApprovalStrategy,
@@ -276,6 +278,7 @@ class KerkovCLI(ProviderSetupExtension):
                 on_warning=self._print_mcp_warning,
             )
         self._mcp_elicitor = CliElicitor(self)
+        self.local_browser = LocalBrowser()
         self.agent_attach = AgentAttachView(
             self.console, self.agent_supervisor, self.agent_focus, self.output_sink
         )
@@ -384,7 +387,7 @@ class KerkovCLI(ProviderSetupExtension):
         )
 
     def register_mcp_tools(self) -> None:
-        """Swap the advertised MCP tools; changes the cached prompt prefix once."""
+        """Swap the MCP and local browser tools; changes the cached prefix once."""
         mcp_tools = self.mcp.tools() if self.mcp is not None else []
         # Mutate the shared lists so future agents and nested delegates see the
         # same pool. Agents only receive a tool their profile names explicitly.
@@ -392,6 +395,17 @@ class KerkovCLI(ProviderSetupExtension):
             tools[:] = [
                 t for t in tools if not isinstance(t, McpServerTool)
             ] + mcp_tools
+        # Main assistant only: agents draw from `_master_tools`, and their
+        # whitelisted calls bypass approval.
+        self.tools.extend(self.local_browser.tools())
+
+    async def disconnect_local_browser(self) -> bool:
+        """Withdraw the local browser and its tools; the operator's tabs stay open."""
+        if not await self.local_browser.disconnect():
+            return False
+        self.register_mcp_tools()
+        self.console.print(f"[dim]{BROWSER_DISCONNECTED}[/dim]")
+        return True
 
     async def apply_mcp_tool_changes(self) -> None:
         """Re-register servers that changed their tools; only at a turn boundary."""
@@ -408,8 +422,11 @@ class KerkovCLI(ProviderSetupExtension):
 
     async def shutdown_mcp(self) -> None:
         """Close every MCP connection so no server process outlives Kerkov."""
-        if self.mcp is not None:
-            await self.mcp.close()
+        try:
+            await self.local_browser.disconnect()
+        finally:
+            if self.mcp is not None:
+                await self.mcp.close()
 
     @cached_property
     def labs(self) -> ManagedLabs:
@@ -609,6 +626,8 @@ class KerkovCLI(ProviderSetupExtension):
         if self.mcp is not None:
             # Connections persist across engagements; only in-flight work stops.
             self.mcp.cancel_inflight()
+        # The operator shared these tabs with the engagement being left.
+        await self.disconnect_local_browser()
         await self.labs.connections.close()
         await self.shutdown_agents()
         for tool in self.tools:
@@ -1167,6 +1186,7 @@ Type `/help` for commands · `/q` to exit
             transient_prompts=[
                 *self._transient_system_prompts,
                 *self.labs.connections.prompts(),
+                *self.local_browser.prompts({tool.name for tool in self.tools}),
                 *transient_prompts,
             ],
             retry_deferred_execution=self._non_interactive,

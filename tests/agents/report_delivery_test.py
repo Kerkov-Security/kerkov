@@ -23,6 +23,7 @@ from kerkov.agents.report_format import (
 )
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.agents_message import AgentReportWakeMessage
+from kerkov.core.browser.local_browser import LocalBrowser
 from kerkov.core.session.kernel import SessionKernel
 
 
@@ -81,6 +82,7 @@ def _create_mock_cli() -> KerkovCLI:
     )
     cli.tools = []
     cli.mcp = None
+    cli.local_browser = LocalBrowser()
     cli._mcp_elicitor = None
     cli.tool_approval_helper = MagicMock()
     cli.approval_mode_manager = MagicMock()
