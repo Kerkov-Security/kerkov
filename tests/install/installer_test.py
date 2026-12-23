@@ -1,6 +1,7 @@
 """Run the real shell installer against isolated command stubs; never download."""
 
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -124,6 +125,8 @@ def test_latest_release_install_and_default_no_download(installer):
     )
     assert "/auth" in result.stdout
     assert "export LLM_API_KEY" not in result.stdout
+    assert "Uninstall: uv tool uninstall kerkov\n" in result.stdout
+    assert "installed as a uv tool" in result.stdout
 
 
 def test_pinned_web_and_explicit_chromium(installer):
@@ -170,6 +173,23 @@ def test_bootstrap_uv_is_visible_and_has_no_profile_side_effects(installer):
     assert result.returncode == 0, result.stderr
     assert "Installing uv" in result.stdout
     assert any(call[-1] == "https://astral.sh/uv/install.sh" for call in calls)
+
+
+def test_bootstrapped_uv_uninstall_hint_uses_a_runnable_path(installer):
+    (installer.commands / "uv").unlink()
+    result, _ = installer("--no-modify-path", VERSION="0.1.0")
+    assert result.returncode == 0, result.stderr
+    hint = next(
+        line.removeprefix("Uninstall: ")
+        for line in result.stdout.splitlines()
+        if line.startswith("Uninstall: ")
+    )
+    assert shlex.split(hint) == [
+        str(installer.home / ".kerkov/bin/uv"),
+        "tool",
+        "uninstall",
+        "kerkov",
+    ]
 
 
 @pytest.mark.parametrize(

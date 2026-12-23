@@ -87,7 +87,7 @@ HELP
         printf 'Existing command: %s\n' "$old_command"
     fi
 
-    local uv_bin
+    local uv_bin uv_hint=uv
     if command -v uv >/dev/null; then
         uv_bin=$(command -v uv)
     else
@@ -98,6 +98,8 @@ HELP
             --connect-timeout 15 --max-time 120 https://astral.sh/uv/install.sh)
         printf '%s\n' "$uv_script" | env UV_INSTALL_DIR="$bin_dir" UV_NO_MODIFY_PATH=1 sh
         uv_bin="$bin_dir/uv"
+        # The caller's shell may not have bin_dir on PATH.
+        printf -v uv_hint '%q' "$uv_bin"
     fi
     export UV_TOOL_BIN_DIR="$bin_dir"
     local package=kerkov
@@ -172,7 +174,8 @@ HELP
         'Follow the first-run provider prompt. Use /auth, /provider, and /help.' \
         'Modes: kerkov --mode red|purple|blue' \
         'Upgrade: rerun this installer (include --web to retain web dependencies).' \
-        'Uninstall: uv tool uninstall kerkov (your ~/.kerkov data is preserved).'
+        "Uninstall: $uv_hint tool uninstall kerkov" \
+        '  (Kerkov is installed as a uv tool; your ~/.kerkov data is preserved.)'
 }
 
 # Wrapping execution prevents a truncated piped download from running half a script.
