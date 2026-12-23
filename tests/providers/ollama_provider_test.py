@@ -1,6 +1,7 @@
 """Selected Ollama models must support chat before a provider is installed."""
 
 import asyncio
+import base64
 import json
 from unittest.mock import MagicMock
 
@@ -415,6 +416,27 @@ def test_other_server_errors_keep_their_detail(monkeypatch, streaming, status):
     with pytest.raises(ValueError, match="out of memory") as caught:
         _complete(OllamaProvider("http://localhost:11434", "m"), streaming=streaming)
     assert not isinstance(caught.value, ContextOverflowError)
+
+
+@pytest.mark.parametrize("cause", ["out of memory", "exceeds the context length"])
+@pytest.mark.parametrize("streaming, status", [(False, 500), (True, 500), (True, 200)])
+def test_echoed_credentials_stay_out_of_the_error_and_log(
+    monkeypatch, caplog, streaming, status, cause
+):
+    token = base64.b64encode(b"operator:synthetic-pass").decode()
+    detail = f"{cause}; sent Basic {token} to http://operator:synthetic-pass@proxy/"
+    chat = httpx.Response(status, text=json.dumps({"error": detail}) + "\n")
+    _mock_chat_server(monkeypatch, chat=chat)
+    provider = OllamaProvider("http://operator:synthetic-pass@localhost:11434", "m")
+    caplog.clear()
+
+    with pytest.raises(ValueError) as caught:
+        _complete(provider, streaming=streaming)
+
+    assert cause in caplog.text
+    for text in (str(caught.value), caplog.text):
+        assert token not in text
+        assert "synthetic-pass" not in text
 
 
 @pytest.mark.parametrize(

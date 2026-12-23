@@ -78,6 +78,7 @@ class _PrivateSessionLogHandler(logging.FileHandler):
         return os.fdopen(fd, "a", encoding=self.encoding, errors=self.errors)
 
     def emit(self, record: logging.LogRecord) -> None:
+        global _log_file_path
         if self._unavailable:
             return
         if self.stream is None:
@@ -85,6 +86,7 @@ class _PrivateSessionLogHandler(logging.FileHandler):
                 self.stream = self._open()
             except (OSError, ValueError) as exc:
                 self._unavailable = True
+                _log_file_path = ""  # Nothing may point the operator at this file.
                 print(
                     f"Kerkov logging disabled: cannot write {self.baseFilename}: "
                     f"{exc}",
@@ -115,6 +117,11 @@ def _ensure_file_handler() -> None:
     file_handler = _PrivateSessionLogHandler(_log_file_path, kerkov_home=kerkov_home)
     file_handler.setFormatter(logging.Formatter(_LOG_FORMAT))
     root.addHandler(file_handler)
+
+
+def session_log_path() -> Optional[str]:
+    """This run's session log file, or None when Kerkov runs without one."""
+    return _log_file_path or None
 
 
 def get_logger(

@@ -157,3 +157,4 @@ def test_unwritable_directory_disables_logging_with_one_warning(
     logger.info("second")
 
     assert capsys.readouterr().err.count("Kerkov logging disabled") == 1
+    assert factory.session_log_path() is None

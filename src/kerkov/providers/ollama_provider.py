@@ -1,6 +1,6 @@
 import json
 import uuid
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional
 
 import httpx
 
@@ -12,7 +12,9 @@ from kerkov.providers.base_provider import (
     BaseLLMProvider,
     ContextOverflowError,
     IncompleteStreamError,
+    ProviderAPIError,
     current_completion_purpose,
+    request_credentials,
 )
 from kerkov.providers.model_catalog import ModelCatalogError, fetch_model_ids
 from kerkov.providers.replay import replay_tool_calls
@@ -118,7 +120,9 @@ class OllamaProvider(BaseLLMProvider):
                         await response.aread()
                         self._raise_ollama_error(response)
                     data = await self._reconstruct_chat_stream(
-                        response.aiter_lines(), on_delta
+                        response.aiter_lines(),
+                        on_delta,
+                        secrets=request_credentials(response),
                     )
             else:
                 response = await client.post("/api/chat", json=payload)
@@ -196,18 +200,21 @@ class OllamaProvider(BaseLLMProvider):
 
         if response.status_code == 404 and "model" in detail.lower():
             self.logger.error(f"Model '{self.model}' not found on Ollama server")
-            raise ValueError(
-                f"Ollama model '{self.model}' not found. Run: ollama pull {self.model}"
+            raise ProviderAPIError(
+                f"Ollama model '{self.model}' not found. Run: ollama pull {self.model}",
+                status_code=404,
+                quotes_provider=False,
             )
 
-        self.logger.error(
-            f"Ollama API error: status={response.status_code}, detail={detail}"
-        )
-        self._raise_if_overflow(detail)
-        raise ValueError(
+        error = ProviderAPIError(
             f"Ollama API error {response.status_code} at {response.request.url}: "
-            f"{detail}"
+            f"{detail}",
+            status_code=response.status_code,
+            secrets=request_credentials(response),
         )
+        self.logger.error("%s", error)
+        self._raise_if_overflow(detail)
+        raise error
 
     def _raise_if_overflow(self, detail: Any) -> None:
         text = str(detail).lower()
@@ -223,7 +230,10 @@ class OllamaProvider(BaseLLMProvider):
         )
 
     async def _reconstruct_chat_stream(
-        self, lines: Any, on_delta: Optional[Callable[[str], None]]
+        self,
+        lines: Any,
+        on_delta: Optional[Callable[[str], None]],
+        secrets: Iterable[str] = (),
     ) -> Dict[str, Any]:
         """Fold Ollama's NDJSON chat stream into a single aggregated response."""
         content_parts: List[str] = []
@@ -241,9 +251,12 @@ class OllamaProvider(BaseLLMProvider):
             # `error` and no `message`/`done`; skipping it would return the
             # truncated content so far as a successful answer.
             if chunk.get("error"):
-                self.logger.error(f"Ollama streaming error: {chunk['error']}")
+                error = ProviderAPIError(
+                    f"Ollama streaming error: {chunk['error']}", secrets=secrets
+                )
+                self.logger.error("%s", error)
                 self._raise_if_overflow(chunk["error"])
-                raise ValueError(f"Ollama streaming error: {chunk['error']}")
+                raise error
             message = chunk.get("message") or {}
             fragment = message.get("content") or ""
             if fragment:

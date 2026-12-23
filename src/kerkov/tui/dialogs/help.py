@@ -12,6 +12,7 @@ from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
+from textual.keys import format_key
 from textual.widgets import Static
 
 from kerkov.tui.dialogs.stack import Dialog
@@ -20,7 +21,7 @@ from kerkov.tui.keymap import CommandRegistry, LeaderMap, key_hint
 
 def key_label(key: Optional[str]) -> str:
     """A key as the footer and hints write it, such as `ctrl+p`."""
-    return key or ""
+    return format_key(key) if key else ""
 
 
 class _HelpTable(Table):
@@ -79,7 +80,7 @@ def help_table(
             table.add_command(
                 command.title,
                 ", ".join(keys) if keys is not None else key_label(command.key),
-                f"{leader_key} {leader}" if leader_key and leader else "",
+                f"{leader_key} {key_label(leader)}" if leader_key and leader else "",
                 command.id,
             )
     return table
