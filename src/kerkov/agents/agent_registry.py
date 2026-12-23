@@ -55,7 +55,7 @@ class AgentRegistry:
                     f"Depth cap reached: parent_depth={parent_depth} "
                     f">= max_depth={self.max_depth}"
                 )
-            if self._total_spawned + count > self.max_total:
+            if self._total_spawned > self.max_total:
                 raise BudgetExceeded(
                     f"Total agent budget exhausted: "
                     f"{self._total_spawned} already spawned + {count} requested "

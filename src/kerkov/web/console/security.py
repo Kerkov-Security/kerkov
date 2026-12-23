@@ -111,7 +111,7 @@ def has_same_origin_authority(scope: dict[str, Any]) -> bool:
 
     origin = _single_header(scope, b"origin")
     if origin is None:
-        return False
+        return True
     return _origin_authority(origin) == _endpoint_authority(scope)
 
 

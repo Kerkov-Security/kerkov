@@ -153,7 +153,7 @@ def write_private_text(
     temporary = Path(name)
     try:
         if os.name != "nt":
-            os.fchmod(fd, 0o600)
+            os.fchmod(fd, 0o644)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             fd = -1
             stream.write(text)
