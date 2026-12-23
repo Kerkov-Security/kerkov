@@ -479,6 +479,7 @@ class EngagementStore:
         elapsed_seconds: float,
         status: str,
         purpose: str = "completion",
+        failure_reason: Optional[str] = None,
     ) -> None:
         """Record one provider call, including calls with unavailable usage."""
         self._append_usage_event(
@@ -491,6 +492,7 @@ class EngagementStore:
                 "elapsed_seconds": elapsed_seconds,
                 "status": status,
                 "purpose": purpose,
+                "failure_reason": failure_reason,
             }
         )
 
@@ -501,6 +503,7 @@ class EngagementStore:
         elapsed_seconds: float,
         iterations: int,
         report_status: Optional[str] = None,
+        failure_reason: Optional[str] = None,
     ) -> None:
         """Record an agent result or one main-conversation turn's outcome."""
         self._append_usage_event(
@@ -508,6 +511,7 @@ class EngagementStore:
                 "type": "run_outcome",
                 "status": status,
                 "report_status": report_status,
+                "failure_reason": failure_reason,
                 "elapsed_seconds": elapsed_seconds,
                 "iterations": iterations,
             }

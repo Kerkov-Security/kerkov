@@ -53,6 +53,10 @@ the model's conversation. See [Review local training examples](engagements.md#re
   goes back. Your draft in the main conversation keeps its selection,
   cursor position and undo history while you look at an agent.
 
+On a narrow home screen, the footer hides whole shortcuts to keep Help
+visible. In a short leader menu, use `pageup` and `pagedown` to scroll to
+the other commands. A custom leader shortcut on either key takes precedence.
+
 The prompt bar takes the colour of the mode (RED, PURPLE, BLUE). The line
 under it shows the turn state on the left; on the right it shows running
 agents and processes, context use, cost and `ctrl+p commands`. On a narrow
@@ -152,6 +156,12 @@ configured shortcuts. If you assign several keys to an action, hints show
 the first one. Help lists all direct alternatives and shows chords with the
 first leader key. Dialog controls such as `esc` to close stay the same.
 
+Use one key after `<leader>`. For example, `{"help.show": "<leader> ?"}`
+opens Help with `ctrl+x ?`. You can also write `question_mark` for `?`.
+Both spellings refer to the same key. Use names such as `tab` for control
+keys. Kerkov skips entries containing nonprinting characters and shows
+a startup warning.
+
 A custom leader shortcut takes precedence over a default. With
 `{"help.show": "<leader> b"}`, `ctrl+x b` opens Help and the sidebar loses
 its shortcut without a warning. You can still search for **Toggle sidebar**
@@ -159,8 +169,10 @@ with `ctrl+p`. To swap the shortcuts, also set `"sidebar.toggle": "<leader> h"`.
 
 If two custom commands request the same shortcut after the leader, Kerkov
 disables that shortcut and names both commands in a startup warning.
-Their original shortcuts still work if available. The leader menu reserves
-`esc` for canceling.
+Their original shortcuts still work if available. The same fallback applies
+if a global shortcut would run first. For example, with the default keys
+`F1` always opens Help, so assigning `<leader> f1` to the sidebar gives a
+warning and keeps `ctrl+x b`. The leader menu reserves `esc` for canceling.
 
 ## Approvals
 

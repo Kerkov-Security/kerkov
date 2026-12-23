@@ -77,7 +77,8 @@ The installer supports x86_64 and arm64. It installs uv if needed, provisions
 Python when missing, and installs the wheel into an isolated uv tool
 environment with commands in `~/.kerkov/bin`. It sets up `PATH` for bash, zsh,
 fish, and sh login profiles; open a new terminal or run the printed `PATH`
-command before launching. Re-run it to upgrade; uninstall with
+command before launching. Run [`kerkov update`](../reference/cli.md#kerkov-update)
+or re-run the installer to upgrade; uninstall with
 `uv tool uninstall kerkov` (your `~/.kerkov/` data is left intact).
 
 Common variations:

@@ -19,6 +19,7 @@ from kerkov.core.config_manager import ConfigManager
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session.approval_rules import parse_rules
 from kerkov.models.basic_models import Message
+from kerkov.providers.base_provider import ProviderAPIError
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.exec_tool import ExecTool
 from kerkov.tools.http_tool import HTTPTool
@@ -173,6 +174,32 @@ async def test_agent_panel_streams_lifecycle_tool_and_report_without_raw_output(
         assert len(web.conversation_history) == 1
     finally:
         web.close()
+
+
+@pytest.mark.asyncio
+async def test_agent_report_omits_echoed_provider_text(tmp_path: Path) -> None:
+    web = _session(tmp_path)
+
+    async def run(agent: AgentSession) -> AgentRunReport:
+        raise ProviderAPIError("sentinel-echoed-prompt", status_code=401)
+
+    try:
+        agent = _spawn(web, run)
+        await asyncio.wait_for(agent.task_handle, timeout=1)
+        web._deliver_agent_reports()
+        events = web.bus.drain_nowait()
+        snapshots = [
+            event["payload"]["agent"]
+            for event in events
+            if event["type"] == "agent.updated"
+        ]
+        findings = snapshots[-1]["report"]["findings"]
+        assert "HTTP 401 Unauthorized" in findings
+        assert "API key" in findings
+        assert "sentinel" not in str(events)
+        assert "sentinel" not in web.conversation_history[-1].content
+    finally:
+        await web.aclose()
 
 
 @pytest.mark.asyncio

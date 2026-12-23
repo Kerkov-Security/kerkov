@@ -355,6 +355,51 @@ class KeysTest(unittest.TestCase):
 
         _run(_create_mock_app(key_overrides='{"help.show":"<leader> b"}'), body)
 
+    def test_leader_punctuation_displays_and_opens_the_same_command(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.active_prompt.text = "draft"
+            await pilot.press("ctrl+x")
+            hint = app.screen.query_one(".dialog-frame > Static").render().plain
+            self.assertIn("? keys and commands", hint)
+            self.assertIn("/ toggle sidebar", hint)
+            await pilot.press("question_mark")
+            self.assertIsInstance(app.screen, HelpDialog)
+            self.assertIn("ctrl+x ?", app.screen._table.columns[2]._cells)
+            self.assertIn("ctrl+x /", app.screen._table.columns[2]._cells)
+            await pilot.press("escape")
+            self.assertEqual(app.active_prompt.text, "draft")
+
+        keys = '{"help.show":"<leader> ?", "sidebar.toggle":"<leader> slash"}'
+        _run(_create_mock_app(key_overrides=keys), body)
+
+    def test_global_shortcuts_cannot_be_advertised_as_leader_keys(self) -> None:
+        keys = '{"sidebar.toggle":"<leader> f1", "help.show":"<leader> ctrl+q"}'
+        app = _create_mock_app(key_overrides=keys)
+        self.assertEqual(len(app._key_override_errors), 2)
+        self.assertEqual(app.leader_map.key_for("sidebar.toggle"), "b")
+        self.assertEqual(app.leader_map.key_for("help.show"), "h")
+
+    def test_leader_respects_the_rebound_global_keys(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            self.assertEqual(len(app._key_override_errors), 1)
+            self.assertIn("f2", app._key_override_errors[0])
+            self.assertEqual(app.leader_map.key_for("app.quit"), "q")
+            app.show_view("session")
+            await pilot.press("ctrl+x", "f1")
+            self.assertEqual(app.sidebar_preference, "hide")
+            await pilot.press("f2")
+            self.assertIsInstance(app.screen, HelpDialog)
+
+        keys = (
+            '{"help.show":"f2", "sidebar.toggle":"<leader> f1", '
+            '"app.quit":"<leader> f2"}'
+        )
+        _run(_create_mock_app(key_overrides=keys), body)
+
+    def test_direct_binding_can_also_displace_a_default_chord(self) -> None:
+        app = _create_mock_app(key_overrides='{"help.show":"b"}')
+        self.assertIsNone(app.leader_map.key_for("sidebar.toggle"))
+
     def test_duplicate_chord_warns_and_cannot_quit_the_app(self) -> None:
         overrides = '{"help.show":"<leader> q", "sidebar.toggle":"<leader> q"}'
         app = _create_mock_app(key_overrides=overrides)
@@ -379,6 +424,15 @@ class KeysTest(unittest.TestCase):
         app.notify = notify  # type: ignore[method-assign]
         _run(app, body)
         self.assertIn("nope: no such command.", notify.call_args.args[0])
+
+    def test_bad_unicode_in_a_shortcut_does_not_prevent_startup(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            self.assertEqual(len(app._key_override_errors), 1)
+            await pilot.press("ctrl+x", "h")
+            self.assertIsInstance(app.screen, HelpDialog)
+
+        keys = r'{"help.show":"<leader> \ud800"}'
+        _run(_create_mock_app(key_overrides=keys), body)
 
     def test_shortcut_hints_follow_the_active_keys(self) -> None:
         overrides = (
@@ -523,6 +577,81 @@ class DialogBackdropTest(unittest.TestCase):
 
 
 class LeaderHintTest(unittest.TestCase):
+    def test_scrollbar_keeps_each_chord_on_one_rendered_line(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.press("ctrl+x")
+            for width, height in ((80, 8), (80, 5), (32, 10), (32, 12), (61, 5)):
+                with self.subTest(size=(width, height)):
+                    await pilot.resize_terminal(width, height)
+                    await pilot.pause()
+                    frame = app.screen.query_one(".dialog-frame")
+                    self.assertEqual(frame.max_scroll_x, 0)
+                    hint = frame.query_one("Static")
+                    lines = [
+                        hint.render_line(row).text for row in range(hint.size.height)
+                    ]
+                    for key, command in app.leader_map.entries():
+                        label = f"{key} {command.title.lower()}"
+                        self.assertTrue(any(label in line for line in lines), label)
+
+        _run(_create_mock_app(), body, size=(80, 8))
+
+    def test_short_menu_pages_to_last_command_without_typing(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.active_prompt.text = "draft"
+            await pilot.press("ctrl+x")
+            frame = app.screen.query_one(".dialog-frame")
+            self.assertGreater(frame.max_scroll_y, 0)
+            await pilot.press("pagedown")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, LeaderDialog)
+            self.assertEqual(frame.scroll_y, frame.max_scroll_y)
+            await pilot.press("pageup")
+            await pilot.pause()
+            self.assertEqual(frame.scroll_y, 0)
+            await pilot.press("pagedown", "escape")
+            self.assertEqual(app.active_prompt.text, "draft")
+            self.assertIs(app.focused, app.active_prompt.input)
+
+        _run(_create_mock_app(), body, size=(32, 10))
+
+    def test_assigned_page_key_still_selects_a_command(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.press("ctrl+x", "pagedown")
+            self.assertIsInstance(app.screen, HelpDialog)
+
+        app = _create_mock_app(key_overrides='{"help.show":"<leader> pagedown"}')
+        _run(app, body, size=(32, 10))
+
+    def test_footer_displays_only_whole_shortcuts_as_width_changes(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            line = app.query_one(HomeStatusLine)
+            for width in (54, 40, 28, 20, 10, 80):
+                await pilot.resize_terminal(width, 20)
+                await pilot.pause()
+                labels = str(line.render())
+                self.assertLessEqual(cell_len(labels), line.size.width)
+                self.assertIn("f2 help", labels)
+                for label in labels.split(" · "):
+                    self.assertIn(
+                        label,
+                        ("ctrl+p commands", "ctrl+x leader", "f2 help", "ctrl+c quit"),
+                    )
+            self.assertEqual(
+                labels, "ctrl+p commands · ctrl+x leader · f2 help · ctrl+c quit"
+            )
+
+        _run(_create_mock_app(key_overrides='{"help.show":"f2"}'), body)
+
+    def test_long_help_key_leaves_room_for_other_hints(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.pause()
+            footer = str(app.query_one(HomeStatusLine).render())
+            self.assertEqual(footer, "ctrl+p commands")
+
+        app = _create_mock_app(key_overrides='{"help.show":"ctrl+shift+f12"}')
+        _run(app, body, size=(16, 18))
+
     def test_chords_reflow_when_the_terminal_resizes(self) -> None:
         async def body(app: KerkovTui, pilot: Any) -> None:
             await pilot.press("ctrl+x")

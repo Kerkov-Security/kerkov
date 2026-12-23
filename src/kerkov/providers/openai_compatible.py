@@ -17,7 +17,11 @@ import httpx
 from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.models.reasoning_effort import ReasoningEffort
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import (
+    BaseLLMProvider,
+    ProviderAPIError,
+    request_credentials,
+)
 from kerkov.providers.model_catalog import (
     ModelCatalogError,
     context_window,
@@ -188,7 +192,11 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         async with client.stream("POST", "/chat/completions", json=payload) as response:
             if not await self._rejects_stream_options(response, payload):
                 await self._raise_for_stream_status(response)
-                return await reconstruct_openai_stream(response.aiter_lines(), on_delta)
+                return await reconstruct_openai_stream(
+                    response.aiter_lines(),
+                    on_delta,
+                    secrets=request_credentials(response),
+                )
         self.logger.warning(
             "%s rejects stream_options; streaming without token usage.", self.api_label
         )
@@ -595,7 +603,11 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         if isinstance(payload, dict):
             error = payload.get("error", {})
             detail = error.get("message", error) if isinstance(error, dict) else error
-        raise ValueError(f"{cls.api_label} API error {response.status_code}: {detail}")
+        raise ProviderAPIError(
+            f"{cls.api_label} API error {response.status_code}: {detail}",
+            status_code=response.status_code,
+            secrets=request_credentials(response),
+        )
 
     @staticmethod
     def _arguments_to_json(arguments: Any) -> str:
