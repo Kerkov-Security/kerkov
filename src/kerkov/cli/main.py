@@ -43,6 +43,7 @@ Examples:
   uv run kerkov --interface web    # Launch the browser web console
   uv run kerkov --interface tui    # Full-screen terminal interface (experimental)
   uv run kerkov setup opengrep     # Explicitly install optional OpenGrep tooling
+  kerkov update                    # Update an installed build to the latest release
         """,
     )
 
@@ -71,6 +72,10 @@ Examples:
         default=180.0,
         metavar="SECONDS",
         help="Maximum setup time in seconds (default: 180)",
+    )
+    subparsers.add_parser(
+        "update",
+        help="Update an installed Kerkov to the latest stable release",
     )
 
     parser.add_argument(
@@ -319,7 +324,11 @@ async def _run_session(
         check = start_update_check(
             cli.config.update_check,
             lambda text: cli.console.print(
-                text, markup=False, highlight=False, soft_wrap=True
+                text,
+                style="bold yellow",
+                markup=False,
+                highlight=False,
+                soft_wrap=True,
             ),
         )
         try:
@@ -353,6 +362,11 @@ def main() -> None:
             if exit_code:
                 sys.exit(exit_code)
             return
+
+        if getattr(args, "command", None) == "update":
+            from kerkov.cli.update_command import run_update
+
+            sys.exit(run_update(console))
 
         non_interactive_inputs = collect_non_interactive_inputs(args)
 
