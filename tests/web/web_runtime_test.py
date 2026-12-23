@@ -14,6 +14,7 @@ import pytest
 from pydantic import Field
 
 from kerkov.agents.agent_tool import SpawnAgentTool
+from kerkov.context.context_compactor import ContextCompactor
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.process.session_registry import SessionRegistry
@@ -21,7 +22,7 @@ from kerkov.core.process.supervisor import ProcessSupervisor
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRule, ApprovalRulesEngine
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import BaseLLMProvider, ProviderAPIError
 from kerkov.providers.ollama_provider import OllamaProvider
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tools.browser import BrowserTool
@@ -737,12 +738,148 @@ async def test_streamed_provider_failure_is_visible_and_next_turn_can_run(tmp_pa
     bus.drain_nowait()
     try:
         await session.handle_user_message("hello")
-        error = next(
-            event for event in bus.drain_nowait() if event["type"] == "provider.error"
+        events = bus.drain_nowait()
+        (error,) = [event for event in events if event["type"] == "provider.error"]
+        assert error["payload"]["detail"] == (
+            "The provider reported an error during the response."
         )
-        assert "No tool output" in error["payload"]["detail"]
+        assert "No tool output" not in json.dumps(events)
         await session.handle_user_message("try again")
         assert any(event["type"] == "assistant.message" for event in bus.drain_nowait())
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_provider_api_failure_shows_a_local_description_and_hint(tmp_path):
+    provider = _FakeProvider([])
+    provider.complete = AsyncMock(
+        side_effect=ProviderAPIError(
+            "Endpoint API error 401: bad key; you sent sentinel-echoed-prompt",
+            status_code=401,
+        )
+    )
+    bus = WebEventBus()
+    session = WebKerkovSession(bus, config=_config(tmp_path), provider=provider)
+    await session.initialize()
+    bus.drain_nowait()
+    try:
+        await session.handle_user_message("hello")
+        events = bus.drain_nowait()
+        (error,) = [event for event in events if event["type"] == "provider.error"]
+        detail = error["payload"]["detail"]
+        assert detail.startswith("The provider returned HTTP 401 Unauthorized. ")
+        assert "API key" in detail
+        assert "sentinel" not in json.dumps(events)
+        assert not any(event["type"] == "error" for event in events)
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_compaction_warning_omits_echoed_provider_text(tmp_path: Path) -> None:
+    provider = _FakeProvider([LLMResponse(content="Complete", model="fake-model")])
+    bus = WebEventBus()
+    session = WebKerkovSession(bus, config=_config(tmp_path), provider=provider)
+    await session.initialize()
+    try:
+        failure = ProviderAPIError("sentinel-echoed-prompt", status_code=401)
+        with (
+            patch.object(ContextCompactor, "should_compact", return_value=True),
+            patch.object(ContextCompactor, "compact", side_effect=failure),
+        ):
+            await session.handle_user_message("hello")
+        events = bus.drain_nowait()
+        assert any(event["type"] == "assistant.message" for event in events)
+        warning = next(
+            event["payload"]["message"]
+            for event in events
+            if event["type"] == "log.warning"
+            and "Context compaction failed" in event["payload"]["message"]
+        )
+        assert "HTTP 401 Unauthorized" in warning
+        assert "API key" in warning
+        assert "sentinel" not in json.dumps(events)
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_provider_failure_kerkov_worded_reaches_the_browser(tmp_path):
+    provider = _FakeProvider([])
+    provider.complete = AsyncMock(
+        side_effect=ProviderAPIError(
+            "Ollama model 'm' not found. Run: ollama pull m",
+            status_code=404,
+            quotes_provider=False,
+        )
+    )
+    bus = WebEventBus()
+    session = WebKerkovSession(bus, config=_config(tmp_path), provider=provider)
+    await session.initialize()
+    bus.drain_nowait()
+    try:
+        await session.handle_user_message("hello")
+        (error,) = [
+            event for event in bus.drain_nowait() if event["type"] == "provider.error"
+        ]
+        assert error["payload"]["detail"] == (
+            "Ollama model 'm' not found. Run: ollama pull m"
+        )
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.parametrize("status_code", [403, None])
+@pytest.mark.asyncio
+async def test_a_codex_refusal_shows_its_next_step_without_openai_text(
+    tmp_path, status_code
+):
+    from kerkov.providers.codex.provider import CodexAccessError
+
+    provider = _FakeProvider([])
+    provider.complete = AsyncMock(
+        side_effect=CodexAccessError(
+            "Codex response failed: refused sentinel-echoed-prompt",
+            next_step="Run `/daybreak on` and retry.",
+            status_code=status_code,
+        )
+    )
+    bus = WebEventBus()
+    session = WebKerkovSession(bus, config=_config(tmp_path), provider=provider)
+    await session.initialize()
+    bus.drain_nowait()
+    try:
+        await session.handle_user_message("hello")
+        events = bus.drain_nowait()
+        (error,) = [event for event in events if event["type"] == "provider.error"]
+        assert error["payload"]["detail"] == (
+            "OpenAI refused the request. Run `/daybreak on` and retry."
+        )
+        assert "sentinel" not in json.dumps(events)
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_kerkov_worded_codex_failure_reaches_the_browser(tmp_path):
+    from kerkov.providers.codex.provider import CodexAccessError
+
+    message = "Daybreak is not offered for m on this account. Or run `/daybreak auto`."
+    provider = _FakeProvider([])
+    provider.complete = AsyncMock(
+        side_effect=CodexAccessError(message, quotes_provider=False)
+    )
+    bus = WebEventBus()
+    session = WebKerkovSession(bus, config=_config(tmp_path), provider=provider)
+    await session.initialize()
+    bus.drain_nowait()
+    try:
+        await session.handle_user_message("hello")
+        (error,) = [
+            event for event in bus.drain_nowait() if event["type"] == "provider.error"
+        ]
+        assert error["payload"]["detail"] == message
     finally:
         await session.aclose()
 
