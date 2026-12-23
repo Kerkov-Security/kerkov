@@ -16,8 +16,9 @@ boundaries through its system prompt. Three are available:
 | **purple** _(default)_ | Professional penetration tests | Find, confirm with controlled exploitation, and report with remediation guidance and evidence. |
 | **blue** | Hardening and defense | Harden, assess compliance, manage vulnerabilities (SBOM/Grype/SAST, prioritized by KEV/EPSS), review detections, and fix-then-verify; no exploitation of targets. |
 
-Start in a mode with `--mode` (red, purple, or blue), or switch any time with
-[`/mode`](../reference/slash-commands.md#modes-and-autonomy):
+Use `--mode` to choose a starting role in the CLI or with `--interface tui`.
+In any interface, use [`/mode`](../reference/slash-commands.md#modes-and-autonomy)
+to see the current role or switch roles.
 
 ```bash
 kerkov --mode red
@@ -27,15 +28,20 @@ kerkov --mode red
 kerkov › /mode blue
 ```
 
-Switching keeps the engagement: the conversation, assets, findings and workspace
-stay, and the model is told the role changed. Approvals granted this session are
-reset, and leaving Red stops the CTF objective. Running agents were started under
-the old role, so they are stopped first, and what they found arrives at your next
-turn. If an agent does not stop, the switch is refused and the old mode stays.
-The switch is saved, so resuming restores the new mode. If the engagement cannot
-be saved, nothing changes and you stay in the old mode. If only the note telling
-the model about the switch cannot be saved, the switch still happens and you see
-a warning: a resumed conversation will not show where the mode changed.
+**Switching roles keeps the same engagement.** Your conversation, assets,
+findings and workspace stay in place, and the model receives the new role.
+Any [browsers in the web console](web-console.md#controlling-the-browser)
+stay open. For a separate conversation, use `/clear`. This leaves the
+previous transcript on disk.
+
+Kerkov stops running agents before switching. Their reports arrive with your
+next message. If an agent cannot stop or the switch cannot be saved, you stay
+in the old role. Agents that already stopped stay stopped.
+
+A successful switch clears session approval rules and ends the CTF objective
+when you leave Red. Resuming restores the new role. If Kerkov warns that it
+could not save the note about the switch, the resumed conversation will lack
+that note.
 
 The pre-release mode names (`recon`, `audit`, `offensive`, `ctf`) are no longer
 accepted: `--mode` and `/mode` take only `red`, `purple`, and `blue`, and a saved

@@ -5,8 +5,18 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
-from .browser_support import start_conversation
+from .browser_support import change_role, start_conversation
 from .inventory_panel_browser_test import emit, last_request, sent
+
+
+def test_docs_opens_the_console_guide_in_a_separate_tab(dashboard: Page) -> None:
+    link = dashboard.get_by_role("link", name="Docs (opens in a new tab)", exact=True)
+    expect(link).to_be_visible()
+    expect(link).to_have_attribute(
+        "href", "https://kerkov-security.github.io/kerkov/guides/web-console/"
+    )
+    expect(link).to_have_attribute("target", "_blank")
+    assert {"noopener", "noreferrer"} <= set((link.get_attribute("rel") or "").split())
 
 
 def test_workflows_preserve_draft_and_do_not_start_runs(dashboard):
@@ -170,8 +180,10 @@ def test_mode_picker_recolors_the_workspace_after_confirmation(
     colors = {"purple": palette()}
     current = "purple"
     for mode in ("red", "blue", "purple"):
-        button = page.locator(f'.mode-chip[data-mode="{mode}"]')
-        button.click()
+        change_role(page, mode)
+        expect(page.locator("#mode-dialog")).to_be_hidden()
+        expect(page.locator("#mode-picker")).to_be_disabled()
+        expect(page.locator("#mode-name")).to_have_text(current.title())
         request = last_request(page, "user.message")
         assert request["message"] == f"/mode {mode}"
         message_id = request["message_id"]
@@ -185,7 +197,8 @@ def test_mode_picker_recolors_the_workspace_after_confirmation(
         emit(page, "user.message.complete", {"message_id": message_id})
         expect(root).to_have_attribute("data-theme", theme)
         expect(root).to_have_attribute("data-workspace-mode", mode)
-        expect(button).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#mode-name")).to_have_text(mode.title())
+        expect(page.locator("#mode-picker")).to_be_focused()
         expect(logo).to_have_attribute("src", expected_logo)
         expect(page.locator("#welcome-assets")).to_be_visible()
         if mode in colors:
@@ -196,12 +209,70 @@ def test_mode_picker_recolors_the_workspace_after_confirmation(
         assert len(set(component)) == 3
 
 
+def test_role_picker_cancel_preserves_the_draft_and_current_role(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": 320, "height": 568})
+    draft = page.locator("#message-input")
+    draft.fill("Keep my draft")
+    picker = page.get_by_role("button", name="Role Purple", exact=True)
+    picker.press("Enter")
+    dialog = page.get_by_role("dialog", name="Change team role")
+    expect(dialog).to_be_visible()
+    expect(dialog).to_contain_text("conversation and workspace stay open")
+    expect(dialog).to_contain_text("stops running agents and clears approvals")
+    expect(page.locator("#mode-objective-warning")).to_be_hidden()
+    assert dialog.evaluate("element => element.scrollWidth <= element.clientWidth")
+    role = page.get_by_label("Team role", exact=True)
+    expect(role).to_be_focused()
+    expect(role).to_have_value("purple")
+    expect(page.locator("#mode-apply")).to_be_disabled()
+    role.select_option("blue")
+    expect(page.locator("#mode-apply")).to_be_enabled()
+    role.select_option("purple")
+    expect(page.locator("#mode-apply")).to_be_disabled()
+    role.select_option("blue")
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(picker).to_be_focused()
+    picker.click()
+    expect(role).to_have_value("purple")
+    page.locator("#mode-cancel").click()
+    expect(dialog).to_be_hidden()
+    expect(draft).to_have_value("Keep my draft")
+    assert sent(page, "user.message") == []
+
+
+def test_role_picker_closes_on_disconnect(dashboard: Page) -> None:
+    page = dashboard
+    page.locator("#mode-picker").click()
+    page.locator("#mode-select").select_option("blue")
+    page.evaluate("window.testSocket.close()")
+    expect(page.locator("#mode-dialog")).to_be_hidden()
+    expect(page.locator("#mode-picker")).to_be_disabled()
+    assert sent(page, "user.message") == []
+
+
+def test_role_change_warns_before_ending_an_active_objective(dashboard: Page) -> None:
+    page = dashboard
+    emit(page, "mode.changed", {"to": "red", "name": "Red", "workflow": "ctf"})
+    page.locator("#mode-picker").click()
+    expect(page.locator("#mode-objective-warning")).to_be_visible()
+    emit(page, "mode.changed", {"to": "blue", "name": "Blue", "workflow": None})
+    expect(page.locator("#mode-dialog")).to_be_hidden()
+    page.locator("#mode-picker").click()
+    expect(page.locator("#mode-objective-warning")).to_be_hidden()
+    expect(page.locator("#mode-select")).to_have_value("blue")
+    assert sent(page, "user.message") == []
+
+
 def test_welcome_mode_switch_keeps_background_notices_and_shortcuts(
     dashboard: Page,
 ) -> None:
     page = dashboard
     emit(page, "log.warning", {"message": "Provider not ready"})
-    page.locator('.mode-chip[data-mode="blue"]').click()
+    change_role(page, "blue")
     message_id = last_request(page, "user.message")["message_id"]
     emit(page, "user.message.accepted", {"message_id": message_id, "stoppable": False})
     emit(page, "log.warning", {"message": "Connection interrupted"})
@@ -224,7 +295,7 @@ def test_rejected_welcome_mode_switch_keeps_draft_and_current_mode(
     page = dashboard
     message = page.locator("#message-input")
     message.fill("Unsent draft")
-    page.locator('.mode-chip[data-mode="blue"]').click()
+    change_role(page, "blue")
     message_id = last_request(page, "user.message")["message_id"]
     emit(page, "user.message.rejected", {"message_id": message_id, "detail": "Busy"})
     expect(page.locator("html")).to_have_attribute("data-workspace-mode", "purple")
@@ -239,14 +310,13 @@ def test_mode_picker_keeps_an_existing_conversation(
 ) -> None:
     page = dashboard
     start_conversation(page, "Previous question")
-    button = page.locator('.mode-chip[data-mode="blue"]')
-    button.click()
+    change_role(page, "blue")
     message_id = last_request(page, "user.message")["message_id"]
     emit(page, "user.message.rejected", {"message_id": message_id, "detail": "Busy"})
     expect(page.locator("html")).to_have_attribute("data-workspace-mode", "purple")
     expect(page.locator("#message-stream")).to_contain_text("Previous question")
 
-    button.click()
+    change_role(page, "blue")
     message_id = last_request(page, "user.message")["message_id"]
     emit(page, "user.message.accepted", {"message_id": message_id, "stoppable": False})
     emit(page, "mode.changed", {"from": "purple", "to": "blue", "name": "Blue"})

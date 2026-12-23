@@ -8,7 +8,7 @@ conversation, detaching.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, cast
 
 from rich.text import Text
 from textual.app import ComposeResult
@@ -25,6 +25,7 @@ from kerkov.tui.widgets.approval import ApprovalPrompt
 
 if TYPE_CHECKING:
     from kerkov.agents.agent_supervisor import AgentSupervisor
+    from kerkov.tui.app import KerkovTui
 
 REPLAY_LINES = 2000
 LIVE_HINT = "esc back to the main conversation · ctrl+r review its tool calls"
@@ -234,7 +235,8 @@ class AgentView(Vertical):
         if parse(event.value).intent is not Intent.CHAT:
             # Commands run as at the main prompt, so `/back` keeps working while
             # attached; they change the view themselves when they need to.
-            if self.app.submit_text(event.value, show_session=False):
+            app = cast("KerkovTui", self.app)
+            if app.submit_text(event.value, show_session=False):
                 event.input.value = ""
             return
         session = self.session
@@ -249,7 +251,7 @@ class AgentView(Vertical):
             )
 
     def action_back(self) -> None:
-        self.app.show_view("session")
+        cast("KerkovTui", self.app).show_view("session")
 
     def action_toggle_review(self) -> None:
         session = self.session

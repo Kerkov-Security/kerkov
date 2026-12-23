@@ -43,6 +43,7 @@ from kerkov.core.update_check import start_update_check
 from kerkov.models.basic_models import LLMResponse
 from kerkov.providers.labels import active_provider_label
 from kerkov.tui.dialogs.info import WaitDialog
+from kerkov.tui.keymap import key_hint
 from kerkov.tui.runtime.agents import TuiAgentAttach
 from kerkov.tui.runtime.approval import (
     TuiApprovalHelper,
@@ -93,9 +94,10 @@ def _sigint_left_to_the_editor() -> Iterator[None]:
 
 
 class TuiHost(KerkovCLI):
+    console: TuiConsole
     input_manager: TuiInputManager  # type: ignore[assignment]
 
-    AGENTS_VIEW_HINT = "ctrl+x a to view"
+    AGENTS_VIEW_HINT = "/agents to view"
 
     def __init__(self, mode: Optional[ModeType] = None) -> None:
         self.store = TranscriptStore()
@@ -139,7 +141,7 @@ class TuiHost(KerkovCLI):
     def _create_input_manager(self) -> TuiInputManager:  # type: ignore[override]
         return TuiInputManager()
 
-    def _create_approval_helper(  # type: ignore[override]
+    def _create_approval_helper(
         self, rules_engine: ApprovalRulesEngine
     ) -> TuiApprovalHelper:
         return TuiApprovalHelper(self.input_manager, self.store, rules_engine)
@@ -284,10 +286,11 @@ class TuiHost(KerkovCLI):
             return
         # A transcript row would outlast the agents it counts; the status line
         # keeps the live count, and the report itself lands in the transcript.
+        message = f"{running} agent{'' if running == 1 else 's'} still running."
+        if key := key_hint(self.app, "activity.toggle"):
+            message += f" Press {key} to view."
         self.app.notify(
-            f"{running} agent{'' if running == 1 else 's'} still running — "
-            f"{self.AGENTS_VIEW_HINT}; they report back automatically.",
-            timeout=6,
+            f"{message} Reports arrive automatically.", timeout=6, markup=False
         )
 
     def _announce_report(
@@ -303,6 +306,7 @@ class TuiHost(KerkovCLI):
         for notice in kept:
             self.store.add_notice(notice.body, notice.level)
         if self.app is not None:
+            self.app.clear_prompt_history()
             self.app.close_panel()
             self.app.show_view("home")
             self.app.notify("New conversation.", timeout=3)
@@ -320,6 +324,7 @@ class TuiHost(KerkovCLI):
     async def restore_engagement(
         self, engagement_id: str, *, clear_session_rules: bool = False
     ) -> Optional[Engangement]:
+        previous_id = self.engagement_store.engagement_id
         engagement = await super().restore_engagement(
             engagement_id, clear_session_rules=clear_session_rules
         )
@@ -329,6 +334,8 @@ class TuiHost(KerkovCLI):
                 rows_from_history(self.store, self.conversation_history)
             )
             if self.app is not None:
+                if engagement.metadata.id != previous_id:
+                    self.app.clear_prompt_history()
                 self.app.close_panel()
                 self.app.show_view("session")
             self.refresh_status()

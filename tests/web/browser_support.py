@@ -60,6 +60,12 @@ def last_request(page: Page, event: str) -> dict[str, Any]:
     return sent(page, event)[-1]
 
 
+def change_role(page: Page, mode: str) -> None:
+    page.locator("#mode-picker").click()
+    page.locator("#mode-select").select_option(mode)
+    page.locator("#mode-apply").click()
+
+
 def start_conversation(page: Page, message: str = "Review the scope") -> None:
     """Run one finished turn, so later background activity shows at once."""
     page.get_by_label("Message", exact=True).fill(message)

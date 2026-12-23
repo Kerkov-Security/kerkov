@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from rich.cells import cell_len, set_cell_size
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
@@ -16,20 +17,26 @@ LEADER_WIDTH_SHARE = 0.9
 LEADER_COLUMN_GAP = 3
 
 
-def leader_hint(leader: str, entries: list[tuple[str, str]], width: int) -> Text:
-    """The leader key, then every chord in as many columns as `width` holds."""
-    text = Text(leader, style="dim")
+def leader_hint(
+    leader: str, entries: list[tuple[str, str]], width: int, height: int | None = None
+) -> Text:
+    """Show every chord, including the leader heading when it fits."""
     if not entries:
-        return text
-    cell = max(len(key) + 1 + len(title) for key, title in entries)
+        return Text(leader, style="dim")
+    cell = max(cell_len(key) + 1 + cell_len(title) for key, title in entries)
     columns = max(1, (width + LEADER_COLUMN_GAP) // (cell + LEADER_COLUMN_GAP))
+    rows = (len(entries) + columns - 1) // columns
+    text = Text()
+    if height is None or rows < height:
+        text.append(leader, style="dim")
     for index, (key, title) in enumerate(entries):
         if index % columns == 0:
-            text.append("\n")
+            if text:
+                text.append("\n")
         else:
             text.append(" " * LEADER_COLUMN_GAP)
         text.append(key, style="bold")
-        text.append(f" {title}".ljust(cell - len(key)))
+        text.append(set_cell_size(f" {title}", cell - cell_len(key)))
     text.rstrip()
     return text
 
@@ -50,10 +57,12 @@ class LeaderDialog(Dialog[str]):
     LeaderDialog > .dialog-frame {
         width: auto;
         max-width: 90%;
+        max-height: 100%;
         padding: 0 2;
     }
     LeaderDialog .dialog-frame > Static {
         width: auto;
+        max-width: 100%;
     }
     """
 
@@ -62,14 +71,24 @@ class LeaderDialog(Dialog[str]):
         self._leader_map = leader_map
         self._leader_key = leader_key
 
-    def compose(self) -> ComposeResult:
+    def _hint(self, columns: int) -> Text:
         entries = [
             (key, command.title.lower()) for key, command in self._leader_map.entries()
         ]
-        # The frame's share of the screen, less its horizontal padding.
-        width = int(self.app.size.width * LEADER_WIDTH_SHARE) - 4
+        # Allow for the frame's left border and two cells of padding on each side.
+        width = int(columns * LEADER_WIDTH_SHARE) - 5
+        return leader_hint(
+            key_label(self._leader_key), entries, width, self.app.size.height
+        )
+
+    def compose(self) -> ComposeResult:
         with Vertical(classes="dialog-frame"):
-            yield Static(leader_hint(key_label(self._leader_key), entries, width))
+            yield Static(self._hint(self.app.size.width))
+
+    def on_resize(self, event: events.Resize) -> None:
+        hint = self.query_one_optional(".dialog-frame > Static", Static)
+        if hint is not None:
+            hint.update(self._hint(event.size.width))
 
     def on_key(self, event: events.Key) -> None:
         event.stop()

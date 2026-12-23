@@ -1,9 +1,10 @@
 # Kerkov
 
-Open-source AI for penetration testing, security research, and CTFs. Kerkov runs
-in your terminal, executes real tools against real targets, and keeps the
-engagement — findings, credentials, bulky tool output — recoverable across
-context compaction and across sessions.
+Kerkov is an open-source AI assistant for penetration testing, security
+research, and CTFs. Use the [classic CLI](reference/cli.md), the experimental
+[full-screen terminal](guides/terminal-ui.md), or the local
+[web console](guides/web-console.md). All three use the same local engagement
+history and approval rules.
 
 !!! danger "Authorized use only"
     Kerkov executes commands and performs active security testing. Use it only
@@ -21,7 +22,7 @@ context compaction and across sessions.
 
 ## What it is
 
-Kerkov is a conversational CLI that pairs a model of your choosing — Anthropic,
+Kerkov pairs a model of your choosing — Anthropic,
 Gemini, NVIDIA NIM, OpenRouter, DeepSeek, Ollama, Codex or your own
 OpenAI-compatible endpoint — with a tool suite
 built for security work: process execution with real PTY sessions, HTTP,

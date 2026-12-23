@@ -21,7 +21,12 @@ from textual.widgets.option_list import Option
 
 from kerkov.core.session.approval_rules import escape_display_controls
 from kerkov.tui.runtime.approval import DENY, DENY_WITH_MESSAGE
-from kerkov.tui.runtime.store import ApprovalAnswer, ApprovalRequest, TranscriptStore
+from kerkov.tui.runtime.store import (
+    ApprovalAnswer,
+    ApprovalOption,
+    ApprovalRequest,
+    TranscriptStore,
+)
 
 
 class ApprovalOptions(OptionList):
@@ -37,8 +42,9 @@ class ApprovalOptions(OptionList):
     hinted = False
 
     def on_key(self, event: events.Key) -> None:
-        if event.character and event.character.isdigit() and event.character != "0":
-            index = int(event.character) - 1
+        char = event.character
+        if char and len(char) == 1 and "1" <= char <= "9":
+            index = int(char) - 1
             if index < self.option_count:
                 event.stop()
                 self.highlighted = index
@@ -158,7 +164,10 @@ class ApprovalPrompt(Vertical):
         options = self.options
         options.hinted = False
         options.clear_options()
-        options.add_options([Option(_option_label(o)) for o in request.options])
+        options.add_options(
+            Option(_option_label(option, position))
+            for position, option in enumerate(request.options, start=1)
+        )
         options.highlighted = 0
         self.remove_class("with-message")
         self.query_one(Input).value = ""
@@ -243,8 +252,9 @@ def _arguments(request: ApprovalRequest) -> str:
     return call
 
 
-def _option_label(option) -> Text:
-    label = Text(option.label)
+def _option_label(option: ApprovalOption, position: int) -> Text:
+    prefix = f"{position}. " if 1 <= position <= 9 else "   "
+    label = Text(prefix + option.label)
     if option.detail:
         label.append(f"   ({option.detail})", style="dim")
     return label

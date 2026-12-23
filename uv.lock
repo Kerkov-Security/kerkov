@@ -1574,7 +1574,7 @@ web = [
 requires-dist = [
     { name = "aiofiles", specifier = ">=23.0.0" },
     { name = "ansible-core", marker = "sys_platform != 'win32' and extra == 'automation'", specifier = ">=2.19,<2.22" },
-    { name = "anthropic", specifier = ">=0.7.0" },
+    { name = "anthropic", specifier = ">=0.77.0" },
     { name = "autobahn", marker = "extra == 'web'", specifier = ">=26.10.1" },
     { name = "bandit", marker = "extra == 'dev'", specifier = ">=1.7.5" },
     { name = "beautifulsoup4", specifier = ">=4.12.0" },
