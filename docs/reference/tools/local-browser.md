@@ -75,6 +75,11 @@ get them, because their tool calls are approved in advance.
 
 Tools that run scripts in the page or in the server are not offered.
 
+Addresses on your own computer, such as `localhost`, cannot be opened. Kerkov's
+web console may be open in the same browser, and Kerkov must not be able to
+approve its own requests there. For the same reason, do not share the console's
+tab.
+
 ## Approvals
 
 Every action prompts until you save an approval for it, in the usual
