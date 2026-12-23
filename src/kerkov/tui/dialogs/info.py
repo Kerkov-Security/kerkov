@@ -20,10 +20,6 @@ class InfoDialog(Dialog[None]):
         width: 100;
         max-width: 95%;
     }
-    InfoDialog VerticalScroll {
-        height: auto;
-        max-height: 32;
-    }
     """
 
     def __init__(self, title: str, body: Sequence[RenderableType]) -> None:
@@ -32,7 +28,7 @@ class InfoDialog(Dialog[None]):
         self._body = list(body)
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog-frame"):
+        with Vertical(classes="dialog-frame scrollable"):
             yield Static(self._title, classes="dialog-title", markup=False)
             with VerticalScroll(id="info-body"):
                 yield Static(Group(*self._body) if self._body else "Nothing to show.")

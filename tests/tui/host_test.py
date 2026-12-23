@@ -140,6 +140,8 @@ def _run(
     responses: list[LLMResponse],
     body: Callable[[KerkovTui, TuiHost, Any], Coroutine[Any, Any, None]],
     prepare: Optional[Callable[[TuiHost], None]] = None,
+    *,
+    key_overrides: Optional[str] = None,
 ) -> TuiHost:
     with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
         host = _create_mock_host(Path(tmp), responses)
@@ -148,7 +150,10 @@ def _run(
 
         async def scenario() -> None:
             app = KerkovTui(
-                host=host, save_setting=MagicMock(), show_launch_notice=False
+                host=host,
+                save_setting=MagicMock(),
+                show_launch_notice=False,
+                key_overrides=key_overrides,
             )
             async with app.run_test(size=(140, 40)) as pilot:
                 await pilot.pause()
@@ -953,6 +958,26 @@ class ResumeTest(unittest.TestCase):
 
 
 class ApprovalPromptTest(unittest.TestCase):
+    def test_only_displayed_ascii_digits_can_pick_an_option(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await pilot.press(*"echo it", "enter")
+            await _wait_for_approval(app, pilot)
+            request = app.store.pending_approval
+            options = app.session_view.query_one(ApprovalPrompt).options
+            await pilot.press("down")
+            self.assertEqual(options.highlighted, 1)
+            for key in ("0", "9", "٠", "²", "①", "１", "٢"):
+                await pilot.press(key)
+                self.assertIs(app.store.pending_approval, request, key)
+                self.assertEqual(options.highlighted, 1, key)
+                self.assertIs(app.focused, options, key)
+            await pilot.press("escape")
+            await _wait_idle(app, pilot)
+            tool = next(r for r in app.store.rows if isinstance(r, ToolRow))
+            self.assertEqual(tool.state, ToolState.DENIED)
+
+        _run(_echo_turn(follow_up="Understood."), body)
+
     def test_deny_with_message_reaches_the_model(self):
         async def body(app, host, pilot):
             await pilot.press(*"echo it", "enter")
@@ -1315,6 +1340,28 @@ class TurnContextTest(unittest.TestCase):
         self.assertTrue(last.partial)
         self.assertEqual(host.exit_notices(), [])
 
+    def test_busy_notifications_show_the_configured_keys(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await _wait_idle(app, pilot)
+            with (
+                patch.object(host, "running", True),
+                patch.object(host, "request_interrupt") as interrupt,
+                patch.object(app, "notify") as notify,
+            ):
+                self.assertFalse(app.submit_text("wait"))
+                self.assertIn("Press f8 twice", notify.call_args.args[0])
+                await pilot.press("f7")
+                interrupt.assert_called_once()
+                self.assertIn("Press f7 again", notify.call_args.args[0])
+
+        _run(
+            [],
+            body,
+            key_overrides=(
+                '{"prompt.clear_or_quit":"f7, ctrl+c","turn.interrupt":"f8, f9"}'
+            ),
+        )
+
     def test_the_first_message_leaves_startup_notices_on_home(self):
         def startup_notice(host):
             host.store.add_notice("[dim]Connected to the provider[/dim]")
@@ -1382,8 +1429,14 @@ class TurnContextTest(unittest.TestCase):
             self.assertNotIn("still running", " ".join(_notice_texts(app)))
             self.assertTrue(
                 any(
-                    "1 agent still running" in str(c.args[0]) for c in notify.mock_calls
+                    "1 agent still running" in str(c.args[0])
+                    and "ctrl+g d to view" in str(c.args[0])
+                    for c in notify.mock_calls
                 )
             )
 
-        _run([LLMResponse(content="hi", model="m", usage=_usage(1))], body)
+        _run(
+            [LLMResponse(content="hi", model="m", usage=_usage(1))],
+            body,
+            key_overrides='{"leader":"ctrl+g, ctrl+x", "activity.toggle":"<leader> d"}',
+        )

@@ -1,19 +1,18 @@
 # Slash Commands
 
-Anything you type that begins with `/` is a command; everything else is a
-message to the model. Commands run locally and never reach the provider. Below
-is every command, grouped as `/help` groups them, with its aliases and syntax.
+Kerkov checks the first word of your input against its command list.
+It handles recognized commands locally. A command can still contact a
+provider. For example, `/model` can fetch a list of models, and `/prompt`
+sends the text you compose or load from a file as a chat message.
 
-A mistyped command such as `/aproval` is rejected with an error that suggests
-the closest match; it is not sent to the model. The web console likewise
-refuses commands it does not handle and names the ones that only work in the
-terminal. Text whose first word is a path (`/etc/hosts has a stale entry`) or a
-bare `/` is still an ordinary message.
+If you mistype a command such as `/aproval`, Kerkov rejects it and suggests
+a close match when one exists. The web console also identifies commands
+that only work in the terminal. A bare `/` or a path with multiple segments
+such as `/etc/hosts` starts an ordinary chat message.
 
 `<angle brackets>` mark required arguments, `[square brackets]` optional ones,
-and `a|b` a choice. With no argument, the info-style commands (`/mode`,
-`/provider`, `/model`, `/autonomy`, `/verbosity`, `/approval`, `/auth`, `/zap`,
-`/searxng`) show current state instead of changing it.
+and `a|b` a choice. In an interactive terminal, `/provider` and `/model`
+open pickers when you omit the name. Use `/help <command>` for details.
 
 ## Session
 
@@ -28,7 +27,7 @@ and `a|b` a choice. With no argument, the info-style commands (`/mode`,
 
 | Command | Syntax | What it does |
 |---|---|---|
-| `/mode` | `/mode [red\|purple\|blue]` | Show or switch the operational mode (security-team role), keeping the engagement. Each carries its own system prompt and posture: red (offensive), purple (default), blue (defensive). The old names (`recon`, `audit`, `offensive`, `ctf`) are no longer accepted. |
+| `/mode` | `/mode [red\|purple\|blue]` | Show or switch the [team role](../guides/modes-and-autonomy.md). Switching keeps the engagement, stops running agents and clears session approval rules. Purple is the default. The old names (`recon`, `audit`, `offensive`, `ctf`) are no longer accepted. |
 | `/autonomy` | `/autonomy [<1-4\|guided\|standard\|aggressive\|autonomous>]` | Show or set the preset that adjusts verbosity **and** approval together. |
 | `/verbosity` | `/verbosity [guided\|standard\|aggressive\|silent]` | Change narration only, independent of approvals. |
 | `/approval` | `/approval [strict\|normal\|permissive\|yolo]` | Change approval gating only, independent of narration. |
@@ -111,10 +110,14 @@ forwards last only until the command exits. After `/resume`, use
 
 ## VulnHub labs
 
-Both terminal interfaces support `/vulnhub`. Only `browse`, `search` and
-`show` contact [VulnHub](https://www.vulnhub.com/). Searches send the query
-to the public site. Results omit walkthroughs. Use the entry key from the
-listing to see release metadata, published checksums and an official link.
+| Command | Available in |
+|---|---|
+| `/vulnhub` | CLI and TUI |
+
+Only `browse`, `search` and `show` contact [VulnHub](https://www.vulnhub.com/).
+Searches send the query to the public site. Results omit walkthroughs.
+Use the entry key from the listing to see release metadata, published
+checksums and an official link.
 
 ```text
 /vulnhub browse

@@ -4,7 +4,7 @@ import asyncio
 import json
 import types
 from typing import Any, Dict, List, Optional
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import anthropic
 import httpx
@@ -68,10 +68,11 @@ def _create_mock_anthropic(
     outcomes: Optional[List[Optional[Exception]]] = None,
 ) -> AnthropicProvider:
     provider = AnthropicProvider(api_key="test-key", model="claude-test")
+    stream = provider.client.messages.stream
     provider.client = MagicMock()
     provider.client.models.retrieve = AsyncMock(return_value=_model_info(supported))
-    provider.client.messages.stream = MagicMock(
-        side_effect=[_AnthropicStream(error) for error in outcomes or [None]]
+    provider.client.messages.stream = create_autospec(
+        stream, side_effect=[_AnthropicStream(error) for error in outcomes or [None]]
     )
     return provider
 

@@ -36,9 +36,9 @@
   <img src="docs/assets/kerkov-demo.gif" alt="Kerkov demo: the operator picks a model, switches to Red mode, turns on YOLO mode and sends one prompt scoping three local training apps. Three agents run in parallel and report two findings and one blocker, including a command injection finding linked to its evidence." width="900">
 </p>
 
-Kerkov brings security tools, specialist agents, and engagement evidence into a shared
-CLI and local web workspace. Investigate targets, validate findings, and automate
-reviewed workflows with your choice of model and approval policy.
+Kerkov brings security tools, specialist agents, and engagement evidence into
+one workspace. Choose the classic CLI, the experimental full-screen terminal
+interface, or the local web console.
 
 > [!IMPORTANT]
 > Use only on systems you own or have explicit permission to test. Keep testing within the agreed scope. Kerkov is alpha software; interfaces, configuration, and stored data formats may change.
@@ -81,6 +81,10 @@ uv sync --locked
 uv run kerkov --interface cli
 ```
 
+Run `uv run kerkov` without an interface flag to use your saved choice.
+If you haven't saved one, Kerkov asks which interface to use in an interactive
+terminal. The `--interface` flag selects an interface for one run.
+
 Choose a provider and follow setup. API keys use a masked prompt and are saved
 through the OS keyring or a protected local-file fallback; Codex uses browser
 sign-in. No `.env` file is required for ordinary interactive use.
@@ -91,6 +95,12 @@ Start with a scoped request:
 Review this local application for authentication and access-control flaws.
 Do not test anything outside http://127.0.0.1:3000.
 ```
+
+### Try the full-screen terminal
+
+Run `uv run kerkov --interface tui` in an interactive terminal. The
+[experimental terminal UI](https://kerkov-security.github.io/kerkov/guides/terminal-ui/)
+is included in the base install. Press `F1` for keyboard shortcuts.
 
 ### Launch the web console
 
@@ -171,7 +181,8 @@ and [modes](https://kerkov-security.github.io/kerkov/guides/modes-and-autonomy/)
 ## Contributing
 
 ```bash
-uv sync --locked --extra dev --extra test --extra web
+uv sync --locked --extra dev --extra test --extra web --extra automation
+uv run python -m playwright install chromium
 uv run python -m flake8 --select=E301,E302,E303,E305,E306 src tests
 uv run python -m pytest tests
 ```

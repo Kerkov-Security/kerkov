@@ -127,7 +127,7 @@ def test_switch_preserves_conversation_inventory_usage_and_message_draft(
     page.locator("#provider-close").click()
     expect(page.locator("#provider-dialog")).to_be_hidden()
     expect(page.locator("#send-button")).to_be_disabled()
-    expect(page.locator(".mode-chip").first).to_be_disabled()
+    expect(page.locator("#mode-picker")).to_be_disabled()
     expect(page.locator("#network-add-resource")).to_be_disabled()
 
     changed(page, request)

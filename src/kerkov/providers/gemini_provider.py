@@ -145,16 +145,24 @@ class GeminiProvider(BaseLLMProvider):
         if effort is not None:
             config_kwargs["thinking_config"] = self._thinking_config(effort)
 
+        emitted_text = False
+
+        def forward_delta(text: str) -> None:
+            nonlocal emitted_text
+            if on_delta is not None:
+                emitted_text = True
+                on_delta(text)
+
         while True:
             try:
                 parts, usage, output_limit_reached = await self._generate(
                     gemini_messages,
                     types.GenerateContentConfig(**config_kwargs),
-                    on_delta,
+                    forward_delta if on_delta is not None else None,
                 )
                 break
             except errors.ClientError as exc:
-                if not self._drops_refused_thinking(exc, config_kwargs):
+                if emitted_text or not self._drops_refused_thinking(exc, config_kwargs):
                     raise
 
         tool_calls: Optional[List[ToolCall]] = None

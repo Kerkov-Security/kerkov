@@ -141,7 +141,11 @@ how to query bulky tool output later.
 
 ## 5. Useful launch patterns
 
-You'll often start Kerkov in a particular posture or resume earlier work:
+To change roles in the current conversation, use `/mode blue`. This keeps
+your history and workspace, stops running agents and clears session approval
+rules. See [Modes and autonomy](../guides/modes-and-autonomy.md) for details.
+
+From the terminal, you can start a new conversation or resume earlier work.
 
 ```bash
 # Defensive work — harden, detect, and fix; no exploitation

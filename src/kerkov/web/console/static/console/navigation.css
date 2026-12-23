@@ -332,7 +332,6 @@
 
 @media (pointer: coarse) {
   .workspace-tab,
-  .mode-chip,
   .integration-row button,
   .workflow-links button {
     min-height: 44px;

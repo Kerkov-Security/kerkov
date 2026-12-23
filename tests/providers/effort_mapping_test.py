@@ -186,16 +186,46 @@ def test_a_server_can_refuse_usage_and_effort_in_turn(monkeypatch) -> None:
     assert len(seen) == 3
 
 
-def test_other_errors_are_not_retried(monkeypatch) -> None:
-    detail = "The reasoning_content in the thinking mode must be passed back"
+@pytest.mark.parametrize("openrouter", [False, True])
+@pytest.mark.parametrize(
+    "detail",
+    [
+        "The reasoning_content in the thinking mode must be passed back",
+        "Assistant message is missing reasoning details",
+    ],
+)
+def test_other_errors_are_not_retried(monkeypatch, openrouter, detail) -> None:
     seen = _serve(monkeypatch, lambda _request: httpx.Response(400, text=detail))
-    provider = DeepSeekProvider("k", "https://api.deepseek.com", "deepseek-flash")
-    with pytest.raises(ValueError, match="reasoning_content"):
+    provider = (
+        OpenRouterProvider("k", OPENROUTER_URL, "author/model")
+        if openrouter
+        else DeepSeekProvider("k", "https://api.deepseek.com", "deepseek-flash")
+    )
+    with pytest.raises(ValueError, match=detail):
         _complete(provider, HIGH)
-    assert len(seen) == 1
+    assert len(_bodies(seen)) == 1
+    assert asyncio.run(provider.resolve_reasoning_effort(HIGH)) is HIGH
 
 
 # OpenRouter ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("detail", ["Unknown field: reasoning", "Bad reasoning.effort"])
+def test_openrouter_retries_without_rejected_reasoning(monkeypatch, detail) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(503)
+        if "reasoning" in json.loads(request.content):
+            return httpx.Response(400, text=detail)
+        return _chat_reply(request)
+
+    seen = _serve(monkeypatch, respond)
+    provider = OpenRouterProvider("k", OPENROUTER_URL, "author/model")
+    assert _complete(provider, HIGH).content == "ok"
+    assert [body.get("reasoning") for body in _bodies(seen)] == [
+        {"effort": "high"},
+        None,
+    ]
 
 
 def _create_mock_openrouter(
@@ -325,6 +355,24 @@ def test_ollama_compaction_never_thinks(monkeypatch) -> None:
     assert _ollama_think(seen) == [False]
 
 
+@pytest.mark.parametrize("streaming", [False, True])
+def test_ollama_compaction_refusal_keeps_named_levels(monkeypatch, streaming) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={"thinking": {"values": ["low", "high"]}})
+        if json.loads(request.content).get("think") is False:
+            return httpx.Response(400, json={"error": "think must be a level"})
+        return httpx.Response(200, json={"message": {"content": "ok"}, "done": True})
+
+    seen = _serve(monkeypatch, respond)
+    provider = OllamaProvider("http://localhost:11434", "m")
+    with conversation_scope("c", purpose="compaction"):
+        on_delta = MagicMock() if streaming else None
+        assert _complete(provider, LOW, on_delta=on_delta).content == "ok"
+    _complete(provider, HIGH)
+    assert _ollama_think(seen) == [False, "omitted", "high"]
+
+
 # Gemini --------------------------------------------------------------------
 
 
@@ -416,6 +464,32 @@ def test_gemini_other_errors_are_not_retried() -> None:
     with pytest.raises(errors.ClientError):
         _complete(provider, HIGH)
     assert len(_gemini_thinking(provider)) == 1
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_gemini_only_retries_before_the_first_delta(partial) -> None:
+    async def refused():
+        if partial:
+            yield _gemini_reply()
+        raise _client_error("Thinking level is not supported for this model.")
+
+    async def success():
+        yield _gemini_reply()
+
+    provider = _create_mock_gemini("gemini-3.8-flash")
+    stream = AsyncMock(side_effect=[refused(), success()])
+    provider.client.aio.models.generate_content_stream = stream
+    deltas = []
+    if partial:
+        with pytest.raises(errors.ClientError):
+            _complete(provider, HIGH, on_delta=deltas.append)
+        assert stream.await_count == 1
+        assert asyncio.run(provider.resolve_reasoning_effort(HIGH)) is HIGH
+    else:
+        assert _complete(provider, HIGH, on_delta=deltas.append).content == "ok"
+        assert stream.await_count == 2
+        assert stream.call_args.kwargs["config"].thinking_config is None
+    assert deltas == ["ok"]
 
 
 @pytest.mark.parametrize("streaming", [False, True])

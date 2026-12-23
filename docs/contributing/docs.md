@@ -6,8 +6,13 @@ build and an accuracy lint.
 
 ## Serve it locally
 
+For a docs-only environment, use the same extras as the docs workflow.
+If you already have a [development environment](development.md#get-the-environment),
+append `--extra docs` to your full sync command instead. Syncing only the
+docs extra removes packages such as pytest and Django from that environment.
+
 ```bash
-uv sync --extra docs
+uv sync --locked --extra docs
 uv run mkdocs serve
 ```
 
@@ -22,8 +27,8 @@ uv run python scripts/docs_lint.py --strict
 uv run mkdocs build --strict
 ```
 
-Run both before pushing. The CI docs workflow gates any PR that touches
-`docs/**`, `mkdocs.yml`, `src/**`, or the lint script.
+Run both before pushing. The docs workflow checks PRs that touch `docs/**`,
+`mkdocs.yml`, `src/**`, `scripts/docs_lint.py` or `.github/workflows/docs.yml`.
 
 ### `mkdocs build --strict`
 
@@ -54,14 +59,24 @@ against it rather than reviewed by eye. The checks:
 | `source-paths` | Every `src/kerkov/…py` path cited on a published page exists |
 | `denylist` | No removed symbol (the deleted shell stack) appears on a published page |
 | `tool-pages` | Every tool the suite can build has a reference page (via `TOOL_PAGES`) |
-| `cli-options` | The first two columns of the [CLI reference tables](../reference/cli.md) list each flag or positional argument and its choices, including setup options |
-| `slash-commands` | Every slash command and alias appears in `reference/slash-commands.md` |
+| `cli-options` | The [CLI reference tables](../reference/cli.md) list each public flag and positional argument once, with exactly the choices the parser accepts |
+| `slash-commands` | The **Command** and **Aliases** columns in the [slash command reference](../reference/slash-commands.md) match the CLI registry |
 | `config-settings` | Every `ConfigManager` field has exactly one row with its declared default in the [configuration reference](../reference/configuration.md) |
 | `ledger-vocabulary` | Every `LedgerSection` value and `ledger` op appears in both the ledger reference and concept pages |
 
 Without `--strict`, a check whose page does not exist yet reports **pending**
 rather than failing; `--strict` treats pending as failure, which is the mode CI
 runs. The lint has been strict-clean since the tool reference landed.
+
+For a CLI option, put each spelling in its own code span in **Flag** or
+**Argument**. If the parser limits the accepted values, list each choice
+in inline code in the next column. Put examples and retired values in
+**Effect**. Free-form arguments can show a placeholder such as `<text>`.
+
+For a new slash command, use inline code in the **Command** column. List each
+alias in its own code span in the **Aliases** cell on the same row. Tables
+without aliases can omit that column. Mentions in prose, examples or the
+syntax of another command do not count.
 
 For a new setting, put its environment name in the **Variable** or **Setting**
 column and its declared value in **Default**. Use inline code for both, with
