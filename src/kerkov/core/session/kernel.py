@@ -9,17 +9,19 @@ Later stages add lifecycle intents (clear, switch_mode, restore, ...) here.
 
 from __future__ import annotations
 
-from typing import List, Optional, Sequence
+from typing import Callable, List, Optional, Sequence
 
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.core.cancellable_task import InterruptHandle
 from kerkov.core.conversation_engine import ApprovalStrategy, LoopSession, OutputSink
 from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
+from kerkov.core.session.continuation import Continuation
 from kerkov.core.session.state import SessionState
 from kerkov.core.workflows.registry import engagement_workflow_prompts
 from kerkov.models.basic_models import Message
 from kerkov.tools.base_tool import BaseTool
+from kerkov.tools.end_turn_tool import EndTurnTool
 
 MAX_TURN_ITERATIONS = 100
 
@@ -43,20 +45,27 @@ class SessionKernel:
         compactor: Optional[ContextCompactor] = None,
         interrupt_ends_turn: bool = False,
         transient_prompts: Sequence[str] = (),
-        retry_deferred_execution: bool = False,
+        one_shot: bool = False,
+        awaiting_agents: Optional[Callable[[], bool]] = None,
         compaction_warning_shown: bool = False,
         context_only: bool = False,
     ) -> LoopSession:
         """Assemble a turn's `LoopSession`, filling config/provider from state.
 
         The engagement's active workflow (e.g. CTF) prepends its objective
-        overlay to `transient_prompts`, so every main turn carries it.
+        overlay to `transient_prompts`, so every main turn carries it. A
+        `one_shot` turn has no later turn to stop for, so it always continues.
         """
         state = self.state
         config = state.config
         provider = state.provider_manager.provider
         # Callers guard that a provider is initialized before starting a turn.
         assert provider is not None, "no provider initialized for this turn"
+        continuation = (
+            Continuation.AUTO if one_shot else state.continuation_manager.current
+        )
+        if continuation is Continuation.AUTO:
+            tools = [*tools, EndTurnTool()]
         return LoopSession(
             provider=provider,
             history=history,
@@ -82,7 +91,9 @@ class SessionKernel:
                 *engagement_workflow_prompts(state.engagement_store.workflow),
                 *transient_prompts,
             ],
-            retry_deferred_execution=retry_deferred_execution,
+            continuation=continuation,
+            check_completion=not context_only,
+            awaiting_agents=awaiting_agents,
             compaction_warning_shown=compaction_warning_shown,
             context_only=context_only,
         )

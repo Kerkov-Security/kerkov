@@ -1459,7 +1459,7 @@ function handleSocketEvent(data) {
       appendActivity(payload.title, false, payload.detail);
     }
     setReasoningEffort(payload.reasoning_effort);
-    // Approval (and autonomy, which moves approval too) owns a status chip.
+    // Approval (and a retired autonomy level, which sets it) owns a status chip.
     if (typeof payload.approval_mode === "string") {
       idleApprovalState = payload.approval_mode;
       if (requestedApprovalMode === idleApprovalState) requestedApprovalMode = null;

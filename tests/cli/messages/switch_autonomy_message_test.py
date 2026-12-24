@@ -1,113 +1,66 @@
-"""Tests for SwitchAutonomyMessage (preset facade)."""
+"""`/autonomy` is retired but still applies the settings a level stood for."""
 
 import asyncio
-import unittest
+from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+from rich.console import Console
+
+from kerkov.cli.messages.autonomy_info_message import AutonomyInfoMessage
 from kerkov.cli.messages.switch_autonomy_message import SwitchAutonomyMessage
 from kerkov.core.session.approval_mode_manager import ApprovalMode, ApprovalModeManager
-from kerkov.core.session.autonomy_manager import AutonomyLevel, AutonomyManager
+from kerkov.core.session.continuation import ContinuationManager
 from kerkov.core.session.verbosity_manager import Verbosity, VerbosityManager
 from kerkov.core.session.verbosity_prompts import VERBOSITY_MARKER, VERBOSITY_PROMPTS
 from kerkov.models.basic_models import Message
 
 
-def _create_mock_cli() -> MagicMock:
-    cli = MagicMock()
-    cli.console = MagicMock()
-
-    verbosity_manager = VerbosityManager(initial=Verbosity.STANDARD)
-    approval_mode_manager = ApprovalModeManager(initial=ApprovalMode.NORMAL)
-    cli.verbosity_manager = verbosity_manager
-    cli.approval_mode_manager = approval_mode_manager
-    cli.autonomy_manager = AutonomyManager(
-        initial_level=2,
-        verbosity_manager=verbosity_manager,
-        approval_mode_manager=approval_mode_manager,
+def _create_mock_cli(history: bool = True) -> SimpleNamespace:
+    prompt = "Base." + VERBOSITY_MARKER + VERBOSITY_PROMPTS[Verbosity.NORMAL]
+    return SimpleNamespace(
+        console=Console(file=StringIO(), width=300, color_system=None),
+        verbosity_manager=VerbosityManager(),
+        approval_mode_manager=ApprovalModeManager(),
+        continuation_manager=ContinuationManager(),
+        engagement_store=MagicMock(),
+        conversation_history=(
+            [Message(role="system", content=prompt)] if history else []
+        ),
     )
 
-    base_prompt = "You are a security assistant."
-    system_content = (
-        base_prompt + VERBOSITY_MARKER + VERBOSITY_PROMPTS[Verbosity.STANDARD]
-    )
-    cli.conversation_history = [
-        Message(role="system", content=system_content),
-    ]
-    return cli
+
+@pytest.mark.parametrize(
+    ("level", "verbosity", "approval"),
+    [
+        ("3", Verbosity.QUIET, ApprovalMode.PERMISSIVE),
+        ("guided", Verbosity.DETAILED, ApprovalMode.STRICT),
+        ("autonomous", Verbosity.QUIET, ApprovalMode.YOLO),
+    ],
+)
+def test_a_level_sets_both_and_names_the_replacements(level, verbosity, approval):
+    cli = _create_mock_cli()
+    asyncio.run(SwitchAutonomyMessage(level).execute(cli))
+    assert cli.verbosity_manager.current is verbosity
+    assert cli.approval_mode_manager.current is approval
+    content = cli.conversation_history[0].content
+    assert VERBOSITY_PROMPTS[verbosity] in content
+    assert VERBOSITY_PROMPTS[Verbosity.NORMAL] not in content
+    cli.engagement_store.update_approval_mode.assert_called_once_with(approval.value)
+    assert "/continuation" in cli.console.file.getvalue()
 
 
-class SwitchAutonomyMessageTest(unittest.TestCase):
-
-    def _run(self, coro):
-        return asyncio.run(coro)
-
-    def test_valid_numeric_switch(self):
-        cli = _create_mock_cli()
-        msg = SwitchAutonomyMessage("3")
-        self._run(msg.execute(cli))
-
-        self.assertEqual(cli.autonomy_manager.current_level, AutonomyLevel.AGGRESSIVE)
-        self.assertEqual(cli.verbosity_manager.current, Verbosity.AGGRESSIVE)
-        self.assertEqual(cli.approval_mode_manager.current, ApprovalMode.PERMISSIVE)
-        self.assertEqual(len(cli.conversation_history), 1)
-        self.assertIn(
-            VERBOSITY_PROMPTS[Verbosity.AGGRESSIVE],
-            cli.conversation_history[0].content,
-        )
-
-    def test_valid_name_switch(self):
-        cli = _create_mock_cli()
-        msg = SwitchAutonomyMessage("guided")
-        self._run(msg.execute(cli))
-
-        self.assertEqual(cli.autonomy_manager.current_level, AutonomyLevel.GUIDED)
-        self.assertIn(
-            VERBOSITY_PROMPTS[Verbosity.GUIDED],
-            cli.conversation_history[0].content,
-        )
-
-    def test_system_prompt_old_fragment_removed(self):
-        cli = _create_mock_cli()
-        msg = SwitchAutonomyMessage("aggressive")
-        self._run(msg.execute(cli))
-
-        content = cli.conversation_history[0].content
-        self.assertNotIn(
-            VERBOSITY_PROMPTS[Verbosity.STANDARD],
-            content,
-        )
-
-    def test_invalid_level_prints_error(self):
-        cli = _create_mock_cli()
-        msg = SwitchAutonomyMessage("invalid")
-        self._run(msg.execute(cli))
-
-        cli.console.print.assert_any_call(
-            "[bold red]Error:[/bold red] Invalid autonomy level 'invalid'",
-            style="bold red",
-        )
-        self.assertEqual(cli.autonomy_manager.current_level, AutonomyLevel.STANDARD)
-
-    def test_level_4_is_available_by_default(self):
-        cli = _create_mock_cli()
-        msg = SwitchAutonomyMessage("autonomous")
-        self._run(msg.execute(cli))
-
-        self.assertEqual(cli.autonomy_manager.current_level, AutonomyLevel.AUTONOMOUS)
-        self.assertEqual(cli.approval_mode_manager.current, ApprovalMode.YOLO)
-        self.assertIn(
-            VERBOSITY_PROMPTS[Verbosity.SILENT],
-            cli.conversation_history[0].content,
-        )
-
-    def test_no_history_does_not_crash(self):
-        cli = _create_mock_cli()
-        cli.conversation_history = []
-        msg = SwitchAutonomyMessage("3")
-        self._run(msg.execute(cli))
-
-        self.assertEqual(cli.autonomy_manager.current_level, AutonomyLevel.AGGRESSIVE)
+def test_an_invalid_level_changes_nothing():
+    cli = _create_mock_cli(history=False)
+    asyncio.run(SwitchAutonomyMessage("invalid").execute(cli))
+    assert "Invalid autonomy level" in cli.console.file.getvalue()
+    assert cli.approval_mode_manager.current is ApprovalMode.NORMAL
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_bare_autonomy_points_to_the_replacements():
+    cli = _create_mock_cli()
+    asyncio.run(AutonomyInfoMessage().execute(cli))
+    shown = cli.console.file.getvalue()
+    for command in ("/approval", "/continuation", "/verbosity"):
+        assert command in shown

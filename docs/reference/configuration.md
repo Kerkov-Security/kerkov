@@ -208,19 +208,19 @@ model with a larger context window.
 | `MAX_RATE_LIMIT` | `10` | Reserved; not currently read by the runtime. |
 | `HTTP_PROFILES_PATH` | _(computed)_ | Named credential profiles for the `http` tool. Kerkov looks for `config/http_profiles.yaml` in its own checkout, then under `~/.kerkov`, then in its bundled files. |
 
-## Autonomy, verbosity, and approvals
+## Continuation, verbosity, and approvals
 
-Autonomy is a preset over two independent axes — narration verbosity and
-approval gating — either of which can be pinned on its own. See the
-[modes and autonomy guide](../guides/modes-and-autonomy.md).
+These settings are independent. See the
+[modes and behavior guide](../guides/modes-and-autonomy.md).
 
 | Variable | Default | Effect |
 |---|---|---|
-| `AUTONOMY_LEVEL` | `2` | Preset: `1` guided, `2` standard, `3` aggressive, `4` autonomous. |
-| `VERBOSITY` | _(unset)_ | Pin verbosity (`guided`/`standard`/`aggressive`/`silent`), overriding the autonomy preset. |
+| `CONTINUATION` | `auto` | `auto` keeps working until the task is done, blocked or needs your decision. `step` checks in after each step. `/continuation` saves this choice. |
+| `VERBOSITY` | _(unset)_ | How much Kerkov explains: `quiet`, `normal` or `detailed`. Unset means `normal`, or the value from `AUTONOMY_LEVEL`. |
 | `STREAM_OUTPUT` | `true` | Stream the assistant's reply as raw text in the CLI and web console. Set `false` to wait for the completed reply; the CLI then renders it as Markdown. Delegated agents do not stream. |
 | `UPDATE_CHECK` | `true` | Installed interactive sessions check [GitHub Releases](../security/data-handling.md#other-outbound-traffic) in the background every 24 hours. A cancelled check can retry on the next launch. Export `UPDATE_CHECK=false` before launching to disable checks and notices. Source checkouts, `--message` and piped runs skip the request. |
-| `APPROVAL_MODE` | _(unset)_ | Pin approval gating (`strict`/`normal`/`permissive`/`yolo`), overriding the autonomy preset. |
+| `APPROVAL_MODE` | _(unset)_ | Which calls ask first: `strict`, `normal`, `permissive` or `yolo`. Unset means `normal`, or the value from `AUTONOMY_LEVEL`. |
+| `AUTONOMY_LEVEL` | `2` | Retired. Fills `VERBOSITY` and `APPROVAL_MODE` when they are unset; see [the levels](../guides/modes-and-autonomy.md#autonomy-levels). |
 | `USER_APPROVALS_PATH` | `~/.kerkov/approvals.yaml` | Per-user overrides for the packaged approval rules. |
 
 ## Agents

@@ -1,9 +1,16 @@
-# Modes and Autonomy
+# Modes and Behavior
 
-Two independent controls shape how Kerkov behaves: the **mode** (what posture it
-takes toward the target) and **autonomy** (how much it narrates and how often it
-asks before acting). They are orthogonal — you can run defensive Blue work fully
-hands-off, or aggressive Red work with confirmation on every step.
+A **mode** sets the posture Kerkov takes toward the target. Three separate
+settings decide how it works with you:
+
+| Setting | Question it answers | Default |
+|---|---|---|
+| [Approval](approvals.md) | Which tool calls ask first? | `normal` |
+| [Continuation](#continuation) | Does it keep going or check in after each step? | `auto` |
+| [Verbosity](#verbosity) | How much does it explain while it works? | `normal` |
+
+None of them changes another. You can run defensive Blue work without prompts, or
+Red work with confirmation on every call.
 
 ## Modes
 
@@ -17,7 +24,7 @@ boundaries through its system prompt. Three are available:
 | **blue** | Hardening and defense | Harden, assess compliance, manage vulnerabilities (SBOM/Grype/SAST, prioritized by KEV/EPSS), review detections, and fix-then-verify; no exploitation of targets. |
 
 Use `--mode` to choose a starting role in the CLI or with `--interface tui`.
-In any interface, use [`/mode`](../reference/slash-commands.md#modes-and-autonomy)
+In any interface, use [`/mode`](../reference/slash-commands.md#modes-and-behavior)
 to see the current role or switch roles.
 
 ```bash
@@ -52,72 +59,80 @@ Purple delegate enumeration to the `recon`
 [workflow](../reference/slash-commands.md#workflows) (`/workflow ctf start`)
 that adds the flag objective on top of Red.
 
-Mode is independent of your provider, model, and autonomy — switching mode keeps
-all three.
+Mode is independent of your provider, model, approval, continuation and
+verbosity. Switching mode keeps them all.
 
-## Autonomy: one preset over two axes
+## Continuation
 
-Autonomy is a convenience preset that sets **narration verbosity** and
-**approval gating** together. The four levels run from most supervised to fully
-hands-off:
+Continuation decides when Kerkov hands the turn back to you.
 
-| Level | Name | Verbosity | Approval | Behavior |
-|---|---|---|---|---|
-| 1 | guided | guided | strict | Detailed explanations; every tool call asks first. |
-| 2 | standard _(default)_ | standard | normal | Brief explanations; unmatched calls prompt, deny rules enforced. |
-| 3 | aggressive | aggressive | permissive | Minimal explanation; unmatched calls auto-approve, deny rules enforced. |
-| 4 | autonomous | silent | yolo | No narration, no prompts. |
-
-Set the starting level with `AUTONOMY_LEVEL`, or change it live:
+| Setting | What happens |
+|---|---|
+| `auto` _(default)_ | Keeps working until the task is done, it is blocked, or it needs a decision from you. |
+| `step` | Does one step, reports the result and what it would do next, then waits. |
 
 ```text
-kerkov › /autonomy 3
-kerkov › /autonomy aggressive
+kerkov › /continuation step
 ```
 
-There is **no `--autonomy` command-line flag** — set `AUTONOMY_LEVEL` in the
-environment, or use `/autonomy` at runtime. All four levels are available
-without an additional opt-in setting.
+The choice is saved for future sessions. `CONTINUATION` in the environment or
+`.env` overrides it at startup.
 
-## Overriding one axis
+In `auto`, the model marks a turn as finished when it stops. If it stops partway
+through a task without doing so, Kerkov asks it once whether the work is
+finished, which costs one extra model call. It does this at most five times in a
+turn. Kerkov never asks after you deny or interrupt a call, after a deny rule
+blocks one, while background agents are still working, or during a
+[compliance run](../reference/slash-commands.md#workflows).
 
-The preset is a starting point, not a lock. Either axis can be pinned on its
-own, which detaches it from the preset:
+Continuation does not approve anything. With `normal` approval, Kerkov still
+stops at every call that needs your say-so. One-shot runs (`--message`) always
+use `auto`, because nobody is there to answer.
 
-- **Verbosity** — how much the assistant narrates, and nothing else:
+## Verbosity
 
-  | Level | What you see |
-  |---|---|
-  | `guided` | Per-tool intent before each call; interpretation after. |
-  | `standard` | Batch-level intent before a sequence; a summary after. |
-  | `aggressive` | Phase-level explanations only; no per-call narration. |
-  | `silent` | No narration; tools just execute. |
+Verbosity changes only the narration.
 
-  ```text
-  kerkov › /verbosity silent
-  ```
+| Level | What you see |
+|---|---|
+| `quiet` | Results only. |
+| `normal` _(default)_ | A short note when Kerkov starts a new line of work, and a summary at the end. |
+| `detailed` | The reason for each call and what its result means. |
 
-  Or at launch: `--verbosity silent`.
+```text
+kerkov › /verbosity detailed
+```
 
-- **Approval gating** — when a call needs your say-so; covered in full under
-  [Approvals](approvals.md). Set with `/approval` or `--approval`.
-
-Pinning one axis leaves the other where the preset put it, so you can run, say,
-detailed narration (`/verbosity guided`) with a relaxed approval policy
-(`/approval permissive`) — a combination no single autonomy level produces.
+Or at launch: `--verbosity detailed`. The former names still work: `guided` is
+`detailed`, `standard` is `normal`, and `aggressive` and `silent` are `quiet`.
 
 ## Choosing a combination
 
-- **Learning a target, or a sensitive engagement:** purple + autonomy 1–2. You
-  see the reasoning and approve each step.
-- **Hardening and remediation work:** blue + autonomy 1–2, so you review and
-  approve each change before it is applied.
-- **Repetitive, well-scoped work:** keep verbosity low, relax approvals with
-  rules rather than a blanket level — see [Approvals](approvals.md).
-- **A disposable lab or CTF:** red + autonomy 3, or level 4 in a throwaway
-  environment. Add the CTF objective with `/workflow ctf start`.
+- **Learning a target, or a sensitive engagement:** purple with
+  `/continuation step`, `/verbosity detailed` and `/approval strict`.
+- **Hardening and remediation work:** blue with `normal` or `strict` approval, so
+  you review each change before it is applied.
+- **Repetitive, well-scoped work:** keep the defaults and relax approvals with
+  rules rather than a blanket mode. See [Approvals](approvals.md).
+- **A disposable lab or CTF:** red with `/approval permissive`, or YOLO in a
+  throwaway environment. Add the CTF objective with `/workflow ctf start`.
 
-!!! warning "Level 4 and YOLO bypass every prompt"
-    Autonomy 4 (and `--yolo` / `/yolo`) run every tool call without asking.
+!!! warning "YOLO bypasses every prompt"
+    `--yolo`, `/yolo` and `/approval yolo` run every tool call without asking.
     Deny rules still apply under permissive, but YOLO ignores rules entirely.
-    Use them only in isolated environments with a tightly scoped target.
+    Use it only in isolated environments with a tightly scoped target.
+
+## Autonomy levels
+
+Autonomy levels are retired. A level only ever set verbosity and approval
+together, and said nothing about whether Kerkov kept working. Existing
+`AUTONOMY_LEVEL` settings and `/autonomy <level>` still apply the same pair:
+
+| Level | Verbosity | Approval |
+|---|---|---|
+| 1 | `detailed` | `strict` |
+| 2 | `normal` | `normal` |
+| 3 | `quiet` | `permissive` |
+| 4 | `quiet` | `yolo` |
+
+`VERBOSITY` and `APPROVAL_MODE` override a level. Prefer them in new setups.

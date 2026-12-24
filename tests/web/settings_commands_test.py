@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -44,6 +45,8 @@ def _last(bus: WebEventBus, event_type: str) -> dict:
         "/approval strict",
         "/autonomy",
         "/autonomy aggressive",
+        "/continuation",
+        "/continuation step",
         "/effort",
         "/effort high",
         "/daybreak",
@@ -59,10 +62,10 @@ def test_settings_commands_are_local_not_stoppable(command: str) -> None:
 async def test_verbosity_change_updates_manager_and_emits(tmp_path: Path) -> None:
     session = _session(tmp_path)
     await session.handle_user_message("/verbosity silent")
-    assert session.verbosity_manager.current.value == "silent"
+    assert session.verbosity_manager.current.value == "quiet"
     payload = _last(session.bus, "settings.changed")
     assert payload["setting"] == "verbosity"
-    assert "silent" in payload["title"]
+    assert "quiet" in payload["title"]
 
 
 @pytest.mark.asyncio
@@ -79,12 +82,28 @@ async def test_approval_change_updates_manager_and_carries_mode(tmp_path: Path) 
 async def test_autonomy_change_sets_both_axes(tmp_path: Path) -> None:
     session = _session(tmp_path)
     await session.handle_user_message("/autonomy aggressive")
-    # Autonomy drives verbosity + approval together.
-    assert session.approval_mode_manager.current.value
+    # A retired level still sets the two settings it stood for.
+    assert session.approval_mode_manager.current.value == "permissive"
+    assert session.verbosity_manager.current.value == "quiet"
     payload = _last(session.bus, "settings.changed")
     assert payload["setting"] == "autonomy"
-    assert "aggressive" in payload["title"]
+    assert "retired" in payload["detail"]
     assert payload["approval_mode"] == session.approval_mode_manager.current.value
+
+
+@pytest.mark.asyncio
+async def test_continuation_change_applies_to_the_session(tmp_path: Path) -> None:
+    session = _session(tmp_path)
+    with patch(
+        "kerkov.core.session.continuation_command.save_choice", return_value=""
+    ) as save:
+        await session.handle_user_message("/continuation step")
+    save.assert_called_once()
+    assert session.continuation_manager.current.value == "step"
+    assert _last(session.bus, "settings.changed")["setting"] == "continuation"
+    await session.handle_user_message("/continuation sometimes")
+    assert "auto or step" in _last(session.bus, "error")["detail"]
+    assert session.continuation_manager.current.value == "step"
 
 
 @pytest.mark.asyncio

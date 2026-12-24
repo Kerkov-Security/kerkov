@@ -134,7 +134,6 @@ def _make_session(
     history: Optional[List[Message]] = None,
     max_iterations: int = 10,
     transient_prompts: Optional[List[str]] = None,
-    retry_deferred_execution: bool = False,
     compactor: Optional[ContextCompactor] = None,
     token_tracker: Optional[TokenTracker] = None,
     output: Optional[OutputSink] = None,
@@ -150,7 +149,6 @@ def _make_session(
         output=output or _RecordingSink(),
         max_iterations=max_iterations,
         transient_prompts=transient_prompts or [],
-        retry_deferred_execution=retry_deferred_execution,
         compactor=compactor,
         token_tracker=token_tracker,
         interrupt=interrupt,
@@ -185,7 +183,7 @@ class FinalResponseTest(unittest.TestCase):
             ]
         )
         sink = _RecordingSink()
-        session = _make_session(provider, output=sink, retry_deferred_execution=True)
+        session = _make_session(provider, output=sink)
         _run(ConversationEngine().run_loop(session))
         [message] = session.history
         assert message.partial and message.content == text
@@ -557,57 +555,6 @@ class MaxIterationsTest(unittest.TestCase):
 
         self.assertEqual(provider.complete.await_count, 2)
         self.assertFalse(any("maximum iterations" in w for w in sink.warning_calls))
-
-
-class TransientRetryTest(unittest.TestCase):
-    def test_deferred_plain_text_triggers_retry_in_non_interactive(self):
-        raw_blocks = [
-            {
-                "role": "assistant",
-                "content": "I'll do that next.",
-                "reasoning_content": "Plan the scan.",
-            }
-        ]
-        provider = _make_provider(
-            [
-                LLMResponse(
-                    content="I'll do that next.",
-                    model="test",
-                    raw_response={"output": raw_blocks},
-                ),
-                LLMResponse(content="done", model="test"),
-            ]
-        )
-        session = _make_session(
-            provider,
-            transient_prompts=["NON-INTERACTIVE MODE"],
-            retry_deferred_execution=True,
-            history=[Message(role="user", content="please scan")],
-        )
-
-        _run(ConversationEngine().run_loop(session))
-
-        self.assertEqual(provider.complete.await_count, 2)
-        retry_msgs = [
-            m
-            for m in session.history
-            if m.role == "user" and "Execute the necessary tool calls" in m.content
-        ]
-        self.assertEqual(len(retry_msgs), 1)
-        replayed = provider.complete.await_args_list[1].kwargs["messages"][1]
-        self.assertEqual(replayed.raw_blocks, raw_blocks)
-
-    def test_no_retry_outside_a_one_shot_invocation(self):
-        provider = _make_provider(
-            [LLMResponse(content="I'll do that next.", model="test")]
-        )
-        # A workflow run carries transient prompts but is interactive, so the
-        # nudge must not fire for it.
-        session = _make_session(provider, transient_prompts=["WORKFLOW OVERLAY"])
-
-        _run(ConversationEngine().run_loop(session))
-
-        self.assertEqual(provider.complete.await_count, 1)
 
 
 class CompactionTest(unittest.TestCase):

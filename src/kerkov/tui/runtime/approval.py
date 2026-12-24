@@ -23,7 +23,7 @@ from kerkov.core.session.approval_rules import (
     allow_rule_choices,
     render_call_string,
 )
-from kerkov.core.session.autonomy_manager import AutonomyManager, preset_for
+from kerkov.core.session.autonomy_presets import parse_autonomy_level, preset_for
 from kerkov.tools.base_tool import BaseTool
 from kerkov.tui.runtime.store import (
     RULE_DENIAL_LABEL,
@@ -63,7 +63,7 @@ def enables_yolo(message: UserMessage, current: ApprovalMode) -> bool:
             return True
         return message.arg == "" and current is not ApprovalMode.YOLO
     if isinstance(message, SwitchAutonomyMessage):
-        level = AutonomyManager.parse_level(message.level_str)
+        level = parse_autonomy_level(message.level_str)
         return level is not None and preset_for(level)[1] is ApprovalMode.YOLO
     return False
 

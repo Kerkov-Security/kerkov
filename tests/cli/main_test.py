@@ -400,7 +400,7 @@ class WebInterfaceStartupTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(
             launch.call_args.kwargs["environment"],
-            {"APPROVAL_MODE": "strict", "VERBOSITY": "silent"},
+            {"APPROVAL_MODE": "strict", "VERBOSITY": "quiet"},
         )
         cli_cls.assert_not_called()
 

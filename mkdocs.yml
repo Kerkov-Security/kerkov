@@ -93,7 +93,7 @@ nav:
       - Delegating to agents: examples/delegating-agents.md
       - CI security check: examples/ci-security-check.md
   - Guides:
-      - Modes and autonomy: guides/modes-and-autonomy.md
+      - Modes and behavior: guides/modes-and-autonomy.md
       - Approvals: guides/approvals.md
       - Providers and models: guides/providers.md
       - Engagements: guides/engagements.md

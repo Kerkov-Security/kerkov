@@ -20,18 +20,19 @@ open pickers when you omit the name. Use `/help <command>` for details.
 |---|---|---|---|
 | `/help` | — | `/help [<command>]` | List every command by category; pass a command for its full docs. |
 | `/prompt` | — | `/prompt [<path>]` | Compose a message in `$VISUAL` or `$EDITOR`, or [send a UTF-8 file](../guides/terminal-ui.md#composing-long-messages) up to 100 KiB. |
-| `/clear` | — | `/clear` | Clear history, token tracker, and session approval rules. Mode, autonomy, provider, and model are kept. |
+| `/clear` | — | `/clear` | Clear history, token tracker, and session approval rules. Mode, approval mode, provider, and model are kept. |
 | `/q` | `quit`, `exit` | `/q` | Exit Kerkov and print the command to resume this engagement. `quit` and `exit` work only on their own, so a message such as "Exit code 137?" is sent as chat. |
 
-## Modes and autonomy
+## Modes and behavior
 
 | Command | Syntax | What it does |
 |---|---|---|
 | `/mode` | `/mode [red\|purple\|blue]` | Show or switch the [team role](../guides/modes-and-autonomy.md). Switching keeps the engagement, stops running agents and clears session approval rules. Purple is the default. The old names (`recon`, `audit`, `offensive`, `ctf`) are no longer accepted. |
-| `/autonomy` | `/autonomy [<1-4\|guided\|standard\|aggressive\|autonomous>]` | Show or set the preset that adjusts verbosity **and** approval together. |
-| `/verbosity` | `/verbosity [guided\|standard\|aggressive\|silent]` | Change narration only, independent of approvals. |
+| `/continuation` | `/continuation [auto\|step]` | Keep working until the task is finished, or [check in after each step](../guides/modes-and-autonomy.md#continuation). Saved for future sessions. |
+| `/verbosity` | `/verbosity [quiet\|normal\|detailed]` | Change narration only, independent of approvals. |
 | `/approval` | `/approval [strict\|normal\|permissive\|yolo]` | Change approval gating only, independent of narration. |
 | `/yolo` | `/yolo [on\|off]` | Toggle the approval bypass; sugar for `/approval yolo\|normal`. |
+| `/autonomy` | `/autonomy [<1-4>]` | Retired. A level still sets [verbosity and approval](../guides/modes-and-autonomy.md#autonomy-levels) together. |
 
 ## Providers and models
 

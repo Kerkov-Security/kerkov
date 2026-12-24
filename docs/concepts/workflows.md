@@ -73,9 +73,10 @@ The CTF overlay follows the same rule on every turn: the trailing tail is
 re-sent uncached, and the cached prefix is unchanged with or without it
 (`tests/providers/anthropic_caching_test.py`).
 
-Transient prompts no longer imply a one-shot invocation. The CLI's `--message`
-path sets `LoopSession.retry_deferred_execution` for its single "act, don't
-plan" nudge; a workflow turn carries a transient prompt without being nudged.
+A transient prompt does not imply a one-shot invocation. A Compliance turn
+(`context_only=True`) is also exempt from the
+[completion check](conversation-loop.md#when-a-turn-ends), because its plan
+decides what happens next.
 
 ## The run context
 

@@ -5,6 +5,7 @@ from kerkov.cli.messages.agents_message import AgentsMessage, BackMessage
 from kerkov.cli.messages.approval_info_message import ApprovalInfoMessage
 from kerkov.cli.messages.autonomy_info_message import AutonomyInfoMessage
 from kerkov.cli.messages.clear_message import ClearMessage
+from kerkov.cli.messages.continuation_message import ContinuationMessage
 from kerkov.cli.messages.credentials_message import CredentialsMessage
 from kerkov.cli.messages.daybreak_message import DaybreakMessage
 from kerkov.cli.messages.effort_message import EffortMessage
@@ -122,6 +123,10 @@ def _build_autonomy(parts: List[str], raw_input: str) -> UserMessage:
     if len(parts) == 1:
         return AutonomyInfoMessage()
     return SwitchAutonomyMessage(parts[1].strip())
+
+
+def _build_continuation(parts: List[str], raw_input: str) -> UserMessage:
+    return ContinuationMessage(" ".join(parts[1:]) or None)
 
 
 def _build_verbosity(parts: List[str], raw_input: str) -> UserMessage:
@@ -278,6 +283,7 @@ _BUILDERS: Dict[Intent, CommandBuilder] = {
     Intent.QUIT: lambda parts, raw_input: QuitMessage(),
     Intent.MODE: _build_mode,
     Intent.AUTONOMY: _build_autonomy,
+    Intent.CONTINUATION: _build_continuation,
     Intent.VERBOSITY: _build_verbosity,
     Intent.APPROVAL: _build_approval,
     Intent.YOLO: _build_yolo,

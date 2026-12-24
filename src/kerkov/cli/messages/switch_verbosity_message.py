@@ -24,9 +24,7 @@ class SwitchVerbosityMessage(UserMessage):
                 f"[bold red]Error:[/bold red] Invalid verbosity '{self.verbosity_str}'",
                 style="bold red",
             )
-            console.print(
-                "[dim]Valid verbosities: guided, standard, aggressive, silent[/dim]"
-            )
+            console.print("[dim]Valid verbosities: quiet, normal, detailed[/dim]")
             console.print()
             return
 

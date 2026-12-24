@@ -65,7 +65,7 @@ leave your position in place whether they arrive in chunks or all at once.
 Scroll back to the bottom to follow incoming replies again.
 
 Slash commands typed in the composer (`/help`, `/clear`, `/mode`,
-`/verbosity`, `/approval`, `/autonomy`, `/effort`, `/daybreak` and `/mcp`) never reach the
+`/continuation`, `/verbosity`, `/approval`, `/effort`, `/daybreak` and `/mcp`) never reach the
 model, except
 `/mcp prompt`, which sends the server's prompt as your message. Each of the
 others answers with a reply card under the command. The card has a coloured edge,
@@ -374,7 +374,7 @@ results while the new results load.
 
 Conversations saved before the separate verbosity and approval settings were
 introduced also appear. Their legacy autonomy preset supplies those settings;
-files with neither setting nor a preset use standard verbosity and normal
+files with neither setting nor a preset use normal verbosity and normal
 approvals. Opening or listing a conversation does not rewrite its transcript.
 
 Select a session to expand it in place, showing its saved mode, approval

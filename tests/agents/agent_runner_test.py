@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import List, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from kerkov.agents.agent_runner import AgentRunner
+from kerkov.agents.agent_runner import MISSING_REPORT_PROMPT, AgentRunner
 from kerkov.agents.agent_session import AgentSession, AgentState
 from kerkov.agents.models import AgentProfile
 from kerkov.agents.report_tool import REPORT_TOOL_NAME, ReportTool
@@ -555,19 +555,39 @@ class StuckPathsTest(unittest.TestCase):
             self.assertEqual(outcome["status"], "partial")
             self.assertEqual(outcome["report_status"], "partial")
 
-    def test_final_text_without_report_becomes_completed(self):
-        provider = _provider([LLMResponse(content="here is the answer", model="test")])
+    def _stopping_run(self, *responses):
+        provider = _provider([LLMResponse(content=r, model="test") for r in responses])
         runner = AgentRunner(
-            profile=_profile(),
-            instruction="answer",
-            provider=provider,
-            tools=[],
+            profile=_profile(), instruction="answer", provider=provider, tools=[]
+        )
+        return provider, _run(runner.run())
+
+    def test_text_without_report_is_reminded_once_then_partial(self):
+        provider, report = self._stopping_run(
+            "The next step is to enumerate the web app.", "Done."
+        )
+
+        self.assertEqual(provider.complete.await_count, 2)
+        reminder = provider.complete.await_args_list[1].kwargs["messages"]
+        self.assertTrue(any(m.content == MISSING_REPORT_PROMPT for m in reminder))
+        self.assertEqual(report.status, "partial")
+        # The closing line alone would lose the text that held the findings.
+        self.assertEqual(
+            report.findings, "The next step is to enumerate the web app.\n\nDone."
+        )
+
+    def test_a_reminded_agent_can_still_report(self):
+        provider = _provider(
+            [LLMResponse(content="Port 80 is open.", model="test"), _report_response()]
+        )
+        runner = AgentRunner(
+            profile=_profile(), instruction="answer", provider=provider, tools=[]
         )
 
         report = _run(runner.run())
 
         self.assertEqual(report.status, "completed")
-        self.assertEqual(report.findings, "here is the answer")
+        self.assertEqual(report.findings, "done")
 
 
 class InitialHistoryTest(unittest.TestCase):
@@ -627,7 +647,7 @@ class ReportToolIsAlwaysAddedTest(unittest.TestCase):
 
 class EngagementPersistenceTest(unittest.TestCase):
     def test_routing_selection_is_persisted_and_shown_in_live_output(self):
-        provider = _provider([LLMResponse(content="done", model="test-model")])
+        provider = _provider([_report_response()])
         session = AgentSession(
             id="a1",
             agent_run_id="run1",

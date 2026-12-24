@@ -143,7 +143,7 @@ how to query bulky tool output later.
 
 To change roles in the current conversation, use `/mode blue`. This keeps
 your history and workspace, stops running agents and clears session approval
-rules. See [Modes and autonomy](../guides/modes-and-autonomy.md) for details.
+rules. See [Modes and behavior](../guides/modes-and-autonomy.md) for details.
 
 From the terminal, you can start a new conversation or resume earlier work.
 
@@ -168,7 +168,7 @@ under `~/.kerkov/engagements/`.
 
 - [Local host scan](../examples/localhost-scan.md) — the same target, driven by
   the `localhost-scan` skill instead of a free-form instruction.
-- [Modes and autonomy](../guides/modes-and-autonomy.md) — match posture and
+- [Modes and behavior](../guides/modes-and-autonomy.md) — match posture and
   hands-off level to the task.
 - [Approvals](../guides/approvals.md) — make safe, repetitive work frictionless.
 - [Engagements](../guides/engagements.md) — resume, list, and manage saved work.

@@ -48,11 +48,13 @@ from kerkov.core.session.approval_rules import (
     ApprovalRulesEngine,
     default_approvals_source,
 )
-from kerkov.core.session.autonomy_manager import (
-    AUTONOMY_DESCRIPTIONS,
-    AutonomyManager,
+from kerkov.core.session.autonomy_presets import (
+    AUTONOMY_RETIRED,
+    describe_applied_level,
+    parse_autonomy_level,
     preset_for,
 )
+from kerkov.core.session.continuation_command import run_continuation_command
 from kerkov.core.session.modes import Mode, ModeType
 from kerkov.core.session.system_prompt import (
     build_system_prompt,
@@ -144,6 +146,8 @@ def web_command(message: str) -> str | None:
         return "autonomy_info" if bare else "autonomy_change"
     if parsed.intent is Intent.EFFORT:
         return "effort"
+    if parsed.intent is Intent.CONTINUATION:
+        return "continuation"
     if parsed.intent is Intent.DAYBREAK:
         return "daybreak"
     if parsed.intent is Intent.WORKFLOW:
@@ -187,7 +191,7 @@ class WebKerkovSession:
         self.mode_manager = self.state.mode_manager
         self.verbosity_manager = self.state.verbosity_manager
         self.approval_mode_manager = self.state.approval_mode_manager
-        self.autonomy_manager = self.state.autonomy_manager
+        self.continuation_manager = self.state.continuation_manager
         self.reasoning_effort_manager = self.state.reasoning_effort_manager
         self.workspace_manager = self.state.workspace_manager
         self.skill_manager = self.state.skill_manager
@@ -943,6 +947,10 @@ class WebKerkovSession:
             await self._handle_effort_command(message, bus)
             return True
 
+        if command == "continuation":
+            self._handle_continuation_command(message, bus)
+            return True
+
         if command == "daybreak":
             await self._handle_daybreak_command(message, bus)
             return True
@@ -985,6 +993,18 @@ class WebKerkovSession:
             },
         )
 
+    def _handle_continuation_command(self, message: str, bus: WebEventBus) -> None:
+        argument = " ".join(message.split()[1:]) or None
+        try:
+            reply = run_continuation_command(self.continuation_manager, argument)
+        except ValueError as exc:
+            bus.emit("error", {"detail": str(exc)})
+            return
+        bus.emit(
+            "settings.changed" if reply.changed else "settings.info",
+            {"setting": "continuation", "title": reply.title, "detail": reply.detail},
+        )
+
     async def _handle_daybreak_command(self, message: str, bus: WebEventBus) -> None:
         argument = " ".join(message.split()[1:]) or None
         try:
@@ -1022,10 +1042,7 @@ class WebKerkovSession:
             if verbosity is None:
                 bus.emit(
                     "error",
-                    {
-                        "detail": "Invalid verbosity. Use guided, standard, "
-                        "aggressive, or silent."
-                    },
+                    {"detail": "Invalid verbosity. Use quiet, normal, or " "detailed."},
                 )
                 return
             new = self.verbosity_manager.set(verbosity)
@@ -1058,28 +1075,17 @@ class WebKerkovSession:
             return
 
         if command == "autonomy_info":
-            level = self.autonomy_manager.current_level
-            if level is None:
-                bus.emit(
-                    "settings.info",
-                    {
-                        "setting": "autonomy",
-                        "title": "Autonomy: custom",
-                        "detail": "Verbosity and approval are set independently.",
-                    },
-                )
-                return
             bus.emit(
                 "settings.info",
                 {
                     "setting": "autonomy",
-                    "title": f"Autonomy: {level.name.lower()}",
-                    "detail": AUTONOMY_DESCRIPTIONS[level],
+                    "title": "Autonomy levels are retired",
+                    "detail": AUTONOMY_RETIRED,
                 },
             )
             return
         if command == "autonomy_change":
-            level = AutonomyManager.parse_level(message.split()[1])
+            level = parse_autonomy_level(message.split()[1])
             if level is None:
                 bus.emit(
                     "error",
@@ -1089,12 +1095,9 @@ class WebKerkovSession:
                     },
                 )
                 return
-            try:
-                new_level = self.autonomy_manager.set_level(level.value)
-            except ValueError as exc:
-                bus.emit("error", {"detail": str(exc)})
-                return
-            new_verbosity, new_approval = preset_for(new_level)
+            new_verbosity, new_approval = preset_for(level)
+            self.verbosity_manager.set(new_verbosity)
+            self.approval_mode_manager.set(new_approval)
             apply_verbosity_to_system_prompt(self.conversation_history, new_verbosity)
             if self.engagement_store.engagement_id:
                 self.engagement_store.update_verbosity(new_verbosity.value)
@@ -1103,8 +1106,8 @@ class WebKerkovSession:
                 "settings.changed",
                 {
                     "setting": "autonomy",
-                    "title": f"Autonomy switched to {new_level.name.lower()}",
-                    "detail": AUTONOMY_DESCRIPTIONS[new_level],
+                    "title": f"Applied autonomy level {level.value}",
+                    "detail": describe_applied_level(level),
                     "approval_mode": new_approval.value,
                 },
             )
@@ -1165,6 +1168,7 @@ class WebKerkovSession:
                 compactor=self.compactor,
                 interrupt=interrupt,
                 interrupt_ends_turn=True,
+                awaiting_agents=lambda: bool(self.agent_supervisor.active()),
                 transient_prompts=[
                     *transient_prompts,
                     *self.lab_controls.connections.prompts(),

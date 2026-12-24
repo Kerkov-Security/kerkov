@@ -137,10 +137,10 @@ class RestoreEngagementTest(_RestoreFixture):
         self.assertEqual(result, engagement)
         cli.engagement_store.load_engagement.assert_called_once_with("abc123")
         cli.mode_manager.switch_mode.assert_called_once_with(mode_type=ModeType.PURPLE)
-        cli.verbosity_manager.set.assert_called_once_with(Verbosity.STANDARD)
+        cli.verbosity_manager.set.assert_called_once_with(Verbosity.NORMAL)
         cli.approval_mode_manager.set.assert_called_once_with(ApprovalMode.NORMAL)
         self.assertIs(cli.conversation_history, result.messages)
-        mock_apply.assert_called_once_with(result.messages, Verbosity.STANDARD)
+        mock_apply.assert_called_once_with(result.messages, Verbosity.NORMAL)
         cli.workspace_manager.activate.assert_called_once_with("abc123")
         cli.tool_approval_helper.set_workspace.assert_called_once_with("/tmp/workspace")
 

@@ -288,9 +288,7 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   conversations only, and `/resume <agent-engagement-id>` opens that run
   **read-only** — an agent engagement's `mode="agent"` is not a `ModeType`, and
   continuing one would detach it from the `report` its parent awaits.
-- See `docs/concepts/agent-subsystem.md` for lifecycle, attach/stop and
-  operator-input mechanism, and `docs/reference/tools/delegate.md` for the tool
-  surface.
+- See `docs/concepts/agent-subsystem.md` and `docs/reference/tools/delegate.md`.
 
 ## Modes, commands and approvals
 
@@ -301,9 +299,11 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   `--mode` selects the CLI unless `--interface tui` is explicit. Web uses `/mode`.
   Both reject `recon`, `audit`, `offensive` and `ctf`. Restoring those names must
   raise `EngagementRestoreError`.
-- Verbosity and approval mode are independent axes (`core/session/`).
-  `/autonomy` and `AUTONOMY_LEVEL` apply legacy presets to both. Level 4 and
-  approval mode `yolo` are available without an additional opt-in setting.
+- Verbosity, approval mode and continuation are independent (`core/session/`).
+  `autonomy_presets.py` maps retired autonomy levels onto the first two.
+- `continuation=auto` questions an unmarked stop (`core/turn_completion.py`), never
+  after a denial or interrupt, in compliance or while agents run. Strip `end_turn`
+  before persistence. See `docs/concepts/conversation-loop.md`.
 - Approval is rules-based — there is **no** per-tool `NONE/OPTIONAL/REQUIRED`
   enum. Rules match first-wins in tier order: workspace (per-engagement),
   session (approved interactively this run), then file rules (user-level before
@@ -450,8 +450,8 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   pass (level-2s among themselves) is not optional: summaries are excluded from
   every compactable range, so without it level-2s accumulate until the threshold
   is crossed with nothing left to compact.
-- `docs/concepts/context-and-compaction.md` and
-  `docs/concepts/knowledge-base.md` have the full mechanism.
+- See `docs/concepts/context-and-compaction.md` and
+  `docs/concepts/knowledge-base.md`.
 
 ## Development and verification
 

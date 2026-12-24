@@ -153,8 +153,7 @@ NON-INTERACTIVE EXECUTION MODE:
 class KerkovCLI(ProviderSetupExtension):
     """Interactive CLI for Kerkov."""
 
-    # A `--message` one-shot has no follow-up turn, so a plan-only answer gets
-    # one nudge to act; workflow turns also carry transient prompts but don't.
+    # A `--message` one-shot has no follow-up turn, so it never stops to check in.
     _non_interactive: bool = False
     _one_shot_status: int = 0
     # How the operator opens the agent list; front ends name their own key.
@@ -180,7 +179,7 @@ class KerkovCLI(ProviderSetupExtension):
         self.mode_manager = self.state.mode_manager
         self.verbosity_manager = self.state.verbosity_manager
         self.approval_mode_manager = self.state.approval_mode_manager
-        self.autonomy_manager = self.state.autonomy_manager
+        self.continuation_manager = self.state.continuation_manager
         self.reasoning_effort_manager = self.state.reasoning_effort_manager
         self.console = self._create_console()
         self.output_sink = self._create_output_sink()
@@ -837,14 +836,13 @@ class KerkovCLI(ProviderSetupExtension):
     def _display_welcome(self) -> None:
         """Display welcome message."""
         current_mode = self.mode_manager.current_mode
-        current_autonomy = self.autonomy_manager.current_level
         welcome_text = """
 # Kerkov
 
 Security-focused conversational AI assistant for penetration testing and security analysis.
 
-**Mode:** {mode_name} ({mode_desc}) · **Autonomy:** {autonomy_label}
-**Verbosity:** {verbosity} · **Approval:** {approval_mode}
+**Mode:** {mode_name} ({mode_desc})
+**Approval:** {approval_mode} · **Continuation:** {continuation} · **Verbosity:** {verbosity}
 **Model:** {model} · **Effort:** {effort}
 **Workspace:** {workspace}
 
@@ -852,11 +850,7 @@ Type `/help` for commands · `/q` to exit
         """.format(
             mode_name=current_mode.name,
             mode_desc=current_mode.description,
-            autonomy_label=(
-                f"Level {current_autonomy.value} ({current_autonomy.name.capitalize()})"
-                if current_autonomy is not None
-                else "Custom (verbosity and approval set independently)"
-            ),
+            continuation=self.continuation_manager.current.value.capitalize(),
             effort=self.reasoning_effort_manager.current.value,
             verbosity=self.verbosity_manager.current.value.capitalize(),
             approval_mode=self.approval_mode_manager.current.value.capitalize(),
@@ -1140,6 +1134,9 @@ Type `/help` for commands · `/q` to exit
             context_only=True,
         )
 
+    def _has_running_agents(self) -> bool:
+        return bool(self.agent_supervisor.active())
+
     def interactive_approval(self) -> InteractiveApproval:
         """The operator's approval path under the current approval mode."""
         return InteractiveApproval(
@@ -1173,7 +1170,11 @@ Type `/help` for commands · `/q` to exit
                 *self.labs.connections.prompts(),
                 *transient_prompts,
             ],
-            retry_deferred_execution=self._non_interactive,
+            one_shot=self._non_interactive,
+            # Reports wake the prompt; a one-shot has none, so it must collect them.
+            awaiting_agents=(
+                None if self._non_interactive else self._has_running_agents
+            ),
             compaction_warning_shown=self._compaction_warning_shown,
             context_only=context_only,
         )

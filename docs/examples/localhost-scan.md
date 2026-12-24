@@ -24,7 +24,7 @@ auto-approves its own tool calls — the interactive equivalent is to start
 `kerkov --mode purple` and type `/skill localhost-scan` at the prompt:
 
 ```bash
-kerkov --mode purple --no-welcome --verbosity standard \
+kerkov --mode purple --no-welcome --verbosity normal \
   --message "/skill localhost-scan"
 ```
 

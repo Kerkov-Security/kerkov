@@ -32,7 +32,5 @@ class VerbosityInfoMessage(UserMessage):
             )
 
         console.print()
-        console.print(
-            "[dim]Use `/verbosity [guided|standard|aggressive|silent]` to change[/dim]"
-        )
+        console.print("[dim]Use `/verbosity [quiet|normal|detailed]` to change[/dim]")
         console.print()
