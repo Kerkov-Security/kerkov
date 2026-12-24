@@ -756,7 +756,9 @@ async def test_structured_workflow_uses_shared_engine_tools_and_history(tmp_path
 
     async def complete(messages, **kwargs):
         run = session.compliance_run
-        assert kwargs["tools"] == session.tools
+        # `end_turn` is offered on every main turn, whatever the workflow.
+        assert kwargs["tools"][:-1] == session.tools
+        assert kwargs["tools"][-1].name == "end_turn"
         if not run.assessment_count:
             name, params = "compliance_scan", run.scan
         elif run.record["remediation"] is None:

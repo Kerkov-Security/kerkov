@@ -983,13 +983,15 @@ class ConversationEngine:
                         continue
 
                     unmarked = self._stopped_unmarked(session, response)
+                    # Recorded before the check, whose cancellation (a closed
+                    # browser tab) must not lose a reply already received.
+                    self._append(session, reply)
                     if unmarked and not at_cap:
                         iteration += 1
                         session.iterations = iteration
-                        queued = await self._check_completion(session, reply)
+                        queued = await self._check_completion(session)
                         if queued is not None:
                             iteration -= 1
-                            self._append(session, reply)
                             self._append(
                                 session,
                                 Message(
@@ -1002,7 +1004,6 @@ class ConversationEngine:
                             report_usage(response.usage)
                             continue
 
-                    self._append(session, reply)
                     self._update_engagement_summary(session)
                     if response.output_limit_reached:
                         session.output.partial_response(response.content)
@@ -1088,13 +1089,11 @@ class ConversationEngine:
             and (state.used_tools or looks_like_deferred_execution(response.content))
         )
 
-    async def _check_completion(
-        self, session: LoopSession, reply: Message
-    ) -> Optional[LLMResponse]:
-        """Ask whether `reply` finishes the turn; return the response if it goes on.
+    async def _check_completion(self, session: LoopSession) -> Optional[LLMResponse]:
+        """Ask whether the last reply ends the turn; return the response if not.
 
-        The operator already has the reply, so nothing that goes wrong here may
-        cost them it: a failed or interrupted check just ends the turn.
+        The reply is already in history, so nothing that goes wrong here may
+        cost the operator it: a failed or interrupted check just ends the turn.
         """
         state = session.completion
         state.checks += 1
@@ -1102,7 +1101,7 @@ class ConversationEngine:
         try:
             response = await self._complete(
                 session,
-                [reply, Message(role="user", content=COMPLETION_CHECK_PROMPT)],
+                [Message(role="user", content=COMPLETION_CHECK_PROMPT)],
                 stream=False,
             )
         except InterruptedByUser:

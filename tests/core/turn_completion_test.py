@@ -14,6 +14,7 @@ from kerkov.core.conversation_engine import (
     QuietSink,
     WhitelistAutoApproval,
 )
+from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session.continuation import CONTINUATION_PROMPTS, Continuation
 from kerkov.core.turn_completion import (
     COMPLETION_CHECK_PROMPT,
@@ -150,6 +151,50 @@ def test_a_failed_or_stopped_check_keeps_the_reply(failure):
     session = _run([_echo(), _say(STOPPED), failure])
     assert session.output.finals == [STOPPED]
     assert session.history[-1].content == STOPPED
+
+
+def test_a_cancelled_check_keeps_the_reply_in_history_and_on_disk(tmp_path):
+    store = EngagementStore(store_dir=tmp_path)
+    responses = iter([_echo(), _say(STOPPED)])
+    checking = asyncio.Event()
+
+    async def complete(**kwargs):
+        response = next(responses, None)
+        if response is not None:
+            return response
+        checking.set()
+        await asyncio.Event().wait()
+
+    provider = _make_provider([])
+    provider.model = "test"
+    provider.complete = AsyncMock(side_effect=complete)
+    session = LoopSession(
+        provider=provider,
+        history=[Message(role="user", content="scan the box")],
+        tools=[_EchoTool(), EndTurnTool()],
+        approval=WhitelistAutoApproval(),
+        output=_Sink(),
+        max_iterations=20,
+        continuation=Continuation.AUTO,
+        check_completion=True,
+        engagement_store=store,
+    )
+
+    async def disconnect_during_check():
+        store.start_engagement("purple", "test", "normal", "normal")
+        task = asyncio.create_task(ConversationEngine().run_loop(session))
+        await asyncio.wait_for(checking.wait(), timeout=5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(disconnect_during_check())
+    assert session.outcome == "cancelled"
+    saved = store.load_engagement(store.engagement_id).messages
+    for messages in (session.history, saved):
+        assert messages[-1].content == STOPPED
+        assert not messages[-1].partial
+        assert [m.content for m in messages].count(STOPPED) == 1
 
 
 def test_ending_without_a_reply_asks_for_one_once():

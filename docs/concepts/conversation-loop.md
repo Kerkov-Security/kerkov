@@ -91,13 +91,14 @@ saved as `turn_end` in the usage sidecar. Beside other calls `end_turn` is
 ignored, because their results are still unread.
 
 If a reply arrives unmarked after the turn used tools, or announces work it did
-not do, `_check_completion` sends one follow-up question:
+not do, the reply is saved and `_check_completion` sends one follow-up question:
 
 - The model calls `end_turn`: the original reply is the final one and nothing
   about the check is stored.
-- The model carries on: the reply and the question are appended, the question as
-  `context_only`, and the new response is handled as the next iteration.
-- The check fails or is interrupted: the reply stands and the turn ends.
+- The model carries on: the question is appended as `context_only`, and the new
+  response is handled as the next iteration.
+- The check fails, is interrupted or is cancelled by a disconnect: the reply
+  stands and the turn ends.
 
 The check never runs with `/continuation step`, in a Compliance turn, after a
 denied or interrupted call, or while background agents are running, since their
