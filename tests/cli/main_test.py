@@ -2,6 +2,9 @@
 
 import argparse
 import asyncio
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from io import StringIO
@@ -543,6 +546,53 @@ class TuiInterfaceStartupTest(unittest.TestCase):
         cli_cls.assert_not_called()
         _, run_tui, _ = self._run_main(["--interface", "tui", "--continue"])
         self.assertTrue(run_tui.call_args.args[0].continue_latest)
+
+
+class CapturedOutputTest(unittest.TestCase):
+    """A real process with no terminal, as scripts and agents run it."""
+
+    def _run(self, *args: str, stdin: str = "") -> "subprocess.CompletedProcess[bytes]":
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        environment = {
+            **os.environ,
+            "HOME": directory.name,
+            "USERPROFILE": directory.name,
+            "MCP_ENABLED": "false",
+            "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+        }
+        environment.pop("PYTHONIOENCODING", None)
+        environment.pop("PYTHONUTF8", None)
+        return subprocess.run(
+            [sys.executable, "-m", "kerkov.cli.main", "--no-welcome", *args],
+            input=stdin.encode(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            cwd=directory.name,
+            env=environment,
+            timeout=120,
+        )
+
+    def test_a_message_runs_and_prints_symbols(self) -> None:
+        result = self._run("--message", "/mode")
+
+        output = result.stdout.decode("utf-8")
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("→", output)
+
+    @unittest.skipUnless(sys.platform == "win32", "POSIX ends input by itself")
+    def test_no_prompt_and_no_console_exits_cleanly(self) -> None:
+        result = self._run("--interface", "cli")
+
+        output = result.stdout.decode("utf-8")
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("end of file", output)
+
+    def test_a_piped_prompt_runs(self) -> None:
+        result = self._run(stdin="/mode\n")
+
+        output = result.stdout.decode("utf-8")
+        self.assertEqual(result.returncode, 0, output)
 
 
 class OneShotStatusTest(unittest.TestCase):

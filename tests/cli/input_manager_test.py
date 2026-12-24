@@ -34,6 +34,21 @@ def _create_mock_console():
     return MagicMock()
 
 
+class NoConsoleTest(unittest.TestCase):
+    """Captured output on Windows, where a prompt has nobody to answer it."""
+
+    def test_every_prompt_reports_end_of_input(self) -> None:
+        with patch(
+            "kerkov.cli.input_manager._lacks_windows_console", return_value=True
+        ):
+            manager = InputManager(_create_mock_console())
+
+        for prompt in (manager.get_line, manager.get_secret, manager.get_text):
+            with self.subTest(prompt=prompt.__name__):
+                with self.assertRaises(EOFError):
+                    asyncio.run(prompt("Key: "))
+
+
 class InputManagerTest(unittest.TestCase):
     """Tests for InputManager."""
 
