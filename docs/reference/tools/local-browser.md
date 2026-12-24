@@ -37,8 +37,8 @@ You need, on the same computer as Kerkov:
 `/browser local` starts Microsoft's Playwright MCP server, pinned to one version
 and downloaded from npm the first time, and opens the extension's page in your
 browser. Tick the tabs to share, or none to give Kerkov a new blank tab, and
-click **Allow** within three minutes. Closing the page declines. Press Esc in
-Kerkov to stop waiting.
+click **Allow** within three minutes. Closing the page declines. To stop
+waiting, press Esc in Kerkov, or Ctrl+C in the CLI on Windows.
 
 If the extension is in several profiles, Kerkov lists them and asks you to name
 one. Use the name in the browser's profile menu or its folder, such as

@@ -401,9 +401,12 @@ class KerkovCLI(ProviderSetupExtension):
 
     async def disconnect_local_browser(self) -> bool:
         """Withdraw the local browser and its tools; the operator's tabs stay open."""
-        if not await self.local_browser.disconnect():
-            return False
-        self.register_mcp_tools()
+        try:
+            if not await self.local_browser.disconnect():
+                return False
+        finally:
+            # A failed shutdown has already dropped the connection and its tools.
+            self.register_mcp_tools()
         self.console.print(f"[dim]{BROWSER_DISCONNECTED}[/dim]")
         return True
 

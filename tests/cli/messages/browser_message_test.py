@@ -1,14 +1,19 @@
 """`/browser` in the CLI: parsing, connecting, and who receives the tools."""
 
 import asyncio
+import signal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, List
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from prompt_toolkit.application import create_app_session
+from prompt_toolkit.input import DummyInput
+from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 
+from kerkov.cli.input_manager import InputManager
 from kerkov.cli.input_parser import InputParser
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.browser_message import BrowserMessage
@@ -107,6 +112,25 @@ def test_refuses_to_connect_without_mcp_or_an_operator(overrides, expected) -> N
     assert expected in cli.console.export_text()
 
 
+@pytest.mark.parametrize("mcp_enabled", [True, False])
+def test_a_one_shot_refusal_exits_nonzero(mcp_enabled: bool) -> None:
+    browser = MagicMock(connect=AsyncMock())
+    cli = _create_mock_cli(
+        browser,
+        config=SimpleNamespace(mcp_enabled=mcp_enabled),
+        mode_manager=MagicMock(current_mode=SimpleNamespace(color="magenta")),
+        tool_approval_helper=MagicMock(),
+        _transient_system_prompts=[],
+        _settle_agents_non_interactive=AsyncMock(),
+    )
+
+    status = asyncio.run(cli.run_non_interactive(["/browser local", "/help"]))
+
+    assert status == 1
+    assert "Slash Commands" in cli.console.export_text()
+    browser.connect.assert_not_called()
+
+
 def test_a_failed_connection_explains_and_changes_no_tools() -> None:
     error = LocalBrowserError(f"Install it from {EXTENSION_URL}")
     browser = MagicMock(connect=AsyncMock(side_effect=error))
@@ -135,6 +159,81 @@ def test_escape_stops_waiting_for_approval(tmp_path: Path) -> None:
     asyncio.run(scenario())
     assert "Cancelled" in cli.console.export_text() and not client.open
     assert not cli.input_manager.interrupt_requested.is_set()
+
+
+def test_an_interrupt_just_before_approval_undoes_the_connection(
+    tmp_path: Path,
+) -> None:
+    client = _FakeClient()
+    cli = _create_mock_cli(_browser(tmp_path, client))
+
+    async def scenario() -> None:
+        client.blocked = asyncio.Event()
+        running = asyncio.create_task(
+            BrowserMessage.parse("/browser local").execute(cli)
+        )
+        while not client.calls:
+            await asyncio.sleep(0)
+        # Both land inside one poll of the interrupt watcher.
+        cli.input_manager.interrupt_requested.set()
+        client.blocked.set()
+        await running
+
+    asyncio.run(scenario())
+    output = cli.console.export_text()
+    assert "Cancelled" in output and "Local browser connected" not in output
+    assert not client.open and not cli.local_browser.connected
+    assert _names(cli.tools) == ["browser"]
+    assert not cli.input_manager.interrupt_requested.is_set()
+
+
+def test_ctrl_c_stops_waiting_where_escape_is_not_watched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("kerkov.cli.input_manager._POSIX_TTY_AVAILABLE", False)
+    client = _FakeClient()
+    with create_app_session(input=DummyInput(), output=DummyOutput()):
+        manager = InputManager(MagicMock())
+    cli = _create_mock_cli(_browser(tmp_path, client), input_manager=manager)
+
+    async def scenario() -> None:
+        client.blocked = asyncio.Event()
+        running = asyncio.create_task(
+            BrowserMessage.parse("/browser local").execute(cli)
+        )
+        while not client.calls:
+            await asyncio.sleep(0)
+        assert manager._watch_thread is None
+        assert signal.getsignal(signal.SIGINT) == manager._handle_sigint
+        signal.raise_signal(signal.SIGINT)
+        await running
+
+    asyncio.run(scenario())
+    assert "Cancelled" in cli.console.export_text() and not client.open
+
+
+def test_a_failed_disconnect_still_withdraws_the_tools(tmp_path: Path) -> None:
+    cli = _create_mock_cli(_browser(tmp_path, _FakeClient()))
+
+    async def scenario() -> None:
+        await BrowserMessage.parse("/browser local").execute(cli)
+        assert "local_browser_click" in _names(cli.tools)
+        connection = cli.local_browser._connection
+        assert connection is not None
+        close = connection.close
+        connection.close = AsyncMock(side_effect=OSError("close failed"))
+        off = BrowserMessage.parse("/browser off")
+
+        await cli._execute_user_message_safely(off)
+        assert "Command failed (OSError)" in cli.console.export_text()
+        assert _names(cli.tools) == ["browser"]
+
+        await cli._execute_user_message_safely(off)
+        assert "The local browser is not connected" in cli.console.export_text()
+        assert _names(cli.tools) == ["browser"]
+        await close()
+
+    asyncio.run(scenario())
 
 
 def test_switching_engagements_and_exiting_disconnect(tmp_path: Path) -> None:
