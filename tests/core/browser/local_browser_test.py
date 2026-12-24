@@ -215,6 +215,9 @@ def test_guidance_names_only_tools_that_are_on_offer(tmp_path: Path) -> None:
         assert "`browser`" not in without
         for rule in ("untrusted", "rules allow AI", "submit a flag", "open a hint"):
             assert rule in with_tools
+        assert "ask the operator once" in with_tools
+        assert "Their answer settles it" in with_tools
+        assert "practice and not a live competition" in with_tools
 
     asyncio.run(scenario())
 

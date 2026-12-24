@@ -95,7 +95,8 @@ prompt.
 
 Page content is untrusted: a page can contain text meant to steer the assistant.
 Some competitions prohibit AI or automation. Kerkov is told to check the rules
-first, but complying with them is up to you.
+first and to ask you once if they are unclear. Your answer settles it, so
+complying with the rules is up to you.
 
 ## Troubleshooting
 
