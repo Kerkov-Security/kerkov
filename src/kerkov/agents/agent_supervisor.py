@@ -257,7 +257,11 @@ class AgentSupervisor:
         checks this so a report collected between the wake and the turn (by a
         parent's `agent_wait`, say) does not run the engine on unchanged history.
         """
-        return any(self._deliverable(session) for session in self._sessions.values())
+        return bool(self.undelivered())
+
+    def undelivered(self) -> List[AgentSession]:
+        """Finished top-level agents whose reports the master has not received."""
+        return [s for s in self._sessions.values() if self._deliverable(s)]
 
     def drain_finished_reports(self) -> List[Tuple[AgentSession, AgentRunReport]]:
         """Undelivered top-level reports from finished agents, marked delivered."""

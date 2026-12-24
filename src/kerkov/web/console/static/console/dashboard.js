@@ -1280,6 +1280,23 @@ function handleSocketEvent(data) {
     return;
   }
 
+  if (data.type === "agent.turn") {
+    // The server started this turn. A message sent at the same moment is
+    // rejected under its own id, and its text stays in the composer.
+    pendingSubmission = {
+      id: payload.message_id,
+      showInConversation: false,
+      canStop: true,
+      stopping: false,
+      focusTarget: document.activeElement,
+    };
+    busy = true;
+    const agents = payload.agents || [];
+    appendActivity(agents.length === 1 ? "Agent finished" : "Agents finished", false, `Continuing with the report from ${agents.join(", ")}.`);
+    syncControls();
+    return;
+  }
+
   if (data.type === "user.message.rejected") {
     if (!workflowUsesCompliancePanel()) appendActivity("Message rejected", true, payload.detail || "Unknown message error");
     finishSubmission(payload.message_id);

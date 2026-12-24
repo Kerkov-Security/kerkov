@@ -73,6 +73,41 @@ def test_stop_waits_for_cleanup_then_allows_another_message(dashboard: Page) -> 
     expect(stop).to_be_enabled()
 
 
+def test_a_turn_started_by_an_agent_report_can_be_stopped(dashboard: Page) -> None:
+    page = dashboard
+    composer = page.get_by_label("Message", exact=True)
+    composer.fill("Half-written")
+    emit(page, "agent.turn", {"message_id": "server-1", "agents": ["recon-web"]})
+    expect(composer).to_be_disabled()
+    expect(page.locator("#message-stream")).to_contain_text("recon-web")
+    expect(page.locator(".message.user")).to_have_count(0)
+    page.get_by_role("button", name="Stop main run", exact=True).click()
+    assert requests(page, "user.message.stop") == [
+        {"type": "user.message.stop", "message_id": "server-1"}
+    ]
+    emit(page, "user.message.complete", {"message_id": "server-1", "stopped": True})
+    expect(composer).to_be_enabled()
+    expect(composer).to_have_value("Half-written")
+
+
+def test_a_message_that_loses_to_an_agent_turn_keeps_its_text(dashboard: Page) -> None:
+    page = dashboard
+    composer = page.get_by_label("Message", exact=True)
+    composer.fill("Check the login form")
+    composer.press("Enter")
+    [sent] = requests(page, "user.message")
+    emit(page, "agent.turn", {"message_id": "server-1", "agents": ["recon-web"]})
+    emit(
+        page,
+        "user.message.rejected",
+        {"message_id": sent["message_id"], "detail": "Kerkov is already working."},
+    )
+    expect(composer).to_be_disabled()
+    emit(page, "user.message.complete", {"message_id": "server-1", "stopped": False})
+    expect(composer).to_be_enabled()
+    expect(composer).to_have_value("Check the login form")
+
+
 def test_stale_stop_events_cannot_change_a_new_turn(dashboard: Page) -> None:
     page = dashboard
     old_id = submit(page)
