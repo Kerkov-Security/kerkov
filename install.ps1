@@ -7,7 +7,11 @@ function Install-Kerkov {
     $ProgressPreference = 'SilentlyContinue'
 
     function Write-Fail([string]$Message) { [Console]::Error.WriteLine($Message) }
-    function Format-Command([string]$Path) { "& '" + $Path.Replace("'", "''") + "'" }
+    # PowerShell also treats curly apostrophes as quotes, so doubling "'" is not enough.
+    function Format-Literal([string]$Text) {
+        "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text) + "'"
+    }
+    function Format-Command([string]$Path) { "& $(Format-Literal $Path)" }
 
     $web = $false; $chromium = 'ask'; $setupPath = $true
     foreach ($arg in $args) {
@@ -195,7 +199,7 @@ Usage: install.ps1 [--web] [--chromium | --no-chromium] [--no-modify-path]
 
         Write-Host ''
         Write-Host "$installed installed. Open a new terminal or run:"
-        Write-Host ("  `$env:Path = '" + $binDir.Replace("'", "''") + ";' + `$env:Path")
+        Write-Host "  `$env:Path = $(Format-Literal "$binDir;") + `$env:Path"
         Write-Host '  kerkov'
         Write-Host ''
         Write-Host 'Follow the first-run provider prompt. Use /auth, /provider, and /help.'
