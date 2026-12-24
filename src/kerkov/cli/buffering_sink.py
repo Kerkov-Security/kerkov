@@ -112,9 +112,8 @@ class BufferingSink(OutputSink):
         self._inner.end_turn()
 
     def iteration_start(self, n: int) -> None:
-        if self._buffering:
-            self._record("iteration_start", n)
-            return
+        # Prints nothing, and like `token_usage` it feeds the totals `end_turn`
+        # shows, which must not lose calls when a full buffer drops events.
         self._inner.iteration_start(n)
 
     def tool_pending_approval(self, tool_name: str, params: dict) -> None:
@@ -180,9 +179,6 @@ class BufferingSink(OutputSink):
     def token_usage(
         self, usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot] = None
     ) -> None:
-        if self._buffering:
-            self._record("token_usage", usage, snapshot)
-            return
         self._inner.token_usage(usage, snapshot)
 
     def cache_miss(self, dropped_tokens: int) -> None:

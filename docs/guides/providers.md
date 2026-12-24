@@ -273,6 +273,14 @@ includes the provider's reported total or, if absent, the reported output.
 `/usage` shows the cache counts separately and leaves the cost of that call
 unknown.
 
+The terminal CLI prints one line when a turn ends or is interrupted, for example
+`↩ 3m50s · Context: 40,437 · Turn: 1,480,000 in (97% cached), 6,200 out`.
+**Turn** adds up the model calls in that turn. Each call re-sends the
+conversation, so a turn with many tool calls shows far more input than the
+context holds. `(partial)` means a call was interrupted or did not report its
+usage. Compaction summaries count towards the session total, not the turn. Use
+`/usage` for the session total.
+
 **Session total (main only)** adds up the tokens processed by every call in
 the main conversation, including repeated history, retries and summaries.
 For example, two calls of 1,000 and 1,200 tokens show a context of 1,200
@@ -291,10 +299,10 @@ an unchanged start of the prompt from their cache, which bills those tokens at
 a fraction of the input price and returns the first token sooner. It changes
 cost and speed, not what the model sees or how large the context is.
 
-Each turn's token line shows the cached share when the provider reports it,
-for example `98,412 in (96100 cached, 97%), 640 out`. The web console shows
-it as **Cached** under **Session context**. If the provider reports cache
-reads without a positive prompt size, both views show the count alone.
+The CLI's end-of-turn line shows the cached share of the turn's input when the
+provider reports it for every call. The web console shows it as **Cached** under
+**Session context**. If the provider reports cache reads without a positive
+prompt size, the web console shows the count alone.
 An update with only session totals leaves the last cache reading in place.
 Providers that do not report cache reads (Ollama, and OpenAI-compatible servers that omit
 `prompt_tokens_details.cached_tokens`) show the plain line or **Not reported**,
@@ -309,6 +317,5 @@ When a call reads markedly fewer tokens from the cache than the previous call
 to the same model, Kerkov reports that the **cache read dropped** and by how
 many tokens. The report states the observed drop, not its cause or its cost:
 a change early in the prompt or an expired cache entry (providers keep cached
-prefixes only for a few minutes without use) can produce it, and the call's
-token line shows how much of the prompt was still cached. The call after a compaction is not reported, since compaction
+prefixes only for a few minutes without use) can produce it. The call after a compaction is not reported, since compaction
 rewrites history by design.

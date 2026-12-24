@@ -25,8 +25,6 @@ def _emit_every_buffered_call(sink: BufferingSink) -> list:
     """Every printing member, in a fixed order, so replay order is checkable."""
     result = ToolResult(success=True, output="ok")
     failure = ToolResult(success=False, output="", error="boom")
-    usage = TokenUsage(prompt_tokens=1, completion_tokens=2, total_tokens=3)
-    sink.iteration_start(1)
     sink.info("info line")
     sink.warning("warning line")
     sink.error("error line")
@@ -36,13 +34,10 @@ def _emit_every_buffered_call(sink: BufferingSink) -> list:
     sink.tool_start("exec", {"cmd": "ls"})
     sink.tool_succeeded("exec", result)
     sink.tool_failed("exec", failure)
-    snapshot = TokenSnapshot(3, 10, True)
-    sink.token_usage(usage, snapshot)
     sink.cache_miss(4096)
     sink.final("done")
     sink.end_turn()
     return [
-        ("iteration_start", (1,)),
         ("info", ("info line",)),
         ("warning", ("warning line",)),
         ("error", ("error line",)),
@@ -52,7 +47,6 @@ def _emit_every_buffered_call(sink: BufferingSink) -> list:
         ("tool_start", ("exec", {"cmd": "ls"})),
         ("tool_succeeded", ("exec", result)),
         ("tool_failed", ("exec", failure)),
-        ("token_usage", (usage, snapshot)),
         ("cache_miss", (4096,)),
         ("final", ("done",)),
         ("end_turn", ()),
@@ -183,6 +177,23 @@ class BufferingSinkRenderingTest(unittest.TestCase):
         self.buffer = io.StringIO()
         self.console = Console(file=self.buffer, width=200, no_color=True)
         self.sink = BufferingSink(ConsoleSink(self.console))
+
+    def test_turn_totals_survive_a_full_buffer(self):
+        sink = BufferingSink(ConsoleSink(self.console), max_events=2)
+        usage = TokenUsage(prompt_tokens=100, completion_tokens=5, total_tokens=105)
+        sink.start_turn()
+        sink.start_buffering()
+        for n in range(1, 5):
+            sink.iteration_start(n)
+            sink.info(f"line {n}")
+            sink.token_usage(usage, TokenSnapshot(105, 105 * n, True))
+        sink.end_turn()
+
+        self.assertEqual(self.buffer.getvalue(), "")
+
+        sink.flush()
+
+        self.assertIn("Context: 105 · Turn: 400 in, 20 out\n", self.buffer.getvalue())
 
     def test_buffered_master_output_lands_only_after_the_flush(self):
         self.sink.start_buffering()
