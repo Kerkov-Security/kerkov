@@ -327,9 +327,10 @@ drop or change it.
   references change on every page, so a saved click or typing rule covers the
   whole tool. Navigation refuses loopback addresses: Kerkov's own web console may
   be open in the same browser, where the assistant could approve its own calls.
+  Percent-encoded and Unicode spellings of those addresses are refused too, and so
+  is any URL with a backslash in its host.
   Saved navigation rules ignore the case of the host. They never cover a URL that
-  carries a sign-in or has a backslash in its host, which a browser reads
-  differently.
+  carries a sign-in.
 - **Page content.** `--no-webmcp` stops a page registering tools of its own, and
   `--snapshot-mode none` stops the server writing a snapshot file after each
   action.
