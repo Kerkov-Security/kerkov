@@ -65,8 +65,8 @@ leave your position in place whether they arrive in chunks or all at once.
 Scroll back to the bottom to follow incoming replies again.
 
 Slash commands typed in the composer (`/help`, `/clear`, `/mode`,
-`/verbosity`, `/approval`, `/autonomy`, `/daybreak`, `/mcp` and `/browser`) never
-reach the model, except
+`/verbosity`, `/approval`, `/autonomy`, `/effort`, `/daybreak`, `/mcp` and
+`/browser`) never reach the model, except
 `/mcp prompt`, which sends the server's prompt as your message. Each of the
 others answers with a reply card under the command. The card has a coloured edge,
 red with ✗ when the command failed, so it is not mistaken for the model's
@@ -446,6 +446,10 @@ configured provider, search its available models, and apply a selection to the
 next message. The console uses the same saved credentials and configured
 endpoints as the CLI. Providers that still need credentials are marked as
 unconfigured; open **Manage providers** in the selector to set them up.
+
+The **Effort** selector beside it sets how much the model reasons, from the next
+message on. It is unavailable while Kerkov is working. See
+[Reasoning effort](providers.md#reasoning-effort).
 
 Enter an API key for Anthropic, Gemini, NVIDIA, OpenRouter, or DeepSeek, or set
 the HTTP(S) server address for Ollama, including a reverse-proxy path prefix
@@ -1033,6 +1037,11 @@ arrives, **Open report** shows its findings and next steps in a wider panel belo
 the conversation. In short windows, scroll between the conversation and the
 report. The first pending approval comes into view without closing the report.
 Opening a report does not consume it or prevent delivery to the main conversation.
+
+When an agent finishes and nothing else is running, Kerkov continues the
+conversation with its report. You can stop that turn like any other, and text in
+the composer is kept. After you press **Stop**, or when you stop the agent
+yourself, its report waits for your next message.
 
 Clearing the conversation or changing operating mode settles its agents and
 clears the panel. If the browser disconnects, active rows are marked

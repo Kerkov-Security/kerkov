@@ -17,6 +17,7 @@ class StatusState:
     approval_mode: str = "normal"
     provider: Optional[str] = None
     model: Optional[str] = None
+    reasoning_effort: Optional[str] = None
     engagement_id: Optional[str] = None
     workspace: Optional[str] = None
     busy: bool = False
@@ -45,9 +46,15 @@ class StatusState:
 
     @property
     def model_label(self) -> str:
-        """Provider and model for one-line display."""
+        """Provider, model and effort for one-line display."""
         if not self.provider:
             return "no provider"
         if not self.model:
             return self.provider
-        return f"{self.provider} {self.model}"
+        return f"{self.provider} {self.model_with_effort}"
+
+    @property
+    def model_with_effort(self) -> str:
+        if not self.model or not self.reasoning_effort:
+            return self.model or ""
+        return f"{self.model} ({self.reasoning_effort})"

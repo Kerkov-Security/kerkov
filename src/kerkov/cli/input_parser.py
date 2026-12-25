@@ -8,6 +8,7 @@ from kerkov.cli.messages.browser_message import BrowserMessage
 from kerkov.cli.messages.clear_message import ClearMessage
 from kerkov.cli.messages.credentials_message import CredentialsMessage
 from kerkov.cli.messages.daybreak_message import DaybreakMessage
+from kerkov.cli.messages.effort_message import EffortMessage
 from kerkov.cli.messages.engagements_message import EngagementsMessage
 from kerkov.cli.messages.general_message import GeneralMessage
 from kerkov.cli.messages.help_message import HelpMessage
@@ -162,6 +163,10 @@ def _build_yolo(parts: List[str], raw_input: str) -> UserMessage:
     return YoloMessage(parts[1] if len(parts) > 1 else None)
 
 
+def _build_effort(parts: List[str], raw_input: str) -> UserMessage:
+    return EffortMessage(" ".join(parts[1:]) or None)
+
+
 def _build_daybreak(parts: List[str], raw_input: str) -> UserMessage:
     return DaybreakMessage(" ".join(parts[1:]) or None)
 
@@ -279,6 +284,7 @@ _BUILDERS: Dict[Intent, CommandBuilder] = {
     Intent.YOLO: _build_yolo,
     Intent.PROVIDER: _build_provider,
     Intent.MODEL: _build_model,
+    Intent.EFFORT: _build_effort,
     Intent.DAYBREAK: _build_daybreak,
     Intent.SKILL: _build_skill,
     Intent.ASSET: lambda parts, raw_input: ResourceMessage(

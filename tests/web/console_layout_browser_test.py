@@ -357,9 +357,14 @@ def test_welcome_actions_and_composer_fit_together(
         Math.abs((logo.left + logo.right) - (title.left + title.right)) < 2;
     }""")
     for button in page.locator(
-        ".welcome-actions button, #provider-picker, #send-button"
+        ".welcome-actions button, #provider-picker, #effort-select, #send-button"
     ).all():
         expect(button).to_be_in_viewport(ratio=0.99)
+    assert page.locator("#effort-select").evaluate("""select => {
+      const style = getComputedStyle(select);
+      return select.clientWidth - parseFloat(style.paddingLeft)
+        - parseFloat(style.paddingRight) >= 45;
+    }"""), "the level is hidden behind the picker icon"
     if width == 1280:
         for selector in ("#settings-tab", "#approval-picker", "#agents-heading"):
             expect(page.locator(selector)).to_be_in_viewport(ratio=0.99)

@@ -33,7 +33,7 @@ elif name == "curl":
 elif name in ("uv", "fake-uv"):
     if args[:2] == ["tool", "dir"]:
         print(env["UV_TOOL_DIR"])
-    else:
+    elif args != ["tool", "uninstall", "kerkov"]:
         if env.get("FAIL_INSTALL"):
             sys.exit(1)
         assert args[:2] == ["tool", "install"], args
@@ -104,6 +104,8 @@ def installer(tmp_path):
         return result, calls
 
     run.commands = commands
+    run.env = env
+    run.events = events
     run.home = home
     return run
 
@@ -124,6 +126,8 @@ def test_latest_release_install_and_default_no_download(installer):
     )
     assert "/auth" in result.stdout
     assert "export LLM_API_KEY" not in result.stdout
+    assert "Uninstall: uv tool uninstall kerkov\n" in result.stdout
+    assert "installed as a uv tool" in result.stdout
 
 
 def test_pinned_web_and_explicit_chromium(installer):
@@ -170,6 +174,44 @@ def test_bootstrap_uv_is_visible_and_has_no_profile_side_effects(installer):
     assert result.returncode == 0, result.stderr
     assert "Installing uv" in result.stdout
     assert any(call[-1] == "https://astral.sh/uv/install.sh" for call in calls)
+
+
+@pytest.mark.parametrize("shell", ["sh", "dash", "bash"])
+@pytest.mark.parametrize("home_name", ["plain", "Renée", "D'Arcy & $HOME `x`"])
+def test_printed_commands_run_in_posix_shells(installer, tmp_path, shell, home_name):
+    if shutil.which(shell, path=installer.env["PATH"]) is None:
+        pytest.skip(f"{shell} is not installed")
+    (installer.commands / "uv").unlink()
+    home = tmp_path / home_name
+    home.mkdir()
+    # %q only emits $'...' for non-ASCII paths when the locale cannot print them.
+    env = {**installer.env, "HOME": str(home), "LC_ALL": "C"}
+    result, _ = installer("--no-modify-path", VERSION="0.1.0", **env)
+    assert result.returncode == 0, result.stderr
+    lines = [line.strip() for line in result.stdout.splitlines()]
+    uninstall = next(
+        line.removeprefix("Uninstall: ")
+        for line in lines
+        if line.startswith("Uninstall: ")
+    )
+    export_path = next(line for line in lines if line.startswith("export PATH="))
+
+    def run_printed(command):
+        completed = subprocess.run(
+            [shell, "-c", command], env=env, text=True, capture_output=True, timeout=15
+        )
+        assert completed.returncode == 0, completed.stderr
+        return completed.stdout.strip()
+
+    run_printed(uninstall)
+    assert json.loads(installer.events.read_text()) == [
+        "uv",
+        "tool",
+        "uninstall",
+        "kerkov",
+    ]
+    resolved = run_printed(f"{export_path}; command -v kerkov")
+    assert resolved == str(home / ".kerkov/bin/kerkov")
 
 
 @pytest.mark.parametrize(

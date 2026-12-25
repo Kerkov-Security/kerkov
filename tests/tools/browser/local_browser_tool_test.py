@@ -116,6 +116,13 @@ def test_script_tools_are_never_offered() -> None:
         ("navigate", {"url": "http://0.0.0.0/"}),
         ("navigate", {"url": "http://[::1]/"}),
         ("navigate", {"url": "http://[::ffff:127.0.0.1]/"}),
+        # A browser reads these as this computer; `urlsplit` does not.
+        ("navigate", {"url": "http://127.0.0.1:8000\\@ctf.example/"}),
+        ("navigate", {"url": "http://127%2e0.0.1:8000/"}),
+        ("navigate", {"url": "http://loc%61lhost/"}),
+        ("navigate", {"url": "http://\uff11\uff12\uff17.0.0.1/"}),
+        ("navigate", {"url": "http://127\u30020.0.1/"}),
+        ("navigate", {"url": "http://local\u00adhost/"}),
     ],
 )
 def test_calls_outside_the_narrowed_tools_never_reach_the_browser(name, params) -> None:
@@ -126,7 +133,9 @@ def test_calls_outside_the_narrowed_tools_never_reach_the_browser(name, params) 
     assert not result.success and calls == []
 
 
-@pytest.mark.parametrize("host", ["ctf.example", "10.10.10.5", "localhost.example"])
+@pytest.mark.parametrize(
+    "host", ["ctf.example", "10.10.10.5", "localhost.example", "b\u00fccher.example"]
+)
 def test_other_hosts_can_be_opened(host: str) -> None:
     result = asyncio.run(_tools()["navigate"].execute({"url": f"http://{host}/"}))
 

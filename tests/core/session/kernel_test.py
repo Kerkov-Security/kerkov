@@ -12,6 +12,7 @@ from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session import SessionKernel, build_session_state
 from kerkov.core.workflows.registry import CTF_WORKFLOW
 from kerkov.models.basic_models import LLMResponse, Message
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.tools.base_tool import BaseTool
 
@@ -27,6 +28,7 @@ class _FakeProvider(BaseLLMProvider):
         max_tokens: Optional[int] = None,
         tools: Optional[List[BaseTool]] = None,
         on_delta: Optional[Callable[[str], None]] = None,
+        reasoning_effort: Optional[ReasoningEffort] = None,
     ) -> LLMResponse:
         return LLMResponse(content="", model="fake-model")
 
@@ -76,6 +78,18 @@ class BuildLoopSessionTest(unittest.TestCase):
         self.assertEqual(session.temperature, 0.3)
         self.assertEqual(session.tool_output_max_chars, 4321)
         self.assertEqual(session.max_iterations, 100)
+
+    def test_turn_uses_the_live_reasoning_effort(self):
+        kernel = _kernel()
+
+        def effort():
+            return kernel.build_loop_session(
+                history=[], tools=[], approval=_NullApproval(), output=QuietSink()
+            ).reasoning_effort
+
+        self.assertIs(effort(), ReasoningEffort.MEDIUM)
+        kernel.state.reasoning_effort_manager.set(ReasoningEffort.HIGH)
+        self.assertIs(effort(), ReasoningEffort.HIGH)
 
     def test_passes_ports_and_defaults_through(self):
         kernel = _kernel()

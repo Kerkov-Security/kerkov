@@ -22,7 +22,6 @@ from rich.markup import escape
 from kerkov.agents.agent_session import AgentSession
 from kerkov.cli.agent_display import (
     agent_activity,
-    agent_model_label,
     agent_prompt_label,
 )
 from kerkov.core.logging.logger_factory import get_logger
@@ -78,7 +77,7 @@ class AgentAttachView:
             highlight=False,
         )
         self._console.print(f"[dim]Task: {escape(session.task)}[/dim]", highlight=False)
-        selection = agent_model_label(session)
+        selection = session.model_label()
         if selection:
             line = f"Model: {selection}"
             self._print_stream_line(line)

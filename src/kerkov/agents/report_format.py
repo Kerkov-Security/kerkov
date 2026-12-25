@@ -44,6 +44,10 @@ def _routing_metadata(session: AgentSession) -> Dict[str, str]:
             ("model", session.model),
             ("routing_tier", session.routing_tier),
             ("routing_reason", session.routing_reason),
+            (
+                "reasoning_effort",
+                session.reasoning_effort.value if session.reasoning_effort else None,
+            ),
         )
         if value is not None
     }
@@ -52,14 +56,7 @@ def _routing_metadata(session: AgentSession) -> Dict[str, str]:
 def _routing_lines(session: AgentSession) -> List[str]:
     lines = []
     if session.model:
-        selection = (
-            f"{session.provider} / {session.model}"
-            if session.provider
-            else session.model
-        )
-        if session.routing_tier:
-            selection += f" ({session.routing_tier})"
-        lines.append(f"Model: {selection}")
+        lines.append(f"Model: {session.model_label()}")
     if session.routing_reason:
         lines.append(f"Routing: {session.routing_reason}")
     return lines

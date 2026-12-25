@@ -8,23 +8,31 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import copy
+from dataclasses import dataclass
 from enum import StrEnum
 from http import HTTPStatus
 from typing import (
     TYPE_CHECKING,
     Any,
     Callable,
+    Collection,
     Dict,
     Iterable,
     Iterator,
     List,
     Mapping,
     Optional,
+    Set,
     Tuple,
 )
 
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.models.basic_models import LLMResponse, Message
+from kerkov.models.reasoning_effort import (
+    COMMON_EFFORTS,
+    ReasoningEffort,
+    nearest_effort,
+)
 
 if TYPE_CHECKING:
     import httpx
@@ -39,6 +47,18 @@ _CONVERSATION_ID: ContextVar[Optional[str]] = ContextVar(
 )
 _COMPLETION_PURPOSE: ContextVar[str] = ContextVar(
     "completion_purpose", default="completion"
+)
+
+
+@dataclass
+class SentOptions:
+    """What the provider put in one call, filled in while the call runs."""
+
+    reasoning_effort: Optional[ReasoningEffort] = None
+
+
+_SENT_OPTIONS: ContextVar[Optional[SentOptions]] = ContextVar(
+    "sent_options", default=None
 )
 
 
@@ -60,13 +80,16 @@ def _sendable_conversation_id(conversation_id: Optional[str]) -> Optional[str]:
 @contextmanager
 def conversation_scope(
     conversation_id: Optional[str], *, purpose: str = "completion"
-) -> Iterator[None]:
-    """Identify the conversation and purpose for this provider call."""
+) -> Iterator[SentOptions]:
+    """Identify this provider call, and collect the options it is sent with."""
+    sent = SentOptions()
     token = _CONVERSATION_ID.set(conversation_id)
     purpose_token = _COMPLETION_PURPOSE.set(purpose)
+    sent_token = _SENT_OPTIONS.set(sent)
     try:
-        yield
+        yield sent
     finally:
+        _SENT_OPTIONS.reset(sent_token)
         _COMPLETION_PURPOSE.reset(purpose_token)
         _CONVERSATION_ID.reset(token)
 
@@ -243,6 +266,8 @@ class BaseLLMProvider(ABC):
         self.api_key = api_key
         self.model = model
         self.logger = get_logger(self.__class__.__name__)
+        self._effort_rejected_models: Set[str] = set()
+        self._effort_notices: Set[Tuple[str, ReasoningEffort]] = set()
 
     def set_model(self, model: str):
         self.logger.info(f"Switching model from '{self.model}' to '{model}'")
@@ -288,6 +313,7 @@ class BaseLLMProvider(ABC):
         max_tokens: Optional[int] = None,
         tools: Optional[List["BaseTool"]] = None,
         on_delta: Optional[Callable[[str], None]] = None,
+        reasoning_effort: Optional[ReasoningEffort] = None,
     ) -> LLMResponse:
         """
         Generate a completion from the LLM.
@@ -305,11 +331,73 @@ class BaseLLMProvider(ABC):
                 text as it streams. When None the provider accumulates the
                 response internally and returns it whole (the agent path); the
                 returned `LLMResponse` is identical either way.
+            reasoning_effort: How much the model reasons before answering. Each
+                provider rounds it to a level the model accepts and sends its own
+                field, or omits the field when the model has no such control or
+                this is None.
 
         Returns:
             LLMResponse object with the completion
         """
         pass
+
+    async def resolve_reasoning_effort(
+        self, requested: Optional[ReasoningEffort]
+    ) -> Optional[ReasoningEffort]:
+        """The level the current model is sent for `requested`; None omits it."""
+        if requested is None or self.model in self._effort_rejected_models:
+            return None
+        supported = await self._supported_reasoning_efforts()
+        if supported is None:
+            supported = COMMON_EFFORTS
+        resolved = nearest_effort(requested, supported)
+        if resolved is not requested:
+            self._note_effort_change(requested, resolved)
+        self._record_sent_effort(resolved)
+        return resolved
+
+    @staticmethod
+    def _record_sent_effort(effort: Optional[ReasoningEffort]) -> None:
+        sent = _SENT_OPTIONS.get()
+        if sent is not None:
+            sent.reasoning_effort = effort
+
+    async def _supported_reasoning_efforts(
+        self,
+    ) -> Optional[Collection[ReasoningEffort]]:
+        """Levels the current model accepts: empty for none, None if unknown.
+
+        A provider that translates effort overrides this. The default keeps the
+        field out of requests to every other one.
+        """
+        return ()
+
+    def describe_reasoning_effort(self, resolved: ReasoningEffort) -> str:
+        """What the request carries for a resolved level, in the operator's words."""
+        return resolved.value
+
+    def _note_effort_change(
+        self, requested: ReasoningEffort, resolved: Optional[ReasoningEffort]
+    ) -> None:
+        """Log once per model and level that the requested level is not sent."""
+        notice = (self.model, requested)
+        if notice in self._effort_notices:
+            return
+        self._effort_notices.add(notice)
+        outcome = f"sending {resolved.value}" if resolved else "leaving it out"
+        self.logger.info(
+            f"{self.model} does not accept reasoning effort {requested.value}; "
+            f"{outcome}."
+        )
+
+    def _remember_effort_rejection(self) -> None:
+        """Stop sending effort to the current model after the API refused it."""
+        self._effort_rejected_models.add(self.model)
+        self._record_sent_effort(None)
+        self.logger.warning(
+            f"{self.model} rejected the reasoning effort field; retrying without "
+            "it and leaving it out for the rest of this session."
+        )
 
     @abstractmethod
     def validate_connection(self) -> bool:

@@ -27,6 +27,7 @@ from kerkov.core import config_manager
 from kerkov.core.config_manager import USER_SETTINGS_FILE_ENV_VAR, ConfigManager
 from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.core.custom_endpoint import custom_credential_spec
+from kerkov.core.session.reasoning_effort_manager import ReasoningEffortManager
 from kerkov.providers import create_provider_from_name
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 from kerkov.providers.provider_manager import ProviderManager
@@ -383,6 +384,7 @@ def _create_cli(answers: _Answers) -> tuple[KerkovCLI, StringIO]:
     cli.credentials = _create_credentials()
     cli.config = config_manager.get_config(reload=True)
     cli.provder_manager = ProviderManager(cli.config, cli.credentials)
+    cli.reasoning_effort_manager = ReasoningEffortManager()
     cli.input_manager = answers  # type: ignore[assignment]
     cli._reconfigure_context_for_provider = AsyncMock()  # type: ignore[method-assign]
     return cli, output

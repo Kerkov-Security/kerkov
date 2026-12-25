@@ -132,7 +132,8 @@ Blocks on delegated agents and returns their reports.
 
 If the master never calls `agent_wait`, finished reports are still delivered — each
 front end drains completed reports at the next turn boundary and appends them as
-messages, exactly once. `agent_wait` is the way to block *now*; letting reports
+messages, exactly once. If the conversation is idle when an agent finishes, Kerkov
+starts that turn itself. `agent_wait` is the way to block *now*; letting reports
 arrive on their own is the way to keep working meanwhile.
 
 A `timeout_s` that expires with agents still running is a **success**, not an
@@ -194,6 +195,7 @@ Collect whatever has finished, without blocking on the rest:
 | [`AGENT_MAX_BATCH`](../configuration.md#agents) | `5` | Agents one `delegate` may spawn at once. |
 | [`AGENT_MAX_CONCURRENT`](../configuration.md#agents) | `5` | Live agents at the same time. |
 | [`AGENT_MAX_ITERATIONS`](../configuration.md#agents) | `30` | Tool-call iterations an agent may run before stopping. |
+| [`AGENT_REASONING_EFFORT`](../configuration.md#agents) | _(unset)_ | Reasoning effort for agents; unset uses the main conversation's level. |
 | [`AGENT_TEMPERATURE`](../configuration.md#agents) | _(unset)_ | Sampling temperature for agents. |
 
 ## Related

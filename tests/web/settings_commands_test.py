@@ -44,6 +44,8 @@ def _last(bus: WebEventBus, event_type: str) -> dict:
         "/approval strict",
         "/autonomy",
         "/autonomy aggressive",
+        "/effort",
+        "/effort high",
         "/daybreak",
         "/daybreak on",
     ],
@@ -163,6 +165,37 @@ async def test_a_model_turn_error_is_not_a_reply(tmp_path: Path) -> None:
     session = _session(tmp_path)
     await session.handle_user_message("   ", message_id="m1")
     assert "reply_to" not in _last(session.bus, "error")
+
+
+@pytest.mark.asyncio
+async def test_effort_command_changes_saves_and_reports_the_level(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings_path = tmp_path / "settings.json"
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(settings_path))
+    monkeypatch.delenv("REASONING_EFFORT", raising=False)
+    session = _session(tmp_path)
+    await session.handle_user_message("/effort high")
+
+    assert session.state.reasoning_effort_manager.current.value == "high"
+    payload = _last(session.bus, "settings.changed")
+    assert payload["setting"] == "effort"
+    assert payload["reasoning_effort"] == "high"
+    saved = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert saved == {"REASONING_EFFORT": "high"}
+    assert session.conversation_history == []
+
+    session._emit_ready(provider_ready=False)
+    assert _last(session.bus, "session.ready")["reasoning_effort"] == "high"
+
+
+@pytest.mark.asyncio
+async def test_unknown_effort_is_refused_with_the_valid_levels(tmp_path: Path) -> None:
+    session = _session(tmp_path)
+    before = session.state.reasoning_effort_manager.current
+    await session.handle_user_message("/effort extreme")
+    assert "low, medium, high, xhigh, max" in _last(session.bus, "error")["detail"]
+    assert session.state.reasoning_effort_manager.current is before
 
 
 @pytest.mark.asyncio

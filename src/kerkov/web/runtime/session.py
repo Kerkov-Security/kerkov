@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from functools import partial
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from pydantic import ValidationError
 
@@ -84,6 +84,7 @@ from kerkov.providers.base_provider import (
     describe_provider_failure,
 )
 from kerkov.providers.daybreak_command import run_daybreak_command
+from kerkov.providers.effort_command import run_effort_command
 from kerkov.providers.labels import active_provider_label
 from kerkov.tools.base_tool import BaseTool, ToolResult
 from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
@@ -150,6 +151,8 @@ def web_command(message: str) -> str | None:
         return "approval_info" if bare else "approval_change"
     if parsed.intent is Intent.AUTONOMY:
         return "autonomy_info" if bare else "autonomy_change"
+    if parsed.intent is Intent.EFFORT:
+        return "effort"
     if parsed.intent is Intent.DAYBREAK:
         return "daybreak"
     if parsed.intent is Intent.WORKFLOW:
@@ -187,6 +190,9 @@ class WebKerkovSession:
         self._cleanup: Optional["asyncio.Future[None]"] = None
         self._agent_events_enabled = True
         self._agent_snapshots: dict[str, dict[str, Any]] = {}
+        # Set by the transport, which owns turn admission.
+        self.on_agent_report: Optional[Callable[[], None]] = None
+        self._woken_agents: set[str] = set()
 
         # Shared manager assembly — identical to the CLI's (see
         # core.session.build_session_state). Keep the existing attribute names.
@@ -197,6 +203,7 @@ class WebKerkovSession:
         self.verbosity_manager = self.state.verbosity_manager
         self.approval_mode_manager = self.state.approval_mode_manager
         self.autonomy_manager = self.state.autonomy_manager
+        self.reasoning_effort_manager = self.state.reasoning_effort_manager
         self.workspace_manager = self.state.workspace_manager
         self.skill_manager = self.state.skill_manager
         self.agent_manager = self.state.agent_manager
@@ -331,6 +338,7 @@ class WebKerkovSession:
                 master_engagement_store=self.engagement_store,
                 knowledge_base_getter=lambda: self.knowledge_base,
                 temperature=self.config.agent_temperature,
+                effort_getter=lambda: self.reasoning_effort_manager.for_agents,
                 max_response_tokens=self.config.max_response_tokens,
                 deny_rules=self._agent_deny_rules,
             )
@@ -338,7 +346,7 @@ class WebKerkovSession:
         self.tools.append(AgentWaitTool(self.agent_supervisor))
 
     def _on_agent_event(
-        self, supervisor: AgentSupervisor, agent: AgentSession, _event: str
+        self, supervisor: AgentSupervisor, agent: AgentSession, event: str
     ) -> None:
         """Publish only the fields needed by the browser's agent panel."""
         if (
@@ -347,6 +355,8 @@ class WebKerkovSession:
             or supervisor is not self.agent_supervisor
         ):
             return
+        if event == "state" and agent.is_finished and self.on_agent_report:
+            self.on_agent_report()
         report = agent.report
         snapshot = {
             "id": agent.id,
@@ -375,6 +385,50 @@ class WebKerkovSession:
         self._agent_snapshots[agent.id] = snapshot
         self.bus.emit("agent.updated", {"agent": snapshot})
 
+    def claim_agent_reports(self) -> list[str]:
+        """Names of finished agents worth starting a turn for, each only once.
+
+        An agent the operator or a role switch stopped waits for the next
+        message, and a turn that fails before delivery is not retried forever.
+        """
+        if self._closed or not self._agent_events_enabled or not self.provider:
+            return []
+        waiting = [
+            agent
+            for agent in self.agent_supervisor.undelivered(include_stopped=False)
+            if agent.id not in self._woken_agents
+        ]
+        self._woken_agents.update(agent.id for agent in waiting)
+        return [agent.display_name() for agent in waiting]
+
+    async def handle_agent_reports(self, interrupt: EventInterrupt) -> None:
+        """Run a turn on reports that arrived while the conversation was idle."""
+        async with self._lock:
+            try:
+                await apply_tool_changes(self)
+                # An earlier turn may have collected them in the meantime.
+                if self.agent_supervisor.undelivered(include_stopped=False):
+                    await self._run_engine_turn(None, interrupt)
+            except InterruptedByUser:
+                self.bus.emit("log.info", {"message": "Run stopped by user"})
+            except (
+                ContextOverflowError,
+                IncompleteStreamError,
+                ProviderAPIError,
+            ) as exc:
+                logger.warning(f"Provider failure in agent report turn: {exc}")
+                detail = describe_provider_failure(exc, quote_provider=False)
+                self.bus.emit("provider.error", {"detail": detail})
+            except Exception as exc:
+                logger.exception(f"Agent report turn failed: {exc}")
+                self.bus.emit(
+                    "error",
+                    {
+                        "detail": "Kerkov could not continue with the agent report. "
+                        "Check the server logs for details."
+                    },
+                )
+
     async def _reset_agents(self) -> None:
         """Settle the old engagement before exposing a fresh agent list."""
         old_supervisor = self.agent_supervisor
@@ -388,6 +442,7 @@ class WebKerkovSession:
             return
         self._configure_agents()
         self._agent_snapshots.clear()
+        self._woken_agents.clear()
         self._agent_events_enabled = True
         self.bus.emit("agents.reset", {})
 
@@ -990,6 +1045,10 @@ class WebKerkovSession:
             await run_browser_command(self, message, bus, interrupt or EventInterrupt())
             return True
 
+        if command == "effort":
+            await self._handle_effort_command(message, bus)
+            return True
+
         if command == "daybreak":
             await self._handle_daybreak_command(message, bus)
             return True
@@ -1012,6 +1071,25 @@ class WebKerkovSession:
             return True
 
         return False
+
+    async def _handle_effort_command(self, message: str, bus: WebEventBus) -> None:
+        argument = " ".join(message.split()[1:]) or None
+        try:
+            reply = await run_effort_command(
+                self.provider_manager, self.reasoning_effort_manager, argument
+            )
+        except ValueError as exc:
+            bus.emit("error", {"detail": str(exc)})
+            return
+        bus.emit(
+            "settings.changed" if reply.changed else "settings.info",
+            {
+                "setting": "effort",
+                "title": reply.title,
+                "detail": reply.detail,
+                "reasoning_effort": reply.effort.value,
+            },
+        )
 
     async def _handle_daybreak_command(self, message: str, bus: WebEventBus) -> None:
         argument = " ".join(message.split()[1:]) or None
@@ -1139,7 +1217,7 @@ class WebKerkovSession:
 
     async def _run_engine_turn(
         self,
-        user_message: str,
+        user_message: Optional[str],
         interrupt: EventInterrupt,
         workflow_bus: Optional[WebEventBus] = None,
         compliance_run: Optional[ComplianceRun] = None,
@@ -1158,13 +1236,16 @@ class WebKerkovSession:
             return
 
         self._apply_system_prompt_if_needed()
-        self._deliver_agent_reports()
-        prompt = (
-            Message(role="user", content=user_message, context_only=True)
-            if workflow_bus is not None
-            else Message.user_turn(user_message)
-        )
-        self._append_message(prompt)
+        # Without an operator message, stopped agents' reports keep waiting.
+        self._deliver_agent_reports(include_stopped=user_message is not None)
+        prompt: Optional[Message] = None
+        if user_message is not None:
+            prompt = (
+                Message(role="user", content=user_message, context_only=True)
+                if workflow_bus is not None
+                else Message.user_turn(user_message)
+            )
+            self._append_message(prompt)
         if interrupt.interrupt_requested.is_set():
             return
         await run_cancellable(
@@ -1201,7 +1282,7 @@ class WebKerkovSession:
                 compaction_warning_shown=self.compaction_warning_shown,
                 context_only=workflow_bus is not None,
             )
-            self.output.feedback_turn_id = prompt.turn_id
+            self.output.feedback_turn_id = prompt.turn_id if prompt else None
             with answered_by(self.elicitations):
                 await self.engine.run_loop(session)
             self.compaction_warning_shown = session.compaction_warning_shown
@@ -1317,9 +1398,11 @@ class WebKerkovSession:
         self.conversation_history.append(message)
         self.engagement_store.append_message(message)
 
-    def _deliver_agent_reports(self) -> None:
+    def _deliver_agent_reports(self, *, include_stopped: bool = True) -> None:
         """Hand the model any detached agent report it has not seen, once each."""
-        for session, report in self.agent_supervisor.drain_finished_reports():
+        for session, report in self.agent_supervisor.drain_finished_reports(
+            include_stopped=include_stopped
+        ):
             self._append_message(
                 Message(
                     role="user",
@@ -1389,6 +1472,7 @@ class WebKerkovSession:
                 "tools": [tool.name for tool in self.tools],
                 "approval_mode": self.approval_mode_manager.current.value,
                 "verbosity": self.verbosity_manager.current.value,
+                "reasoning_effort": self.reasoning_effort_manager.current.value,
                 "commands": command_catalog(self.mode_manager),
                 "workflow": self.engagement_store.workflow,
                 "compliance": compliance_readiness(self),

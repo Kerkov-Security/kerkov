@@ -5,7 +5,9 @@ from __future__ import annotations
 import copy
 import ipaddress
 import socket
+import unicodedata
 from typing import Any, Dict, List, Mapping, Optional
+from urllib.parse import unquote, urlsplit
 
 from kerkov.core.approval_scope import (
     ApprovalScope,
@@ -108,11 +110,15 @@ class LocalBrowserNavigateTool(LocalBrowserTool):
         error = super().validate_params(toolParams)
         if error:
             return error
+        url = str((toolParams.model_extra or {})["url"])
         # Going to `chrome://` moves the operator's tab there and then loses it.
         try:
-            parts = split_approval_url(str((toolParams.model_extra or {})["url"]))
+            parts = split_approval_url(url)
         except ValueError:
             return "url: only http and https pages can be opened"
+        # A browser ends the host there, so it would open a host not checked below.
+        if "\\" in urlsplit(url.strip()).netloc:
+            return "url: the host cannot contain a backslash"
         # Kerkov's own web console may be open in this browser, where a page
         # could steer the assistant into approving its own calls.
         if _is_this_computer(parts.hostname or ""):
@@ -157,8 +163,18 @@ def build_local_browser_tools(
     ]
 
 
+def _browser_host(host: str) -> str:
+    """The host a browser opens: percent-decoded, with Unicode forms mapped to ASCII."""
+    name = unicodedata.normalize("NFKC", unquote(host))
+    try:
+        name = name.encode("idna").decode("ascii")
+    except UnicodeError:
+        pass
+    return name.rstrip(".").lower()
+
+
 def _is_this_computer(host: str) -> bool:
-    name = host.rstrip(".").lower()
+    name = _browser_host(host)
     if name == "localhost" or name.endswith(".localhost"):
         return True
     try:
