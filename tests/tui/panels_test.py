@@ -354,6 +354,27 @@ class CopyTest(unittest.TestCase):
         self.assertTrue(copied)
 
 
+class EffortPickerTest(unittest.TestCase):
+    def test_picker_starts_on_the_current_level_and_sends_the_command(self):
+        submitted = []
+
+        async def submit(text):
+            submitted.append(text)
+
+        async def body(app, pilot):
+            app.status = app.status.with_changes(reasoning_effort="high")
+            await pilot.press("ctrl+x", "e")
+            for _ in range(50):
+                await pilot.pause(0.05)
+                if isinstance(app.screen, SelectDialog):
+                    break
+            await pilot.press("down", "enter")
+            await pilot.pause()
+
+        _run_app(_create_mock_app(submit_handler=submit), body)
+        self.assertEqual(submitted, ["/effort xhigh"])
+
+
 class ThemeTest(unittest.TestCase):
     def test_picker_switches_and_saves_the_theme(self):
         save = MagicMock()

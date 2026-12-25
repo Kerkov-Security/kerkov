@@ -25,6 +25,7 @@ class BuildSessionStateTest(unittest.TestCase):
             "verbosity_manager",
             "approval_mode_manager",
             "autonomy_manager",
+            "reasoning_effort_manager",
             "workspace_manager",
             "skill_manager",
             "agent_manager",

@@ -194,6 +194,7 @@ Agent limits are set with environment variables — see
 | `AGENT_MAX_BATCH` | `5` | Agents one delegation may spawn at once. |
 | `AGENT_MAX_CONCURRENT` | `5` | Agents allowed to run at the same time. |
 | `AGENT_MAX_ITERATIONS` | `30` | Steps an agent may take before it must stop. |
+| `AGENT_REASONING_EFFORT` | _(unset)_ | [Reasoning effort](providers.md#reasoning-effort) for agents. Unset, an agent starts at the main conversation's level. |
 | `AGENT_TEMPERATURE` | _(unset)_ | Sampling temperature for agents. |
 
 ## Related

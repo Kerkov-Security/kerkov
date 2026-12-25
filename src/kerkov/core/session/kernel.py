@@ -65,6 +65,7 @@ class SessionKernel:
             output=output,
             max_iterations=MAX_TURN_ITERATIONS,
             temperature=config.agent_temperature,
+            reasoning_effort=state.reasoning_effort_manager.current,
             max_response_tokens=config.max_response_tokens,
             engagement_store=state.engagement_store,
             knowledge_base=knowledge_base,

@@ -42,7 +42,13 @@ class FixtureProvider(BaseLLMProvider):
         self.error = error
 
     async def complete(
-        self, messages, temperature=None, max_tokens=None, tools=None, on_delta=None
+        self,
+        messages,
+        temperature=None,
+        max_tokens=None,
+        tools=None,
+        on_delta=None,
+        reasoning_effort=None,
     ):
         self.backend.requests.append(
             {

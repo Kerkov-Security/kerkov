@@ -421,12 +421,14 @@ def test_factory_applies_optional_settings() -> None:
         CUSTOM_API_KEY="env-key",
         CUSTOM_CACHES_PROMPT_PREFIX="true",
         CUSTOM_REPLAYS_REASONING="true",
+        CUSTOM_ACCEPTS_REASONING_EFFORT="true",
     )
     provider = create_provider_from_name(config, "custom")
 
     assert isinstance(provider, OpenAICompatibleProvider)
     assert provider.api_key == "env-key"
     assert provider.caches_prompt_prefix is True
+    assert provider.accepts_reasoning_effort is True
     assert provider.replays_reasoning is True
 
 

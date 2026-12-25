@@ -31,6 +31,7 @@ from kerkov.core.private_files import prepare_private_data_dir
 from kerkov.core.session.autonomy_manager import AutonomyLevel, preset_for
 from kerkov.core.training.review import forget_training
 from kerkov.models.basic_models import Message, TokenUsage
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.replay import restore_missing_tool_results
 
 logger = get_logger("EngagementStore")
@@ -479,6 +480,7 @@ class EngagementStore:
         elapsed_seconds: float,
         status: str,
         purpose: str = "completion",
+        reasoning_effort: Optional[ReasoningEffort] = None,
         failure_reason: Optional[str] = None,
     ) -> None:
         """Record one provider call, including calls with unavailable usage."""
@@ -492,6 +494,9 @@ class EngagementStore:
                 "elapsed_seconds": elapsed_seconds,
                 "status": status,
                 "purpose": purpose,
+                "reasoning_effort": (
+                    reasoning_effort.value if reasoning_effort is not None else None
+                ),
                 "failure_reason": failure_reason,
             }
         )

@@ -188,6 +188,9 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   checkout may set only `UNTRUSTED_DOTENV_SETTINGS` (limits, cosmetics); add
   nothing affecting approval, credentials, endpoints or paths there. Use canonical names (`anthropic`,
   `gemini`) in model info and agent metadata.
+- `reasoning_effort` is a per-call `complete()` argument (`models/reasoning_effort.py`),
+  rounded by `resolve_reasoning_effort` and translated in each provider. Keep it out
+  of the system prompt and tool schemas.
 - Anthropic caching requires byte-identical tools, system and prior history.
   Keep timestamps, engagement IDs, targets and per-turn interpolation out of the
   system prompt and tool schemas; serialize tools deterministically. Preserve

@@ -289,6 +289,26 @@ COMMAND_SPECS: List[CommandSpec] = [
         ),
     ),
     CommandSpec(
+        names=["/effort"],
+        intent=Intent.EFFORT,
+        help=HelpEntry(
+            category="Providers & Models",
+            summary="Show or set how much the model reasons before it answers.",
+            syntax=["/effort", "/effort [low|medium|high|xhigh|max]"],
+            details=(
+                "Higher levels reason longer and cost more. Each model is sent "
+                "the nearest level it accepts. With no argument, shows the level "
+                "and what the current model is sent. A change applies from the "
+                "next turn, which may rewrite the prompt cache on providers that "
+                "keep one. The choice is saved for future sessions. "
+                "REASONING_EFFORT in the environment or .env overrides it at "
+                "startup."
+            ),
+            examples=["/effort", "/effort low", "/effort high"],
+            related=["/model", "/provider"],
+        ),
+    ),
+    CommandSpec(
         names=["/daybreak"],
         intent=Intent.DAYBREAK,
         help=HelpEntry(

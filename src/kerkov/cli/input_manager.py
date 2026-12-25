@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 from types import FrameType
-from typing import Any, AsyncIterator, Callable, List, Optional
+from typing import Any, AsyncIterator, Callable, Iterator, List, Optional
 
 # The cbreak Escape watcher is POSIX-only; Ctrl-C still works via SIGINT.
 try:
@@ -22,10 +22,14 @@ except ImportError:
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.application import Application
+from prompt_toolkit.application.current import get_app_session
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.formatted_text import HTML, AnyFormattedText
 from prompt_toolkit.history import DummyHistory
+from prompt_toolkit.input import DummyInput, Input
 from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
+from prompt_toolkit.output import Output
+from prompt_toolkit.output.plain_text import PlainTextOutput
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.shortcuts.choice_input import ChoiceInput
 from prompt_toolkit.styles import Style
@@ -46,6 +50,19 @@ PROMPT_YIELD_TIMEOUT_SECONDS = 2.0
 STATUS_STRIP_REFRESH_SECONDS = 1.0
 ESCAPE_BYTE = b"\x1b"
 CTRL_O_BYTE = b"\x0f"
+
+
+def _lacks_windows_console() -> bool:
+    """Whether output is captured on Windows, where prompt_toolkit then raises."""
+    if sys.platform != "win32":
+        return False
+    from prompt_toolkit.output.win32 import NoConsoleScreenBufferError
+
+    try:
+        get_app_session().output
+    except NoConsoleScreenBufferError:
+        return True
+    return False
 
 
 def classify_watch_byte(data: bytes, has_follow_up: bool) -> Optional[str]:
@@ -108,8 +125,17 @@ class InputManager(InterruptHandle):
         # clobbering the draft the first wake already stashed.
         self._wake_pending = False
         self._key_bindings = self._build_key_bindings()
+        self._no_console = _lacks_windows_console()
+        # Elsewhere prompt_toolkit already falls back to plain text by itself.
+        output: Optional[Output] = (
+            PlainTextOutput(sys.stdout) if self._no_console else None
+        )
+        # The default input opens CONIN$, which fails in a detached process.
+        prompt_input: Optional[Input] = DummyInput() if self._no_console else None
         # Ctrl-O belongs only on the chat prompt.
         self._session: PromptSession[str] = PromptSession(
+            input=prompt_input,
+            output=output,
             key_bindings=merge_key_bindings(
                 [self._key_bindings, self._build_switcher_bindings()]
             ),
@@ -121,17 +147,23 @@ class InputManager(InterruptHandle):
             ),
         )
         self._secret_session: PromptSession[str] = PromptSession(
+            input=prompt_input,
+            output=output,
             key_bindings=self._key_bindings,
             style=Style.from_dict({"validation-toolbar": "noinherit fg:ansigray"}),
             history=DummyHistory(),
         )
         self._setup_session: PromptSession[str] = PromptSession(
+            input=prompt_input,
+            output=output,
             key_bindings=self._key_bindings,
             style=Style.from_dict({"validation-toolbar": "noinherit fg:ansigray"}),
             history=DummyHistory(),
         )
         # One-off answers should not enter chat history.
         self._transient_session: PromptSession[str] = PromptSession(
+            input=prompt_input,
+            output=output,
             key_bindings=self._key_bindings,
             style=Style.from_dict({"validation-toolbar": "noinherit fg:ansigray"}),
             history=DummyHistory(),
@@ -145,6 +177,14 @@ class InputManager(InterruptHandle):
         ]
         for session in self._sessions:
             session.default_buffer.on_text_changed += self._handle_prompt_text_changed
+
+    @contextlib.contextmanager
+    def _prompting(self) -> Iterator[None]:
+        """Keep other output above a prompt; with no console, input has ended."""
+        if self._no_console:
+            raise EOFError("There is no console to read an answer from")
+        with patch_stdout(raw=True):
+            yield
 
     async def get_line(
         self, prompt: str = "", *, transient: bool = False, wakeable: bool = False
@@ -165,7 +205,7 @@ class InputManager(InterruptHandle):
                 self._apply_status_strip(session)
             self._wakeable_prompt_active = wakeable and not transient
             try:
-                with patch_stdout(raw=True):
+                with self._prompting():
                     result: str = await session.prompt_async(
                         HTML(prompt),
                         default=pending,
@@ -187,7 +227,7 @@ class InputManager(InterruptHandle):
         text, or routed through the normal chat input parser.
         """
 
-        with patch_stdout(raw=True):
+        with self._prompting():
             result: str = await self._secret_session.prompt_async(
                 HTML(prompt),
                 is_password=True,
@@ -200,7 +240,7 @@ class InputManager(InterruptHandle):
     async def get_text(self, prompt: str = "", *, default: str = "") -> str:
         """Read setup input without adding it to normal chat history."""
 
-        with patch_stdout(raw=True):
+        with self._prompting():
             result: str = await self._setup_session.prompt_async(
                 HTML(prompt),
                 default=default,
@@ -238,7 +278,7 @@ class InputManager(InterruptHandle):
         )
         async with self.picker_ownership():
             try:
-                with patch_stdout(raw=True):
+                with self._prompting():
                     result = await selector.prompt_async()
             except (KeyboardInterrupt, EOFError):
                 return None

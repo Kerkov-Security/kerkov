@@ -65,7 +65,11 @@ class ModelInfoMessage(UserMessage):
         current_model = str(provider.get_model_info()["model"])
         routing_enabled = cli.provder_manager.agent_routing_enabled
         routing_mode = "auto (future delegates)" if routing_enabled else "manual"
-        console.print(f"[bold]Main conversation model:[/bold] {escape(current_model)}")
+        effort = cli.reasoning_effort_manager.current.value
+        console.print(
+            f"[bold]Main conversation model:[/bold] {escape(current_model)} "
+            f"[dim]· {effort} effort[/dim]"
+        )
         console.print(f"[dim]Agent model routing: {routing_mode}[/dim]")
 
         custom_provider = (

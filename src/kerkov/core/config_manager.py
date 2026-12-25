@@ -26,6 +26,7 @@ from kerkov.core.project_paths import (
     operator_data_dir,
     resolve_project_dir,
 )
+from kerkov.models.reasoning_effort import ReasoningEffort, parse_reasoning_effort
 
 DEFAULT_CODEX_CONFIG_PATH = "config/codex.json"
 DEFAULT_CODEX_STATE_PATH = "data/providers/codex/auth.json"
@@ -48,6 +49,7 @@ SUPPORTED_USER_SETTINGS = frozenset(
         "CUSTOM_BASE_URL",
         "CUSTOM_CONTEXT_TOKENS",
         "CUSTOM_CACHES_PROMPT_PREFIX",
+        "REASONING_EFFORT",
         "OLLAMA_BASE",
         "SEARCH_BASE_URL",
         "SEARCH_PROVIDER",
@@ -122,6 +124,8 @@ UNTRUSTED_DOTENV_SETTINGS = frozenset(
         "TOOL_OUTPUT_MAX_CHARS",
         "TOOL_OUTPUT_HEAD_CHARS",
         "TOOL_OUTPUT_TAIL_CHARS",
+        "REASONING_EFFORT",
+        "AGENT_REASONING_EFFORT",
         "AGENT_TEMPERATURE",
         "AGENT_MAX_DEPTH",
         "AGENT_MAX_TOTAL",
@@ -224,6 +228,9 @@ class ConfigManager(BaseModel):
         False, alias="CUSTOM_CACHES_PROMPT_PREFIX"
     )
     custom_replays_reasoning: bool = Field(False, alias="CUSTOM_REPLAYS_REASONING")
+    custom_accepts_reasoning_effort: bool = Field(
+        False, alias="CUSTOM_ACCEPTS_REASONING_EFFORT"
+    )
     ollama_base: Optional[str] = Field("http://localhost:11434", alias="OLLAMA_BASE")
     ollama_num_ctx: int = Field(DEFAULT_OLLAMA_NUM_CTX, alias="OLLAMA_NUM_CTX", gt=0)
     codex_access_token: Optional[str] = Field(None)
@@ -273,6 +280,8 @@ class ConfigManager(BaseModel):
         alias="HTTP_PROFILES_PATH",
     )
     agent_temperature: Optional[float] = Field(None, alias="AGENT_TEMPERATURE")
+    reasoning_effort: str = Field("medium", alias="REASONING_EFFORT")
+    agent_reasoning_effort: Optional[str] = Field(None, alias="AGENT_REASONING_EFFORT")
 
     # Web Search (WebSearchTool). The tool is only registered when the selected
     # provider's requirements can be met. Tavily can use the runtime credential
@@ -503,6 +512,28 @@ class ConfigManager(BaseModel):
             raise ValueError(f"CODEX_DAYBREAK must be auto, on or off, got {v!r}")
         return choice
 
+    @field_validator("reasoning_effort", mode="before")
+    @classmethod
+    def validate_reasoning_effort(cls, v):
+        """Validate the reasoning effort level; empty means `medium`."""
+        if v is None or (isinstance(v, str) and v.strip() == ""):
+            return ReasoningEffort.MEDIUM.value
+        try:
+            return parse_reasoning_effort(str(v)).value
+        except ValueError as exc:
+            raise ValueError(f"REASONING_EFFORT: {exc}") from exc
+
+    @field_validator("agent_reasoning_effort", mode="before")
+    @classmethod
+    def validate_agent_reasoning_effort(cls, v):
+        """Validate the level for agents; empty means the main conversation's."""
+        if v is None or (isinstance(v, str) and v.strip() == ""):
+            return None
+        try:
+            return parse_reasoning_effort(str(v)).value
+        except ValueError as exc:
+            raise ValueError(f"AGENT_REASONING_EFFORT: {exc}") from exc
+
     @field_validator("agent_temperature", mode="before")
     @classmethod
     def validate_agent_temperature(cls, v):
@@ -599,6 +630,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "CUSTOM_CONTEXT_TOKENS",
             "CUSTOM_CACHES_PROMPT_PREFIX",
             "CUSTOM_REPLAYS_REASONING",
+            "CUSTOM_ACCEPTS_REASONING_EFFORT",
             "OLLAMA_BASE",
             "OLLAMA_NUM_CTX",
             "LLM_PROVIDER",
@@ -651,6 +683,8 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "TOOL_OUTPUT_MAX_CHARS",
             "TOOL_OUTPUT_HEAD_CHARS",
             "TOOL_OUTPUT_TAIL_CHARS",
+            "REASONING_EFFORT",
+            "AGENT_REASONING_EFFORT",
             "AGENT_TEMPERATURE",
             "AGENT_MAX_DEPTH",
             "AGENT_MAX_TOTAL",

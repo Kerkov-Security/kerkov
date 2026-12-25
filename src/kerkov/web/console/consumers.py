@@ -71,6 +71,8 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         self._message_task: Optional[asyncio.Task[None]] = None
         self._active_message_id: Optional[str] = None
         self._message_interrupt: Optional[EventInterrupt] = None
+        # After Stop, finished agents wait for the operator's next message.
+        self._reports_paused = False
         self._provider_tasks: set[asyncio.Task[None]] = set()
         self._provider_mutation_task: Optional[asyncio.Task[None]] = None
         self._agent_tasks: set[asyncio.Task[None]] = set()
@@ -92,6 +94,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         ensure_subprocess_support(asyncio.get_running_loop())
         self.bus = WebEventBus()
         self.session = await asyncio.to_thread(WebKerkovSession, self.bus)
+        self.session.on_agent_report = self._continue_with_agent_reports
         self._drain_task = asyncio.create_task(self._drain_events())
         await self.session.initialize()
 
@@ -262,6 +265,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             task.add_done_callback(self._engagement_tasks.discard)
             if event_type in {"engagement.resume", "engagement.new"}:
                 self._engagement_mutation_task = task
+                task.add_done_callback(self._continue_with_agent_reports)
             return
 
         if isinstance(event_type, str) and event_type in AGENT_REQUESTS:
@@ -316,6 +320,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             task.add_done_callback(self._provider_tasks.discard)
             if event_type in PROVIDER_MUTATIONS:
                 self._provider_mutation_task = task
+                task.add_done_callback(self._continue_with_agent_reports)
             return
 
         if event_type in (
@@ -555,6 +560,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         # the message coroutine starts must still belong to this exact turn.
         interrupt = EventInterrupt()
         self._active_message_id = message_id
+        self._reports_paused = False
         command = None if workflow else web_command(message)
         stoppable = command in (None, STOPPABLE_COMMAND)
         self._message_interrupt = interrupt if stoppable else None
@@ -577,6 +583,44 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                 workflow_request=content.get("workflow_request") if workflow else None,
             )
         )
+        self._message_task.add_done_callback(self._continue_with_agent_reports)
+
+    def _continue_with_agent_reports(self, _task: Any = None) -> None:
+        """Start a turn for finished agents if nothing else is running.
+
+        Called when an agent finishes and again when the work that kept the
+        conversation busy ends, so a report landing mid-turn is not missed.
+        """
+        if (
+            self.bus is None
+            or self.session is None
+            or self._reports_paused
+            or (self._message_task is not None and not self._message_task.done())
+            or self._engagement_mutation_pending()
+            or self._provider_mutation_pending()
+        ):
+            return
+        agents = self.session.claim_agent_reports()
+        if not agents:
+            return
+        message_id = uuid.uuid4().hex
+        interrupt = EventInterrupt()
+        self._active_message_id = message_id
+        self._message_interrupt = interrupt
+        self.bus.emit("agent.turn", {"message_id": message_id, "agents": agents})
+        self._message_task = asyncio.create_task(
+            self._handle_agent_reports(message_id, interrupt)
+        )
+        self._message_task.add_done_callback(self._continue_with_agent_reports)
+
+    async def _handle_agent_reports(
+        self, message_id: str, interrupt: EventInterrupt
+    ) -> None:
+        assert self.session is not None
+        try:
+            await self.session.handle_agent_reports(interrupt)
+        finally:
+            self._finish_turn(message_id, interrupt)
 
     def _stop_message(self, content: dict[str, Any]) -> None:
         if self.bus is None or self.session is None:
@@ -707,14 +751,17 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                     message, interrupt=interrupt, message_id=message_id
                 )
         finally:
-            self._active_message_id = None
-            self._message_interrupt = None
-            bus.emit(
+            self._finish_turn(message_id, interrupt)
+
+    def _finish_turn(self, message_id: str, interrupt: EventInterrupt) -> None:
+        self._active_message_id = None
+        self._message_interrupt = None
+        stopped = interrupt.interrupt_requested.is_set()
+        self._reports_paused = stopped
+        if self.bus is not None:
+            self.bus.emit(
                 "user.message.complete",
-                {
-                    "message_id": message_id,
-                    "stopped": interrupt.interrupt_requested.is_set(),
-                },
+                {"message_id": message_id, "stopped": stopped},
             )
 
     def _reject_message(self, detail: str, message_id: str) -> None:

@@ -451,6 +451,14 @@ def panel_commands() -> list[TuiCommand]:
             leader_key="c",
         ),
         TuiCommand(
+            id="effort.pick",
+            title="Reasoning effort",
+            group="Conversation",
+            action="pick_effort",
+            help="Pick how much the model reasons before it answers (/effort).",
+            leader_key="e",
+        ),
+        TuiCommand(
             id="theme.pick",
             title="Change theme",
             group="View",

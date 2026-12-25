@@ -1,10 +1,11 @@
 """DeepSeek provider using its OpenAI-compatible chat API."""
 
-from typing import Any, Dict, List
+from typing import Any, Collection, Dict, List
 
 import httpx
 
 from kerkov.models.basic_models import Message
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import ProviderAPIError
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 
@@ -15,6 +16,15 @@ class DeepSeekProvider(OpenAICompatibleProvider):
     api_label = "DeepSeek"
     empty_assistant_content = ""
     replays_reasoning = True
+
+    async def _supported_reasoning_efforts(self) -> Collection[ReasoningEffort]:
+        return (ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX)
+
+    def describe_reasoning_effort(self, resolved: ReasoningEffort) -> str:
+        return (
+            f"{resolved.value} unless tools are enabled and a prior reply lacks "
+            "reasoning. In that case, Kerkov disables thinking and omits effort"
+        )
 
     def _adjust_payload(self, payload: Dict[str, Any]) -> None:
         if "tools" not in payload:
@@ -27,6 +37,7 @@ class DeepSeekProvider(OpenAICompatibleProvider):
             for message in payload["messages"]
         ):
             payload["thinking"] = {"type": "disabled"}
+            payload.pop(self.effort_field, None)
             for message in payload["messages"]:
                 message.pop("reasoning_content", None)
 

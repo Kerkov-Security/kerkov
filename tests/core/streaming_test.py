@@ -19,6 +19,7 @@ from kerkov.core.conversation_engine import (
     WhitelistAutoApproval,
 )
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage
+from kerkov.models.reasoning_effort import ReasoningEffort
 
 
 def _run(coro):
@@ -96,6 +97,7 @@ class _StreamingProvider:
         max_tokens: Optional[int] = None,
         tools: Optional[List[Any]] = None,
         on_delta: Optional[Callable[[str], None]] = None,
+        reasoning_effort: Optional[ReasoningEffort] = None,
     ) -> LLMResponse:
         self.on_delta_seen = on_delta
         for chunk in self.chunks:
