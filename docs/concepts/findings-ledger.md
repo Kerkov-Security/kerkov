@@ -370,8 +370,9 @@ in the tree, even entries omitted from the model's ledger block. A failed
 read or a malformed credential stops the operation.
 
 The returned `text` replaces entire lines containing ledger secrets or
-passwords, common token formats, authorization headers, cookies, URL credentials
-and private key blocks. The `masked` tuple lists categories for review.
+passwords, common token formats, authorization headers, cookies, URL and
+command-line credentials, and private key blocks. The `masked` tuple lists
+categories for review.
 Check the result by hand for unfamiliar encodings and identifying details.
 The helper leaves stored evidence unchanged. It has no submission path and
 does not automatically filter conversation history or other exports.

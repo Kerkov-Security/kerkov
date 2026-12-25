@@ -77,6 +77,15 @@ def test_all_tree_credentials_are_masked_before_excerpting(tmp_path: Path) -> No
         ("https://example.invalid/?api_key=opaque", "secret field"),
         ("X-API-Key: opaque", "secret field"),
         ("The password is opaque", "secret field"),
+        ("app --password example", "command credential"),
+        ("app --pass example", "command credential"),
+        ("app --pass=example", "command credential"),
+        ("app --access-token example", "command credential"),
+        ("app --api-key example", "command credential"),
+        ("app -p 'example'", "command credential"),
+        ("app -pexample", "command credential"),
+        ("app -u demo:example", "command credential"),
+        ("app --user 'demo:example'", "command credential"),
         ('{"password":"opaque"}', "secret field"),
         ("https://user:opaque@example.invalid/", "URL credentials"),
         ("ghp_0123456789abcdef", "token"),
@@ -94,13 +103,14 @@ def test_masks_whole_lines_and_reports_only_categories(
     assert draft == RedactedDraft("intro\r\n[redacted]\r\nend", (category,))
 
 
-def test_masks_folded_headers_and_complete_or_truncated_key_blocks() -> None:
+@pytest.mark.parametrize("label", ["OPENSSH PRIVATE KEY", "PGP PRIVATE KEY BLOCK"])
+def test_masks_folded_headers_and_complete_or_truncated_key_blocks(label: str) -> None:
     ledger = AsyncMock(spec=FindingsLedger)
     ledger.list.return_value = []
     text = (
         "Authorization: Digest\n  part two\n\tpart three\n"
-        "safe\n-----BEGIN OPENSSH PRIVATE KEY-----\nbody\n"
-        "-----END OPENSSH PRIVATE KEY-----\n"
+        f"safe\n-----BEGIN {label}-----\nbody\n"
+        f"-----END {label}-----\n"
         "also safe\n-----BEGIN PRIVATE KEY-----\ntruncated"
     )
     draft = asyncio.run(redact_draft(text, ledger))
@@ -124,6 +134,21 @@ def test_preserves_ordinary_text_and_handles_an_empty_ledger() -> None:
         assert asyncio.run(redact_draft(text, ledger)) == RedactedDraft(text, ())
 
 
+def test_scalar_credentials_are_masked_in_text_and_json() -> None:
+    ledger = AsyncMock(spec=FindingsLedger)
+    ledger.list.return_value = [
+        LedgerEntry(
+            section=LedgerSection.CREDENTIALS,
+            engagement_id="root",
+            entry={"password": 123456, "secret": 17.5},
+        )
+    ]
+    text = "Entry 123456\n[17.5]\nKeep this"
+    draft = asyncio.run(redact_draft(text, ledger))
+    assert draft.text == "[redacted]\n[redacted]\nKeep this"
+    assert draft.masked == ("ledger credential",)
+
+
 def test_ledger_errors_block_the_draft() -> None:
     ledger = AsyncMock(spec=FindingsLedger)
     ledger.list.side_effect = OSError("missing database")
@@ -137,6 +162,6 @@ def test_ledger_errors_block_the_draft() -> None:
             entry={"secret": ["unsafe"]},
         )
     ]
-    with pytest.raises(ValueError, match="non-text") as error:
+    with pytest.raises(ValueError, match="structured") as error:
         asyncio.run(redact_draft("unsafe", ledger))
     assert "unsafe" not in str(error.value)

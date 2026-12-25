@@ -11,14 +11,18 @@ from urllib.parse import quote, quote_plus
 
 from kerkov.core.knowledge_base import FindingsLedger, LedgerEntry, LedgerSection
 
-_PRIVATE_KEY = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----", re.I)
-_KEY_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----", re.I)
+_KEY_LABEL = r"(?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
+_PRIVATE_KEY = re.compile("-----BEGIN " + _KEY_LABEL, re.I)
+_KEY_END = re.compile("-----END " + _KEY_LABEL, re.I)
 _ASSIGNMENT = r"""[\\'"\s]*(?:[:=]|\bis\b)"""
+_SECRET_NAME = r"(?:password|passwd|secret|api[-_ ]?key|access[-_ ]?key|token)"
 _PATTERNS = {
     "authorization": re.compile(rf"\bauthorization\b{_ASSIGNMENT}|\bbearer\s+\S", re.I),
     "cookie": re.compile(rf"\bcookie\b{_ASSIGNMENT}", re.I),
-    "secret field": re.compile(
-        r"(?:password|passwd|secret|api[-_ ]?key|access[-_ ]?key|token)" + _ASSIGNMENT,
+    "secret field": re.compile(_SECRET_NAME + _ASSIGNMENT, re.I),
+    "command credential": re.compile(
+        rf"(?<!\S)(?:--(?:[\w-]+[-_])?(?:{_SECRET_NAME}|pass|passphrase)(?:\s+|=)\S"
+        r"|(?:-u|--user)(?:\s+|=)?[^\s:]*:\S|-p\s*\S)",
         re.I,
     ),
     "token": re.compile(
@@ -50,8 +54,11 @@ def _values(rows: list[LedgerEntry]) -> set[str]:
             value = row.entry.get(key)
             if value is None or value == "":
                 continue
+            if isinstance(value, (int, float)):
+                values.update((str(value), json.dumps(value)))
+                continue
             if not isinstance(value, str):
-                raise ValueError("Cannot redact a non-text ledger credential.")
+                raise ValueError("Cannot redact a structured ledger credential.")
             normalized = value.replace("\r\n", "\n")
             values.update(
                 (
