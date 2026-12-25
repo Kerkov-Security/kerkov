@@ -381,8 +381,8 @@ class WebKerkovSession:
             return []
         waiting = [
             agent
-            for agent in self.agent_supervisor.undelivered()
-            if not agent.cancel_requested and agent.id not in self._woken_agents
+            for agent in self.agent_supervisor.undelivered(include_stopped=False)
+            if agent.id not in self._woken_agents
         ]
         self._woken_agents.update(agent.id for agent in waiting)
         return [agent.display_name() for agent in waiting]
@@ -393,7 +393,7 @@ class WebKerkovSession:
             try:
                 await apply_tool_changes(self)
                 # An earlier turn may have collected them in the meantime.
-                if self.agent_supervisor.has_undelivered_reports():
+                if self.agent_supervisor.undelivered(include_stopped=False):
                     await self._run_engine_turn(None, interrupt)
             except InterruptedByUser:
                 self.bus.emit("log.info", {"message": "Run stopped by user"})
@@ -1180,7 +1180,8 @@ class WebKerkovSession:
             return
 
         self._apply_system_prompt_if_needed()
-        self._deliver_agent_reports()
+        # Without an operator message, stopped agents' reports keep waiting.
+        self._deliver_agent_reports(include_stopped=user_message is not None)
         prompt: Optional[Message] = None
         if user_message is not None:
             prompt = (
@@ -1340,9 +1341,11 @@ class WebKerkovSession:
         self.conversation_history.append(message)
         self.engagement_store.append_message(message)
 
-    def _deliver_agent_reports(self) -> None:
+    def _deliver_agent_reports(self, *, include_stopped: bool) -> None:
         """Hand the model any detached agent report it has not seen, once each."""
-        for session, report in self.agent_supervisor.drain_finished_reports():
+        for session, report in self.agent_supervisor.drain_finished_reports(
+            include_stopped=include_stopped
+        ):
             self._append_message(
                 Message(
                     role="user",

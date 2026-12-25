@@ -108,6 +108,52 @@ def test_a_message_that_loses_to_an_agent_turn_keeps_its_text(dashboard: Page) -
     expect(composer).to_have_value("Check the login form")
 
 
+def test_a_message_accepted_after_an_agent_turn_is_shown_and_stoppable(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    composer = page.get_by_label("Message", exact=True)
+    stop = page.get_by_role("button", name="Stop main run", exact=True)
+    composer.fill("Check the login form")
+    composer.press("Enter")
+    [sent] = requests(page, "user.message")
+    message_id = sent["message_id"]
+    emit(page, "agent.turn", {"message_id": "server-1", "agents": ["recon-web"]})
+    emit(page, "user.message.complete", {"message_id": "server-1", "stopped": False})
+    # Still unanswered, so the same text cannot be sent twice.
+    expect(composer).to_be_disabled()
+    expect(composer).to_have_value("Check the login form")
+    expect(stop).to_be_hidden()
+    emit(page, "user.message.accepted", {"message_id": message_id, "stoppable": True})
+    expect(page.locator(".message.user")).to_have_text("YouCheck the login form")
+    expect(composer).to_have_value("")
+    stop.click()
+    assert requests(page, "user.message.stop") == [
+        {"type": "user.message.stop", "message_id": message_id}
+    ]
+    emit(page, "user.message.complete", {"message_id": message_id, "stopped": True})
+    expect(composer).to_be_enabled()
+
+
+def test_a_message_rejected_after_an_agent_turn_unlocks_the_composer(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    composer = page.get_by_label("Message", exact=True)
+    composer.fill("Check the login form")
+    composer.press("Enter")
+    [sent] = requests(page, "user.message")
+    emit(page, "agent.turn", {"message_id": "server-1", "agents": ["recon-web"]})
+    emit(page, "user.message.complete", {"message_id": "server-1", "stopped": False})
+    emit(
+        page,
+        "user.message.rejected",
+        {"message_id": sent["message_id"], "detail": "Kerkov is already working."},
+    )
+    expect(composer).to_be_enabled()
+    expect(composer).to_have_value("Check the login form")
+
+
 def test_stale_stop_events_cannot_change_a_new_turn(dashboard: Page) -> None:
     page = dashboard
     old_id = submit(page)

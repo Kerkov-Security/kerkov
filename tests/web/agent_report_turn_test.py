@@ -151,6 +151,34 @@ async def test_agents_the_operator_stopped_wait_for_the_next_message(runtime):
 
 
 @pytest.mark.asyncio
+async def test_another_agents_turn_leaves_a_stopped_agents_report_waiting(runtime):
+    communicator, web, provider = await _connect(runtime)
+    try:
+        stopped = _agent(web, asyncio.Event())
+        finish = asyncio.Event()
+        other = _agent(web, finish)
+        await asyncio.sleep(0)
+        await web.agent_supervisor.cancel(stopped.id)
+        assert stopped.is_finished
+        finish.set()
+        turn = await _until(communicator, "agent.turn")
+        assert turn["agents"] == [other.display_name()]
+        await _until(communicator, "user.message.complete")
+        assert other.report_delivered
+        assert not stopped.report_delivered
+        assert f"id: {stopped.id}" not in str(provider.requests)
+        await _settled(provider, 1)
+
+        await _send(communicator)
+        await _until(communicator, "user.message.complete")
+        assert stopped.report_delivered
+        assert f"id: {stopped.id}" in str(provider.requests[1])
+        assert web.agent_supervisor.drain_finished_reports() == []
+    finally:
+        await communicator.disconnect()
+
+
+@pytest.mark.asyncio
 async def test_no_turn_starts_without_a_provider_or_after_disconnect(runtime):
     communicator, web, provider = await _connect(runtime)
     finish = asyncio.Event()

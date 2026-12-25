@@ -259,16 +259,24 @@ class AgentSupervisor:
         """
         return bool(self.undelivered())
 
-    def undelivered(self) -> List[AgentSession]:
-        """Finished top-level agents whose reports the master has not received."""
-        return [s for s in self._sessions.values() if self._deliverable(s)]
+    def undelivered(self, *, include_stopped: bool = True) -> List[AgentSession]:
+        """Finished top-level agents whose reports the master has not received.
 
-    def drain_finished_reports(self) -> List[Tuple[AgentSession, AgentRunReport]]:
-        """Undelivered top-level reports from finished agents, marked delivered."""
+        `include_stopped=False` leaves out agents that were asked to stop.
+        """
+        return [
+            session
+            for session in self._sessions.values()
+            if self._deliverable(session)
+            and (include_stopped or not session.cancel_requested)
+        ]
+
+    def drain_finished_reports(
+        self, *, include_stopped: bool = True
+    ) -> List[Tuple[AgentSession, AgentRunReport]]:
+        """The `undelivered` reports, marked delivered."""
         drained: List[Tuple[AgentSession, AgentRunReport]] = []
-        for session in self._sessions.values():
-            if not self._deliverable(session):
-                continue
+        for session in self.undelivered(include_stopped=include_stopped):
             assert session.report is not None
             session.report_delivered = True
             drained.append((session, session.report))
