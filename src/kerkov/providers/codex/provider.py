@@ -9,6 +9,7 @@ import httpx
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.tls import shared_tls_context
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import (
     BaseLLMProvider,
     FailureReason,
@@ -118,6 +119,15 @@ class CodexModelNotAvailableError(ValueError):
         super().__init__(message)
 
 
+def _reasoning_levels(entry: Dict[str, Any]) -> Optional[Tuple[ReasoningEffort, ...]]:
+    """Kerkov levels a catalog entry lists, ignoring Codex-only ones like `ultra`."""
+    listed = entry.get("supported_reasoning_levels")
+    if not isinstance(listed, list):
+        return None
+    names = {item.get("effort") for item in listed if isinstance(item, dict)}
+    return tuple(level for level in ReasoningEffort if level.value in names)
+
+
 def _leading_system_count(messages: List[Message]) -> int:
     count = 0
     while count < len(messages) and messages[count].role == "system":
@@ -156,6 +166,7 @@ class CodexProvider(BaseLLMProvider):
         self._temperature_warned = False
         self._available_models: Optional[List[str]] = None
         self._model_context_windows: Dict[str, int] = {}
+        self._model_efforts: Dict[str, Tuple[ReasoningEffort, ...]] = {}
         self.daybreak = daybreak
         # The catalog's access programs by model; None until it has loaded.
         self._model_access_programs: Optional[Dict[str, Tuple[str, ...]]] = None
@@ -187,6 +198,7 @@ class CodexProvider(BaseLLMProvider):
         max_tokens: Optional[int] = None,
         tools: Optional[List["BaseTool"]] = None,
         on_delta: Optional[Callable[[str], None]] = None,
+        reasoning_effort: Optional[ReasoningEffort] = None,
     ) -> LLMResponse:
         if temperature is not None and not self._temperature_warned:
             self.logger.info(
@@ -222,6 +234,10 @@ class CodexProvider(BaseLLMProvider):
 
         if tools:
             payload["tools"] = [self._convert_tool(tool) for tool in tools]
+
+        effort = await self.resolve_reasoning_effort(reasoning_effort)
+        if effort is not None:
+            payload["reasoning"] = {"effort": effort.value}
 
         access_program = await self._requested_access_program()
         if access_program is not None:
@@ -259,6 +275,14 @@ class CodexProvider(BaseLLMProvider):
                     if response.status_code >= 400:
                         response_body = await response.aread()
                         detail = self._backend_error_detail(response_body)
+                        if (
+                            response.status_code == 400
+                            and "reasoning" in payload
+                            and b"effort" in response_body
+                        ):
+                            self._remember_effort_rejection()
+                            del payload["reasoning"]
+                            continue
                         if (
                             response.status_code == 400
                             and "model is not supported when using codex with a chatgpt account"
@@ -419,6 +443,11 @@ class CodexProvider(BaseLLMProvider):
             raw_response=raw_response or completed_response,
         )
 
+    async def _supported_reasoning_efforts(
+        self,
+    ) -> Optional[Tuple[ReasoningEffort, ...]]:
+        return self._model_efforts.get(self.model)
+
     async def get_max_context_tokens(self) -> Optional[int]:
         return self._model_context_windows.get(self.model)
 
@@ -484,6 +513,7 @@ class CodexProvider(BaseLLMProvider):
 
         models: List[str] = []
         context_windows: Dict[str, int] = {}
+        efforts: Dict[str, Tuple[ReasoningEffort, ...]] = {}
         access_programs: Dict[str, Tuple[str, ...]] = {}
         enrollment_required = False
         for item in raw_models:
@@ -508,6 +538,9 @@ class CodexProvider(BaseLLMProvider):
                     )
                 if access.get("daybreak_availability") == "enrollment_required":
                     enrollment_required = True
+            levels = _reasoning_levels(item)
+            if levels is not None:
+                efforts.setdefault(slug, levels)
             window = item.get("context_window")
             if type(window) is int and window > 0:
                 context_windows.setdefault(slug, window)
@@ -517,6 +550,7 @@ class CodexProvider(BaseLLMProvider):
 
         self._available_models = models
         self._model_context_windows = context_windows
+        self._model_efforts = efforts
         self._model_access_programs = access_programs
         self._daybreak_enrollment_required = enrollment_required
         return models

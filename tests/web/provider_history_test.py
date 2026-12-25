@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage
+from kerkov.models.reasoning_effort import SUMMARY_EFFORT
 from kerkov.routing.measurement import load_token_snapshot
 from kerkov.web.runtime import providers as provider_runtime
 from kerkov.web.runtime.provider_history import prepare_history
@@ -174,6 +175,7 @@ async def test_switch_explains_when_the_destination_limits_the_summary(
         await prepare_history(session, 16_000, max_output)
 
     assert summary.await_args.kwargs["max_tokens"] == limit
+    assert summary.await_args.kwargs["reasoning_effort"] is SUMMARY_EFFORT
     assert "larger context" in str(error.value)
     assert ("Raise SUMMARY_RESERVE_TOKENS" in str(error.value)) == (limit == 2000)
 

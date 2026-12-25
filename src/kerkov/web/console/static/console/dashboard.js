@@ -41,6 +41,7 @@ const commandSuggestions = new CommandSuggestions({
   input,
   anchor: document.querySelector(".composer-field"),
 });
+const effortSelect = document.querySelector("#effort-select");
 const composerStartHint = document.querySelector("#composer-start-hint");
 // A resumed conversation may render no user message: history is paged and
 // compaction summarizes early turns. Clearing the conversation resets it.
@@ -57,10 +58,15 @@ let sessionReady = false;
 let busy = false;
 let idleEngineState = "Starting";
 let idleApprovalState = "normal";
+// The level the server last confirmed; the selector returns to it after a refusal.
+let reasoningEffort = effortSelect.value;
 // The last mode sent but not yet confirmed; a click is compared against this so
 // reverting a pending change still reaches the server.
 let requestedApprovalMode = null;
 let pendingSubmission = null;
+// Sent just before the server started its own turn. The server may still accept
+// it if that turn ends first, so it waits here for its answer.
+let unansweredSubmission = null;
 let assistantStream = null;
 // The engagement's active engagement-scoped workflow ("ctf" or null).
 let activeWorkflow = null;
@@ -674,8 +680,8 @@ function findApproval(approvalId) {
   );
 }
 
-function workflowUsesCompliancePanel() {
-  return Boolean(pendingSubmission?.workflow && !pendingSubmission.conversationWorkflow);
+function workflowUsesCompliancePanel(submission = pendingSubmission) {
+  return Boolean(submission?.workflow && !submission.conversationWorkflow);
 }
 
 function syncApprovalTray() {
@@ -846,6 +852,9 @@ function syncControls() {
   syncApprovalTray();
   modePicker.disabled = !canInteract;
   if (!canInteract && modeDialog.open) modeDialog.close();
+  effortSelect.disabled = !canInteract;
+  // A pending change keeps the requested level on show until the server answers.
+  if (!busy) effortSelect.value = reasoningEffort;
   ctfStartButton.disabled = !canInteract;
   ctfStopButton.disabled = !canInteract;
   renderApprovalPicker();
@@ -897,6 +906,12 @@ function setWorkflow(name) {
   ctfObjectiveState.textContent = ctfActive ? "Active in this engagement." : "Not active in this engagement.";
   ctfStartButton.hidden = ctfActive;
   ctfStopButton.hidden = !ctfActive;
+}
+
+function setReasoningEffort(level) {
+  if (typeof level !== "string") return;
+  reasoningEffort = level;
+  effortSelect.value = level;
 }
 
 function setMode(modeId, modeName) {
@@ -1015,13 +1030,18 @@ function restoreSubmissionFocus(target) {
 }
 
 function finishSubmission(messageId) {
+  if (unansweredSubmission?.id === messageId) {
+    unansweredSubmission = null;
+    return false;
+  }
   if (pendingSubmission && pendingSubmission.id !== messageId) {
     return false;
   }
   const focusTarget = document.activeElement === stopButton ? input : pendingSubmission ? pendingSubmission.focusTarget : null;
   if (document.activeElement === stopButton) stopButton.blur();
-  pendingSubmission = null;
-  busy = false;
+  pendingSubmission = unansweredSubmission;
+  unansweredSubmission = null;
+  busy = pendingSubmission !== null;
   syncControls();
   restoreSubmissionFocus(focusTarget);
   return true;
@@ -1207,6 +1227,7 @@ function handleSocketEvent(data) {
     if (payload.provider) {
       providerState.title = payload.provider.provider || "";
     }
+    setReasoningEffort(payload.reasoning_effort);
     providerPanel.setInitial(payload.provider, payload.provider_ready);
     commandSuggestions.setCommands(payload.commands || []);
     setMode(payload.mode, payload.mode_name);
@@ -1267,8 +1288,27 @@ function handleSocketEvent(data) {
     return;
   }
 
+  if (data.type === "agent.turn") {
+    // The server started this turn. A message sent at the same moment is answered
+    // under its own id, and its text stays in the composer until then.
+    unansweredSubmission = pendingSubmission;
+    pendingSubmission = {
+      id: payload.message_id,
+      showInConversation: false,
+      canStop: true,
+      stopping: false,
+      focusTarget: document.activeElement,
+    };
+    busy = true;
+    const agents = payload.agents || [];
+    appendActivity(agents.length === 1 ? "Agent finished" : "Agents finished", false, `Continuing with the report from ${agents.join(", ")}.`);
+    syncControls();
+    return;
+  }
+
   if (data.type === "user.message.rejected") {
-    if (!workflowUsesCompliancePanel()) appendActivity("Message rejected", true, payload.detail || "Unknown message error");
+    const rejected = unansweredSubmission?.id === payload.message_id ? unansweredSubmission : pendingSubmission;
+    if (!workflowUsesCompliancePanel(rejected)) appendActivity("Message rejected", true, payload.detail || "Unknown message error");
     finishSubmission(payload.message_id);
     return;
   }
@@ -1445,6 +1485,7 @@ function handleSocketEvent(data) {
     } else {
       appendActivity(payload.title, false, payload.detail);
     }
+    setReasoningEffort(payload.reasoning_effort);
     // Approval (and autonomy, which moves approval too) owns a status chip.
     if (typeof payload.approval_mode === "string") {
       idleApprovalState = payload.approval_mode;
@@ -1508,6 +1549,7 @@ function connectSocket() {
     elicitationPanel.expire();
     expireApprovals();
     pendingSubmission = null;
+    unansweredSubmission = null;
     requestedApprovalMode = null;
     setSocketState("Offline", "offline");
     appendActivity("WebSocket disconnected", true);
@@ -1606,6 +1648,12 @@ document.querySelector("#mode-form").addEventListener("submit", (event) => {
   if (!modeDialog.open || modePicker.disabled || modeApply.disabled) return;
   modeDialog.close();
   submitUserMessage(`/mode ${modeSelect.value}`, { showInConversation: false, preserveWelcome: true });
+});
+
+effortSelect.addEventListener("change", () => {
+  if (!submitUserMessage(`/effort ${effortSelect.value}`, { showInConversation: false, preserveDraft: true, preserveWelcome: true })) {
+    effortSelect.value = reasoningEffort;
+  }
 });
 
 for (const button of approvalOptions) {

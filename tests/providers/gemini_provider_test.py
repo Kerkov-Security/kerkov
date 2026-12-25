@@ -30,7 +30,9 @@ async def _aiter(items: List[Any]):
 
 def test_empty_response_keeps_content_empty():
     provider = _make_provider()
-    with patch.object(provider, "_generate", new=AsyncMock(return_value=([], None))):
+    with patch.object(
+        provider, "_generate", new=AsyncMock(return_value=([], None, False))
+    ):
         response = asyncio.run(provider.complete([Message(role="user", content="go")]))
     assert response.content == ""
 
