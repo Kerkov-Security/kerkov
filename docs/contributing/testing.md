@@ -95,6 +95,51 @@ $env:KERKOV_REQUIRE_BROWSER = "1"
 uv run python -m pytest tests -n auto
 ```
 
+## Measuring fixed prompt size
+
+Run the offline benchmark before and after changing prompt text or tool schemas.
+From the checkout root, prepare the tokenizer and vocabulary once with network
+access. Set `TIKTOKEN_CACHE_DIR` to the same directory for both commands if you
+want a persistent cache.
+
+```bash
+uv run --with tiktoken==0.12.0 python -c "import tiktoken; tiktoken.get_encoding('o200k_base')"
+```
+
+Save the JSON for each revision. A missing vocabulary stops the benchmark.
+
+```bash
+uv run --offline --with tiktoken==0.12.0 python scripts/benchmark_prompt.py > prompt.json
+```
+
+The benchmark uses the Codex tool converter and the assembled instructions,
+including connection guidance when applicable. It isolates settings, uses fake
+keys and loads seven bundled skills and six profiles. The simulated Windows host
+runs `cmd` without elevation and lacks `r2` and `sqlmap`. These choices reproduce
+the totals in [#588](https://github.com/Kerkov-Security/kerkov/issues/588).
+The script never runs an application tool or contacts a provider.
+
+| Fixture at `2061dde4` | Tools | Tool tokens | System tokens | Fixed tokens |
+|---|---:|---:|---:|---:|
+| Purple, standard | 23 | 10,962 | 2,126 | 13,088 |
+| Execution and writing off | 14 | 5,965 | 1,923 | 7,888 |
+| KB off | 21 | 9,019 | 1,744 | 10,763 |
+| Search absent | 22 | 10,739 | 2,126 | 12,865 |
+| Blue | 23 | 10,962 | 2,243 | 13,205 |
+| Red | 23 | 10,962 | 2,129 | 13,091 |
+| Analysis agent with only `read`, `recall` and `report` | 3 | 756 | 215 | 971 |
+
+Compare `fixed_tokens` first. It adds the assembled system text and compact
+Unicode JSON tool array, each counted once. Individual sections and tools help
+locate differences but can split token boundaries. The separate
+`without_descriptions_tokens` count removes description fields from a copy of
+the array, including their JSON syntax. If costs move unexpectedly, check
+`unavailable` and `deferred` before attributing the change to prose. Keep the
+fixture and tokenizer constant and record both Git revisions.
+
+The comparison excludes user input, history, populated ledger data, workflow
+overlays, MCP and provider framing. Billing and cache hits require provider usage.
+
 ## The coverage lint for `approval_scope`
 
 `tests/tools/approval_scope_coverage_test.py` asserts that **every** tool
