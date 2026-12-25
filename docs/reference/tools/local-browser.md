@@ -38,7 +38,8 @@ You need, on the same computer as Kerkov:
 and downloaded from npm the first time, and opens the extension's page in your
 browser. Tick the tabs to share, or none to give Kerkov a new blank tab, and
 click **Allow** within three minutes. Closing the page declines. To stop waiting,
-press Esc in the terminal or **Stop** in the web console.
+press Esc in the terminal (Ctrl+C in the CLI on Windows) or **Stop** in the web
+console.
 
 If the extension is in several profiles, Kerkov lists them and asks you to name
 one. Use the name in the browser's profile menu or its folder, such as
