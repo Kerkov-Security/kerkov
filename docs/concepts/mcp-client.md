@@ -288,10 +288,13 @@ A lookup checks exact qualified names or searches the first 128 characters of
 each description. Missing and ambiguous queries activate nothing.
 
 These are cumulative **offline input tokens** across the scripted Codex
-requests, using the fixed Purple fixture at `26dec460` and `o200k_base`.
+requests, using the 23-tool Purple fixture from
+[`scripts/benchmark_prompt.py`](../contributing/testing.md#measuring-fixed-prompt-size)
+and `o200k_base`.
 The count covers compact JSON for tools, instructions and input, including
-discovery calls, results and the request for the final answer. This comparison
-excludes changes from #590 and #591. The no-MCP control includes a user
+discovery calls, results and the request for the final answer. Only MCP
+visibility varies across strategies. The built-in tools stay eager and all
+strategies use the same result format. The no-MCP control includes a user
 message and JSON framing in addition to the 13,088 fixed tokens.
 
 | Eligible MCP tools | Workload | Eager | Whole server | One tool |
