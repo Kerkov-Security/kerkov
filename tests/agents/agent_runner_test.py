@@ -20,6 +20,7 @@ from kerkov.core.conversation_engine import ConversationEngine, WhitelistAutoApp
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.run_workspace import get_current_workspace
 from kerkov.models.basic_models import LLMResponse, TokenUsage, ToolCall
+from kerkov.providers.base_provider import ProviderAPIError
 from kerkov.tools.base_tool import (
     BaseTool,
     ToolParams,
@@ -588,6 +589,55 @@ class StuckPathsTest(unittest.TestCase):
 
         self.assertEqual(report.status, "completed")
         self.assertEqual(report.findings, "done")
+
+    def test_a_failed_reminder_keeps_the_prose_as_a_partial_report(self):
+        prose = LLMResponse(content="Port 80 is open.", model="test")
+        error = ProviderAPIError("upstream said: secret detail", status_code=504)
+        with tempfile.TemporaryDirectory() as d:
+            store = EngagementStore(store_dir=Path(d) / "engagements")
+            runner = AgentRunner(
+                profile=_profile(),
+                instruction="scan",
+                provider=_provider([prose, error]),
+                tools=[],
+                engagement_store=store,
+                run_workspace=Path(d) / "workspace",
+            )
+            report = _run(runner.run())
+            usage = store.store_dir / "usage" / f"{report.engagement_id}.jsonl"
+            outcome = json.loads(usage.read_text().splitlines()[-1])
+
+        self.assertEqual(report.status, "partial")
+        self.assertTrue(report.findings.startswith("Port 80 is open.\n\n"))
+        self.assertIn("HTTP 504", report.findings)
+        self.assertNotIn("secret detail", report.findings)
+        self.assertEqual(outcome["report_status"], "partial")
+
+    def test_other_failures_and_cancellation_still_propagate(self):
+        prose = LLMResponse(content="Port 80 is open.", model="test")
+        call = ToolCall(tool_name="echo", parameters={"text": "x"}, call_id="c")
+        tool_turn = LLMResponse(content="", model="test", tool_calls=[call])
+        cases = {
+            "before any reply": ([RuntimeError("down")], RuntimeError),
+            "after the reminder was answered": (
+                [prose, tool_turn, RuntimeError("down")],
+                RuntimeError,
+            ),
+            "cancelled reminder": (
+                [prose, asyncio.CancelledError()],
+                asyncio.CancelledError,
+            ),
+        }
+        for name, (responses, expected) in cases.items():
+            with self.subTest(name):
+                runner = AgentRunner(
+                    profile=_profile(),
+                    instruction="scan",
+                    provider=_provider(responses),
+                    tools=[_EchoTool()],
+                )
+                with self.assertRaises(expected):
+                    _run(runner.run())
 
 
 class InitialHistoryTest(unittest.TestCase):

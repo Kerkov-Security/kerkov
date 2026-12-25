@@ -854,6 +854,8 @@ class LoopSession:
     awaiting_agents: Optional[Callable[[], bool]] = None
     # Sent once to an agent that stops in prose instead of calling `report`.
     missing_report_prompt: Optional[str] = None
+    # The prose that drew that reminder, until the next response arrives.
+    unreported_reply: Optional[str] = field(default=None, init=False)
     compaction_warning_shown: bool = False
     compaction_stalled_warning_shown: bool = False
     compaction_failed_warning_shown: bool = False
@@ -893,6 +895,7 @@ class ConversationEngine:
         started = time.monotonic()
         outcome = "failed"
         session.failure_reason = None
+        session.unreported_reply = None
         session.iterations = 0
         finished = False
         tracker = session.token_tracker
@@ -936,6 +939,7 @@ class ConversationEngine:
                         session.interrupt.reset_interrupt()
                     return None
 
+                session.unreported_reply = None
                 logger.info(describe_response(response))
                 response, end_status = split_end_turn(response)
                 completion.status = end_status or completion.status
@@ -972,6 +976,7 @@ class ConversationEngine:
                         and not at_cap
                     ):
                         report_reminder_sent = True
+                        session.unreported_reply = response.content
                         self._append(session, reply)
                         self._append(
                             session,

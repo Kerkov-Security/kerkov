@@ -106,7 +106,8 @@ reports start the next turn. It runs once between tool calls and at most
 `MAX_COMPLETION_CHECKS` times per turn, and counts toward `max_iterations`.
 
 Agents end with `report` instead. An agent that stops in prose gets one reminder.
-If it still does not report, its text is returned as `partial`.
+If it still does not report, or the reminder request fails, its text is returned
+as `partial`.
 
 ## Executing a batch of tool calls
 

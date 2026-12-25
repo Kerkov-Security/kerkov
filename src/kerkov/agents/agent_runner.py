@@ -47,9 +47,13 @@ from kerkov.core.run_workspace import (
     reset_current_workspace,
     set_current_workspace,
 )
-from kerkov.models.basic_models import Message, ToolCall
+from kerkov.models.basic_models import LLMResponse, Message, ToolCall
 from kerkov.models.reasoning_effort import ReasoningEffort
-from kerkov.providers.base_provider import BaseLLMProvider, provider_name
+from kerkov.providers.base_provider import (
+    BaseLLMProvider,
+    describe_provider_failure,
+    provider_name,
+)
 from kerkov.tools.base_tool import BaseTool, ToolResult
 
 logger = get_logger("AgentRunner")
@@ -295,8 +299,15 @@ class AgentRunner:
         )
         self._loop_session = session
 
+        last_response: Optional[LLMResponse] = None
+        failure: Optional[Exception] = None
         try:
             last_response = await self.engine.run_loop(session)
+        except Exception as exc:
+            if session.unreported_reply is None:
+                raise
+            failure = exc
+            logger.warning(f"Agent report reminder failed ({type(exc).__name__})")
         finally:
             if workspace_token is not None:
                 reset_current_workspace(workspace_token)
@@ -305,6 +316,10 @@ class AgentRunner:
         # anything reconstructed from history.
         if not captured_report and self._was_stopped():
             report = self._build_stopped_report(engagement_id, history)
+        elif failure is not None and session.unreported_reply is not None:
+            report = self._build_unreported_reply_report(
+                session.unreported_reply, failure, engagement_id
+            )
         else:
             report = self._build_report(
                 captured_report, last_response, engagement_id, history
@@ -361,6 +376,23 @@ class AgentRunner:
         return AgentRunReport(
             status="partial",
             findings=f"{last_text}\n\n{stopped}".strip() if last_text else stopped,
+            next_steps="",
+            agent_type=self.profile.name,
+            agent_run_id=self.agent_run_id,
+            engagement_id=engagement_id,
+        )
+
+    def _build_unreported_reply_report(
+        self, reply: str, failure: Exception, engagement_id: Optional[str]
+    ) -> AgentRunReport:
+        """The agent's prose, when the request for a proper report failed."""
+        detail = describe_provider_failure(failure, quote_provider=False)
+        return AgentRunReport(
+            status="partial",
+            findings=(
+                f"{reply}\n\nThe agent was asked for a final report, but that "
+                f"request failed: {detail or type(failure).__name__}"
+            ),
             next_steps="",
             agent_type=self.profile.name,
             agent_run_id=self.agent_run_id,
