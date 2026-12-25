@@ -84,8 +84,17 @@ def test_all_tree_credentials_are_masked_before_excerpting(tmp_path: Path) -> No
         ("app --api-key example", "command credential"),
         ("app -p 'example'", "command credential"),
         ("app -pexample", "command credential"),
+        ("app -p 1234", "command credential"),
+        ("app -p1234", "command credential"),
+        ("app -p 1234suffix", "command credential"),
+        ("mkdir -p out && app -p 1234", "command credential"),
+        ("ssh -p 2222 host --password sample", "command credential"),
+        ("app -u https://example.invalid -p 1234", "command credential"),
+        ("app -u https://demo:sample@example.invalid/", "URL credentials"),
+        ("app -u https://example.invalid/?token=sample", "secret field"),
         ("app -u demo:example", "command credential"),
         ("app --user 'demo:example'", "command credential"),
+        ("app --user https://example", "command credential"),
         ('{"password":"opaque"}', "secret field"),
         ("https://user:opaque@example.invalid/", "URL credentials"),
         ("ghp_0123456789abcdef", "token"),
@@ -130,20 +139,50 @@ def test_preserves_ordinary_text_and_handles_an_empty_ledger() -> None:
         "",
         "## Notes\r\nThe café receipt was missing.\n",
         "Request reviewed.",
+        "mkdir -p out",
+        "$ mkdir -p ./build/notes",
+        "ssh -p 2222 host",
+        "http-server -p 8080",
+        "app -u http://example.invalid/?id=1",
+        'app -u "https://example.invalid/"',
+        "app -u=https://example.invalid/path",
     ):
         assert asyncio.run(redact_draft(text, ledger)) == RedactedDraft(text, ())
 
 
-def test_scalar_credentials_are_masked_in_text_and_json() -> None:
+def test_safe_argument_exceptions_do_not_override_ledger_credentials() -> None:
     ledger = AsyncMock(spec=FindingsLedger)
     ledger.list.return_value = [
         LedgerEntry(
             section=LedgerSection.CREDENTIALS,
             engagement_id="root",
-            entry={"password": 123456, "secret": 17.5},
+            entry={"password": 2222, "secret": "sample"},
         )
     ]
-    text = "Entry 123456\n[17.5]\nKeep this"
+    text = "ssh -p 2222 host\nmkdir -p sample\napp -u https://example.invalid/sample"
+    assert asyncio.run(redact_draft(text, ledger)) == RedactedDraft(
+        "[redacted]\n[redacted]\n[redacted]", ("ledger credential",)
+    )
+
+
+@pytest.mark.parametrize(
+    "password,secret,text",
+    [
+        (123456, 17.5, "Entry 123456\n[17.5]\nKeep this"),
+        (True, False, "True or False\n[true, false]\nKeep this"),
+    ],
+)
+def test_scalar_credentials_are_masked_in_text_and_json(
+    password: int, secret: float, text: str
+) -> None:
+    ledger = AsyncMock(spec=FindingsLedger)
+    ledger.list.return_value = [
+        LedgerEntry(
+            section=LedgerSection.CREDENTIALS,
+            engagement_id="root",
+            entry={"password": password, "secret": secret},
+        )
+    ]
     draft = asyncio.run(redact_draft(text, ledger))
     assert draft.text == "[redacted]\n[redacted]\nKeep this"
     assert draft.masked == ("ledger credential",)

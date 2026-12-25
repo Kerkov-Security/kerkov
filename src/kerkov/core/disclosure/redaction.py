@@ -16,13 +16,20 @@ _PRIVATE_KEY = re.compile("-----BEGIN " + _KEY_LABEL, re.I)
 _KEY_END = re.compile("-----END " + _KEY_LABEL, re.I)
 _ASSIGNMENT = r"""[\\'"\s]*(?:[:=]|\bis\b)"""
 _SECRET_NAME = r"(?:password|passwd|secret|api[-_ ]?key|access[-_ ]?key|token)"
+# Only skip -p where the command gives the flag an unambiguous meaning.
+# Elsewhere even a short sequence of digits may be a password.
+_SAFE_P_PREFIX = re.compile(
+    r"^\s*(?:\$\s+)?(?:mkdir\s+-p(?=\s)"
+    r"|(?:ssh|http-server)\s+-p(?=\s*[0-9]{1,5}(?:\s|$)))"
+)
 _PATTERNS = {
     "authorization": re.compile(rf"\bauthorization\b{_ASSIGNMENT}|\bbearer\s+\S", re.I),
     "cookie": re.compile(rf"\bcookie\b{_ASSIGNMENT}", re.I),
     "secret field": re.compile(_SECRET_NAME + _ASSIGNMENT, re.I),
     "command credential": re.compile(
         rf"(?<!\S)(?:--(?:[\w-]+[-_])?(?:{_SECRET_NAME}|pass|passphrase)(?:\s+|=)\S"
-        r"|(?:-u|--user)(?:\s+|=)?[^\s:]*:\S|-p\s*\S)",
+        r"""|(?:-u(?!(?:\s+|=)['"]?https?://[^\s/])|--user)"""
+        r"(?:\s+|=)?[^\s:]*:\S|-p\s*\S)",
         re.I,
     ),
     "token": re.compile(
@@ -54,7 +61,9 @@ def _values(rows: list[LedgerEntry]) -> set[str]:
             value = row.entry.get(key)
             if value is None or value == "":
                 continue
-            if isinstance(value, (int, float)):
+            # Include booleans too. A recorded credential must be masked in
+            # both its ledger display form and its JSON representation.
+            if isinstance(value, (bool, int, float)):
                 values.update((str(value), json.dumps(value)))
                 continue
             if not isinstance(value, str):
@@ -94,8 +103,12 @@ def _redact(text: str, rows: list[LedgerEntry]) -> RedactedDraft:
             hidden.add(index)
         if private_key and _KEY_END.search(line):
             private_key = False
+        safe_prefix = _SAFE_P_PREFIX.match(line)
         for name, pattern in _PATTERNS.items():
-            if pattern.search(line):
+            start = (
+                safe_prefix.end() if safe_prefix and name == "command credential" else 0
+            )
+            if pattern.search(line, start):
                 masked.add(name)
                 hidden.add(index)
                 continuation = True

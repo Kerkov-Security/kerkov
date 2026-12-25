@@ -372,7 +372,11 @@ read or a malformed credential stops the operation.
 The returned `text` replaces entire lines containing ledger secrets or
 passwords, common token formats, authorization headers, cookies, URL and
 command-line credentials, and private key blocks. The `masked` tuple lists
-categories for review.
+categories for review. A plain HTTP(S) URL after `-u` and a leading
+`mkdir -p` or numeric port after `ssh -p` or `http-server -p` can remain visible.
+Ambiguous `-p` arguments may be passwords, even when numeric. The helper
+still checks those lines for other sensitive fields and known ledger values.
+
 Check the result by hand for unfamiliar encodings and identifying details.
 The helper leaves stored evidence unchanged. It has no submission path and
 does not automatically filter conversation history or other exports.
