@@ -1341,7 +1341,7 @@ class WebKerkovSession:
         self.conversation_history.append(message)
         self.engagement_store.append_message(message)
 
-    def _deliver_agent_reports(self, *, include_stopped: bool) -> None:
+    def _deliver_agent_reports(self, *, include_stopped: bool = True) -> None:
         """Hand the model any detached agent report it has not seen, once each."""
         for session, report in self.agent_supervisor.drain_finished_reports(
             include_stopped=include_stopped
