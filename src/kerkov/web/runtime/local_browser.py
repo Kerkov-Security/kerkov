@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Sequence
 
-from kerkov.core.browser.local_browser import LocalBrowserError
+from kerkov.core.browser.local_browser import LocalBrowserError, LocalBrowserStatus
 from kerkov.core.browser.local_browser_command import (
     BROWSER_CACHE_NOTE,
     BROWSER_CONNECTING,
@@ -58,6 +58,23 @@ async def _connect(
         return
     _reply(bus, "Connecting your browser", [BROWSER_CONNECTING])
     try:
+        status = await _attempt_connection(session, command, interrupt)
+    except InterruptedByUser:
+        _reply(bus, title, ["Stopped before the connection was ready."], failed=True)
+        return
+    except LocalBrowserError as exc:
+        # Neutral: a repeated request fails while the first connection stays up.
+        _reply(bus, "Connection request failed", [str(exc)], failed=True)
+        return
+    lines = [*browser_status_lines(status), BROWSER_CACHE_NOTE]
+    _reply(bus, "Local browser connected", lines)
+
+
+async def _attempt_connection(
+    session: Any, command: BrowserCommand, interrupt: EventInterrupt
+) -> LocalBrowserStatus:
+    """Connect unless Stop wins; the offered tools match the outcome either way."""
+    try:
         status = await run_cancellable(
             session.local_browser.connect(command.browser, command.profile),
             interrupt.interrupt_requested,
@@ -66,16 +83,10 @@ async def _connect(
             # The approval landed before Stop was noticed; Stop still wins.
             await session.local_browser.disconnect()
             raise InterruptedByUser()
-    except InterruptedByUser:
-        _reply(bus, title, ["Stopped before the connection was ready."], failed=True)
-        return
-    except LocalBrowserError as exc:
-        # Neutral: a repeated request fails while the first connection stays up.
-        _reply(bus, "Connection request failed", [str(exc)], failed=True)
-        return
-    session.register_mcp_tools()
-    lines = [*browser_status_lines(status), BROWSER_CACHE_NOTE]
-    _reply(bus, "Local browser connected", lines)
+        return status
+    finally:
+        # A failed attempt may have replaced a lost connection and its tools.
+        session.register_mcp_tools()
 
 
 def _reply(

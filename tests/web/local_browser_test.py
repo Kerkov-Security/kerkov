@@ -43,6 +43,26 @@ def _replies(session: WebKerkovSession) -> list[dict[str, Any]]:
     ]
 
 
+class _ToolRecordingProvider(_RecordingProvider):
+    """Also records which local browser tools each request offered."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.offered: list[list[str]] = []
+
+    async def complete(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
+        self.offered.append(_local(kwargs.get("tools") or []))
+        return await super().complete(messages, *args, **kwargs)
+
+
+async def _lose_server(client: _FakeClient) -> None:
+    client.lost.set()
+    async with asyncio.timeout(5):
+        while client.open:
+            await asyncio.sleep(0)
+    client.lost.clear()
+
+
 def _fail_shutdown(session: WebKerkovSession) -> None:
     """The server stops, but closing its connection still reports an error."""
     connection = session.local_browser._connection
@@ -281,6 +301,42 @@ async def test_a_repeated_request_does_not_deny_the_connection(tmp_path: Path) -
         assert "already connected" in reply["detail"]
         assert session.local_browser.status().connected and client.open
         assert len(_local(session.tools)) == 8
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["rejected", "stopped"])
+async def test_a_failed_reconnect_withdraws_the_lost_tools(
+    tmp_path: Path, outcome: str
+) -> None:
+    provider = _ToolRecordingProvider()
+    session, client = _connectable(tmp_path, provider)
+    interrupt = EventInterrupt()
+    try:
+        await session.handle_user_message("/browser local")
+        await session.handle_user_message("hello")
+        assert len(provider.offered[-1]) == 8
+        await _lose_server(client)
+        client.calls.clear()
+        if outcome == "rejected":
+            client.answer, client.is_error = "User closed the connect page", True
+        else:
+            client.blocked = asyncio.Event()
+
+        async with asyncio.timeout(5):
+            retry = asyncio.create_task(
+                session.handle_user_message("/browser local", interrupt=interrupt)
+            )
+            while not client.calls:
+                await asyncio.sleep(0)
+            if outcome == "stopped":
+                interrupt.interrupt_requested.set()
+            await retry
+
+        assert _replies(session)[-1]["failed"]
+        await session.handle_user_message("hello")
+        assert provider.offered[-1] == [] and _local(session.tools) == []
     finally:
         await session.aclose()
 
