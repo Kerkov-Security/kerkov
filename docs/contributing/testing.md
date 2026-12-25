@@ -143,6 +143,37 @@ and tokenizer constant and record both Git revisions.
 The comparison excludes user input, history, populated ledger data, workflow
 overlays, MCP and provider framing. Billing and cache hits require provider usage.
 
+## ChatGPT plan compatibility experiment
+
+For [#542](https://github.com/Kerkov-Security/kerkov/issues/542), a temporary
+client tested OpenAI's [plan sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+and [Responses API](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
+on 25 December 2026 UTC. The experiment used `gpt-6.1-sol` and synthetic
+stationery counts. Kerkov's installed Codex provider still uses its existing
+sign-in flow.
+
+To repeat the check, use a separate client registration and an account whose
+owner agrees to spend plan usage. Verify the callback state, ID token and
+direct plan scope. Keep tokens in memory, use a temporary transcript directory
+and revoke the refresh token when finished. Count a response as complete only
+after `response.completed`.
+
+| Check | Observation |
+|---|---|
+| Registration | The loopback callback supplied a client ID. A later sign-in reused it and the same host ID. |
+| Model list | Visible entries included `context_window` and `available_access_programs`. The test model reported a 500,000-token window. |
+| Single tool | A namespaced function call returned its namespace. The follow-up used the local result correctly. |
+| Multiple calls | One response requested two stock counts via client-side functions backed by an in-memory MCP server. Reloading the calls and results from JSON preserved both counts. A later turn returned their sum. |
+| Request options | Requests with `prompt_cache_key` completed. This does not establish a cache hit. A separate request with `access_programs.cyber` set to `standard` completed. Daybreak tiers were not tested. |
+| Flat tools | A request declaring a flat function completed when the prompt asked for no tool use. That checks acceptance of the schema only. |
+| Reasoning | Requesting `reasoning.encrypted_content` returned no encrypted item on the short tasks, including a call with medium effort. |
+
+In an offline control, `EngagementStore` and the Codex input converter
+preserved a synthetic reasoning block and a namespaced call through JSONL
+save and reload. Live encrypted replay remains unverified.
+Follow the [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+when choosing a tool format.
+
 ## The coverage lint for `approval_scope`
 
 `tests/tools/approval_scope_coverage_test.py` asserts that **every** tool
