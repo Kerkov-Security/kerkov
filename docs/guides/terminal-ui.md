@@ -135,9 +135,10 @@ its dialog.
 | `ctrl+x t` | Theme |
 | `pageup` `pagedown` `end` | Scroll the transcript; jump to latest |
 
-The prompt takes several lines: pasting a request, log or stack trace keeps
-every line, and `ctrl+j` (or `shift+enter`, where the terminal sends it)
-starts a new one. Press `ctrl+z` to undo a slash completion or restore the
+Use `ctrl+j` (or `shift+enter`, where the terminal sends it) to start a
+new line. For multiline pastes in the classic console, see [Windows](#windows).
+
+Press `ctrl+z` to undo a slash completion or restore the
 draft you had before clearing it with `ctrl+c` or filling in a command from
 the palette. Each of these actions takes one undo step. While a turn runs,
 the first `ctrl+c` on an empty prompt interrupts it and a second one quits.
@@ -205,8 +206,9 @@ terminal's own selection and right-click menu instead, hold `Shift` while
 dragging (Windows Terminal and most others), or set `TUI_MOUSE=false`.
 
 Copying uses the terminal clipboard (OSC 52) and, on Windows, the system
-clipboard as well, so it also works in the classic console window. There,
-`ctrl+v` in the prompt pastes from the system clipboard too.
+clipboard as well, so it also works in the classic console window. When
+the prompt receives `ctrl+v` as a keypress on Windows, Kerkov reads the
+system clipboard and inserts the text as one edit.
 
 ## Windows
 
@@ -214,10 +216,16 @@ The TUI targets PowerShell 5.1 and 7 in both Windows Terminal and the
 classic console window. Checking both hosts is part of leaving experimental
 status; report anything that renders or responds wrongly in either.
 
+Without bracketed paste, the classic console can send each pasted line
+break as a separate `enter` keypress. This can submit the first line before
+you finish pasting. Use [`/prompt`](#composing-long-messages) to paste
+multiline text into an editor or send a saved file. When typing directly
+in the prompt, use `ctrl+j` between lines.
+
 ## Composing long messages
 
-Paste a multiline message directly into the prompt or use `ctrl+j` to add
-lines. Press `enter` when the whole message is ready.
+If your terminal supports bracketed paste, you can paste a multiline
+message into the prompt, review it and press `enter` to send it.
 
 To compose in an editor, enter `/prompt`. Kerkov uses `$VISUAL`, then
 `$EDITOR`, then the first available editor from `vim` and `nano`. The last
