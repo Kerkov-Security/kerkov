@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import sys
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -175,6 +176,89 @@ def test_cancelling_the_wait_for_approval_stops_the_server(tmp_path: Path) -> No
         with pytest.raises(asyncio.CancelledError):
             await connecting
         assert not client.open and not browser.connected
+
+    asyncio.run(scenario())
+
+
+def test_overlapping_connects_start_one_server(tmp_path: Path) -> None:
+    clients: List[_FakeClient] = []
+
+    def factory() -> Any:
+        clients.append(_FakeClient())
+        return clients[-1].session()
+
+    browser = _browser(tmp_path, _FakeClient())
+    browser._client_factory = factory
+
+    async def scenario() -> None:
+        first, second = await asyncio.gather(
+            browser.connect(), browser.connect(), return_exceptions=True
+        )
+        assert not isinstance(first, BaseException) and first.connected
+        assert isinstance(second, LocalBrowserError)
+        assert "already connecting" in str(second)
+
+        assert await browser.disconnect()
+        assert [client.open for client in clients] == [False]
+
+    asyncio.run(scenario())
+
+
+def test_disconnect_ends_a_wait_for_approval(tmp_path: Path) -> None:
+    client = _FakeClient()
+    browser = _browser(tmp_path, client)
+
+    async def scenario() -> None:
+        client.blocked = asyncio.Event()
+        connecting = asyncio.create_task(browser.connect())
+        async with asyncio.timeout(5):
+            while not client.calls:
+                await asyncio.sleep(0)
+            # Two at once, as when a socket closes during `/browser off`.
+            stopped = await asyncio.gather(browser.disconnect(), browser.disconnect())
+            assert stopped == [True, True]
+            with pytest.raises(LocalBrowserError, match="stopped while connecting"):
+                await connecting
+        assert not client.open and not browser.connected
+
+        client.blocked = None
+        assert (await browser.connect()).connected
+        await browser.disconnect()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cancel_caller", [False, True])
+def test_stopping_during_profile_discovery_starts_no_server(
+    tmp_path: Path, cancel_caller: bool
+) -> None:
+    client = _FakeClient()
+    searching, release = threading.Event(), threading.Event()
+
+    def find_profiles() -> List[BrowserProfile]:
+        searching.set()
+        release.wait(5)
+        return [_DEFAULT]
+
+    browser = _browser(tmp_path, client)
+    browser._find_profiles = find_profiles
+
+    async def scenario() -> None:
+        connecting = asyncio.create_task(browser.connect())
+        try:
+            assert await asyncio.to_thread(searching.wait, 5)
+            if cancel_caller:
+                connecting.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await connecting
+            else:
+                assert await browser.disconnect()
+                with pytest.raises(LocalBrowserError, match="stopped"):
+                    await connecting
+        finally:
+            release.set()
+        assert client.calls == [] and not client.open
+        assert not await browser.disconnect()
 
     asyncio.run(scenario())
 
