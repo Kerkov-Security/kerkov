@@ -191,6 +191,59 @@ def test_an_interrupt_just_before_approval_undoes_the_connection(
     assert not cli.input_manager.interrupt_requested.is_set()
 
 
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_an_unsuccessful_reconnect_withdraws_a_failed_servers_tools(
+    tmp_path: Path, interrupted: bool
+) -> None:
+    client = _FakeClient()
+    cli = _create_mock_cli(_browser(tmp_path, client))
+    connect = BrowserMessage.parse("/browser local")
+
+    async def scenario() -> None:
+        await connect.execute(cli)
+        assert "local_browser_click" in _names(cli.tools)
+        client.lost.set()
+        while cli.local_browser.connected:
+            await asyncio.sleep(0)
+
+        client.lost = asyncio.Event()
+        client.is_error = not interrupted
+        client.blocked = asyncio.Event() if interrupted else None
+        client.calls.clear()
+        running = asyncio.create_task(connect.execute(cli))
+        while not client.calls:
+            await asyncio.sleep(0)
+        if interrupted:
+            cli.input_manager.interrupt_requested.set()
+        await running
+
+        assert _names(cli.tools) == ["browser"] and not client.open
+        await BrowserMessage.parse("/browser off").execute(cli)
+        assert _names(cli.tools) == ["browser"]
+
+    asyncio.run(scenario())
+    output = cli.console.export_text()
+    assert ("Cancelled" in output) == interrupted
+    assert ("The browser did not connect" in output) != interrupted
+
+
+def test_connecting_again_keeps_the_existing_connection(tmp_path: Path) -> None:
+    client = _FakeClient()
+    cli = _create_mock_cli(_browser(tmp_path, client))
+    connect = BrowserMessage.parse("/browser local")
+
+    async def scenario() -> None:
+        await connect.execute(cli)
+        before = _names(cli.tools)
+        await connect.execute(cli)
+        assert client.open and _names(cli.tools) == before
+        assert "local_browser_click" in before
+        await cli.local_browser.disconnect()
+
+    asyncio.run(scenario())
+    assert "already connected" in cli.console.export_text()
+
+
 def test_ctrl_c_stops_waiting_where_escape_is_not_watched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

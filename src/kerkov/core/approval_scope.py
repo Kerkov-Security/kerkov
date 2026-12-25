@@ -35,6 +35,15 @@ def split_approval_url(url: str) -> SplitResult:
     return parts._replace(netloc=netloc)
 
 
+def has_plain_authority(url: str) -> bool:
+    """Whether a URL names only a host and port, which a browser reads the same way.
+
+    A browser ends the host at a backslash: `https://a.test\\@b.test/` opens
+    a.test there, while `urlsplit` reports b.test.
+    """
+    return not {"@", "\\"} & set(urlsplit(url.strip()).netloc)
+
+
 class ApprovalScope(BaseModel):
     """How far one approval may be generalized when the operator saves it.
 

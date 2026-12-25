@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Mapping, Optional
 from kerkov.core.approval_scope import (
     ApprovalScope,
     escape_glob_literal,
+    has_plain_authority,
     split_approval_url,
 )
 from kerkov.core.process.ansi_strip import strip_ansi
@@ -94,6 +95,8 @@ class LocalBrowserNavigateTool(LocalBrowserTool):
         try:
             parts = split_approval_url(str(url))
         except ValueError:
+            return ApprovalScope(saveable=False)
+        if not has_plain_authority(str(url)):
             return ApprovalScope(saveable=False)
         origin = escape_glob_literal(f"{parts.scheme}://{parts.netloc}")
         return ApprovalScope.matching(

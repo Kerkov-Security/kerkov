@@ -313,7 +313,8 @@ drop or change it.
 - **Connecting.** The server starts without a browser and opens the extension's
   approval page on its first tool call. `connect()` therefore lists the tabs and
   reports success only once that call returns. A refusal, a timeout or a
-  cancelled wait stops the server.
+  cancelled wait stops the server. Only one attempt runs at a time, and
+  `disconnect()` ends one that is still waiting.
 - **Process.** `npx` obeys an `.npmrc` and a `node_modules` in its working
   directory, so the server runs in `~/.kerkov/local-browser` through
   `ResolvedServer.cwd`, and `npx` itself is never taken from the working
@@ -327,6 +328,9 @@ drop or change it.
   references change on every page, so a saved click or typing rule covers the
   whole tool. Navigation refuses loopback addresses: Kerkov's own web console may
   be open in the same browser, where the assistant could approve its own calls.
+  Saved navigation rules ignore the case of the host. They never cover a URL that
+  carries a sign-in or has a backslash in its host, which a browser reads
+  differently.
 - **Page content.** `--no-webmcp` stops a page registering tools of its own, and
   `--snapshot-mode none` stops the server writing a snapshot file after each
   action.

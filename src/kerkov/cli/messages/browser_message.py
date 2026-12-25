@@ -77,7 +77,8 @@ class BrowserMessage(UserMessage):
             return
         finally:
             cli.input_manager.reset_interrupt()
-        cli.register_mcp_tools()
+            # A retry drops a failed connection, so its tools go even if this fails.
+            cli.register_mcp_tools()
         cli.console.print("[green]✓[/green] Local browser connected")
         for line in browser_status_lines(status):
             cli.console.print(escape(line))

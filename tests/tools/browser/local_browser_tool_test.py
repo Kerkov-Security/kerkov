@@ -8,6 +8,7 @@ import pytest
 
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import (
+    ApprovalRule,
     ApprovalRulesEngine,
     allow_rule_choices,
     permitted_without_prompt,
@@ -174,6 +175,59 @@ def test_a_saved_navigation_rule_stays_on_its_site() -> None:
     ):
         assert broad.evaluate_call(navigate, {"url": url}) is None
     assert exact.evaluate_call(navigate, {"url": "https://ctf.example/x"}) is None
+
+
+def test_saved_navigation_rules_match_an_uppercase_host() -> None:
+    navigate = _tools()["navigate"]
+    call = {"url": "HTTPS://CTF.example/Library"}
+    broad, exact = _saved(navigate, call)
+
+    for engine in (broad, exact):
+        assert engine.evaluate_call(navigate, call) == "allow"
+        lowercase = {"url": "https://ctf.example/Library"}
+        assert engine.evaluate_call(navigate, lowercase) == "allow"
+        assert engine.evaluate_call(navigate, {"url": "https://CTF.test/"}) is None
+    # Only the host ignores case; a path is a different page.
+    other_path = {"url": "https://CTF.example/library"}
+    assert exact.evaluate_call(navigate, other_path) is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://user:pw@ctf.example/x",
+        # Python reads ctf.example here; a browser opens attacker.test.
+        "https://attacker.test\\@ctf.example/x",
+    ],
+)
+def test_a_url_with_more_than_a_host_is_outside_saved_navigation_rules(
+    url: str,
+) -> None:
+    navigate = _tools()["navigate"]
+
+    for engine in _saved(navigate, {"url": "https://ctf.example/x"}):
+        assert engine.evaluate_call(navigate, {"url": url}) is None
+    assert allow_rule_choices(navigate, {"url": url}) == []
+
+
+@pytest.mark.parametrize(
+    ("pattern", "url"),
+    [
+        ("https://ctf.example/*", "https://CTF.example/x"),
+        ("https://ctf.example/*", "https://user:pw@ctf.example/x"),
+        ("https://CTF.example/*", "https://CTF.example/x"),
+        ("https://user:*", "https://user:pw@ctf.example/x"),
+        ("chrome:*", "chrome://settings"),
+    ],
+)
+def test_a_navigation_deny_matches_the_url_as_sent_and_normalized(
+    pattern: str, url: str
+) -> None:
+    navigate = _tools()["navigate"]
+    rule = ApprovalRule(action="deny", tool=navigate.name, params={"url": pattern})
+    engine = ApprovalRulesEngine(file_rules=[rule])
+
+    assert engine.evaluate_call(navigate, {"url": url}) == "deny"
 
 
 def test_a_saved_tab_rule_keeps_its_action() -> None:
