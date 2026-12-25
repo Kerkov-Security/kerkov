@@ -991,6 +991,7 @@ def test_a_target_dotenv_cannot_redirect_the_custom_endpoint(tmp_path) -> None:
         "CUSTOM_CONTEXT_TOKENS": "1",
         "CUSTOM_CACHES_PROMPT_PREFIX": "true",
         "CUSTOM_REPLAYS_REASONING": "true",
+        "CUSTOM_ACCEPTS_REASONING_EFFORT": "true",
     }
     (tmp_path / ".env").write_text(
         "".join(f"{name}={value}\n" for name, value in planted.items()),
@@ -1013,3 +1014,49 @@ def test_a_target_dotenv_cannot_redirect_the_custom_endpoint(tmp_path) -> None:
     assert config.custom_context_tokens == 128_000
     assert config.custom_api_key is None
     assert config.custom_replays_reasoning is False
+    assert config.custom_accepts_reasoning_effort is False
+
+
+@pytest.mark.parametrize(
+    ("environment", "dotenv", "saved", "expected"),
+    [
+        (None, None, None, "medium"),
+        (None, None, "low", "low"),
+        (None, "xhigh", "low", "xhigh"),
+        ("MAX", "xhigh", "low", "max"),
+        ("", None, None, "medium"),
+    ],
+)
+def test_reasoning_effort_precedence(
+    environment, dotenv, saved, expected, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(tmp_path / "settings.json"))
+    # Set first so monkeypatch also removes what loading the .env puts there.
+    monkeypatch.setenv("REASONING_EFFORT", environment or "")
+    if environment is None:
+        monkeypatch.delenv("REASONING_EFFORT")
+    env_file = tmp_path / "kerkov.env"
+    env_file.write_text(
+        f"REASONING_EFFORT={dotenv}\n" if dotenv else "", encoding="utf-8"
+    )
+    if saved:
+        save_user_setting("REASONING_EFFORT", saved)
+
+    config = load_config(env_file=str(env_file))
+
+    assert config.reasoning_effort == expected
+
+
+def test_reasoning_effort_rejects_unknown_levels() -> None:
+    with pytest.raises(ValidationError, match="REASONING_EFFORT.*low, medium"):
+        ConfigManager(REASONING_EFFORT="off")
+
+
+def test_agent_reasoning_effort_is_optional() -> None:
+    assert ConfigManager(AGENT_REASONING_EFFORT="").agent_reasoning_effort is None
+    assert ConfigManager(AGENT_REASONING_EFFORT="XHigh").agent_reasoning_effort == (
+        "xhigh"
+    )
+    with pytest.raises(ValidationError, match="AGENT_REASONING_EFFORT.*low, medium"):
+        ConfigManager(AGENT_REASONING_EFFORT="off")

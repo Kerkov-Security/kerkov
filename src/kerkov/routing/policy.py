@@ -2,6 +2,9 @@
 
 import re
 from dataclasses import dataclass
+from typing import Optional
+
+from kerkov.models.reasoning_effort import ReasoningEffort
 
 # These rules select a cost tier, not an authorization boundary. Only the caller
 # knows whether a profile is trusted and which tools the agent will actually get.
@@ -47,6 +50,8 @@ class RoutingDecision:
     model: str
     tier: str
     reason: str
+    # None keeps the level agents are configured to use.
+    reasoning_effort: Optional[ReasoningEffort] = None
 
 
 @dataclass(frozen=True)
@@ -102,6 +107,7 @@ class RoutingPolicy:
                 self.medium_model,
                 "medium",
                 "Explicit analyze task with bounded criteria and read-only tools.",
+                ReasoningEffort.MEDIUM,
             )
         if _ROUTINE_REASONING_LANGUAGE.search(task_text):
             return self._large(
@@ -111,6 +117,7 @@ class RoutingPolicy:
             self.small_model,
             "small",
             f"Explicit {context.task_kind} task with bounded criteria and read-only tools.",
+            ReasoningEffort.LOW,
         )
 
     def _large(self, reason: str) -> RoutingDecision:

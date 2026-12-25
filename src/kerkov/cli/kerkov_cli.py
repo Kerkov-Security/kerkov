@@ -183,6 +183,7 @@ class KerkovCLI(ProviderSetupExtension):
         self.verbosity_manager = self.state.verbosity_manager
         self.approval_mode_manager = self.state.approval_mode_manager
         self.autonomy_manager = self.state.autonomy_manager
+        self.reasoning_effort_manager = self.state.reasoning_effort_manager
         self.console = self._create_console()
         self.output_sink = self._create_output_sink()
         self.input_manager = self._create_input_manager()
@@ -263,6 +264,7 @@ class KerkovCLI(ProviderSetupExtension):
                 master_engagement_store=self.engagement_store,
                 knowledge_base_getter=lambda: self._knowledge_base,
                 temperature=self.config.agent_temperature,
+                effort_getter=lambda: self.reasoning_effort_manager.for_agents,
                 max_response_tokens=self.config.max_response_tokens,
                 review_gate=self.agent_review,
                 deny_rules=AgentDenyRules(rules_engine, self.approval_mode_manager),
@@ -868,7 +870,8 @@ Security-focused conversational AI assistant for penetration testing and securit
 
 **Mode:** {mode_name} ({mode_desc}) · **Autonomy:** {autonomy_label}
 **Verbosity:** {verbosity} · **Approval:** {approval_mode}
-**Model:** {model} · **Workspace:** {workspace}
+**Model:** {model} · **Effort:** {effort}
+**Workspace:** {workspace}
 
 Type `/help` for commands · `/q` to exit
         """.format(
@@ -879,6 +882,7 @@ Type `/help` for commands · `/q` to exit
                 if current_autonomy is not None
                 else "Custom (verbosity and approval set independently)"
             ),
+            effort=self.reasoning_effort_manager.current.value,
             verbosity=self.verbosity_manager.current.value.capitalize(),
             approval_mode=self.approval_mode_manager.current.value.capitalize(),
             workspace=(

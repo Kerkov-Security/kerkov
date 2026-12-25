@@ -42,7 +42,7 @@ applies such a file only partly:
   `SEARCH_PROVIDER`, `SEARCH_MAX_RESULTS`, the `*_TIMEOUT_SECONDS` settings,
   `READ_MAX_CHARS`, `CVE_CACHE_TTL_HOURS`, `KB_ENABLED`,
   `KB_CLIP_THRESHOLD_BYTES`, `MCP_ENABLED`, the `TOOL_OUTPUT_*` settings,
-  `AGENT_TEMPERATURE`, the `AGENT_MAX_*` caps, `EXECUTION_ENABLED`,
+  `REASONING_EFFORT`, `AGENT_REASONING_EFFORT`, `AGENT_TEMPERATURE`, the `AGENT_MAX_*` caps, `EXECUTION_ENABLED`,
   `WRITE_TOOL_ENABLED`, `STREAM_OUTPUT`, `MAX_RATE_LIMIT`, `VERBOSITY`,
   `LOG_LEVEL` and `AUTO_SAVE_INTERVAL`. Values are taken literally, without
   `${VAR}` expansion.
@@ -85,6 +85,7 @@ only saved keys are shared. New sessions prefer environment keys over stored key
 | `CUSTOM_CONTEXT_TOKENS` | _(unset)_ | Context window for the `custom` provider. A smaller window reported by the server wins. If neither is known, `MAX_CONTEXT_TOKENS` applies. |
 | `CUSTOM_CACHES_PROMPT_PREFIX` | `false` | `true` if the endpoint caches an unchanged prompt prefix, so Kerkov sends the findings ledger last. Custom endpoint setup asks and saves the answer. |
 | `CUSTOM_REPLAYS_REASONING` | `false` | Set to `true` if the model requires its `reasoning_content` sent back on later requests. |
+| `CUSTOM_ACCEPTS_REASONING_EFFORT` | `false` | Set to `true` if the model takes `reasoning_effort`. Kerkov then sends `low`, `medium` or `high`. |
 | `OPENAI_API_KEY` | _(unset)_ | OpenAI key, recognized as a stored credential. |
 | `OLLAMA_BASE` | `http://localhost:11434` | Base URL of your local Ollama server. |
 | `OLLAMA_NUM_CTX` | `32768` | Context window Kerkov requests from Ollama, capped at the model's maximum. Overrides the server's `OLLAMA_CONTEXT_LENGTH` and a Modelfile's `num_ctx`. |
@@ -140,6 +141,7 @@ directory cannot set them.
 | Variable | Default | Effect |
 |---|---|---|
 | `LLM_PROVIDER` | `gemini` | Startup provider fallback; environment and `.env` values override the saved choice. One of `anthropic`, `gemini`, `nvidia`, `openrouter`, `deepseek`, `ollama`, `codex`, `custom`. |
+| `REASONING_EFFORT` | `medium` | How much the model [reasons before it answers](../guides/providers.md#reasoning-effort): `low`, `medium`, `high`, `xhigh` or `max`. Environment and `.env` values override a value saved in `~/.kerkov/settings.json`. |
 | `DEFAULT_ANTHROPIC_MODEL` | `claude-sonnet-4-5-20250929` | Model used when the provider is `anthropic`. |
 | `DEFAULT_GEMINI_MODEL` | `gemini-2.5-flash` | Model used when the provider is `gemini`. |
 | `DEFAULT_NVIDIA_MODEL` | `z-ai/glm-5.2` | Model used when the provider is `nvidia`. |
@@ -230,6 +232,7 @@ approval gating — either of which can be pinned on its own. See the
 | `AGENT_MAX_BATCH` | `5` | Agents one `delegate` call may spawn at once. |
 | `AGENT_MAX_CONCURRENT` | `5` | Live agents allowed at the same time. |
 | `AGENT_MAX_ITERATIONS` | `30` | Tool-call iterations an agent may run before stopping. |
+| `AGENT_REASONING_EFFORT` | _(unset)_ | [Reasoning effort](../guides/providers.md#reasoning-effort) for agents: `low`, `medium`, `high`, `xhigh` or `max`. Unset, an agent starts at the main conversation's level. |
 | `AGENT_TEMPERATURE` | _(unset)_ | Sampling temperature for agents; unset uses the provider default. |
 | `AGENT_ROUTING_ENABLED` | `false` | Opt in to model routing for delegated agents using the active provider. Invalid routing settings fall back to manual model selection. |
 | `AGENT_ROUTING_SMALL_MODEL` | _(empty)_ | Model ID for eligible bounded extraction and formatting tasks using the built-in analysis profile with only `read` and `recall` tools. |

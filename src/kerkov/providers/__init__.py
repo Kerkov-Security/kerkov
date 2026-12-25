@@ -211,6 +211,7 @@ def _create_custom_provider(
         context_tokens=config.custom_context_tokens,
         caches_prompt_prefix=config.custom_caches_prompt_prefix,
         replays_reasoning=config.custom_replays_reasoning,
+        accepts_reasoning_effort=config.custom_accepts_reasoning_effort,
         unverified_endpoint=True,
     )
 

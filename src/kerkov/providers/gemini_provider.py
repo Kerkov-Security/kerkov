@@ -1,13 +1,16 @@
 import asyncio
 import base64
 import binascii
+import re
 import uuid
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+import warnings
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
+from kerkov.models.reasoning_effort import COMMON_EFFORTS, ReasoningEffort
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.providers.replay import replay_tool_calls
 from kerkov.providers.workers import ProviderWorkersBusy, run_provider_worker
@@ -50,6 +53,34 @@ def _call_signatures(raw_blocks: Any) -> Dict[str, bytes]:
     return signatures
 
 
+# Gemini 2.5 takes a cap on thinking tokens instead of a level.
+_THINKING_BUDGETS = {
+    ReasoningEffort.LOW: 1024,
+    ReasoningEffort.MEDIUM: 8192,
+    ReasoningEffort.HIGH: 24576,
+}
+_XHIGH_FAMILIES = ("helium", "neon", "hydrogen")
+
+
+def _gemini_version(model: str) -> Optional[Tuple[int, int]]:
+    """The generation in a model name; None for aliases such as `flash-latest`."""
+    match = re.match(r"gemini-(\d+)(?:\.(\d+))?(?:-|$)", model.removeprefix("models/"))
+    return (int(match[1]), int(match[2] or 0)) if match else None
+
+
+def _model_efforts(model: str) -> Tuple[ReasoningEffort, ...]:
+    """Levels from Gemini's thinking guide; the Models API does not list them."""
+    name = model.removeprefix("models/")
+    version = _gemini_version(model)
+    if not name.startswith("gemini-") or (version is not None and version < (2, 5)):
+        return ()
+    if name.startswith("gemini-3-pro"):
+        return (ReasoningEffort.LOW, ReasoningEffort.HIGH)
+    if any(family in name for family in _XHIGH_FAMILIES):
+        return (*COMMON_EFFORTS, ReasoningEffort.XHIGH)
+    return COMMON_EFFORTS
+
+
 class GeminiProvider(BaseLLMProvider):
     """Google Gemini LLM provider."""
 
@@ -67,6 +98,7 @@ class GeminiProvider(BaseLLMProvider):
         self.client = genai.Client(api_key=api_key)
         self._context_window_cache: Dict[str, Optional[int]] = {}
         self._max_output_cache: Dict[str, Optional[int]] = {}
+        self._thinks_cache: Dict[str, Optional[bool]] = {}
         self.logger.info(f"Initialized GeminiProvider with model '{model}'")
 
     async def complete(
@@ -76,6 +108,7 @@ class GeminiProvider(BaseLLMProvider):
         max_tokens: Optional[int] = None,
         tools: Optional[List["BaseTool"]] = None,
         on_delta: Optional[Callable[[str], None]] = None,
+        reasoning_effort: Optional[ReasoningEffort] = None,
     ) -> LLMResponse:
         """
         Generate a completion from Gemini.
@@ -108,11 +141,29 @@ class GeminiProvider(BaseLLMProvider):
             config_kwargs["tools"] = [
                 types.Tool(function_declarations=tool_declarations)
             ]
-        generation_config = types.GenerateContentConfig(**config_kwargs)
+        effort = await self.resolve_reasoning_effort(reasoning_effort)
+        if effort is not None:
+            config_kwargs["thinking_config"] = self._thinking_config(effort)
 
-        parts, usage = await self._generate(
-            gemini_messages, generation_config, on_delta
-        )
+        emitted_text = False
+
+        def forward_delta(text: str) -> None:
+            nonlocal emitted_text
+            if on_delta is not None:
+                emitted_text = True
+                on_delta(text)
+
+        while True:
+            try:
+                parts, usage, output_limit_reached = await self._generate(
+                    gemini_messages,
+                    types.GenerateContentConfig(**config_kwargs),
+                    forward_delta if on_delta is not None else None,
+                )
+                break
+            except errors.ClientError as exc:
+                if emitted_text or not self._drops_refused_thinking(exc, config_kwargs):
+                    raise
 
         tool_calls: Optional[List[ToolCall]] = None
         content = ""
@@ -166,21 +217,63 @@ class GeminiProvider(BaseLLMProvider):
             # JSON-safe assistant blocks so the engine can persist them and
             # replay function_call/function_response parts on the next turn.
             raw_response={"output": raw_blocks} if raw_blocks else None,
+            output_limit_reached=output_limit_reached,
         )
+
+    async def _supported_reasoning_efforts(self) -> Tuple[ReasoningEffort, ...]:
+        if self.model not in self._thinks_cache:
+            await self._populate_model_token_caches()
+        if self._thinks_cache.get(self.model) is False:
+            return ()
+        return _model_efforts(self.model)
+
+    def _drops_refused_thinking(
+        self, error: errors.ClientError, config: Dict[str, Any]
+    ) -> bool:
+        """Remove the thinking setting from `config` if the API refused it."""
+        if (
+            "thinking_config" not in config
+            or error.code != 400
+            or "thinking" not in str(error).lower()
+        ):
+            return False
+        self._remember_effort_rejection()
+        del config["thinking_config"]
+        return True
+
+    def _uses_thinking_budget(self) -> bool:
+        return _gemini_version(self.model) == (2, 5)
+
+    def _thinking_config(self, effort: ReasoningEffort) -> types.ThinkingConfig:
+        if self._uses_thinking_budget():
+            return types.ThinkingConfig(thinking_budget=_THINKING_BUDGETS[effort])
+        with warnings.catch_warnings():
+            # The SDK passes on levels newer than its own enum, with a warning.
+            warnings.simplefilter("ignore", UserWarning)
+            return types.ThinkingConfig(
+                thinking_level=types.ThinkingLevel(effort.value.upper())
+            )
+
+    def describe_reasoning_effort(self, resolved: ReasoningEffort) -> str:
+        if self._uses_thinking_budget():
+            return f"up to {_THINKING_BUDGETS[resolved]:,} thinking tokens"
+        return super().describe_reasoning_effort(resolved)
 
     async def _generate(
         self,
         gemini_messages: List[Any],
         generation_config: Any,
         on_delta: Optional[Callable[[str], None]],
-    ) -> "tuple[List[Any], Optional[TokenUsage]]":
+    ) -> Tuple[List[Any], Optional[TokenUsage], bool]:
         """Run one Gemini call, streaming text deltas when a callback is given.
 
-        Returns the flat list of response parts (text and function_call) and the
-        final usage, so the caller's single parse path serves both modes.
+        Returns the flat list of response parts (text and function_call), the
+        final usage and whether the output limit cut the reply off, so the
+        caller's single parse path serves both modes.
         """
         parts: List[Any] = []
         usage: Optional[TokenUsage] = None
+        output_limit_reached = False
         try:
             if on_delta is not None:
                 stream = await self.client.aio.models.generate_content_stream(
@@ -190,6 +283,7 @@ class GeminiProvider(BaseLLMProvider):
                 )
                 async for chunk in stream:
                     usage = self._usage_from(chunk) or usage
+                    output_limit_reached |= self._hit_output_limit(chunk)
                     for part in self._parts_of(chunk):
                         parts.append(part)
                         text = getattr(part, "text", "")
@@ -202,6 +296,7 @@ class GeminiProvider(BaseLLMProvider):
                     config=generation_config,
                 )
                 usage = self._usage_from(response)
+                output_limit_reached = self._hit_output_limit(response)
                 parts = list(self._parts_of(response))
         except asyncio.CancelledError:
             self.logger.info("Gemini request cancelled by user")
@@ -209,7 +304,14 @@ class GeminiProvider(BaseLLMProvider):
         except Exception as e:
             self.logger.error(f"Gemini API call failed: {e}")
             raise
-        return parts, usage
+        return parts, usage, output_limit_reached
+
+    @staticmethod
+    def _hit_output_limit(response: Any) -> bool:
+        if not response.candidates:
+            return False
+        reason = getattr(response.candidates[0], "finish_reason", None)
+        return reason is types.FinishReason.MAX_TOKENS
 
     @staticmethod
     def _usage_from(response: Any) -> Optional[TokenUsage]:
@@ -268,6 +370,7 @@ class GeminiProvider(BaseLLMProvider):
         """Fetch model metadata once and cache both context and output limits."""
         window: Optional[int] = None
         max_output: Optional[int] = None
+        thinks: Optional[bool] = None
         try:
             model_name = f"models/{self.model.removeprefix('models/')}"
             # The blocking lookup runs in the bounded provider worker pool so a
@@ -277,6 +380,7 @@ class GeminiProvider(BaseLLMProvider):
             )
             window = getattr(model_info, "input_token_limit", None)
             max_output = getattr(model_info, "output_token_limit", None)
+            thinks = getattr(model_info, "thinking", None)
         except ProviderWorkersBusy:
             # A capacity limit is temporary, not unknown model metadata. Let
             # selection fail safely without caching fallback context limits.
@@ -285,6 +389,7 @@ class GeminiProvider(BaseLLMProvider):
             self.logger.warning(f"Failed to retrieve model token limits: {e}")
         self._context_window_cache[self.model] = window
         self._max_output_cache[self.model] = max_output
+        self._thinks_cache[self.model] = thinks
 
     def validate_connection(self) -> bool:
         """

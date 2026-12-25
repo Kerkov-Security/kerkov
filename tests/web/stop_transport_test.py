@@ -24,6 +24,7 @@ def _consumer(handle_message):
     consumer.bus = WebEventBus()
     consumer.session = SimpleNamespace(
         handle_user_message=handle_message,
+        claim_agent_reports=lambda: [],
         providers=SimpleNamespace(switching=False),
         approvals=Mock(),
         elicitations=Mock(),
@@ -31,6 +32,7 @@ def _consumer(handle_message):
     consumer._message_task = None
     consumer._active_message_id = None
     consumer._message_interrupt = None
+    consumer._reports_paused = False
     consumer._provider_mutation_task = None
     consumer._engagement_mutation_task = None
     return consumer

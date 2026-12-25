@@ -103,7 +103,8 @@ the master's conversation, attributed to an agent the master never spawned.
      report the agent already produced.
    - Runs against a **shallow copy of the provider**, so the model it started
      on is the model it finishes on: `/model` and `/provider` mutate the one
-     shared instance under in-flight agents.
+     shared instance under in-flight agents. Its reasoning effort is fixed at
+     spawn too: `AGENT_REASONING_EFFORT`, or the main conversation's level.
    - Runs the shared `ConversationEngine` with the session's `AgentEventSink`
      (a `QuietSink` that also keeps `iteration` / `current_tool` / state
      current) and a `SupervisedAgentApproval` — the operator's deny rules, then
@@ -144,6 +145,13 @@ the master's conversation, attributed to an agent the master never spawned.
    idle prompt. Typed text is stashed and restored like a takeover's, and a
    second report finishing inside one prompt teardown is idempotent so the first
    wake's stashed draft survives.
+   The web console does the same through `ConsoleConsumer`, which owns turn
+   admission: a finished top-level agent starts a stoppable turn
+   (`agent.turn`) when nothing else is running, and the check repeats when the
+   work that kept the conversation busy ends. Each agent can start a turn once,
+   so a turn that fails before delivery is not retried in a loop. Reports from
+   agents that were asked to stop, and any report after **Stop**, wait for the
+   next message.
    Both paths render through `agents/report_format.py`, so the model only ever
    learns one shape. Each agent's `engagement_id` rides along so the user (or
    `recall`) can open the full transcript, and so does `tokens_used` — agent
@@ -177,6 +185,11 @@ delegation.
 Selecting a concrete model with `/model <id>` or the model picker disables
 auto mode after the selection succeeds; switching providers disables it as
 well. Running agents keep their original model.
+
+The tier also sets the agent's reasoning effort: `low` for SMALL and `medium` for
+MEDIUM. LARGE and manual agents use `AGENT_REASONING_EFFORT`, or the main
+conversation's level when it is unset. Nested agents start from their parent's
+level.
 
 The router makes one deterministic decision per task, without an extra model
 call. It has three tiers:
@@ -213,12 +226,13 @@ policy snapshots captured when the parent was spawned. Changes to the main
 conversation's model or auto-mode setting affect subsequent top-level delegations.
 
 The delegate result, `/agents` picker, attached output, and saved transcript
-show the selected provider, model, tier, and reason. Agent JSONL metadata keeps
-the same selection for later inspection; older transcripts remain readable.
+show the selected provider, model, tier, and reason. All but the saved transcript
+also show the requested reasoning effort. Agent JSONL metadata keeps the model
+selection for later inspection; older transcripts remain readable.
 `/usage [engagement-id]` summarizes the selected engagement and its descendants,
 including the main conversation when it is selected. Each provider call records
-reported tokens, cache usage, model, tier, duration, and completion/failure/
-cancellation. Agent outcomes and main-conversation turn outcomes are recorded
+reported tokens, cache usage, model, tier, duration, the reasoning effort sent,
+and completion/failure/cancellation. Agent outcomes and main-conversation turn outcomes are recorded
 separately; completion does not verify answer quality. Measurements live in
 append-only `usage/<engagement-id>.jsonl` files beneath the engagement store, so
 transcript compaction does not erase them. Old transcripts remain readable and
@@ -621,6 +635,7 @@ Env vars (see `src/kerkov/core/config_manager.py`):
 | `AGENT_MAX_BATCH` | 5 | Largest task list one `delegate` call may carry. |
 | `AGENT_MAX_CONCURRENT` | 5 | Live agents allowed at once. Counted at spawn time over `supervisor.active()`; finished agents free their slot. |
 | `AGENT_MAX_ITERATIONS` | 30 | Process-wide cap on each agent loop; profile limits can be lower. |
+| `AGENT_REASONING_EFFORT` | empty | Reasoning effort for agents; empty uses the main conversation's level. |
 | `AGENT_ROUTING_ENABLED` | false | Enable model routing for future delegated tasks at startup. |
 | `AGENT_ROUTING_SMALL_MODEL` | empty | Model ID for eligible literal extraction and formatting tasks. |
 | `AGENT_ROUTING_MEDIUM_MODEL` | empty | Model ID for eligible routine, benign read-only analysis. |

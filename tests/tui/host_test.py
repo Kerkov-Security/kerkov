@@ -23,6 +23,7 @@ from kerkov.core.run_workspace import get_current_workspace
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.modes import ModeType
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tui.app import KerkovTui
@@ -56,6 +57,7 @@ class _ScriptedProvider(BaseLLMProvider):
         max_tokens: Optional[int] = None,
         tools: Optional[list[BaseTool]] = None,
         on_delta: Optional[Callable[[str], None]] = None,
+        reasoning_effort: Optional[ReasoningEffort] = None,
     ) -> LLMResponse:
         self.requests.append(list(messages))
         response = self.responses.pop(0)

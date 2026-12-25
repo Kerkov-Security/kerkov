@@ -79,7 +79,8 @@ environment with commands in `~/.kerkov/bin`. It sets up `PATH` for bash, zsh,
 fish, and sh login profiles; open a new terminal or run the printed `PATH`
 command before launching. Run [`kerkov update`](../reference/cli.md#kerkov-update)
 or re-run the installer to upgrade; uninstall with
-`uv tool uninstall kerkov` (your `~/.kerkov/` data is left intact).
+`uv tool uninstall kerkov` (your `~/.kerkov/` data is left intact). If the
+installer added uv and your shell cannot find it, use `~/.kerkov/bin/uv`.
 
 Common variations:
 

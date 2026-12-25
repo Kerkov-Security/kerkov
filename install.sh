@@ -2,6 +2,12 @@
 # Install a tagged Kerkov release into an isolated uv tool environment.
 set -euo pipefail
 
+# Unlike %q, this never emits $'...', which dash and fish do not understand.
+shell_quote() {
+    local escaped="'\\''"
+    printf "'%s'" "${1//\'/$escaped}"
+}
+
 main() {
     local web=false chromium=ask setup_path=true
     while [ "$#" -gt 0 ]; do
@@ -87,7 +93,7 @@ HELP
         printf 'Existing command: %s\n' "$old_command"
     fi
 
-    local uv_bin
+    local uv_bin uv_hint=uv
     if command -v uv >/dev/null; then
         uv_bin=$(command -v uv)
     else
@@ -98,6 +104,8 @@ HELP
             --connect-timeout 15 --max-time 120 https://astral.sh/uv/install.sh)
         printf '%s\n' "$uv_script" | env UV_INSTALL_DIR="$bin_dir" UV_NO_MODIFY_PATH=1 sh
         uv_bin="$bin_dir/uv"
+        # The caller's shell may not have bin_dir on PATH.
+        uv_hint=$(shell_quote "$uv_bin")
     fi
     export UV_TOOL_BIN_DIR="$bin_dir"
     local package=kerkov
@@ -152,9 +160,9 @@ HELP
         if [ "$chromium" = yes ]; then
             "$python" -m playwright install chromium || printf 'Chromium download failed; the CLI is still installed.\n' >&2
         fi
-        printf 'Browser setup/remediation: %q -m playwright install chromium\n' "$python"
+        printf 'Browser setup/remediation: %s -m playwright install chromium\n' "$(shell_quote "$python")"
         if [ "$os" = Linux ]; then
-            printf 'If browser OS libraries are missing: %q -m playwright install-deps chromium\n' "$python"
+            printf 'If browser OS libraries are missing: %s -m playwright install-deps chromium\n' "$(shell_quote "$python")"
         fi
     fi
     "$python" -m kerkov.core.install_support --preflight || printf 'Optional preflight could not complete.\n' >&2
@@ -163,16 +171,17 @@ HELP
     local shell_name=${SHELL:-sh}
     if [ "${shell_name##*/}" = fish ]; then
         # shellcheck disable=SC2016 # Print a command for the user's next shell.
-        printf '  set -gx PATH %q $PATH\n' "$bin_dir"
+        printf '  set -gx PATH %s $PATH\n' "$(shell_quote "$bin_dir")"
     else
         # shellcheck disable=SC2016 # Print a command for the user's next shell.
-        printf '  export PATH=%q:"$PATH"\n' "$bin_dir"
+        printf '  export PATH=%s:"$PATH"\n' "$(shell_quote "$bin_dir")"
     fi
     printf '%s\n' '  kerkov' '' \
         'Follow the first-run provider prompt. Use /auth, /provider, and /help.' \
         'Modes: kerkov --mode red|purple|blue' \
         'Upgrade: rerun this installer (include --web to retain web dependencies).' \
-        'Uninstall: uv tool uninstall kerkov (your ~/.kerkov data is preserved).'
+        "Uninstall: $uv_hint tool uninstall kerkov" \
+        '  (Kerkov is installed as a uv tool; your ~/.kerkov data is preserved.)'
 }
 
 # Wrapping execution prevents a truncated piped download from running half a script.

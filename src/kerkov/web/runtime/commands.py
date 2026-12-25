@@ -22,6 +22,7 @@ from kerkov.core.session.approval_mode_manager import (
 from kerkov.core.session.autonomy_manager import AUTONOMY_DESCRIPTIONS, AutonomyLevel
 from kerkov.core.session.mode_manager import ModeManager
 from kerkov.core.session.verbosity_manager import VERBOSITY_DESCRIPTIONS, Verbosity
+from kerkov.models.reasoning_effort import REASONING_EFFORT_DESCRIPTIONS
 from kerkov.providers.codex.daybreak import DAYBREAK_DESCRIPTIONS, DaybreakChoice
 
 
@@ -101,6 +102,13 @@ def _autonomy_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
     )
 
 
+def _effort_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
+    return tuple(
+        WebCommandArg(effort.value, description)
+        for effort, description in REASONING_EFFORT_DESCRIPTIONS.items()
+    )
+
+
 def _daybreak_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
     return tuple(
         WebCommandArg(c.value, DAYBREAK_DESCRIPTIONS[c])
@@ -149,6 +157,7 @@ _WEB_COMMANDS: Tuple[_WebCommandSpec, ...] = (
     _WebCommandSpec(
         name="/approval", scope=WebCommandScope.SERVER, args=_approval_args
     ),
+    _WebCommandSpec(name="/effort", scope=WebCommandScope.SERVER, args=_effort_args),
     _WebCommandSpec(
         name="/daybreak", scope=WebCommandScope.SERVER, args=_daybreak_args
     ),

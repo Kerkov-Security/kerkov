@@ -20,6 +20,7 @@ from kerkov.core.cancellable_task import EventInterrupt, InterruptHandle
 from kerkov.core.conversation_engine import QuietSink
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.models.basic_models import Message
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.tools.base_tool import ToolResult
 
 logger = get_logger("AgentSession")
@@ -193,6 +194,8 @@ class AgentSession:
     model: Optional[str] = None
     routing_tier: Optional[str] = None
     routing_reason: Optional[str] = None
+    # Fixed at spawn, so `/effort` in the conversation does not reach this run.
+    reasoning_effort: Optional[ReasoningEffort] = None
     events: AgentEventSink = field(init=False)
 
     def __post_init__(self) -> None:
@@ -234,6 +237,16 @@ class AgentSession:
     def label(self) -> str:
         """`google-pinger (a1, recon)` — for the model, which addresses by id."""
         return f"{self.display_name()} ({self.id}, {self.profile})"
+
+    def model_label(self) -> str:
+        """`openrouter / kimi (small, low effort)`, or "" before a model is chosen."""
+        if not self.model:
+            return ""
+        label = f"{self.provider} / {self.model}" if self.provider else self.model
+        details = [self.routing_tier] if self.routing_tier else []
+        if self.reasoning_effort is not None:
+            details.append(f"{self.reasoning_effort.value} effort")
+        return f"{label} ({', '.join(details)})" if details else label
 
     def set_state(self, state: AgentState) -> None:
         if state == self.state:

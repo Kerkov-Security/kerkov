@@ -19,6 +19,7 @@ from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.token_tracker import TokenSnapshot, TokenTracker
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.approval_types import RULE_DENIAL_MESSAGE, ToolApprovalResult
+from kerkov.core.cancellable_task import InterruptedByUser
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.conversation_engine import (
     ConsoleSink,
@@ -26,6 +27,7 @@ from kerkov.core.conversation_engine import (
     LoopSession,
     OutputSink,
     QuietSink,
+    TurnTimer,
     WhitelistAutoApproval,
     _format_seconds,
     _summarize_parameters,
@@ -1191,44 +1193,134 @@ class ConsoleSinkStatusTest(unittest.TestCase):
         self.assertIsNone(sink._active_status)
 
 
+def _create_usage(prompt: int, completion: int, cached: Optional[int] = None):
+    return TokenUsage(
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        total_tokens=prompt + completion,
+        cache_read_tokens=cached or 0,
+        cache_reported=cached is not None,
+    )
+
+
 class ConsoleSinkTokenUsageTest(unittest.TestCase):
     def _render(self, call) -> str:
         console = Console(file=io.StringIO(), width=200, color_system=None)
         call(ConsoleSink(console))
         return console.file.getvalue()
 
-    def test_reported_cache_reads_show_count_and_share(self):
-        usage = TokenUsage(
-            prompt_tokens=10_000,
-            completion_tokens=200,
-            total_tokens=10_200,
-            cache_read_tokens=9_600,
-            cache_reported=True,
-        )
+    def _render_turn(self, *calls) -> str:
+        """One turn whose calls each report a `(usage, snapshot)` or, as None, fail."""
 
+        def turn(sink: ConsoleSink) -> None:
+            sink.start_turn()
+            for n, call in enumerate(calls, start=1):
+                sink.iteration_start(n)
+                if call is not None:
+                    sink.token_usage(*call)
+            sink.end_turn()
+
+        return self._render(turn)
+
+    def test_nothing_prints_until_the_turn_ends(self):
         output = self._render(
-            lambda sink: sink.token_usage(usage, TokenSnapshot(10_200, 1_298_669, True))
+            lambda sink: sink.token_usage(
+                _create_usage(10_000, 200), TokenSnapshot(10_200, 10_200, True)
+            )
         )
 
-        self.assertIn("Context: 10,200 · Session total (main only): 1,298,669", output)
-        self.assertIn("10,000 in (9600 cached, 96%), 200 out", output)
+        self.assertEqual(output, "")
 
-    def test_cache_count_without_prompt_size_has_no_percentage(self):
-        usage = TokenUsage(cache_read_tokens=9600, cache_reported=True)
-        output = self._render(lambda sink: sink.token_usage(usage))
+    def test_a_turn_adds_up_its_calls_on_one_line(self):
+        output = self._render_turn(
+            (_create_usage(10_000, 200, 0), TokenSnapshot(10_200, 10_200, True)),
+            (_create_usage(10_400, 50, 10_200), TokenSnapshot(10_450, 20_650, True)),
+        )
 
-        self.assertIn("Context: unknown", output)
-        self.assertIn("9600 cached", output)
-        self.assertNotIn("%", output)
+        self.assertEqual(
+            output, "↩ Context: 10,450 · Turn: 20,400 in (50% cached), 250 out\n"
+        )
 
-    def test_unreported_cache_keeps_the_plain_line(self):
-        usage = TokenUsage(prompt_tokens=10_000, total_tokens=10_000)
+    def test_elapsed_time_shares_the_line(self):
+        with patch.object(TurnTimer, "elapsed", return_value=230.0):
+            output = self._render_turn((_create_usage(10, 2), None))
 
-        output = self._render(lambda sink: sink.token_usage(usage))
+        self.assertEqual(output, "↩ 3m50s · Context: 12 · Turn: 10 in, 2 out\n")
 
-        self.assertIn("Context: 10,000 · Session total (main only): unknown", output)
-        self.assertIn("10,000 in, 0 out", output)
+    def test_a_new_turn_starts_from_zero(self):
+        def two_turns(sink: ConsoleSink) -> None:
+            for _ in range(2):
+                sink.start_turn()
+                sink.iteration_start(1)
+                sink.token_usage(_create_usage(100, 10), None)
+                sink.end_turn()
+
+        output = self._render(two_turns)
+
+        self.assertEqual(output.count("Turn: 100 in, 10 out"), 2)
+
+    def test_an_unmeasured_call_marks_the_turn_partial(self):
+        output = self._render_turn(
+            (_create_usage(100, 10), TokenSnapshot(110, 110, True)), None
+        )
+
+        self.assertIn("Turn: 100 in, 10 out (partial)", output)
+
+    def test_missing_usage_is_unknown_not_zero(self):
+        output = self._render_turn((None, TokenSnapshot(None, 0, False)))
+
+        self.assertEqual(output, "↩ Context: unknown · Turn: unknown\n")
+
+    def test_cache_share_needs_every_call_to_report_it(self):
+        output = self._render_turn(
+            (_create_usage(100, 10, 90), None), (_create_usage(100, 10), None)
+        )
+
+        self.assertIn("Turn: 200 in, 20 out", output)
         self.assertNotIn("cached", output)
+
+    def test_a_call_without_a_prompt_count_hides_the_cache_share(self):
+        output = self._render_turn(
+            (_create_usage(10, 3, 9), None), (_create_usage(0, 3, 5), None)
+        )
+
+        self.assertIn("Turn: 10 in (partial), 6 out\n", output)
+        self.assertNotIn("cached", output)
+
+    def test_a_call_without_usage_hides_the_cache_share(self):
+        output = self._render_turn((_create_usage(10, 3, 9), None), None)
+
+        self.assertIn("Turn: 10 in, 3 out (partial)\n", output)
+        self.assertNotIn("cached", output)
+
+    def test_an_input_total_nobody_reported_is_unknown_not_zero(self):
+        output = self._render_turn((_create_usage(0, 3, 5), None))
+
+        self.assertIn("Turn: unknown in, 3 out\n", output)
+
+    def test_an_interrupted_turn_still_prints_its_usage(self):
+        console = Console(file=io.StringIO(), width=200, color_system=None)
+        tool = _EchoTool()
+        provider = _make_provider([])
+        provider.complete = AsyncMock(
+            side_effect=[
+                LLMResponse(
+                    content="",
+                    model="test",
+                    tool_calls=[_tool_call("echo", {"text": "hi"})],
+                    usage=_create_usage(100, 10),
+                ),
+                InterruptedByUser(),
+            ]
+        )
+        session = _make_session(provider, tools=[tool], output=ConsoleSink(console))
+        session.token_tracker = TokenTracker()
+
+        _run(ConversationEngine().run_loop(session))
+
+        output = console.file.getvalue()
+        self.assertEqual(output.count("Context:"), 1)
+        self.assertIn("Turn: 100 in, 10 out (partial)", output)
 
     def test_cache_miss_names_the_dropped_tokens(self):
         output = " ".join(self._render(lambda sink: sink.cache_miss(49_000)).split())

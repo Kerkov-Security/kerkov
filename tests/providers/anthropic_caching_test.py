@@ -6,6 +6,7 @@ import unittest
 
 from kerkov.core.workflows.registry import CTF_OVERLAY
 from kerkov.models.basic_models import Message
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.anthrophic_provider import AnthropicProvider
 from kerkov.tools.exec_tool import ExecTool
 from kerkov.tools.http_tool import HTTPTool
@@ -193,6 +194,33 @@ class ByteStabilityTest(unittest.TestCase):
         # System + tools prefix is identical despite the ledger changing.
         self.assertEqual(turn1["system"], turn2["system"])
         self.assertEqual(turn1["tools"], turn2["tools"])
+
+
+class ReasoningEffortTest(unittest.TestCase):
+    def _request(self, effort):
+        return _make_provider()._build_request(
+            [
+                Message(role="system", content="sys"),
+                Message(role="user", content="hi"),
+            ],
+            None,
+            None,
+            _tools(),
+            effort,
+        )
+
+    def test_same_effort_builds_byte_identical_requests(self):
+        first, second = (
+            json.dumps(self._request(ReasoningEffort.HIGH)) for _ in range(2)
+        )
+        self.assertEqual(first, second)
+
+    def test_effort_stays_out_of_the_cached_prefix_text(self):
+        plain = self._request(None)
+        for effort in ReasoningEffort:
+            request = self._request(effort)
+            self.assertEqual(request.pop("output_config"), {"effort": effort.value})
+            self.assertEqual(json.dumps(request), json.dumps(plain))
 
 
 class EngagementWorkflowOverlayTest(unittest.TestCase):

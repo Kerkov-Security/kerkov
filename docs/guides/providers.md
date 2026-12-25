@@ -56,6 +56,45 @@ kerkov › /model claude-sonnet-4-5-20250929
 The picker lists what the current provider offers; switching provider resets the
 model to that provider's default unless you pick another.
 
+## Reasoning effort
+
+`REASONING_EFFORT` sets how much the model reasons before it answers: `low`,
+`medium` (the default), `high`, `xhigh` or `max`. Higher levels help with steps
+that need judgement, such as choosing the next move from scan output. They also
+cost more output tokens and take longer, because reasoning is billed as output.
+
+Kerkov translates the level into each provider's own field and rounds it to the
+nearest one the model accepts, for example `xhigh` to `high`. If a model has no
+effort control, Kerkov leaves the field out. If the API rejects the setting
+before any text arrives, Kerkov retries once without it and leaves it out for
+that model for the rest of the session.
+
+| Provider | What Kerkov sends |
+|---|---|
+| `anthropic` | `output_config.effort`, limited to the levels the Models API lists for the model. |
+| `codex` | `reasoning.effort`, limited to the levels in the account's model catalog. |
+| `gemini` | `thinking_level` on Gemini 3 and later. Gemini 2.5 takes a cap on thinking tokens instead: 1,024 for `low`, 8,192 for `medium` and 24,576 from `high` up. |
+| `openrouter` | `reasoning.effort`, limited to the levels OpenRouter lists for the model. This turns reasoning on for models that leave it off by default. |
+| `deepseek` | `reasoning_effort` as `low`, `high` or `max`. Both `medium` and `xhigh` become `high`. With tools enabled, Kerkov disables thinking and omits effort if a prior reply lacks reasoning, as can happen after switching providers. |
+| `ollama` | `think`, as a level for models that list them. For models that can only turn thinking on or off, `low` turns it off and every other level turns it on. |
+| `nvidia` | `reasoning_effort` for gpt-oss models only. |
+| `custom` | `reasoning_effort` if you set `CUSTOM_ACCEPTS_REASONING_EFFORT=true`. |
+
+Use `/effort` to see the level and what the current model is sent, or
+`/effort high` to change it from the next turn. The terminal UI also has a
+picker on `ctrl+x e`, and the web console has a selector beside the model. The
+choice is saved for future sessions; `REASONING_EFFORT` in the environment or a
+`.env` file overrides it at startup, and `/effort` tells you when it does.
+
+Agents start at the main conversation's level, or at `AGENT_REASONING_EFFORT` if
+you set it, and keep that level until they finish. With `/model auto`, small
+tasks use `low` and medium tasks use `medium`. Compaction summaries always use
+`low`. `/usage` lists calls by the level each one was sent.
+
+Reasoning counts toward `MAX_RESPONSE_TOKENS`, so a low cap can cut off replies
+at high levels. On Anthropic, changing the level invalidates cached conversation
+history, and the next turn writes the cache again.
+
 ## OpenAI Daybreak
 
 [Daybreak](https://help.openai.com/en/articles/20001258-openai-daybreak-trusted-access)
@@ -154,7 +193,8 @@ still counts toward session usage, even if the server omits cache details.
 
 Set `CUSTOM_REPLAYS_REASONING=true` in the environment or Kerkov's own `.env`
 if the model rejects follow-up requests that omit its `reasoning_content`, as
-DeepSeek's thinking models do.
+DeepSeek's thinking models do. Set `CUSTOM_ACCEPTS_REASONING_EFFORT=true` there
+if the model takes `reasoning_effort`; see [Reasoning effort](#reasoning-effort).
 
 A hosted service receives everything the conversation holds, including captured
 credentials, so review its data retention terms before client work. Some
@@ -233,6 +273,15 @@ includes the provider's reported total or, if absent, the reported output.
 `/usage` shows the cache counts separately and leaves the cost of that call
 unknown.
 
+The terminal CLI prints one line when a turn ends or is interrupted, for example
+`↩ 3m50s · Context: 40,437 · Turn: 1,480,000 in (97% cached), 6,200 out`.
+**Turn** adds up the model calls in that turn. Each call re-sends the
+conversation, so a turn with many tool calls shows far more input than the
+context holds. `(partial)` at the end means a call was interrupted or did not
+report its usage. After the input count, it means a call did not report its
+input. Compaction summaries count towards the session total, not the turn. Use
+`/usage` for the session total.
+
 **Session total (main only)** adds up the tokens processed by every call in
 the main conversation, including repeated history, retries and summaries.
 For example, two calls of 1,000 and 1,200 tokens show a context of 1,200
@@ -251,10 +300,10 @@ an unchanged start of the prompt from their cache, which bills those tokens at
 a fraction of the input price and returns the first token sooner. It changes
 cost and speed, not what the model sees or how large the context is.
 
-Each turn's token line shows the cached share when the provider reports it,
-for example `98,412 in (96100 cached, 97%), 640 out`. The web console shows
-it as **Cached** under **Session context**. If the provider reports cache
-reads without a positive prompt size, both views show the count alone.
+The CLI's end-of-turn line shows the cached share of the turn's input when
+every call reports both its input size and its cache reads. The web console shows it as **Cached** under
+**Session context**. If the provider reports cache reads without a positive
+prompt size, the web console shows the count alone.
 An update with only session totals leaves the last cache reading in place.
 Providers that do not report cache reads (Ollama, and OpenAI-compatible servers that omit
 `prompt_tokens_details.cached_tokens`) show the plain line or **Not reported**,
@@ -269,6 +318,5 @@ When a call reads markedly fewer tokens from the cache than the previous call
 to the same model, Kerkov reports that the **cache read dropped** and by how
 many tokens. The report states the observed drop, not its cause or its cost:
 a change early in the prompt or an expired cache entry (providers keep cached
-prefixes only for a few minutes without use) can produce it, and the call's
-token line shows how much of the prompt was still cached. The call after a compaction is not reported, since compaction
+prefixes only for a few minutes without use) can produce it. The call after a compaction is not reported, since compaction
 rewrites history by design.
