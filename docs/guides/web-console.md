@@ -1027,6 +1027,11 @@ the conversation. In short windows, scroll between the conversation and the
 report. The first pending approval comes into view without closing the report.
 Opening a report does not consume it or prevent delivery to the main conversation.
 
+When an agent finishes and nothing else is running, Kerkov continues the
+conversation with its report. You can stop that turn like any other, and text in
+the composer is kept. After you press **Stop**, or when you stop the agent
+yourself, its report waits for your next message.
+
 Clearing the conversation or changing operating mode settles its agents and
 clears the panel. If the browser disconnects, active rows are marked
 disconnected; previously received reports remain readable on that page.

@@ -132,7 +132,8 @@ Blocks on delegated agents and returns their reports.
 
 If the master never calls `agent_wait`, finished reports are still delivered — each
 front end drains completed reports at the next turn boundary and appends them as
-messages, exactly once. `agent_wait` is the way to block *now*; letting reports
+messages, exactly once. If the conversation is idle when an agent finishes, Kerkov
+starts that turn itself. `agent_wait` is the way to block *now*; letting reports
 arrive on their own is the way to keep working meanwhile.
 
 A `timeout_s` that expires with agents still running is a **success**, not an
