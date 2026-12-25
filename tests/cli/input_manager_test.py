@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.history import DummyHistory
+from prompt_toolkit.input import DummyInput
 from prompt_toolkit.input.defaults import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.output.plain_text import PlainTextOutput
@@ -47,6 +48,15 @@ class NoConsoleTest(unittest.TestCase):
             with self.subTest(prompt=prompt.__name__):
                 with self.assertRaises(EOFError):
                     asyncio.run(prompt("Key: "))
+
+    def test_no_prompt_opens_the_windows_console(self) -> None:
+        with patch(
+            "kerkov.cli.input_manager._lacks_windows_console", return_value=True
+        ):
+            manager = InputManager(_create_mock_console())
+
+        for session in manager._sessions:
+            self.assertIsInstance(session.input, DummyInput)
 
 
 class InputManagerTest(unittest.TestCase):

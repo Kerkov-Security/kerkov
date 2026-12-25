@@ -26,6 +26,7 @@ from prompt_toolkit.application.current import get_app_session
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.formatted_text import HTML, AnyFormattedText
 from prompt_toolkit.history import DummyHistory
+from prompt_toolkit.input import DummyInput, Input
 from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
 from prompt_toolkit.output import Output
 from prompt_toolkit.output.plain_text import PlainTextOutput
@@ -129,8 +130,11 @@ class InputManager(InterruptHandle):
         output: Optional[Output] = (
             PlainTextOutput(sys.stdout) if self._no_console else None
         )
+        # The default input opens CONIN$, which fails in a detached process.
+        prompt_input: Optional[Input] = DummyInput() if self._no_console else None
         # Ctrl-O belongs only on the chat prompt.
         self._session: PromptSession[str] = PromptSession(
+            input=prompt_input,
             output=output,
             key_bindings=merge_key_bindings(
                 [self._key_bindings, self._build_switcher_bindings()]
@@ -143,12 +147,14 @@ class InputManager(InterruptHandle):
             ),
         )
         self._secret_session: PromptSession[str] = PromptSession(
+            input=prompt_input,
             output=output,
             key_bindings=self._key_bindings,
             style=Style.from_dict({"validation-toolbar": "noinherit fg:ansigray"}),
             history=DummyHistory(),
         )
         self._setup_session: PromptSession[str] = PromptSession(
+            input=prompt_input,
             output=output,
             key_bindings=self._key_bindings,
             style=Style.from_dict({"validation-toolbar": "noinherit fg:ansigray"}),
@@ -156,6 +162,7 @@ class InputManager(InterruptHandle):
         )
         # One-off answers should not enter chat history.
         self._transient_session: PromptSession[str] = PromptSession(
+            input=prompt_input,
             output=output,
             key_bindings=self._key_bindings,
             style=Style.from_dict({"validation-toolbar": "noinherit fg:ansigray"}),
