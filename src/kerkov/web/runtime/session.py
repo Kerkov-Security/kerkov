@@ -107,7 +107,10 @@ from kerkov.web.runtime.engagements import WebEngagements
 from kerkov.web.runtime.events import CommandReplyBus, WebEventBus, WorkflowEventBus
 from kerkov.web.runtime.inventory import WebInventory
 from kerkov.web.runtime.lab_controls import LabControls
-from kerkov.web.runtime.local_browser import run_browser_command
+from kerkov.web.runtime.local_browser import (
+    LOCAL_BROWSER_CLOSE_WARNING,
+    run_browser_command,
+)
 from kerkov.web.runtime.mcp import (
     apply_tool_changes,
     expand_prompt_command,
@@ -495,10 +498,14 @@ class WebKerkovSession:
 
     async def disconnect_local_browser(self) -> bool:
         """Withdraw the local browser and its tools; the operator's tabs stay open."""
-        if not await self.local_browser.disconnect():
-            return False
-        self.register_mcp_tools()
-        return True
+        withdrawn = True
+        try:
+            withdrawn = await self.local_browser.disconnect()
+        finally:
+            # A failed shutdown has already dropped the connection.
+            if withdrawn:
+                self.register_mcp_tools()
+        return withdrawn
 
     def _warn_mcp(self, text: str) -> None:
         self.bus.emit("log.warning", {"message": f"MCP: {text}"})
@@ -806,8 +813,12 @@ class WebKerkovSession:
     async def handle_agent_message(self, content: dict[str, Any]) -> None:
         await self.agents.handle(content)
 
-    async def _retire_engagement(self) -> None:
-        """Hide the old inventory immediately, then settle its users and close it."""
+    async def _retire_engagement(self) -> Optional[str]:
+        """Hide the old inventory immediately, then settle its users and close it.
+
+        Returns a warning to show once the caller has finished its reset.
+        """
+        warning = None
         old_kb = self.knowledge_base
         self.knowledge_base = None
         self.findings_ledger = None
@@ -833,12 +844,16 @@ class WebKerkovSession:
             try:
                 # The operator shared these tabs with the engagement being left.
                 await self.disconnect_local_browser()
+            except Exception:
+                logger.exception("Local browser did not shut down cleanly")
+                warning = LOCAL_BROWSER_CLOSE_WARNING
             finally:
                 try:
                     await self.browser.close(reopen=not self._closed)
                 finally:
                     if old_kb is not None:
                         old_kb.close()
+        return warning
 
     def close(self) -> None:
         self._closed = True
@@ -882,12 +897,14 @@ class WebKerkovSession:
     ) -> bool:
         command = web_command(message)
         if command == "clear":
-            await self._retire_engagement()
+            warning = await self._retire_engagement()
             self.approval_strategy.clear_session_rules()
             self.conversation_history = []
             self.token_tracker.reset()
             self.workspace_path = None
             bus.emit("session.cleared", {})
+            if warning:
+                bus.emit("log.warning", {"message": warning})
             return True
 
         if command == "mode_info":

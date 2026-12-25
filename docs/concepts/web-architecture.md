@@ -494,7 +494,9 @@ action owns the lock. Other temporary errors and timeouts retain the last previe
 with a status message. Session closure and context changes clear it.
 
 Engagement retirement cancels in-flight MCP calls but keeps MCP connections. It
-disconnects the local browser, whose tabs were shared for the old engagement.
+disconnects the local browser, whose tabs were shared for the old engagement. If
+its server does not shut down cleanly, the `/clear` or resume still completes and
+a `log.warning` follows.
 It emits `browser.reset` before settling agents, drains the
 preview/action lock, and closes all browser resources before opening the next
 engagement. Cleanup runs even if agent reset fails or is cancelled, and the old
