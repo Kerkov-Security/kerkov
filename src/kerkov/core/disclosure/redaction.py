@@ -1,0 +1,108 @@
+"""Mask sensitive draft text before any preview, excerpt or file write."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from bisect import bisect_right
+from dataclasses import dataclass, field
+from urllib.parse import quote, quote_plus
+
+from kerkov.core.knowledge_base import FindingsLedger, LedgerEntry, LedgerSection
+
+_PRIVATE_KEY = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----", re.I)
+_KEY_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----", re.I)
+_ASSIGNMENT = r"""[\\'"\s]*(?:[:=]|\bis\b)"""
+_PATTERNS = {
+    "authorization": re.compile(rf"\bauthorization\b{_ASSIGNMENT}|\bbearer\s+\S", re.I),
+    "cookie": re.compile(rf"\bcookie\b{_ASSIGNMENT}", re.I),
+    "secret field": re.compile(
+        r"(?:password|passwd|secret|api[-_ ]?key|access[-_ ]?key|token)" + _ASSIGNMENT,
+        re.I,
+    ),
+    "token": re.compile(
+        r"\b(?:sk-|hf_|gh[pousr]_|github_pat_|AKIA)[\w-]{8,}"
+        r"|\beyJ[\w-]+\.[\w-]+\.[\w-]+"
+    ),
+    "URL credentials": re.compile(r"://[^\s/@]+@"),
+}
+
+
+@dataclass(frozen=True)
+class RedactedDraft:
+    """Draft and review checklist, with no copies of matched values."""
+
+    text: str = field(repr=False)
+    masked: tuple[str, ...]
+
+
+async def redact_draft(text: str, ledger: FindingsLedger) -> RedactedDraft:
+    """Read the full tree's credentials, propagating failures to block export."""
+    rows = await ledger.list(section=LedgerSection.CREDENTIALS)
+    return await asyncio.to_thread(_redact, text, rows)
+
+
+def _values(rows: list[LedgerEntry]) -> set[str]:
+    values = set()
+    for row in rows:
+        for key in ("secret", "password"):
+            value = row.entry.get(key)
+            if value is None or value == "":
+                continue
+            if not isinstance(value, str):
+                raise ValueError("Cannot redact a non-text ledger credential.")
+            normalized = value.replace("\r\n", "\n")
+            values.update(
+                (
+                    value,
+                    normalized,
+                    normalized.replace("\n", "\r\n"),
+                    json.dumps(value)[1:-1],
+                    json.dumps(value, ensure_ascii=False)[1:-1],
+                    quote(value, safe=""),
+                    quote_plus(value),
+                )
+            )
+    return values
+
+
+def _redact(text: str, rows: list[LedgerEntry]) -> RedactedDraft:
+    lines = text.splitlines(keepends=True)
+    starts = []
+    masked = set()
+    private_key = continuation = False
+    offset = 0
+    # Mark original lines first. Replacing a short secret can hide the start
+    # of another value, a sensitive header, or the end of a key block.
+    hidden = set()
+    for index, line in enumerate(lines):
+        starts.append(offset)
+        offset += len(line)
+        if _PRIVATE_KEY.search(line):
+            private_key = True
+            masked.add("private key")
+        continuation = continuation and line.startswith((" ", "\t"))
+        if private_key or continuation:
+            hidden.add(index)
+        if private_key and _KEY_END.search(line):
+            private_key = False
+        for name, pattern in _PATTERNS.items():
+            if pattern.search(line):
+                masked.add(name)
+                hidden.add(index)
+                continuation = True
+
+    for value in _values(rows):
+        start = text.find(value)
+        while start >= 0:
+            first = bisect_right(starts, start) - 1
+            end = bisect_right(starts, start + len(value) - 1)
+            hidden.update(range(first, end))
+            masked.add("ledger credential")
+            start = text.find(value, start + 1)
+
+    for index in hidden:
+        line = lines[index]
+        lines[index] = "[redacted]" + line[len(line.rstrip("\r\n")) :]
+    return RedactedDraft("".join(lines), tuple(sorted(masked)))

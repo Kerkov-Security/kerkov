@@ -361,6 +361,21 @@ Kerkov is pointed at, not the ledger. The `ledger` allow rule is auto-approved i
 the two must be kept in step, because `default_approvals_source` falls back to the
 packaged copy outside a source checkout.
 
+## Redacting a disclosure draft
+
+The internal `redact_draft(text, ledger)` helper in
+`src/kerkov/core/disclosure/redaction.py` takes a complete draft in memory.
+Call it **before** taking excerpts or writing files. It reads every credential
+in the tree, even entries omitted from the model's ledger block. A failed
+read or a malformed credential stops the operation.
+
+The returned `text` replaces entire lines containing ledger secrets or
+passwords, common token formats, authorization headers, cookies, URL credentials
+and private key blocks. The `masked` tuple lists categories for review.
+Check the result by hand for unfamiliar encodings and identifying details.
+The helper leaves stored evidence unchanged. It has no submission path and
+does not automatically filter conversation history or other exports.
+
 ## Related
 
 - [`ledger`](../reference/tools/ledger.md) — the tool, its operations, and the

@@ -1,0 +1,142 @@
+"""Drafts must never include a copy of what the redaction pass removed."""
+
+import asyncio
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock
+from urllib.parse import quote, quote_plus
+
+import pytest
+
+from kerkov.core.disclosure.redaction import RedactedDraft, redact_draft
+from kerkov.core.knowledge_base import (
+    EngagementKnowledgeBase,
+    FindingsLedger,
+    LedgerEntry,
+    LedgerSection,
+)
+
+
+def test_all_tree_credentials_are_masked_before_excerpting(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        kb = EngagementKnowledgeBase("root", tmp_path)
+        ledger = FindingsLedger(kb, max_injected_bytes=1)
+        value = 'café "note"/+'
+        try:
+            await ledger.add(
+                LedgerSection.CREDENTIALS,
+                {
+                    "username": "first",
+                    "source": "fixture",
+                    "secret": "xy",
+                    "password": value,
+                },
+                engagement_id="root",
+            )
+            await ledger.add(
+                LedgerSection.CREDENTIALS,
+                {"username": "second", "source": "fixture", "password": "xy\nnext"},
+                engagement_id="child",
+            )
+            before = await ledger.list()
+            text = "\n".join(
+                [
+                    "# Unverified",
+                    "before xy",
+                    "next after",
+                    value,
+                    json.dumps(value),
+                    json.dumps(value, ensure_ascii=False),
+                    quote(value, safe=""),
+                    quote_plus(value),
+                    "end",
+                ]
+            )
+            draft = await redact_draft(text, ledger)
+            assert draft.text == "# Unverified\n" + "[redacted]\n" * 7 + "end"
+            assert draft.masked == ("ledger credential",)
+            assert value not in repr(draft)
+            windows = await redact_draft("xy\r\nnext", ledger)
+            assert windows.text == "[redacted]\r\n[redacted]"
+            assert await ledger.list() == before
+        finally:
+            kb.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "line, category",
+    [
+        ("aUtHoRiZaTiOn: Basic opaque", "authorization"),
+        ("Proxy-Authorization: Digest opaque", "authorization"),
+        ("Bearer opaque", "authorization"),
+        ("Cookie: first=one; second=two", "cookie"),
+        ("Set-Cookie: id=opaque; Path=/", "cookie"),
+        ('{"access_token": "opaque"}', "secret field"),
+        ("https://example.invalid/?api_key=opaque", "secret field"),
+        ("X-API-Key: opaque", "secret field"),
+        ("The password is opaque", "secret field"),
+        ('{"password":"opaque"}', "secret field"),
+        ("https://user:opaque@example.invalid/", "URL credentials"),
+        ("ghp_0123456789abcdef", "token"),
+        ("sk-proj-0123456789abcdef", "token"),
+        ("eyJhbGciOiJub25lIn0.e30.signature", "token"),
+    ],
+)
+def test_masks_whole_lines_and_reports_only_categories(
+    line: str, category: str
+) -> None:
+    ledger = AsyncMock(spec=FindingsLedger)
+    ledger.list.return_value = []
+    draft = asyncio.run(redact_draft(f"intro\r\n{line}\r\nend", ledger))
+    ledger.list.assert_awaited_once_with(section=LedgerSection.CREDENTIALS)
+    assert draft == RedactedDraft("intro\r\n[redacted]\r\nend", (category,))
+
+
+def test_masks_folded_headers_and_complete_or_truncated_key_blocks() -> None:
+    ledger = AsyncMock(spec=FindingsLedger)
+    ledger.list.return_value = []
+    text = (
+        "Authorization: Digest\n  part two\n\tpart three\n"
+        "safe\n-----BEGIN OPENSSH PRIVATE KEY-----\nbody\n"
+        "-----END OPENSSH PRIVATE KEY-----\n"
+        "also safe\n-----BEGIN PRIVATE KEY-----\ntruncated"
+    )
+    draft = asyncio.run(redact_draft(text, ledger))
+    assert draft.masked == ("authorization", "private key")
+    assert draft.text == (
+        "[redacted]\n" * 3
+        + "safe\n"
+        + "[redacted]\n" * 3
+        + "also safe\n[redacted]\n[redacted]"
+    )
+
+
+def test_preserves_ordinary_text_and_handles_an_empty_ledger() -> None:
+    ledger = AsyncMock(spec=FindingsLedger)
+    ledger.list.return_value = []
+    for text in (
+        "",
+        "## Notes\r\nThe café receipt was missing.\n",
+        "Request reviewed.",
+    ):
+        assert asyncio.run(redact_draft(text, ledger)) == RedactedDraft(text, ())
+
+
+def test_ledger_errors_block_the_draft() -> None:
+    ledger = AsyncMock(spec=FindingsLedger)
+    ledger.list.side_effect = OSError("missing database")
+    with pytest.raises(OSError):
+        asyncio.run(redact_draft("unsafe", ledger))
+    ledger.list.side_effect = None
+    ledger.list.return_value = [
+        LedgerEntry(
+            section=LedgerSection.CREDENTIALS,
+            engagement_id="root",
+            entry={"secret": ["unsafe"]},
+        )
+    ]
+    with pytest.raises(ValueError, match="non-text") as error:
+        asyncio.run(redact_draft("unsafe", ledger))
+    assert "unsafe" not in str(error.value)
