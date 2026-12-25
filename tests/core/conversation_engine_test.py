@@ -1279,6 +1279,25 @@ class ConsoleSinkTokenUsageTest(unittest.TestCase):
         self.assertIn("Turn: 200 in, 20 out", output)
         self.assertNotIn("cached", output)
 
+    def test_a_call_without_a_prompt_count_hides_the_cache_share(self):
+        output = self._render_turn(
+            (_create_usage(10, 3, 9), None), (_create_usage(0, 3, 5), None)
+        )
+
+        self.assertIn("Turn: 10 in (partial), 6 out\n", output)
+        self.assertNotIn("cached", output)
+
+    def test_a_call_without_usage_hides_the_cache_share(self):
+        output = self._render_turn((_create_usage(10, 3, 9), None), None)
+
+        self.assertIn("Turn: 10 in, 3 out (partial)\n", output)
+        self.assertNotIn("cached", output)
+
+    def test_an_input_total_nobody_reported_is_unknown_not_zero(self):
+        output = self._render_turn((_create_usage(0, 3, 5), None))
+
+        self.assertIn("Turn: unknown in, 3 out\n", output)
+
     def test_an_interrupted_turn_still_prints_its_usage(self):
         console = Console(file=io.StringIO(), width=200, color_system=None)
         tool = _EchoTool()

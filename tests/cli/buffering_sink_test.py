@@ -3,13 +3,13 @@
 import contextlib
 import io
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from rich.console import Console
 
 from kerkov.cli.buffering_sink import BufferingSink
 from kerkov.context.token_tracker import TokenSnapshot
-from kerkov.core.conversation_engine import ConsoleSink, OutputSink
+from kerkov.core.conversation_engine import ConsoleSink, OutputSink, TurnTimer
 from kerkov.models.basic_models import TokenUsage
 from kerkov.tools.base_tool import ToolResult
 
@@ -18,6 +18,7 @@ def _create_mock_inner() -> MagicMock:
     inner = MagicMock(spec=ConsoleSink)
     inner.status.return_value = contextlib.nullcontext()
     inner.suspend_status.return_value = contextlib.nullcontext()
+    inner.turn_summary.return_value = "↩ 5s"
     return inner
 
 
@@ -49,7 +50,7 @@ def _emit_every_buffered_call(sink: BufferingSink) -> list:
         ("tool_failed", ("exec", failure)),
         ("cache_miss", (4096,)),
         ("final", ("done",)),
-        ("end_turn", ()),
+        ("print_turn_summary", ("↩ 5s",)),
     ]
 
 
@@ -84,6 +85,7 @@ class BufferingSinkTest(unittest.TestCase):
     def test_flush_replays_every_call_in_order(self):
         self.sink.start_buffering()
         expected = _emit_every_buffered_call(self.sink)
+        self.inner.reset_mock()
 
         self.sink.flush()
 
@@ -194,6 +196,29 @@ class BufferingSinkRenderingTest(unittest.TestCase):
         sink.flush()
 
         self.assertIn("Context: 105 · Turn: 400 in, 20 out\n", self.buffer.getvalue())
+
+    def test_each_buffered_turn_keeps_its_own_totals_and_time(self):
+        self.sink.start_buffering()
+        for prompt, elapsed in ((10, 5.0), (100, 65.0)):
+            self.sink.start_turn()
+            self.sink.iteration_start(1)
+            self.sink.token_usage(
+                TokenUsage(
+                    prompt_tokens=prompt, completion_tokens=1, total_tokens=prompt + 1
+                )
+            )
+            with patch.object(TurnTimer, "elapsed", return_value=elapsed):
+                self.sink.end_turn()
+
+        self.sink.flush()
+
+        self.assertEqual(
+            self.buffer.getvalue().splitlines(),
+            [
+                "↩ 5s · Context: 11 · Turn: 10 in, 1 out",
+                "↩ 1m5s · Context: 101 · Turn: 100 in, 1 out",
+            ],
+        )
 
     def test_buffered_master_output_lands_only_after_the_flush(self):
         self.sink.start_buffering()

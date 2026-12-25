@@ -277,8 +277,9 @@ The terminal CLI prints one line when a turn ends or is interrupted, for example
 `↩ 3m50s · Context: 40,437 · Turn: 1,480,000 in (97% cached), 6,200 out`.
 **Turn** adds up the model calls in that turn. Each call re-sends the
 conversation, so a turn with many tool calls shows far more input than the
-context holds. `(partial)` means a call was interrupted or did not report its
-usage. Compaction summaries count towards the session total, not the turn. Use
+context holds. `(partial)` at the end means a call was interrupted or did not
+report its usage. After the input count, it means a call did not report its
+input. Compaction summaries count towards the session total, not the turn. Use
 `/usage` for the session total.
 
 **Session total (main only)** adds up the tokens processed by every call in
@@ -299,8 +300,8 @@ an unchanged start of the prompt from their cache, which bills those tokens at
 a fraction of the input price and returns the first token sooner. It changes
 cost and speed, not what the model sees or how large the context is.
 
-The CLI's end-of-turn line shows the cached share of the turn's input when the
-provider reports it for every call. The web console shows it as **Cached** under
+The CLI's end-of-turn line shows the cached share of the turn's input when
+every call reports both its input size and its cache reads. The web console shows it as **Cached** under
 **Session context**. If the provider reports cache reads without a positive
 prompt size, the web console shows the count alone.
 An update with only session totals leaves the last cache reading in place.

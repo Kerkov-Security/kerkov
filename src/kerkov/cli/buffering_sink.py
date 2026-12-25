@@ -107,7 +107,8 @@ class BufferingSink(OutputSink):
 
     def end_turn(self) -> None:
         if self._buffering:
-            self._record("end_turn")
+            # Another turn can start before the flush and reset these totals.
+            self._record("print_turn_summary", self._inner.turn_summary())
             return
         self._inner.end_turn()
 

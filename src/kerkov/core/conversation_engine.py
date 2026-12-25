@@ -399,15 +399,26 @@ class _TurnUsage:
             return None
         if not self._measured:
             return f"{self._context} · Turn: unknown"
-        prompt = sum(usage.prompt_tokens for usage in self._measured)
         completion = sum(usage.completion_tokens for usage in self._measured)
-        line = f"{self._context} · Turn: {prompt:,} in{self._cache_share(prompt)}, "
-        line += f"{completion:,} out"
+        line = f"{self._context} · Turn: {self._describe_input()}, {completion:,} out"
         # An interrupted or failed call reports nothing but may still be billed.
-        return line if len(self._measured) >= self._started else f"{line} (partial)"
+        return line if self._every_call_measured() else f"{line} (partial)"
+
+    def _every_call_measured(self) -> bool:
+        return len(self._measured) >= self._started
+
+    def _describe_input(self) -> str:
+        prompt = sum(usage.prompt_tokens for usage in self._measured)
+        if not prompt:
+            return "unknown in"
+        if not all(usage.prompt_tokens for usage in self._measured):
+            return f"{prompt:,} in (partial)"
+        return f"{prompt:,} in{self._cache_share(prompt)}"
 
     def _cache_share(self, prompt: int) -> str:
-        if not prompt or not all(usage.cache_reported for usage in self._measured):
+        if not self._every_call_measured() or not all(
+            usage.cache_reported for usage in self._measured
+        ):
             return ""
         cached = sum(usage.cache_read_tokens for usage in self._measured)
         return f" ({cached * 100 // prompt}% cached)"
@@ -619,13 +630,20 @@ class ConsoleSink(OutputSink):
         self._turn_usage.call_started()
 
     def end_turn(self) -> None:
+        self.print_turn_summary(self.turn_summary())
+
+    def turn_summary(self) -> str:
+        """The current turn's closing line, or an empty string if it has none."""
         elapsed = self._timer.elapsed()
         parts = [_format_seconds(elapsed)] if elapsed >= 1.0 else []
         usage = self._turn_usage.describe()
         if usage:
             parts.append(usage)
-        if parts:
-            self._console.print(Text(f"↩ {' · '.join(parts)}", style="dim"))
+        return f"↩ {' · '.join(parts)}" if parts else ""
+
+    def print_turn_summary(self, summary: str) -> None:
+        if summary:
+            self._console.print(Text(summary, style="dim"))
 
     # tool_pending_approval intentionally prints nothing: the hook fires for
     # every tool call, including ones auto-approved by rule, and any notice
