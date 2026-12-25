@@ -13,6 +13,7 @@ from kerkov.core.compliance.scap_catalog import scap_catalog
 from kerkov.core.session.approval_mode_manager import APPROVAL_MODE_DESCRIPTIONS
 from kerkov.core.session.modes import BLUE_MODE, PURPLE_MODE, RED_MODE
 from kerkov.core.vulnhub import PROGRESS as LAB_PROGRESS
+from kerkov.core.workflows.registry import WORKFLOW_DEFINITIONS
 from kerkov.models.reasoning_effort import REASONING_EFFORT_DESCRIPTIONS
 
 
@@ -27,6 +28,7 @@ def dashboard(request: HttpRequest) -> HttpResponse:
             "modes": modes,
             "lab_progress": LAB_PROGRESS,
             "default_mode": PURPLE_MODE,
+            "workflows": {item.name: item for item in WORKFLOW_DEFINITIONS},
             "compliance_baselines": builtin_baselines(),
             "compliance_projects": [*profile_catalog(), *scap_catalog()],
             "compliance_fixes": community_fix_catalog(),
