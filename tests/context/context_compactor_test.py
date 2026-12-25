@@ -10,7 +10,7 @@ from anthropic.types import ToolUseBlock
 
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.token_tracker import TokenTracker
-from kerkov.core.tool_output import TOOL_OUTPUT_MARKER
+from kerkov.core.tool_output import TOOL_OUTPUT_MARKER, deduplicate_history_metadata
 from kerkov.models.basic_models import Message
 
 
@@ -689,6 +689,29 @@ class ArtifactIndexTest(unittest.TestCase):
 
         self.assertIn("artifact#9", result[1].content)
         self.assertIn("artifact#11", result[1].content)
+
+    def test_report_evidence_survives_body_eviction_and_summary(self):
+        compactor = _make_compactor(_tracker_at(900))
+        report = {"findings": "See artifact#7", "next_steps": "x" * 1300}
+        body = (
+            f"### Notes\nFINDINGS:\nSee artifact#7\nNEXT STEPS:\n{report['next_steps']}"
+        )
+        metadata = deduplicate_history_metadata(
+            "agent_wait", {"reports": [report]}, body
+        )
+        self.assertNotIn("next_steps", metadata["reports"][0])
+        message = _formatted_tool_message(
+            body, artifact_ref=8, header=f"Metadata: {metadata}"
+        )
+
+        result = _run(
+            compactor.compact(
+                self._history_with(message), AsyncMock(return_value="summary")
+            )
+        )
+
+        self.assertIn("artifact#7", result[1].content)
+        self.assertIn("artifact#8", result[1].content)
 
     def test_collects_handles_written_inline_as_well_as_stamped(self):
         compactor = _make_compactor(_tracker_at(0))

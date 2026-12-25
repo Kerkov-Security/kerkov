@@ -2504,6 +2504,134 @@ class KnowledgeBaseIngestionTest(unittest.TestCase):
 
         self.assertNotIn("artifact#", session.history[1].content)
 
+    def test_only_history_drops_a_json_copy_including_on_failure(self):
+        original = ToolResult(
+            success=False,
+            output='{"message": "café unavailable"}',
+            error="HTTP 503",
+            metadata={
+                "status": 503,
+                "headers": {"retry-after": "15"},
+                "redirects": ["earlier"],
+                "session": "sample",
+                "parsed": {"message": "café unavailable"},
+            },
+        )
+        tool = _ParsedJsonTool()
+        tool.execute = AsyncMock(return_value=original)
+        provider = _make_provider(
+            [_tool_response("http", {}), LLMResponse(content="ok", model="test")]
+        )
+        provider.model = "test"
+        session = self._session(provider, [tool])
+        session.output.tool_failed = MagicMock()
+        session.terminate_after_tool = MagicMock(return_value=False)
+        store = EngagementStore(store_dir=self.tmpdir)
+        eid = store.start_engagement(
+            mode="purple", model="test", verbosity="standard", approval_mode="normal"
+        )
+        session.engagement_store = store
+        legacy = Message(
+            role="tool", content=format_tool_result("http", original), call_id="old"
+        )
+        store.append_message(legacy)
+
+        _run(ConversationEngine().run_loop(session))
+
+        message = session.history[1]
+        self.assertFalse(formatted_tool_result_success(message.content))
+        self.assertIn("HTTP 503", message.content)
+        self.assertNotIn("'parsed'", message.content)
+        self.assertEqual(message.content.count("café unavailable"), 1)
+        for value in ("retry-after", "earlier", "sample", "'status': 503"):
+            self.assertIn(value, message.content)
+        self.assertEqual(
+            provider.complete.await_args.kwargs["messages"][1].content,
+            message.content,
+        )
+        self.assertIs(session.output.tool_failed.call_args.args[1], original)
+        self.assertIs(session.terminate_after_tool.call_args.args[1], original)
+        self.assertEqual(original.metadata["parsed"], {"message": "café unavailable"})
+
+        path = self.tmpdir / f"{eid}.jsonl"
+        before = path.read_bytes()
+        loaded = EngagementStore(store_dir=self.tmpdir).load_engagement(eid)
+        self.assertEqual(path.read_bytes(), before)
+        old, new = [m for m in loaded.messages if m.role == "tool"]
+        self.assertEqual(old.content, legacy.content)
+        self.assertIn("'parsed'", old.content)
+        self.assertEqual(new.content, message.content)
+        self.assertEqual(
+            _run(self.kb.get_artifact(new.artifact_ref)).body, original.output
+        )
+        tool.execute.assert_awaited_once()
+
+    def test_report_copy_survives_if_eviction_could_lose_the_only_body(self):
+        engine = ConversationEngine()
+        compactor = _over_threshold_compactor()
+        failed = MagicMock(add_artifact=AsyncMock(side_effect=OSError("disk full")))
+        for kb in (None, failed, self.kb):
+            for delta in (-1, 0, 1):
+                with self.subTest(kb=kb, delta=delta):
+                    size = compactor.EVICT_TOOL_RESULT_MIN_BYTES + delta
+                    prefix = "### Notes\nFINDINGS:\n"
+                    findings = "é" * 400 + "important fact"
+                    findings += "x" * (size - len((prefix + findings).encode()))
+                    result = ToolResult(
+                        success=True,
+                        output=prefix + findings,
+                        metadata={
+                            "reports": [{"findings": findings, "status": "completed"}]
+                        },
+                    )
+                    session = self._session(_make_provider([]), [])
+                    session.knowledge_base = kb
+                    history, ref = _run(
+                        engine._ingest_and_clip(
+                            session, _tool_call("agent_wait", {}), result
+                        )
+                    )
+                    message = Message(
+                        role="tool",
+                        call_id="c1",
+                        content=format_tool_result("agent_wait", history),
+                        artifact_ref=ref,
+                    )
+                    self.assertEqual(
+                        "findings" in history.metadata["reports"][0],
+                        delta >= 0 and kb is not self.kb,
+                    )
+                    evicted, _ = compactor.evict_tool_results([message])
+                    if ref is None:
+                        self.assertIn("important fact", evicted[0].content)
+                    else:
+                        self.assertEqual(
+                            _run(self.kb.get_artifact(ref)).body, result.output
+                        )
+
+    def test_original_footprint_still_controls_both_clip_limits(self):
+        engine = ConversationEngine()
+        result = ToolResult(success=True, output='"é"', metadata={"parsed": "é"})
+        size = len(result.output) + len(repr(result.metadata))
+        byte_size = history_footprint_bytes(result)
+        for chars, threshold in (
+            (size, byte_size),
+            (size - 1, byte_size),
+            (size, byte_size - 1),
+        ):
+            with self.subTest(chars=chars, threshold=threshold):
+                session = self._session(_make_provider([]), [], threshold=threshold)
+                session.tool_output_max_chars = chars
+                history, ref = _run(
+                    engine._ingest_and_clip(session, _tool_call("http", {}), result)
+                )
+                self.assertEqual(
+                    "parsed" in history.metadata, chars < size or threshold < byte_size
+                )
+                self.assertEqual(
+                    f"artifact#{ref}" in history.output, threshold < byte_size
+                )
+
     def test_bulky_metadata_is_clipped_out_of_history_too(self):
         # HTTPTool parks a parsed copy of the body in metadata, and
         # format_tool_result renders metadata into history — so clipping the
