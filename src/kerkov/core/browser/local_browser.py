@@ -114,6 +114,7 @@ class LocalBrowser:
         self._find_profiles = find_profiles
         self._find_command = find_command or find_npx
         self._connection: Optional[McpConnection] = None
+        self._attempt: Optional[asyncio.Task[None]] = None
         self._profile: Optional[BrowserProfile] = None
         self._tools: List[LocalBrowserTool] = []
         self._tabs: Tuple[str, ...] = ()
@@ -134,13 +135,40 @@ class LocalBrowser:
     async def connect(
         self, browser: Optional[str] = None, profile: Optional[str] = None
     ) -> LocalBrowserStatus:
-        """Start the server and wait for the operator to approve in the browser."""
-        if self._connection is not None:
-            if self._connection.state is not ConnectionState.FAILED:
-                raise LocalBrowserError(
-                    "The local browser is already connected. Run `/browser off` first."
-                )
+        """Start the server and wait for the operator to approve in the browser.
+
+        Only one attempt runs at a time; `disconnect()` ends a waiting one.
+        """
+        if self._attempt is not None:
+            raise LocalBrowserError(
+                "The local browser is already connecting. Approve or stop that first."
+            )
+        if (
+            self._connection is not None
+            and self._connection.state is not ConnectionState.FAILED
+        ):
+            raise LocalBrowserError(
+                "The local browser is already connected. Run `/browser off` first."
+            )
+        # A task of its own, so `disconnect()` can end it without cancelling us.
+        attempt = asyncio.create_task(
+            self._connect(browser, profile), name="local-browser-connect"
+        )
+        self._attempt = attempt
+        attempt.add_done_callback(self._attempt_finished)
+        try:
+            await asyncio.wait({attempt})
+        except asyncio.CancelledError:
             await self.disconnect()
+            raise
+        if not attempt.cancelled():
+            attempt.result()
+        if not self.connected:
+            raise LocalBrowserError("The local browser was stopped while connecting.")
+        return self.status()
+
+    async def _connect(self, browser: Optional[str], profile: Optional[str]) -> None:
+        await self._close_connection()
         chosen = choose_profile(
             await asyncio.to_thread(self._find_profiles), browser, profile
         )
@@ -164,14 +192,35 @@ class LocalBrowser:
                 discovered, caller=self._call, timeout_seconds=TOOL_TIMEOUT_SECONDS
             )
         except BaseException:
-            await self.disconnect()
+            await self._close_connection()
             raise
         self._profile, self._tools = chosen, tools
         logger.info("Local browser connected: %s", BROWSER_LABELS[chosen.channel])
-        return self.status()
 
     async def disconnect(self) -> bool:
-        """Stop the server; the operator's tabs stay open. False if not connected."""
+        """Stop the server or a pending `connect()`; the operator's tabs stay open.
+
+        False if there was nothing to stop.
+        """
+        stopped = await self._stop_attempt()
+        return await self._close_connection() or stopped
+
+    def _attempt_finished(self, attempt: asyncio.Task[None]) -> None:
+        self._attempt = None
+        if not attempt.cancelled():
+            attempt.exception()  # Retrieved here in case `connect()` was cancelled.
+
+    async def _stop_attempt(self) -> bool:
+        attempt = self._attempt
+        if attempt is None or attempt.done():
+            return False
+        # A second cancel would interrupt the attempt's own cleanup.
+        if not attempt.cancelling():
+            attempt.cancel()
+        await asyncio.wait({attempt})
+        return True
+
+    async def _close_connection(self) -> bool:
         connection, self._connection = self._connection, None
         self._tools, self._tabs, self._profile = [], (), None
         if connection is None:

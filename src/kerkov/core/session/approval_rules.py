@@ -37,7 +37,11 @@ from typing import (
 import yaml
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from kerkov.core.approval_scope import exact_pattern, split_approval_url
+from kerkov.core.approval_scope import (
+    exact_pattern,
+    has_plain_authority,
+    split_approval_url,
+)
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.run_workspace import get_current_workspace, resolve_file_path
 from kerkov.core.session.approval_mode_manager import ApprovalMode
@@ -208,6 +212,12 @@ def _rule_matches(rule: ApprovalRule, tool_name: str, params: Dict[str, Any]) ->
                     pass
             elif tool_name == "http" and field == "url":
                 candidates = [split_approval_url(str(value)).geturl()]
+            elif tool_name == "local_browser_navigate" and field == "url":
+                candidates = [split_approval_url(str(value)).geturl()]
+                # The normalized form hides a sign-in, or a host the browser
+                # would read differently; neither was part of the saved grant.
+                if rule.action == "allow" and not has_plain_authority(str(value)):
+                    candidates = []
         except (OSError, RuntimeError, ValueError):
             candidates = []
         # Existing denies may refer to a symlink spelling or URL userinfo.
