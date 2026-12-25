@@ -216,11 +216,12 @@ The TUI targets PowerShell 5.1 and 7 in both Windows Terminal and the
 classic console window. Checking both hosts is part of leaving experimental
 status; report anything that renders or responds wrongly in either.
 
-Without bracketed paste, the classic console can send each pasted line
-break as a separate `enter` keypress. This can submit the first line before
-you finish pasting. Use [`/prompt`](#composing-long-messages) to paste
-multiline text into an editor or send a saved file. When typing directly
-in the prompt, use `ctrl+j` between lines.
+When the classic console handles a paste itself (for example, on right-click)
+without bracketed paste, it can send each line break as an `enter` keypress
+and submit the first line early. If `ctrl+v` reaches Kerkov directly, the
+prompt inserts all lines together. If you're unsure which handles the paste,
+use [`/prompt`](#composing-long-messages) to paste into an editor or send a
+saved file. When typing directly in the prompt, use `ctrl+j` between lines.
 
 ## Composing long messages
 
