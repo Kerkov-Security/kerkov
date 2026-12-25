@@ -46,9 +46,9 @@ class TurnCompletion:
     # A check was answered without a tool call; asking again would only repeat it.
     checked_since_tools: bool = False
     asked_for_reply: bool = False
-    # The operator denied or interrupted a call, so they are steering this turn.
+    # The operator or their deny rule refused a call, or the operator interrupted
+    # one. Later permitted calls do not clear it: no check may push past a refusal.
     operator_intervened: bool = False
-    last_batch_denied: bool = False
 
 
 def looks_like_deferred_execution(content: str) -> bool:

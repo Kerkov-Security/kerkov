@@ -1086,7 +1086,6 @@ class ConversationEngine:
             and state.status is None
             and not response.output_limit_reached
             and not state.operator_intervened
-            and not state.last_batch_denied
             and not state.checked_since_tools
             and state.checks < MAX_COMPLETION_CHECKS
             and not (session.awaiting_agents is not None and session.awaiting_agents())
@@ -1285,7 +1284,6 @@ class ConversationEngine:
         completion.status = None
         completion.used_tools = True
         completion.checked_since_tools = False
-        completion.last_batch_denied = False
         denied = False
         interrupted = False
         stopped = False
@@ -1356,7 +1354,7 @@ class ConversationEngine:
                         # operator's view of the rest of the batch, which
                         # still goes through approval call by call.
                         denial_msg = RULE_DENIAL_MESSAGE
-                        completion.last_batch_denied = True
+                        completion.operator_intervened = True
                     else:
                         denial_msg = "User denied the tool call."
                         if approval_result.user_message:

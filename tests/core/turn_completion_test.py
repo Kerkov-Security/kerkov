@@ -146,6 +146,20 @@ def test_a_denial_is_never_pushed_past(by_rule):
     assert _calls(session) == 2
 
 
+@pytest.mark.parametrize("by_rule", [True, False])
+def test_a_permitted_batch_does_not_clear_an_earlier_denial(by_rule):
+    denied = ToolApprovalResult(approved=False, denied_by_rule=by_rule)
+    permitted = ToolApprovalResult(approved=True)
+    approval = SimpleNamespace(
+        approve=AsyncMock(side_effect=[denied, permitted]),
+        permits_unprompted=lambda tool, params: False,
+    )
+    session = _run([_echo("a"), _echo("b"), _say(STOPPED)], approval=approval)
+    assert _calls(session) == 3
+    assert session.output.finals == [STOPPED]
+    assert session.completion.checks == 0
+
+
 @pytest.mark.parametrize("failure", [RuntimeError("503"), InterruptedByUser()])
 def test_a_failed_or_stopped_check_keeps_the_reply(failure):
     session = _run([_echo(), _say(STOPPED), failure])
