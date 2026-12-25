@@ -23,6 +23,11 @@ from kerkov.core.cancellable_task import (
 )
 from kerkov.web.runtime.events import WebEventBus
 
+LOCAL_BROWSER_CLOSE_WARNING = (
+    "The local browser was disconnected, but its server did not shut down cleanly. "
+    "Check the server logs."
+)
+
 
 async def run_browser_command(
     session: Any, message: str, bus: WebEventBus, interrupt: EventInterrupt
@@ -57,11 +62,16 @@ async def _connect(
             session.local_browser.connect(command.browser, command.profile),
             interrupt.interrupt_requested,
         )
+        if interrupt.interrupt_requested.is_set():
+            # The approval landed before Stop was noticed; Stop still wins.
+            await session.local_browser.disconnect()
+            raise InterruptedByUser()
     except InterruptedByUser:
-        _reply(bus, title, ["Stopped before the connection was approved."], failed=True)
+        _reply(bus, title, ["Stopped before the connection was ready."], failed=True)
         return
     except LocalBrowserError as exc:
-        _reply(bus, title, [str(exc)], failed=True)
+        # Neutral: a repeated request fails while the first connection stays up.
+        _reply(bus, "Connection request failed", [str(exc)], failed=True)
         return
     session.register_mcp_tools()
     lines = [*browser_status_lines(status), BROWSER_CACHE_NOTE]

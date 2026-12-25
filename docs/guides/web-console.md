@@ -202,7 +202,8 @@ can close it. Persistent profile data remains available when reopened.
 `/browser local` connects Kerkov to tabs you choose in your own Chrome or Edge,
 with your sign-ins, for steps such as starting a CTF challenge from its web page.
 It is separate from the **Browser** panel, and the browser must be on the computer
-running Kerkov. **Stop** ends the wait for your approval. `/browser off`, `/clear`,
+running Kerkov. **Stop** ends the wait for your approval, and drops the connection
+if you approved at the same moment. `/browser off`, `/clear`,
 opening another engagement and closing the console all disconnect it. Do not share
 the console's own tab. See [Local browser](../reference/tools/local-browser.md)
 for setup and risks.

@@ -49,10 +49,12 @@ class BrowserMessage(UserMessage):
 
     async def _local(self, cli: "KerkovCLI") -> None:
         if not cli.config.mcp_enabled:
+            cli._record_one_shot_failure()
             cli.console.print(f"[yellow]{BROWSER_NEEDS_MCP}[/yellow]")
             return
         if cli._non_interactive:
             # A one-shot run approves every tool call, and nobody is at the browser.
+            cli._record_one_shot_failure()
             cli.console.print(
                 "[yellow]The local browser needs an interactive session.[/yellow]"
             )
@@ -63,6 +65,10 @@ class BrowserMessage(UserMessage):
                 cli.local_browser.connect(self.command.browser, self.command.profile),
                 cli.input_manager,
             )
+            if cli.input_manager.interrupt_requested.is_set():
+                # The watcher polls, so approval can finish before it sees the key.
+                await cli.local_browser.disconnect()
+                raise InterruptedByUser()
         except InterruptedByUser:
             cli.console.print("[yellow]Cancelled. Nothing is connected.[/yellow]")
             return

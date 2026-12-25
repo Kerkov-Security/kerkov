@@ -356,7 +356,7 @@ class WebEngagements:
             )
             if self._is_closed():
                 return
-            await session._retire_engagement()
+            warning = await session._retire_engagement()
             if self._is_closed():
                 return
             session.engagement_store = store
@@ -399,6 +399,8 @@ class WebEngagements:
                     **self._history(),
                 },
             )
+            if warning:
+                session.bus.emit("log.warning", {"message": warning})
         finally:
             if self._claimed != key and self._owners.get(key) is session:
                 del self._owners[key]

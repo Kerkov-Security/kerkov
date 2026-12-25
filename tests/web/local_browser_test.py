@@ -6,7 +6,7 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -17,6 +17,7 @@ from kerkov.agents.agent_tool import SpawnAgentTool
 from kerkov.core.cancellable_task import EventInterrupt
 from kerkov.web.runtime.session import WebKerkovSession
 from tests.core.browser.local_browser_test import _browser, _FakeClient
+from tests.web.engagement_runtime_test import saved
 from tests.web.stop_transport_test import _consumer
 from tests.web.workflow_commands_test import _RecordingProvider, _session
 
@@ -40,6 +41,19 @@ def _replies(session: WebKerkovSession) -> list[dict[str, Any]]:
         for event in session.bus.drain_nowait()
         if event["type"] == "local_browser.result"
     ]
+
+
+def _fail_shutdown(session: WebKerkovSession) -> None:
+    """The server stops, but closing its connection still reports an error."""
+    connection = session.local_browser._connection
+    assert connection is not None
+    close = connection.close
+
+    async def failing() -> None:
+        await close()
+        raise OSError("stuck")
+
+    connection.close = failing  # type: ignore[method-assign]
 
 
 @pytest.mark.asyncio
@@ -106,6 +120,69 @@ async def test_clearing_the_conversation_disconnects(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_clear_finishes_when_the_browser_fails_to_shut_down(
+    tmp_path: Path,
+) -> None:
+    session, _ = _connectable(tmp_path, _RecordingProvider())
+    session.browser.close = AsyncMock()
+    try:
+        await session.handle_user_message("hello")
+        await session.handle_user_message("/browser local")
+        session.approval_strategy.clear_session_rules = Mock()
+        session.token_tracker.total_tokens = 7
+        assert session.conversation_history
+        _fail_shutdown(session)
+        session.bus.drain_nowait()
+
+        await session.handle_user_message("/clear")
+
+        events = session.bus.drain_nowait()
+        types = [event["type"] for event in events]
+        assert "error" not in types
+        # The page empties the transcript on `session.cleared`.
+        assert types.index("log.warning") > types.index("session.cleared")
+        assert session.conversation_history == []
+        assert session.token_tracker.total_tokens == 0
+        assert session.engagement_store.engagement_id is None
+        session.approval_strategy.clear_session_rules.assert_called_once()
+        session.browser.close.assert_awaited()
+        assert _local(session.tools) == []
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_resume_finishes_when_the_browser_fails_to_shut_down(
+    tmp_path: Path,
+) -> None:
+    session, _ = _connectable(tmp_path, _RecordingProvider())
+    try:
+        await session.handle_user_message("hello")
+        _, ident = saved(session)
+        await session.handle_user_message("/browser local")
+        _fail_shutdown(session)
+        session.bus.drain_nowait()
+
+        await session.handle_engagement_message(
+            {
+                "type": "engagement.resume",
+                "request_id": "r1",
+                "context_id": session.engagements.context_id,
+                "engagement_id": ident,
+            }
+        )
+
+        types = [event["type"] for event in session.bus.drain_nowait()]
+        assert types.index("log.warning") > types.index("engagement.resumed")
+        assert session.engagement_store.engagement_id == ident
+        contents = [str(m.content) for m in session.conversation_history]
+        assert "Inspect localhost" in contents and "hello" not in contents
+        assert _local(session.tools) == []
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
 async def test_closing_the_connection_stops_the_server(tmp_path: Path) -> None:
     session, client = _connectable(tmp_path)
     await session.handle_user_message("/browser local")
@@ -159,6 +236,51 @@ async def test_stop_ends_the_wait_for_approval(tmp_path: Path) -> None:
             await running
         assert _replies(session)[-1]["failed"]
         assert not client.open and _local(session.tools) == []
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_stop_wins_over_an_approval_that_lands_with_it(tmp_path: Path) -> None:
+    session, client = _connectable(tmp_path)
+    client.blocked = asyncio.Event()
+    interrupt = EventInterrupt()
+    try:
+        running = asyncio.create_task(
+            session.handle_user_message("/browser local", interrupt=interrupt)
+        )
+        async with asyncio.timeout(5):
+            while not client.calls:
+                await asyncio.sleep(0)
+            # The approval finishes before the next poll notices the stop.
+            interrupt.interrupt_requested.set()
+            client.blocked.set()
+            await running
+        replies = _replies(session)
+        assert [reply["title"] for reply in replies] == [
+            "Connecting your browser",
+            "Local browser not connected",
+        ]
+        assert not session.local_browser.status().connected
+        assert not client.open and _local(session.tools) == []
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_request_does_not_deny_the_connection(tmp_path: Path) -> None:
+    session, client = _connectable(tmp_path)
+    try:
+        await session.handle_user_message("/browser local")
+        session.bus.drain_nowait()
+
+        await session.handle_user_message("/browser local")
+
+        reply = _replies(session)[-1]
+        assert reply["failed"] and reply["title"] == "Connection request failed"
+        assert "already connected" in reply["detail"]
+        assert session.local_browser.status().connected and client.open
+        assert len(_local(session.tools)) == 8
     finally:
         await session.aclose()
 

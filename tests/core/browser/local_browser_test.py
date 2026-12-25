@@ -57,14 +57,23 @@ class _FakeClient:
         self.calls: List[tuple[str, Dict[str, Any]]] = []
         self.open = False
         self.blocked: Optional[asyncio.Event] = None
+        self.lost = asyncio.Event()
 
     @asynccontextmanager
     async def session(self):
         self.open = True
         try:
-            yield self
+            # As in the SDK, a lost transport cancels the block that holds it.
+            async with asyncio.TaskGroup() as transport:
+                watcher = transport.create_task(self._fail_when_lost())
+                yield self
+                watcher.cancel()
         finally:
             self.open = False
+
+    async def _fail_when_lost(self) -> None:
+        await self.lost.wait()
+        raise ConnectionError("server exited")
 
     async def list_tools(self, **_: Any) -> Any:
         schema = {"type": "object", "properties": {"action": {"type": "string"}}}
@@ -198,6 +207,30 @@ def test_status_tabs_follow_the_model_listing_them(tmp_path: Path) -> None:
         await browser.disconnect()
         stale = await tabs.execute({"action": "list"})
         assert not stale.success and "/browser local" in (stale.error or "")
+
+    asyncio.run(scenario())
+
+
+def test_a_lost_server_is_reported_as_disconnected(tmp_path: Path) -> None:
+    client = _FakeClient()
+    browser = _browser(tmp_path, client)
+
+    async def scenario() -> None:
+        assert (await browser.connect()).connected and browser.connected
+        client.lost.set()
+        async with asyncio.timeout(5):
+            while client.open:
+                await asyncio.sleep(0)
+
+        status = browser.status()
+        assert not status.connected and not browser.connected
+        assert status.detail == "failed: ConnectionError: server exited"
+        assert status.browser == "Chrome, profile Default"
+        assert browser.prompts({"browser"}) == []
+
+        client.lost.clear()
+        assert (await browser.connect()).connected
+        assert await browser.disconnect()
 
     asyncio.run(scenario())
 

@@ -120,7 +120,12 @@ class LocalBrowser:
 
     @property
     def connected(self) -> bool:
-        return bool(self._tools)
+        """Whether the tools can be used now; a lost server counts as disconnected."""
+        return (
+            bool(self._tools)
+            and self._connection is not None
+            and self._connection.state is ConnectionState.CONNECTED
+        )
 
     def tools(self) -> List[LocalBrowserTool]:
         """The tools for the main assistant; never add them to an agent's pool."""
@@ -182,7 +187,7 @@ class LocalBrowser:
         if self._connection is None or self._profile is None:
             return LocalBrowserStatus(connected=False, detail="off")
         return LocalBrowserStatus(
-            connected=True,
+            connected=self.connected,
             detail=self._connection.describe_state(),
             browser=self._profile.label,
             pid=self._connection.pid,
