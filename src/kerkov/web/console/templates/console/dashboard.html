@@ -464,19 +464,27 @@
                   <section class="welcome-state" id="welcome-state" aria-labelledby="welcome-title">
                     {% include "console/welcome-art.html" %}
                     <h2 id="welcome-title">What are we investigating?</h2>
-                    <p class="welcome-description" role="status">Ask a question or choose where to start.</p>
+                    <p class="welcome-description" role="status">Chat in <span id="welcome-mode">{{ default_mode.name }}</span> mode or choose where to start.</p>
                     <div class="welcome-actions">
-                      <button id="welcome-assets" type="button">
-                        <svg class="icon shortcut-icon" aria-hidden="true"><use href="#icon-assets"/></svg> Add assets &amp; targets <svg class="icon shortcut-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
-                      </button>
                       <button id="compliance-welcome" type="button">
-                        <svg class="icon shortcut-icon" aria-hidden="true"><use href="#icon-shield"/></svg> Assess compliance <svg class="icon shortcut-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
+                        <svg class="icon shortcut-icon" aria-hidden="true"><use href="#icon-shield"/></svg>
+                        <span>{{ workflows.compliance.title }}<small>For {{ workflows.compliance.mode_label }}</small></span>
+                        <svg class="icon shortcut-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
                       </button>
                       <button id="welcome-ctf" type="button">
-                        <svg class="icon shortcut-icon" aria-hidden="true"><use href="#icon-flag"/></svg> CTF labs <svg class="icon shortcut-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
+                        <svg class="icon shortcut-icon" aria-hidden="true"><use href="#icon-flag"/></svg>
+                        <span>{{ workflows.ctf.title }}<small>For {{ workflows.ctf.mode_label }}</small></span>
+                        <svg class="icon shortcut-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
+                      </button>
+                      <button id="welcome-assets" type="button">
+                        <svg class="icon shortcut-icon" aria-hidden="true"><use href="#icon-assets"/></svg>
+                        <span>Assets &amp; targets<small>Manage inventory</small></span>
+                        <svg class="icon shortcut-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
                       </button>
                       <button id="welcome-proving-ground" type="button">
-                        <svg class="icon shortcut-icon" aria-hidden="true"><use href="#icon-lab"/></svg> Proving Ground <svg class="icon shortcut-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
+                        <svg class="icon shortcut-icon" aria-hidden="true"><use href="#icon-lab"/></svg>
+                        <span>Proving Ground<small>Browse local labs</small></span>
+                        <svg class="icon shortcut-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
                       </button>
                     </div>
                     <button type="button" class="welcome-notices" id="welcome-notices" hidden></button>

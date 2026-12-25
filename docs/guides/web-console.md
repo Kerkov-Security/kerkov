@@ -104,7 +104,11 @@ you leave Red. Running agents stop first and their reports arrive with your
 next message. If an agent cannot stop, the role stays the same. The header and
 accent color change once the server confirms the switch.
 
-Opening a workflow leaves the mode unchanged and waits for you to start a run.
+On the welcome screen, type a message to start a conversation in the role
+shown above the cards. The **Compliance** and **CTF** cards show the suggested
+roles for each workflow. Opening a card keeps your role and draft intact.
+You choose when to start a run.
+
 Select **Session context** to collapse or reopen the session details and
 approval controls.
 
@@ -573,7 +577,7 @@ profile screen is needed.
 ## Compliance
 
 **Compliance** is under **Workflows** in the sidebar. The welcome screen's
-**Assess compliance** button opens the same workspace, and host resource profiles
+**Compliance** card opens the same workspace, and host resource profiles
 have a **Make compliant** shortcut. Use the **Host** picker above setup and
 results to switch to another host. Switching opens setup for that host and
 retrieves its recorded SSH access. The selected benchmark carries over.

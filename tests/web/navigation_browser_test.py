@@ -19,6 +19,27 @@ def test_docs_opens_the_console_guide_in_a_separate_tab(dashboard: Page) -> None
     assert {"noopener", "noreferrer"} <= set((link.get_attribute("rel") or "").split())
 
 
+def test_welcome_cards_suggest_roles_without_switching_or_starting_runs(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    expect(page.locator(".welcome-description")).to_contain_text("Purple mode")
+    page.locator("#message-input").fill("Keep my draft")
+    for card, view, roles in (
+        ("compliance-welcome", "compliance", "Blue or Purple"),
+        ("welcome-ctf", "ctf", "Red"),
+    ):
+        button = page.locator(f"#{card}")
+        expect(button.locator("small")).to_have_text(f"For {roles}")
+        button.click()
+        expect(page.locator(f"#{view}-view")).to_be_visible()
+        page.locator("#conversation-tab").click()
+        expect(page.locator("#mode-name")).to_have_text("Purple")
+        expect(page.locator("#message-input")).to_have_value("Keep my draft")
+    assert sent(page, "user.message") == []
+    assert sent(page, "compliance.run") == []
+
+
 def test_workflows_preserve_draft_and_do_not_start_runs(dashboard):
     page = dashboard
     page.locator("#welcome-proving-ground").click()
