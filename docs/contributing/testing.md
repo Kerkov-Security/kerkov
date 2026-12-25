@@ -134,8 +134,11 @@ Unicode JSON tool array, each counted once. Individual sections and tools help
 locate differences but can split token boundaries. The separate
 `without_descriptions_tokens` count removes description fields from a copy of
 the array, including their JSON syntax. If costs move unexpectedly, check
-`unavailable` and `deferred` before attributing the change to prose. Keep the
-fixture and tokenizer constant and record both Git revisions.
+`unavailable` for changes to the tool set before attributing the change to
+prose. All registered tools are visible up front, so `deferred` is always
+empty. It is reserved for the discovery experiment in
+[#590](https://github.com/Kerkov-Security/kerkov/issues/590). Keep the fixture
+and tokenizer constant and record both Git revisions.
 
 The comparison excludes user input, history, populated ledger data, workflow
 overlays, MCP and provider framing. Billing and cache hits require provider usage.

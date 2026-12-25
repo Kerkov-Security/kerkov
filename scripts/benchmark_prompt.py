@@ -254,6 +254,8 @@ def benchmark(count: Counter) -> dict[str, Any]:
     universe = set(fixtures["purple"]["tools"])
     for row in fixtures.values():
         row["unavailable"] = sorted(universe.difference(row["tools"]))
+        # All registered tools are eager today. When #590 adds discovery, count
+        # registered but hidden tools here and exclude them from unavailable.
         row["deferred"] = []
     return {
         "provider": "codex",
