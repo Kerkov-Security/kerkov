@@ -17,7 +17,11 @@ from kerkov.cli.input_manager import InputManager
 from kerkov.cli.input_parser import InputParser
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.browser_message import BrowserMessage
-from kerkov.core.browser.local_browser import LocalBrowser, LocalBrowserError
+from kerkov.core.browser.local_browser import (
+    LocalBrowser,
+    LocalBrowserError,
+    LocalBrowserStatus,
+)
 from kerkov.core.browser.local_browser_command import (
     BrowserCommand,
     parse_browser_command,
@@ -210,6 +214,19 @@ def test_ctrl_c_stops_waiting_where_escape_is_not_watched(
 
     asyncio.run(scenario())
     assert "Cancelled" in cli.console.export_text() and not client.open
+
+
+@pytest.mark.parametrize("detail", ["off", "failed: server [exited]"])
+def test_status_explains_a_failed_server(detail: str) -> None:
+    status = LocalBrowserStatus(connected=False, detail=detail)
+    cli = _create_mock_cli(MagicMock(status=MagicMock(return_value=status)))
+
+    asyncio.run(BrowserMessage.parse("/browser status").execute(cli))
+
+    output = cli.console.export_text()
+    assert "The local browser is not connected" in output
+    assert ("Server:" in output) == (detail != "off")
+    assert detail == "off" or detail in output
 
 
 def test_a_failed_disconnect_still_withdraws_the_tools(tmp_path: Path) -> None:

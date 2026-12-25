@@ -56,7 +56,10 @@ def parse_browser_command(text: str) -> BrowserCommand:
 def browser_status_lines(status: LocalBrowserStatus) -> List[str]:
     """What `/browser status` prints, connected or not."""
     if not status.connected:
-        return [f"{BROWSER_NOT_CONNECTED} Connect it with `/browser local`."]
+        lines = [f"{BROWSER_NOT_CONNECTED} Connect it with `/browser local`."]
+        if status.detail != "off":
+            lines.append(f"Server: {SERVER_PACKAGE} ({status.detail})")
+        return lines
     process = f", pid {status.pid}" if status.pid else ""
     lines = [
         f"Browser: {status.browser}",
