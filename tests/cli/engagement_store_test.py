@@ -457,6 +457,47 @@ class MalformedRecordLoggingTest(unittest.TestCase):
         assert f"message 3 of {self.path.name}: role: missing" in output
         assert self.SECRET not in output
 
+    def test_invalid_optional_blocks_do_not_hide_text_or_other_messages(self) -> None:
+        self.store.append_message(_create_message(content="first"))
+        text = {"type": "text", "text": "kept"}
+        with self.path.open("a", encoding="utf-8") as stream:
+            for blocks in (
+                True,
+                42,
+                {"text": self.SECRET},
+                [self.SECRET, None, {**text, "parsed_output": {}}],
+            ):
+                record = {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": "kept",
+                    "raw_blocks": blocks,
+                }
+                stream.write(json.dumps(record) + "\n")
+        self.store.append_message(_create_message(content="last"))
+        original = self.path.read_bytes()
+
+        with self.assertLogs("EngagementStore", level="WARNING") as logs:
+            engagement = self.store.load_engagement(self.eid)
+
+        assert engagement is not None
+        assert [m.content for m in engagement.messages] == [
+            "first",
+            "kept",
+            "kept",
+            "kept",
+            "kept",
+            "last",
+        ]
+        assert [m.raw_blocks for m in engagement.messages[1:-1]] == [
+            None,
+            None,
+            None,
+            [text],
+        ]
+        assert self.path.read_bytes() == original
+        assert self.SECRET not in "\n".join(logs.output)
+
     def test_malformed_header_value_is_not_logged_on_load(self):
         self._rewrite_header(task_instruction={"note": self.SECRET})
         with self.assertLogs("EngagementStore", level="WARNING") as logs:

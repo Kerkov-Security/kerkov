@@ -150,6 +150,7 @@ def _serialize_raw_blocks(raw_blocks: Optional[Any]) -> Optional[List[Any]]:
         return None
 
     if not isinstance(raw_blocks, list):
+        logger.warning(f"Ignoring non-list raw_blocks: {type(raw_blocks).__name__}")
         return None
 
     serialized: List[Any] = []
@@ -166,16 +167,6 @@ def _serialize_raw_blocks(raw_blocks: Optional[Any]) -> Optional[List[Any]]:
         dumped.pop("parsed_output", None)
         serialized.append(dumped)
     return serialized if serialized else None
-
-
-def _sanitize_raw_blocks(raw_blocks: Optional[List[Any]]) -> Optional[List[Any]]:
-    """Strip fields the Anthropic API rejects from loaded raw blocks."""
-    if not raw_blocks:
-        return raw_blocks
-    for block in raw_blocks:
-        if isinstance(block, dict):
-            block.pop("parsed_output", None)
-    return raw_blocks
 
 
 def _ends_mid_line(path: Path) -> bool:
@@ -723,7 +714,7 @@ class EngagementStore:
                         role=entry["role"],
                         content=entry["content"],
                         call_id=entry.get("call_id"),
-                        raw_blocks=_sanitize_raw_blocks(entry.get("raw_blocks")),
+                        raw_blocks=_serialize_raw_blocks(entry.get("raw_blocks")),
                         summary_level=entry.get("summary_level"),
                         artifact_ref=entry.get("artifact_ref"),
                         partial=entry.get("partial", False),
