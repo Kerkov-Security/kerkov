@@ -99,6 +99,51 @@ def test_failed_lookup_is_reported(
     start.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "record", ["{", "", "[]", '{"vcs_info":null}', '{"vcs_info":{}}']
+)
+def test_unreadable_source_stops_before_release_lookup(
+    start: MagicMock, record: str
+) -> None:
+    update_command.metadata.distribution("kerkov").read_text.side_effect = {
+        "INSTALLER": "uv",
+        "direct_url.json": record,
+    }.get
+    output = StringIO()
+    with patch.object(
+        update_command, "latest_release", new_callable=AsyncMock
+    ) as fetch:
+        code = update_command.run_update(Console(file=output, width=200))
+    assert code == 1
+    assert "installation metadata" in output.getvalue()
+    fetch.assert_not_called()
+    start.assert_not_called()
+
+
+@pytest.mark.parametrize("fault", ["source", "version", "missing-version"])
+def test_unreadable_package_metadata_stops_the_update(
+    start: MagicMock, fault: str
+) -> None:
+    output = StringIO()
+    with (
+        patch.object(update_command, "latest_release", new_callable=AsyncMock) as fetch,
+        patch.object(update_command.metadata, "version") as version,
+    ):
+        if fault == "source":
+            update_command.metadata.distribution("kerkov").read_text.side_effect = (
+                OSError()
+            )
+        elif fault == "version":
+            version.side_effect = update_command.metadata.PackageNotFoundError()
+        else:
+            version.return_value = None
+        code = update_command.run_update(Console(file=output, width=200))
+    assert code == 1
+    assert "installation metadata" in output.getvalue()
+    fetch.assert_not_called()
+    start.assert_not_called()
+
+
 def test_unsupported_uv_install_gets_the_new_wheel(start: MagicMock) -> None:
     code, output = _run("1.1.0", None)
     assert code == 1

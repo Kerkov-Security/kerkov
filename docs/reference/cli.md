@@ -110,6 +110,9 @@ Updates an installed Kerkov. By default it checks for the latest stable
 [release](https://github.com/Kerkov-Security/kerkov/releases). Your
 `~/.kerkov/` data stays in place. If the release check times out, the command
 reports the timeout and exits without starting an update.
+If the recorded installation source is unreadable, the command stops before
+checking releases. If it cannot read the uv receipt or identify the recorded
+extras, it leaves the installation unchanged.
 
 | Installed with | What the command does |
 |---|---|

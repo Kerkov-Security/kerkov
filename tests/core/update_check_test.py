@@ -222,6 +222,19 @@ def test_notice_keeps_the_manual_command_when_kerkov_cannot_update(
     assert "kerkov-0.10.0-py3-none-any.whl" in notice
 
 
+def test_unreadable_source_never_suggests_switching_to_a_wheel(
+    installed: MagicMock,
+) -> None:
+    update_check.metadata.distribution("kerkov").read_text.side_effect = {
+        "INSTALLER": "uv",
+        "direct_url.json": "{",
+    }.get
+    [message] = _notices()
+    assert "installation metadata" in message
+    assert ".whl" not in message
+    assert "run: kerkov update" not in message
+
+
 def test_manual_wheel_upgrade_targets_the_new_version(installed: MagicMock) -> None:
     update_check.metadata.distribution("kerkov").read_text.side_effect = {
         "INSTALLER": "pip"
