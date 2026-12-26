@@ -67,6 +67,11 @@ permission bits. Kerkov does not copy extended attributes or access control
 lists. Other hard links keep the old contents. Appending still writes
 directly to the file.
 
+File operations run off the main event loop. If you stop a write, Kerkov
+waits for the file operation to finish cleaning up. A stop before the final
+replacement discards the staged file. An append or replacement already in
+progress can still take effect.
+
 ### Parameters
 
 | Parameter | Type | Default | Description |

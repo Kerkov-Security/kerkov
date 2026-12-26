@@ -1,7 +1,10 @@
+import asyncio
 import os
 import secrets
 import stat
+from contextlib import suppress
 from pathlib import Path
+from threading import Event
 from typing import Any, Dict, Optional
 
 from pydantic import Field
@@ -11,7 +14,7 @@ from kerkov.core.run_workspace import get_current_workspace, resolve_file_path
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 
 
-def _overwrite(path: Path, content: str) -> int:
+def _overwrite(path: Path, content: str, cancelled: Event) -> int:
     """Publish the complete replacement and return its size in bytes."""
     try:
         current = path.stat()
@@ -45,6 +48,8 @@ def _overwrite(path: Path, content: str) -> int:
                             "The original file is unchanged."
                         ) from exc
                 os.fchmod(stream.fileno(), current.st_mode & 0o777)
+        if cancelled.is_set():
+            raise asyncio.CancelledError
         os.replace(temporary, path)
     except BaseException:
         if fd >= 0:
@@ -113,19 +118,38 @@ class WriteTool(BaseTool):
                 ),
             )
 
+        cancelled = Event()
+        worker = asyncio.create_task(
+            asyncio.to_thread(self._write, toolParams, cancelled)
+        )
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # A thread cannot be interrupted. Settle it before the caller switches
+            # workspace, even if another cancellation arrives during cleanup.
+            cancelled.set()
+            while not worker.done():
+                with suppress(asyncio.CancelledError):
+                    await asyncio.shield(worker)
+            raise
+
+    def _write(self, toolParams: WriteToolParams, cancelled: Event) -> ToolResult:
         try:
             file_path = toolParams.file_path
             path = self._resolve_write_path(file_path)
-
+            if cancelled.is_set():
+                raise asyncio.CancelledError
             path.parent.mkdir(parents=True, exist_ok=True)
 
             mode = "a" if toolParams.append else "w"
             if toolParams.append:
                 with open(path, "a", encoding="utf-8") as f:
+                    if cancelled.is_set():
+                        raise asyncio.CancelledError
                     f.write(toolParams.content)
                 file_size = path.stat().st_size
             else:
-                file_size = _overwrite(path, toolParams.content)
+                file_size = _overwrite(path, toolParams.content, cancelled)
 
             workspace = get_current_workspace()
             action = "appended to" if toolParams.append else "written to"
