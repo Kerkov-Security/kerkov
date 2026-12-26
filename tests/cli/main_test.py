@@ -820,6 +820,17 @@ class ResumeEntryPointTest(unittest.TestCase):
         printed = " ".join(str(c.args[0]) for c in console.print.call_args_list)
         self.assertIn("bad verbosity", printed)
 
+    def test_missing_resume_id_prints_literally_and_exits(self) -> None:
+        cli = self._create_cli()
+        cli.restore_engagement.return_value = None
+        output = StringIO()
+        with patch.object(main, "console", Console(file=output)):
+            with self.assertRaises(SystemExit) as caught:
+                asyncio.run(main._run_cli(cli, "[/old]"))
+        self.assertEqual(caught.exception.code, 1)
+        self.assertIn("Engagement '[/old]' not found.", output.getvalue())
+        cli.run.assert_not_awaited()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,5 @@
-from typing import Optional
+import asyncio
+from typing import TYPE_CHECKING, Optional
 
 from rich.markup import escape
 from rich.table import Table
@@ -9,21 +10,24 @@ from kerkov.cli.messages.user_message import UserMessage
 from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.run_workspace import get_current_workspace
 
+if TYPE_CHECKING:
+    from kerkov.cli.kerkov_cli import KerkovCLI
+
 
 class ResumeMessage(UserMessage):
 
     def __init__(self, engagement_id: Optional[str] = None):
         self.engagement_id = engagement_id
 
-    async def execute(self, cli):
+    async def execute(self, cli: "KerkovCLI") -> None:
         engagement_id = self.engagement_id
 
         # If no ID provided, show interactive picker
         if not engagement_id:
             # Conversations only: an agent sub-run is not resumable, so
             # offering one in the picker would be offering a dead end.
-            engagement_infos = cli.engagement_store.list_engagements(
-                limit=10, kind="conversation"
+            engagement_infos = await asyncio.to_thread(
+                cli.engagement_store.list_engagements, limit=10, kind="conversation"
             )
             if not engagement_infos:
                 cli.console.print("[dim]No saved engagements to resume.[/dim]")
@@ -63,7 +67,10 @@ class ResumeMessage(UserMessage):
                 return
 
             if choice.isdigit():
-                idx = int(choice) - 1
+                try:
+                    idx = int(choice) - 1
+                except ValueError:
+                    idx = -1
                 if 0 <= idx < len(engagement_infos):
                     engagement_id = engagement_infos[idx].id
                 else:
@@ -89,7 +96,9 @@ class ResumeMessage(UserMessage):
             return
 
         if engagement is None:
-            cli.console.print(f"[red]Engagement '{engagement_id}' not found.[/red]")
+            cli.console.print(
+                f"[red]Engagement '{escape(engagement_id)}' not found.[/red]"
+            )
             cli.console.print()
             return
 
@@ -98,10 +107,12 @@ class ResumeMessage(UserMessage):
 
         msg_count = len(engagement.messages)
         cli.console.print(
-            f"[green]✓[/green] Resumed engagement [cyan]{engagement_id}[/cyan] "
+            f"[green]✓[/green] Resumed engagement [cyan]{escape(engagement_id)}[/cyan] "
             f"({msg_count} messages)"
         )
-        cli.console.print(f"[dim]Workspace: {get_current_workspace()}[/dim]")
+        cli.console.print(
+            f"[dim]Workspace: {escape(str(get_current_workspace()))}[/dim]"
+        )
         cli.console.print(
             "[dim]Continue the conversation by typing your message.[/dim]"
         )

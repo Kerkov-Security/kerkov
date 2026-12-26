@@ -1,3 +1,4 @@
+import asyncio
 from typing import TYPE_CHECKING, List
 
 from rich.table import Table
@@ -19,17 +20,19 @@ class EngagementsMessage(UserMessage):
     def __init__(self, show_agents: bool = False):
         self.show_agents = show_agents
 
-    async def execute(self, cli):
+    async def execute(self, cli: "KerkovCLI") -> None:
+        engagements = await asyncio.to_thread(
+            cli.engagement_store.list_engagements,
+            limit=LIST_LIMIT,
+            kind="agent" if self.show_agents else "conversation",
+        )
         if self.show_agents:
-            self._list_agent_runs(cli)
+            self._list_agent_runs(cli, engagements)
             return
 
-        # Agent sub-runs persist alongside conversations but are noise here;
-        # `/engagements agents` is where they are on purpose.
-        engagements = cli.engagement_store.list_engagements(
-            limit=LIST_LIMIT, kind="conversation"
+        hidden_agent_count = await asyncio.to_thread(
+            cli.engagement_store.count_by_kind, "agent"
         )
-        hidden_agent_count = cli.engagement_store.count_by_kind("agent")
 
         if not engagements:
             cli.console.print("[dim]No saved engagements found.[/dim]")
@@ -68,11 +71,8 @@ class EngagementsMessage(UserMessage):
         cli.console.print("[dim]Use /resume <id> to resume an engagement.[/dim]")
         cli.console.print()
 
-    def _list_agent_runs(self, cli: "KerkovCLI") -> None:
+    def _list_agent_runs(self, cli: "KerkovCLI", runs: List[EngagementInfo]) -> None:
         """Agent transcripts, each linked back to the conversation that spawned it."""
-        runs: List[EngagementInfo] = cli.engagement_store.list_engagements(
-            limit=LIST_LIMIT, kind="agent"
-        )
         if not runs:
             cli.console.print("[dim]No agent sub-runs have been recorded.[/dim]")
             cli.console.print(

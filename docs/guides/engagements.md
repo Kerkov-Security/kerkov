@@ -101,9 +101,10 @@ kerkov --continue
 kerkov --resume <engagement-id>
 ```
 
-From inside a session, [`/resume`](../reference/slash-commands.md#engagements)
-with no argument opens a picker of your saved conversations; pass an id to
-restore it directly:
+In the CLI, [`/resume`](../reference/slash-commands.md#engagements) lists the
+ten most recent conversations. Enter a row number or a full conversation ID.
+Press Enter on an empty line to cancel. An invalid row number leaves your
+current conversation open. You can also pass an ID directly to `/resume`.
 
 ```text
 kerkov › /resume
