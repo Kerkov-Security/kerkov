@@ -40,6 +40,30 @@ def _create_mock_cli() -> MagicMock:
 class MainTest(unittest.TestCase):
     """Tests for kerkov.cli.main helpers and dispatch."""
 
+    def test_eof_at_either_interface_prompt_exits_before_startup(self) -> None:
+        for answers in ([EOFError()], ["web", EOFError()]):
+            console = Console(file=StringIO(), width=160)
+            with (
+                self.subTest(answers=answers),
+                patch.object(main.sys, "argv", ["kerkov"]),
+                patch.object(main.sys.stdin, "isatty", return_value=True),
+                patch.object(main.sys.stdout, "isatty", return_value=True),
+                patch.object(main, "console", console),
+                patch.object(console, "input", side_effect=answers),
+                patch(
+                    "kerkov.core.config_manager.load_user_setting", return_value=None
+                ),
+                patch("kerkov.cli.interface_selector.save_user_setting") as save,
+                patch("kerkov.cli.kerkov_cli.KerkovCLI") as cli,
+                patch.object(main, "_launch_web_console") as web,
+                patch.object(main, "_launch_tui") as tui,
+            ):
+                main.main()
+                save.assert_not_called()
+                cli.assert_not_called()
+                web.assert_not_called()
+                tui.assert_not_called()
+
     def test_parse_args_collects_repeated_messages(self):
         args = main.parse_args(
             ["--message", "/provider codex", "--message", "scan target"]

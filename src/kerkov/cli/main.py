@@ -412,7 +412,11 @@ def main() -> None:
         interactive_terminal = sys.stdin.isatty() and sys.stdout.isatty()
         if interface is None:
             if interactive_terminal:
-                interface = prompt_for_interface(console)
+                try:
+                    interface = prompt_for_interface(console)
+                except EOFError:
+                    console.print("\n[dim]Goodbye![/dim]")
+                    return
             else:
                 interface = "cli"
 

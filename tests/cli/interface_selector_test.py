@@ -121,20 +121,26 @@ class PromptForInterfaceTest(unittest.TestCase):
         self.assertEqual(choice, "cli")
         save.assert_not_called()
 
-    def test_save_failure_is_swallowed(self):
-        console = MagicMock()
+    def test_save_failure_keeps_the_choice_and_shows_the_literal_path(self) -> None:
+        output = StringIO()
+        console = Console(file=output, width=160, color_system=None)
+        path = "/tmp/[local]/settings.json"
         with (
             patch.object(interface_selector.Prompt, "ask", return_value="web"),
             patch.object(interface_selector.Confirm, "ask", return_value=True),
             patch.object(
                 interface_selector,
                 "save_user_setting",
-                side_effect=OSError("read-only"),
+                side_effect=OSError(f"Read-only file {path}"),
             ),
         ):
             choice = prompt_for_interface(console)
 
         self.assertEqual(choice, "web")
+        self.assertIn(
+            f"Could not save preference: Read-only file {path}", output.getvalue()
+        )
+        self.assertNotIn("Saved.", output.getvalue())
 
 
 def _create_mock_server(exit_code: int = 0) -> MagicMock:
@@ -150,6 +156,35 @@ def _create_mock_server(exit_code: int = 0) -> MagicMock:
 
 
 class LaunchWebConsoleTest(unittest.TestCase):
+    def test_os_errors_fail_cleanly_and_stop_only_a_started_server(self) -> None:
+        for stage in ("launch", "readiness"):
+            output = StringIO()
+            process = MagicMock()
+            process.poll.return_value = None
+            error = OSError("No file handles [local]")
+            with (
+                self.subTest(stage=stage),
+                patch.object(
+                    interface_selector, "_web_dependencies_available", return_value=True
+                ),
+                patch.object(
+                    interface_selector.subprocess, "Popen", return_value=process
+                ) as launch,
+                patch.object(interface_selector, "_wait_for_port", side_effect=error),
+                patch.object(interface_selector.webbrowser, "open") as browser,
+            ):
+                if stage == "launch":
+                    launch.side_effect = error
+                code = launch_web_console(Console(file=output, width=160))
+                self.assertEqual(code, 1)
+                self.assertIn(str(error), output.getvalue())
+                browser.assert_not_called()
+                if stage == "readiness":
+                    process.terminate.assert_called_once()
+                    process.wait.assert_called_once_with(timeout=10)
+                else:
+                    process.terminate.assert_not_called()
+
     def test_missing_dependencies_returns_error_without_launching(self) -> None:
         output = StringIO()
         console = Console(file=output, width=160, color_system=None)
