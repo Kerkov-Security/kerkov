@@ -119,7 +119,7 @@ def _fixture(
     from kerkov.tools.ledger_tool import LedgerTool
     from kerkov.tools.recall_tool import RecallTool
     from kerkov.tools.skill_tool import SkillTool
-    from kerkov.tools.tool_suite import ToolSuite, disabled_tools
+    from kerkov.tools.tool_suite import ToolSuite, disabled_tools, unoffered_tools
 
     provider = CodexProvider("fixture", "https://example.invalid", "fixture", "fixture")
     ledger = Mock(spec=FindingsLedger) if config.kb_enabled else None
@@ -156,7 +156,7 @@ def _fixture(
         tools.extend([spawn, AgentWaitTool(supervisor)])
         names = {tool.name for tool in tools}
         catalog = skills.get_catalog_summary()
-        index = agents.get_index_summary(disabled_tools(tools))
+        index = agents.get_index_summary(unoffered_tools(tools))
         prompt = build_system_prompt(mode, names, catalog, index, Verbosity.NORMAL)
         shared, marker, role = mode.prompt_for(names).partition("MODE: ")
         sections = {

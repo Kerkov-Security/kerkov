@@ -18,7 +18,7 @@ def test_measures_assembled_instructions_and_codex_tools_once() -> None:
         return len(inputs) - 1
 
     report = benchmark(record)
-    assert (report["skills"], report["profiles"]) == (7, 6)
+    assert (report["skills"], report["profiles"]) == (7, 7)
     fixtures = report["fixtures"]
     full = fixtures["purple"]
     assert len(full["tools"]) == 23

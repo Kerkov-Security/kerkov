@@ -57,6 +57,7 @@ from kerkov.tools.base_tool import (
     ToolParams,
     ToolResult,
 )
+from kerkov.tools.tool_suite import SEARCH_TOOLS
 
 ProviderGetter = Callable[[], Optional[BaseLLMProvider]]
 KnowledgeBaseGetter = Callable[[], Optional[EngagementKnowledgeBase]]
@@ -372,6 +373,10 @@ class SpawnAgentTool(BaseTool):
             missing |= self._disabled_tools & set(
                 profile.effective_tools(task.allowed_tools)
             )
+            # Read from the live pool: search can be configured mid-session.
+            missing |= (SEARCH_TOOLS & set(task.allowed_tools or ())) - {
+                tool.name for tool in self._master_tools
+            }
         if not missing:
             return ""
         return (

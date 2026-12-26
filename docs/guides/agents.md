@@ -157,7 +157,7 @@ The system prompt — the agent reads this verbatim as its instructions.
 
 `allowed_tools` is the **most** this agent, and any agent beneath it, may call; a
 delegation can ask for less but never more. See [agent profiles](../reference/agent-profiles.md) for the
-full schema, the five built-in profiles, and the loading rules.
+full schema, the six built-in profiles, and the loading rules.
 
 ### The whitelist bounds the subtree
 

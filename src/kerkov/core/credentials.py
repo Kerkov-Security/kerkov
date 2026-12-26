@@ -14,6 +14,7 @@ import re
 import stat
 import tempfile
 import threading
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import (
@@ -627,6 +628,20 @@ CredentialPrompt = Callable[
     [CredentialSpec, bool],
     Awaitable[Optional[CredentialInput]],
 ]
+
+_prompts_refused: ContextVar[bool] = ContextVar(
+    "credential_prompts_refused", default=False
+)
+
+
+def refuse_credential_prompts() -> None:
+    """Refuse key prompts for the rest of this task, as an agent's run does."""
+    _prompts_refused.set(True)
+
+
+def credential_prompts_refused() -> bool:
+    """Whether nobody is there to answer a key prompt from this task."""
+    return _prompts_refused.get()
 
 
 class CredentialManager:
