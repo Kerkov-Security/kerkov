@@ -62,7 +62,8 @@ partial assistant message in the engagement. The console labels unfinished text
 Text left visible after a provider failure or disconnect is a preview and may
 not have been saved. If you scroll up to read earlier messages, new replies
 leave your position in place whether they arrive in chunks or all at once.
-Scroll back to the bottom to follow incoming replies again.
+Scroll back to the bottom to follow incoming replies again. The latest
+reply then stays in view as you resize the window or type a longer draft.
 
 Slash commands typed in the composer (`/help`, `/clear`, `/mode`,
 `/continuation`, `/verbosity`, `/approval`, `/autonomy`, `/effort`, `/daybreak`,

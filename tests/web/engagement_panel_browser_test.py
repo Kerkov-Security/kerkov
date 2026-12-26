@@ -273,6 +273,66 @@ def test_draft_and_failed_resume_preserve_conversation(dashboard):
     expect(page.locator("#engagement-status")).to_have_text("Saved file is missing.")
 
 
+def _earlier_page(page: Page, before: int | None) -> None:
+    emit(
+        page,
+        "engagement.history",
+        {
+            "request_id": last_request(page, "engagement.history")["request_id"],
+            "context_id": "context-new",
+            "before": before,
+            "messages": [{"role": "user", "content": "An earlier question"}],
+        },
+    )
+
+
+def test_earlier_messages_keep_keyboard_focus_through_retry_and_last_page(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    select(page)
+    page.locator("#engagement-resume").click()
+    resumed(page, before=4)
+    expect(page.locator("#message-input")).to_be_focused()
+    earlier = page.locator(".history-earlier")
+    earlier.focus()
+    page.keyboard.press("Enter")
+    expect(earlier).to_be_focused()
+    expect(earlier).to_have_attribute("aria-disabled", "true")
+    page.keyboard.press("Enter")
+    assert len(sent(page, "engagement.history")) == 1
+    emit(
+        page,
+        "engagement.error",
+        {
+            "operation": "history",
+            "request_id": last_request(page, "engagement.history")["request_id"],
+            "detail": "Retry",
+        },
+    )
+    expect(earlier).to_be_focused()
+    page.keyboard.press("Enter")
+    _earlier_page(page, before=2)
+    expect(earlier).to_be_focused()
+    page.keyboard.press("Enter")
+    _earlier_page(page, before=None)
+    expect(page.locator("#message-stream")).to_be_focused()
+    assert [req["before"] for req in sent(page, "engagement.history")] == [4, 4, 2]
+
+
+def test_earlier_messages_do_not_move_focus_from_a_new_draft(dashboard: Page) -> None:
+    page = dashboard
+    select(page)
+    page.locator("#engagement-resume").click()
+    resumed(page, before=2)
+    page.locator(".history-earlier").click()
+    field = page.locator("#message-input")
+    field.fill("Follow-up")
+    _earlier_page(page, before=None)
+    expect(field).to_be_focused()
+    expect(field).to_have_value("Follow-up")
+
+
 def test_history_prepends_and_untrusted_content_is_inert(dashboard):
     page = dashboard
     select(page)

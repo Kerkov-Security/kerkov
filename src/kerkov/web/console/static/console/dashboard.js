@@ -226,7 +226,10 @@ const engagementPanel = new EngagementPanel({
   onHistory: (payload) => {
     const button = stream.querySelector('.history-earlier');
     if (!payload) {
-      if (button) { button.disabled = false; button.textContent = "Retry earlier messages"; }
+      if (button) {
+        button.removeAttribute("aria-disabled");
+        button.textContent = "Retry earlier messages";
+      }
       return;
     }
     renderSavedHistory(payload, true);
@@ -236,7 +239,9 @@ const engagementPanel = new EngagementPanel({
 function renderSavedHistory(payload, prepend = false) {
   const previousHeight = stream.scrollHeight;
   const previousTop = stream.scrollTop;
-  stream.querySelector('.history-earlier')?.remove();
+  const previousButton = stream.querySelector(".history-earlier");
+  const restoreFocus = previousButton && document.activeElement === previousButton;
+  previousButton?.remove();
   const fragment = document.createDocumentFragment();
   let toolGroup = null;
   for (const message of payload.messages || []) {
@@ -278,8 +283,9 @@ function renderSavedHistory(payload, prepend = false) {
     earlier.className = 'history-earlier';
     earlier.textContent = 'Load earlier messages';
     earlier.addEventListener('click', () => {
+      if (earlier.getAttribute("aria-disabled") === "true") return;
       if (engagementPanel.loadEarlier(payload.before)) {
-        earlier.disabled = true;
+        earlier.setAttribute("aria-disabled", "true");
         earlier.textContent = 'Loading earlier messages…';
       }
     });
@@ -287,6 +293,9 @@ function renderSavedHistory(payload, prepend = false) {
   }
   if (prepend) stream.scrollTop = previousTop + stream.scrollHeight - previousHeight;
   else scrollToLatest();
+  if (restoreFocus) {
+    (stream.querySelector(".history-earlier") || stream).focus({ preventScroll: true });
+  }
 }
 
 const SAVED_TOOL_TITLES = {
@@ -1616,6 +1625,10 @@ resizeInput();
 stream.addEventListener("scroll", () => {
   followingLatest = isFollowingLatest();
 });
+// A taller draft or a shorter window can move the bottom without a scroll event.
+new ResizeObserver(() => {
+  if (followingLatest && stream.clientHeight) scrollToLatest();
+}).observe(stream);
 
 expandToggle.addEventListener("click", () => {
   setConsoleExpanded(!document.body.classList.contains("console-expanded"));
