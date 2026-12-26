@@ -635,19 +635,20 @@ class EngagementStore:
             }
         )
 
-    def _update_metadata(self, **fields: Any) -> None:
-        """Best-effort settings update; a missing transcript is skipped."""
+    def _update_metadata(self, **fields: Any) -> bool:
+        """Return whether the settings were appended to a selected transcript."""
         if not self._engagement_id:
-            return
+            return False
         try:
             self._append_metadata_update(**fields)
         except FileNotFoundError:
             logger.warning(f"Engagement file not found: {self._engagement_id}")
+            return False
+        return True
 
     def update_summary(self, summary: str) -> None:
         """Update the engagement summary in metadata."""
-        if summary:
-            self._update_metadata(summary=summary)
+        if summary and self._update_metadata(summary=summary):
             self._summary = summary
 
     def update_mode(self, mode: str, *, end_workflow: bool = False) -> None:

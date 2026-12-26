@@ -191,6 +191,27 @@ class EngagementLifecycleTest(unittest.TestCase):
         self.store.update_summary("Discussed nmap scanning")
         assert self._saved().metadata.summary == "Discussed nmap scanning"
 
+    def test_unavailable_transcript_does_not_cache_an_unsaved_title(self) -> None:
+        path = self.store_dir / f"{self.eid}.jsonl"
+        moved = path.with_suffix(".moved")
+        path.rename(moved)
+        self.store.update_summary("First question")
+        assert self.store.summary == ""
+        assert not path.exists()
+
+        moved.rename(path)
+        self.store.update_summary("First question")
+        assert self.store.summary == self._saved().metadata.summary == "First question"
+        path.rename(moved)
+        self.store.update_summary("Unwritten")
+        assert self.store.summary == "First question"
+
+    def test_detached_store_has_no_title(self) -> None:
+        self.store.detach()
+        self.store.update_summary("Unwritten")
+        assert self.store.summary == ""
+        assert self._saved().metadata.summary == ""
+
     def test_update_summary_preserves_messages(self):
         self.store.append_message(_create_message(content="hi"))
         self.store.update_summary("Test summary")
