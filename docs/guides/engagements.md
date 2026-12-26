@@ -19,6 +19,9 @@ first title, it can retry on a later turn.
 If a write is interrupted, Kerkov skips the damaged message and logs a warning
 when it reads the transcript. If the optional provider blocks are malformed,
 Kerkov keeps the message text and any valid blocks.
+
+The conversation list counts only readable saved messages. When a conversation
+has no title, the list and search use your first visible, nonblank message.
 As long as the header is intact, the conversation
 stays available to `/engagements`, `--continue` and `/usage`. A file with an
 unreadable header is skipped during discovery and cannot be resumed. Only

@@ -17,7 +17,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator, List, Optional
+from typing import Any, Callable, Generator, List, Optional
 
 from pydantic import BaseModel, ValidationError
 
@@ -42,10 +42,10 @@ DEFAULT_STORE_DIR = Path.home() / ".kerkov" / "engagements"
 METADATA_UPDATE = "metadata_update"
 MUTABLE_METADATA_FIELDS = ("summary", "mode", "verbosity", "approval_mode", "workflow")
 # Bump when the cache format or folding rules change, even for unchanged files.
-LISTING_CACHE_VERSION = 4
+LISTING_CACHE_VERSION = 5
 
 
-def _read_records(path: Path) -> Iterator[tuple[int, Any]]:
+def _read_records(path: Path) -> Generator[tuple[int, Any], None, None]:
     """Yield `(line_number, record)` for each parseable line of a transcript.
 
     A crash mid-append leaves a torn line; it is skipped with a warning so the
@@ -97,8 +97,26 @@ def _fold_record(metadata: dict[str, Any], record: dict[str, Any]) -> None:
     metadata["updated_at"] = _later(metadata.get("updated_at"), record.get("timestamp"))
 
 
-def _scan_transcript(path: Path) -> tuple[dict[str, Any], List[dict[str, Any]]]:
-    """Return a transcript's folded metadata header and its message records."""
+def _parse_message(entry: dict[str, Any]) -> Message:
+    """Decode a saved message with the same defaults for listing and resume."""
+    return Message(
+        role=entry["role"],
+        content=entry["content"],
+        call_id=entry.get("call_id"),
+        raw_blocks=_serialize_raw_blocks(entry.get("raw_blocks")),
+        summary_level=entry.get("summary_level"),
+        artifact_ref=entry.get("artifact_ref"),
+        partial=entry.get("partial", False),
+        context_only=entry.get("context_only", False),
+        timestamp=_text_or_none(entry.get("timestamp")),
+        turn_id=_text_or_none(entry.get("turn_id")),
+    )
+
+
+def _scan_transcript(
+    path: Path, on_message: Optional[Callable[[Message], None]] = None
+) -> dict[str, Any]:
+    """Fold the header and pass readable saved messages to the caller in order."""
     with closing(_read_records(path)) as records:
         first = next(records, None)
         if (
@@ -109,14 +127,23 @@ def _scan_transcript(path: Path) -> tuple[dict[str, Any], List[dict[str, Any]]]:
         ):
             raise ValueError(f"{path.name} does not start with a metadata header")
         metadata = dict(first[1])
-        messages: List[dict[str, Any]] = []
+        position = 0
         for _, record in records:
             if not isinstance(record, dict):
                 continue
+            if record.get("type") == "message" and on_message is not None:
+                position += 1
+                try:
+                    message = _parse_message(record)
+                except (KeyError, ValidationError) as exc:
+                    logger.warning(
+                        f"Skipping malformed message {position} of {path.name}: "
+                        f"{_describe_record_error(exc)}"
+                    )
+                    continue
+                on_message(message)
             _fold_record(metadata, record)
-            if record.get("type") == "message":
-                messages.append(record)
-    return metadata, messages
+    return metadata
 
 
 def _append_only(path: str, flags: int) -> int:
@@ -562,7 +589,7 @@ class EngagementStore:
             return
 
         try:
-            metadata, _ = _scan_transcript(path)
+            metadata = _scan_transcript(path)
         except ValueError as exc:
             logger.warning(f"Not rewriting {self._engagement_id}: {exc}")
             return
@@ -709,8 +736,9 @@ class EngagementStore:
             logger.warning(f"Engagement file not found: {engagement_id}")
             return None
 
+        messages: List[Message] = []
         try:
-            header, entries = _scan_transcript(path)
+            header = _scan_transcript(path, messages.append)
             metadata = _parse_metadata(header)
         except ValueError as exc:
             logger.warning(
@@ -719,29 +747,6 @@ class EngagementStore:
             raise ValueError(
                 "Engagement metadata is malformed and unable to be loaded."
             ) from None
-
-        messages: List[Message] = []
-        for position, entry in enumerate(entries, start=1):
-            try:
-                messages.append(
-                    Message(
-                        role=entry["role"],
-                        content=entry["content"],
-                        call_id=entry.get("call_id"),
-                        raw_blocks=_serialize_raw_blocks(entry.get("raw_blocks")),
-                        summary_level=entry.get("summary_level"),
-                        artifact_ref=entry.get("artifact_ref"),
-                        partial=entry.get("partial", False),
-                        context_only=entry.get("context_only", False),
-                        timestamp=_text_or_none(entry.get("timestamp")),
-                        turn_id=_text_or_none(entry.get("turn_id")),
-                    )
-                )
-            except (KeyError, ValidationError) as exc:
-                logger.warning(
-                    f"Skipping malformed message {position} of {path.name}: "
-                    f"{_describe_record_error(exc)}"
-                )
 
         return EngagementSnapshot(
             engagement_id=engagement_id,
@@ -856,25 +861,26 @@ class EngagementStore:
         except (OSError, ValueError, AttributeError, KeyError, TypeError):
             pass
 
-        metadata, entries = _scan_transcript(path)
-        # Sessions whose summary has not been set fall back to the first
-        # visible user message as their title.
-        summary = metadata.get("summary") or next(
-            (
-                " ".join(entry["content"].split())[:240]
-                for entry in entries
-                if entry.get("role") == "user"
-                and not entry.get("context_only")
-                and isinstance(entry.get("content"), str)
-            ),
-            "",
-        )
+        count = 0
+        fallback_title = ""
+
+        def count_message(message: Message) -> None:
+            nonlocal count, fallback_title
+            count += 1
+            if (
+                not fallback_title
+                and message.role == "user"
+                and not message.context_only
+            ):
+                fallback_title = " ".join(message.content.split())[:240]
+
+        metadata = _scan_transcript(path, count_message)
         record = {
             "version": LISTING_CACHE_VERSION,
             "stamp": stamp,
             "metadata": metadata,
-            "summary": summary,
-            "message_count": len(entries),
+            "summary": metadata.get("summary") or fallback_title,
+            "message_count": count,
         }
         listing = self._listing_info(record, path.stem)
         self._write_listing_cache(cache, record)

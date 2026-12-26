@@ -386,8 +386,9 @@ for eligibility, storage and removal.
 
 The **Engagements** tab lists saved conversations,
 most recently updated first. It uses the same local storage as CLI engagements;
-agent sub-runs are hidden. Search matches the session ID, summary (or first user
-message when no summary exists), operating mode, and saved model. **Load more
+agent sub-runs are hidden. Search matches the session ID, summary, operating
+mode, and saved model. Without a summary, search uses the first readable,
+visible user message with nonblank text. **Load more
 sessions** pages through matching results. If another session changes the
 page order while you browse, the console reloads the affected list. If the
 order changes again during that refresh, it returns to the first page.
