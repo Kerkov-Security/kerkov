@@ -23,7 +23,7 @@ from kerkov.core.conversation_engine import (
 )
 from kerkov.models.basic_models import Message
 from kerkov.providers import create_provider_from_name
-from kerkov.providers.base_provider import ContextOverflowError
+from kerkov.providers.base_provider import ContextOverflowError, IncompleteStreamError
 from kerkov.providers.model_catalog import ModelCatalogError
 from kerkov.providers.ollama_provider import OllamaProvider
 from kerkov.tools.tool_suite import ToolSuite
@@ -439,17 +439,35 @@ def test_echoed_credentials_stay_out_of_the_error_and_log(
         assert "synthetic-pass" not in text
 
 
+@pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize(
     "counts, expected_total",
     [
         ({"prompt_eval_count": None, "eval_count": None}, None),
         ({"prompt_eval_count": 0, "eval_count": 0}, 0),
+        ({"prompt_eval_count": "18", "eval_count": 4}, 22),
+        ({"prompt_eval_count": "n/a", "eval_count": 4}, None),
+        ({"prompt_eval_count": 18, "eval_count": []}, None),
+        ({"prompt_eval_count": -1, "eval_count": 4}, None),
+        ({"prompt_eval_count": True, "eval_count": 4}, None),
     ],
 )
-def test_null_eval_counts_stay_unknown(monkeypatch, counts, expected_total):
+def test_completed_reply_survives_unusable_counts(
+    monkeypatch, counts, expected_total, streaming
+):
     _mock_chat_server(monkeypatch, chat=httpx.Response(200, json={**_REPLY, **counts}))
 
-    response = _complete(OllamaProvider("http://localhost:11434", "m"))
+    response = _complete(
+        OllamaProvider("http://localhost:11434", "m"), streaming=streaming
+    )
 
+    assert response.content == "ok"
     total = None if response.usage is None else response.usage.total_tokens
     assert total == expected_total
+
+
+def test_malformed_counts_do_not_complete_an_interrupted_stream(monkeypatch):
+    chat = httpx.Response(200, json={**_REPLY, "done": False, "eval_count": "?"})
+    _mock_chat_server(monkeypatch, chat=chat)
+    with pytest.raises(IncompleteStreamError):
+        _complete(OllamaProvider("http://localhost:11434", "m"), streaming=True)

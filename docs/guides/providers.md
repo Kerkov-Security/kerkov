@@ -273,6 +273,11 @@ includes the provider's reported total or, if absent, the reported output.
 `/usage` shows the cache counts separately and leaves the cost of that call
 unknown.
 
+Codex, Ollama and OpenAI-compatible endpoints can return a complete reply
+with malformed usage counters. Kerkov keeps the reply and any reliable total.
+If an input or output count is invalid and the provider gave no total,
+usage for that call stays unknown.
+
 The terminal CLI prints one line when a turn ends or is interrupted, for example
 `↩ 3m50s · Context: 40,437 · Turn: 1,480,000 in (97% cached), 6,200 out`.
 **Turn** adds up the model calls in that turn. Each call re-sends the

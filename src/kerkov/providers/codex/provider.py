@@ -32,6 +32,7 @@ from kerkov.providers.codex.daybreak import (
 )
 from kerkov.providers.replay import replay_tool_calls
 from kerkov.providers.tool_arguments import parse_tool_arguments
+from kerkov.providers.usage import parse_token_usage
 
 if TYPE_CHECKING:
     from kerkov.tools.base_tool import BaseTool
@@ -1019,24 +1020,16 @@ class CodexProvider(BaseLLMProvider):
             return None
 
         usage = response_obj.get("usage")
-        if not isinstance(usage, dict) or all(
-            usage.get(key) is None
-            for key in ("input_tokens", "output_tokens", "total_tokens")
-        ):
+        if not isinstance(usage, dict):
             return None
-
-        input_tokens = int(usage.get("input_tokens", 0) or 0)
-        output_tokens = int(usage.get("output_tokens", 0) or 0)
-        total_tokens = int(usage.get("total_tokens", input_tokens + output_tokens) or 0)
         details = usage.get("input_tokens_details")
-        cached = details.get("cached_tokens") if isinstance(details, dict) else None
-
-        return TokenUsage(
-            prompt_tokens=input_tokens,
-            completion_tokens=output_tokens,
-            total_tokens=total_tokens,
-            cache_read_tokens=int(cached or 0),
-            cache_reported=cached is not None,
+        return parse_token_usage(
+            prompt=usage.get("input_tokens"),
+            completion=usage.get("output_tokens"),
+            total=usage.get("total_tokens"),
+            cache_read=(
+                details.get("cached_tokens") if isinstance(details, dict) else None
+            ),
         )
 
     @staticmethod
