@@ -310,6 +310,27 @@ def test_load_more_keeps_keyboard_focus_and_ignores_repeated_enter(dashboard):
 
 
 @pytest.mark.parametrize("focus_resume", [False, True])
+def test_background_refresh_preserves_scroll_away_from_the_focused_row(
+    dashboard: Page, focus_resume: bool
+) -> None:
+    page = dashboard
+    rows = [row(f"chat-{index}") for index in range(20)]
+    listing(page, rows)
+    first = page.locator(".engagement-item").first
+    first.press("Enter")
+    target = page.locator("#engagement-resume") if focus_resume else first
+    target.focus()
+    results = page.locator("#engagement-view")
+    results.evaluate("list => list.scrollTop = list.scrollHeight")
+    position = results.evaluate("list => list.scrollTop")
+    assert position > 0
+    emit(page, "user.message.complete", {"message_id": "done"})
+    listing(page, rows)
+    expect(target).to_be_focused()
+    assert results.evaluate("list => list.scrollTop") == position
+
+
+@pytest.mark.parametrize("focus_resume", [False, True])
 def test_background_refresh_keeps_focus_when_a_later_page_disappears(
     dashboard: Page, focus_resume: bool
 ) -> None:

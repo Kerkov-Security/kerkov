@@ -330,9 +330,9 @@ class EngagementPanel {
     this.updateControls();
     if (!restoreFocus) return;
     if (resumeWasFocused && this.resumeButton && !this.resumeButton.disabled) {
-      this.resumeButton.focus();
+      this.resumeButton.focus({ preventScroll: true });
     } else if (focusedRow) {
-      focusedRow.focus();
+      focusedRow.focus({ preventScroll: true });
     } else if (!this.moreButton.hidden) {
       this.moreButton.focus();
     } else {
