@@ -946,7 +946,12 @@ def get_user_settings_path() -> Path:
         USER_SETTINGS_FILE_ENV_VAR,
         DEFAULT_USER_SETTINGS_PATH,
     )
-    return Path(configured).expanduser()
+    try:
+        return Path(configured).expanduser()
+    except RuntimeError as exc:
+        raise ValueError(
+            f"Cannot determine the home directory for user settings: {configured}"
+        ) from exc
 
 
 def save_user_setting(name: str, value: str) -> Path:
@@ -1072,7 +1077,11 @@ def remove_user_settings(*names: str) -> Path:
 
 
 def _load_user_settings() -> dict[str, str]:
-    path = get_user_settings_path()
+    try:
+        path = get_user_settings_path()
+    except ValueError as exc:
+        logging.getLogger(__name__).warning("User settings ignored. %s", exc)
+        return {}
     try:
         data = _settings_for_update(path)
     except (OSError, ValueError) as exc:

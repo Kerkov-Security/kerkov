@@ -81,7 +81,10 @@ def _cached_release(cache: Path, now: float) -> str | None:
     """Return the cached version, an empty failure marker, or claim a new check."""
     prepare_private_data_dir(cache.parent)
     with closing(FileLease(cache.with_suffix(".lock"))):
-        saved = load_json_file(cache)
+        try:
+            saved = load_json_file(cache)
+        except UnicodeDecodeError:
+            saved = {}
         checked_at = saved.get("checked_at")
         if isinstance(checked_at, (float, int)) and abs(now - checked_at) < _DAY:
             latest = saved.get("latest")
