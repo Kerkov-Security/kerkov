@@ -372,6 +372,7 @@ tool is a plain or a trusted class chosen at connect, so an agent profile's
 
 ## The local browser
 
+The operator-facing page is [Local browser](../reference/tools/local-browser.md).
 `core/browser/local_browser.py` connects the operator's own Chrome or Edge by
 running a pinned Playwright MCP server over the same `McpConnection`. It is not
 an `mcp.json` entry and does not appear in `/mcp`, so a config reload cannot

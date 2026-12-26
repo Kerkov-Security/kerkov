@@ -122,6 +122,7 @@ nav:
           - Compliance assessment: reference/tools/compliance.md
           - ZAP: reference/tools/zap.md
           - Browser: reference/tools/browser.md
+          - Local browser: reference/tools/local-browser.md
           - Skills: reference/tools/skill.md
           - Recall: reference/tools/recall.md
           - Ledger: reference/tools/ledger.md

@@ -4,6 +4,7 @@ from typing import Callable, Dict, List, Optional
 from kerkov.cli.messages.agents_message import AgentsMessage, BackMessage
 from kerkov.cli.messages.approval_info_message import ApprovalInfoMessage
 from kerkov.cli.messages.autonomy_info_message import AutonomyInfoMessage
+from kerkov.cli.messages.browser_message import BrowserMessage
 from kerkov.cli.messages.clear_message import ClearMessage
 from kerkov.cli.messages.credentials_message import CredentialsMessage
 from kerkov.cli.messages.daybreak_message import DaybreakMessage
@@ -302,6 +303,7 @@ _BUILDERS: Dict[Intent, CommandBuilder] = {
     Intent.ZAP: _build_zap,
     Intent.SEARXNG: _build_searxng,
     Intent.MCP: _build_mcp,
+    Intent.BROWSER: lambda parts, raw_input: BrowserMessage.parse(raw_input),
     Intent.LAB: lambda parts, raw_input: LabMessage(parts[1:]),
     Intent.VULNHUB: lambda parts, raw_input: VulnHubMessage(raw_input),
     Intent.WORKFLOW: lambda parts, raw_input: WorkflowMessage(raw_input),

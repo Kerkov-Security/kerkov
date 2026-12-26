@@ -6,7 +6,7 @@ import copy
 import ipaddress
 import socket
 import unicodedata
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from kerkov.core.approval_scope import (
@@ -17,7 +17,7 @@ from kerkov.core.approval_scope import (
     split_navigation_url,
 )
 from kerkov.core.process.ansi_strip import strip_ansi
-from kerkov.tools.base_tool import ToolParams, ToolResult
+from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tools.mcp.mcp_tool import McpCaller, McpTool, secret_arguments
 
 SERVER_KEY = "local_browser"
@@ -177,6 +177,11 @@ def build_local_browser_tools(
         for name, tool_class in sorted(_TOOL_CLASSES.items())
         if name in offered
     ]
+
+
+def without_local_browser_tools(tools: Iterable[BaseTool]) -> List[BaseTool]:
+    """What remains once the browser disconnects, as every engagement switch does."""
+    return [tool for tool in tools if not isinstance(tool, LocalBrowserTool)]
 
 
 def _browser_host(host: str) -> str:

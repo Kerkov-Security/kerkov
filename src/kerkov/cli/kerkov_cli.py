@@ -50,6 +50,8 @@ from kerkov.cli.provider_setup_extension import (
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.history_fit import measure_history_fit, saved_history_fits
+from kerkov.core.browser.local_browser import LocalBrowser
+from kerkov.core.browser.local_browser_command import BROWSER_DISCONNECTED, BROWSER_LOST
 from kerkov.core.config_manager import get_config
 from kerkov.core.conversation_engine import (
     ApprovalStrategy,
@@ -115,6 +117,7 @@ from kerkov.providers.codex.provider import (
 )
 from kerkov.routing.measurement import load_token_snapshot
 from kerkov.tools.base_tool import BaseTool
+from kerkov.tools.browser.local_browser_tool import without_local_browser_tools
 from kerkov.tools.http_profile_loader import load_http_profiles
 from kerkov.tools.ledger_tool import LedgerTool
 from kerkov.tools.mcp.mcp_tool import McpServerTool
@@ -278,6 +281,7 @@ class KerkovCLI(ProviderSetupExtension):
                 on_warning=self._print_mcp_warning,
             )
         self._mcp_elicitor = CliElicitor(self)
+        self.local_browser = LocalBrowser()
         self.agent_attach = AgentAttachView(
             self.console, self.agent_supervisor, self.agent_focus, self.output_sink
         )
@@ -386,7 +390,7 @@ class KerkovCLI(ProviderSetupExtension):
         )
 
     def register_mcp_tools(self) -> None:
-        """Swap the advertised MCP tools; changes the cached prompt prefix once."""
+        """Swap the MCP and local browser tools; changes the cached prefix once."""
         mcp_tools = self.mcp.tools() if self.mcp is not None else []
         # Mutate the shared lists so future agents and nested delegates see the
         # same pool. Agents only receive a tool their profile names explicitly.
@@ -394,6 +398,30 @@ class KerkovCLI(ProviderSetupExtension):
             tools[:] = [
                 t for t in tools if not isinstance(t, McpServerTool)
             ] + mcp_tools
+        # Main assistant only: agents draw from `_master_tools`, and their
+        # whitelisted calls bypass approval.
+        self.tools.extend(self.local_browser.tools())
+
+    async def disconnect_local_browser(self) -> bool:
+        """Withdraw the local browser and its tools; the operator's tabs stay open."""
+        try:
+            disconnected = await self.local_browser.disconnect()
+        except BaseException:
+            # A failed shutdown has already dropped the connection and its tools.
+            self.register_mcp_tools()
+            raise
+        if not disconnected:
+            return False
+        self.register_mcp_tools()
+        self.console.print(f"[dim]{BROWSER_DISCONNECTED}[/dim]")
+        return True
+
+    def _withdraw_lost_local_browser(self) -> None:
+        """Stop offering the tools of a browser server that died since last turn."""
+        if not self.local_browser.lost_tools(self.tools):
+            return
+        self.register_mcp_tools()
+        self.console.print(f"[yellow]{BROWSER_LOST}[/yellow]")
 
     async def apply_mcp_tool_changes(self) -> None:
         """Re-register servers that changed their tools; only at a turn boundary."""
@@ -410,8 +438,11 @@ class KerkovCLI(ProviderSetupExtension):
 
     async def shutdown_mcp(self) -> None:
         """Close every MCP connection so no server process outlives Kerkov."""
-        if self.mcp is not None:
-            await self.mcp.close()
+        try:
+            await self.local_browser.disconnect()
+        finally:
+            if self.mcp is not None:
+                await self.mcp.close()
 
     @cached_property
     def labs(self) -> ManagedLabs:
@@ -611,6 +642,16 @@ class KerkovCLI(ProviderSetupExtension):
         if self.mcp is not None:
             # Connections persist across engagements; only in-flight work stops.
             self.mcp.cancel_inflight()
+        try:
+            # The operator shared these tabs with the engagement being left.
+            await self.disconnect_local_browser()
+        except Exception:
+            # The conversation may already have changed; its agents must still go.
+            logger.exception("Local browser did not shut down cleanly")
+            self.console.print(
+                "[yellow]The local browser was disconnected, but its server did "
+                "not shut down cleanly. Details are in the session log.[/yellow]"
+            )
         await self.labs.connections.close()
         await self.shutdown_agents()
         for tool in self.tools:
@@ -1057,7 +1098,7 @@ Type `/help` for commands · `/q` to exit
         max_context, max_output = await self._context_limits(provider)
         fits = await saved_history_fits(
             engagement,
-            tools=self.tools,
+            tools=without_local_browser_tools(self.tools),
             config=self.config,
             store_dir=self.engagement_store.store_dir,
             max_context=max_context,
@@ -1156,6 +1197,7 @@ Type `/help` for commands · `/q` to exit
         context_only: bool = False,
     ) -> None:
         """Run the engine over the current history until the model stops."""
+        self._withdraw_lost_local_browser()
         await self._ensure_compactor()
 
         session = self.kernel.build_loop_session(
@@ -1171,6 +1213,7 @@ Type `/help` for commands · `/q` to exit
             transient_prompts=[
                 *self._transient_system_prompts,
                 *self.labs.connections.prompts(),
+                *self.local_browser.prompts({tool.name for tool in self.tools}),
                 *transient_prompts,
             ],
             retry_deferred_execution=self._non_interactive,

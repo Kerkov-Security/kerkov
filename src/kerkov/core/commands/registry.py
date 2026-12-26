@@ -690,7 +690,41 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "/mcp prompt intel triage cve=CVE-2026-0001",
                 "/mcp disconnect burp",
             ],
-            related=["/auth"],
+            related=["/auth", "/browser"],
+        ),
+    ),
+    CommandSpec(
+        names=["/browser"],
+        intent=Intent.BROWSER,
+        help=HelpEntry(
+            category="Tools",
+            summary="Let Kerkov act in the Chrome or Edge you already have open.",
+            syntax=[
+                "/browser",
+                "/browser status",
+                "/browser local [chrome|edge] [profile]",
+                "/browser off",
+            ],
+            details=(
+                "For sites you are signed in to, such as a CTF platform that "
+                "starts challenges from a web page. Off by default. Needs Node.js "
+                "20 or later and the Playwright Extension in Chrome or Edge on this "
+                "computer. `/browser local` opens the extension's page, where you "
+                "choose the tabs to share. Kerkov can use only those tabs and ones "
+                "it opens, but the connection can read cookies for every site in "
+                "the profile, so a separate browser profile is safer. In normal mode, "
+                "unmatched actions prompt for approval. Permissive and yolo modes "
+                "can skip prompts. Agents never get these "
+                "tools. `/browser off`, `/clear`, `/resume` and quitting disconnect "
+                "and leave your tabs open. `/browser` is shorthand for status."
+            ),
+            examples=[
+                "/browser local",
+                "/browser local edge",
+                "/browser local chrome CTF",
+                "/browser off",
+            ],
+            related=["/mcp", "/approval"],
         ),
     ),
     # --- Auth ---------------------------------------------------------------

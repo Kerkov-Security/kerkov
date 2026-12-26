@@ -58,6 +58,27 @@ class HelpMessageTest(unittest.TestCase):
         self.assertIn("/skill", text)
         self.assertIn("/skill search <query>", text)
 
+    def test_browser_detail_keeps_both_optional_arguments(self):
+        detail = self._rendered("browser")
+        self.assertIn("/browser local [chrome|edge] [profile]", detail)
+        self.assertIn("In normal mode, unmatched actions prompt", detail)
+        self.assertIn("Permissive and yolo modes can skip prompts", detail)
+
+    def test_help_renders_bracketed_text_literally(self):
+        overview = self._rendered(None)
+        for command in COMMANDS:
+            entry = command.help
+            self.assertIn(entry.summary, overview)
+            detail = self._rendered(command.name)
+            for text in (*entry.syntax, *entry.examples, entry.details):
+                self.assertIn(text, detail)
+
+    def _rendered(self, command):
+        cli = _create_mock_cli()
+        cli.console = Console(record=True, width=5000, file=io.StringIO())
+        self._run(HelpMessage(command).execute(cli))
+        return cli.console.export_text()
+
     def test_detail_accepts_leading_slash(self):
         cli = _create_mock_cli()
         self._run(HelpMessage("/mode").execute(cli))

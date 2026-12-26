@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from kerkov.cli.kerkov_cli import KerkovCLI
+from kerkov.core.browser.local_browser import LocalBrowser
 
 
 def _create_mock_cli() -> KerkovCLI:
@@ -46,6 +47,7 @@ def test_turn_appends_workflow_overlays_after_session_prompts() -> None:
     cli = KerkovCLI.__new__(KerkovCLI)
     cli._ensure_compactor = AsyncMock()
     cli._transient_system_prompts = ["NON-INTERACTIVE"]
+    cli.local_browser = LocalBrowser()
     cli._non_interactive = False
     cli._mcp_elicitor = None
     cli._compaction_warning_shown = False
