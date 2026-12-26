@@ -375,6 +375,15 @@ def _transcript_revision(path: Path) -> tuple[int, int, int, int, int]:
 
 
 @dataclass(frozen=True)
+class RewriteSnapshot:
+    """Folded header and file revision from before a summary was requested."""
+
+    engagement_id: str
+    revision: tuple[int, int, int, int, int]
+    metadata: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class EngagementSnapshot:
     """A parsed conversation and the file revision it came from."""
 
@@ -614,26 +623,51 @@ class EngagementStore:
         )
         self._turn_id = None
 
-    def override_engagement_messages(self, update_messages: List[Message]) -> None:
+    def prepare_rewrite(self) -> Optional[RewriteSnapshot]:
+        """Check the selected transcript before spending tokens on a summary."""
+        engagement_id = self._engagement_id
+        if not engagement_id:
+            return None
+        path = self._engagement_path(engagement_id)
+        revision = _transcript_revision(path)
+        count = 0
+
+        def count_message(_: Message) -> None:
+            nonlocal count
+            count += 1
+
+        metadata = _scan_transcript(path, count_message)
+        if (
+            _parse_metadata(metadata).id != self._recorded_id
+            or count != self._message_count
+        ):
+            raise ValueError("The selected conversation has changed.")
+        return RewriteSnapshot(engagement_id, revision, metadata)
+
+    def override_engagement_messages(
+        self,
+        update_messages: List[Message],
+        *,
+        title: str = "",
+        snapshot: Optional[RewriteSnapshot] = None,
+    ) -> None:
         """Replace all stored messages in the current engagement with the given list.
 
         Folds appended settings into a new metadata header and rewrites all
         message lines. Used after context compaction when the in-memory history
-        has been collapsed into a summary and should be re-persisted.
+        has been collapsed into a summary and should be re-persisted. A failed
+        rewrite of a selected transcript must raise so callers keep live history.
         """
-        if not self._engagement_id:
+        if snapshot is None:
+            snapshot = self.prepare_rewrite()
+        if snapshot is None:
             return
-
-        path = self._engagement_path(self._engagement_id)
-        if not path.exists():
-            logger.warning(f"Engagement file not found: {self._engagement_id}")
-            return
-
-        try:
-            metadata = _scan_transcript(path)
-        except ValueError as exc:
-            logger.warning(f"Not rewriting {self._engagement_id}: {exc}")
-            return
+        if self._engagement_id != snapshot.engagement_id:
+            raise ValueError("The selected conversation has changed.")
+        path = self._engagement_path(snapshot.engagement_id)
+        metadata = dict(snapshot.metadata)
+        if title and not metadata.get("summary", "").strip():
+            metadata["summary"] = title
         now = datetime.now(timezone.utc).isoformat()
         metadata["updated_at"] = now
 
@@ -653,6 +687,8 @@ class EngagementStore:
             ) as stream:
                 temporary = Path(stream.name)
                 stream.write("\n".join(new_lines) + "\n")
+            if _transcript_revision(path) != snapshot.revision:
+                raise ValueError("The saved conversation changed during the rewrite.")
             os.replace(temporary, path)
         finally:
             if temporary is not None:
@@ -661,6 +697,7 @@ class EngagementStore:
         for message in update_messages:
             if not message.timestamp:
                 message.timestamp = now
+        self._summary = metadata.get("summary", "")
         self._message_count = len(update_messages)
         logger.info(
             f"Overrode engagement {self._engagement_id} with {self._message_count} messages"

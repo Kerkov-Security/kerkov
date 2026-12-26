@@ -979,6 +979,141 @@ class EngagementTitleTest(unittest.TestCase):
         self._run_session(history, [LLMResponse(content="OK", model="test")])
         self.assertEqual(self.store.summary, "a" * 80)
 
+    def test_failed_title_write_still_shows_the_reply_and_can_retry(self) -> None:
+        history = [Message(role="user", content="Original topic")]
+        self.store.append_message(history[0])
+        for partial in (False, True):
+            sink = _RecordingSink()
+            reply = LLMResponse(
+                content="Reply", model="test", output_limit_reached=partial
+            )
+            with (
+                patch.object(
+                    self.store,
+                    "_append_metadata_update",
+                    side_effect=PermissionError("private path"),
+                ),
+                patch.object(sink, "assistant_text") as shown,
+            ):
+                self._run_session(history, [reply], output=sink)
+            if partial:
+                shown.assert_called_once_with("Reply")
+            self.assertEqual(sink.final_calls, [] if partial else ["Reply"])
+            self.assertIn("title", " ".join(sink.warning_calls))
+            self.assertNotIn("private path", " ".join(sink.warning_calls))
+            self.assertEqual(self.store.summary, "")
+            self.assertEqual(history[-1].partial, partial)
+
+        self._run_session(history, [LLMResponse(content="Next", model="test")])
+        saved = self.store.load_engagement(self.eid)
+        self.assertEqual(saved.metadata.summary, "Original topic")
+        self.assertEqual(
+            [m.content for m in saved.messages],
+            ["Original topic", "Reply", "Reply", "Next"],
+        )
+
+    def test_failed_rewrite_keeps_the_answer_and_context_until_retry(self) -> None:
+        history = _topic_history()
+        for message in history:
+            self.store.append_message(message)
+        tracker = TokenTracker()
+        compactor = _over_threshold_compactor()
+        usage = TokenUsage(prompt_tokens=800, completion_tokens=10, total_tokens=810)
+        sink = _RecordingSink()
+        responses = [
+            LLMResponse(content="reply", model="test", usage=usage),
+            LLMResponse(content="First summary", model="test", usage=usage),
+            LLMResponse(content="Retry summary", model="test", usage=usage),
+        ]
+        with (
+            patch(
+                "kerkov.core.engagement.engagement_store.os.replace",
+                side_effect=PermissionError("private path"),
+            ),
+            patch.object(sink, "info") as info,
+        ):
+            session = self._run_session(
+                history,
+                responses,
+                compactor=compactor,
+                token_tracker=tracker,
+                output=sink,
+            )
+        self.assertEqual(sink.final_calls, ["reply"])
+        self.assertEqual(len(sink.warning_calls), 1)
+        self.assertIn("save", sink.warning_calls[0])
+        self.assertNotIn("private path", sink.warning_calls[0])
+        self.assertNotIn("[context compacted]", str(info.call_args_list))
+        self.assertEqual(tracker.snapshot().context_tokens, 810)
+        self.assertEqual(history[-1].content, "reply")
+        self.assertFalse(any(m.summary_level for m in history))
+        self.assertEqual(
+            self.store.read_snapshot(self.eid).engagement.messages, history
+        )
+
+        _run(ConversationEngine()._check_compaction(session))
+        self.assertTrue(any(m.summary_level for m in history))
+        self.assertIsNone(tracker.snapshot().context_tokens)
+        self.assertEqual(
+            self.store.read_snapshot(self.eid).engagement.messages, history
+        )
+
+    def test_concurrent_append_does_not_bill_for_repeated_summaries(self) -> None:
+        history = _topic_history()
+        for message in history:
+            self.store.append_message(message)
+        other = EngagementStore(store_dir=self.store.store_dir)
+        other.load_engagement(self.eid)
+
+        def append_during_summary(*args, **kwargs):
+            other.append_message(Message(role="user", content="Newer question"))
+            return LLMResponse(content="Stale summary", model="test")
+
+        provider = _make_provider([])
+        provider.model = "test"
+        provider.complete.side_effect = append_during_summary
+        sink = _RecordingSink()
+        session = _make_session(
+            provider,
+            history=history,
+            compactor=_over_threshold_compactor(),
+            output=sink,
+        )
+        session.engagement_store = self.store
+        engine = ConversationEngine()
+        _run(engine._check_compaction(session))
+        _run(engine._check_compaction(session))
+
+        provider.complete.assert_awaited_once()
+        self.assertEqual(len(sink.warning_calls), 1)
+        self.assertIn("reopen", sink.warning_calls[0])
+        self.assertEqual(history[-1].content, "latest")
+        restored = other.load_engagement(self.eid)
+        self.assertEqual(restored.messages[-1].content, "Newer question")
+
+    def test_missing_transcript_skips_summary_until_restored(self) -> None:
+        history = _topic_history()
+        for message in history:
+            self.store.append_message(message)
+        path = self.store.store_dir / f"{self.eid}.jsonl"
+        moved = path.rename(path.with_suffix(".bak"))
+        provider = _make_provider([LLMResponse(content="Summary", model="test")])
+        provider.model = "test"
+        session = _make_session(
+            provider, history=history, compactor=_over_threshold_compactor()
+        )
+        session.engagement_store = self.store
+        engine = ConversationEngine()
+
+        _run(engine._check_compaction(session))
+        provider.complete.assert_not_awaited()
+        self.assertFalse(path.exists())
+        moved.rename(path)
+        _run(engine._check_compaction(session))
+        provider.complete.assert_awaited_once()
+        self.assertTrue(any(m.summary_level for m in history))
+        self.assertEqual(self.store.summary, "Topic 1")
+
     def test_compaction_keeps_the_first_prompt_as_the_title(self):
         compactor = _over_threshold_compactor()
         usage = TokenUsage(prompt_tokens=800, completion_tokens=10, total_tokens=810)

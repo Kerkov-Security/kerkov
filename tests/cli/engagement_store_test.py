@@ -1123,6 +1123,71 @@ class OverrideEngagementMessagesTest(unittest.TestCase):
         store.override_engagement_messages([_create_message()])
         assert store._message_count == 0
 
+    def test_rewrite_reports_a_missing_or_damaged_selected_transcript(self) -> None:
+        path = self.store_dir / f"{self.eid}.jsonl"
+        row = _create_message(content="Replacement")
+        path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.store.override_engagement_messages([row])
+        self.assertFalse(path.exists())
+        for header in (b"", b'{"type":"metadata"}\n'):
+            path.write_bytes(header)
+            with self.assertRaises(ValueError):
+                self.store.override_engagement_messages([row])
+            self.assertEqual(path.read_bytes(), header)
+        self.assertFalse(row.timestamp)
+        self.assertEqual(self.store._message_count, 0)
+
+    def test_rewrite_does_not_overwrite_a_different_conversation(self) -> None:
+        path = self.store_dir / f"{self.eid}.jsonl"
+        other = EngagementStore(store_dir=self.store_dir)
+        eid = other.start_engagement("purple", "test", "normal", "normal")
+        replacement = (self.store_dir / f"{eid}.jsonl").read_bytes()
+        path.write_bytes(replacement)
+
+        with self.assertRaises(ValueError):
+            self.store.override_engagement_messages([_create_message()])
+        self.assertEqual(path.read_bytes(), replacement)
+
+    def test_rewrite_preserves_a_concurrent_append_even_on_retry(self) -> None:
+        path = self.store_dir / f"{self.eid}.jsonl"
+        other = EngagementStore(store_dir=self.store_dir)
+        other.load_engagement(self.eid)
+        original_files = set(self.store_dir.iterdir())
+        create = tempfile.NamedTemporaryFile
+
+        def append_during_rewrite(**kwargs):
+            other.append_message(_create_message(content="Newer message"))
+            return create(**kwargs)
+
+        summary = _create_message(content="Stale summary")
+        with patch.object(tempfile, "NamedTemporaryFile", append_during_rewrite):
+            with self.assertRaises(ValueError):
+                self.store.override_engagement_messages([summary])
+        with self.assertRaises(ValueError):
+            self.store.override_engagement_messages([summary])
+        self.assertEqual(set(self.store_dir.iterdir()), original_files)
+        self.assertEqual(_read_jsonl(path)[-1]["content"], "Newer message")
+        self.assertIsNone(summary.timestamp)
+
+        self.store.load_engagement(self.eid)
+        self.store.override_engagement_messages([summary])
+        self.assertIsNotNone(summary.timestamp)
+
+    def test_rewrite_does_not_recreate_a_concurrently_removed_file(self) -> None:
+        path = self.store_dir / f"{self.eid}.jsonl"
+        original_files = set(self.store_dir.iterdir())
+        create = tempfile.NamedTemporaryFile
+
+        def remove_during_rewrite(**kwargs):
+            path.unlink()
+            return create(**kwargs)
+
+        with patch.object(tempfile, "NamedTemporaryFile", remove_during_rewrite):
+            with self.assertRaises(FileNotFoundError):
+                self.store.override_engagement_messages([_create_message()])
+        self.assertEqual(set(self.store_dir.iterdir()), original_files - {path})
+
     def test_preserves_call_id_and_raw_blocks(self):
         new_messages = [
             _create_message(
@@ -1192,9 +1257,14 @@ class OverrideEngagementMessagesTest(unittest.TestCase):
         summary = Message(role="assistant", content="new", summary_level=1)
         with patch.object(os, "replace", side_effect=OSError("busy")):
             with self.assertRaises(OSError):
-                self.store.override_engagement_messages([summary])
+                self.store.override_engagement_messages([summary], title="First title")
         assert summary.timestamp is None
+        assert self.store.summary == ""
         assert self._path().read_bytes() == before
+
+        self.store.override_engagement_messages([summary], title="First title")
+        assert self.store.summary == "First title"
+        assert _read_jsonl(self._path())[0]["summary"] == "First title"
 
     def test_resumed_messages_keep_their_timestamps_through_compaction(self):
         self.store.append_message(_create_message(content="first"))

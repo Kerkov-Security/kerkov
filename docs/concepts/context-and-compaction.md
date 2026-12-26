@@ -197,14 +197,19 @@ hierarchy.
 
 ## Persistence: compaction rewrites the transcript
 
-Compaction is not just an in-memory trim. `_check_compaction` calls
-`override_engagement_messages`, which **rewrites the engagement JSONL with the
-compacted history** — the pre-compaction transcript is gone from disk. The rewrite
-folds any appended `metadata_update` lines into a fresh header and replaces the
-file atomically (temporary file plus `os.replace`); it is the only write that
-does not append, and it leaves the `usage/` sidecars untouched. A new summary
-gets its timestamp when the replacement succeeds. Later compactions keep
-that first save time (`Message.timestamp`), even without a `/resume`.
+For a saved conversation, Kerkov replaces the transcript before changing the
+live history. Before asking for an automatic summary, it checks the saved
+conversation ID and readable message count so a stale session does not keep
+paying for summaries it cannot save. Kerkov folds the settings and first
+title into the header, then checks the file revision again just before
+replacing the original with `os.replace`. If the transcript
+is missing, has an invalid header, changes during preparation or cannot be
+replaced, Kerkov warns and keeps the current history in memory. If another
+session has added messages, reopen the conversation to load them.
+
+The rewrite leaves the `usage/` files untouched. A new summary gets its
+timestamp when the replacement succeeds. Later compactions keep that first
+save time (`Message.timestamp`), even without a `/resume`.
 The transcript also preserves these fields across a `/resume`.
 
 - `summary_level` — `None` for ordinary messages, `1` for a summary, `2` for a

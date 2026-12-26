@@ -16,8 +16,8 @@ records changes to the title, verbosity, approval mode or workflow.
 Kerkov saves approval mode changes before applying them. The legacy
 `/autonomy` command saves verbosity and approval mode in one record.
 If either write fails, Kerkov reports the error and keeps the prior settings.
-If the transcript is temporarily missing when Kerkov tries to save the
-first title, it can retry on a later turn.
+If Kerkov saves a reply but cannot write the first title, it still shows the
+reply. It can retry the title on a later turn.
 
 If a write is interrupted, Kerkov skips the damaged message and logs a warning
 when it reads the transcript. If the optional provider blocks are malformed,

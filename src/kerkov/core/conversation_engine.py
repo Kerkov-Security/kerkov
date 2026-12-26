@@ -1118,7 +1118,14 @@ class ConversationEngine:
                             report_usage(response.usage)
                             continue
 
-                    self._update_engagement_summary(session)
+                    store = session.engagement_store
+                    if store is not None and (title := self._engagement_title(session)):
+                        try:
+                            store.update_summary(title)
+                        except OSError:
+                            session.output.warning(
+                                "Could not save the conversation title."
+                            )
                     if response.output_limit_reached:
                         session.output.partial_response(response.content)
                     else:
@@ -1865,19 +1872,15 @@ class ConversationEngine:
             if dropped:
                 session.output.cache_miss(dropped)
 
-    def _update_engagement_summary(self, session: LoopSession) -> None:
-        """Title an untitled engagement with its first visible user message.
-
-        Once set the title is kept, so compaction dropping that message cannot
-        retitle the engagement, and hidden workflow prompts never title it.
-        """
+    def _engagement_title(self, session: LoopSession) -> str:
+        """Pick a first title before compaction can drop the original prompt."""
         store = session.engagement_store
         if store is None or store.summary.strip():
-            return
+            return ""
         for msg in session.history:
             if title := message_title(msg, limit=80):
-                store.update_summary(title)
-                return
+                return title
+        return ""
 
     async def _check_compaction(self, session: LoopSession) -> None:
         """Run context compaction if the token threshold is exceeded."""
@@ -1888,6 +1891,17 @@ class ConversationEngine:
         if not session.compactor.should_compact():
             self._warn_if_approaching_threshold(session)
             return
+
+        store = session.engagement_store
+        snapshot = None
+        if store is not None:
+            try:
+                snapshot = await asyncio.to_thread(store.prepare_rewrite)
+            except (OSError, ValueError):
+                self._warn_compaction_failed(session, save_failed=True)
+                return
+            if self._stop_requested(session):
+                return
 
         compaction = session.compactor.compact(
             session.history, summarize_fn=self._make_summarize_fn(session)
@@ -1906,7 +1920,8 @@ class ConversationEngine:
             # The turn's answer is already shown and persisted; failing it here
             # would repeat every turn while history never shrinks.
             logger.exception("Context compaction failed")
-            self._warn_compaction_failed(session, exc)
+            detail = describe_provider_failure(exc, quote_provider=False)
+            self._warn_compaction_failed(session, detail or type(exc).__name__)
             return
         if self._stop_requested(session):
             return
@@ -1914,9 +1929,16 @@ class ConversationEngine:
             self._warn_compaction_stalled(session)
             return
 
-        if session.engagement_store is not None:
-            self._update_engagement_summary(session)
-            session.engagement_store.override_engagement_messages(updated_history)
+        if store is not None and snapshot is not None:
+            try:
+                store.override_engagement_messages(
+                    updated_history,
+                    title=self._engagement_title(session),
+                    snapshot=snapshot,
+                )
+            except (OSError, TypeError, ValueError):
+                self._warn_compaction_failed(session, save_failed=True)
+                return
         session.history[:] = updated_history
         session.compaction_warning_shown = False
         session.compaction_stalled_warning_shown = False
@@ -1945,15 +1967,22 @@ class ConversationEngine:
             "compacted — recent messages are filling the window"
         )
 
-    def _warn_compaction_failed(self, session: LoopSession, error: Exception) -> None:
-        """Surface a summarizer failure once, until a compaction succeeds."""
+    def _warn_compaction_failed(
+        self, session: LoopSession, detail: str = "", *, save_failed: bool = False
+    ) -> None:
+        """Surface a compaction failure once, until a compaction succeeds."""
         if session.compaction_failed_warning_shown:
             return
 
         session.compaction_failed_warning_shown = True
-        detail = describe_provider_failure(error, quote_provider=False)
+        if save_failed:
+            session.output.warning(
+                "Could not save the compacted conversation. History was kept in memory. "
+                "Check the transcript and reopen the conversation if it changed."
+            )
+            return
         session.output.warning(
-            f"Context compaction failed ({detail or type(error).__name__}). "
+            f"Context compaction failed ({detail}). "
             "History was kept as is; compaction will be retried after the next "
             "response"
         )
