@@ -656,6 +656,29 @@ class LegacyTranscriptTest(unittest.TestCase):
         assert (info.summary, info.message_count) == ("Old title", 1)
         assert info.updated_at == "2026-01-02T11:00:00+00:00"
 
+    def test_latest_valid_instant_wins_without_discarding_message_text(self) -> None:
+        header, message = _read_jsonl(self.path)
+        header["updated_at"] = "2026-01-02T11:00:00Z"
+        newest = "2026-01-02T11:00:00.100+00:00"
+        records = [
+            header,
+            {**message, "timestamp": newest},
+            {**message, "timestamp": "not-a-date", "content": "still readable"},
+        ]
+        self.path.write_text(
+            "".join(json.dumps(row) + "\n" for row in records), encoding="utf-8"
+        )
+        original = self.path.read_bytes()
+        store = EngagementStore(store_dir=self.store_dir)
+        snapshot = store.read_snapshot(self.eid)
+        assert snapshot is not None
+        assert snapshot.engagement.metadata.updated_at == newest
+        assert snapshot.engagement.messages[-1].content == "still readable"
+        [info] = store.list_engagements(limit=1)
+        assert info.updated_at == newest
+        assert info.message_count == 2
+        assert self.path.read_bytes() == original
+
     def test_resumed_old_file_takes_appends_without_a_rewrite(self):
         original = self.path.read_bytes()
         store = EngagementStore(store_dir=self.store_dir)
@@ -1218,6 +1241,44 @@ class ListingCacheTest(unittest.TestCase):
         assert infos[self.ids[2]].message_count == 2
         assert infos[self.ids[2]].summary == "Renamed"
 
+    def test_listing_uses_only_readable_messages_for_count_and_title(self) -> None:
+        eid = self.ids[-1]
+        path = self.store_dir / f"{eid}.jsonl"
+        header, question = _read_jsonl(path)
+        records = [
+            header,
+            {**question, "content": "rejected", "partial": "invalid"},
+            {**question, "content": None, "timestamp": "2099-01-01T00:00:00+00:00"},
+            {**question, "content": "hidden", "context_only": True},
+            {**question, "content": "  "},
+            question,
+        ]
+        path.write_text(
+            "".join(json.dumps(row) + "\n" for row in records), encoding="utf-8"
+        )
+        original = path.read_bytes()
+
+        snapshot = self.store.read_snapshot(eid)
+        infos, _ = self._list_counting_scans()
+        assert snapshot is not None
+        assert infos[eid].message_count == snapshot.message_count == 3
+        assert infos[eid].updated_at == snapshot.engagement.metadata.updated_at
+        assert infos[eid].updated_at == question["timestamp"]
+        assert infos[eid].summary == "third"
+        assert self._list_counting_scans() == (infos, 0)
+        assert self.store.list_engagements(10, query="rejected") == []
+        assert self.store.list_engagements(10, query="third") == [infos[eid]]
+        assert path.read_bytes() == original
+
+    def test_cache_from_before_message_validation_is_rebuilt(self) -> None:
+        original, _ = self._list_counting_scans()
+        cache = self.store_dir / "index" / f"{self.ids[-1]}.json"
+        stale = json.loads(cache.read_bytes())
+        stale.update(version=4, message_count=5, summary="rejected")
+        cache.write_text(json.dumps(stale), encoding="utf-8")
+        assert self._list_counting_scans() == (original, 1)
+        assert self._list_counting_scans() == (original, 0)
+
     def test_restored_backup_with_matching_size_and_mtime_is_rescanned(self) -> None:
         self._list_counting_scans()
         path = self.store_dir / f"{self.ids[0]}.jsonl"
@@ -1250,6 +1311,27 @@ class ListingCacheTest(unittest.TestCase):
         infos, scans = self._list_counting_scans()
         assert scans == 1
         assert infos[self.ids[0]].summary == "first"
+
+    def test_continue_orders_cached_and_fresh_conversations_by_instant(self) -> None:
+        timestamps = (
+            "2099-06-01T09:00:00Z",
+            "2099-06-01T09:00:00.100+00:00",
+            "2099-06-01T10:00:00+02:00",
+        )
+        for eid, timestamp in zip(self.ids, timestamps, strict=True):
+            self.store.load_engagement(eid)
+            self.store.append_message(
+                Message(role="user", content="next", timestamp=timestamp)
+            )
+
+        assert self.store.get_latest_engagement_id() == self.ids[1]
+        assert self._list_counting_scans()[1] == 0
+        assert self.store.get_latest_engagement_id() == self.ids[1]
+        assert [row.id for row in self.store.list_engagements(None)] == [
+            self.ids[1],
+            self.ids[0],
+            self.ids[2],
+        ]
 
     def test_incomplete_cache_cannot_hide_the_latest_conversation(self) -> None:
         latest = self.ids[-1]
