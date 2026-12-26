@@ -250,7 +250,7 @@ class WebEngagements:
                         "summary": row.summary[:240],
                         "mode": row.mode[:40],
                         "model": row.model[:256],
-                        "updated_at": row.updated_at[:64],
+                        "updated_at": row.updated_at_utc,
                         "message_count": row.message_count,
                         "approval_mode": row.approval_mode,
                         "in_use": self._owners.get(self._key(row.id))

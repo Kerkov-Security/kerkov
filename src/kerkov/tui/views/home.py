@@ -117,7 +117,7 @@ def recent_label(info: "EngagementInfo", now: Optional[datetime] = None) -> Text
         label.append(f"{mode.name.lower():<7}", style=mode_accent(mode))
     except KeyError:
         label.append(f"{info.mode[:7]:<7}", style="dim")
-    label.append(f"{time_ago(info.updated_at, now):>11}", style="dim")
+    label.append(f"{time_ago(info.updated_at_utc, now):>11}", style="dim")
     return label
 
 
