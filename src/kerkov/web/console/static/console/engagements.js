@@ -129,13 +129,19 @@ class EngagementPanel {
     this.updateControls();
   }
 
+  updateSwitchButton(button, unavailable) {
+    // Keep keyboard focus for a retry. navigate() rejects requests during a switch.
+    button.disabled = unavailable || (this.switching && document.activeElement !== button);
+    button.setAttribute('aria-disabled', String(button.disabled || this.switching));
+  }
+
   updateControls() {
-    const disabled = !this.connected || this.blocked || this.switching || !this.contextId;
-    this.newButton.disabled = disabled;
-    this.training.sync(disabled);
+    const unavailable = !this.connected || this.blocked || !this.contextId;
+    this.updateSwitchButton(this.newButton, unavailable);
+    this.training.sync(unavailable || this.switching);
     if (this.resumeButton) {
-      this.resumeButton.disabled =
-        disabled || !this.selected || this.selected.id === this.activeId || this.selected.in_use;
+      this.updateSwitchButton(this.resumeButton,
+        unavailable || !this.selected || this.selected.id === this.activeId || this.selected.in_use);
     }
     this.refreshButton.disabled = !this.connected || this.switching;
     this.search.disabled = !this.connected || this.switching;

@@ -273,6 +273,44 @@ def test_draft_and_failed_resume_preserve_conversation(dashboard):
     expect(page.locator("#engagement-status")).to_have_text("Saved file is missing.")
 
 
+@pytest.mark.parametrize("operation", ["new", "resume"])
+def test_failed_switch_keeps_keyboard_retry_available(
+    dashboard: Page, operation: str
+) -> None:
+    page = dashboard
+    select(page)
+    button = page.locator(f"#engagement-{operation}")
+    event = f"engagement.{operation}"
+
+    def fail_switch() -> None:
+        emit(
+            page,
+            "engagement.error",
+            {
+                "request_id": last_request(page, event)["request_id"],
+                "operation": operation,
+                "detail": "Could not open this conversation.",
+            },
+        )
+
+    button.focus()
+    page.keyboard.press("Enter")
+    expect(button).to_be_disabled()
+    expect(button).to_be_focused()
+    page.keyboard.press("Enter")
+    assert len(sent(page, event)) == 1
+    fail_switch()
+    expect(button).to_be_enabled()
+    expect(button).to_be_focused()
+    page.keyboard.press("Enter")
+    assert len(sent(page, event)) == 2
+
+    row_button = page.locator(".engagement-item")
+    row_button.focus()
+    fail_switch()
+    expect(row_button).to_be_focused()
+
+
 def _earlier_page(page: Page, before: int | None) -> None:
     emit(
         page,
