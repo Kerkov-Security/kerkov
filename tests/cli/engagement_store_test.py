@@ -1137,6 +1137,15 @@ class ListingCacheTest(unittest.TestCase):
                 assert self._list_counting_scans() == (original, 1)
                 assert json.loads(cache.read_bytes()) == valid
 
+    def test_copy_under_another_name_is_not_a_resumable_conversation(self) -> None:
+        original, _ = self._list_counting_scans()
+        transcript = self.store_dir / f"{self.ids[0]}.jsonl"
+        (self.store_dir / "copy.jsonl").write_bytes(transcript.read_bytes())
+        assert self._list_counting_scans() == (original, 0)
+        assert self._list_counting_scans() == (original, 0)
+        assert self.store.count_by_kind("conversation") == len(original)
+        assert not (self.store_dir / "index" / "copy.json").exists()
+
     def test_an_entry_folded_before_mode_was_saved_is_rescanned(self):
         self.store.update_mode("Blue")
         cache = self.store_dir / "index" / f"{self.ids[2]}.json"
