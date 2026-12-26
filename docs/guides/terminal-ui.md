@@ -28,7 +28,8 @@ the model's conversation. See [Review local training examples](engagements.md#re
   Typing, `esc` or a click skips it. Typed text stays in the prompt.
 - **Home**: the portrait beside a briefing of the mode, provider and model,
   approval mode and, when `mcp.json` lists servers, how many are connected and
-  the tools they expose, then your recent conversations. `↓` from the prompt
+  the tools they expose, then your recent conversations. Titles use up to
+  30 terminal columns so the mode and age stay aligned. `↓` from the prompt
   moves into that list and `enter` resumes the highlighted one (`↑` from the
   top goes back). The circuit line in the active mode's colour is lit; the
   other two are dimmed. Below 100 columns or 30 rows the portrait is hidden;
