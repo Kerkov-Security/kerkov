@@ -1,6 +1,8 @@
 """Cumulative accounting, cache pricing, and engagement-tree persistence."""
 
 import json
+from collections.abc import Iterator
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -463,6 +465,39 @@ def test_unmeasured_child_prevents_complete_engagement_estimate(tmp_path):
     totals = summarize_engagement(tmp_path, root.engagement_id, PRICES)["totals"]
     assert totals["estimated_cost_usd"] is None
     assert totals["known_cost_usd"] == pytest.approx(0.001)
+
+
+def test_unreadable_child_does_not_hide_known_parent_usage(tmp_path: Path) -> None:
+    root = _store(tmp_path)
+    child = _store(tmp_path, root.engagement_id)
+    _call(root, _usage(100))
+    unavailable = tmp_path / "usage" / f"{child.engagement_id}.jsonl"
+    unavailable.unlink()
+    unavailable.mkdir()
+
+    summary = summarize_engagement(tmp_path, root.engagement_id, PRICES)
+
+    assert summary["agents"][0]["context_tokens"] == 100
+    assert summary["agents"][0]["measurement_complete"] is True
+    assert summary["agents"][1]["measurement_complete"] is False
+    assert summary["totals"]["estimated_cost_usd"] is None
+    assert summary["totals"]["known_cost_usd"] == pytest.approx(0.001)
+    assert "Session total (including agents): 100 (partial)" in format_summary(summary)
+
+
+def test_interrupted_usage_read_preserves_the_known_subtotal(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _call(store, _usage(100, 20))
+    path = tmp_path / "usage" / f"{store.engagement_id}.jsonl"
+    records = path.read_bytes().splitlines(keepends=True)
+
+    def interrupted_read() -> Iterator[bytes]:
+        yield from records
+        raise OSError("read interrupted")
+
+    with patch.object(Path, "open", return_value=nullcontext(interrupted_read())):
+        saved = load_token_snapshot(tmp_path, store.engagement_id)
+    assert saved == TokenSnapshot(None, 120, False)
 
 
 def test_truncated_sidecar_keeps_known_measurements_but_marks_incomplete(tmp_path):
