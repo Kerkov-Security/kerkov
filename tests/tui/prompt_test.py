@@ -119,6 +119,30 @@ class MultiLineTest(unittest.TestCase):
         _run(_create_mock_app(submit_handler=submit), body)
         self.assertEqual(sent, ["updated draft"])
 
+    def test_input_queued_behind_enter_stays_in_the_draft(self) -> None:
+        sent: list[str] = []
+
+        async def submit(text: str) -> None:
+            sent.append(text)
+
+        async def body(app, pilot) -> None:
+            for before, edit, after in (
+                ("", events.Paste("draft only"), "draft only"),
+                ("first", events.Key("b", "b"), "firstb"),
+                ("/he", events.Paste("llo"), "/hello"),
+            ):
+                with self.subTest(before=before):
+                    app.active_prompt.text = before
+                    await pilot.pause()
+                    # A single read from the terminal can deliver both events.
+                    app.post_message(events.Key("enter", "\r"))
+                    app.post_message(edit)
+                    await pilot.pause()
+                    self.assertEqual(sent, [])
+                    self.assertEqual(app.active_prompt.text, after)
+
+        _run(_create_mock_app(submit_handler=submit), body)
+
 
 class PassedKeysTest(unittest.TestCase):
     def test_up_and_down_still_move_through_command_suggestions(self):
