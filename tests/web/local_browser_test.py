@@ -6,7 +6,7 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
@@ -14,7 +14,11 @@ pytest.importorskip("django")
 pytest.importorskip("channels")
 
 from kerkov.agents.agent_tool import SpawnAgentTool
+from kerkov.context.history_fit import measure_history_fit
+from kerkov.context.token_tracker import TokenTracker
 from kerkov.core.cancellable_task import EventInterrupt
+from kerkov.tools.browser.local_browser_tool import without_local_browser_tools
+from kerkov.web.console.consumers import ConsoleConsumer
 from kerkov.web.runtime.session import WebKerkovSession
 from tests.core.browser.local_browser_test import _browser, _FakeClient
 from tests.web.engagement_runtime_test import saved
@@ -200,6 +204,104 @@ async def test_resume_finishes_when_the_browser_fails_to_shut_down(
         assert _local(session.tools) == []
     finally:
         await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_resume_is_measured_without_the_browser_it_disconnects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = _RecordingProvider()
+    session, client = _connectable(tmp_path, provider)
+
+    async def resume(ident: str) -> list[str]:
+        await session.handle_engagement_message(
+            {
+                "type": "engagement.resume",
+                "request_id": "r1",
+                "context_id": session.engagements.context_id,
+                "engagement_id": ident,
+            }
+        )
+        return [event["type"] for event in session.bus.drain_nowait()]
+
+    checked: list[Any] = []
+
+    async def refuse(engagement: Any, **_: Any) -> bool:
+        checked.extend(engagement.messages)
+        return False
+
+    async def estimate(tools: list[Any]) -> int:
+        fit = await measure_history_fit(
+            checked, tools, None, TokenTracker(), session.config, 100_000, 2048
+        )
+        return fit.estimate(checked)
+
+    try:
+        await session.handle_user_message("/browser local")
+        _, ident = saved(session)
+        with patch("kerkov.web.runtime.engagements.saved_history_fits", refuse):
+            assert "engagement.resumed" not in await resume(ident)
+        # A refused resume changes nothing, so the browser stays.
+        assert client.open and len(_local(session.tools)) == 8
+
+        connected = await estimate(session.tools)
+        after = await estimate(without_local_browser_tools(session.tools))
+        assert after < connected
+        window = 2048 + (after + connected) // 2
+        monkeypatch.setattr(
+            provider, "get_max_context_tokens", AsyncMock(return_value=window)
+        )
+
+        assert "engagement.resumed" in await resume(ident)
+        assert not client.open and _local(session.tools) == []
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_the_next_turn_withdraws_a_lost_servers_tools(tmp_path: Path) -> None:
+    provider = _ToolRecordingProvider()
+    session, client = _connectable(tmp_path, provider)
+    try:
+        await session.handle_user_message("/browser local")
+        await session.handle_user_message("hello")
+        assert len(provider.offered[-1]) == 8
+        await _lose_server(client)
+        session.bus.drain_nowait()
+
+        await session.handle_user_message("hello")
+        await session.handle_user_message("hello")
+
+        assert provider.offered[-2:] == [[], []] and _local(session.tools) == []
+        warnings = [e for e in session.bus.drain_nowait() if e["type"] == "log.warning"]
+        assert len(warnings) == 1
+        assert "tools were withdrawn" in warnings[0]["payload"]["message"]
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_disconnect_still_stops_the_event_drainer(
+    tmp_path: Path,
+) -> None:
+    session, _ = _connectable(tmp_path)
+    await session.handle_user_message("/browser local")
+    _fail_shutdown(session)
+    session.bus.drain_nowait()
+    consumer = ConsoleConsumer()
+    # `connect()` would build a session of its own.
+    with patch.object(consumer, "_has_valid_access_token", return_value=False):
+        with patch.object(consumer, "close", AsyncMock()):
+            await consumer.connect()
+    consumer.bus, consumer.session = session.bus, session
+    drainer = consumer._drain_task = asyncio.create_task(consumer._drain_events())
+    await asyncio.sleep(0)
+    assert not drainer.done()
+
+    with pytest.raises(OSError, match="stuck"):
+        await consumer.disconnect(1000)
+
+    assert drainer.cancelled()
 
 
 @pytest.mark.asyncio

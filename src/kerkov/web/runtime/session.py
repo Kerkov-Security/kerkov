@@ -17,7 +17,10 @@ from kerkov.agents.agent_wait_tool import AgentWaitTool
 from kerkov.agents.report_format import format_report_for_injection
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.core.browser.local_browser import LocalBrowser
-from kerkov.core.browser.local_browser_command import parse_browser_command
+from kerkov.core.browser.local_browser_command import (
+    BROWSER_LOST,
+    parse_browser_command,
+)
 from kerkov.core.cancellable_task import (
     EventInterrupt,
     InterruptedByUser,
@@ -1235,6 +1238,9 @@ class WebKerkovSession:
             )
             return
 
+        if self.local_browser.lost_tools(self.tools):
+            self.register_mcp_tools()
+            self.bus.emit("log.warning", {"message": BROWSER_LOST})
         self._apply_system_prompt_if_needed()
         # Without an operator message, stopped agents' reports keep waiting.
         self._deliver_agent_reports(include_stopped=user_message is not None)

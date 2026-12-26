@@ -6,7 +6,7 @@ import copy
 import ipaddress
 import socket
 import unicodedata
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 from urllib.parse import unquote, urlsplit
 
 from kerkov.core.approval_scope import (
@@ -14,9 +14,10 @@ from kerkov.core.approval_scope import (
     escape_glob_literal,
     has_plain_authority,
     split_approval_url,
+    split_navigation_url,
 )
 from kerkov.core.process.ansi_strip import strip_ansi
-from kerkov.tools.base_tool import ToolParams, ToolResult
+from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tools.mcp.mcp_tool import McpCaller, McpTool
 
 SERVER_KEY = "local_browser"
@@ -69,6 +70,10 @@ class LocalBrowserTool(McpTool):
     def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
         return ApprovalScope.whole_tool()
 
+    def omitted_params(self) -> Dict[str, Any]:
+        # Closing the current tab must not also approve closing one by `index`.
+        return dict.fromkeys(self._schema.get("properties", {}))
+
     async def run(self, toolParams: ToolParams) -> ToolResult:
         result = await super().run(toolParams)
         output = strip_ansi(result.output)
@@ -86,6 +91,9 @@ class LocalBrowserElementTool(LocalBrowserTool):
         # typed text must not reach the rules file, so only the whole tool is left.
         return ApprovalScope.whole_tool(volatile=params)
 
+    def omitted_params(self) -> Dict[str, Any]:
+        return {}
+
 
 class LocalBrowserNavigateTool(LocalBrowserTool):
     """Navigation, limited to web pages and approved per site."""
@@ -95,7 +103,7 @@ class LocalBrowserNavigateTool(LocalBrowserTool):
         if not url:
             return ApprovalScope.exact_only()
         try:
-            parts = split_approval_url(str(url))
+            parts = split_navigation_url(str(url))
         except ValueError:
             return ApprovalScope(saveable=False)
         if not has_plain_authority(str(url)):
@@ -161,6 +169,11 @@ def build_local_browser_tools(
         for name, tool_class in sorted(_TOOL_CLASSES.items())
         if name in offered
     ]
+
+
+def without_local_browser_tools(tools: Iterable[BaseTool]) -> List[BaseTool]:
+    """What remains once the browser disconnects, as every engagement switch does."""
+    return [tool for tool in tools if not isinstance(tool, LocalBrowserTool)]
 
 
 def _browser_host(host: str) -> str:
