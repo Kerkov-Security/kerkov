@@ -16,6 +16,11 @@ from kerkov.agents.agent_tool import SpawnAgentTool
 from kerkov.agents.agent_wait_tool import AgentWaitTool
 from kerkov.agents.report_format import format_report_for_injection
 from kerkov.context.context_compactor import ContextCompactor
+from kerkov.core.browser.local_browser import LocalBrowser
+from kerkov.core.browser.local_browser_command import (
+    BROWSER_LOST,
+    parse_browser_command,
+)
 from kerkov.core.cancellable_task import (
     EventInterrupt,
     InterruptedByUser,
@@ -106,6 +111,10 @@ from kerkov.web.runtime.engagements import WebEngagements
 from kerkov.web.runtime.events import CommandReplyBus, WebEventBus, WorkflowEventBus
 from kerkov.web.runtime.inventory import WebInventory
 from kerkov.web.runtime.lab_controls import LabControls
+from kerkov.web.runtime.local_browser import (
+    LOCAL_BROWSER_CLOSE_WARNING,
+    run_browser_command,
+)
 from kerkov.web.runtime.mcp import (
     apply_tool_changes,
     expand_prompt_command,
@@ -119,6 +128,9 @@ from kerkov.web.runtime.scripts import WebScripts
 from kerkov.web.runtime.workflows import run_workflow_command
 
 logger = get_logger("WebSession")
+
+# Waits minutes for the operator, so Stop must be able to end it.
+STOPPABLE_COMMAND = "browser_connect"
 
 
 def web_command(message: str) -> str | None:
@@ -151,6 +163,9 @@ def web_command(message: str) -> str | None:
     if parsed.intent is Intent.MCP:
         # A prompt becomes an ordinary, stoppable turn.
         return None if is_prompt_command(stripped) else "mcp"
+    if parsed.intent is Intent.BROWSER:
+        connecting = parse_browser_command(stripped).action == "local"
+        return STOPPABLE_COMMAND if connecting else "browser"
     if parsed.intent is not Intent.CHAT:
         return "unsupported"
     return None
@@ -268,6 +283,8 @@ class WebKerkovSession:
                 untrusted_names=self.config.untrusted_env_names,
                 on_warning=self._warn_mcp,
             )
+
+        self.local_browser = LocalBrowser()
 
         self.approvals = WebApprovalController(bus)
         self.elicitations = WebElicitor(bus)
@@ -516,7 +533,7 @@ class WebKerkovSession:
                 )
 
     def register_mcp_tools(self) -> None:
-        """Swap the advertised MCP tools; changes the cached prompt prefix once."""
+        """Swap the MCP and local browser tools; changes the cached prefix once."""
         mcp_tools = self.mcp.tools() if self.mcp is not None else []
         # In place: the delegate tool builds future agents and nested delegates
         # from the snapshot. Agents only receive a tool their profile names.
@@ -532,7 +549,21 @@ class WebKerkovSession:
                 ),
                 len(kept),
             )
-            tools[:] = kept[:at] + mcp_tools + kept[at:]
+            # Main assistant only: agents draw from the snapshot, and their
+            # whitelisted calls bypass approval.
+            local = self.local_browser.tools() if tools is self.tools else []
+            tools[:] = kept[:at] + mcp_tools + local + kept[at:]
+
+    async def disconnect_local_browser(self) -> bool:
+        """Withdraw the local browser and its tools; the operator's tabs stay open."""
+        withdrawn = True
+        try:
+            withdrawn = await self.local_browser.disconnect()
+        finally:
+            # A failed shutdown has already dropped the connection.
+            if withdrawn:
+                self.register_mcp_tools()
+        return withdrawn
 
     def _warn_mcp(self, text: str) -> None:
         self.bus.emit("log.warning", {"message": f"MCP: {text}"})
@@ -580,7 +611,7 @@ class WebKerkovSession:
                         return
                     message = expanded
                 elif workflow_id is None and await self._handle_web_command(
-                    message, event_bus
+                    message, event_bus, active_interrupt
                 ):
                     return
                 overlay: list[str] = []
@@ -840,8 +871,12 @@ class WebKerkovSession:
     async def handle_agent_message(self, content: dict[str, Any]) -> None:
         await self.agents.handle(content)
 
-    async def _retire_engagement(self) -> None:
-        """Hide the old inventory immediately, then settle its users and close it."""
+    async def _retire_engagement(self) -> Optional[str]:
+        """Hide the old inventory immediately, then settle its users and close it.
+
+        Returns a warning to show once the caller has finished its reset.
+        """
+        warning = None
         old_kb = self.knowledge_base
         self.knowledge_base = None
         self.findings_ledger = None
@@ -853,6 +888,7 @@ class WebKerkovSession:
         if self.mcp is not None:
             # Connections persist across engagements; only in-flight calls stop.
             self.mcp.cancel_inflight()
+        self.local_browser.cancel_inflight()
         try:
             await self.lab_controls.close()
             await self._reset_agents()
@@ -864,10 +900,18 @@ class WebKerkovSession:
             for tool in self._master_tools_snapshot:
                 tool.reset_engagement_state()
             try:
-                await self.browser.close(reopen=not self._closed)
+                # The operator shared these tabs with the engagement being left.
+                await self.disconnect_local_browser()
+            except Exception:
+                logger.exception("Local browser did not shut down cleanly")
+                warning = LOCAL_BROWSER_CLOSE_WARNING
             finally:
-                if old_kb is not None:
-                    old_kb.close()
+                try:
+                    await self.browser.close(reopen=not self._closed)
+                finally:
+                    if old_kb is not None:
+                        old_kb.close()
+        return warning
 
     def close(self) -> None:
         self._closed = True
@@ -885,6 +929,7 @@ class WebKerkovSession:
         self.process_supervisor.cancel_all()
         if self.mcp is not None:
             self.mcp.cancel_inflight()
+        self.local_browser.cancel_inflight()
         self._close_knowledge_base()
 
     async def aclose(self) -> None:
@@ -895,19 +940,29 @@ class WebKerkovSession:
             await self.agent_supervisor.cancel_all()
         finally:
             # No server process may outlive the connection that started it.
-            if self.mcp is not None:
-                await self.mcp.close()
-            await self.browser.close()
+            try:
+                await self.local_browser.disconnect()
+            finally:
+                if self.mcp is not None:
+                    await self.mcp.close()
+                await self.browser.close()
 
-    async def _handle_web_command(self, message: str, bus: WebEventBus) -> bool:
+    async def _handle_web_command(
+        self,
+        message: str,
+        bus: WebEventBus,
+        interrupt: Optional[EventInterrupt] = None,
+    ) -> bool:
         command = web_command(message)
         if command == "clear":
-            await self._retire_engagement()
+            warning = await self._retire_engagement()
             self.approval_strategy.clear_session_rules()
             self.conversation_history = []
             self.token_tracker.reset()
             self.workspace_path = None
             bus.emit("session.cleared", {})
+            if warning:
+                bus.emit("log.warning", {"message": warning})
             return True
 
         if command == "mode_info":
@@ -987,6 +1042,10 @@ class WebKerkovSession:
 
         if command == "mcp":
             await run_mcp_command(self, message, bus)
+            return True
+
+        if command in ("browser", STOPPABLE_COMMAND):
+            await run_browser_command(self, message, bus, interrupt or EventInterrupt())
             return True
 
         if command == "effort":
@@ -1179,6 +1238,9 @@ class WebKerkovSession:
             )
             return
 
+        if self.local_browser.lost_tools(self.tools):
+            self.register_mcp_tools()
+            self.bus.emit("log.warning", {"message": BROWSER_LOST})
         self._apply_system_prompt_if_needed()
         # Without an operator message, stopped agents' reports keep waiting.
         self._deliver_agent_reports(include_stopped=user_message is not None)
@@ -1221,6 +1283,7 @@ class WebKerkovSession:
                 transient_prompts=[
                     *transient_prompts,
                     *self.lab_controls.connections.prompts(),
+                    *self.local_browser.prompts({tool.name for tool in self.tools}),
                 ],
                 compaction_warning_shown=self.compaction_warning_shown,
                 context_only=workflow_bus is not None,

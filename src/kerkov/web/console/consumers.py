@@ -29,7 +29,11 @@ from kerkov.web.runtime.lab_controls import LAB_REQUESTS
 from kerkov.web.runtime.mcp import MCP_REQUESTS, handle_mcp_message
 from kerkov.web.runtime.projects import read_projects
 from kerkov.web.runtime.providers import REQUEST_ID_PATTERN, ProviderSelectionError
-from kerkov.web.runtime.session import WebKerkovSession, web_command
+from kerkov.web.runtime.session import (
+    STOPPABLE_COMMAND,
+    WebKerkovSession,
+    web_command,
+)
 
 MAX_USER_MESSAGE_CHARS = 32_000
 MAX_USER_NOTE_CHARS = 2_000
@@ -149,14 +153,14 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             with contextlib.suppress(asyncio.CancelledError):
                 await self._message_task
 
-        if self.session is not None:
-            await self.session.aclose()
-
-        if self._drain_task is not None and not self._drain_task.done():
-            self._drain_task.cancel()
-        if self._drain_task is not None:
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._drain_task
+        try:
+            if self.session is not None:
+                await self.session.aclose()
+        finally:
+            if self._drain_task is not None:
+                self._drain_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await self._drain_task
 
     async def receive(
         self,
@@ -557,10 +561,16 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         interrupt = EventInterrupt()
         self._active_message_id = message_id
         self._reports_paused = False
-        stoppable = workflow or web_command(message) is None
+        command = None if workflow else web_command(message)
+        stoppable = command in (None, STOPPABLE_COMMAND)
         self._message_interrupt = interrupt if stoppable else None
         self.bus.emit(
-            "user.message.accepted", {"message_id": message_id, "stoppable": stoppable}
+            "user.message.accepted",
+            {
+                "message_id": message_id,
+                "stoppable": stoppable,
+                "typed_command": command is not None,
+            },
         )
         self._message_task = asyncio.create_task(
             self._handle_user_message(

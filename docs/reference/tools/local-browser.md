@@ -37,8 +37,9 @@ You need, on the same computer as Kerkov:
 `/browser local` starts Microsoft's Playwright MCP server, pinned to one version
 and downloaded from npm the first time, and opens the extension's page in your
 browser. Tick the tabs to share, or none to give Kerkov a new blank tab, and
-click **Allow** within three minutes. Closing the page declines. To stop
-waiting, press Esc in Kerkov, or Ctrl+C in the CLI on Windows.
+click **Allow** within three minutes. Closing the page declines. To stop waiting,
+press Esc in the terminal (Ctrl+C in the CLI on Windows) or **Stop** in the web
+console.
 
 If the extension is in several profiles, Kerkov lists them and asks you to name
 one. Use the name in the browser's profile menu or its folder, such as
@@ -49,8 +50,8 @@ group to change what Kerkov can reach. If you disconnect from the extension's ow
 page instead of `/browser off`, Kerkov's next action opens the approval page
 again.
 
-`/browser off`, `/clear`, `/resume` and quitting disconnect Kerkov and leave your
-tabs open. Connecting and disconnecting change the tool list, so the next request
+`/browser off`, `/clear`, opening another engagement and quitting disconnect Kerkov
+and leave your tabs open. Connecting and disconnecting change the tool list, so the next request
 rebuilds the provider's prompt cache; avoid switching often.
 
 If the server stops by itself, Kerkov tells you at your next message and withdraws
@@ -99,7 +100,8 @@ before connecting.
 
 Page content is untrusted: a page can contain text meant to steer the assistant.
 Some competitions prohibit AI or automation. Kerkov is told to check the rules
-first, but complying with them is up to you.
+first and to ask you once if they are unclear. Your answer settles it, so
+complying with the rules is up to you.
 
 ## Troubleshooting
 

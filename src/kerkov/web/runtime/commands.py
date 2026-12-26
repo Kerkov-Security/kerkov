@@ -127,6 +127,14 @@ def _mcp_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
     )
 
 
+def _browser_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
+    return (
+        WebCommandArg("status", "What is connected, and the tabs it can use."),
+        WebCommandArg("local", "Connect the Chrome or Edge you have open."),
+        WebCommandArg("off", "Disconnect and leave your tabs open."),
+    )
+
+
 def _workflow_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
     return (
         WebCommandArg("ctf", "Whether the CTF objective is active."),
@@ -168,6 +176,7 @@ _WEB_COMMANDS: Tuple[_WebCommandSpec, ...] = (
         summary_override="Show, connect or disconnect MCP servers, or use a prompt.",
         args=_mcp_args,
     ),
+    _WebCommandSpec(name="/browser", scope=WebCommandScope.SERVER, args=_browser_args),
     _WebCommandSpec(
         name="/workflow",
         scope=WebCommandScope.SERVER,
