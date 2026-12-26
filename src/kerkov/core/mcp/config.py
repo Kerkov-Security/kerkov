@@ -187,6 +187,9 @@ class ResolvedServer:
     sends_credentials: bool = False
     warnings: Tuple[str, ...] = ()
     url_substitutions: Tuple[Tuple[str, str], ...] = ()
+    # Set only by servers Kerkov starts for itself, never from `mcp.json`.
+    cwd: Optional[Path] = None
+    client_name: Optional[str] = None
 
     def __repr__(self) -> str:
         return f"ResolvedServer(key={self.config.key!r}, transport={self.config.transport!r})"

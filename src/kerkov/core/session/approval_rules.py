@@ -37,7 +37,12 @@ from typing import (
 import yaml
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from kerkov.core.approval_scope import exact_pattern, split_approval_url
+from kerkov.core.approval_scope import (
+    exact_pattern,
+    has_plain_authority,
+    split_approval_url,
+    split_navigation_url,
+)
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.run_workspace import get_current_workspace, resolve_file_path
 from kerkov.core.session.approval_mode_manager import ApprovalMode
@@ -208,6 +213,16 @@ def _rule_matches(rule: ApprovalRule, tool_name: str, params: Dict[str, Any]) ->
                     pass
             elif tool_name == "http" and field == "url":
                 candidates = [split_approval_url(str(value)).geturl()]
+            elif tool_name == "local_browser_navigate" and field == "url":
+                # A hand-written rule may name a bare origin without its slash.
+                candidates = [
+                    split_navigation_url(str(value)).geturl(),
+                    split_approval_url(str(value)).geturl(),
+                ]
+                # The normalized form hides a sign-in, or a host the browser
+                # would read differently; neither was part of the saved grant.
+                if rule.action == "allow" and not has_plain_authority(str(value)):
+                    candidates = []
         except (OSError, RuntimeError, ValueError):
             candidates = []
         # Existing denies may refer to a symlink spelling or URL userinfo.
@@ -290,8 +305,7 @@ def with_param_defaults(
         return None
     if not isinstance(dumped, dict):
         return None
-    defaults = {k: v for k, v in dumped.items() if k not in params}
-    return {**defaults, **params}
+    return {**tool.omitted_params(), **dumped, **params}
 
 
 def exact_allow_rule(
@@ -342,8 +356,7 @@ def allow_rule_choices(
     """Return the saveable allow rules for a call, broadest first.
 
     The exact rule is always last; invalid targets or params offer no saved rules.
-    The broad rule is dropped when identical to it, so the menu never offers
-    the same grant twice.
+    The broad rule is dropped when it would read as the same grant.
     """
     choices: List[AllowRuleChoice] = []
     exact = exact_allow_rule(tool, params)
@@ -352,9 +365,10 @@ def allow_rule_choices(
 
     broad = broad_allow_rule(tool, params)
     # Compare what the call sent: a broad rule that differs from the exact one
-    # only by the defaults the exact one pins would read as the same grant.
+    # only by the defaults the exact one pins would read as the same grant. The
+    # whole tool never does, unless the exact rule pins nothing either.
     sent = {k: v for k, v in exact.params.items() if k in params}
-    if broad is not None and broad.params != sent:
+    if broad is not None and broad.params != (sent or exact.params):
         choices.append(
             AllowRuleChoice(
                 label=(
@@ -366,7 +380,9 @@ def allow_rule_choices(
             )
         )
 
-    choices.append(AllowRuleChoice(label="this exact call", rule=exact))
+    # A rule that pins nothing is the whole tool; say so.
+    label = "this exact call" if exact.params else f"any {tool.name} call"
+    choices.append(AllowRuleChoice(label=label, rule=exact))
     return choices
 
 
