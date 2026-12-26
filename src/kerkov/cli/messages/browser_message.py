@@ -37,6 +37,7 @@ class BrowserMessage(UserMessage):
     async def execute(self, cli: "KerkovCLI") -> None:
         action = self.command.action
         if action == "invalid":
+            cli._record_one_shot_failure()
             cli.console.print(f"[bold red]Error:[/bold red] {escape(BROWSER_USAGE)}")
         elif action == "status":
             for line in browser_status_lines(cli.local_browser.status()):

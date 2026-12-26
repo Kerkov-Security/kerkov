@@ -59,9 +59,10 @@ class HelpMessageTest(unittest.TestCase):
         self.assertIn("/skill search <query>", text)
 
     def test_browser_detail_keeps_both_optional_arguments(self):
-        self.assertIn(
-            "/browser local [chrome|edge] [profile]", self._rendered("browser")
-        )
+        detail = self._rendered("browser")
+        self.assertIn("/browser local [chrome|edge] [profile]", detail)
+        self.assertIn("In normal mode, unmatched actions prompt", detail)
+        self.assertIn("Permissive and yolo modes can skip prompts", detail)
 
     def test_help_renders_bracketed_text_literally(self):
         overview = self._rendered(None)

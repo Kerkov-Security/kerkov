@@ -116,8 +116,15 @@ def test_refuses_to_connect_without_mcp_or_an_operator(overrides, expected) -> N
     assert expected in cli.console.export_text()
 
 
-@pytest.mark.parametrize("mcp_enabled", [True, False])
-def test_a_one_shot_refusal_exits_nonzero(mcp_enabled: bool) -> None:
+@pytest.mark.parametrize(
+    ("mcp_enabled", "command"),
+    [
+        (True, "/browser local"),
+        (False, "/browser local"),
+        (True, "/browser status extra"),
+    ],
+)
+def test_a_one_shot_refusal_exits_nonzero(mcp_enabled: bool, command: str) -> None:
     browser = MagicMock(connect=AsyncMock())
     cli = _create_mock_cli(
         browser,
@@ -128,7 +135,7 @@ def test_a_one_shot_refusal_exits_nonzero(mcp_enabled: bool) -> None:
         _settle_agents_non_interactive=AsyncMock(),
     )
 
-    status = asyncio.run(cli.run_non_interactive(["/browser local", "/help"]))
+    status = asyncio.run(cli.run_non_interactive([command, "/help"]))
 
     assert status == 1
     assert "Slash Commands" in cli.console.export_text()
