@@ -98,7 +98,7 @@ from kerkov.tools.ledger_tool import LedgerTool
 from kerkov.tools.mcp.mcp_tool import McpServerTool
 from kerkov.tools.recall_tool import RecallTool
 from kerkov.tools.skill_tool import SkillTool
-from kerkov.tools.tool_suite import ToolSuite, disabled_tools
+from kerkov.tools.tool_suite import ToolSuite, disabled_tools, unoffered_tools
 from kerkov.web.runtime.agents import WebAgents
 from kerkov.web.runtime.approval import WebApprovalController, WebApprovalStrategy
 from kerkov.web.runtime.browser import WebBrowser
@@ -1326,7 +1326,7 @@ class WebKerkovSession:
             new_mode,
             {tool.name for tool in self.tools},
             self.skill_manager.get_catalog_summary(),
-            self.agent_manager.get_index_summary(disabled_tools(self.tools)),
+            self.agent_manager.get_index_summary(unoffered_tools(self.tools)),
             self.verbosity_manager.current,
         )
         return ended
@@ -1351,7 +1351,7 @@ class WebKerkovSession:
             self.mode_manager.current_mode,
             {tool.name for tool in self.tools},
             self.skill_manager.get_catalog_summary(),
-            self.agent_manager.get_index_summary(disabled_tools(self.tools)),
+            self.agent_manager.get_index_summary(unoffered_tools(self.tools)),
             self.verbosity_manager.current,
         )
 

@@ -155,32 +155,34 @@ max_iterations: 20
 The system prompt — the agent reads this verbatim as its instructions.
 ```
 
-`allowed_tools` is the **most** this agent may call *directly*; a delegation can ask
-for less but never more. See [agent profiles](../reference/agent-profiles.md) for the
-full schema, the five built-in profiles, and the loading rules.
+`allowed_tools` is the **most** this agent, and any agent beneath it, may call; a
+delegation can ask for less but never more. See [agent profiles](../reference/agent-profiles.md) for the
+full schema, the six built-in profiles, and the loading rules.
 
-### The whitelist does not bound the subtree
+### The whitelist bounds the subtree
 
-A profile's whitelist governs one agent's own tool calls. It says nothing about the
-agents that agent goes on to spawn. Below the depth cap, every agent is handed
-`delegate` by the runner — appended after the whitelist is checked, so it appears in
-no profile's `allowed_tools` — and a nested delegation may name **any** profile,
-including a wider one, drawing from the same tool pool the master has. A `read`-only
-`analysis` agent can therefore spawn an `exploit` child with `write` and `exec`, and
-because agents auto-approve inside their own whitelist, no second approval prompt
-stands between the two.
+A profile's whitelist limits the agent's own tool calls and those of every agent
+beneath it. Below the depth cap, the runner hands most agents `delegate` after the
+whitelist is applied, so it appears in no profile's `allowed_tools`. A nested
+delegation may name any profile, but its agent gets only the tools that profile
+shares with its parent. An `analysis` agent restricted to `read` can spawn an
+`exploit` child, and that child still gets only `read`.
 
-So the whitelist is a per-agent capability list, not a tree-wide permission
-boundary. What actually bounds the subtree:
+A nested request is rejected if it names a tool the parent does not hold, or a
+profile that shares no tools with the parent. See [the scope of the
+ceiling](../reference/agent-profiles.md#the-ceiling-covers-the-whole-subtree).
+
+Agents still approve their own whitelisted calls, so these are the ways to limit or
+watch what a delegation does:
 
 - **[`AGENT_MAX_DEPTH`](../reference/configuration.md#agents)** — set it to `1` and
-  no agent receives `delegate` at all, which makes the whitelist you approved the
-  whole of what the delegation can reach.
-- **The approval on the delegation itself** — the master's `delegate` prompts, so
+  no agent receives `delegate` at all.
+- **The approval on the delegation itself** — when the master's `delegate` prompts,
   you see the fan-out before it starts. Nested fan-out happens underneath it.
-- **[`/agents review`](#reviewing-an-agents-tool-calls)** — the only way to see an
-  individual agent's calls as it makes them, and it works only while you are
-  attached to that agent.
+- **[Deny rules](approvals.md)** — they apply to every agent, at every depth, in
+  every approval mode except `yolo`.
+- **[`/agents review`](#reviewing-an-agents-tool-calls)** — puts one agent's calls
+  through your approval prompt as it makes them, while you are attached to it.
 
 ## Configuration
 

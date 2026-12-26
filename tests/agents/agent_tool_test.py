@@ -22,6 +22,8 @@ from kerkov.agents.agent_tool import (
 from kerkov.agents.models import tool_grant_matches
 from kerkov.agents.report_tool import REPORT_TOOL_NAME
 from kerkov.core.approval_scope import ApprovalScope
+from kerkov.core.config_manager import ConfigManager
+from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.knowledge_base.engagement_kb import (
     EngagementKnowledgeBase,
@@ -35,6 +37,7 @@ from kerkov.tools.base_tool import (
     ToolResult,
 )
 from kerkov.tools.recall_tool import RecallTool
+from kerkov.tools.web_search_tool import WebSearchTool
 
 
 def _run(coro):
@@ -211,6 +214,28 @@ class ValidationTest(unittest.TestCase):
         self.assertIsNotNone(err)
         self.assertIn("not permitted", err)
         self.assertIn("exec", err)
+
+    def test_web_search_follows_the_live_pool(self):
+        """Search can be set up mid-session, after the delegate was built."""
+        research = ["web_search", "read_url", "cve_lookup"]
+        pool = [_NoopTool("read_url"), _NoopTool("cve_lookup")]
+        tool, _ = _make_tool(provider=MagicMock(), master_tools=pool)
+        task = AgentTaskSpec(
+            agent_type="general", instruction="research", allowed_tools=research
+        )
+        profile = tool._agent_manager.get_profile("general")
+
+        self.assertIsNone(tool.validate_params(SpawnAgentParams(tasks=[task])))
+        self.assertIn("web_search", tool._disabled_notice([task]))
+        unasked = AgentTaskSpec(agent_type="general", instruction="research")
+        self.assertEqual(tool._disabled_notice([unasked]), "")
+
+        pool.append(_NoopTool("web_search"))
+
+        self.assertEqual(tool._disabled_notice([task]), "")
+        self.assertEqual(
+            {t.name for t in tool._granted_tools(profile, task)}, set(research)
+        )
 
     def test_report_may_be_named_in_allowed_tools(self):
         """It is the tool an agent must call to finish, and no profile lists it."""
@@ -957,6 +982,36 @@ class ProviderGetterTest(unittest.TestCase):
         result = _run(tool.run(_params("do")))
         self.assertFalse(result.success)
         self.assertIn("No LLM provider", result.error)
+
+
+class UnattendedSearchTest(unittest.TestCase):
+    def test_an_agent_search_without_a_key_never_prompts_the_operator(self) -> None:
+        prompt = AsyncMock(return_value=None)
+        search = WebSearchTool(
+            config=ConfigManager(SEARCH_PROVIDER="tavily", SEARCH_API_KEY=None),
+            credentials=CredentialManager(
+                environment={}, persistent_store=MemorySecretStore()
+            ),
+            credential_prompt=prompt,
+        )
+        call = ToolCall(
+            tool_name="web_search", parameters={"query": "latest cve"}, call_id="s"
+        )
+        provider = _provider_per_call(
+            [
+                LLMResponse(content="", model="test", tool_calls=[call]),
+                _report_response(),
+            ]
+        )
+        tool, supervisor = _make_tool(provider=provider, master_tools=[search])
+        params = SpawnAgentParams(
+            tasks=[AgentTaskSpec(agent_type="research", instruction="find CVEs")]
+        )
+
+        _run(_spawn_and_collect(tool, supervisor, params))
+
+        prompt.assert_not_awaited()
+        self.assertIn("/auth set tavily", str(provider.complete.await_args))
 
 
 class DisabledToolSpawnTest(unittest.TestCase):

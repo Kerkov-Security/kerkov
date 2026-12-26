@@ -103,6 +103,7 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   `BrowserTool.run`.
 - `WebSearchTool` registration is provider-aware: Tavily needs a configured key
   or an interactive credential manager/prompt; SearXNG needs `SEARCH_BASE_URL`.
+  Agents search unprompted when it is registered and never prompt for its key.
   Search returns discovery snippets only — stage 2 is `ReadUrlTool` (`read_url`)
   for readable page text, or `HTTPTool` for raw responses and API requests.
   `/searxng setup` (`core/websearch/searxng_runtime.py`) provisions keyless

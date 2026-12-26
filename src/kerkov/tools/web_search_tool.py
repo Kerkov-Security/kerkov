@@ -27,6 +27,7 @@ from kerkov.core.credentials import (
     CredentialInput,
     CredentialManager,
     CredentialPrompt,
+    credential_prompts_refused,
 )
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.websearch.search_backend import SearchBackend, SearchResult
@@ -158,6 +159,7 @@ class WebSearchTool(BaseTool):
             if (
                 self._credentials is not None
                 and self._credential_prompt is not None
+                and not credential_prompts_refused()
                 and (self.config.search_provider or "").strip().lower() == "tavily"
             ):
                 # Agent tool calls can overlap. Only one hidden terminal prompt

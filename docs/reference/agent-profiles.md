@@ -3,7 +3,7 @@
 An **agent profile** is the reusable definition of an agent: a name, a
 description the master reads when deciding what to delegate, a system prompt the
 agent runs under, and — most importantly — the maximum set of tools that agent may
-use. Kerkov ships five built-in profiles, and you can add your own as `AGENT.md`
+use. Kerkov ships six built-in profiles, and you can add your own as `AGENT.md`
 files.
 
 For how agents run, see [`delegate` and `agent_wait`](tools/delegate.md) and the
@@ -13,10 +13,11 @@ For how agents run, see [`delegate` and `agent_wait`](tools/delegate.md) and the
 
 | Profile | For | Tools |
 |---|---|---|
-| `recon` | Enumeration, OSINT, and scanning — no exploitation, no write. | `read`, `http`, `exec`, `process`, `sbom_generate`, `vulnerability_scan`, `skill_lookup`, `recall`, `ledger` |
+| `recon` | Enumeration, OSINT, and scanning — no exploitation, no write. | `read`, `http`, `web_search`, `read_url`, `cve_lookup`, `exec`, `process`, `sbom_generate`, `vulnerability_scan`, `skill_lookup`, `recall`, `ledger` |
 | `analysis` | Read-only review of logs, code, or artifacts. | `read`, `skill_lookup`, `recall`, `ledger` |
-| `exploit` | Exploitation and payload work on authorized targets. | `read`, `write`, `http`, `exec`, `process`, `skill_lookup`, `recall`, `ledger`, `zap` |
-| `general` | Default ad-hoc delegation. | `read`, `http`, `exec`, `process`, `skill_lookup`, `recall`, `ledger` |
+| `exploit` | Exploitation and payload work on authorized targets. | `read`, `write`, `http`, `web_search`, `read_url`, `cve_lookup`, `exec`, `process`, `skill_lookup`, `recall`, `ledger`, `zap` |
+| `general` | Default ad-hoc delegation. | `read`, `http`, `web_search`, `read_url`, `cve_lookup`, `exec`, `process`, `skill_lookup`, `recall`, `ledger` |
+| `research` | CVE, advisory and documentation research from public web sources — no commands, no target contact. | `web_search`, `read_url`, `cve_lookup`, `skill_lookup`, `recall`, `ledger` |
 | `container-operator` | Low-token Docker Compose startup, readiness, status, and shutdown. | `read`, `exec`, `container_lifecycle`, `skill_lookup`, `recall`, `ledger` |
 
 Two things every profile has that are not in the table: the `report` tool (how any
@@ -31,6 +32,25 @@ execute on controllers and remote hosts. [`compliance_scan`](tools/compliance.md
 is excluded because profiles are executable Ruby with remote command access.
 Engagement automation profiles are
 separate from these agent role/tool profiles.
+
+### Web access
+
+Agents get [`web_search`](tools/web-search.md) only when a search backend is
+configured. They call it, [`read_url`](tools/web-search.md#read_url) and
+[`cve_lookup`](tools/cve-lookup.md) without a prompt, so an agent's search query
+reaches your search provider before you see it. To stop agents searching, add
+`deny: "web_search({})"` to your [approval rules](../guides/approvals.md). It also
+denies your own searches, and `yolo` ignores it.
+
+Deny rules match one tool at a time. A rule that keeps agents away from a site must
+name `read_url` as well as `http`.
+
+An agent never asks for a missing Tavily key, because nobody is watching for the
+prompt. Its search fails until you save one with `/auth set tavily`.
+
+`research` has no `read`, `http` or `exec`, which limits what a hostile page could
+make it do. Its prompt tells it to keep target and client details out of queries.
+That is an instruction, not an enforced limit.
 
 ## The `AGENT.md` schema
 
@@ -144,7 +164,7 @@ Two settings bound a tree further:
 
 Profiles are loaded at startup:
 
-- The five built-ins are always present.
+- The six built-ins are always present.
 - Every `agents/<name>/AGENT.md` under the project root is scanned and parsed.
 
 A file is **skipped with a logged warning**, not fatally rejected, when it is

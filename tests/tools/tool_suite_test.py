@@ -18,6 +18,7 @@ from kerkov.tools.tool_suite import (
     WRITE_TOOLS,
     ToolSuite,
     _search_configured,
+    unoffered_tools,
 )
 from kerkov.tools.web_search_tool import WebSearchTool
 from kerkov.tools.zap_tool import ZapTool
@@ -241,6 +242,21 @@ class DisabledToolsTest(unittest.TestCase):
         self.assertEqual(
             self._names(EXECUTION_ENABLED=False),
             [name for name in default if name not in EXECUTION_TOOLS],
+        )
+
+    def test_only_a_configured_search_backend_makes_web_search_offered(self) -> None:
+        def unoffered(**settings: object) -> frozenset[str]:
+            return unoffered_tools(
+                ToolSuite.get_tools(config=_config(**settings), include_browser=False)
+            )
+
+        searxng = {
+            "SEARCH_PROVIDER": "searxng",
+            "SEARCH_BASE_URL": "http://127.0.0.1:8080",
+        }
+        self.assertEqual(unoffered(**searxng), frozenset())
+        self.assertEqual(
+            unoffered(SEARCH_PROVIDER="searxng", SEARCH_BASE_URL=None), {"web_search"}
         )
 
     def test_write_off_omits_only_write(self) -> None:
