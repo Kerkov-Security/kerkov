@@ -1335,6 +1335,32 @@ class ListingCacheTest(unittest.TestCase):
         assert scans == 1
         assert infos[self.ids[0]].summary == "first"
 
+    def test_locked_cache_cleanup_cannot_hide_the_latest_conversation(self) -> None:
+        self._list_counting_scans()
+        latest = self.ids[-1]
+        self.store.append_message(
+            Message(role="user", content="last", timestamp="2099-01-01T00:00:00Z")
+        )
+        transcript = self.store_dir / f"{latest}.jsonl"
+        contents = transcript.read_bytes()
+        with (
+            patch.object(
+                engagement_store_module.os, "replace", side_effect=PermissionError
+            ),
+            patch.object(Path, "unlink", side_effect=PermissionError) as cleanup,
+        ):
+            infos, scans = self._list_counting_scans()
+            cleanup.assert_called_once_with(missing_ok=True)
+            assert scans == 1
+            assert set(infos) == set(self.ids)
+            assert infos[latest].message_count == 2
+            assert self.store.get_latest_engagement_id() == latest
+            assert self.store.list_engagements(1, query="third") == [infos[latest]]
+
+        assert self._list_counting_scans() == (infos, 1)
+        assert self._list_counting_scans() == (infos, 0)
+        assert transcript.read_bytes() == contents
+
     def test_continue_orders_cached_and_fresh_conversations_by_instant(self) -> None:
         timestamps = (
             "2099-06-01T09:00:00Z",
