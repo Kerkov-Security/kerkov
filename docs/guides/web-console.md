@@ -75,7 +75,9 @@ warnings and other background events.
 
 Command names ignore case. For example, `/Help` opens the command list in
 the browser. Pressing Enter on a complete name with a trailing space runs
-the command without an argument unless you select one.
+the command without an argument unless you select one. A complete setting
+such as `/Verbosity quiet` submits on the first Enter. For a partial value
+such as `/verbosity qui`, the first Enter completes it and the next sends it.
 
 Press Escape to dismiss slash-command suggestions until you edit the message
 again. If you switch windows and return, Enter still submits the text as typed.

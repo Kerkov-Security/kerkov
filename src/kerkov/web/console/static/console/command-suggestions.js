@@ -62,6 +62,14 @@ class CommandSuggestions {
     return { name: value.slice(0, spaceIndex), arg: value.slice(spaceIndex + 1) };
   }
 
+  typedInFull() {
+    const parsed = this.parse();
+    const command = parsed && this.commandNamed(parsed.name);
+    if (!command) return false;
+    const value = parsed.arg?.trim().toLowerCase();
+    return !value || command.args.some((arg) => arg.value.toLowerCase() === value);
+  }
+
   computeMatches() {
     const parsed = this.parse();
     if (!parsed) return [];
@@ -203,8 +211,7 @@ class CommandSuggestions {
       // command typed out in full runs as typed: every catalog command works
       // bare (command_catalog_test holds the runtime to that), so the
       // default-highlighted argument is not a choice the user made.
-      const typedInFull = this.commandNamed(this.input.value) !== null;
-      if ((this.navigated || !typedInFull) && this.applyActive()) {
+      if ((this.navigated || !this.typedInFull()) && this.applyActive()) {
         event.preventDefault();
         return true;
       }
