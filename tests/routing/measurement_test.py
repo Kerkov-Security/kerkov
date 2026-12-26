@@ -267,9 +267,11 @@ def test_last_context_is_unknown_after_a_truncated_record(tmp_path):
         {"version": 1, "type": "unexpected"},
         {"version": True, "type": "run_outcome"},
         {"version": 1.0, "type": "run_outcome"},
+        {"version": 1, "type": "measurement_start", "complete_history": False},
+        {"version": 1, "type": "measurement_start", "complete_history": True},
     ],
 )
-def test_unrecognized_event_leaves_a_gap_between_valid_calls(
+def test_unrecognized_or_misplaced_event_leaves_a_gap_between_valid_calls(
     tmp_path: Path, damaged: dict
 ) -> None:
     store = _store(tmp_path)

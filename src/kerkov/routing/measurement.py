@@ -155,7 +155,7 @@ def _add_totals(target: dict, source: dict) -> None:
 
 
 def _read_records(store_dir: Path, engagement_id: str) -> list[Optional[dict]]:
-    """Keep readable usage events and mark unreadable lines or tails with None."""
+    """Keep readable usage events and mark breaks in history with None."""
     local_id = local_transcript_id(store_dir, engagement_id)
     if local_id is None:
         return [None]
@@ -164,8 +164,17 @@ def _read_records(store_dir: Path, engagement_id: str) -> list[Optional[dict]]:
     try:
         with path.open("rb") as stream:
             for line in stream:
-                if line.strip():
-                    records.append(parse_usage_event(line))
+                if not line.strip():
+                    continue
+                event = parse_usage_event(line)
+                # Only the first header can establish continuous history.
+                if (
+                    records
+                    and event is not None
+                    and event["type"] == "measurement_start"
+                ):
+                    event = None
+                records.append(event)
     except (OSError, UnicodeError):
         records.append(None)
     return records
