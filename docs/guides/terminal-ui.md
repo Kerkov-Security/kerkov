@@ -135,6 +135,9 @@ its dialog.
 | `ctrl+x t` | Theme |
 | `pageup` `pagedown` `end` | Scroll the transcript; jump to latest |
 
+If you type or paste more text before the TUI processes `enter`, it keeps
+the updated draft. Press `enter` again to send it.
+
 Use `ctrl+j` (or `shift+enter`, where the terminal sends it) to start a
 new line. For multiline pastes in the classic console, see [Windows](#windows).
 
