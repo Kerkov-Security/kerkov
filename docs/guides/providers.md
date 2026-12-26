@@ -295,12 +295,13 @@ restores the saved counts. Opening the same file in the engagement store by
 ID or full path uses the same usage history. Renamed copies keep separate
 counts, and files outside the store have no local usage history.
 If a usage record is damaged or its type or version
-is unknown, Kerkov still counts valid records before and after it. A malformed
+is unknown, Kerkov still counts valid records before and after it. A second
+usage header in a recovered file also marks a gap in the history. A malformed
 optional routing tier appears as `unassigned` in `/usage` and the call's token
 counts still contribute. If reading a usage file fails, Kerkov keeps the
 counts it already read and continues with the other files. Missing usage
 leaves a partial subtotal or `unknown` if no count is available. After a
-damaged record or read failure, context stays unknown until a later
+gap or read failure, context stays unknown until a later
 completion reports its size.
 
 In the terminal, `/agents` shows each agent's own session total. Use
