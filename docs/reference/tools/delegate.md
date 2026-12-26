@@ -173,6 +173,10 @@ The report also prints the agent's **engagement id**. Pass that to
 [`recall`](recall.md)'s `engagement` filter to read the raw tool output behind a
 summary that was too thin.
 
+Metadata carries each report's fields for the console. The conversation keeps
+`FINDINGS` and `NEXT STEPS` once, in the output, and context compaction never
+replaces a report with a handle: it is the only account the master has of the run.
+
 ### Example
 
 ```json

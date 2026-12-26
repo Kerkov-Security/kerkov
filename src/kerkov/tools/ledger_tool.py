@@ -45,76 +45,79 @@ def _connection_id(value: Any, field: str) -> int:
     return value
 
 
+# Returned with a rejected entry, so the schema need not carry it on every request.
+_RESOURCE_REFERENCE = (
+    "Resource entries accept kind, value, name, environment (up to 128 characters), "
+    "tags (up to 20 strings of 64 characters, no commas) and notes (up to 4096 "
+    "characters). kind is domain, ip, url (http/https) or repository (absolute "
+    "local path or ~/path). Examples: {'kind': 'repository', 'value': '/work/api'}, "
+    "{'kind': 'url', 'value': 'https://example.com'}."
+)
+_CONNECTION_REFERENCE = (
+    "Connection entries accept source_id or source_vantage (up to 200 characters), "
+    "target_id, relation, provenance and note; reaches also takes protocol, port "
+    "(1-65535), service (up to 80 characters) and observed_at. Ids are positive "
+    "integers of existing assets or targets, from op=list or op=graph. observed_at "
+    "is ISO 8601 with a timezone, no later than the evidence, and only for observed "
+    "reaches; omit it to use the evidence's creation time. resolves_to and "
+    "deploys_to need source_id. uses_host edges are derived and cannot be added. "
+    "Example: {'source_vantage': 'Kerkov runner', 'target_id': 4, 'relation': "
+    "'reaches', 'provenance': 'observed', 'protocol': 'tcp', 'port': 22, 'service': "
+    "'SSH'} with the confirming artifact_ref."
+)
+_ENTRY_REFERENCES = {
+    LedgerSection.ASSETS: _RESOURCE_REFERENCE,
+    LedgerSection.TARGETS: _RESOURCE_REFERENCE,
+    LedgerSection.CONNECTIONS: _CONNECTION_REFERENCE,
+}
+
+
 class LedgerToolParams(ToolParams):
-    op: str = Field(
-        description="'add' to record a fact, 'list' to read the ledger, "
-        "'remove' to retract an entry by id, 'graph' to read resource nodes "
-        "and their connections as compact JSON; 'profile' to read one resource profile."
-    )
+    op: str = Field(description="add, list, remove, graph or profile")
     section: Optional[LedgerSection] = Field(
         default=None,
-        description="Which section: assets (what we protect), targets (offensive "
-        "assessment subjects), connections, containers, hosts, services, credentials, findings, "
-        "flags, next_steps. Required for 'add'; an optional filter for 'list'.",
+        description="Required for add; an optional filter for list. assets are what "
+        "we protect, targets what we assess; neither changes tool permissions.",
     )
     entry: Optional[Dict[str, Any]] = Field(
         default=None,
-        description="The record to store (for 'add'). Use conventional keys so "
-        "entries merge by identity instead of duplicating; the keys "
-        "marked * are required: assets/targets {kind*, value*, name, environment, "
-        "tags, notes}; kind is "
-        "domain, ip, url (HTTP/S), or repository (absolute local path or ~/path). "
-        "Examples: assets {kind: 'repository', value: '/work/api'}, targets "
-        "{kind: 'url', value: 'https://example.com'}. Resource names and context "
-        "fields are optional. Environment is up to 128 characters, tags is a list "
-        "of up to 20 strings of 64 characters without commas, and notes is up to "
-        "4096 characters; "
-        "other resource fields are rejected. connections {source_id, source_vantage, target_id*, "
-        "relation*, provenance*, note}; use positive integer assets/targets ids "
-        "from 'list' or 'graph'. relation is resolves_to (domain -> ip), deploys_to "
-        "(repository -> domain/ip/url), or reaches (domain/ip or explicit vantage -> domain/ip). "
-        "reaches requires exactly one source_id or source_vantage, protocol tcp|udp, "
-        "port 1..65535, and optional service (max 80 chars). source_vantage is an "
-        "explicit stable execution-environment label (max 200 chars), never an assumed runner. "
-        "Observed reaches defaults observed_at to the evidence creation time. An explicit "
-        "ISO8601 time with timezone must not be later than the evidence; declared reaches "
-        "cannot have observed_at. Use source_id for IP addresses or existing hosts. Route fields "
-        "are forbidden on other relations, which require source_id. "
-        "provenance is observed (requires a valid "
-        "top-level artifact_ref) or declared (requires a note describing the "
-        "explicit user declaration or configuration). Never infer relationships "
-        "from similar names. URLs, DNS, and deployment alone do not establish "
-        "reachability. reaches records only "
-        "direct transport reachability from that source, not authentication, "
-        "forwarding, or a multi-hop route. Do not fabricate observation timestamps. "
-        "uses_host edges are derived by 'graph' and cannot be added. "
-        "hosts {ip*, hostname*, os, note} — at least "
-        "one of ip/hostname; optional technologies; services {host*, port*, protocol, service, version, technologies, note}; "
-        "credentials {username*, host*|source*, secret, kind, validated, port, private_key_file, known_hosts_file, sudo}; "
-        "For SSH access use kind='ssh', exact host, explicit SSH port and existing controller-local key/known-hosts file references; never put key contents in file-reference fields. "
-        "findings {title*, check_id, severity, host, description, status, remediation, note}; "
-        "check_id is a stable identifier for the weakness such as a CVE or scanner "
-        "check/template id; reuse it so a reworded title still merges. "
-        "flags {value*, label, host}; "
-        "next_steps {step*}.",
+        description="The record to add. Keys marked * are required.\n"
+        "assets, targets: kind* (domain, ip, url or repository), value* (for a "
+        "repository, an absolute or ~/ path), name, environment, tags, notes\n"
+        "connections: relation*, target_id*, provenance*, source_id or "
+        "source_vantage, note. The ids name existing assets/targets. relation is "
+        "resolves_to (domain to ip), deploys_to (repository to domain/ip/url) or "
+        "reaches (domain/ip or vantage to domain/ip; needs protocol tcp|udp and "
+        "port, optional service). source_vantage is a stable label for a known "
+        "execution environment. provenance is observed (needs artifact_ref) or "
+        "declared (needs a note citing the explicit statement or configuration). "
+        "Never infer a connection from names, URLs, DNS or deployment. reaches "
+        "claims direct transport, not authentication or a multi-hop route.\n"
+        "hosts: ip* or hostname*, os, technologies, note\n"
+        "services: host*, port*, protocol, service, version, technologies, note\n"
+        "credentials: username*, host* or source*, secret, kind, validated, port, "
+        "private_key_file, known_hosts_file, sudo. For SSH use kind='ssh', the exact "
+        "host and port, and paths to existing key files, never key contents.\n"
+        "findings: title*, check_id (CVE or scanner check id; reuse it so a "
+        "reworded title merges), severity, host (for a URL, the tested endpoint), "
+        "description, status, remediation, note\n"
+        "flags: value*, label, host\n"
+        "next_steps: step*",
     )
     entry_id: Optional[int] = Field(
         default=None,
-        description="Resource entry ID for 'profile', or entry to remove (for 'remove'; ids are shown by "
-        "'list').",
+        description="The entry to remove, or the asset/target to profile.",
     )
     artifact_ref: Optional[int] = Field(
         default=None,
-        description="Artifact id linking an entry to its evidence (the N from "
-        "an 'artifact#N' reference). Required for observed connections, optional "
-        "otherwise. A connection's reference must be a positive integer id of "
-        "an artifact that exists in this engagement's knowledge base.",
+        description="N of the artifact#N that proves the entry. Required for "
+        "observed connections.",
     )
     offset: int = Field(
         default=0,
         ge=0,
-        description="For 'graph' or 'profile', continue from the previous page's next_offset. "
-        "Starts at 0; profile findings and services come first. Restart at 0 after edits.",
+        description="graph, profile: the previous page's next_offset. Restart at 0 "
+        "after an edit.",
     )
 
     @field_validator("entry", mode="before")
@@ -155,57 +158,21 @@ class LedgerTool(BaseTool):
         super().__init__(
             name="ledger",
             description=(
-                "Record confirmed facts into the findings ledger — your durable "
-                "working memory. RECORD facts here the moment you confirm them: "
-                "assets (what we protect), targets (offensive assessment subjects), "
-                "connections between those resources, "
-                "credentials, hosts, open services, findings, flags, and next "
-                "steps. The ledger is re-injected at the top of context every "
-                "turn and kept verbatim across context compaction, so a "
-                "credential recorded now is still available much later even after "
-                "the conversation is summarized; anything you do NOT record here "
-                "may be lost. op='add' stores an entry (it merges by identity, so "
-                "re-adding a host with more detail enriches it rather than "
-                "duplicating). Asset/target roles do not change tool permissions. "
-                "Record connections using existing resource ids from 'list': "
-                "resolves_to links a domain to an IP, and deploys_to links a "
-                "repository to a domain, IP, or URL. Observed connections need "
-                "artifact evidence; declared connections need a note describing "
-                "the explicit declaration or configuration. Never guess these "
-                "relationships from naming similarity. "
-                "reaches records a direct tcp/udp connection to a domain/IP and port "
-                "from a domain/IP source_id or explicit stable source_vantage. "
-                "Automatically record confirmed successful host access, including SSH "
-                "from the local runner and pivot hosts, without waiting for a map request. "
-                "Use the confirming output's artifact_ref. A started process or password "
-                "prompt is not successful access. Use services for ordinary scan results instead of duplicating "
-                "every open port as reaches. Observations require evidence; omit "
-                "observed_at to use its creation time. Record explicit configuration "
-                "as declared with a note. "
-                "Reachability establishes neither authentication nor multi-hop access. "
-                "op='profile' with an asset/target entry_id reads its combined roles, "
-                "exact-address host/service records, findings, connections and evidence links. "
-                "Follow next_offset with offset until it is null; pages retain the profile's "
-                "section counts and truncation indicators. Omitted text is available via list. "
-                "For URL findings use the tested endpoint in host; an origin-only "
-                "target profile includes findings on that origin. Repository paths match exactly. "
-                "Profiles do not inherit findings from neighboring resources. "
-                "op='list' returns the current ledger. "
-                "op='remove' retracts an entry by id when a fact turns out wrong. "
-                "op='graph' returns compact resource nodes and connections as JSON, "
-                "combining Asset/Target roles on a single node and deriving "
-                "uses_host edges from exact URL host matches. "
-                "Container entry_ids identify observations, not connection endpoints. "
-                "For resource nodes, entry_ids and edge source_id/target_id are usable "
-                "resource ledger ids. Virtual "
-                "vantage nodes have no ledger ids; their outgoing edges instead "
-                "use source_vantage. Reachability edges include protocol, port, "
-                "and any service/observed_at. Edge "
-                "connection_ids remove recorded connections. Continue with "
-                "offset=next_offset until next_offset is null. Large resource "
-                "text may be omitted with omitted_fields identifying those fields. "
-                "Use 'list' with "
-                "section='connections' to read their full notes and evidence."
+                "The findings ledger: confirmed facts, shown to you every turn and "
+                "kept verbatim when the conversation is summarized. Record each "
+                "fact as soon as it is confirmed; anything else may be lost.\n"
+                "- add: store `entry` in `section`. Entries merge by identity, so "
+                "add again with more detail to enrich one.\n"
+                "- list: entries with ids, full notes and evidence.\n"
+                "- remove: retract an entry that proved wrong.\n"
+                "- graph: assets, targets and their connections as JSON. A "
+                "resource node's entry_ids and an edge's source_id/target_id are "
+                "resource ids; an edge's connection_ids are what remove takes. "
+                "Container entry_ids are not connection endpoints.\n"
+                "- profile: what is recorded for exactly one asset or target, "
+                "without its neighbours' findings.\n"
+                "graph and profile are paged: repeat with offset=next_offset "
+                "until it is null. list shows any omitted_fields in full."
             ),
         )
         self._ledger_getter = ledger_getter
@@ -229,7 +196,8 @@ class LedgerTool(BaseTool):
                 return "add requires a non-empty entry."
             missing = identity_error(toolParams.section, toolParams.entry)
             if missing:
-                return missing
+                reference = _ENTRY_REFERENCES.get(toolParams.section)
+                return f"{missing} {reference}" if reference else missing
             if (
                 toolParams.section is LedgerSection.CONNECTIONS
                 and toolParams.entry.get("provenance") == "observed"

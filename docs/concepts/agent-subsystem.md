@@ -64,6 +64,9 @@ the master's conversation, attributed to an agent the master never spawned.
    set (and reconstructing the nested `delegate` at the child's depth, with
    the agent's own tools as its pool so a child never outranks its parent) is
    the tool's job while lifecycle is the supervisor's.
+   The pool is every registered tool, including the specialist ones the master has not
+   [loaded](../reference/tools/load-tools.md). `load_tools` itself is not in it, so an
+   agent sees its whole allowed set from its first request.
 4. `AgentSupervisor.spawn()`:
    - Checks depth + total caps via `AgentRegistry`, then the live
      `AGENT_MAX_CONCURRENT` gate. All raise `BudgetExceeded`; the concurrency

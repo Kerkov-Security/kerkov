@@ -341,6 +341,7 @@ See [MCP servers](tools/mcp.md) for the file format and lookup order.
 |---|---|---|
 | `MCP_ENABLED` | `true` | Connect the servers in `mcp.json` at CLI startup and for each web console connection, and enable `/mcp`. |
 | `MCP_CONFIG_PATH` | _(unset)_ | Path to `mcp.json`. Unset: `config/mcp.json` in a source checkout, else `~/.kerkov/mcp.json`. A relative value resolves against the Kerkov checkout and then `~/.kerkov`, never the working directory, and the setting is ignored when it comes from a `.env` outside the Kerkov checkout. |
+| `MCP_DEFER_SCHEMA_BYTES` | `16000` | A server whose tool definitions together exceed this many bytes is listed by name, and its tools are [loaded on demand](tools/mcp.md#large-servers). `0` always sends every definition. |
 
 ## Storage and logging
 

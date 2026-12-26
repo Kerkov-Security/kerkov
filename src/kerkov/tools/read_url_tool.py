@@ -113,13 +113,10 @@ class ReadUrlTool(BaseTool):
         super().__init__(
             name="read_url",
             description=(
-                "Read an HTTP/HTTPS page as clean extracted text. Use this to "
-                "deep-read URLs from web_search or CVE references. Works without "
-                "a search provider or API key. Output is bounded by READ_MAX_CHARS "
-                "including any truncation marker. Long pages show a head and tail "
-                "preview; follow the marker's offset or metadata.next_offset to "
-                "read omitted text. Each call fetches the page again. HTML only; "
-                "JavaScript is not executed."
+                "Read an HTTP(S) page as clean text, without running its "
+                "JavaScript. A long page returns its start and end; continue "
+                "from the marker's offset, or metadata.next_offset, for the "
+                "omitted text. HTML only."
             ),
         )
         self.config = config or get_config()

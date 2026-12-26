@@ -25,11 +25,9 @@ COMMUNICATION STYLE:
 """,
     Verbosity.STANDARD: """
 COMMUNICATION STYLE:
-- Before executing tools, provide a brief explanation of your approach and what
-  you plan to do.
-- When executing multiple tools, summarize the batch rather than explaining each
-  individually.
-- After completing a sequence of tool calls, summarize findings before moving on.
+- Briefly explain your approach before running tools. Summarize a batch of calls
+  instead of explaining each one.
+- Summarize findings after a sequence of tool calls before moving on.
 """,
     Verbosity.AGGRESSIVE: """
 COMMUNICATION STYLE:

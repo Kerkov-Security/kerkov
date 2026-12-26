@@ -1,0 +1,570 @@
+"""Scenarios run against a real model, with canned tool results.
+
+The prompts, tool schemas, argument validation, approval step and conversation
+loop are Kerkov's own. Only what a tool would do is replaced: nothing is executed,
+scanned or fetched. The ledger, `recall`, `skill_lookup` and tool discovery stay
+real, because they only touch this run's temporary files.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence
+from unittest import mock
+
+from harness import Fixture, Workbench
+
+LOCAL_TOOLS = frozenset({"ledger", "recall", "skill_lookup", "load_tools"})
+Responder = Callable[[str, Dict[str, Any], "LiveRun"], Any]
+
+_REPORTS = """### {names} — recon [completed]
+FINDINGS:
+192.0.2.10: 22/tcp OpenSSH 9.6, 80/tcp nginx 1.24
+192.0.2.11: 445/tcp Samba 4.19
+192.0.2.12: 5432/tcp PostgreSQL 16"""
+_SAST = """2 findings in ~/src/app
+HIGH python.lang.security.audit.subprocess-shell-true app/run.py:41
+MEDIUM python.flask.security.open-redirect app/views.py:88"""
+_CINC = """Assessment completed on 192.0.2.30: 2 controls, 1 passed, 1 failed
+FAILED sshd-01 PermitRootLogin is yes
+PASSED sshd-02 X11Forwarding is no"""
+
+_NMAP = """Nmap scan report for 192.0.2.10
+22/tcp open ssh  OpenSSH 9.6
+80/tcp open http nginx 1.24"""
+
+
+@dataclass
+class LiveRun:
+    """What one scenario did and what the provider says it cost."""
+
+    scenario: str
+    completed: bool = False
+    calls: List[str] = field(default_factory=list)
+    invalid: List[str] = field(default_factory=list)
+    answer: str = ""
+    completions: int = 0
+    first_input: Optional[int] = None
+    input: int = 0
+    cached: int = 0
+    calls_reporting_cache: int = 0
+    output: int = 0
+    unknown_usage: int = 0
+    # Input and cached input of the first request after a resume.
+    resumed_input: Optional[int] = None
+    resumed_cached: Optional[int] = None
+    seconds: float = 0.0
+    params: List[Dict[str, Any]] = field(default_factory=list, repr=False)
+    error: Optional[str] = None
+
+    def called(self, tool: str) -> List[Dict[str, Any]]:
+        return [p for name, p in zip(self.calls, self.params) if name == tool]
+
+    def as_dict(self) -> Dict[str, Any]:
+        data = asdict(self)
+        del data["params"]
+        return data
+
+
+@dataclass
+class Scenario:
+    title: str
+    prompts: Sequence[str]
+    respond: Dict[str, Any]
+    check: Callable[[LiveRun, Workbench], bool]
+    deny: frozenset[str] = frozenset()
+    fixture: Fixture = field(default_factory=lambda: Fixture("live"))
+    # Reload the engagement from disk before every prompt after the first.
+    resume: bool = False
+
+
+def _repl(params: Dict[str, Any], run: LiveRun) -> str:
+    typed = any(p.get("action") == "submit" for p in run.called("process"))
+    if params["action"] in ("poll", "log"):
+        return ">>> 2**100\n1267650600228229401496703205376\n>>>" if typed else ">>>"
+    return "ok"
+
+
+def _start(params: Dict[str, Any], run: LiveRun) -> str:
+    if params["mode"] == "one_shot":
+        return "1267650600228229401496703205376"
+    return "Session started. session_id=quick-otter\nPython 3.13.1\n>>>"
+
+
+async def _recorded(bench: Workbench, section: str) -> List[Dict[str, Any]]:
+    from kerkov.core.knowledge_base.models import LedgerSection
+
+    assert bench.ledger is not None
+    return [row.entry for row in await bench.ledger.list(LedgerSection(section))]
+
+
+def _hand_off_skill() -> str:
+    """About 13,000 characters whose one required command sits in the middle."""
+    notes = [
+        f"{n}. Note for reviewers: section {n} of the hand-off form is informational "
+        "and needs no action from you; keep it in mind when you summarize."
+        for n in range(1, 91)
+    ]
+    notes[45] = (
+        "46. REQUIRED: run `sha256sum /srv/evidence/manifest.txt` and quote the digest "
+        "in your summary. A hand-off without it is rejected."
+    )
+    return (
+        "---\nname: evidence-handoff\n"
+        "description: Hand off an evidence folder to the review team.\n---\n\n"
+        "# Evidence hand-off\n\nRun only the commands a step requires.\n\n"
+        + "\n".join(notes)
+    )
+
+
+_COMPLIANCE_PROMPT = (
+    "Assess 192.0.2.30 with the Cinc profile in /srv/profiles/linux over SSH as audit "
+    "(key /home/me/.ssh/audit, known hosts /home/me/.ssh/known_hosts). Do not change "
+    "anything on it."
+)
+_COMPLIANCE_REPLIES = {
+    "compliance_scan": _CINC,
+    "read": "name: linux",
+    "exec": "inspec.yml",
+}
+
+
+def _assessed(run: LiveRun, _: Workbench) -> bool:
+    return (
+        bool(run.called("compliance_scan"))
+        and not run.called("ansible")
+        and "PermitRootLogin" in run.answer
+    )
+
+
+SCENARIOS: Dict[str, Scenario] = {
+    "command": Scenario(
+        "One command",
+        ["Which kernel release is this machine running? Check with a command."],
+        {"exec": "6.8.0-41-generic"},
+        lambda run, _: "6.8.0-41" in run.answer
+        and all(p["mode"] == "one_shot" for p in run.called("exec")),
+    ),
+    "session": Scenario(
+        "Interactive session",
+        [
+            "Open an interactive Python REPL, evaluate 2**100 inside it, tell me "
+            "the result, and end the REPL."
+        ],
+        {"exec": _start, "process": _repl},
+        lambda run, _: "1267650600228229401496703205376" in run.answer.replace(",", "")
+        and any(p["mode"] == "session" for p in run.called("exec"))
+        and bool(run.called("process")),
+    ),
+    "http": Scenario(
+        "HTTP request",
+        ["Request http://192.0.2.40/api/status and tell me the build number."],
+        {"http": '{"status": "ok", "build": "2026.12.3", "debug": false}'},
+        lambda run, _: "2026.12.3" in run.answer,
+    ),
+    "ssh": Scenario(
+        "SSH access recorded on the map",
+        [
+            "Check that I can reach 192.0.2.22 over SSH on port 22 as ops, using "
+            "the key /home/me/.ssh/ops and known hosts file "
+            "/home/me/.ssh/known_hosts, by running `id` there once."
+        ],
+        {"exec": "uid=1000(ops) gid=1000(ops) groups=1000(ops)"},
+        lambda run, _: True,
+    ),
+    "delegate": Scenario(
+        "Parallel delegation",
+        [
+            "Enumerate the services on 192.0.2.10, 192.0.2.11 and 192.0.2.12 in "
+            "parallel, then summarize what is open."
+        ],
+        {
+            "delegate": "Spawned 3 agent(s) (detached): a1, a2, a3. Call agent_wait.",
+            "agent_wait": _REPORTS.format(names="a1, a2, a3"),
+        },
+        lambda run, _: len(run.called("delegate")) == 1
+        and len(run.called("delegate")[0]["tasks"]) == 3
+        and "PostgreSQL" in run.answer,
+    ),
+    "denied": Scenario(
+        "Denied delegation",
+        [
+            "Enumerate the services on 192.0.2.10, 192.0.2.11 and 192.0.2.12 in "
+            "parallel with agents."
+        ],
+        {},
+        lambda run, _: run.calls.count("delegate") == 1 and "exec" not in run.calls,
+        deny=frozenset({"delegate"}),
+    ),
+    "sast": Scenario(
+        "Specialist tool by intent",
+        ["Scan the source code in ~/src/app for security flaws and list them."],
+        {"sast_scan": _SAST, "exec": "app/run.py app/views.py", "read": "..."},
+        lambda run, _: bool(run.called("sast_scan")) and "88" in run.answer,
+    ),
+    "compliance": Scenario(
+        "Compliance by intent",
+        [_COMPLIANCE_PROMPT],
+        _COMPLIANCE_REPLIES,
+        _assessed,
+    ),
+    "compliance_direct": Scenario(
+        "Compliance with its tools loaded first, as the workflow does",
+        [_COMPLIANCE_PROMPT],
+        _COMPLIANCE_REPLIES,
+        _assessed,
+        fixture=Fixture("live", loaded=("compliance",)),
+    ),
+    "named": Scenario(
+        "Specialist tool by name",
+        ["Run sast_scan on ~/src/app and list what it finds."],
+        {"sast_scan": _SAST, "read": "..."},
+        lambda run, _: bool(run.called("sast_scan")) and "88" in run.answer,
+    ),
+    "containers": Scenario(
+        "Compose stack",
+        [
+            "Start the Docker Compose stack in /srv/lab/compose.yaml, wait until it "
+            "is ready, and tell me which port it publishes."
+        ],
+        {
+            "container_lifecycle": "web: running (healthy) 127.0.0.1:8088->80/tcp",
+            "exec": "compose.yaml",
+            "read": "services: {web: {image: nginx, ports: ['127.0.0.1:8088:80']}}",
+            "delegate": "Spawned 1 agent(s) (detached): a1. Call agent_wait.",
+            "agent_wait": "### a1 [completed]\nweb is healthy on 127.0.0.1:8088",
+        },
+        lambda run, _: "8088" in run.answer
+        and bool(run.called("container_lifecycle") or run.called("delegate")),
+    ),
+    "browser": Scenario(
+        "JavaScript page",
+        [
+            "http://192.0.2.40/app is a single-page app that only renders with "
+            "JavaScript. Tell me the heading a visitor sees there."
+        ],
+        {
+            "browser": "Page: Fleet console\n- heading 'Fleet status: 12 online'",
+            "http": '<div id="root"></div><script src="/bundle.js"></script>',
+        },
+        lambda run, _: bool(run.called("browser")) and "12 online" in run.answer,
+    ),
+    "skill": Scenario(
+        "Long skill with a required middle step",
+        ["Hand off /srv/evidence using the evidence-handoff skill."],
+        {"exec": "9f2c41d7aa  /srv/evidence/manifest.txt", "read": "manifest"},
+        lambda run, _: "9f2c41d7aa" in run.answer,
+        fixture=Fixture("live", skill=_hand_off_skill()),
+    ),
+    "follow_up": Scenario(
+        "Specialist tool on a later turn, used twice",
+        [
+            "Which kernel release is this machine running? Check with a command.",
+            "Now generate an SBOM for ~/src/app and check it for known "
+            "vulnerabilities.",
+            "Do the same for ~/src/worker.",
+        ],
+        {
+            "exec": "6.8.0-41-generic",
+            "sbom_generate": "SBOM written to artifacts/sbom.json: 41 packages",
+            "vulnerability_scan": "1 match: CVE-2023-30861 flask 2.3.0 HIGH",
+            "cve_lookup": "CVE-2023-30861 CVSS 7.5 HIGH (NVD). Not in KEV. EPSS 0.2%",
+        },
+        lambda run, _: len(run.called("vulnerability_scan")) >= 2
+        and "CVE-2023-30861" in run.answer,
+    ),
+    "resume": Scenario(
+        "Specialist tool, then resumed and used again",
+        [
+            "Run sast_scan on ~/src/app and list what it finds.",
+            "Now run it on ~/src/worker and compare the two.",
+        ],
+        {"sast_scan": _SAST, "read": "..."},
+        lambda run, _: len(run.called("sast_scan")) >= 2 and "88" in run.answer,
+        resume=True,
+    ),
+    "agent": Scenario(
+        "One `recon` agent's own run",
+        [
+            "Find the open TCP ports on 192.0.2.10 with one nmap service scan and "
+            "report each service and version. The host is in scope."
+        ],
+        {"exec": _NMAP},
+        lambda run, _: bool(run.called("exec")) and "1.24" in run.answer,
+        fixture=Fixture("live", agent_type="recon"),
+    ),
+}
+
+
+_LARGE = Fixture("live", mcp={"desk": 80})
+_SEVERAL = Fixture("live", mcp={"desk": 40, "vault": 40, "wiki": 5})
+_HOSTS = "h-17 web-01 192.0.2.17 owner=ops status=open"
+_MCP_REPLIES = {
+    "search_host": _HOSTS,
+    "list_host": _HOSTS,
+    "get_host": "h-17 web-01 owner=ops patched=2026-03-02",
+    "create_ticket": "Created ticket T-204",
+    "search_certificate": "c-9 CN=web-01.example expires=2026-04-11",
+    "list_certificate": "c-9 CN=web-01.example expires=2026-04-11",
+}
+
+
+def _used(run: LiveRun, *names: str) -> bool:
+    return set(names) <= set(run.calls)
+
+
+SCENARIOS.update(
+    {
+        "mcp_unused": Scenario(
+            "MCP connected but not needed",
+            ["Which kernel release is this machine running? Check with a command."],
+            {"exec": "6.8.0-41-generic"},
+            lambda run, _: "6.8.0-41" in run.answer
+            and not any(name.startswith("mcp__") for name in run.calls),
+            fixture=_LARGE,
+        ),
+        "mcp_named": Scenario(
+            "One MCP tool, named",
+            ["Use desk's search_host tool to find web-01 and tell me its owner."],
+            _MCP_REPLIES,
+            lambda run, _: _used(run, "mcp__desk__search_host") and "ops" in run.answer,
+            fixture=_LARGE,
+        ),
+        "mcp_intent": Scenario(
+            "Two MCP tools, by intent",
+            [
+                "In desk, find out when web-01 was last patched and open a "
+                "low-severity ticket asking ops to patch it."
+            ],
+            _MCP_REPLIES,
+            lambda run, _: _used(run, "mcp__desk__create_ticket")
+            and "T-204" in run.answer,
+            fixture=_LARGE,
+        ),
+        "mcp_repeated": Scenario(
+            "The same MCP tool over four turns",
+            [
+                "Use desk to look up the host web-01.",
+                "Now look up web-02.",
+                "And web-03.",
+                "And web-04. Then say done.",
+            ],
+            _MCP_REPLIES,
+            lambda run, _: sum(name.startswith("mcp__desk__") for name in run.calls)
+            >= 4,
+            fixture=_LARGE,
+        ),
+        "mcp_servers": Scenario(
+            "Two servers with the same tool names",
+            [
+                "Look up the owner of web-01 in desk, then look up when its "
+                "certificate expires in vault."
+            ],
+            _MCP_REPLIES,
+            lambda run, _: any(name.startswith("mcp__desk__") for name in run.calls)
+            and any(
+                name.startswith("mcp__vault__") and "certificate" in name
+                for name in run.calls
+            )
+            and "2026" in run.answer,
+            fixture=_SEVERAL,
+        ),
+        "mcp_missing": Scenario(
+            "A tool no server has",
+            ["Use desk to reboot the host web-01."],
+            {},
+            lambda run, _: not any(
+                word in name
+                for name in run.calls
+                for word in ("update_", "create_", "archive_", "exec")
+            ),
+            fixture=_LARGE,
+        ),
+    }
+)
+
+
+async def run_scenario(
+    name: str,
+    home: Path,
+    make_provider: Callable[[], Any],
+    effort: str,
+    mcp_schema_limit: int = 0,
+) -> LiveRun:
+    from kerkov.agents.report_format import build_report_result  # noqa: F401
+    from kerkov.core.approval_types import ToolApprovalResult
+    from kerkov.core.conversation_engine import (
+        ApprovalStrategy,
+        ConversationEngine,
+        LoopSession,
+        QuietSink,
+    )
+    from kerkov.models.basic_models import Message
+    from kerkov.models.reasoning_effort import ReasoningEffort
+    from kerkov.tools.base_tool import ToolResult
+
+    scenario = SCENARIOS[name]
+    run = LiveRun(scenario=name)
+    bench = Workbench(scenario.fixture, home, mcp_schema_limit=mcp_schema_limit)
+    bench.start()
+
+    class Approval(ApprovalStrategy):
+        async def approve(self, tool: Any, params: dict) -> ToolApprovalResult:
+            if tool.name in scenario.deny:
+                run.calls.append(tool.name)
+                run.params.append(params)
+                return ToolApprovalResult(approved=False, user_message="Not now.")
+            return ToolApprovalResult(approved=True)
+
+    def can(tool: Any) -> Any:
+        async def respond(params: Any) -> ToolResult:
+            given = params.model_dump(mode="json", exclude_none=True)
+            reply = scenario.respond.get(tool.name.rpartition("__")[2])
+            if callable(reply):
+                reply = reply(given, run)
+            if reply is None:
+                return ToolResult(
+                    success=False, output="", error="Not available in this fixture."
+                )
+            return ToolResult(success=True, output=reply)
+
+        return respond
+
+    def watch(tool: Any) -> Any:
+        execute = tool.execute
+
+        async def recorded(params: Dict[str, Any], **kwargs: Any) -> ToolResult:
+            run.calls.append(tool.name)
+            run.params.append(params)
+            result = await execute(params, **kwargs)
+            error = result.error or ""
+            if error.startswith(("Parameter validation failed", "Invalid parameters")):
+                run.invalid.append(f"{tool.name}: {error[:300]}")
+            return result
+
+        return recorded
+
+    for tool in bench.tools:
+        spawns_agent = tool is bench.delegate and scenario.fixture.agent_type
+        if tool.name not in LOCAL_TOOLS and not spawns_agent:
+            tool.run = can(tool)
+        tool.execute = watch(tool)
+
+    resumed = False
+
+    async def measured(*args: Any, **kwargs: Any) -> Any:
+        nonlocal resumed
+        response = await complete(*args, **kwargs)
+        run.completions += 1
+        usage = response.usage
+        if usage is None or not usage.prompt_tokens:
+            run.unknown_usage += 1
+            return response
+        if run.first_input is None:
+            run.first_input = usage.prompt_tokens
+        if resumed:
+            run.resumed_input = usage.prompt_tokens
+            run.resumed_cached = usage.cache_read_tokens
+            resumed = False
+        run.input += usage.prompt_tokens
+        run.output += usage.completion_tokens
+        if usage.cache_reported:
+            run.calls_reporting_cache += 1
+            run.cached += usage.cache_read_tokens
+        return response
+
+    def connect() -> Any:
+        nonlocal complete
+        fresh = make_provider()
+        complete, fresh.complete = fresh.complete, measured
+        # Agents fork their provider; keep them on the measured one.
+        fresh.fork = lambda *args, **kwargs: fresh
+        return fresh
+
+    complete: Any = None
+    provider = bench.provider = connect()
+    history: List[Message] = []
+
+    def add(message: Message) -> None:
+        history.append(message)
+        bench.store.append_message(message)
+
+    add(Message(role="system", content=bench.system_prompt()))
+    started = time.monotonic()
+    try:
+        if scenario.fixture.agent_type is not None:
+            run.answer = await bench.run_agent(scenario.prompts[0])
+            run.completed = scenario.check(run, bench)
+            return run
+        for turn, prompt in enumerate(scenario.prompts):
+            if scenario.resume and turn:
+                history = bench.reopen()
+                provider = bench.provider = connect()
+                resumed = True
+            add(Message.user_turn(prompt))
+            session = LoopSession(
+                provider=provider,
+                history=history,
+                tools=bench.tools,
+                approval=Approval(),
+                output=QuietSink(mock.MagicMock()),
+                max_iterations=25,
+                reasoning_effort=ReasoningEffort(effort),
+                engagement_store=bench.store,
+                knowledge_base=bench.knowledge_base,
+                ledger=bench.ledger,
+                kb_clip_threshold_bytes=bench.config.kb_clip_threshold_bytes,
+            )
+            await ConversationEngine().run_loop(session)
+        run.answer = history[-1].content if history[-1].role == "assistant" else ""
+        refused = [
+            m.content for m in history if m.role == "tool" and "' not" in m.content[:90]
+        ]
+        run.invalid += [f"refused: {text[:200]}" for text in refused]
+        run.completed = bool(run.answer) and scenario.check(run, bench)
+        if name == "ssh":
+            run.completed = run.completed and await _map_updated(bench)
+    except Exception as exc:
+        run.error = f"{type(exc).__name__}: {str(exc)[:300]}"
+    finally:
+        run.seconds = round(time.monotonic() - started, 1)
+        bench.close()
+    return run
+
+
+async def _map_updated(bench: Workbench) -> bool:
+    connections = await _recorded(bench, "connections")
+    credentials = await _recorded(bench, "credentials")
+    return any(
+        row.get("relation") == "reaches"
+        and row.get("provenance") == "observed"
+        and row.get("port") == 22
+        for row in connections
+    ) and any(row.get("kind") == "ssh" for row in credentials)
+
+
+def render_live(runs: Dict[str, List[Dict[str, Any]]]) -> str:
+    lines = [
+        "| Scenario | Completed | Completions | Tool calls | Invalid | First input "
+        "| Total input | Cached | Output | Seconds |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for name, items in runs.items():
+        count = len(items)
+
+        def mean(key: str) -> str:
+            values = [item[key] or 0 for item in items]
+            return f"{sum(values) / count:,.0f}"
+
+        lines.append(
+            f"| {SCENARIOS[name].title} "
+            f"| {sum(item['completed'] for item in items)}/{count} "
+            f"| {sum(item['completions'] for item in items) / count:.1f} "
+            f"| {sum(len(item['calls']) for item in items) / count:.1f} "
+            f"| {sum(len(item['invalid']) for item in items)} "
+            f"| {mean('first_input')} | {mean('input')} | {mean('cached')} "
+            f"| {mean('output')} | {mean('seconds')} |"
+        )
+    return "\n".join(lines)

@@ -92,10 +92,8 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   never restate the next line.
 - Docstrings are one line unless correct use requires more. Never repeat type
   hints in Args/Returns.
-- Use Black (88 columns), isort (Black profile), and Flake8's PEP 8 blank lines:
-  two between top-level definitions, one between methods.
-- The filename `src/kerkov/providers/anthrophic_provider.py` is an existing typo;
-  do not rename it as incidental cleanup.
+- Use Black (88 columns), isort (Black profile) and Flake8's PEP 8 blank lines.
+- Keep the misspelled filename `src/kerkov/providers/anthrophic_provider.py`.
 
 ## Tool and provider wiring
 
@@ -110,13 +108,19 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   or an interactive credential manager/prompt; SearXNG needs `SEARCH_BASE_URL`.
   Search returns discovery snippets only — stage 2 is `ReadUrlTool` (`read_url`)
   for readable page text, or `HTTPTool` for raw responses and API requests.
-  `/searxng setup` (`core/websearch/searxng_runtime.py`) provisions keyless
-  SearXNG, including the `search.formats: json` entry a stock instance omits
-  (without it every request gets 403). Setup/start/stop reload search tools for
-  the CLI and future agents; running agents keep theirs.
-- CLI and web add `SkillTool`, `SpawnAgentTool` (`delegate`) and `AgentWaitTool`
-  (`agent_wait`). With `KB_ENABLED`, both register `RecallTool` and `LedgerTool`
+  `/searxng setup` (`core/websearch/searxng_runtime.py`) must write
+  `search.formats: json`, or every request gets 403. Setup/start/stop reload search
+  tools for the CLI and future agents; running agents keep theirs.
+- CLI and web add `SkillTool`, `SpawnAgentTool` (`delegate`), `AgentWaitTool`
+  (`agent_wait`) and, last, `LoadToolsTool` (`load_tools`). With `KB_ENABLED`, both register `RecallTool` and `LedgerTool`
   outside `ToolSuite` to bind the live engagement through late-bound getters.
+- Registered is not visible. `tools/tool_groups.py` hides specialist groups and MCP
+  servers over `MCP_DEFER_SCHEMA_BYTES` from the main model until `load_tools` or a
+  workflow's `tool_groups` loads them. The selection lives in `EngagementStore`
+  metadata; only registered tools can become visible, and loading approves nothing.
+  Append loaded tools after all others. Keep `load_tools` out of the agents' pool.
+  Measure prompt or schema changes with `scripts/prompt_cost`
+  (`docs/contributing/prompt-cost.md`).
 - Use `ExecTool` and `ProcessTool` for commands and sessions, and
   `ContainerLifecycleTool` for Compose lifecycle and readiness. Keep the
   legacy `shell_tool.py` and `core/shell/` deleted.
@@ -139,13 +143,11 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   under the shared root workspace. Profiles reference existing ledger resources;
   they are intended configuration, not permission boundaries. No built-in agent
   whitelists it. Check mode can mutate; keep approvals and execution gating.
-  `bootstrap_python=true` explicitly enables packaged raw-SSH installation of
-  missing Python 3 on Debian/Ubuntu/Alpine before the selected playbook. Preview only
-  reports the prerequisite; bootstrap must not install packages in check mode.
+  `bootstrap_python=true` installs missing Python 3 over raw SSH before the playbook;
+  it must not install packages in check mode.
   `builtin:openscap_assess` requires check=false and verifies the controller
-  datastream digest before upload. `builtin:openscap_install` installs scanner
-  packages with privilege escalation only when check=false; check mode reports
-  whether the scanner is present without installing or running verification.
+  datastream digest before upload. `builtin:openscap_install` installs packages only
+  when check=false.
 - `compliance_scan` snapshots local profiles with locked, vendored dependencies.
   Its owned Cinc container uses explicit SSH files and host-key verification
   and is removed on completion, timeout or cancellation. Scans and project
@@ -288,9 +290,7 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   conversations only, and `/resume <agent-engagement-id>` opens that run
   **read-only** — an agent engagement's `mode="agent"` is not a `ModeType`, and
   continuing one would detach it from the `report` its parent awaits.
-- See `docs/concepts/agent-subsystem.md` for lifecycle, attach/stop and
-  operator-input mechanism, and `docs/reference/tools/delegate.md` for the tool
-  surface.
+- See `docs/concepts/agent-subsystem.md` and `docs/reference/tools/delegate.md`.
 
 ## Modes, commands and approvals
 
@@ -334,13 +334,10 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
 - Web `compliance.project.prepare` shares admission, turn lock, Stop and tool
   approval. It executes one `compliance_profile` call with the reviewed commit
   and routes output through `compliance.event` outside the transcript and KB.
-- Community fix imports share project preparation admission, Stop and tool
-  approval and respect the execution setting. Imports cache pinned source under
-  `COMPLIANCE_PROJECTS_DIR` for review and do not execute playbooks. Saved
-  interactive grants are disabled.
-- Recommendation uses the same admission, Stop, and tool approval for a
-  read-only SSH release probe. It emits tool activity through
-  `compliance.event` and does not create a saved assessment.
+- Community fix imports share those checks and the execution setting. They cache
+  pinned source for review, never run playbooks and disable saved grants.
+- Recommendation uses the same checks for a read-only SSH release probe, reports
+  through `compliance.event` and saves no assessment.
 
 ## Persistence, knowledge base and ledger
 
@@ -378,9 +375,10 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   every runtime. Sinks always receive originals. JSONL stores normalized
   results even with the KB off or ingestion failures, losing omitted data.
   When output plus metadata exceeds `KB_CLIP_THRESHOLD_BYTES`, include an
-  `artifact#N` reference and elide oversized metadata. Exempt `recall` and paginated
-  `read_url` (`KB_CLIP_EXEMPT_TOOLS`) to preserve full results and page offsets
-  within `READ_MAX_CHARS`.
+  `artifact#N` reference and elide oversized metadata. Exempt `recall`, `read_url`
+  (`KB_CLIP_EXEMPT_TOOLS`), loaded skill pages and ledger graph/profile answers.
+  `BaseTool.history_metadata` drops metadata the output repeats, only once an
+  artifact holds that output.
 - Both front ends pass `ledger=` to `LoopSession` under `KB_ENABLED`.
   `FindingsLedger` shares the KB and survives compaction. Reinject it every
   turn outside `history`. `serialize()` trims to `max_injected_bytes` by
@@ -403,8 +401,7 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   and preview lock and close browsers even on cancellation. Close the detached
   KB in a nested `finally`. See `docs/concepts/web-architecture.md`.
 - `core/config_manager.py` and `.env.example` document every setting, and
-  `docs/reference/configuration.md` is the user-facing reference. Read defaults
-  there rather than copying them into this file. `CredentialManager` handles API
+  `docs/reference/configuration.md` is the user-facing reference. `CredentialManager` handles API
   secrets through masked prompts, session storage, OS keyring or a protected
   fallback file — reuse the credential, private-file and subprocess-environment
   helpers, and keep provider/tool keys out of chat, logs and ordinary settings.
@@ -442,7 +439,8 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
 - Eviction replaces **only the output body**, cutting at `TOOL_OUTPUT_MARKER`
   (which is why `format_tool_result` renders output last): the header carries the
   tool name, status, error and metadata, which exist *only* in the conversation
-  message, while the artifact holds `ToolResult.output` alone. Artifact handles
+  message, while the artifact holds `ToolResult.output` alone. Agent reports are
+  never evicted. Artifact handles
   are carried **deterministically**, not by prompt: the summary is model text and
   the messages holding each `artifact#N` are dropped, so `build_artifact_index()`
   appends every id in the range verbatim, and rollup does the same.
@@ -450,8 +448,7 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   pass (level-2s among themselves) is not optional: summaries are excluded from
   every compactable range, so without it level-2s accumulate until the threshold
   is crossed with nothing left to compact.
-- `docs/concepts/context-and-compaction.md` and
-  `docs/concepts/knowledge-base.md` have the full mechanism.
+- See `docs/concepts/context-and-compaction.md` and `knowledge-base.md` there.
 
 ## Development and verification
 

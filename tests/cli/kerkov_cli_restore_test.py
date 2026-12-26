@@ -426,6 +426,7 @@ class SwitchWarnsWhenHistoryOverflowsTest(unittest.TestCase):
         cli.provder_manager = MagicMock(provider=provider)
         cli.conversation_history = history
         cli.tools = []
+        cli.engagement_store = MagicMock(loaded_tools=())
         cli._findings_ledger = None
         cli.token_tracker = TokenTracker()
         self.output = io.StringIO()

@@ -127,6 +127,7 @@ nav:
           - Ledger: reference/tools/ledger.md
           - Delegate and agent_wait: reference/tools/delegate.md
           - MCP servers: reference/tools/mcp.md
+          - load_tools: reference/tools/load-tools.md
       - Agent profiles: reference/agent-profiles.md
       - Skill format: reference/skill-format.md
   - Concepts:
@@ -148,4 +149,5 @@ nav:
       - Testing: contributing/testing.md
       - Writing a tool: contributing/writing-a-tool.md
       - Writing a provider: contributing/writing-a-provider.md
+      - Prompt cost: contributing/prompt-cost.md
       - Working on the docs: contributing/docs.md

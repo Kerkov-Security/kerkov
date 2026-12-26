@@ -38,59 +38,42 @@ MAX_POLL_WAIT_MS = 120_000
 
 class ProcessToolParams(ToolParams):
     action: str = Field(
-        description="Action: list, poll, log, write, send_keys, paste, submit, kill"
+        description="list, poll, log, paste, submit, write, send_keys or kill"
     )
     session_id: Optional[str] = Field(
-        default=None,
-        description="Session ID (required for all actions except list)",
+        default=None, description="Required for every action except list."
     )
     data: Optional[str] = Field(
-        default=None,
-        description=(
-            "Raw data to send to stdin (for write action). "
-            "Only use for non-PTY/pipe sessions. For PTY sessions, use 'paste' instead."
-        ),
+        default=None, description="write: raw stdin data for a pipe session."
     )
     keys: Optional[list[str]] = Field(
         default=None,
         description=(
-            "Special key tokens (for send_keys). Do NOT use this to type text — use 'write' instead. "
-            "Only for control/special keys: ['C-c'] (Ctrl+C/interrupt), ['Up'], ['Down'], "
-            "['Tab'], ['Escape'], ['C-a'], ['M-x'], ['S-Tab'], ['F1']-['F12']."
+            "send_keys: key tokens such as 'C-c', 'Up', 'Tab', 'S-Tab', "
+            "'Escape', 'M-x' or 'F1'."
         ),
     )
     hex_bytes: Optional[list[str]] = Field(
-        default=None, description="Hex bytes to send (for send_keys, e.g. ['0x04'])"
+        default=None, description="send_keys: hex bytes, e.g. ['0x04']."
     )
     literal: Optional[str] = Field(
-        default=None, description="Literal string to send (for send_keys)"
+        default=None, description="send_keys: a literal string."
     )
     text: Optional[str] = Field(
-        default=None,
-        description=(
-            "Text to paste into the session (for paste action). "
-            "This is the preferred way to send commands to PTY sessions. "
-            "Use 'submit' after to press Enter. Works for single or multi-line input."
-        ),
+        default=None, description="paste: the text, on one or more lines."
     )
     bracketed: Optional[bool] = Field(
         default=None,
         description=(
-            "Override bracketed paste mode for paste action. "
-            "None (default) auto-detects from PTY state. "
-            "If paste fails (e.g. password prompt), retry with bracketed=false."
+            "paste: override the detected bracketed-paste mode. Retry with false "
+            "if a prompt, such as a password prompt, rejects the paste."
         ),
     )
-    eof: bool = Field(default=False, description="Close stdin after write")
-    offset: Optional[int] = Field(
-        default=None, description="Log line offset (for log action)"
-    )
-    limit: Optional[int] = Field(
-        default=None, description="Log line limit (for log action)"
-    )
+    eof: bool = Field(default=False, description="write: close stdin afterwards.")
+    offset: Optional[int] = Field(default=None, description="log: first line.")
+    limit: Optional[int] = Field(default=None, description="log: number of lines.")
     timeout: Optional[int] = Field(
-        default=None,
-        description="Poll wait timeout in milliseconds (for poll action)",
+        default=None, description="poll: milliseconds to wait for the process."
     )
 
 
@@ -110,20 +93,12 @@ class ProcessTool(BaseTool):
         super().__init__(
             name="process",
             description=(
-                "Manage running/backgrounded exec sessions. "
-                "To send commands to a PTY session, use 'paste' with text then 'submit' to press Enter. "
-                "Example: paste text='import sys' then submit. "
-                "ONLY use 'send_keys' for control/special keys (Ctrl+C, arrows, Escape), NOT for typing text. "
-                "Use 'write' only for raw pipe/non-PTY sessions. "
-                "Actions: "
-                "list (show all sessions), "
-                "poll (get new output, optionally wait for more), "
-                "log (read full output history with pagination), "
-                "paste (send text to the session — preferred for PTY), "
-                "submit (press Enter), "
-                "write (send raw data to stdin — for non-PTY/pipe sessions only), "
-                "send_keys (ONLY for special keys: C-c, Up, Down, Tab, Escape, F1-F12), "
-                "kill (terminate session)."
+                "Drive the sessions and daemons `exec` started. Actions: list; "
+                "poll (new output, optionally waiting); log (full history, "
+                "paged); paste (text into a PTY session); submit (press Enter); "
+                "write (raw stdin, pipe sessions only); send_keys (control and "
+                "special keys only, never text); kill. To run a command in a "
+                "session, paste its text and then submit."
             ),
         )
         self.registry = registry or get_session_registry()

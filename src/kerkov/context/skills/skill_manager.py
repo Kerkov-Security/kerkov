@@ -231,12 +231,8 @@ class SkillManager:
 
         lines = [
             "SKILLS CATALOG:",
-            'You have access to security skill files via the "skill_lookup" tool.',
-            'This is a thin catalog; use skill_lookup action "search" to find the '
-            'right skill and action "load" to pull its full instructions before '
-            "applying a technique.",
-            "",
-            "Available skills:",
+            "Before applying a technique one of these covers, load its full "
+            'instructions with `skill_lookup` (action "load").',
         ]
 
         count = 0

@@ -6,7 +6,7 @@ fact. Entries carry the whole `AgentSession` so a report is headed by the name
 the agent is known as, with the id kept alongside for anything addressing it.
 """
 
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from kerkov.agents.agent_session import AgentSession
 from kerkov.agents.models import AgentRunReport
@@ -92,6 +92,20 @@ def format_report_for_injection(session: AgentSession, report: AgentRunReport) -
     lines.extend(_routing_lines(session))
     lines.extend(_report_body(report))
     return "\n".join(line for line in lines if line != "")
+
+
+def report_history_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
+    """Drop the report text and task wording that the output already renders."""
+    kept = dict(metadata)
+    if "reports" in kept:
+        kept["reports"] = _without(kept["reports"], "findings", "next_steps")
+    if "agents" in kept:
+        kept["agents"] = _without(kept["agents"], "task")
+    return kept
+
+
+def _without(rows: Sequence[Dict[str, Any]], *keys: str) -> List[Dict[str, Any]]:
+    return [{k: v for k, v in row.items() if k not in keys} for row in rows]
 
 
 def build_report_result(

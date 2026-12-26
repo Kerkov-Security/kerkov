@@ -91,13 +91,29 @@ become a `recall(kind=...)` filter that returns confidently empty results foreve
 `credential` and `note` are pointedly *absent* — those facts belong in the
 [findings ledger](findings-ledger.md) as its own sections, not as an artifact kind.
 
+## What metadata the history copy keeps
+
+A result's metadata often repeats its output. Once the output is stored as an
+artifact, `BaseTool.history_metadata` drops the repeated part from the copy the
+conversation keeps:
+
+| Tool | Dropped from history |
+|---|---|
+| `http` | `parsed`, the decoded JSON body |
+| `delegate`, `agent_wait` | Each report's `findings` and `next_steps`, and each agent's `task` |
+| MCP tools | `mcp_server` and `mcp_tool`, when the tool's name already spells both |
+
+Everything else stays, including status, ids, paths, errors and paging offsets. When
+nothing was stored — the knowledge base is off, or ingestion failed — the metadata is
+kept whole. Sinks always receive the original result.
+
 ## Clipping: the footprint is output *plus* metadata
 
 The clip threshold, `KB_CLIP_THRESHOLD_BYTES` (8000), is checked against
 `history_footprint_bytes` — the serialized **output and metadata together**. This
 matters because `format_tool_result` renders both, and some tools (notably `http`)
-put a parsed copy of the response body in metadata. Measuring output alone would let
-that second copy sail past the threshold and into history.
+can carry large values in metadata. Measuring output alone would let
+those sail past the threshold and into history.
 
 So when a result is clipped:
 
@@ -112,7 +128,7 @@ the clip threshold**, because that is exactly the small-result case that
 [eviction](context-and-compaction.md) later exploits: a stamped `artifact_ref` lets
 a modest result be turned into a pure handle when the window fills.
 
-## Two tools are special-cased
+## Tools that are special-cased
 
 - **`recall`** is in `KB_INGEST_SKIP_TOOLS`: its output is not re-ingested (that
   would archive the archive) and, crucially, it is exempt from clipping. Explicitly
@@ -127,6 +143,10 @@ a modest result be turned into a pure handle when the window fills.
   of clipping would hide part of the requested head before `next_offset`, so
   continuing from the paging marker would skip text nobody ever saw. The pages are
   still evictable later and recoverable through `recall`.
+- **`skill_lookup`** pages and the ledger's `graph` and `profile` answers page or bound
+  their own output, so a successful one is not clipped either.
+- **Agent reports** from `delegate` and `agent_wait` stay whole when no artifact exists,
+  and are never evicted.
 
 ## Search
 

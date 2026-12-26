@@ -188,6 +188,13 @@ Where you register decides which conversations get the tool.
 
 Choose the suite unless your tool genuinely depends on live session state.
 
+Every visible tool's name, description and schema is sent with every request. If yours
+serves one kind of engagement, add its name to a group in
+`src/kerkov/tools/tool_groups.py` so it is sent only when
+[loaded](../reference/tools/load-tools.md), and
+[measure the difference](prompt-cost.md). A tool the prompt tells the model to use
+routinely stays out of a group.
+
 !!! warning "A new tool has two docs-and-tests gates"
     1. Add the tool's `name` to the `TOOL_PAGES` map in `scripts/docs_lint.py`
        **and** give it a page under `docs/reference/tools/`, or the docs lint

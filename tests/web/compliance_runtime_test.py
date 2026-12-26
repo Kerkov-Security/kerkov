@@ -756,7 +756,9 @@ async def test_structured_workflow_uses_shared_engine_tools_and_history(tmp_path
 
     async def complete(messages, **kwargs):
         run = session.compliance_run
-        assert kwargs["tools"] == session.tools
+        offered = {tool.name for tool in kwargs["tools"]}
+        assert {"compliance_scan", "ansible"} <= offered
+        assert "sast_scan" not in offered
         if not run.assessment_count:
             name, params = "compliance_scan", run.scan
         elif run.record["remediation"] is None:

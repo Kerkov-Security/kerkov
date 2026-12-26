@@ -67,6 +67,7 @@ TOOL_PAGES = {
     "ledger": "reference/tools/ledger.md",
     "delegate": "reference/tools/delegate.md",
     "agent_wait": "reference/tools/delegate.md",
+    "load_tools": "reference/tools/load-tools.md",
 }
 
 CLI_PAGE = "reference/cli.md"
@@ -155,12 +156,20 @@ def registered_tool_names() -> set[str]:
     from kerkov.agents.agent_tool import SpawnAgentTool
     from kerkov.agents.agent_wait_tool import AgentWaitTool
     from kerkov.tools.ledger_tool import LedgerTool
+    from kerkov.tools.load_tools_tool import LoadToolsTool
     from kerkov.tools.recall_tool import RecallTool
     from kerkov.tools.skill_tool import SkillTool
     from kerkov.tools.tool_suite import ToolSuite
 
     names = {tool.name for tool in ToolSuite.get_tools()}
-    for cls in (SkillTool, RecallTool, LedgerTool, SpawnAgentTool, AgentWaitTool):
+    for cls in (
+        SkillTool,
+        RecallTool,
+        LedgerTool,
+        SpawnAgentTool,
+        AgentWaitTool,
+        LoadToolsTool,
+    ):
         names.add(_instantiate(cls).name)
     return names
 

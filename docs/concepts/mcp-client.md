@@ -223,8 +223,8 @@ cannot reach the consumer's `disconnect()`, which waits for `connect()` to
 return; the ASGI server cancels the application instead, so a cancelled
 `initialize` runs `aclose()` itself before re-raising. Registration replaces the MCP tools in
 `_master_tools_snapshot` in place, because each engagement's delegate tool is
-rebuilt from that list, and puts them in `tools` ahead of `delegate` and
-`agent_wait`, the order `_configure_agents` uses, so a later engagement on the
+rebuilt from that list, and puts them in `tools` ahead of `delegate`,
+`agent_wait` and `load_tools`, the order `_configure_agents` uses, so a later engagement on the
 same connection advertises the same prefix.
 
 `/mcp connect` in both front ends goes through `McpManager.reconnect`, which
@@ -247,6 +247,15 @@ byte-identical across turns. So:
 
 `tests/tools/mcp/mcp_tool_test.py` checks that two builds of an Anthropic request
 with MCP tools are byte-identical.
+
+A server over `MCP_DEFER_SCHEMA_BYTES` is registered in full but hidden from the main
+model until [`load_tools`](../reference/tools/load-tools.md) names its tools.
+`visible_tools` (`src/kerkov/tools/tool_groups.py`) derives the split from the frozen
+schemas, so the same connections and selection always give the same list, and appends
+loaded tools after every other definition. Loading therefore leaves the definitions
+before it byte-identical and rebuilds the cache behind them once. The `load_tools`
+description lists the deferred names, so connecting or removing a large server changes
+it, at the point where the tool list changes anyway.
 
 With `toolsListChanged` the holder task, rather than parking on the stop event,
 holds a `subscriptions/listen` stream: anyio needs the stream entered and left

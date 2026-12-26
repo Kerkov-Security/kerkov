@@ -68,7 +68,10 @@ from kerkov.core.session.approval_rules import (
 )
 from kerkov.core.tool_call_display import summarize_call, summarize_output
 from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
+    AGENT_REPORT_TOOLS,
     METADATA_VALUE_MAX_CHARS,
+    RESULT_HEADER_PREFIX,
+    RESULT_HEADER_SUFFIX,
     TOOL_OUTPUT_HEAD_CHARS,
     TOOL_OUTPUT_MARKER,
     TOOL_OUTPUT_MAX_CHARS,
@@ -76,6 +79,7 @@ from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
     build_clipped_metadata,
     build_clipped_output,
     format_bytes,
+    formatted_tool_name,
     history_error,
     normalize_tool_output,
 )
@@ -91,6 +95,7 @@ from kerkov.providers.base_provider import (
     provider_name,
 )
 from kerkov.tools.base_tool import BaseTool, ToolResult
+from kerkov.tools.tool_groups import not_loaded_error, visible_tools
 
 TerminateAfterToolFn = Callable[[ToolCall, ToolResult], bool]
 _T = TypeVar("_T")
@@ -106,12 +111,11 @@ KB_CLIP_EXEMPT_TOOLS = frozenset({"read_url"})
 CONNECTION_OBSERVATION_TOOLS = frozenset(
     {"exec", "process", "http", "browser", "container_lifecycle"}
 )
-CONFIRMED_CONNECTION_INSTRUCTIONS = """NETWORK MAP — CONFIRMED CONNECTIONS:
-Automatically record successful host connections as soon as tool output confirms them, before moving on, replying, or reporting. Do not wait for the user to ask for map updates. This applies to ordinary access from the local runner as well as connections from a pivot host.
-Use `ledger` to reuse or add the destination domain/IP in assets or targets, then add a connections entry with relation="reaches", provenance="observed", the actual protocol, destination port, service, and artifact_ref from the confirming tool result. Omit observed_at to use the evidence time. These ledger writes update the map; mentioning a connection in prose does not.
-Use source_id when the source is a known domain/IP resource. For direct local exec connections use the stable source_vantage="Kerkov runner" unless a more specific execution environment is known. For commands inside an SSH session, use that remote host as the source of subsequent connections. Never invent a source, port, or intermediate hop; record only the endpoints the evidence establishes.
-For SSH, wait for successful authentication or verified remote command output. Starting the SSH process, a host-key prompt, a password prompt, and failed authentication do not confirm successful SSH access. For other services, require an actual successful connection or response. A tool's success flag alone means the tool ran, not that network access succeeded. URLs, DNS answers, published container ports, and scan listings alone are not confirmation. Keep bulk scan enumeration in hosts/services rather than adding a route for every listed port.
-Attach the confirming artifact, and note authenticated access only when that artifact proves it. A reaches edge records last-observed connectivity; it does not mean a session is still open or establish a multi-hop route. Reuse existing resource/connection identities instead of duplicating them. If evidence or the ledger is unavailable, do not fabricate a confirmed connection.
+CONFIRMED_CONNECTION_INSTRUCTIONS = """NETWORK MAP:
+When tool output confirms a successful connection to a host, record it before moving on, replying or reporting, without being asked. In `ledger`, reuse or add the destination domain/IP in assets or targets, then add a connections entry with relation="reaches", provenance="observed", the protocol, port and service actually used, and the confirming result's artifact_ref. Mentioning it in prose does not update the map.
+- Source: source_id for a known domain/IP, including the remote host for commands run inside an SSH session. For direct local exec connections use source_vantage="Kerkov runner".
+- Confirmation is successful authentication, verified remote command output or an actual service response. These are not: a started process, a host-key or password prompt, failed authentication, a tool's success status, a URL, a DNS answer, a published port or a scan listing.
+- Keep bulk scan results in hosts/services. Never invent a source, port, hop or evidence, and note authenticated access only when the artifact proves it.
 """
 _TITLE_PARAM_KEYS = (
     "command",
@@ -130,6 +134,14 @@ WRITE_PREVIEW_MAX_LINES = 30
 _CALL_PREFIX = "→ "
 _OUTCOME_INDENT = "  "
 _PREVIEW_INDENT = "    "
+
+
+def _pages_its_output(tool_call: ToolCall) -> bool:
+    """Whether this call's tool already bounds its output and offers the rest."""
+    params = tool_call.parameters or {}
+    return (
+        tool_call.tool_name == "ledger" and params.get("op") in ("graph", "profile")
+    ) or (tool_call.tool_name == "skill_lookup" and params.get("action") == "load")
 
 
 def _recalled_artifact_ref(tool_result: ToolResult) -> Optional[int]:
@@ -233,8 +245,6 @@ def extract_raw_blocks(raw_response: Any) -> Optional[List[Any]]:
     return getattr(raw_response, "content", None)
 
 
-_RESULT_HEADER_PREFIX = "Tool '"
-_RESULT_HEADER_SUFFIX = "' execution result:"
 _RESULT_STATUS_LINES = {True: "Status: Success", False: "Status: Failed"}
 
 
@@ -243,7 +253,7 @@ def format_tool_result(
 ) -> str:
     """Format a tool result for adding to conversation history."""
     result_parts = [
-        f"{_RESULT_HEADER_PREFIX}{tool_name}{_RESULT_HEADER_SUFFIX}",
+        f"{RESULT_HEADER_PREFIX}{tool_name}{RESULT_HEADER_SUFFIX}",
         _RESULT_STATUS_LINES[bool(tool_result.success)],
     ]
     if artifact_ref is not None:
@@ -266,12 +276,9 @@ def format_tool_result(
 
 def formatted_tool_result_success(content: str) -> Optional[bool]:
     """Read the status `format_tool_result` wrote; None for any other tool text."""
-    header, _, rest = content.partition("\n")
-    if not (
-        header.startswith(_RESULT_HEADER_PREFIX)
-        and header.endswith(_RESULT_HEADER_SUFFIX)
-    ):
+    if formatted_tool_name(content) is None:
         return None
+    _, _, rest = content.partition("\n")
     status = rest.partition("\n")[0]
     return next(
         (ok for ok, line in _RESULT_STATUS_LINES.items() if line == status), None
@@ -889,6 +896,12 @@ class LoopSession:
     iterations: int = 0
     context_only: bool = False
 
+    @property
+    def visible_tools(self) -> List[BaseTool]:
+        """The registered tools whose schemas this conversation has in view."""
+        store = self.engagement_store
+        return visible_tools(self.tools, store.loaded_tools if store else ())
+
 
 class ConversationEngine:
     """Runs the shared tool-execution loop against a `LoopSession`."""
@@ -1086,7 +1099,7 @@ class ConversationEngine:
                 messages=messages,
                 temperature=session.temperature,
                 max_tokens=max_response_tokens,
-                tools=session.tools,
+                tools=session.visible_tools,
                 on_delta=on_delta,
                 reasoning_effort=session.reasoning_effort,
             )
@@ -1228,7 +1241,12 @@ class ConversationEngine:
 
             tool = self._get_tool(session, tool_call.tool_name)
             if not tool:
-                error_msg = f"Tool '{tool_call.tool_name}' not found"
+                registered = any(t.name == tool_call.tool_name for t in session.tools)
+                error_msg = (
+                    not_loaded_error(tool_call.tool_name)
+                    if registered
+                    else f"Tool '{tool_call.tool_name}' not found"
+                )
                 session.output.error(error_msg)
                 self._append(
                     session,
@@ -1415,18 +1433,23 @@ class ConversationEngine:
         below that threshold. The original result remains available to sinks
         and termination callbacks. Recall itself is exempt: clipping an explicit
         full-artifact expansion would make the omitted middle inaccessible.
-        Read URL and ledger graph/profile pages keep their own budgets and boundaries.
+        Read URL, skill and ledger graph/profile pages keep their own budgets and
+        boundaries.
         """
         if tool_call.tool_name in KB_INGEST_SKIP_TOOLS:
             return tool_result, _recalled_artifact_ref(tool_result)
 
         artifact_id = await self._ingest_tool_output(session, tool_call, tool_result)
+        if artifact_id is not None:
+            tool_result = self._without_repeated_metadata(
+                session, tool_call, tool_result
+            )
+        elif tool_call.tool_name in AGENT_REPORT_TOOLS:
+            return tool_result, None
         # Keep the requested page visible; any second preview hides text before
         # next_offset, including when the KB is disabled or ingestion fails.
         if tool_call.tool_name in KB_CLIP_EXEMPT_TOOLS or (
-            tool_call.tool_name == "ledger"
-            and (tool_call.parameters or {}).get("op") in ("graph", "profile")
-            and tool_result.success
+            tool_result.success and _pages_its_output(tool_call)
         ):
             return tool_result, artifact_id
 
@@ -1441,9 +1464,9 @@ class ConversationEngine:
             and session.kb_clip_threshold_bytes is not None
             and history_footprint_bytes(tool_result) > session.kb_clip_threshold_bytes
         )
-        # HTTP results may repeat the entire body in parsed metadata. Eliding
-        # only output would let that second copy leak straight into history,
-        # including when the KB is off or its write failed.
+        # Without an artifact, HTTP results still repeat the body in parsed
+        # metadata. Eliding only output would let that second copy leak straight
+        # into history.
         metadata = tool_result.metadata
         metadata_chars = len(repr(metadata)) if metadata else 0
         if (
@@ -1469,6 +1492,18 @@ class ConversationEngine:
             ),
             artifact_id,
         )
+
+    def _without_repeated_metadata(
+        self, session: LoopSession, tool_call: ToolCall, tool_result: ToolResult
+    ) -> ToolResult:
+        """The copy for history, less metadata its stored output already states."""
+        tool = self._get_tool(session, tool_call.tool_name)
+        if tool is None or not tool_result.metadata:
+            return tool_result
+        metadata = tool.history_metadata(tool_result)
+        if metadata == tool_result.metadata:
+            return tool_result
+        return tool_result.model_copy(update={"metadata": metadata})
 
     async def _ingest_tool_output(
         self,
@@ -1630,7 +1665,7 @@ class ConversationEngine:
             session.engagement_store.append_message(msg)
 
     def _get_tool(self, session: LoopSession, tool_name: str) -> Optional[BaseTool]:
-        return next((t for t in session.tools if t.name == tool_name), None)
+        return next((t for t in session.visible_tools if t.name == tool_name), None)
 
     def _update_context(
         self, session: LoopSession, usage: Optional[TokenUsage]

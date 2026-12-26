@@ -12,7 +12,7 @@ worked examples, and the configuration and tools related to it.
 ## The suite
 
 `ToolSuite.get_tools()` (`src/kerkov/tools/tool_suite.py`) always builds fifteen
-tools. Two more are conditional, and the CLI adds five on top once the session
+tools. Two more are conditional, and the CLI adds six on top once the session
 exists.
 
 | Tool | Page | Registered |
@@ -40,13 +40,19 @@ exists.
 | `ledger` | [Ledger](ledger.md) | CLI level, when `KB_ENABLED=true` |
 | `delegate` | [Delegate and agent_wait](delegate.md) | CLI level, always |
 | `agent_wait` | [Delegate and agent_wait](delegate.md) | CLI level, always |
+| `load_tools` | [load_tools](load-tools.md) | CLI level, always; offered while a specialist group is deferred |
 | `mcp__<server>__<tool>` | [MCP servers](mcp.md) | CLI level, one per tool on each connected server in `mcp.json` |
 
-Five tools are registered by the front end rather than the suite because they
+Registered does not mean sent. The definitions of the specialist tools — compliance
+and Ansible, SBOM, vulnerability and SAST scanning, `browser`, `zap`,
+`container_lifecycle` and large MCP servers — reach the model only once the
+conversation loads them. See [`load_tools`](load-tools.md).
+
+Six tools are registered by the front end rather than the suite because they
 need something that does not exist when tools are built: `recall` and `ledger`
-need a store keyed to the live engagement id, and `delegate` and `agent_wait`
-need the session's agent supervisor. They take late-bound getters instead of the
-objects themselves.
+need a store keyed to the live engagement id, `delegate` and `agent_wait` need the
+session's agent supervisor, and `load_tools` needs the finished tool list. They take
+late-bound getters instead of the objects themselves.
 
 Delegated agents receive a subset of this same snapshot, filtered by their
 profile's whitelist — see [agent profiles](../agent-profiles.md). They also get
@@ -141,7 +147,7 @@ directory, an action, the whole tool, or nothing at all.
 
 | Breadth | Tools |
 |---|---|
-| Whole tool | `cve_lookup`, `web_search`, `skill_lookup`, `recall`, `ledger`, `agent_wait` |
+| Whole tool | `cve_lookup`, `web_search`, `skill_lookup`, `recall`, `ledger`, `agent_wait`, `load_tools` |
 | The action | `process`, `zap`, `browser`, `container_lifecycle` |
 | The origin | `http`, `read_url` |
 | The containing directory | `read`, `write` |

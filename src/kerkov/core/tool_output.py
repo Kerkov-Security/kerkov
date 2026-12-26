@@ -17,6 +17,14 @@ from typing import Any, Dict, Iterator, Optional, Tuple
 # eviction can replace it without touching status, error or metadata.
 TOOL_OUTPUT_MARKER = "Output:\n"
 
+# The first line `format_tool_result` writes, around the tool's name.
+RESULT_HEADER_PREFIX = "Tool '"
+RESULT_HEADER_SUFFIX = "' execution result:"
+
+# Their output is findings an agent already condensed and delivers once, so it is
+# not evicted, and it is clipped only when the whole text can be recalled.
+AGENT_REPORT_TOOLS = frozenset({"agent_wait", "delegate"})
+
 EVICTED_HEAD_CHARS = 400
 EVICTED_TAIL_CHARS = 200
 METADATA_VALUE_MAX_CHARS = 800
@@ -228,6 +236,17 @@ def build_clipped_metadata(
             marker += f"; the tool's full output is stored as artifact#{artifact_id}"
         clipped[key] = marker + "]"
     return clipped
+
+
+def formatted_tool_name(content: str) -> Optional[str]:
+    """The tool a formatted result came from; None for any other text."""
+    header = content.partition("\n")[0]
+    if not (
+        header.startswith(RESULT_HEADER_PREFIX)
+        and header.endswith(RESULT_HEADER_SUFFIX)
+    ):
+        return None
+    return header[len(RESULT_HEADER_PREFIX) : -len(RESULT_HEADER_SUFFIX)]
 
 
 def split_tool_output(content: str) -> Tuple[str, str]:

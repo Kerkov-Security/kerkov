@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Type
 from pydantic import Field
 
 from kerkov.agents.agent_supervisor import AgentSupervisor
-from kerkov.agents.report_format import build_report_result
+from kerkov.agents.report_format import build_report_result, report_history_metadata
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 
@@ -22,13 +22,12 @@ class AgentWaitParams(ToolParams):
 
     ids: Optional[List[str]] = Field(
         default=None,
-        description='Agent ids to wait for (e.g. ["a1", "a2"]). '
-        "Omit to wait for every agent whose report you have not seen yet.",
+        description='Agent ids such as ["a1", "a2"]. Omit for every report you '
+        "have not seen.",
     )
     timeout_s: Optional[float] = Field(
         default=None,
-        description="Give up waiting after this many seconds and return the "
-        "reports that are ready. Omit to wait until every agent finishes.",
+        description="Seconds to wait. Omit to wait for all of them.",
         gt=0,
     )
 
@@ -40,10 +39,8 @@ class AgentWaitTool(BaseTool):
         super().__init__(
             name=WAIT_TOOL_NAME,
             description=(
-                "Wait for agents you delegated and read their reports. "
-                "Pass the ids `delegate` gave you, or omit `ids` to collect "
-                "every report you have not seen. A timeout returns whatever "
-                "is ready plus the ids still running."
+                "Wait for delegated agents and read their reports. A timeout "
+                "returns the reports that are ready and the ids still running."
             ),
         )
         self._supervisor = supervisor
@@ -54,6 +51,10 @@ class AgentWaitTool(BaseTool):
     def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
         """Widen to the whole tool: blocks on agents already spawned."""
         return ApprovalScope.whole_tool()
+
+    def history_metadata(self, result: ToolResult) -> Optional[Dict[str, Any]]:
+        """Leave out report text the output already renders."""
+        return report_history_metadata(result.metadata or {})
 
     def validate_params(self, toolParams: ToolParams) -> Optional[str]:
         return None

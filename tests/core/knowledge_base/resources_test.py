@@ -168,8 +168,8 @@ def test_inventory_persists_and_is_shared_but_not_owned_by_agent(ledger, tmp_pat
         assert len(rows) == 2
         assert {e.engagement_id for e in rows} == {"root"}
         block = asyncio.run(peer.serialize())
-        assert f"ASSETS\n  - repository {repo} — Production API" in block
-        assert "TARGETS\n  - ip 2001:db8::1" in block
+        assert f"ASSETS\n- repository {repo} — Production API" in block
+        assert "TARGETS\n- ip 2001:db8::1" in block
         add(ledger, LedgerSection.ASSETS, "domain", "example.com")
         assert "example.com" in asyncio.run(peer.serialize())
     finally:

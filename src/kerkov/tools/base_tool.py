@@ -4,6 +4,7 @@ Base tool interface for Kerkov tools.
 
 from abc import ABC, abstractmethod
 from contextvars import ContextVar
+from functools import cached_property
 from typing import Any, ClassVar, Dict, Optional, Type
 
 from pydantic import BaseModel, ValidationError
@@ -41,6 +42,16 @@ class BaseTool(ABC):
     # Approve each call on its own: allow rules and permissive mode never
     # approve it; deny rules, yolo and non-interactive runs still apply.
     prompts_every_call: ClassVar[bool] = False
+
+    @property
+    def mcp_server(self) -> Optional[str]:
+        """The MCP server this tool belongs to; None for a built-in."""
+        return None
+
+    @cached_property
+    def schema_bytes(self) -> int:
+        """Size of the advertised schema, for tools whose schema never changes."""
+        return len(self.get_generic_schema().model_dump_json().encode("utf-8"))
 
     def __init__(self, name: str, description: str):
         """
@@ -117,6 +128,15 @@ class BaseTool(ABC):
             return result
         finally:
             self._execution_call_id.reset(call_id_token)
+
+    def history_metadata(self, result: ToolResult) -> Optional[Dict[str, Any]]:
+        """The metadata worth replaying to the model beside `result.output`.
+
+        Override to leave out values the output already states, never the only
+        record of a fact. Displays, callbacks and workflow checks get the original
+        result, and a result whose output could not be stored keeps everything.
+        """
+        return result.metadata
 
     def reset_engagement_state(self) -> None:
         """Drop in-memory state that must not outlive the current engagement."""
