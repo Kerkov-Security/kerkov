@@ -311,9 +311,10 @@ def test_a_lost_server_is_reported_as_disconnected(tmp_path: Path) -> None:
         assert status.detail == "failed: ConnectionError: server exited"
         assert status.browser == "Chrome, profile Default"
         assert browser.prompts({"browser"}) == []
+        assert browser.tools() == [] and status.tools == ()
 
         client.lost.clear()
-        assert (await browser.connect()).connected
+        assert (await browser.connect()).connected and browser.tools()
         assert await browser.disconnect()
 
     asyncio.run(scenario())

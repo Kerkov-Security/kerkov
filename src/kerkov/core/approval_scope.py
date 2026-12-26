@@ -35,6 +35,12 @@ def split_approval_url(url: str) -> SplitResult:
     return parts._replace(netloc=netloc)
 
 
+def split_navigation_url(url: str) -> SplitResult:
+    """`split_approval_url` with the `/` a browser adds to a bare origin."""
+    parts = split_approval_url(url)
+    return parts if parts.path else parts._replace(path="/")
+
+
 def has_plain_authority(url: str) -> bool:
     """Whether a URL names only a host and port, which a browser reads the same way.
 
