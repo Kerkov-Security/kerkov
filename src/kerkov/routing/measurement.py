@@ -14,6 +14,7 @@ from kerkov.context.token_tracker import TokenSnapshot, format_session_tokens
 from kerkov.core.engagement.engagement_store import read_engagement_header
 from kerkov.providers.base_provider import normalize_provider_name
 
+_EVENT_TYPES = ("measurement_start", "measurement_gap", "model_call", "run_outcome")
 _TOKEN_FIELDS = (
     "prompt_tokens",
     "completion_tokens",
@@ -159,7 +160,12 @@ def _read_records(path: Path) -> list[Optional[dict]]:
                 event = json.loads(line.decode("utf-8"))
             except ValueError:
                 event = None
-            if not isinstance(event, dict) or event.get("version") != 1:
+            if (
+                not isinstance(event, dict)
+                or type(event.get("version")) is not int
+                or event["version"] != 1
+                or event.get("type") not in _EVENT_TYPES
+            ):
                 event = None
             records.append(event)
     return records
@@ -314,6 +320,7 @@ def summarize_engagement(
                 )
                 model = str(event.get("model", "unknown"))
                 tier = event.get("tier")
+                tier = tier if isinstance(tier, str) else None
                 effort = event.get("reasoning_effort")
                 effort = effort if isinstance(effort, str) else None
                 group = groups.setdefault(

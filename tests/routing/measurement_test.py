@@ -192,6 +192,59 @@ def test_last_context_is_unknown_after_a_truncated_record(tmp_path):
 
 
 @pytest.mark.parametrize(
+    "damaged",
+    [
+        {"version": 1},
+        {"version": 1, "type": []},
+        {"version": 1, "type": "unexpected"},
+        {"version": True, "type": "run_outcome"},
+        {"version": 1.0, "type": "run_outcome"},
+    ],
+)
+def test_unrecognized_event_leaves_a_gap_between_valid_calls(
+    tmp_path: Path, damaged: dict
+) -> None:
+    store = _store(tmp_path)
+    eid = store.engagement_id
+    _call(store, _usage(100, 10))
+    with (tmp_path / "usage" / f"{eid}.jsonl").open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(damaged) + "\n")
+
+    assert last_context_tokens(tmp_path, eid) is None
+    assert load_token_snapshot(tmp_path, eid) == TokenSnapshot(None, 110, False)
+    _call(store, _usage(200, 10))
+    assert load_token_snapshot(tmp_path, eid) == TokenSnapshot(210, 320, False)
+    summary = summarize_engagement(tmp_path, eid, PRICES)
+    for row in (summary["totals"], summary["agents"][0], summary["by_model"][0]):
+        assert row["calls"] == 2
+        assert row["total_tokens"] == 320
+        assert row["measurement_complete"] is False
+        assert row["known_cost_usd"] == pytest.approx(0.0034)
+        assert row["estimated_cost_usd"] is None
+
+
+@pytest.mark.parametrize("tier", [[], {"label": "invalid"}, 7])
+def test_bad_optional_tier_does_not_hide_measured_calls(
+    tmp_path: Path, tier: object
+) -> None:
+    store = _store(tmp_path, tier="SMALL")
+    _call(store, _usage(100))
+    path = tmp_path / "usage" / f"{store.engagement_id}.jsonl"
+    call = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps({**call, "tier": tier}) + "\n")
+    _call(store, _usage(200))
+
+    summary = summarize_engagement(tmp_path, store.engagement_id, PRICES)
+    assert summary["totals"]["total_tokens"] == 400
+    assert {row["tier"]: row["total_tokens"] for row in summary["by_model"]} == {
+        None: 100,
+        "SMALL": 300,
+    }
+    assert "unassigned" in format_summary(summary)
+
+
+@pytest.mark.parametrize(
     "fragment",
     [
         b'{"version": 1, "type": "model_call", "usage": {"prompt_',
