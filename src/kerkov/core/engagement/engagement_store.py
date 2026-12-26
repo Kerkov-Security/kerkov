@@ -14,6 +14,7 @@ import os
 import tempfile
 import uuid
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, List, Optional
@@ -312,6 +313,22 @@ def _entry_for(message: Message, timestamp: str) -> EngagementEntry:
 class Engangement(BaseModel):
     metadata: EngagementMetadata
     messages: List[Message]
+
+
+def _transcript_revision(path: Path) -> tuple[int, int, int, int, int]:
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@dataclass(frozen=True)
+class EngagementSnapshot:
+    """A parsed conversation and the file revision it came from."""
+
+    engagement_id: str
+    revision: tuple[int, int, int, int, int]
+    engagement: Engangement
+    # Synthetic results added for replay are absent from the saved count.
+    message_count: int
 
 
 class EngagementStore:
@@ -667,13 +684,23 @@ class EngagementStore:
         self._workflow = workflow
 
     def load_engagement(self, engagement_id: str) -> Engangement | None:
-        """Load messages from an engagement file.
+        """Load and select a saved engagement."""
+        snapshot = self.read_snapshot(engagement_id)
+        if snapshot is None:
+            return None
+        self.select_snapshot(snapshot)
+        return snapshot.engagement
+
+    def read_snapshot(self, engagement_id: str) -> Optional[EngagementSnapshot]:
+        """Read a transcript without changing the active engagement.
 
         Unreadable lines, such as a torn tail left by a crash, are skipped
         with a warning; a missing or malformed header raises `ValueError`.
         """
         path = self._engagement_path(engagement_id)
-        if not path.exists():
+        try:
+            revision = _transcript_revision(path)
+        except FileNotFoundError:
             logger.warning(f"Engagement file not found: {engagement_id}")
             return None
 
@@ -711,29 +738,39 @@ class EngagementStore:
                     f"{_describe_record_error(exc)}"
                 )
 
-        self._engagement_id = engagement_id
+        return EngagementSnapshot(
+            engagement_id=engagement_id,
+            revision=revision,
+            message_count=len(messages),
+            engagement=Engangement(
+                metadata=metadata, messages=restore_missing_tool_results(messages)
+            ),
+        )
+
+    def select_snapshot(self, snapshot: EngagementSnapshot) -> None:
+        """Select the validated transcript only if it is still current."""
+        path = self._engagement_path(snapshot.engagement_id)
+        if _transcript_revision(path) != snapshot.revision:
+            raise ValueError("The saved conversation changed while opening.")
+        metadata = snapshot.engagement.metadata
+        self._engagement_id = snapshot.engagement_id
         self._recorded_id = metadata.id
         self._turn_id = None
         self._routing_tier = metadata.routing_tier
         self._workflow = metadata.workflow
         self._summary = metadata.summary
         self._usage_gap = False
-        message_count = len(messages)
-        self._message_count = message_count
-        logger.info(f"Loaded engagement {engagement_id} with {message_count} messages")
-
-        return Engangement(
-            metadata=metadata,
-            messages=restore_missing_tool_results(messages),
+        self._message_count = snapshot.message_count
+        logger.info(
+            f"Loaded engagement {snapshot.engagement_id} with {snapshot.message_count} messages"
         )
 
     def read_metadata(self, engagement_id: str) -> Optional[EngagementMetadata]:
         """Read one engagement's metadata header without loading its messages.
 
-        Only the header line is read: identity, parent links and spawn-time
-        fields are exact, but settings changed later (summary, verbosity,
-        approval mode, workflow) are folded in only by `load_engagement` and
-        `list_engagements`.
+        Identity and parent links are exact. To include settings changes
+        appended after the header, use `read_snapshot`, `load_engagement`
+        or `list_engagements`.
         """
         return read_engagement_header(self._engagement_path(engagement_id))
 

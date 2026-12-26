@@ -141,6 +141,10 @@ knowledge base enabled, its findings ledger and recallable tool output. Its
 saved mode, verbosity and approval mode are restored; the provider and model
 stay the session's current ones.
 
+If the saved transcript changes while Kerkov checks it, the current
+conversation stays open. Retry `/resume` to load the latest copy. In the web
+console, refresh the list of engagements and select the conversation again.
+
 Before switching, Kerkov checks that the saved history, tool schemas and
 findings fit the current model's context window with room for its reply. If
 they do not, or the transcript cannot be read, resume prints "Could not resume"

@@ -16,7 +16,11 @@ from kerkov.core.engagement.engagement_restore import (
     restored_setting,
     restored_workflow,
 )
-from kerkov.core.engagement.engagement_store import EngagementStore, Engangement
+from kerkov.core.engagement.engagement_store import (
+    EngagementSnapshot,
+    EngagementStore,
+    Engangement,
+)
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.approval_rules import ApprovalRulesEngine
 from kerkov.core.session.modes import ModeType
@@ -257,7 +261,7 @@ class WebEngagements:
             },
         )
 
-    def _load(self, engagement_id: Any) -> tuple[EngagementStore, Engangement]:
+    def _load(self, engagement_id: Any) -> tuple[EngagementStore, EngagementSnapshot]:
         if not isinstance(engagement_id, str) or not ENGAGEMENT_ID_PATTERN.fullmatch(
             engagement_id
         ):
@@ -274,9 +278,10 @@ class WebEngagements:
             raise EngagementRequestError(
                 "This engagement is too large for the web console. Open it in the CLI."
             )
-        engagement = store.load_engagement(engagement_id)
-        if engagement is None or engagement.metadata.id != engagement_id:
+        snapshot = store.read_snapshot(engagement_id)
+        if snapshot is None or snapshot.engagement.metadata.id != engagement_id:
             raise EngagementRequestError("The saved engagement has invalid metadata.")
+        engagement = snapshot.engagement
         if (
             engagement.metadata.kind != "conversation"
             or engagement.metadata.parent_engagement_id
@@ -288,13 +293,14 @@ class WebEngagements:
             raise EngagementRequestError(
                 "The saved conversation has no system context."
             )
-        return store, engagement
+        return store, snapshot
 
     async def _resume(self, engagement_id: Any, request_id: str) -> None:
         session = self.session
         if engagement_id == session.inventory.engagement_id:
             raise EngagementRequestError("This engagement is already open.")
-        store, engagement = await asyncio.to_thread(self._load, engagement_id)
+        store, snapshot = await asyncio.to_thread(self._load, engagement_id)
+        engagement = snapshot.engagement
         metadata = engagement.metadata
         try:
             mode = restored_setting(
@@ -369,6 +375,13 @@ class WebEngagements:
             except OSError:
                 # A readable conversation can still open without rating controls.
                 rateable = {}
+            try:
+                await asyncio.to_thread(store.select_snapshot, snapshot)
+            except (OSError, ValueError) as exc:
+                raise EngagementRequestError(
+                    "The saved conversation changed or became unavailable. "
+                    "Your current conversation is unchanged. Refresh and retry."
+                ) from exc
             if self._is_closed():
                 return
             warning = await session._retire_engagement()
