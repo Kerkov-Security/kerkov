@@ -66,7 +66,7 @@ class HelpMessage(UserMessage):
         console.print()
         if command is None:
             console.print(
-                f"[bold red]Unknown command:[/bold red] {self.command}",
+                f"[bold red]Unknown command:[/bold red] {escape(self.command or '')}",
                 style="bold red",
             )
             console.print("[dim]Use `/help` to see all available commands.[/dim]")

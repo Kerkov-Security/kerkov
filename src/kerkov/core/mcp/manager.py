@@ -24,6 +24,7 @@ from typing import (
     Tuple,
 )
 
+from kerkov.core.config_manager import environment_key
 from kerkov.core.credentials import CredentialManager, credential_spec_for_env_var
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.mcp.config import (
@@ -850,15 +851,17 @@ class _Hiding(Mapping[str, str]):
 
     def __init__(self, source: Mapping[str, str], hidden: AbstractSet[str]) -> None:
         self._source = source
-        self._hidden = frozenset(hidden)
+        self._hidden = frozenset(map(environment_key, hidden))
 
     def __getitem__(self, name: str) -> str:
-        if name in self._hidden:
+        if environment_key(name) in self._hidden:
             raise KeyError(name)
         return self._source[name]
 
     def __iter__(self) -> Iterator[str]:
-        return (name for name in self._source if name not in self._hidden)
+        return (
+            name for name in self._source if environment_key(name) not in self._hidden
+        )
 
     def __len__(self) -> int:
         return sum(1 for _ in self)

@@ -151,16 +151,17 @@ def _read_records(path: Path) -> list[Optional[dict]]:
     if not path.exists():
         return []
     records: list[Optional[dict]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            event = None
-        if not isinstance(event, dict) or event.get("version") != 1:
-            event = None
-        records.append(event)
+    with path.open("rb") as stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            try:
+                event = json.loads(line.decode("utf-8"))
+            except ValueError:
+                event = None
+            if not isinstance(event, dict) or event.get("version") != 1:
+                event = None
+            records.append(event)
     return records
 
 

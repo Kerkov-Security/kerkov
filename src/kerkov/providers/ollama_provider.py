@@ -15,7 +15,7 @@ import httpx
 
 from kerkov.core.config_manager import DEFAULT_OLLAMA_NUM_CTX
 from kerkov.core.tls import shared_tls_context
-from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
+from kerkov.models.basic_models import LLMResponse, Message, ToolCall
 from kerkov.models.reasoning_effort import COMMON_EFFORTS, ReasoningEffort
 from kerkov.providers.base_provider import (
     BaseLLMProvider,
@@ -28,6 +28,7 @@ from kerkov.providers.base_provider import (
 from kerkov.providers.model_catalog import ModelCatalogError, fetch_model_ids
 from kerkov.providers.replay import replay_tool_calls
 from kerkov.providers.tool_arguments import parse_tool_arguments
+from kerkov.providers.usage import parse_token_usage
 
 if TYPE_CHECKING:
     from kerkov.tools.base_tool import BaseTool
@@ -152,16 +153,10 @@ class OllamaProvider(BaseLLMProvider):
         content = (message.get("content") or "") if isinstance(message, dict) else ""
 
         usage = None
-        if isinstance(data, dict) and (
-            data.get("prompt_eval_count") is not None
-            or data.get("eval_count") is not None
-        ):
-            prompt_tokens = int(data.get("prompt_eval_count", 0) or 0)
-            completion_tokens = int(data.get("eval_count", 0) or 0)
-            usage = TokenUsage(
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                total_tokens=prompt_tokens + completion_tokens,
+        if isinstance(data, dict):
+            usage = parse_token_usage(
+                prompt=data.get("prompt_eval_count"),
+                completion=data.get("eval_count"),
             )
 
         tool_calls = None

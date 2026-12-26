@@ -75,6 +75,7 @@ from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
     TOOL_OUTPUT_TAIL_CHARS,
     build_clipped_metadata,
     build_clipped_output,
+    deduplicate_history_metadata,
     format_bytes,
     history_error,
     normalize_tool_output,
@@ -1523,6 +1524,15 @@ class ConversationEngine:
             or len(tool_result.output) + metadata_chars > session.tool_output_max_chars
         ):
             metadata = build_clipped_metadata(metadata, artifact_id)
+        elif metadata and (
+            artifact_id is not None
+            or len(normalized.encode("utf-8"))
+            < ContextCompactor.EVICT_TOOL_RESULT_MIN_BYTES
+        ):
+            # Without a stored artifact, eviction could remove the only copy.
+            metadata = deduplicate_history_metadata(
+                tool_call.tool_name, metadata, normalized
+            )
 
         error = history_error(tool_result.error, tool_result.output, normalized)
         if artifact_id is not None and (kb_clip or meta.was_clipped):

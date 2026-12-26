@@ -197,10 +197,14 @@ class LocalBrowser:
         self._connection = connection
         try:
             discovered = await self._start(connection)
-            await self._await_approval()
             tools = build_local_browser_tools(
                 discovered, caller=self._call, timeout_seconds=TOOL_TIMEOUT_SECONDS
             )
+            if not tools:
+                raise LocalBrowserError(
+                    "The Playwright server offered no supported browser tools."
+                )
+            await self._await_approval()
         except BaseException:
             await self._close_connection()
             raise
