@@ -2,6 +2,7 @@
 
 import asyncio
 import tempfile
+import threading
 import unittest
 from io import StringIO
 from pathlib import Path
@@ -13,7 +14,7 @@ from rich.console import Console
 from kerkov.cli.input_parser import InputParser
 from kerkov.cli.messages.engagements_message import EngagementsMessage
 from kerkov.cli.messages.resume_message import ResumeMessage
-from kerkov.core.engagement.engagement_store import EngagementStore
+from kerkov.core.engagement.engagement_store import EngagementInfo, EngagementStore
 
 
 def _run(coro):
@@ -82,6 +83,40 @@ class EngagementsMessageTest(unittest.TestCase):
         self.cli.restore_engagement.assert_awaited_once_with(
             conversation, clear_session_rules=True
         )
+
+    def test_listing_and_picker_scan_off_the_event_loop(self) -> None:
+        self._start_conversation()
+        self.cli.input_manager = SimpleNamespace(get_line=AsyncMock(return_value=""))
+        main_thread = threading.get_ident()
+        reads: list[tuple[str, int]] = []
+
+        class RecordingStore(EngagementStore):
+            def list_engagements(
+                self,
+                limit: int | None,
+                kind: str | None = None,
+                *,
+                query: str = "",
+                offset: int = 0,
+            ) -> list[EngagementInfo]:
+                reads.append((kind or "all", threading.get_ident()))
+                return super().list_engagements(limit, kind, query=query, offset=offset)
+
+            def count_by_kind(self, kind: str) -> int:
+                reads.append((f"count {kind}", threading.get_ident()))
+                return super().count_by_kind(kind)
+
+        self.cli.engagement_store = RecordingStore(self.store.store_dir)
+        _run(EngagementsMessage().execute(self.cli))
+        _run(EngagementsMessage(show_agents=True).execute(self.cli))
+        _run(ResumeMessage().execute(self.cli))
+
+        self.assertCountEqual(
+            [kind for kind, _ in reads],
+            ["conversation", "count agent", "agent", "conversation"],
+        )
+        self.assertTrue(all(thread != main_thread for _, thread in reads))
+        self.cli.input_manager.get_line.assert_awaited_once()
 
     def test_conversations_view_hides_agent_runs(self):
         conversation = self._start_conversation()

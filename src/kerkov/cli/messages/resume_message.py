@@ -1,4 +1,5 @@
-from typing import Optional
+import asyncio
+from typing import TYPE_CHECKING, Optional
 
 from rich.markup import escape
 from rich.table import Table
@@ -9,21 +10,24 @@ from kerkov.cli.messages.user_message import UserMessage
 from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.run_workspace import get_current_workspace
 
+if TYPE_CHECKING:
+    from kerkov.cli.kerkov_cli import KerkovCLI
+
 
 class ResumeMessage(UserMessage):
 
     def __init__(self, engagement_id: Optional[str] = None):
         self.engagement_id = engagement_id
 
-    async def execute(self, cli):
+    async def execute(self, cli: "KerkovCLI") -> None:
         engagement_id = self.engagement_id
 
         # If no ID provided, show interactive picker
         if not engagement_id:
             # Conversations only: an agent sub-run is not resumable, so
             # offering one in the picker would be offering a dead end.
-            engagement_infos = cli.engagement_store.list_engagements(
-                limit=10, kind="conversation"
+            engagement_infos = await asyncio.to_thread(
+                cli.engagement_store.list_engagements, limit=10, kind="conversation"
             )
             if not engagement_infos:
                 cli.console.print("[dim]No saved engagements to resume.[/dim]")
