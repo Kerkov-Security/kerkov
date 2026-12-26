@@ -22,10 +22,10 @@ class JumpToLatest(Static):
     DEFAULT_CSS = """
     JumpToLatest {
         dock: bottom;
-        width: auto;
+        width: 100%;
         height: 1;
-        offset-x: 100%;
-        margin-right: 2;
+        content-align: right middle;
+        padding-right: 2;
         color: $text-muted;
         display: none;
     }

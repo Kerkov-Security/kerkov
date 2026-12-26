@@ -47,7 +47,10 @@ the model's conversation. See [Review local training examples](engagements.md#re
   `TUI_SIDEBAR` to `auto` in `~/.kerkov/settings.json` and restart.
   When you resume a long conversation,
   `pageup` moves back one screen at a time as older messages load. Press
-  `end` from an empty prompt to return to the latest reply.
+  `end` from an empty prompt to return to the latest reply. While editing a
+  draft, `end` moves to the end of the line. Click **Jump to latest** below
+  the transcript or choose it from the command palette to scroll without
+  changing your draft or its selection.
 - **Agent**: one delegated agent's output. Open it from the activity drawer
   (`ctrl+x a`), with `/agents <name>`, or by clicking a `delegate` row. `esc`
   goes back. Your draft in the main conversation keeps its selection,
