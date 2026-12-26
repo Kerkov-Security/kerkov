@@ -1512,6 +1512,35 @@ class DeleteKnowledgeBaseTest(unittest.TestCase):
         self.store.delete_engagement(root_id)
         assert self.store.engagement_id is None
 
+    def test_deleting_a_conversation_resumed_by_path_cleans_up_by_either_name(
+        self,
+    ) -> None:
+        other = self._start_root()
+        for by_path in (False, True):
+            with self.subTest(by_path=by_path):
+                root = self._start_root()
+                child = self._start_agent(root)
+                self.store.list_engagements(limit=None)
+                full_name = str(self.store_dir / root)
+                assert self.store.load_engagement(full_name) is not None
+                assert self.store.delete_engagement(full_name if by_path else root)
+                assert self.store.engagement_id is None
+                for eid in (root, child):
+                    assert not any(p.exists() for p in self._files_of(eid))
+                assert all(p.exists() for p in self._files_of(other))
+
+    def test_backup_with_the_same_name_is_separate_from_a_local_delete(self) -> None:
+        root = self._start_root()
+        self.store.list_engagements(limit=None)
+        original = self._files_of(root)[0]
+        backup = self.store_dir / "backup" / original.name
+        backup.parent.mkdir()
+        backup.write_bytes(original.read_bytes())
+        assert not self.store.delete_engagement(str(backup.with_suffix("")))
+        assert all(p.exists() for p in self._files_of(root))
+        assert backup.read_bytes() == original.read_bytes()
+        assert self.store.engagement_id == root
+
     def test_an_interrupted_delete_detaches_from_a_removed_run(self):
         root_id = self._start_root()
         agent_id = self._start_agent(root_id)

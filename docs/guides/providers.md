@@ -291,7 +291,10 @@ input. Compaction summaries count towards the session total, not the turn. Use
 the main conversation, including repeated history, retries and summaries.
 For example, two calls of 1,000 and 1,200 tokens show a context of 1,200
 and a session total of 2,200. A new conversation starts at zero. Resuming
-restores the saved counts. If a usage record is damaged or its type or version
+restores the saved counts. Opening the same file in the engagement store by
+ID or full path uses the same usage history. Renamed copies keep separate
+counts, and files outside the store have no local usage history.
+If a usage record is damaged or its type or version
 is unknown, Kerkov still counts valid records before and after it. A malformed
 optional routing tier appears as `unassigned` in `/usage` and the call's token
 counts still contribute. If reading a usage file fails, Kerkov keeps the
