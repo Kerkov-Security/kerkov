@@ -377,6 +377,11 @@ categories for review. A plain HTTP(S) URL after `-u` and a leading
 Ambiguous `-p` arguments may be passwords, even when numeric. The helper
 still checks those lines for other sensitive fields and known ledger values.
 
+The helper also checks ledger values against URL and form encoding and JSON
+string escapes, including mixed-case hex digits. An encoded line break stays
+part of the original line for masking. Unmatched text keeps its original
+encoding.
+
 Check the result by hand for unfamiliar encodings and identifying details.
 The helper leaves stored evidence unchanged. It has no submission path and
 does not automatically filter conversation history or other exports.

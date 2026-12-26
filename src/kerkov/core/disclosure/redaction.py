@@ -7,13 +7,15 @@ import json
 import re
 from bisect import bisect_right
 from dataclasses import dataclass, field
-from urllib.parse import quote, quote_plus
+from itertools import accumulate
+from urllib.parse import quote, quote_plus, unquote, unquote_plus
 
 from kerkov.core.knowledge_base import FindingsLedger, LedgerEntry, LedgerSection
 
 _KEY_LABEL = r"(?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
 _PRIVATE_KEY = re.compile("-----BEGIN " + _KEY_LABEL, re.I)
 _KEY_END = re.compile("-----END " + _KEY_LABEL, re.I)
+_JSON_ESCAPES = re.compile(r'(?:\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))+')
 _ASSIGNMENT = r"""[\\'"\s]*(?:[:=]|\bis\b)"""
 _SECRET_NAME = r"(?:password|passwd|secret|api[-_ ]?key|access[-_ ]?key|token)"
 # Only skip -p where the command gives the flag an unambiguous meaning.
@@ -83,18 +85,48 @@ def _values(rows: list[LedgerEntry]) -> set[str]:
     return values
 
 
+def _matching_lines(lines: list[str], values: set[str]) -> set[int]:
+    # Keep the original line boundaries even when a decoded value contains newlines.
+    starts = list(accumulate(map(len, lines), initial=0))
+    text = "".join(lines)
+    hidden = set()
+    for value in values:
+        start = text.find(value)
+        while start >= 0:
+            first = bisect_right(starts, start) - 1
+            end = bisect_right(starts, start + len(value) - 1)
+            hidden.update(range(first, end))
+            start = text.find(value, start + 1)
+    return hidden
+
+
+def _credential_lines(lines: list[str], values: set[str]) -> set[int]:
+    if not values:
+        return set()
+    hidden = _matching_lines(lines, values)
+    if any("%" in line for line in lines):
+        hidden.update(_matching_lines([unquote(line) for line in lines], values))
+    if any("+" in line for line in lines):
+        hidden.update(_matching_lines([unquote_plus(line) for line in lines], values))
+    if any("\\" in line for line in lines):
+        # Decode adjacent JSON escapes together so surrogate pairs stay intact.
+        decoded = [
+            _JSON_ESCAPES.sub(lambda m: json.loads(f'"{m[0]}"'), line) for line in lines
+        ]
+        hidden.update(_matching_lines(decoded, values))
+    return hidden
+
+
 def _redact(text: str, rows: list[LedgerEntry]) -> RedactedDraft:
     lines = text.splitlines(keepends=True)
-    starts = []
     masked = set()
     private_key = continuation = False
-    offset = 0
     # Mark original lines first. Replacing a short secret can hide the start
     # of another value, a sensitive header, or the end of a key block.
-    hidden = set()
+    hidden = _credential_lines(lines, _values(rows))
+    if hidden:
+        masked.add("ledger credential")
     for index, line in enumerate(lines):
-        starts.append(offset)
-        offset += len(line)
         if _PRIVATE_KEY.search(line):
             private_key = True
             masked.add("private key")
@@ -112,15 +144,6 @@ def _redact(text: str, rows: list[LedgerEntry]) -> RedactedDraft:
                 masked.add(name)
                 hidden.add(index)
                 continuation = True
-
-    for value in _values(rows):
-        start = text.find(value)
-        while start >= 0:
-            first = bisect_right(starts, start) - 1
-            end = bisect_right(starts, start + len(value) - 1)
-            hidden.update(range(first, end))
-            masked.add("ledger credential")
-            start = text.find(value, start + 1)
 
     for index in hidden:
         line = lines[index]
