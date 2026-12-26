@@ -44,6 +44,21 @@ def _notices(enabled: bool = True) -> list[str]:
     return messages
 
 
+def test_undecodable_release_cache_is_replaced_once(
+    installed: MagicMock, tmp_path: Path
+) -> None:
+    cache = tmp_path / ".kerkov" / "cache" / "update-check.json"
+    cache.parent.mkdir(parents=True)
+    cache.write_bytes(b'{"latest":"\xff"}')
+    assert _notices(enabled=False) == []
+    installed.assert_not_called()
+    assert cache.read_bytes() == b'{"latest":"\xff"}'
+    notices = _notices()
+    assert len(notices) == 1 and "0.10.0" in notices[0]
+    assert _notices() == notices
+    installed.assert_called_once()
+
+
 def test_notices_reuse_the_cached_release_until_expiry(installed: MagicMock) -> None:
     with patch.object(update_check, "time") as clock:
         clock.time.return_value = 1000

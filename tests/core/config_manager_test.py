@@ -530,6 +530,36 @@ def test_load_user_setting_round_trips_interface(tmp_path, monkeypatch) -> None:
     assert load_user_setting("INTERFACE") == "web"
 
 
+def test_unresolved_settings_home_skips_reads_and_refuses_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    fallback = tmp_path / "settings.json"
+    fallback.write_text('{"INTERFACE": "tui"}', encoding="utf-8")
+    monkeypatch.setattr(config_manager, "DEFAULT_USER_SETTINGS_PATH", str(fallback))
+    missing = Path("~former-user/settings.json")
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(missing))
+    monkeypatch.setenv("LOG_LEVEL", "ERROR")
+    monkeypatch.chdir(tmp_path)
+    expand = Path.expanduser
+
+    def expand_home(path: Path) -> Path:
+        if path == missing:
+            raise RuntimeError("Could not determine home directory.")
+        return expand(path)
+
+    monkeypatch.setattr(Path, "expanduser", expand_home)
+    assert load_config().log_level == "ERROR"
+    assert load_user_setting("INTERFACE") is None
+    assert str(missing) in caplog.text
+    assert "ignored" in caplog.text
+    with pytest.raises(ValueError, match="home directory"):
+        save_user_setting("INTERFACE", "web")
+    with pytest.raises(ValueError, match="home directory"):
+        remove_user_settings("INTERFACE")
+    assert not missing.parent.exists()
+    assert fallback.read_text(encoding="utf-8") == '{"INTERFACE": "tui"}'
+
+
 def test_load_user_setting_ignores_unsupported_keys(tmp_path, monkeypatch) -> None:
     settings_path = tmp_path / "settings.json"
     monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(settings_path))
