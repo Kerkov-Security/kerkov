@@ -158,6 +158,96 @@ def test_search_clears_previous_query_pagination_before_results_arrive(dashboard
     assert last_request(page, "engagement.list")["offset"] == 20
 
 
+def _reject(page: Page, operation: str, detail: str) -> None:
+    request = last_request(page, f"engagement.{operation}")
+    emit(
+        page,
+        "engagement.error",
+        {
+            "operation": operation,
+            "request_id": request["request_id"],
+            "detail": detail,
+        },
+    )
+
+
+@pytest.mark.parametrize("search_sent", [False, True])
+def test_failed_new_restores_interrupted_search(
+    dashboard: Page, search_sent: bool
+) -> None:
+    page = dashboard
+    listing(page)
+    page.clock.install()
+    page.clock.pause_at(page.evaluate("new Date(Date.now() + 1500).toISOString()"))
+    search = page.locator("#engagement-search")
+    search.fill("notes")
+    if search_sent:
+        page.clock.fast_forward(250)
+        assert last_request(page, "engagement.list")["query"] == "notes"
+    page.locator("#engagement-new").press("Enter")
+    page.clock.fast_forward(250)
+    if search_sent:
+        listing(page, [row("stale")])
+    expect(page.locator("#engagement-list")).to_be_empty()
+    before = len(sent(page, "engagement.list"))
+    reason = "Wait for the current message to finish."
+    _reject(page, "new", reason)
+    page.clock.fast_forward(250)
+    assert len(sent(page, "engagement.list")) == before + 1
+    request = last_request(page, "engagement.list")
+    assert (request["query"], request["offset"]) == ("notes", 0)
+    listing(page, [row("matching", summary="Meeting notes")])
+    expect(search).to_have_value("notes")
+    expect(page.locator(".engagement-item")).to_have_attribute(
+        "data-engagement-id", "matching"
+    )
+    expect(page.locator("#engagement-status")).to_contain_text(reason)
+    assert len(sent(page, "engagement.new")) == 1
+
+
+def test_failed_resume_recovers_load_more_without_losing_selection(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    listing(page, [row("first")], next_offset=1)
+    page.locator(".engagement-item").click()
+    page.locator("#engagement-more").click()
+    stale = last_request(page, "engagement.list")
+    page.locator("#engagement-resume").click()
+    _reject(page, "resume", "Saved file is missing.")
+    request = last_request(page, "engagement.list")
+    assert request["request_id"] != stale["request_id"]
+    assert request["offset"] == 1
+    listing(page, [row("second")], previous_id="first")
+    listing(page, [row("old")], previous_id="first", request_id=stale["request_id"])
+    expect(page.locator('[data-engagement-id="first"]')).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(page.locator(".engagement-item").last).to_have_attribute(
+        "data-engagement-id", "second"
+    )
+    expect(page.locator("#engagement-status")).to_contain_text("Saved file is missing.")
+    assert len(sent(page, "engagement.resume")) == 1
+
+
+def test_failed_search_retry_shows_both_errors_without_repeating(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    listing(page)
+    page.locator("#engagement-refresh").click()
+    page.locator("#engagement-new").click()
+    _reject(page, "new", "Session busy.")
+    _reject(page, "list", "Refresh failed.")
+    expect(page.locator("#engagement-status")).to_have_text(
+        "Session busy. Refresh failed."
+    )
+    assert len(sent(page, "engagement.list")) == 3
+    page.locator("#engagement-refresh").click()
+    listing(page)
+    expect(page.locator("#engagement-status")).to_have_text("1 saved engagement")
+
+
 def test_load_more_reloads_changed_pages_without_duplicate_sessions(dashboard):
     page = dashboard
     rows = [row(f"chat-{i}") for i in range(22, 0, -1)]
@@ -409,6 +499,8 @@ def test_history_prepends_and_untrusted_content_is_inert(dashboard):
 def test_new_session_and_disconnect(dashboard):
     page = dashboard
     listing(page)
+    page.locator("#engagement-refresh").click()
+    old = last_request(page, "engagement.list")
     page.get_by_role("button", name="+ New engagement", exact=True).click()
     req = last_request(page, "engagement.new")
     emit(
@@ -441,7 +533,10 @@ def test_new_session_and_disconnect(dashboard):
     expect(page.locator("#message-input")).to_be_visible()
     expect(page.locator("#message-input")).to_be_focused()
     page.get_by_role("tab", name="Engagements", exact=True).click()
-    listing(page)
+    assert last_request(page, "engagement.list")["context_id"] == "new-context"
+    assert len(sent(page, "engagement.list")) == 3
+    listing(page, context_id="new-context")
+    listing(page, [], request_id=old["request_id"])
     page.evaluate("window.testSocket.close()")
     expect(page.locator("#engagement-new")).to_be_disabled()
     expect(page.locator("#engagement-list")).to_contain_text("Local API assessment")
