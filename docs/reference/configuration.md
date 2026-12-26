@@ -200,7 +200,7 @@ model with a larger context window.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `SKILLS_EXTRA_DIRS` | _(unset)_ | Comma-separated extra `SKILL.md` roots, merged after the resolved `skills/` directory in the order given. `~` is expanded. Read at startup only. |
+| `SKILLS_EXTRA_DIRS` | _(computed)_ | Comma-separated extra `SKILL.md` roots, merged after the resolved `skills/` directory in the order given. `~` is expanded. Read at startup only. |
 
 Kerkov always scans the resolved skills directory (a checkout's `skills/`, else
 `~/.kerkov/skills`, else the bundled copy) and, when running from a checkout,
