@@ -618,8 +618,6 @@ class WebProviderSettings:
             }
         if settings:
             await self._save_endpoint(payload, settings, persist)
-            if self.session._closed:
-                return
         if provider_id == CUSTOM_PROVIDER:
             # Keys are per origin, so only the server knows whether this one has one.
             payload["has_key"] = bool(result.credential)

@@ -315,6 +315,46 @@ async def test_preference_save_runs_off_the_socket_loop(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["default", "configure"])
+async def test_disconnect_during_settings_write_does_not_apply_or_announce_it(
+    session, setup_candidate, settings_file, monkeypatch, operation
+):
+    started, release = threading.Event(), threading.Event()
+    before = session.config
+
+    def save(values):
+        started.set()
+        assert release.wait(timeout=5)
+
+    monkeypatch.setattr(provider_settings, "save_user_settings", save)
+    options = (
+        {"model": "new-model"}
+        if operation == "default"
+        else {"base_url": "http://localhost:11435", "persist": True}
+    )
+    task = asyncio.create_task(
+        session.handle_provider_message(
+            {
+                "type": f"provider.{operation}",
+                "provider": "ollama",
+                "request_id": "disconnect",
+                **options,
+            }
+        )
+    )
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        session.close()
+        assert session._lock.locked()
+    finally:
+        release.set()
+        await task
+    assert not session._lock.locked()
+    assert session.config is before
+    assert not session.bus.drain_nowait()
+
+
+@pytest.mark.asyncio
 async def test_default_failure_preserves_previous_preferences(
     session, setup_candidate, settings_file, monkeypatch, durable_gemini
 ):
