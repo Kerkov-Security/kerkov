@@ -52,6 +52,14 @@ async def run_browser_command(
 async def _connect(
     session: Any, command: BrowserCommand, bus: WebEventBus, interrupt: EventInterrupt
 ) -> None:
+    if interrupt.interrupt_requested.is_set():
+        _reply(
+            bus,
+            "Connection request stopped",
+            ["Stopped before connecting."],
+            failed=True,
+        )
+        return
     title = "Local browser not connected"
     if not session.config.mcp_enabled:
         _reply(bus, title, [BROWSER_NEEDS_MCP], failed=True)

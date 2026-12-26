@@ -343,6 +343,24 @@ async def test_mcp_disabled_explains_itself(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_stop_before_dispatch_skips_the_approval_request(tmp_path: Path) -> None:
+    session, client = _connectable(tmp_path)
+    interrupt = EventInterrupt()
+    interrupt.interrupt_requested.set()
+    try:
+        with patch.object(
+            session.local_browser, "connect", new_callable=AsyncMock
+        ) as connect:
+            await session.handle_user_message("/browser local", interrupt=interrupt)
+            connect.assert_not_awaited()
+        (reply,) = _replies(session)
+        assert reply["failed"] and reply["title"] == "Connection request stopped"
+        assert not client.open
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
 async def test_stop_ends_the_wait_for_approval(tmp_path: Path) -> None:
     session, client = _connectable(tmp_path)
     client.blocked = asyncio.Event()

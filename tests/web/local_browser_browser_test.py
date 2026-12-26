@@ -36,6 +36,10 @@ def test_connecting_shows_cards_and_keeps_stop_available(dashboard: Page) -> Non
     expect(card).to_have_attribute("data-failed", "true")
     expect(card).to_contain_text("Line two")
 
+    for fields in ({}, {"reply_to": "older-message"}):
+        emit(page, "local_browser.result", {"title": "Unrelated", **fields})
+    expect(card).to_have_count(1)
+
     # A failure of the command itself is a card too, not an activity entry.
     emit(page, "error", {"detail": "Broken", "reply_to": message_id})
     expect(card).to_have_count(2)

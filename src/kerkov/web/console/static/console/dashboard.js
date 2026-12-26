@@ -1185,7 +1185,9 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "local_browser.result") {
-    appendCommandReply(payload.title, { body: payload.detail || "", failed: payload.failed === true });
+    if (answersTypedCommand(payload)) {
+      appendCommandReply(payload.title, { body: payload.detail || "", failed: payload.failed === true });
+    }
     return;
   }
 
