@@ -42,7 +42,11 @@ def load_prices(path: Path) -> dict:
     Optional ``as_of`` and ``label`` strings can identify a rate snapshot.
     Invalid configuration raises ValueError; file errors propagate as OSError.
     """
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    try:
+        resolved = Path(path).expanduser()
+    except RuntimeError as exc:
+        raise ValueError("Cannot determine the pricing file's home directory") from exc
+    data = json.loads(resolved.read_text(encoding="utf-8"))
     if (
         not isinstance(data, dict)
         or type(data.get("version")) is not int
