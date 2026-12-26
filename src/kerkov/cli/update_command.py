@@ -33,8 +33,11 @@ def run_update(console: Console) -> int:
             latest = asyncio.run(latest_release())
             newer = parse_version(latest) > parse_version(current)
         except (httpx.HTTPError, TimeoutError, ValueError) as exc:
+            detail = str(exc).strip()
+            if not detail and isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+                detail = "the request timed out"
             console.print(
-                f"Could not check for a new release: {exc or type(exc).__name__}",
+                f"Could not check for a new release ({detail or type(exc).__name__}).",
                 style="red",
                 markup=False,
             )
