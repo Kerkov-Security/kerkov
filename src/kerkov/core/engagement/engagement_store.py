@@ -768,10 +768,9 @@ class EngagementStore:
     def read_metadata(self, engagement_id: str) -> Optional[EngagementMetadata]:
         """Read one engagement's metadata header without loading its messages.
 
-        Only the header line is read: identity, parent links and spawn-time
-        fields are exact, but settings changed later (summary, verbosity,
-        approval mode, workflow) are folded in only by `load_engagement` and
-        `list_engagements`.
+        Identity and parent links are exact. To include settings changes
+        appended after the header, use `read_snapshot`, `load_engagement`
+        or `list_engagements`.
         """
         return read_engagement_header(self._engagement_path(engagement_id))
 
