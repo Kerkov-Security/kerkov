@@ -2,6 +2,9 @@
 
 import argparse
 import asyncio
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from io import StringIO
@@ -543,6 +546,98 @@ class TuiInterfaceStartupTest(unittest.TestCase):
         cli_cls.assert_not_called()
         _, run_tui, _ = self._run_main(["--interface", "tui", "--continue"])
         self.assertTrue(run_tui.call_args.args[0].continue_latest)
+
+
+# What Python needs to start; everything else could carry the developer's setup.
+CHILD_ENVIRONMENT_NAMES = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR")
+RUN_CLI = "from kerkov.cli.main import main; main()"
+# A venv's python.exe starts the real interpreter as its own child, which gets a
+# new console under DETACHED_PROCESS, so the child has to drop its console itself.
+RUN_CLI_WITHOUT_CONSOLE = (
+    f"import ctypes; ctypes.windll.kernel32.FreeConsole(); {RUN_CLI}"
+)
+
+
+def _create_child_environment(home: str) -> dict[str, str]:
+    """An environment that keeps a real CLI process off the developer's setup."""
+    inherited = {
+        name: os.environ[name] for name in CHILD_ENVIRONMENT_NAMES if name in os.environ
+    }
+    return {
+        **inherited,
+        "HOME": home,
+        "USERPROFILE": home,
+        "MCP_ENABLED": "false",
+        "PYTHON_DOTENV_DISABLED": "true",
+        "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+    }
+
+
+class CapturedOutputTest(unittest.TestCase):
+    """A real process with no terminal, as scripts and agents run it."""
+
+    def _run(
+        self, *args: str, stdin: str = "", code: str = RUN_CLI
+    ) -> "subprocess.CompletedProcess[bytes]":
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        return subprocess.run(
+            [sys.executable, "-c", code, "--no-welcome", *args],
+            input=stdin.encode(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            cwd=directory.name,
+            env=_create_child_environment(directory.name),
+            timeout=120,
+        )
+
+    def test_child_environment_omits_the_parents_provider_setup(self) -> None:
+        parent = {
+            "LLM_PROVIDER": "ollama",
+            "OLLAMA_BASE_URL": "http://ollama.invalid",
+            "ANTHROPIC_API_KEY": "dummy-key",
+            "KERKOV_SETTINGS_FILE": "parent-settings.json",
+        }
+        with patch.dict(os.environ, parent):
+            environment = _create_child_environment("child-home")
+
+        self.assertTrue(parent.keys().isdisjoint(environment))
+        self.assertEqual(environment["HOME"], "child-home")
+        self.assertEqual(environment["USERPROFILE"], "child-home")
+
+    def test_a_message_runs_and_prints_symbols(self) -> None:
+        result = self._run("--message", "/mode")
+
+        output = result.stdout.decode("utf-8")
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("→", output)
+
+    @unittest.skipUnless(sys.platform == "win32", "POSIX ends input by itself")
+    def test_no_prompt_and_captured_output_exits_cleanly(self) -> None:
+        result = self._run("--interface", "cli")
+
+        output = result.stdout.decode("utf-8")
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("end of file", output)
+
+    @unittest.skipUnless(sys.platform == "win32", "Only Windows has CONIN$ to open")
+    def test_runs_in_a_process_with_no_console(self) -> None:
+        for args, stdin in (
+            (("--message", "/mode"), ""),
+            ((), "/mode\n"),
+            (("--interface", "cli"), ""),
+        ):
+            with self.subTest(args=args, stdin=stdin):
+                result = self._run(*args, stdin=stdin, code=RUN_CLI_WITHOUT_CONSOLE)
+
+                output = result.stdout.decode("utf-8")
+                self.assertEqual(result.returncode, 0, output)
+
+    def test_a_piped_prompt_runs(self) -> None:
+        result = self._run(stdin="/mode\n")
+
+        output = result.stdout.decode("utf-8")
+        self.assertEqual(result.returncode, 0, output)
 
 
 class OneShotStatusTest(unittest.TestCase):

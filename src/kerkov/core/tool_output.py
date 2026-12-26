@@ -138,6 +138,56 @@ def normalize_tool_output(
     )
 
 
+def deduplicate_history_metadata(
+    tool_name: str, metadata: Dict[str, Any], output: str
+) -> Dict[str, Any]:
+    """Omit only fields reproduced in a complete, recoverable output body."""
+    # The compactor indexes artifact handles *after* evicting large bodies.
+    # Keep any metadata field that could supply one of those handles.
+    if tool_name == "http" and "parsed" in metadata:
+        parsed = repr(metadata["parsed"])
+        try:
+            # Compare the exact representation the header would display. Plain
+            # equality conflates JSON booleans and numbers, even in nested data.
+            if "artifact#" not in parsed and repr(json.loads(output)) == parsed:
+                return {k: v for k, v in metadata.items() if k != "parsed"}
+        except (ValueError, RecursionError):
+            pass
+        return metadata
+
+    reports = metadata.get("reports")
+    if tool_name not in ("agent_wait", "delegate") or not isinstance(reports, list):
+        return metadata
+
+    # Match whole report bodies in delivery order. A missing or changed
+    # section must not silently discard the corresponding structured text.
+    text = output + "\n"
+    start = 0
+    headers = []
+    for report in reports:
+        if not isinstance(report, dict):
+            return metadata
+        findings = report.get("findings")
+        steps = report.get("next_steps", "")
+        if not isinstance(findings, str) or not findings or not isinstance(steps, str):
+            return metadata
+        section = f"\nFINDINGS:\n{findings}\n"
+        if steps:
+            section += f"NEXT STEPS:\n{steps}\n"
+        match = text.find(section, start)
+        if match < 0:
+            return metadata
+        start = match + len(section)
+        headers.append(
+            {
+                k: v
+                for k, v in report.items()
+                if k not in ("findings", "next_steps") or "artifact#" in v
+            }
+        )
+    return {**metadata, "reports": headers}
+
+
 def history_error(error: Optional[str], output: str, preview: str) -> Optional[str]:
     """Summarize an error that duplicates the output, as MCP failures do."""
     if not error or error != output:

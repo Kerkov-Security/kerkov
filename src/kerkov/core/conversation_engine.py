@@ -77,6 +77,7 @@ from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
     TOOL_OUTPUT_TAIL_CHARS,
     build_clipped_metadata,
     build_clipped_output,
+    deduplicate_history_metadata,
     format_bytes,
     history_error,
     normalize_tool_output,
@@ -323,24 +324,82 @@ def format_cache_share(usage: TokenUsage) -> str:
     return f" ({usage.cache_read_tokens} cached, {share}%)"
 
 
-def _usage_line(
-    usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot], scope: str
+def _format_context(
+    usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot]
 ) -> str:
     if snapshot is not None:
         context = snapshot.context_tokens
-        total = format_session_tokens(snapshot.session_tokens, snapshot.complete)
+    elif usage is not None and usage.prompt_tokens:
+        context = usage.prompt_tokens + usage.completion_tokens
     else:
-        context = (
-            usage.prompt_tokens + usage.completion_tokens
-            if usage and usage.prompt_tokens
-            else None
-        )
-        total = "unknown"
-    size = f"{context:,}" if context is not None else "unknown"
-    line = f"Context: {size} · Session total ({scope}): {total}"
+        context = None
+    return f"Context: {context:,}" if context is not None else "Context: unknown"
+
+
+def _usage_line(usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot]) -> str:
+    """One agent call's usage, for the agent's own output view."""
+    total = (
+        format_session_tokens(snapshot.session_tokens, snapshot.complete)
+        if snapshot is not None
+        else "unknown"
+    )
+    line = (
+        f"{_format_context(usage, snapshot)} · Session total (this agent only): {total}"
+    )
     if usage is not None:
         line += f" · {usage.prompt_tokens:,} in{format_cache_share(usage)}, {usage.completion_tokens:,} out"
     return line
+
+
+class _TurnUsage:
+    """Adds up the usage of one turn's model calls for a single closing line."""
+
+    def __init__(self) -> None:
+        self._started = 0
+        self._measured: List[TokenUsage] = []
+        self._context: Optional[str] = None
+
+    def call_started(self) -> None:
+        self._started += 1
+
+    def add(
+        self, usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot]
+    ) -> None:
+        if usage is None and snapshot is None:
+            return
+        self._context = _format_context(usage, snapshot)
+        if usage is not None and (usage.prompt_tokens or usage.completion_tokens):
+            self._measured.append(usage)
+
+    def describe(self) -> Optional[str]:
+        """The context size and turn totals, or None if nothing was reported."""
+        if self._context is None:
+            return None
+        if not self._measured:
+            return f"{self._context} · Turn: unknown"
+        completion = sum(usage.completion_tokens for usage in self._measured)
+        line = f"{self._context} · Turn: {self._describe_input()}, {completion:,} out"
+        # An interrupted or failed call reports nothing but may still be billed.
+        return line if self._every_call_measured() else f"{line} (partial)"
+
+    def _every_call_measured(self) -> bool:
+        return len(self._measured) >= self._started
+
+    def _describe_input(self) -> str:
+        prompt = sum(usage.prompt_tokens for usage in self._measured)
+        if not prompt:
+            return "unknown in"
+        if not all(usage.prompt_tokens for usage in self._measured):
+            return f"{prompt:,} in (partial)"
+        return f"{prompt:,} in{self._cache_share(prompt)}"
+
+    def _cache_share(self, prompt: int) -> str:
+        if not self._every_call_measured() or not all(
+            usage.cache_reported for usage in self._measured
+        ):
+            return ""
+        cached = sum(usage.cache_read_tokens for usage in self._measured)
+        return f" ({cached * 100 // prompt}% cached)"
 
 
 def cache_miss_message(dropped_tokens: int) -> str:
@@ -487,6 +546,7 @@ class ConsoleSink(OutputSink):
         self._console = console
         self._stream = stream
         self._timer = TurnTimer()
+        self._turn_usage = _TurnUsage()
         self._active_status: Optional[Any] = None
         self._streamed_content = ""
         self._stream_open = False
@@ -542,11 +602,26 @@ class ConsoleSink(OutputSink):
 
     def start_turn(self) -> None:
         self._timer.start()
+        self._turn_usage = _TurnUsage()
+
+    def iteration_start(self, n: int) -> None:
+        self._turn_usage.call_started()
 
     def end_turn(self) -> None:
+        self.print_turn_summary(self.turn_summary())
+
+    def turn_summary(self) -> str:
+        """The current turn's closing line, or an empty string if it has none."""
         elapsed = self._timer.elapsed()
-        if elapsed >= 1.0:
-            self._console.print(f"[dim]↩ {_format_seconds(elapsed)}[/dim]")
+        parts = [_format_seconds(elapsed)] if elapsed >= 1.0 else []
+        usage = self._turn_usage.describe()
+        if usage:
+            parts.append(usage)
+        return f"↩ {' · '.join(parts)}" if parts else ""
+
+    def print_turn_summary(self, summary: str) -> None:
+        if summary:
+            self._console.print(Text(summary, style="dim"))
 
     # tool_pending_approval intentionally prints nothing: the hook fires for
     # every tool call, including ones auto-approved by rule, and any notice
@@ -667,10 +742,8 @@ class ConsoleSink(OutputSink):
     def token_usage(
         self, usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot] = None
     ) -> None:
-        if usage or snapshot:
-            self._console.print(
-                Text(_usage_line(usage, snapshot, "main only"), style="dim")
-            )
+        # Printed once, by `end_turn`: a line per call buries the tool output.
+        self._turn_usage.add(usage, snapshot)
 
     def cache_miss(self, dropped_tokens: int) -> None:
         self._console.print(f"[yellow]{cache_miss_message(dropped_tokens)}[/yellow]")
@@ -753,7 +826,7 @@ class QuietSink(OutputSink):
         self, usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot] = None
     ) -> None:
         if usage or snapshot:
-            self._record(_usage_line(usage, snapshot, "this agent only"))
+            self._record(_usage_line(usage, snapshot))
 
 
 class ApprovalStrategy(ABC):
@@ -1540,6 +1613,15 @@ class ConversationEngine:
             or len(tool_result.output) + metadata_chars > session.tool_output_max_chars
         ):
             metadata = build_clipped_metadata(metadata, artifact_id)
+        elif metadata and (
+            artifact_id is not None
+            or len(normalized.encode("utf-8"))
+            < ContextCompactor.EVICT_TOOL_RESULT_MIN_BYTES
+        ):
+            # Without a stored artifact, eviction could remove the only copy.
+            metadata = deduplicate_history_metadata(
+                tool_call.tool_name, metadata, normalized
+            )
 
         error = history_error(tool_result.error, tool_result.output, normalized)
         if artifact_id is not None and (kb_clip or meta.was_clipped):

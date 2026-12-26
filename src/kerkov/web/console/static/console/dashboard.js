@@ -64,6 +64,9 @@ let reasoningEffort = effortSelect.value;
 // reverting a pending change still reaches the server.
 let requestedApprovalMode = null;
 let pendingSubmission = null;
+// Sent just before the server started its own turn. The server may still accept
+// it if that turn ends first, so it waits here for its answer.
+let unansweredSubmission = null;
 let assistantStream = null;
 // The engagement's active engagement-scoped workflow ("ctf" or null).
 let activeWorkflow = null;
@@ -677,8 +680,8 @@ function findApproval(approvalId) {
   );
 }
 
-function workflowUsesCompliancePanel() {
-  return Boolean(pendingSubmission?.workflow && !pendingSubmission.conversationWorkflow);
+function workflowUsesCompliancePanel(submission = pendingSubmission) {
+  return Boolean(submission?.workflow && !submission.conversationWorkflow);
 }
 
 function syncApprovalTray() {
@@ -918,6 +921,7 @@ function setMode(modeId, modeName) {
   modeSelect.value = modeId;
   const name = modeName || modeSelect.selectedOptions[0]?.textContent || modeId;
   document.querySelector("#mode-name").textContent = name;
+  if (welcomeShowing()) welcomeState.querySelector("#welcome-mode").textContent = name;
   workspaceTitle.textContent = `${name} Workspace`;
 }
 
@@ -1027,13 +1031,18 @@ function restoreSubmissionFocus(target) {
 }
 
 function finishSubmission(messageId) {
+  if (unansweredSubmission?.id === messageId) {
+    unansweredSubmission = null;
+    return false;
+  }
   if (pendingSubmission && pendingSubmission.id !== messageId) {
     return false;
   }
   const focusTarget = document.activeElement === stopButton ? input : pendingSubmission ? pendingSubmission.focusTarget : null;
   if (document.activeElement === stopButton) stopButton.blur();
-  pendingSubmission = null;
-  busy = false;
+  pendingSubmission = unansweredSubmission;
+  unansweredSubmission = null;
+  busy = pendingSubmission !== null;
   syncControls();
   restoreSubmissionFocus(focusTarget);
   return true;
@@ -1280,8 +1289,27 @@ function handleSocketEvent(data) {
     return;
   }
 
+  if (data.type === "agent.turn") {
+    // The server started this turn. A message sent at the same moment is answered
+    // under its own id, and its text stays in the composer until then.
+    unansweredSubmission = pendingSubmission;
+    pendingSubmission = {
+      id: payload.message_id,
+      showInConversation: false,
+      canStop: true,
+      stopping: false,
+      focusTarget: document.activeElement,
+    };
+    busy = true;
+    const agents = payload.agents || [];
+    appendActivity(agents.length === 1 ? "Agent finished" : "Agents finished", false, `Continuing with the report from ${agents.join(", ")}.`);
+    syncControls();
+    return;
+  }
+
   if (data.type === "user.message.rejected") {
-    if (!workflowUsesCompliancePanel()) appendActivity("Message rejected", true, payload.detail || "Unknown message error");
+    const rejected = unansweredSubmission?.id === payload.message_id ? unansweredSubmission : pendingSubmission;
+    if (!workflowUsesCompliancePanel(rejected)) appendActivity("Message rejected", true, payload.detail || "Unknown message error");
     finishSubmission(payload.message_id);
     return;
   }
@@ -1414,10 +1442,7 @@ function handleSocketEvent(data) {
     setWorkflow(payload.workflow);
     syncControls();
     setMode(payload.to, payload.name);
-    if (welcomeShowing() && pendingSubmission?.preserveWelcome) {
-      welcomeState.querySelector(".welcome-description").textContent = `Now in ${payload.name} mode.`;
-      return;
-    }
+    if (welcomeShowing() && pendingSubmission?.preserveWelcome) return;
     const stopped = payload.stopped_agents || [];
     const ended = [
       payload.ended_workflow ? `${payload.ended_workflow} objective stopped.` : "",
@@ -1522,6 +1547,7 @@ function connectSocket() {
     elicitationPanel.expire();
     expireApprovals();
     pendingSubmission = null;
+    unansweredSubmission = null;
     requestedApprovalMode = null;
     setSocketState("Offline", "offline");
     appendActivity("WebSocket disconnected", true);

@@ -148,6 +148,13 @@ the master's conversation, attributed to an agent the master never spawned.
    idle prompt. Typed text is stashed and restored like a takeover's, and a
    second report finishing inside one prompt teardown is idempotent so the first
    wake's stashed draft survives.
+   The web console does the same through `ConsoleConsumer`, which owns turn
+   admission: a finished top-level agent starts a stoppable turn
+   (`agent.turn`) when nothing else is running, and the check repeats when the
+   work that kept the conversation busy ends. Each agent can start a turn once,
+   so a turn that fails before delivery is not retried in a loop. Reports from
+   agents that were asked to stop, and any report after **Stop**, wait for the
+   next message.
    Both paths render through `agents/report_format.py`, so the model only ever
    learns one shape. Each agent's `engagement_id` rides along so the user (or
    `recall`) can open the full transcript, and so does `tokens_used` — agent

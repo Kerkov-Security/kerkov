@@ -19,6 +19,7 @@ from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.token_tracker import TokenSnapshot, TokenTracker
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.approval_types import RULE_DENIAL_MESSAGE, ToolApprovalResult
+from kerkov.core.cancellable_task import InterruptedByUser
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.conversation_engine import (
     ConsoleSink,
@@ -26,6 +27,7 @@ from kerkov.core.conversation_engine import (
     LoopSession,
     OutputSink,
     QuietSink,
+    TurnTimer,
     WhitelistAutoApproval,
     _format_seconds,
     _summarize_parameters,
@@ -1138,44 +1140,134 @@ class ConsoleSinkStatusTest(unittest.TestCase):
         self.assertIsNone(sink._active_status)
 
 
+def _create_usage(prompt: int, completion: int, cached: Optional[int] = None):
+    return TokenUsage(
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        total_tokens=prompt + completion,
+        cache_read_tokens=cached or 0,
+        cache_reported=cached is not None,
+    )
+
+
 class ConsoleSinkTokenUsageTest(unittest.TestCase):
     def _render(self, call) -> str:
         console = Console(file=io.StringIO(), width=200, color_system=None)
         call(ConsoleSink(console))
         return console.file.getvalue()
 
-    def test_reported_cache_reads_show_count_and_share(self):
-        usage = TokenUsage(
-            prompt_tokens=10_000,
-            completion_tokens=200,
-            total_tokens=10_200,
-            cache_read_tokens=9_600,
-            cache_reported=True,
-        )
+    def _render_turn(self, *calls) -> str:
+        """One turn whose calls each report a `(usage, snapshot)` or, as None, fail."""
 
+        def turn(sink: ConsoleSink) -> None:
+            sink.start_turn()
+            for n, call in enumerate(calls, start=1):
+                sink.iteration_start(n)
+                if call is not None:
+                    sink.token_usage(*call)
+            sink.end_turn()
+
+        return self._render(turn)
+
+    def test_nothing_prints_until_the_turn_ends(self):
         output = self._render(
-            lambda sink: sink.token_usage(usage, TokenSnapshot(10_200, 1_298_669, True))
+            lambda sink: sink.token_usage(
+                _create_usage(10_000, 200), TokenSnapshot(10_200, 10_200, True)
+            )
         )
 
-        self.assertIn("Context: 10,200 · Session total (main only): 1,298,669", output)
-        self.assertIn("10,000 in (9600 cached, 96%), 200 out", output)
+        self.assertEqual(output, "")
 
-    def test_cache_count_without_prompt_size_has_no_percentage(self):
-        usage = TokenUsage(cache_read_tokens=9600, cache_reported=True)
-        output = self._render(lambda sink: sink.token_usage(usage))
+    def test_a_turn_adds_up_its_calls_on_one_line(self):
+        output = self._render_turn(
+            (_create_usage(10_000, 200, 0), TokenSnapshot(10_200, 10_200, True)),
+            (_create_usage(10_400, 50, 10_200), TokenSnapshot(10_450, 20_650, True)),
+        )
 
-        self.assertIn("Context: unknown", output)
-        self.assertIn("9600 cached", output)
-        self.assertNotIn("%", output)
+        self.assertEqual(
+            output, "↩ Context: 10,450 · Turn: 20,400 in (50% cached), 250 out\n"
+        )
 
-    def test_unreported_cache_keeps_the_plain_line(self):
-        usage = TokenUsage(prompt_tokens=10_000, total_tokens=10_000)
+    def test_elapsed_time_shares_the_line(self):
+        with patch.object(TurnTimer, "elapsed", return_value=230.0):
+            output = self._render_turn((_create_usage(10, 2), None))
 
-        output = self._render(lambda sink: sink.token_usage(usage))
+        self.assertEqual(output, "↩ 3m50s · Context: 12 · Turn: 10 in, 2 out\n")
 
-        self.assertIn("Context: 10,000 · Session total (main only): unknown", output)
-        self.assertIn("10,000 in, 0 out", output)
+    def test_a_new_turn_starts_from_zero(self):
+        def two_turns(sink: ConsoleSink) -> None:
+            for _ in range(2):
+                sink.start_turn()
+                sink.iteration_start(1)
+                sink.token_usage(_create_usage(100, 10), None)
+                sink.end_turn()
+
+        output = self._render(two_turns)
+
+        self.assertEqual(output.count("Turn: 100 in, 10 out"), 2)
+
+    def test_an_unmeasured_call_marks_the_turn_partial(self):
+        output = self._render_turn(
+            (_create_usage(100, 10), TokenSnapshot(110, 110, True)), None
+        )
+
+        self.assertIn("Turn: 100 in, 10 out (partial)", output)
+
+    def test_missing_usage_is_unknown_not_zero(self):
+        output = self._render_turn((None, TokenSnapshot(None, 0, False)))
+
+        self.assertEqual(output, "↩ Context: unknown · Turn: unknown\n")
+
+    def test_cache_share_needs_every_call_to_report_it(self):
+        output = self._render_turn(
+            (_create_usage(100, 10, 90), None), (_create_usage(100, 10), None)
+        )
+
+        self.assertIn("Turn: 200 in, 20 out", output)
         self.assertNotIn("cached", output)
+
+    def test_a_call_without_a_prompt_count_hides_the_cache_share(self):
+        output = self._render_turn(
+            (_create_usage(10, 3, 9), None), (_create_usage(0, 3, 5), None)
+        )
+
+        self.assertIn("Turn: 10 in (partial), 6 out\n", output)
+        self.assertNotIn("cached", output)
+
+    def test_a_call_without_usage_hides_the_cache_share(self):
+        output = self._render_turn((_create_usage(10, 3, 9), None), None)
+
+        self.assertIn("Turn: 10 in, 3 out (partial)\n", output)
+        self.assertNotIn("cached", output)
+
+    def test_an_input_total_nobody_reported_is_unknown_not_zero(self):
+        output = self._render_turn((_create_usage(0, 3, 5), None))
+
+        self.assertIn("Turn: unknown in, 3 out\n", output)
+
+    def test_an_interrupted_turn_still_prints_its_usage(self):
+        console = Console(file=io.StringIO(), width=200, color_system=None)
+        tool = _EchoTool()
+        provider = _make_provider([])
+        provider.complete = AsyncMock(
+            side_effect=[
+                LLMResponse(
+                    content="",
+                    model="test",
+                    tool_calls=[_tool_call("echo", {"text": "hi"})],
+                    usage=_create_usage(100, 10),
+                ),
+                InterruptedByUser(),
+            ]
+        )
+        session = _make_session(provider, tools=[tool], output=ConsoleSink(console))
+        session.token_tracker = TokenTracker()
+
+        _run(ConversationEngine().run_loop(session))
+
+        output = console.file.getvalue()
+        self.assertEqual(output.count("Context:"), 1)
+        self.assertIn("Turn: 100 in, 10 out (partial)", output)
 
     def test_cache_miss_names_the_dropped_tokens(self):
         output = " ".join(self._render(lambda sink: sink.cache_miss(49_000)).split())
@@ -2358,6 +2450,134 @@ class KnowledgeBaseIngestionTest(unittest.TestCase):
         _run(ConversationEngine().run_loop(session))
 
         self.assertNotIn("artifact#", session.history[1].content)
+
+    def test_only_history_drops_a_json_copy_including_on_failure(self):
+        original = ToolResult(
+            success=False,
+            output='{"message": "café unavailable"}',
+            error="HTTP 503",
+            metadata={
+                "status": 503,
+                "headers": {"retry-after": "15"},
+                "redirects": ["earlier"],
+                "session": "sample",
+                "parsed": {"message": "café unavailable"},
+            },
+        )
+        tool = _ParsedJsonTool()
+        tool.execute = AsyncMock(return_value=original)
+        provider = _make_provider(
+            [_tool_response("http", {}), LLMResponse(content="ok", model="test")]
+        )
+        provider.model = "test"
+        session = self._session(provider, [tool])
+        session.output.tool_failed = MagicMock()
+        session.terminate_after_tool = MagicMock(return_value=False)
+        store = EngagementStore(store_dir=self.tmpdir)
+        eid = store.start_engagement(
+            mode="purple", model="test", verbosity="standard", approval_mode="normal"
+        )
+        session.engagement_store = store
+        legacy = Message(
+            role="tool", content=format_tool_result("http", original), call_id="old"
+        )
+        store.append_message(legacy)
+
+        _run(ConversationEngine().run_loop(session))
+
+        message = session.history[1]
+        self.assertFalse(formatted_tool_result_success(message.content))
+        self.assertIn("HTTP 503", message.content)
+        self.assertNotIn("'parsed'", message.content)
+        self.assertEqual(message.content.count("café unavailable"), 1)
+        for value in ("retry-after", "earlier", "sample", "'status': 503"):
+            self.assertIn(value, message.content)
+        self.assertEqual(
+            provider.complete.await_args.kwargs["messages"][1].content,
+            message.content,
+        )
+        self.assertIs(session.output.tool_failed.call_args.args[1], original)
+        self.assertIs(session.terminate_after_tool.call_args.args[1], original)
+        self.assertEqual(original.metadata["parsed"], {"message": "café unavailable"})
+
+        path = self.tmpdir / f"{eid}.jsonl"
+        before = path.read_bytes()
+        loaded = EngagementStore(store_dir=self.tmpdir).load_engagement(eid)
+        self.assertEqual(path.read_bytes(), before)
+        old, new = [m for m in loaded.messages if m.role == "tool"]
+        self.assertEqual(old.content, legacy.content)
+        self.assertIn("'parsed'", old.content)
+        self.assertEqual(new.content, message.content)
+        self.assertEqual(
+            _run(self.kb.get_artifact(new.artifact_ref)).body, original.output
+        )
+        tool.execute.assert_awaited_once()
+
+    def test_report_copy_survives_if_eviction_could_lose_the_only_body(self):
+        engine = ConversationEngine()
+        compactor = _over_threshold_compactor()
+        failed = MagicMock(add_artifact=AsyncMock(side_effect=OSError("disk full")))
+        for kb in (None, failed, self.kb):
+            for delta in (-1, 0, 1):
+                with self.subTest(kb=kb, delta=delta):
+                    size = compactor.EVICT_TOOL_RESULT_MIN_BYTES + delta
+                    prefix = "### Notes\nFINDINGS:\n"
+                    findings = "é" * 400 + "important fact"
+                    findings += "x" * (size - len((prefix + findings).encode()))
+                    result = ToolResult(
+                        success=True,
+                        output=prefix + findings,
+                        metadata={
+                            "reports": [{"findings": findings, "status": "completed"}]
+                        },
+                    )
+                    session = self._session(_make_provider([]), [])
+                    session.knowledge_base = kb
+                    history, ref = _run(
+                        engine._ingest_and_clip(
+                            session, _tool_call("agent_wait", {}), result
+                        )
+                    )
+                    message = Message(
+                        role="tool",
+                        call_id="c1",
+                        content=format_tool_result("agent_wait", history),
+                        artifact_ref=ref,
+                    )
+                    self.assertEqual(
+                        "findings" in history.metadata["reports"][0],
+                        delta >= 0 and kb is not self.kb,
+                    )
+                    evicted, _ = compactor.evict_tool_results([message])
+                    if ref is None:
+                        self.assertIn("important fact", evicted[0].content)
+                    else:
+                        self.assertEqual(
+                            _run(self.kb.get_artifact(ref)).body, result.output
+                        )
+
+    def test_original_footprint_still_controls_both_clip_limits(self):
+        engine = ConversationEngine()
+        result = ToolResult(success=True, output='"é"', metadata={"parsed": "é"})
+        size = len(result.output) + len(repr(result.metadata))
+        byte_size = history_footprint_bytes(result)
+        for chars, threshold in (
+            (size, byte_size),
+            (size - 1, byte_size),
+            (size, byte_size - 1),
+        ):
+            with self.subTest(chars=chars, threshold=threshold):
+                session = self._session(_make_provider([]), [], threshold=threshold)
+                session.tool_output_max_chars = chars
+                history, ref = _run(
+                    engine._ingest_and_clip(session, _tool_call("http", {}), result)
+                )
+                self.assertEqual(
+                    "parsed" in history.metadata, chars < size or threshold < byte_size
+                )
+                self.assertEqual(
+                    f"artifact#{ref}" in history.output, threshold < byte_size
+                )
 
     def test_bulky_metadata_is_clipped_out_of_history_too(self):
         # HTTPTool parks a parsed copy of the body in metadata, and
