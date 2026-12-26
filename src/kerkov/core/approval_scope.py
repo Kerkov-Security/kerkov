@@ -12,7 +12,9 @@ from kerkov.core.run_workspace import resolve_file_path
 
 def escape_glob_literal(value: Any) -> str:
     """Escape glob metacharacters so a captured value matches only itself."""
-    return re.sub(r"([*?\[\]])", r"[\1]", str(value))
+    escaped = re.sub(r"([*?\[\]])", r"[\1]", str(value))
+    # A leading re: selects regex matching in the rule reader.
+    return "[r]" + escaped[1:] if escaped.startswith("re:") else escaped
 
 
 def exact_pattern(value: Any) -> Any:
