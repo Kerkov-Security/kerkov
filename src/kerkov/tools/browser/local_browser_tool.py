@@ -7,7 +7,7 @@ import ipaddress
 import socket
 import unicodedata
 from typing import Any, Dict, List, Mapping, Optional
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from kerkov.core.approval_scope import (
     ApprovalScope,
@@ -18,7 +18,7 @@ from kerkov.core.approval_scope import (
 )
 from kerkov.core.process.ansi_strip import strip_ansi
 from kerkov.tools.base_tool import ToolParams, ToolResult
-from kerkov.tools.mcp.mcp_tool import McpCaller, McpTool
+from kerkov.tools.mcp.mcp_tool import McpCaller, McpTool, secret_arguments
 
 SERVER_KEY = "local_browser"
 
@@ -108,6 +108,14 @@ class LocalBrowserNavigateTool(LocalBrowserTool):
             return ApprovalScope(saveable=False)
         if not has_plain_authority(str(url)):
             return ApprovalScope(saveable=False)
+        # Sign-in callbacks and signed links can put secrets outside the authority.
+        for fields in (parts.query, parts.fragment):
+            params_in_url = dict(parse_qsl(fields, keep_blank_values=True))
+            if secret_arguments(params_in_url) or any(
+                name.casefold() in {"code", "sig", "signature", "state"}
+                for name in params_in_url
+            ):
+                return ApprovalScope(saveable=False)
         origin = escape_glob_literal(f"{parts.scheme}://{parts.netloc}")
         return ApprovalScope.matching(
             {"url": f"{origin}/*"},

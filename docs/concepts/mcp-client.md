@@ -398,7 +398,10 @@ drop or change it.
   Percent-encoded and Unicode spellings of those addresses are refused too, and so
   is any URL with a backslash in its host.
   Saved navigation rules ignore the case of the host. They never cover a URL that
-  carries a sign-in.
+  carries a sign-in in the authority. Kerkov also withholds saved approval
+  choices when it recognizes credential fields in the query or fragment,
+  including OAuth codes and access tokens. Review URLs before saving rules
+  because a site can put secrets in an arbitrary path or field.
 - **Page content.** `--no-webmcp` stops a page registering tools of its own, and
   `--snapshot-mode none` stops the server writing a snapshot file after each
   action.

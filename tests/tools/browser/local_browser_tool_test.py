@@ -173,6 +173,30 @@ def test_a_saved_click_or_typing_rule_covers_the_tool_and_stores_no_text() -> No
         assert choice.rule.params == {}
 
 
+def test_saved_search_treats_a_regex_prefix_as_literal_text() -> None:
+    find = _tools()["find"]
+    call = {"text": "re:"}
+    exact = allow_rule_choices(find, call)[-1]
+    (rule,) = parse_rules([{"allow": exact.rule_string}])
+    engine = ApprovalRulesEngine(file_rules=[rule])
+    assert engine.evaluate_call(find, call) == "allow"
+    assert engine.evaluate_call(find, {"text": "different"}) is None
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "?code=private",
+        "?a=1&api%5Fkey=private",
+        "#access_token=private",
+        "?SIG=private",
+    ],
+)
+def test_sign_in_parameters_never_reach_saved_rules(suffix: str) -> None:
+    call = {"url": f"https://example.test/callback{suffix}"}
+    assert allow_rule_choices(_tools()["navigate"], call) == []
+
+
 def test_a_saved_navigation_rule_stays_on_its_site() -> None:
     navigate = _tools()["navigate"]
     broad, exact = _saved(navigate, {"url": "https://ctf.example/library?page=1"})
