@@ -22,6 +22,10 @@ BROWSER_CONNECTING = (
     "tabs and ones it opens, but a connected client can read cookies for every site in "
     "the profile. The first run also downloads the Playwright server."
 )
+BROWSER_LOST = (
+    "The local browser's server stopped, so its tools were withdrawn. "
+    "Run `/browser local` to connect again."
+)
 BROWSER_DISCONNECTED = "Local browser disconnected. Your tabs stay open."
 BROWSER_NOT_CONNECTED = "The local browser is not connected."
 BROWSER_CACHE_NOTE = (

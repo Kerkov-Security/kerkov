@@ -51,7 +51,7 @@ from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.history_fit import measure_history_fit, saved_history_fits
 from kerkov.core.browser.local_browser import LocalBrowser
-from kerkov.core.browser.local_browser_command import BROWSER_DISCONNECTED
+from kerkov.core.browser.local_browser_command import BROWSER_DISCONNECTED, BROWSER_LOST
 from kerkov.core.config_manager import get_config
 from kerkov.core.conversation_engine import (
     ApprovalStrategy,
@@ -117,6 +117,7 @@ from kerkov.providers.codex.provider import (
 )
 from kerkov.routing.measurement import load_token_snapshot
 from kerkov.tools.base_tool import BaseTool
+from kerkov.tools.browser.local_browser_tool import without_local_browser_tools
 from kerkov.tools.http_profile_loader import load_http_profiles
 from kerkov.tools.ledger_tool import LedgerTool
 from kerkov.tools.mcp.mcp_tool import McpServerTool
@@ -415,6 +416,13 @@ class KerkovCLI(ProviderSetupExtension):
         self.console.print(f"[dim]{BROWSER_DISCONNECTED}[/dim]")
         return True
 
+    def _withdraw_lost_local_browser(self) -> None:
+        """Stop offering the tools of a browser server that died since last turn."""
+        if not self.local_browser.lost_tools(self.tools):
+            return
+        self.register_mcp_tools()
+        self.console.print(f"[yellow]{BROWSER_LOST}[/yellow]")
+
     async def apply_mcp_tool_changes(self) -> None:
         """Re-register servers that changed their tools; only at a turn boundary."""
         if self.mcp is None:
@@ -634,8 +642,16 @@ class KerkovCLI(ProviderSetupExtension):
         if self.mcp is not None:
             # Connections persist across engagements; only in-flight work stops.
             self.mcp.cancel_inflight()
-        # The operator shared these tabs with the engagement being left.
-        await self.disconnect_local_browser()
+        try:
+            # The operator shared these tabs with the engagement being left.
+            await self.disconnect_local_browser()
+        except Exception:
+            # The conversation may already have changed; its agents must still go.
+            logger.exception("Local browser did not shut down cleanly")
+            self.console.print(
+                "[yellow]The local browser was disconnected, but its server did "
+                "not shut down cleanly. Details are in the session log.[/yellow]"
+            )
         await self.labs.connections.close()
         await self.shutdown_agents()
         for tool in self.tools:
@@ -1082,7 +1098,7 @@ Type `/help` for commands · `/q` to exit
         max_context, max_output = await self._context_limits(provider)
         fits = await saved_history_fits(
             engagement,
-            tools=self.tools,
+            tools=without_local_browser_tools(self.tools),
             config=self.config,
             store_dir=self.engagement_store.store_dir,
             max_context=max_context,
@@ -1181,6 +1197,7 @@ Type `/help` for commands · `/q` to exit
         context_only: bool = False,
     ) -> None:
         """Run the engine over the current history until the model stops."""
+        self._withdraw_lost_local_browser()
         await self._ensure_compactor()
 
         session = self.kernel.build_loop_session(
