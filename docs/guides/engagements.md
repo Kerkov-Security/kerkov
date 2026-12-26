@@ -18,8 +18,10 @@ unreadable header is skipped during discovery and cannot be resumed. Only
 transcript, and it replaces the file in one atomic step. The pickers keep a small
 listing cache (title, settings, message count) under `index/`. Kerkov rebuilds
 missing, outdated or incomplete entries from the corresponding transcripts.
-Keep the original filename when restoring a backup. The pickers skip files
-whose name no longer matches the engagement ID in the header.
+Keep the original filename when restoring a backup. Replacing the transcript
+refreshes the listing on the next search, even if the backup preserves the
+size and modification time. The pickers skip files whose name no longer
+matches the engagement ID in the header.
 Alongside the transcripts, each engagement *tree* (a conversation plus any agents
 it spawned) shares one SQLite knowledge base at
 `~/.kerkov/engagements/<root-id>.kb.sqlite`. Everything is local; nothing is

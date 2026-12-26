@@ -41,9 +41,8 @@ DEFAULT_STORE_DIR = Path.home() / ".kerkov" / "engagements"
 
 METADATA_UPDATE = "metadata_update"
 MUTABLE_METADATA_FIELDS = ("summary", "mode", "verbosity", "approval_mode", "workflow")
-# Bump when the fold changes: an entry folded under the old rules is stale even
-# while its transcript's size and mtime still match.
-LISTING_CACHE_VERSION = 3
+# Bump when the cache format or folding rules change, even for unchanged files.
+LISTING_CACHE_VERSION = 4
 
 
 def _read_records(path: Path) -> Iterator[tuple[int, Any]]:
@@ -835,13 +834,11 @@ class EngagementStore:
     def _listing_record(self, path: Path) -> EngagementInfo:
         """Folded metadata, message count and display title for one transcript.
 
-        The scan is cached under `index/` and reused while the transcript's
-        size and mtime are unchanged, so a listing rescans only transcripts
-        that changed since the last one. The cache is never authoritative: a
-        missing, stale or unreadable entry just means a rescan.
+        Use the same revision as resume so restoring a backup with preserved
+        timestamps invalidates the old entry. Missing, stale or unreadable
+        cache entries only cost a rescan.
         """
-        stat = path.stat()
-        stamp = [stat.st_size, stat.st_mtime_ns]
+        stamp = list(_transcript_revision(path))
         cache = self._listing_cache_path(path.stem)
         try:
             cached = json.loads(cache.read_text(encoding="utf-8"))

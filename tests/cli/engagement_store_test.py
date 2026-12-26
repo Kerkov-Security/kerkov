@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -1084,6 +1085,25 @@ class ListingCacheTest(unittest.TestCase):
         assert scans == 1
         assert infos[self.ids[2]].message_count == 2
         assert infos[self.ids[2]].summary == "Renamed"
+
+    def test_restored_backup_with_matching_size_and_mtime_is_rescanned(self) -> None:
+        self._list_counting_scans()
+        path = self.store_dir / f"{self.ids[0]}.jsonl"
+        original = path.stat()
+        backup = path.with_suffix(".backup")
+        backup.write_bytes(path.read_bytes().replace(b'"first"', b'"other"'))
+        os.utime(backup, ns=(original.st_atime_ns, original.st_mtime_ns))
+        backup.replace(path)
+
+        assert path.stat().st_size == original.st_size
+        assert path.stat().st_mtime_ns == original.st_mtime_ns
+        infos, scans = self._list_counting_scans()
+        assert scans == 1
+        assert infos[self.ids[0]].summary == "other"
+        assert self.store.list_engagements(10, query="first") == []
+        assert self.store.list_engagements(10, query="other") == [infos[self.ids[0]]]
+        _, scans = self._list_counting_scans()
+        assert scans == 0
 
     def test_a_compaction_rewrite_is_rescanned(self):
         self._list_counting_scans()
