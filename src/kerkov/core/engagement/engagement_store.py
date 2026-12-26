@@ -42,7 +42,7 @@ DEFAULT_STORE_DIR = Path.home() / ".kerkov" / "engagements"
 METADATA_UPDATE = "metadata_update"
 MUTABLE_METADATA_FIELDS = ("summary", "mode", "verbosity", "approval_mode", "workflow")
 # Bump when the cache format or folding rules change, even for unchanged files.
-LISTING_CACHE_VERSION = 5
+LISTING_CACHE_VERSION = 6
 _UNKNOWN_TIMESTAMP = datetime.min.replace(tzinfo=timezone.utc)
 
 
@@ -335,6 +335,13 @@ class EngagementInfo(BaseModel):
     def updated_label(self) -> str:
         """UTC update time for terminal tables and pickers."""
         return self.updated_at_utc[:19].replace("T", " ") or "Unknown date"
+
+
+def message_title(message: Message, *, limit: int) -> str:
+    """A one-line title candidate from a visible user message."""
+    if message.role != "user" or message.context_only:
+        return ""
+    return " ".join(message.content.split())[:limit].rstrip()
 
 
 def _text_or_none(value: Any) -> Optional[str]:
@@ -905,19 +912,16 @@ class EngagementStore:
         def count_message(message: Message) -> None:
             nonlocal count, fallback_title
             count += 1
-            if (
-                not fallback_title
-                and message.role == "user"
-                and not message.context_only
-            ):
-                fallback_title = " ".join(message.content.split())[:240]
+            if not fallback_title:
+                fallback_title = message_title(message, limit=240)
 
         metadata = _scan_transcript(path, count_message)
+        summary = metadata.get("summary") or ""
         record = {
             "version": LISTING_CACHE_VERSION,
             "stamp": stamp,
             "metadata": metadata,
-            "summary": metadata.get("summary") or fallback_title,
+            "summary": summary if summary.strip() else fallback_title,
             "message_count": count,
         }
         listing = self._listing_info(record, path.stem)

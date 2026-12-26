@@ -57,7 +57,7 @@ from kerkov.core.cancellable_task import (
     InterruptHandle,
     run_interruptible,
 )
-from kerkov.core.engagement.engagement_store import EngagementStore
+from kerkov.core.engagement.engagement_store import EngagementStore, message_title
 from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
 from kerkov.core.knowledge_base.models import ArtifactKind
@@ -1872,11 +1872,11 @@ class ConversationEngine:
         retitle the engagement, and hidden workflow prompts never title it.
         """
         store = session.engagement_store
-        if store is None or store.summary:
+        if store is None or store.summary.strip():
             return
         for msg in session.history:
-            if msg.role == "user" and not msg.context_only:
-                store.update_summary(msg.content[:80].replace("\n", " "))
+            if title := message_title(msg, limit=80):
+                store.update_summary(title)
                 return
 
     async def _check_compaction(self, session: LoopSession) -> None:

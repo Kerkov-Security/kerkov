@@ -21,7 +21,9 @@ when it reads the transcript. If the optional provider blocks are malformed,
 Kerkov keeps the message text and any valid blocks.
 
 The conversation list counts only readable saved messages. When a conversation
-has no title, the list and search use your first visible, nonblank message.
+has no title or its title is blank, the list and search use your first visible,
+nonblank message. Automatic titles combine lines and repeated spaces before
+keeping the first 80 characters. Existing nonblank titles stay unchanged.
 `--continue` and the list use the most recent valid timestamp. A damaged
 timestamp does not hide the message or move the conversation to the top.
 The CLI and TUI show update times in UTC. The web console shows the same
