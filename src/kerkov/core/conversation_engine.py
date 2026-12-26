@@ -1067,7 +1067,7 @@ class ConversationEngine:
                     report_usage(response.usage)
                     continue
 
-                if response.content:
+                if response.content.strip():
                     reply = Message(
                         role="assistant",
                         content=response.content,
@@ -1078,6 +1078,7 @@ class ConversationEngine:
                     if (
                         session.missing_report_prompt
                         and not report_reminder_sent
+                        and not completion.operator_intervened
                         and not response.output_limit_reached
                         and not at_cap
                     ):

@@ -144,10 +144,13 @@ def test_turns_that_may_stop_are_not_questioned(overrides):
 
 
 @pytest.mark.parametrize("by_rule", [True, False])
-def test_a_denial_is_never_pushed_past(by_rule):
+@pytest.mark.parametrize("reminder", [None, "Please report"])
+def test_a_denial_is_never_pushed_past(by_rule, reminder):
     denied = ToolApprovalResult(approved=False, denied_by_rule=by_rule)
     approval = SimpleNamespace(approve=AsyncMock(return_value=denied))
-    session = _run([_echo(), _say(STOPPED)], approval=approval)
+    session = _run(
+        [_echo(), _say(STOPPED)], approval=approval, missing_report_prompt=reminder
+    )
     assert _calls(session) == 2
 
 
@@ -306,8 +309,11 @@ def test_the_turn_summary_counts_the_check_once(after_reply, expected):
     assert expected in console.file.getvalue()
 
 
-def test_ending_without_a_reply_asks_for_one_once():
-    session = _run([_echo(), _end("done"), _end("done", "Port 80 is open.")])
+@pytest.mark.parametrize("blank", ["", "   ", "\n"])
+def test_ending_without_a_reply_asks_for_one_once(blank):
+    session = _run([_echo(), _end("done", blank), _end("done", "Port 80 is open.")])
+    assert session.history[-2].role == "tool"
+    assert session.history[-1].content == "Port 80 is open."
     assert session.output.finals == ["Port 80 is open."]
     sent = session.provider.complete.await_args.kwargs["messages"]
     assert sent[-1].content == MISSING_REPLY_PROMPT

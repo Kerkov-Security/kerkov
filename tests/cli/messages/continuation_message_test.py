@@ -34,6 +34,15 @@ def _create_mock_cli() -> KerkovCLI:
     return cli
 
 
+def test_invalid_continuation_fails_a_one_shot_run() -> None:
+    cli = _create_mock_cli()
+    status = asyncio.run(
+        cli.run_non_interactive(["/continuation invalid", "/continuation"])
+    )
+    assert status == 1
+    assert cli.continuation_manager.current is Continuation.STEP
+
+
 # `--message` and piped input both arrive here.
 def test_a_one_shot_run_reports_auto_and_keeps_the_preference():
     cli = _create_mock_cli()

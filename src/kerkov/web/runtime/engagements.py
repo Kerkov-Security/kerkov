@@ -362,9 +362,13 @@ class WebEngagements:
             restored = await asyncio.to_thread(
                 load_token_snapshot, store.store_dir, metadata.id
             )
-            rateable = await asyncio.to_thread(
-                rateable_turns, engagement.messages, usage_path(store, metadata.id)
-            )
+            try:
+                rateable = await asyncio.to_thread(
+                    rateable_turns, engagement.messages, usage_path(store, metadata.id)
+                )
+            except OSError:
+                # A readable conversation can still open without rating controls.
+                rateable = {}
             if self._is_closed():
                 return
             warning = await session._retire_engagement()

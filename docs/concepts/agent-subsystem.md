@@ -111,8 +111,9 @@ the master's conversation, attributed to an agent the master never spawned.
      whitelist auto-approval unless the operator is attached and asked to
      review this agent's calls.
    - The engine's `terminate_after_tool` hook stops the loop immediately when
-     the agent calls `report`. An agent that stops in prose gets one reminder;
-     without a `report` after that, its closing text becomes a `partial` report.
+     the agent calls `report`. An agent that stops in prose normally gets
+     [one reminder](conversation-loop.md#when-a-turn-ends).
+     Without a `report`, its closing text becomes a `partial` report.
      The same happens if the reminder request itself fails, with the failure
      noted after the text.
 7. The report reaches the master one of two ways, and exactly once either way

@@ -113,6 +113,30 @@ async def test_direct_answer_feedback_persists_across_resume(session):
 
 
 @pytest.mark.asyncio
+async def test_unreadable_usage_restores_messages_without_ratings(session, monkeypatch):
+    await session.initialize()
+    session.provider.responses = [LLMResponse(content="Four", model="fake-model")]
+    await session.handle_user_message("What is two plus two?")
+    eid = session.engagement_store.engagement_id
+    usage = session.engagement_store.store_dir / "usage" / f"{eid}.jsonl"
+    assert usage.is_file()
+    await request(session, "new")
+    original_open = Path.open
+
+    def open_without_usage(path, *args, **kwargs):
+        if path == usage:
+            raise PermissionError("Usage unavailable")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_without_usage)
+    restored = await request(session, "resume", engagement_id=eid)
+    assert session.engagement_store.engagement_id == eid
+    rows = restored["messages"]
+    assert [row["content"] for row in rows[-2:]] == ["What is two plus two?", "Four"]
+    assert all("turn_id" not in row for row in rows)
+
+
+@pytest.mark.asyncio
 async def test_output_limit_preserves_usage_and_excludes_partial_reply_on_resume(
     session,
 ):

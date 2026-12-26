@@ -22,6 +22,7 @@ class ContinuationMessage(UserMessage):
                 one_shot=cli._non_interactive,
             )
         except ValueError as exc:
+            cli._record_one_shot_failure()
             console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
             console.print()
             return

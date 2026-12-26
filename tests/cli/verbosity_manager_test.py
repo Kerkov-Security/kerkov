@@ -1,7 +1,13 @@
 """Tests for VerbosityManager."""
 
+import asyncio
 import unittest
+from io import StringIO
+from types import SimpleNamespace
 
+from rich.console import Console
+
+from kerkov.cli.messages.verbosity_info_message import VerbosityInfoMessage
 from kerkov.core.session.verbosity_manager import Verbosity, VerbosityManager
 from kerkov.core.session.verbosity_prompts import VERBOSITY_PROMPTS
 
@@ -16,6 +22,14 @@ class VerbosityTest(unittest.TestCase):
         self.assertIs(manager.current, Verbosity.NORMAL)
         self.assertIs(manager.set(Verbosity.QUIET), Verbosity.QUIET)
         self.assertIs(manager.current, Verbosity.QUIET)
+
+    def test_info_shows_the_literal_choices(self) -> None:
+        output = StringIO()
+        cli = SimpleNamespace(
+            console=Console(file=output), verbosity_manager=VerbosityManager()
+        )
+        asyncio.run(VerbosityInfoMessage().execute(cli))
+        self.assertIn("/verbosity [quiet|normal|detailed]", output.getvalue())
 
     def test_former_names_still_load(self):
         """Saved settings and transcripts keep the names they were written with."""

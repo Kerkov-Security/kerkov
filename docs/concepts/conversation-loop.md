@@ -109,7 +109,9 @@ reports start the next turn. It runs once between tool calls and at most
 the turn's reported token usage. A checked reply took more than one request, so it
 offers no feedback controls.
 
-Agents end with `report` instead. An agent that stops in prose gets one reminder.
+Agents end with `report` instead. An agent that stops in prose gets one reminder
+unless a call was denied or interrupted, the output limit was reached or the agent
+has no iterations left.
 If it still does not report, or the reminder request fails, its text is returned
 as `partial`.
 
