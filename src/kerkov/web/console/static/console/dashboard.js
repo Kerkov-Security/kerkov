@@ -71,6 +71,7 @@ let assistantStream = null;
 // The engagement's active engagement-scoped workflow ("ctf" or null).
 let activeWorkflow = null;
 let followingLatest = true;
+let deferredHistory = null;
 const inventoryPanel = new InventoryPanel({
   send: sendSocketEvent,
   requestId: createMessageId,
@@ -96,8 +97,13 @@ const inventoryPanel = new InventoryPanel({
     revealActiveTab();
     resizeInput();
     agentsPanel.visibilityChanged();
-    // A hidden stream ignores scrollTop, so catch up on output and resizes from while it was away.
-    if (view === "conversation" && followingLatest) scrollToLatest();
+    if (view === "conversation") {
+      if (deferredHistory) {
+        renderSavedHistory(deferredHistory, true);
+        deferredHistory = null;
+      }
+      if (followingLatest) scrollToLatest();
+    }
     if (view === "network") networkMap.show();
     if (view === "proving-ground") inventoryPanel.provingGround.power.refresh();
     if (view === "scripts") scriptsPanel.show();
@@ -200,8 +206,7 @@ const engagementPanel = new EngagementPanel({
   onResumed: (payload) => {
     engagementPanel.training.reset();
     finishAssistantStream();
-    stream.replaceChildren();
-    discardHeldActivity();
+    resetTranscript();
     approvalList.replaceChildren();
     elicitationPanel.reset();
     syncApprovalTray();
@@ -232,7 +237,9 @@ const engagementPanel = new EngagementPanel({
       }
       return;
     }
-    renderSavedHistory(payload, true);
+    // Prepending needs the old and new heights. Both are zero while hidden.
+    if (inventoryPanel.view === "conversation") renderSavedHistory(payload, true);
+    else deferredHistory = payload;
   },
 });
 
@@ -342,8 +349,9 @@ function dismissWelcome() {
   for (const notice of held) appendActivity(...notice);
 }
 
-// Replacing the stream removes the welcome screen, and with it what it held.
-function discardHeldActivity() {
+function resetTranscript() {
+  stream.replaceChildren();
+  deferredHistory = null;
   heldActivity = [];
   syncWelcomeNotices();
 }
@@ -1488,8 +1496,7 @@ function handleSocketEvent(data) {
     inventoryPanel.refresh();
     resetTokenUsage();
     resumedSavedHistory = false;
-    stream.replaceChildren();
-    discardHeldActivity();
+    resetTranscript();
     appendCommandReply("Conversation cleared", { body: "History and approvals granted this session were reset." });
     return;
   }

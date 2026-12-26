@@ -414,6 +414,76 @@ def _earlier_page(page: Page, before: int | None) -> None:
     )
 
 
+@pytest.mark.parametrize("width", [390, 1400])
+def test_history_arriving_in_another_view_keeps_the_reading_position(
+    dashboard: Page, width: int
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 800})
+    select(page)
+    page.locator("#engagement-resume").click()
+    messages = [{"role": "user", "content": f"Saved {i}"} for i in range(20)]
+    resumed(page, before=4, messages=messages)
+    page.locator("#message-stream").evaluate("""s => new Promise(resolve => {
+      if (!s.scrollTop) return resolve();
+      s.addEventListener("scroll", resolve, { once: true });
+      s.scrollTop = 0;
+    })""")
+    page.locator(".history-earlier").click()
+    first = page.get_by_text("Saved 0", exact=True)
+    expect(first).to_be_in_viewport()
+    position = first.evaluate("row => row.getBoundingClientRect().top")
+    page.locator("#engagement-tab").click()
+    _earlier_page(page, before=2)
+    page.locator("#conversation-tab").click()
+    expect(page.locator("#conversation-tab")).to_be_focused()
+    expect(page.get_by_text("An earlier question", exact=True)).to_have_count(1)
+    assert first.evaluate("row => row.getBoundingClientRect().top") == pytest.approx(
+        position, abs=1
+    )
+    page.locator(".history-earlier").click()
+    assert last_request(page, "engagement.history")["before"] == 2
+
+
+def test_clearing_discards_hidden_history(dashboard: Page) -> None:
+    page = dashboard
+    select(page)
+    page.locator("#engagement-resume").click()
+    resumed(page, before=4)
+    page.locator(".history-earlier").click()
+    page.locator("#engagement-tab").click()
+    _earlier_page(page, before=2)
+    emit(page, "session.cleared", {})
+    page.locator("#conversation-tab").click()
+    expect(page.locator("#message-stream")).to_contain_text("Conversation cleared")
+    expect(page.locator("#message-stream")).not_to_contain_text("An earlier question")
+    expect(page.locator(".history-earlier")).to_have_count(0)
+
+
+def test_hidden_history_is_discarded_when_resuming_another_conversation(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    select(page)
+    page.locator("#engagement-resume").click()
+    resumed(page, before=4)
+    page.locator(".history-earlier").click()
+    page.locator("#engagement-tab").click()
+    _earlier_page(page, before=2)
+    listing(page, [row("second")], context_id="context-new")
+    page.locator(".engagement-item").click()
+    page.locator("#engagement-resume").click()
+    resumed(
+        page,
+        context_id="second-context",
+        engagement_id="second",
+        messages=[{"role": "user", "content": "Second conversation"}],
+    )
+    expect(page.locator("#message-stream")).to_contain_text("Second conversation")
+    expect(page.locator("#message-stream")).not_to_contain_text("An earlier question")
+    expect(page.locator(".history-earlier")).to_have_count(0)
+
+
 def test_earlier_messages_keep_keyboard_focus_through_retry_and_last_page(
     dashboard: Page,
 ) -> None:
