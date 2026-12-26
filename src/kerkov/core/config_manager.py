@@ -322,6 +322,9 @@ class ConfigManager(BaseModel):
     skills_extra_dirs: list[str] = Field(
         default_factory=list, alias="SKILLS_EXTRA_DIRS"
     )
+    # Also scan the operator's own global skill directories, which other AI
+    # agents share, after every root above.
+    global_skills_enabled: bool = Field(True, alias="GLOBAL_SKILLS_ENABLED")
 
     # Web Search (WebSearchTool). The tool is only registered when the selected
     # provider's requirements can be met. Tavily can use the runtime credential
@@ -623,6 +626,7 @@ class ConfigManager(BaseModel):
         "kb_enabled",
         "kb_embeddings",
         "mcp_enabled",
+        "global_skills_enabled",
         "agent_routing_enabled",
         mode="before",
     )
@@ -712,6 +716,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "MAX_TIMEOUT_SECONDS",
             "HTTP_PROFILES_PATH",
             "SKILLS_EXTRA_DIRS",
+            "GLOBAL_SKILLS_ENABLED",
             "SEARCH_PROVIDER",
             "SEARCH_API_KEY",
             "SEARCH_BASE_URL",

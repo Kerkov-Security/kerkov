@@ -80,8 +80,9 @@ and snapshots of proposed pairs. This keeps them available for review after
 conversation compaction. `exports/<id>.jsonl` holds the latest manual export.
 Both files are plaintext. Keep them private. Deleting the engagement removes
 both. Revoking or changing an approved example removes the previous export,
-so run export again for the remaining approvals. Copies, imported batches
-and models trained elsewhere require separate removal.
+so run export again for the remaining approvals. The web review dialog
+keeps the removal notice visible when it refreshes the examples. Copies,
+imported batches and models trained elsewhere require separate removal.
 
 For the [Kerkov training lab](https://github.com/Kerkov-Security/kerkov-model/blob/main/docs/training-lab.md#add-reviewed-data),
 inspect the file and use `kerkov-lab approve "<export-path>"` in the lab's

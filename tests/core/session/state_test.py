@@ -98,6 +98,24 @@ class BuildSessionStateTest(unittest.TestCase):
             self.assertIn("kerkov-skill", names)
             self.assertNotIn("target-skill", names)
 
+    def test_global_skills_follow_the_setting(self):
+        with tempfile.TemporaryDirectory() as shared:
+            skill = Path(shared) / "shared-skill"
+            skill.mkdir()
+            (skill / "SKILL.md").write_text(
+                "---\nname: shared-skill\ndescription: Shared\n---\n\nBody.\n",
+                encoding="utf-8",
+            )
+            with patch(
+                "kerkov.context.skills.skill_manager.global_skill_dirs",
+                return_value=[shared],
+            ):
+                on = _state()
+                off = _state(GLOBAL_SKILLS_ENABLED="false")
+
+            self.assertIsNotNone(on.skill_manager.get_skill("shared-skill"))
+            self.assertIsNone(off.skill_manager.get_skill("shared-skill"))
+
     def test_agent_registry_reads_config_budgets(self):
         state = _state(AGENT_MAX_DEPTH=4, AGENT_MAX_TOTAL=7)
         self.assertEqual(state.agent_registry.max_depth, 4)
