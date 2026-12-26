@@ -454,7 +454,7 @@ class WebEngagements:
         cursor = len(history) if before is None else before
         rows: list[dict[str, Any]] = []
         remaining = HISTORY_PAGE_CHARS
-        while cursor > 0 and len(rows) < HISTORY_PAGE_SIZE:
+        while cursor > 0:
             message = history[cursor - 1]
             if (
                 message.context_only
@@ -463,6 +463,9 @@ class WebEngagements:
             ):
                 cursor -= 1
                 continue
+            # An earlier page needs at least one visible message.
+            if len(rows) >= HISTORY_PAGE_SIZE:
+                break
             text = message.content[:MESSAGE_PREVIEW_CHARS]
             row: dict[str, Any] = {
                 "role": message.role,

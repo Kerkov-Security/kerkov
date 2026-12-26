@@ -422,8 +422,9 @@ programs, it names the next step, such as `/daybreak on`. The provider's own
 response text can echo request content, so it goes to the server log instead of
 the browser.
 
-Recent messages appear first; **Load earlier messages** retrieves older messages
-from the transcript as it was opened. Saved tool results appear as collapsed
+Recent messages appear first. **Load earlier messages** appears only when
+the saved transcript has older messages to display. It reads from the copy
+opened when you resumed the conversation. Saved tool results appear as collapsed
 activity entries (**Tool finished**, **Tool failed** or **Tool not completed**),
 as they did during the live turn; expand one to read the saved result. Long individual messages have explicitly
 clipped previews, while full messages and provider replay data remain in the

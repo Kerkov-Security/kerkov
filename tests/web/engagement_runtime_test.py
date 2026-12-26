@@ -534,6 +534,33 @@ async def test_list_uses_first_user_message_as_title_without_creating_engagement
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("count", [2, 4, 5])
+async def test_history_only_offers_pages_with_visible_messages(
+    session: WebKerkovSession, monkeypatch: pytest.MonkeyPatch, count: int
+) -> None:
+    monkeypatch.setattr(engagement_runtime, "HISTORY_PAGE_SIZE", 2)
+    messages = [Message(role="system", content="saved context")]
+    for index in range(count):
+        messages.extend(
+            [
+                Message(role="assistant", content="hidden", context_only=True),
+                Message(role="assistant", content=""),
+                Message(role="user", content=str(index)),
+            ]
+        )
+    _, ident = saved(session, messages=messages)
+    page = await request(session, "resume", engagement_id=ident)
+    for end in range(count, 0, -2):
+        assert [row["content"] for row in page["messages"]] == [
+            str(i) for i in range(max(0, end - 2), end)
+        ]
+        if end > 2:
+            assert page["before"] is not None
+            page = await request(session, "history", before=page["before"])
+    assert page["before"] is None
+
+
+@pytest.mark.asyncio
 async def test_history_is_bounded_paginated_and_excludes_system_and_raw_blocks(session):
     _, ident = saved(
         session,
