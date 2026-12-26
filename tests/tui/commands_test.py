@@ -139,6 +139,20 @@ class PromptCompletionTest(unittest.TestCase):
         app = _run(body)
         self.assertEqual(app.submitted, [])
 
+    def test_mixed_case_names_and_aliases_submit_as_typed(self) -> None:
+        commands = ["/ReSuMe", "/PrOvIdErS"]
+
+        async def body(app, pilot):
+            for typed in commands:
+                await pilot.press(*typed)
+                await pilot.pause()
+                self.assertTrue(app.active_prompt.suggestions_visible)
+                await pilot.press("enter")
+                await pilot.pause()
+
+        app = _run(body)
+        self.assertEqual(app.submitted, commands)
+
     def test_enter_on_an_exact_alias_runs_it_as_typed(self):
         typed = next(
             alias
