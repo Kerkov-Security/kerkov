@@ -43,6 +43,7 @@ METADATA_UPDATE = "metadata_update"
 MUTABLE_METADATA_FIELDS = ("summary", "mode", "verbosity", "approval_mode", "workflow")
 # Bump when the cache format or folding rules change, even for unchanged files.
 LISTING_CACHE_VERSION = 5
+_UNKNOWN_TIMESTAMP = datetime.min.replace(tzinfo=timezone.utc)
 
 
 def _read_records(path: Path) -> Generator[tuple[int, Any], None, None]:
@@ -79,13 +80,17 @@ def _describe_record_error(exc: Exception) -> str:
     return type(exc).__name__
 
 
-def _later(current: Any, candidate: Any) -> Any:
-    """The later of two ISO 8601 UTC timestamps, ignoring non-strings."""
-    if not isinstance(candidate, str):
-        return current
-    if not isinstance(current, str):
-        return candidate
-    return max(current, candidate)
+def _timestamp_key(value: Any) -> datetime:
+    """Compare saved instants in UTC, sorting unreadable timestamps last."""
+    if not isinstance(value, str):
+        return _UNKNOWN_TIMESTAMP
+    try:
+        stamp = datetime.fromisoformat(value)
+        if stamp.tzinfo is None:
+            return stamp.replace(tzinfo=timezone.utc)
+        return stamp.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return _UNKNOWN_TIMESTAMP
 
 
 def _fold_record(metadata: dict[str, Any], record: dict[str, Any]) -> None:
@@ -94,7 +99,9 @@ def _fold_record(metadata: dict[str, Any], record: dict[str, Any]) -> None:
         for field in MUTABLE_METADATA_FIELDS:
             if field in record:
                 metadata[field] = record[field]
-    metadata["updated_at"] = _later(metadata.get("updated_at"), record.get("timestamp"))
+    timestamp = record.get("timestamp")
+    if _timestamp_key(timestamp) > _timestamp_key(metadata.get("updated_at")):
+        metadata["updated_at"] = timestamp
 
 
 def _parse_message(entry: dict[str, Any]) -> Message:
@@ -955,7 +962,7 @@ class EngagementStore:
                 )
                 continue
 
-        engagements.sort(key=lambda s: s.updated_at, reverse=True)
+        engagements.sort(key=lambda s: _timestamp_key(s.updated_at), reverse=True)
         end = None if limit is None else offset + limit
         return engagements[offset:end]
 

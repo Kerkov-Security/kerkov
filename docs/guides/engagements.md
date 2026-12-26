@@ -22,6 +22,9 @@ Kerkov keeps the message text and any valid blocks.
 
 The conversation list counts only readable saved messages. When a conversation
 has no title, the list and search use your first visible, nonblank message.
+`--continue` and the list use the most recent valid timestamp. A damaged
+timestamp does not hide the message or move the conversation to the top.
+
 As long as the header is intact, the conversation
 stays available to `/engagements`, `--continue` and `/usage`. A file with an
 unreadable header is skipped during discovery and cannot be resumed. Only
