@@ -153,14 +153,14 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             with contextlib.suppress(asyncio.CancelledError):
                 await self._message_task
 
-        if self.session is not None:
-            await self.session.aclose()
-
-        if self._drain_task is not None and not self._drain_task.done():
-            self._drain_task.cancel()
-        if self._drain_task is not None:
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._drain_task
+        try:
+            if self.session is not None:
+                await self.session.aclose()
+        finally:
+            if self._drain_task is not None:
+                self._drain_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await self._drain_task
 
     async def receive(
         self,
