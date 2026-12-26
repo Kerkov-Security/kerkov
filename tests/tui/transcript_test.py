@@ -165,6 +165,8 @@ class WindowTest(unittest.TestCase):
             top = first.region.y
             page = transcript.scrollable_content_region.height
             transcript.page_up()
+            # Mount the full Markdown batch before timing the scroll repaint.
+            await pilot.pause()
             await _settle_scroll(transcript, pilot)
             self.assertEqual(transcript.first_index, 0)
             self.assertGreater(
@@ -279,6 +281,47 @@ class WindowTest(unittest.TestCase):
             transcript.jump_to_latest()
             await pilot.pause()
             self.assertTrue(transcript.is_following)
+
+        _run(_TranscriptApp(store), body)
+
+    def test_replacing_or_clearing_a_scrolled_conversation_follows_new_rows(
+        self,
+    ) -> None:
+        store = TranscriptStore()
+        for index in range(REBUILD_ROWS):
+            store.add_user(f"old {index}")
+
+        async def body(app: _TranscriptApp, pilot: Pilot[None]) -> None:
+            transcript = app.query_one(Transcript)
+            for action in ("resume", "clear"):
+                with self.subTest(action=action):
+                    transcript.page_up()
+                    await _settle_scroll(transcript, pilot)
+                    reading = transcript.scroll_y
+                    store.add_user("more in the old conversation")
+                    await _settle_scroll(transcript, pilot)
+                    self.assertEqual(transcript.scroll_y, reading)
+                    self.assertFalse(transcript.is_following)
+
+                    if action == "resume":
+                        store.replace_rows(
+                            [
+                                UserRow(store.next_id(), text=f"new {n}")
+                                for n in range(REBUILD_ROWS)
+                            ]
+                        )
+                    else:
+                        store.clear()
+                        await _settle_scroll(transcript, pilot)
+                        for n in range(REBUILD_ROWS):
+                            store.add_user(f"fresh {n}")
+                    await _settle_scroll(transcript, pilot)
+                    self.assertTrue(transcript.is_following)
+                    store.add_user("latest")
+                    await _settle_scroll(transcript, pilot)
+                    self.assertTrue(
+                        transcript.children[-1].region.overlaps(transcript.region)
+                    )
 
         _run(_TranscriptApp(store), body)
 

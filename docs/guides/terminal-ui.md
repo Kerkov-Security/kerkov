@@ -46,7 +46,9 @@ the model's conversation. See [Review local training examples](engagements.md#re
   hides when you resize the terminal below that width. Press `ctrl+x b`
   to save a fixed choice. To follow the terminal width again, set
   `TUI_SIDEBAR` to `auto` in `~/.kerkov/settings.json` and restart.
-  When you resume a long conversation,
+  New and resumed conversations start at the latest message. Scroll up to
+  read earlier messages without losing your place when a reply arrives.
+  If resizing brings the end into view, the transcript follows new replies again.
   `pageup` moves back one screen at a time as older messages load. Press
   `end` from an empty prompt to return to the latest reply. While editing a
   draft, `end` moves to the end of the line. Click **Jump to latest** below
