@@ -1,7 +1,10 @@
 """Tests for startup interface selection and web-console launch."""
 
 import unittest
+from io import StringIO
 from unittest.mock import MagicMock, patch
+
+from rich.console import Console
 
 from kerkov.cli import interface_selector
 from kerkov.cli.interface_selector import (
@@ -135,8 +138,9 @@ class PromptForInterfaceTest(unittest.TestCase):
 
 
 class LaunchWebConsoleTest(unittest.TestCase):
-    def test_missing_dependencies_returns_error_without_launching(self):
-        console = MagicMock()
+    def test_missing_dependencies_returns_error_without_launching(self) -> None:
+        output = StringIO()
+        console = Console(file=output, width=160, color_system=None)
         with (
             patch.object(
                 interface_selector, "_web_dependencies_available", return_value=False
@@ -147,6 +151,8 @@ class LaunchWebConsoleTest(unittest.TestCase):
 
         self.assertEqual(code, 1)
         popen.assert_not_called()
+        self.assertIn('pip install "kerkov[web]"', output.getvalue())
+        self.assertIn("uv sync --extra web", output.getvalue())
 
     def test_launches_server_and_opens_browser(self):
         console = MagicMock()
