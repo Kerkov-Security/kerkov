@@ -10,7 +10,7 @@ from kerkov.core import config_manager
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.credentials import get_credential_manager
 from kerkov.core.session import SessionState, build_session_state
-from kerkov.core.session.autonomy_manager import preset_for
+from kerkov.core.session.autonomy_presets import preset_for
 from kerkov.core.session.mode_manager import ModeManager
 from kerkov.core.session.modes import ModeType
 
@@ -29,7 +29,7 @@ class BuildSessionStateTest(unittest.TestCase):
             "mode_manager",
             "verbosity_manager",
             "approval_mode_manager",
-            "autonomy_manager",
+            "continuation_manager",
             "reasoning_effort_manager",
             "workspace_manager",
             "skill_manager",
@@ -59,7 +59,7 @@ class BuildSessionStateTest(unittest.TestCase):
 
     def test_explicit_axis_overrides_win_over_preset(self):
         state = _state(AUTONOMY_LEVEL=3, VERBOSITY="silent", APPROVAL_MODE="strict")
-        self.assertEqual(state.verbosity_manager.current.value, "silent")
+        self.assertEqual(state.verbosity_manager.current.value, "quiet")
         self.assertEqual(state.approval_mode_manager.current.value, "strict")
 
     def test_yolo_and_autonomous_startup_are_available_by_default(self):
@@ -67,6 +67,11 @@ class BuildSessionStateTest(unittest.TestCase):
             with self.subTest(settings=settings):
                 state = _state(**settings)
                 self.assertEqual(state.approval_mode_manager.current.value, "yolo")
+
+    def test_continuation_comes_from_config(self):
+        self.assertEqual(_state().continuation_manager.current.value, "auto")
+        state = _state(CONTINUATION="step")
+        self.assertEqual(state.continuation_manager.current.value, "step")
 
     def test_skill_dirs_are_not_found_under_the_launch_directory(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -29,6 +29,7 @@ from typing import (
     Iterator,
     List,
     Optional,
+    Sequence,
     Tuple,
     TypeVar,
 )
@@ -66,6 +67,7 @@ from kerkov.core.session.approval_rules import (
     render_call_string,
     split_write_content_lines,
 )
+from kerkov.core.session.continuation import CONTINUATION_PROMPTS, Continuation
 from kerkov.core.tool_call_display import summarize_call, summarize_output
 from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
     METADATA_VALUE_MAX_CHARS,
@@ -81,6 +83,16 @@ from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
     normalize_tool_output,
 )
 from kerkov.core.tool_output import summarize_parameters as _summarize_parameters
+from kerkov.core.turn_completion import (
+    COMPLETION_CHECK_PROMPT,
+    MAX_COMPLETION_CHECKS,
+    MISSING_REPLY_PROMPT,
+    TurnCompletion,
+    extract_raw_blocks,
+    looks_like_deferred_execution,
+    split_end_turn,
+    tried_to_end_turn,
+)
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.models.reasoning_effort import SUMMARY_EFFORT, ReasoningEffort
 from kerkov.providers.base_provider import (
@@ -155,6 +167,35 @@ def _recalled_artifact_ref(tool_result: ToolResult) -> Optional[int]:
     return None
 
 
+def _records_connections(tools: Sequence[BaseTool], ledger_active: bool) -> bool:
+    names = {tool.name for tool in tools}
+    return (
+        ledger_active
+        and "ledger" in names
+        and not names.isdisjoint(CONNECTION_OBSERVATION_TOOLS)
+    )
+
+
+def standing_policies(
+    tools: Sequence[BaseTool],
+    continuation: Optional[Continuation],
+    *,
+    ledger_active: bool,
+) -> str:
+    """Instructions every request adds to the system prompt, outside history."""
+    policies: List[str] = []
+    if _records_connections(tools, ledger_active):
+        # Apply to CLI, web, built-in and custom agents, even with an empty
+        # ledger.
+        policy = CONFIRMED_CONNECTION_INSTRUCTIONS
+        if not any(tool.name == "exec" for tool in tools):
+            policy = policy.replace("local exec ", "local ")
+        policies.append(policy)
+    if continuation is not None:
+        policies.append(CONTINUATION_PROMPTS[continuation])
+    return "\n\n".join(policies)
+
+
 def _format_seconds(s: float) -> str:
     total = int(s)
     if total < 60:
@@ -215,23 +256,7 @@ class TurnTimer:
         return _format_seconds(self.elapsed())
 
 
-NON_INTERACTIVE_RETRY_PROMPT = (
-    "Execute the necessary tool calls now. "
-    "Do not describe a plan, do not defer to a later turn, and do not ask for confirmation again "
-    "unless the task is unsafe."
-)
-
 OPERATOR_MESSAGE_PREFIX = "Message from the operator watching this run:\n"
-
-
-def extract_raw_blocks(raw_response: Any) -> Optional[List[Any]]:
-    """Normalize provider-specific raw assistant blocks for conversation replay."""
-    if raw_response is None:
-        return None
-    if isinstance(raw_response, dict):
-        output = raw_response.get("output")
-        return output if isinstance(output, list) else None
-    return getattr(raw_response, "content", None)
 
 
 _RESULT_HEADER_PREFIX = "Tool '"
@@ -317,24 +342,6 @@ def history_footprint_bytes(tool_result: ToolResult) -> int:
     if tool_result.metadata:
         size += len(repr(tool_result.metadata).encode("utf-8"))
     return size
-
-
-def looks_like_deferred_execution(content: str) -> bool:
-    """Heuristic for plan-only responses in non-interactive mode."""
-    lowered = content.lower()
-    markers = (
-        "i'll ",
-        "i will ",
-        "let me ",
-        "going to ",
-        "about to ",
-        "then ",
-        "once it completes",
-        "afterward",
-        "after that",
-        "i can ",
-    )
-    return any(marker in lowered for marker in markers)
 
 
 def format_cache_share(usage: TokenUsage) -> str:
@@ -940,10 +947,18 @@ class LoopSession:
     # skipping it would throw away the findings the stop was meant to preserve.
     stop_exempt_tools: FrozenSet[str] = frozenset()
     transient_prompts: List[str] = field(default_factory=list)
-    # One-shot invocations have no follow-up turn, so a plan-only answer is a
-    # dead end worth one retry. Interactive turns (including workflow runs,
-    # which also carry transient prompts) must not be nudged this way.
-    retry_deferred_execution: bool = False
+    # When the main assistant hands the turn back; None for agents, which end
+    # with `report` instead.
+    continuation: Optional[Continuation] = None
+    # Question a reply that stops without `end_turn`. Compliance runs leave this
+    # off: their plan decides what happens next.
+    check_completion: bool = False
+    # While true, stopping is right: the caller wakes the master with reports.
+    awaiting_agents: Optional[Callable[[], bool]] = None
+    # Sent once to an agent that stops in prose instead of calling `report`.
+    missing_report_prompt: Optional[str] = None
+    # The prose that drew that reminder, until the next response arrives.
+    unreported_reply: Optional[str] = field(default=None, init=False)
     compaction_warning_shown: bool = False
     compaction_stalled_warning_shown: bool = False
     compaction_failed_warning_shown: bool = False
@@ -961,6 +976,7 @@ class LoopSession:
     failure_reason: Optional[FailureReason] = field(default=None, init=False)
     iterations: int = 0
     context_only: bool = False
+    completion: TurnCompletion = field(default_factory=TurnCompletion, init=False)
 
 
 class ConversationEngine:
@@ -973,11 +989,16 @@ class ConversationEngine:
         """
         session.output.start_turn()
         iteration = 0
-        non_interactive_retry_used = False
+        report_reminder_sent = False
+        # A completion check that found more to do, handled as the next response.
+        queued: Optional[LLMResponse] = None
+        follow_up: List[Message] = []
+        completion = session.completion = TurnCompletion()
         last_response: Optional[LLMResponse] = None
         started = time.monotonic()
         outcome = "failed"
         session.failure_reason = None
+        session.unreported_reply = None
         session.iterations = 0
         finished = False
         tracker = session.token_tracker
@@ -998,13 +1019,19 @@ class ConversationEngine:
 
                 iteration += 1
                 session.iterations = iteration
-                session.output.iteration_start(iteration)
+                if queued is None:
+                    # A queued response was announced when its check started.
+                    session.output.iteration_start(iteration)
 
                 self._drain_inbox(session)
                 await self._refresh_ledger_block(session)
 
                 try:
-                    response = await self._complete(session)
+                    if queued is not None:
+                        response, queued = queued, None
+                    else:
+                        response = await self._complete(session, follow_up)
+                        follow_up = []
                 except InterruptedByUser as e:
                     outcome = "cancelled"
                     self._record_partial(session, e.partial_text)
@@ -1017,8 +1044,12 @@ class ConversationEngine:
                         session.interrupt.reset_interrupt()
                     return None
 
-                last_response = response
+                session.unreported_reply = None
                 logger.info(describe_response(response))
+                tried_to_end = tried_to_end_turn(response)
+                response, end_status = split_end_turn(response)
+                completion.status = end_status or completion.status
+                last_response = response
                 self._update_context(session, response.usage)
 
                 if response.tool_calls:
@@ -1036,48 +1067,82 @@ class ConversationEngine:
                     report_usage(response.usage)
                     continue
 
-                if response.content:
+                if response.content.strip():
+                    reply = Message(
+                        role="assistant",
+                        content=response.content,
+                        raw_blocks=extract_raw_blocks(response.raw_response),
+                        partial=response.output_limit_reached,
+                    )
+                    at_cap = iteration >= session.max_iterations
                     if (
-                        not response.output_limit_reached
-                        and session.retry_deferred_execution
-                        and not non_interactive_retry_used
-                        and looks_like_deferred_execution(response.content)
+                        session.missing_report_prompt
+                        and not report_reminder_sent
+                        and not completion.operator_intervened
+                        and not response.output_limit_reached
+                        and not at_cap
                     ):
+                        report_reminder_sent = True
+                        session.unreported_reply = response.content
+                        self._append(session, reply)
                         self._append(
                             session,
-                            Message(
-                                role="assistant",
-                                content=response.content,
-                                raw_blocks=extract_raw_blocks(response.raw_response),
-                            ),
+                            Message(role="user", content=session.missing_report_prompt),
                         )
-                        self._append(
-                            session,
-                            Message(role="user", content=NON_INTERACTIVE_RETRY_PROMPT),
-                        )
-                        non_interactive_retry_used = True
+                        session.output.assistant_text(response.content)
                         await self._check_compaction(session)
                         report_usage(response.usage)
                         continue
 
-                    self._append(
-                        session,
-                        Message(
-                            role="assistant",
-                            content=response.content,
-                            raw_blocks=extract_raw_blocks(response.raw_response),
-                            partial=response.output_limit_reached,
-                        ),
-                    )
+                    unmarked = self._stopped_unmarked(session, response)
+                    # Recorded before the check, whose cancellation (a closed
+                    # browser tab) must not lose a reply already received.
+                    self._append(session, reply)
+                    check_usage: Optional[TokenUsage] = None
+                    if unmarked and not at_cap:
+                        iteration += 1
+                        session.iterations = iteration
+                        session.output.iteration_start(iteration)
+                        queued, check_usage = await self._check_completion(session)
+                        if queued is not None:
+                            iteration -= 1
+                            self._append(
+                                session,
+                                Message(
+                                    role="user",
+                                    content=COMPLETION_CHECK_PROMPT,
+                                    context_only=True,
+                                ),
+                            )
+                            session.output.assistant_text(response.content)
+                            report_usage(response.usage)
+                            continue
+
                     self._update_engagement_summary(session)
                     if response.output_limit_reached:
                         session.output.partial_response(response.content)
                     else:
                         session.output.final(response.content)
-                        finished = True
+                        # Announced work the cap left undone is not a result.
+                        finished = not (
+                            unmarked
+                            and at_cap
+                            and looks_like_deferred_execution(response.content)
+                        )
                     await self._check_compaction(session)
                     report_usage(response.usage)
+                    if check_usage is not None:
+                        report_usage(check_usage)
                     session.output.info("")
+                elif (
+                    tried_to_end
+                    and not completion.asked_for_reply
+                    and iteration < session.max_iterations
+                ):
+                    completion.asked_for_reply = True
+                    follow_up = [Message(role="user", content=MISSING_REPLY_PROMPT)]
+                    report_usage(response.usage)
+                    continue
                 else:
                     session.output.warning(
                         OUTPUT_LIMIT_NOTICE
@@ -1114,6 +1179,7 @@ class ConversationEngine:
                     elapsed_seconds=time.monotonic() - started,
                     iterations=session.iterations,
                     failure_reason=session.failure_reason,
+                    turn_end=completion.status,
                 )
             # A failed request or a late completion discarded by Stop can
             # change the session total without delivering a response above.
@@ -1121,8 +1187,66 @@ class ConversationEngine:
                 report_usage(None)
             session.output.end_turn()
 
-    async def _complete(self, session: LoopSession) -> LLMResponse:
+    @staticmethod
+    def _stopped_unmarked(session: LoopSession, response: LLMResponse) -> bool:
+        """Whether this reply hands the turn back without saying it is finished."""
+        state = session.completion
+        return (
+            session.check_completion
+            and session.continuation is Continuation.AUTO
+            and state.status is None
+            and not response.output_limit_reached
+            and not state.operator_intervened
+            and not state.checked_since_tools
+            and state.checks < MAX_COMPLETION_CHECKS
+            and not (session.awaiting_agents is not None and session.awaiting_agents())
+            # Most chat needs no tools; there, only announced work is suspicious.
+            and (state.used_tools or looks_like_deferred_execution(response.content))
+        )
+
+    async def _check_completion(
+        self, session: LoopSession
+    ) -> Tuple[Optional[LLMResponse], Optional[TokenUsage]]:
+        """Ask whether the last reply ends the turn; return the response if not.
+
+        A check that ends the turn returns only its usage, which no later
+        iteration reports. The reply is already in history, so nothing that goes
+        wrong here may cost the operator it: a failed or interrupted check just
+        ends the turn.
+        """
+        state = session.completion
+        state.checks += 1
+        state.checked_since_tools = True
+        try:
+            response = await self._complete(
+                session,
+                [Message(role="user", content=COMPLETION_CHECK_PROMPT)],
+                stream=False,
+            )
+        except InterruptedByUser:
+            if not session.interrupt_ends_turn and session.interrupt is not None:
+                session.interrupt.reset_interrupt()
+            return None, None
+        except Exception as exc:
+            logger.warning(f"Completion check failed ({type(exc).__name__})")
+            return None, None
+        remaining, status = split_end_turn(response)
+        if remaining.tool_calls or remaining.content.strip():
+            return response, None
+        state.status = status
+        logger.info(f"Completion check ended the turn: {status or 'no answer'}")
+        return None, response.usage
+
+    async def _complete(
+        self,
+        session: LoopSession,
+        follow_up: Sequence[Message] = (),
+        *,
+        stream: bool = True,
+    ) -> LLMResponse:
         """Make one provider completion call, watching for interrupts.
+
+        `follow_up` is sent after the history without being recorded in it.
 
         When the sink streams, a delta callback is threaded into the provider so
         assistant text renders as it arrives; the chunks are also accumulated so
@@ -1139,11 +1263,11 @@ class ConversationEngine:
             max_response_tokens = await self._resolve_max_response_tokens(session)
         if self._stop_requested(session):
             raise InterruptedByUser()
-        messages = self._messages_for_provider(session)
+        messages = self._messages_for_provider(session, follow_up)
 
         streamed_parts: List[str] = []
         on_delta: Optional[Callable[[str], None]] = None
-        if session.output.supports_streaming:
+        if stream and session.output.supports_streaming:
 
             def on_delta(text: str) -> None:
                 streamed_parts.append(text)
@@ -1271,6 +1395,10 @@ class ConversationEngine:
             ),
         )
 
+        completion = session.completion
+        completion.status = None
+        completion.used_tools = True
+        completion.checked_since_tools = False
         denied = False
         interrupted = False
         stopped = False
@@ -1341,11 +1469,13 @@ class ConversationEngine:
                         # operator's view of the rest of the batch, which
                         # still goes through approval call by call.
                         denial_msg = RULE_DENIAL_MESSAGE
+                        completion.operator_intervened = True
                     else:
                         denial_msg = "User denied the tool call."
                         if approval_result.user_message:
                             denial_msg += f" User said: {approval_result.user_message}"
                         denied = True
+                        completion.operator_intervened = True
                     self._append(
                         session,
                         Message(
@@ -1370,6 +1500,7 @@ class ConversationEngine:
                     ),
                 )
                 interrupted = True
+                completion.operator_intervened = True
                 continue
 
             if tool_result.success:
@@ -1644,7 +1775,9 @@ class ConversationEngine:
         except Exception as e:
             logger.warning(f"Could not serialize findings ledger: {e}")
 
-    def _messages_for_provider(self, session: LoopSession) -> List[Message]:
+    def _messages_for_provider(
+        self, session: LoopSession, follow_up: Sequence[Message] = ()
+    ) -> List[Message]:
         """Build the message list sent to the provider.
 
         Placement of the mutable ledger block depends on the provider. Providers
@@ -1662,14 +1795,15 @@ class ConversationEngine:
         Transient prompts (non-interactive nudge, verbosity) always append at the
         end. Neither the ledger nor transient prompts are written into `history`.
         """
-        messages = list(session.history)
-        if self._connection_recording_enabled(session):
-            # Apply to CLI, web, built-in and custom agents, even with an empty
-            # ledger. Keep this stable policy in the cacheable system prefix and
-            # out of persisted/compactable history.
-            instructions = CONFIRMED_CONNECTION_INSTRUCTIONS
-            if not any(tool.name == "exec" for tool in session.tools):
-                instructions = instructions.replace("local exec ", "local ")
+        messages = [*session.history, *follow_up]
+        # Keep stable policies in the cacheable system prefix and out of
+        # persisted/compactable history.
+        instructions = standing_policies(
+            session.tools,
+            session.continuation,
+            ledger_active=session.ledger is not None,
+        )
+        if instructions:
             if messages and messages[0].role == "system":
                 messages[0] = messages[0].model_copy(
                     update={"content": messages[0].content + "\n\n" + instructions}
@@ -1693,10 +1827,7 @@ class ConversationEngine:
 
     @staticmethod
     def _connection_recording_enabled(session: LoopSession) -> bool:
-        if session.ledger is None:
-            return False
-        tools = {tool.name for tool in session.tools}
-        return "ledger" in tools and not tools.isdisjoint(CONNECTION_OBSERVATION_TOOLS)
+        return _records_connections(session.tools, session.ledger is not None)
 
     def _record_partial(self, session: LoopSession, text: str) -> None:
         """Record assistant text the operator already watched stream in."""

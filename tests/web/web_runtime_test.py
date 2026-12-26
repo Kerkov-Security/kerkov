@@ -209,7 +209,14 @@ async def test_web_delegate_uses_startup_routing_and_later_manual_selection(
             "agent_routing_large_model": "fake-large",
         }
     )
-    provider = _FakeProvider([LLMResponse(content="done", model="fake-model")])
+    report = ToolCall(
+        tool_name="report",
+        parameters={"status": "completed", "findings": "done"},
+        call_id="r1",
+    )
+    provider = _FakeProvider(
+        [LLMResponse(content="", model="fake-model", tool_calls=[report])]
+    )
     session = WebKerkovSession(WebEventBus(), config=config, provider=provider)
     await session.initialize()
     delegate = next(tool for tool in session.tools if isinstance(tool, SpawnAgentTool))

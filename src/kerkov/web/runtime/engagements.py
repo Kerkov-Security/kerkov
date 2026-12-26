@@ -8,7 +8,7 @@ import re
 import uuid
 import weakref
 from dataclasses import asdict
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Container
 
 from kerkov.context.history_fit import saved_history_fits
 from kerkov.core.conversation_engine import formatted_tool_result_success
@@ -23,8 +23,13 @@ from kerkov.core.session.modes import ModeType
 from kerkov.core.session.system_prompt import sync_mode_prompt
 from kerkov.core.session.verbosity_manager import Verbosity
 from kerkov.core.session.verbosity_prompts import apply_verbosity_to_system_prompt
-from kerkov.core.training.privacy import direct_pair
-from kerkov.core.training.review import FEEDBACK, ReviewError, run_action
+from kerkov.core.training.review import (
+    FEEDBACK,
+    ReviewError,
+    rateable_turns,
+    run_action,
+    usage_path,
+)
 from kerkov.models.basic_models import Message
 from kerkov.providers.replay import is_missing_tool_result, replay_tool_calls
 from kerkov.routing.measurement import load_token_snapshot
@@ -75,6 +80,7 @@ class WebEngagements:
         self.context_id = uuid.uuid4().hex
         self._claimed: str | None = None
         self._history_messages: list[Message] = []
+        self._rateable: Container[str | None] = ()
         self._tool_names: dict[int, str] = {}
 
     def _is_closed(self) -> bool:
@@ -102,6 +108,7 @@ class WebEngagements:
     def reset(self) -> None:
         self.release()
         self._history_messages = []
+        self._rateable = ()
         self._tool_names = {}
         self.context_id = uuid.uuid4().hex
 
@@ -355,6 +362,13 @@ class WebEngagements:
             restored = await asyncio.to_thread(
                 load_token_snapshot, store.store_dir, metadata.id
             )
+            try:
+                rateable = await asyncio.to_thread(
+                    rateable_turns, engagement.messages, usage_path(store, metadata.id)
+                )
+            except OSError:
+                # A readable conversation can still open without rating controls.
+                rateable = {}
             if self._is_closed():
                 return
             warning = await session._retire_engagement()
@@ -373,6 +387,7 @@ class WebEngagements:
             session.approval_mode_manager.set(approval)
             session.conversation_history = engagement.messages
             self._history_messages = list(session.conversation_history)
+            self._rateable = frozenset(rateable)
             self._tool_names = _tool_call_names(self._history_messages)
             session.token_tracker.restore(restored)
             session.compactor = None
@@ -427,6 +442,7 @@ class WebEngagements:
                 store_dir=session.engagement_store.store_dir,
                 max_context=max_context,
                 max_output=max_output,
+                continuation=session.continuation_manager.current,
             )
         except ProviderSelectionError as exc:
             raise EngagementRequestError(str(exc)) from None
@@ -460,7 +476,7 @@ class WebEngagements:
                 if name is not None:
                     row["tool_name"] = name
             if message.role == "assistant":
-                if cursor >= 2 and direct_pair(history[cursor - 2], message):
+                if message.turn_id in self._rateable:
                     row["turn_id"] = message.turn_id
                 html = render_markdown(text)
                 # Rendering can grow a bounded preview past a whole page; such a

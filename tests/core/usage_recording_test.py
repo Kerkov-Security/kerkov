@@ -17,6 +17,7 @@ from kerkov.core.conversation_engine import (
     WhitelistAutoApproval,
 )
 from kerkov.core.engagement.engagement_store import EngagementStore
+from kerkov.core.session.continuation import Continuation
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.providers.base_provider import FailureReason
 from kerkov.providers.codex import CodexAccessError
@@ -225,19 +226,19 @@ def test_recorded_usage_uses_canonical_provider_identity(label):
     asyncio.run(scenario())
 
 
-def test_retry_and_compaction_requests_are_counted_once_each():
+def test_completion_check_and_compaction_requests_are_counted_once_each():
 
     async def scenario():
         run = session(
             provider(
                 [
-                    response("I can do that if you want."),
+                    response("Next step: scan the host."),
                     response(),
                     response("summary"),
                 ]
             )
         )
-        run.retry_deferred_execution = True
+        run.continuation, run.check_completion = Continuation.AUTO, True
         run.token_tracker = TokenTracker()
         engine = ConversationEngine()
         await engine.run_loop(run)
@@ -258,11 +259,11 @@ def test_retry_and_compaction_requests_are_counted_once_each():
     asyncio.run(scenario())
 
 
-def test_retry_blocked_by_iteration_cap_is_not_completed():
+def test_announced_work_at_the_iteration_cap_is_not_completed():
 
     async def scenario():
-        run = session(provider([response("I can do that if you want.")]))
-        run.retry_deferred_execution = True
+        run = session(provider([response("Next step: scan the host.")]))
+        run.continuation, run.check_completion = Continuation.AUTO, True
         run.max_iterations = 1
         await ConversationEngine().run_loop(run)
         outcome = run.engagement_store.record_run_outcome.call_args.kwargs

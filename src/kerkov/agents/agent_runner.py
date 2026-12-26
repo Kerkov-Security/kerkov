@@ -47,12 +47,23 @@ from kerkov.core.run_workspace import (
     reset_current_workspace,
     set_current_workspace,
 )
-from kerkov.models.basic_models import Message, ToolCall
+from kerkov.models.basic_models import LLMResponse, Message, ToolCall
 from kerkov.models.reasoning_effort import ReasoningEffort
-from kerkov.providers.base_provider import BaseLLMProvider, provider_name
+from kerkov.providers.base_provider import (
+    BaseLLMProvider,
+    describe_provider_failure,
+    provider_name,
+)
 from kerkov.tools.base_tool import BaseTool, ToolResult
 
 logger = get_logger("AgentRunner")
+
+MISSING_REPORT_PROMPT = (
+    "[Automatic reminder from Kerkov] You stopped without calling `report`. If the "
+    "task is not finished and your tools can take the next step, take it now. "
+    "Otherwise call `report` with the status, everything you found and any next "
+    "steps: text outside `report` is not a finished result."
+)
 
 __all__ = ["AgentRunner", "AgentRunReport", "ReportStatus"]
 
@@ -60,6 +71,20 @@ __all__ = ["AgentRunner", "AgentRunReport", "ReportStatus"]
 def _truncate(text: str, limit: int = 80) -> str:
     text = text.replace("\n", " ").strip()
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _closing_text(history: List[Message]) -> str:
+    """Everything the agent wrote after its last tool result, oldest first.
+
+    The reply to the reminder may only say "done", so keep what came before it.
+    """
+    closing: List[str] = []
+    for message in reversed(history):
+        if message.role == "tool":
+            break
+        if message.role == "assistant" and message.content:
+            closing.append(message.content)
+    return "\n\n".join(reversed(closing))
 
 
 class AgentRunner:
@@ -197,7 +222,7 @@ class AgentRunner:
             engagement_id = self.engagement_store.start_engagement(
                 mode="agent",
                 model=self.provider.model,
-                verbosity="silent",
+                verbosity="quiet",
                 approval_mode="auto",
                 kind="agent",
                 parent_engagement_id=self.parent_engagement_id,
@@ -268,13 +293,21 @@ class AgentRunner:
             inbox=self.session.inbox if self.session is not None else None,
             stop_exempt_tools=frozenset({REPORT_TOOL_NAME}),
             transient_prompts=[],
+            missing_report_prompt=MISSING_REPORT_PROMPT,
             terminate_after_tool=capture_and_terminate,
             record_outcome=False,
         )
         self._loop_session = session
 
+        last_response: Optional[LLMResponse] = None
+        failure: Optional[Exception] = None
         try:
             last_response = await self.engine.run_loop(session)
+        except Exception as exc:
+            if session.unreported_reply is None:
+                raise
+            failure = exc
+            logger.warning(f"Agent report reminder failed ({type(exc).__name__})")
         finally:
             if workspace_token is not None:
                 reset_current_workspace(workspace_token)
@@ -283,6 +316,10 @@ class AgentRunner:
         # anything reconstructed from history.
         if not captured_report and self._was_stopped():
             report = self._build_stopped_report(engagement_id, history)
+        elif failure is not None and session.unreported_reply is not None:
+            report = self._build_unreported_reply_report(
+                session.unreported_reply, failure, engagement_id
+            )
         else:
             report = self._build_report(
                 captured_report, last_response, engagement_id, history
@@ -345,6 +382,23 @@ class AgentRunner:
             engagement_id=engagement_id,
         )
 
+    def _build_unreported_reply_report(
+        self, reply: str, failure: Exception, engagement_id: Optional[str]
+    ) -> AgentRunReport:
+        """The agent's prose, when the request for a proper report failed."""
+        detail = describe_provider_failure(failure, quote_provider=False)
+        return AgentRunReport(
+            status="partial",
+            findings=(
+                f"{reply}\n\nThe agent was asked for a final report, but that "
+                f"request failed: {detail or type(failure).__name__}"
+            ),
+            next_steps="",
+            agent_type=self.profile.name,
+            agent_run_id=self.agent_run_id,
+            engagement_id=engagement_id,
+        )
+
     def _build_initial_history(self) -> List[Message]:
         """Fresh history: the profile's system prompt + the task instruction.
 
@@ -382,8 +436,8 @@ class AgentRunner:
 
         Three paths:
         1. The agent called `report` → use the captured payload.
-        2. A direct text reply is partial if it hit the output limit,
-           otherwise completed.
+        2. A direct text reply, even after a reminder → partial: nothing says
+           the task was finished.
         3. Anything else (max_iterations, no last response) → `stuck`.
         """
         if captured:
@@ -402,8 +456,8 @@ class AgentRunner:
             and not last_response.tool_calls
         ):
             return AgentRunReport(
-                status="partial" if last_response.output_limit_reached else "completed",
-                findings=last_response.content,
+                status="partial",
+                findings=_closing_text(history) or last_response.content,
                 next_steps="",
                 agent_type=self.profile.name,
                 agent_run_id=self.agent_run_id,

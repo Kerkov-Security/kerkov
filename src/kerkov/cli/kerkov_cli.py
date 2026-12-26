@@ -88,6 +88,7 @@ from kerkov.core.session.approval_rules import (
     ApprovalRulesEngine,
     default_approvals_source,
 )
+from kerkov.core.session.continuation import Continuation
 from kerkov.core.session.modes import Mode, ModeType
 from kerkov.core.session.system_prompt import (
     build_system_prompt,
@@ -156,8 +157,7 @@ NON-INTERACTIVE EXECUTION MODE:
 class KerkovCLI(ProviderSetupExtension):
     """Interactive CLI for Kerkov."""
 
-    # A `--message` one-shot has no follow-up turn, so a plan-only answer gets
-    # one nudge to act; workflow turns also carry transient prompts but don't.
+    # A `--message` one-shot has no follow-up turn, so it never stops to check in.
     _non_interactive: bool = False
     _one_shot_status: int = 0
     # How the operator opens the agent list; front ends name their own key.
@@ -183,7 +183,7 @@ class KerkovCLI(ProviderSetupExtension):
         self.mode_manager = self.state.mode_manager
         self.verbosity_manager = self.state.verbosity_manager
         self.approval_mode_manager = self.state.approval_mode_manager
-        self.autonomy_manager = self.state.autonomy_manager
+        self.continuation_manager = self.state.continuation_manager
         self.reasoning_effort_manager = self.state.reasoning_effort_manager
         self.console = self._create_console()
         self.output_sink = self._create_output_sink()
@@ -500,6 +500,7 @@ class KerkovCLI(ProviderSetupExtension):
             self.config,
             max_context,
             max_output,
+            continuation=self._effective_continuation(),
             use_compaction_threshold=False,
         )
         if fit.budget > 0 and fit.fits(history):
@@ -797,14 +798,13 @@ class KerkovCLI(ProviderSetupExtension):
         self, inputs: List[str], *, show_welcome: bool = False
     ) -> int:
         """Process all inputs in order and return the run's exit status."""
-        if show_welcome:
-            self._display_welcome()
-
         self.tool_approval_helper.non_interactive_auto_approve = True
         self._non_interactive = True
         self._one_shot_status = 0
         self._transient_system_prompts.append(NON_INTERACTIVE_EXECUTION_PROMPT)
         try:
+            if show_welcome:
+                self._display_welcome()
             for raw_input in inputs:
                 user_message = InputParser.parse_for_message_type(raw_input)
                 await self._execute_user_message_safely(user_message)
@@ -875,17 +875,20 @@ class KerkovCLI(ProviderSetupExtension):
             )
             self.console.print()
 
+    def _effective_continuation(self, one_shot: bool = False) -> Continuation:
+        """What turns will use; `one_shot` is for before such a run has begun."""
+        return self.continuation_manager.effective(one_shot or self._non_interactive)
+
     def _display_welcome(self) -> None:
         """Display welcome message."""
         current_mode = self.mode_manager.current_mode
-        current_autonomy = self.autonomy_manager.current_level
         welcome_text = """
 # Kerkov
 
 Security-focused conversational AI assistant for penetration testing and security analysis.
 
-**Mode:** {mode_name} ({mode_desc}) · **Autonomy:** {autonomy_label}
-**Verbosity:** {verbosity} · **Approval:** {approval_mode}
+**Mode:** {mode_name} ({mode_desc})
+**Approval:** {approval_mode} · **Continuation:** {continuation} · **Verbosity:** {verbosity}
 **Model:** {model} · **Effort:** {effort}
 **Workspace:** {workspace}
 
@@ -893,11 +896,7 @@ Type `/help` for commands · `/q` to exit
         """.format(
             mode_name=current_mode.name,
             mode_desc=current_mode.description,
-            autonomy_label=(
-                f"Level {current_autonomy.value} ({current_autonomy.name.capitalize()})"
-                if current_autonomy is not None
-                else "Custom (verbosity and approval set independently)"
-            ),
+            continuation=self._effective_continuation().value.capitalize(),
             effort=self.reasoning_effort_manager.current.value,
             verbosity=self.verbosity_manager.current.value.capitalize(),
             approval_mode=self.approval_mode_manager.current.value.capitalize(),
@@ -1017,7 +1016,11 @@ Type `/help` for commands · `/q` to exit
         )
 
     async def restore_engagement(
-        self, engagement_id: str, *, clear_session_rules: bool = False
+        self,
+        engagement_id: str,
+        *,
+        clear_session_rules: bool = False,
+        one_shot: bool = False,
     ) -> Optional[Engangement]:
         """Restore CLI state from a saved engagement.
 
@@ -1056,7 +1059,7 @@ Type `/help` for commands · `/q` to exit
         self._sync_prompt(
             engagement.messages, self.mode_manager.get_mode(mode_type), verbosity
         )
-        await self._check_saved_history_fits(engagement)
+        await self._check_saved_history_fits(engagement, one_shot=one_shot)
         saved_usage = await asyncio.to_thread(
             load_token_snapshot, reader.store_dir, engagement_id
         )
@@ -1085,7 +1088,9 @@ Type `/help` for commands · `/q` to exit
 
         return engagement
 
-    async def _check_saved_history_fits(self, engagement: Engangement) -> None:
+    async def _check_saved_history_fits(
+        self, engagement: Engangement, *, one_shot: bool
+    ) -> None:
         """Refuse a saved history the current model cannot take.
 
         A resumed tracker has no usage, so compaction could never start and
@@ -1103,6 +1108,7 @@ Type `/help` for commands · `/q` to exit
             store_dir=self.engagement_store.store_dir,
             max_context=max_context,
             max_output=max_output,
+            continuation=self._effective_continuation(one_shot),
         )
         if not fits:
             raise EngagementRestoreError(
@@ -1181,6 +1187,9 @@ Type `/help` for commands · `/q` to exit
             context_only=True,
         )
 
+    def _has_running_agents(self) -> bool:
+        return bool(self.agent_supervisor.active())
+
     def interactive_approval(self) -> InteractiveApproval:
         """The operator's approval path under the current approval mode."""
         return InteractiveApproval(
@@ -1216,7 +1225,11 @@ Type `/help` for commands · `/q` to exit
                 *self.local_browser.prompts({tool.name for tool in self.tools}),
                 *transient_prompts,
             ],
-            retry_deferred_execution=self._non_interactive,
+            one_shot=self._non_interactive,
+            # Reports wake the prompt; a one-shot has none, so it must collect them.
+            awaiting_agents=(
+                None if self._non_interactive else self._has_running_agents
+            ),
             compaction_warning_shown=self._compaction_warning_shown,
             context_only=context_only,
         )

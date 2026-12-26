@@ -94,4 +94,4 @@ on a live engagement.
 - [Data handling](data-handling.md) — where Kerkov stores what it collects, and
   what leaves the machine.
 - [Approvals guide](../guides/approvals.md) — rule syntax and precedence.
-- [Modes and autonomy](../guides/modes-and-autonomy.md) — posture versus gating.
+- [Modes and behavior](../guides/modes-and-autonomy.md) — posture versus gating.

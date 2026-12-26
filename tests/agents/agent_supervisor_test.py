@@ -593,6 +593,50 @@ class DrainTest(unittest.TestCase):
         self.assertEqual(outcome.reports[0][1].status, "stuck")
         self.assertIn("boom", outcome.reports[0][1].findings)
 
+    def test_a_failed_report_reminder_delivers_the_prose_once(self):
+        provider = MagicMock()
+        provider.model = "test"
+        provider.complete = AsyncMock(
+            side_effect=[
+                LLMResponse(content="Port 80 is open.", model="test"),
+                TimeoutError("timed out"),
+            ]
+        )
+        provider.get_max_output_tokens = AsyncMock(return_value=2048)
+        provider.get_max_context_tokens = AsyncMock(return_value=100_000)
+        profile = AgentProfile(
+            name="recon", description="d", system_prompt="s", allowed_tools=["echo"]
+        )
+
+        async def scenario():
+            supervisor = _supervisor()
+            supervisor.spawn(
+                [
+                    AgentSpawnSpec(
+                        profile="recon",
+                        task="scan",
+                        build_runner=lambda session, workspace: AgentRunner(
+                            profile=profile,
+                            instruction="scan",
+                            provider=provider,
+                            tools=[],
+                            session=session,
+                            run_workspace=workspace,
+                        ),
+                    )
+                ],
+                parent_depth=0,
+            )
+            outcome = await supervisor.wait()
+            return outcome, supervisor.drain_finished_reports()
+
+        outcome, drained = _run(scenario())
+        [(session, report)] = outcome.reports
+        self.assertEqual(session.state, AgentState.DONE)
+        self.assertEqual(report.status, "partial")
+        self.assertIn("Port 80 is open.", report.findings)
+        self.assertEqual(drained, [])
+
 
 class CancelTest(unittest.TestCase):
     def test_cancelling_one_agent_leaves_its_siblings_running(self):

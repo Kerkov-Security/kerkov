@@ -13,37 +13,30 @@ from kerkov.models.basic_models import Message
 
 VERBOSITY_MARKER = "\n<!-- VERBOSITY -->\n"
 
+# Narration belongs beside a tool call: a response without one ends the turn.
 VERBOSITY_PROMPTS: dict[Verbosity, str] = {
-    Verbosity.GUIDED: """
-COMMUNICATION STYLE:
-- Before EVERY tool call, provide a detailed explanation of:
-  - What you are about to do and why
-  - What you expect the result to tell you
-  - How it fits into your overall approach
-- Explain each tool call individually, not as a batch.
-- After tool results, briefly interpret what you learned before proceeding.
-""",
-    Verbosity.STANDARD: """
-COMMUNICATION STYLE:
-- Before executing tools, provide a brief explanation of your approach and what
-  you plan to do.
-- When executing multiple tools, summarize the batch rather than explaining each
-  individually.
-- After completing a sequence of tool calls, summarize findings before moving on.
-""",
-    Verbosity.AGGRESSIVE: """
-COMMUNICATION STYLE:
-- Only explain your high-level intent when starting a new phase or multi-step sequence.
-- Do not explain individual tool calls.
-- Focus output on results and findings, not process.
-""",
-    Verbosity.SILENT: """
+    Verbosity.QUIET: """
 COMMUNICATION STYLE:
 - Execute tools without explanation. Focus entirely on results.
 - Only explain your methodology if the user explicitly asks.
 - Do NOT embed narration as `#` comments inside tool `command` strings or other
   tool parameters. Tool arguments must contain only what the tool will actually
   execute — no descriptive comments, no "what this does" annotations.
+""",
+    Verbosity.NORMAL: """
+COMMUNICATION STYLE:
+- When you start a new line of work, say briefly what you are doing in the same
+  response as the tool call. Do not explain each call in a batch.
+- Mention notable findings alongside your next tool call and save the full
+  summary for your final reply.
+""",
+    Verbosity.DETAILED: """
+COMMUNICATION STYLE:
+- With EVERY tool call, explain in the same response:
+  - What you are about to do and why
+  - What you expect the result to tell you
+  - How it fits into your overall approach
+- Start by interpreting what the previous result showed.
 """,
 }
 

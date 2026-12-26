@@ -1,9 +1,9 @@
 """
 Verbosity management for Kerkov.
 
-Controls only one thing: how much the LLM narrates its reasoning. This is
-the explanation-verbosity half of the old `AutonomyLevel`; approval gating
-lives in `approval_mode_manager.py`.
+Controls only one thing: how much the LLM narrates its reasoning. It never
+decides when a turn ends (`continuation.py`) or which calls ask first
+(`approval_mode_manager.py`).
 """
 
 from enum import Enum
@@ -17,31 +17,41 @@ logger = get_logger("VerbosityManager")
 class Verbosity(str, Enum):
     """How much the LLM narrates its reasoning."""
 
-    GUIDED = "guided"
-    STANDARD = "standard"
-    AGGRESSIVE = "aggressive"
-    SILENT = "silent"
+    QUIET = "quiet"
+    NORMAL = "normal"
+    DETAILED = "detailed"
 
+    @classmethod
+    def _missing_(cls, value: object) -> Optional["Verbosity"]:
+        """Read the names used before the levels were merged, e.g. on resume."""
+        name = _FORMER_NAMES.get(value) if isinstance(value, str) else None
+        return cls(name) if name else None
+
+
+_FORMER_NAMES = {
+    "guided": "detailed",
+    "standard": "normal",
+    "aggressive": "quiet",
+    "silent": "quiet",
+}
 
 VERBOSITY_DESCRIPTIONS: dict[Verbosity, str] = {
-    Verbosity.GUIDED: "Per-tool intent before each call; post-call interpretation",
-    Verbosity.STANDARD: "Batch-level intent before tool sequences; summary after",
-    Verbosity.AGGRESSIVE: "Phase-level explanations only; no per-call narration",
-    Verbosity.SILENT: "No narration; tools execute without explanation",
+    Verbosity.QUIET: "Results only; no narration while tools run",
+    Verbosity.NORMAL: "A short note when starting a new line of work",
+    Verbosity.DETAILED: "The reason for each call and what its result means",
 }
 
 VERBOSITY_COLORS: dict[Verbosity, str] = {
-    Verbosity.GUIDED: "blue",
-    Verbosity.STANDARD: "green",
-    Verbosity.AGGRESSIVE: "yellow",
-    Verbosity.SILENT: "red",
+    Verbosity.QUIET: "yellow",
+    Verbosity.NORMAL: "green",
+    Verbosity.DETAILED: "blue",
 }
 
 
 class VerbosityManager:
     """Manages how much the LLM narrates its reasoning."""
 
-    def __init__(self, initial: Verbosity = Verbosity.STANDARD):
+    def __init__(self, initial: Verbosity = Verbosity.NORMAL):
         self._current = initial
         logger.info(f"VerbosityManager initialized: {self._current.value}")
 

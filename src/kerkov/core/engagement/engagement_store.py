@@ -28,7 +28,7 @@ from kerkov.core.knowledge_base.engagement_kb import (
 )
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.private_files import prepare_private_data_dir
-from kerkov.core.session.autonomy_manager import AutonomyLevel, preset_for
+from kerkov.core.session.autonomy_presets import AutonomyLevel, preset_for
 from kerkov.core.training.review import forget_training
 from kerkov.models.basic_models import Message, TokenUsage
 from kerkov.models.reasoning_effort import ReasoningEffort
@@ -509,6 +509,7 @@ class EngagementStore:
         iterations: int,
         report_status: Optional[str] = None,
         failure_reason: Optional[str] = None,
+        turn_end: Optional[str] = None,
     ) -> None:
         """Record an agent result or one main-conversation turn's outcome."""
         self._append_usage_event(
@@ -519,6 +520,7 @@ class EngagementStore:
                 "failure_reason": failure_reason,
                 "elapsed_seconds": elapsed_seconds,
                 "iterations": iterations,
+                "turn_end": turn_end,
             }
         )
         self._turn_id = None

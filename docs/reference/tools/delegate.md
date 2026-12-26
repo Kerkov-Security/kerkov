@@ -156,8 +156,8 @@ Agent status is one of:
 
 | Status | Meaning |
 |---|---|
-| `completed` | It called `report` with `status="completed"`, or it stopped emitting tool calls and its closing text was taken as the findings. |
-| `partial` | It reported partial progress itself, or the operator stopped it with [`/agents stop`](../../guides/agents.md#stopping-one-agent) — whatever it had is still reported. Read `NEXT STEPS`. |
+| `completed` | It called `report` with `status="completed"`. |
+| `partial` | It reported partial progress itself, or the operator stopped it with [`/agents stop`](../../guides/agents.md#stopping-one-agent) — whatever it had is still reported. Read `NEXT STEPS`. An agent that stops in prose normally gets [one reminder](../../concepts/conversation-loop.md#when-a-turn-ends). Without a `report`, its closing text is returned as `partial`. |
 | `stuck` | It never reported: it exhausted [`AGENT_MAX_ITERATIONS`](../configuration.md#agents) or its profile's `max_iterations`, or it ended with no usable final response. Its last assistant text is reported in place of findings. |
 
 A `stuck` report is the one status that makes the collection **fail**: `agent_wait`

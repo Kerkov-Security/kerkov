@@ -9,7 +9,7 @@ Later stages add lifecycle intents (clear, switch_mode, restore, ...) here.
 
 from __future__ import annotations
 
-from typing import List, Optional, Sequence
+from typing import Callable, List, Optional, Sequence
 
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.core.cancellable_task import InterruptHandle
@@ -20,6 +20,7 @@ from kerkov.core.session.state import SessionState
 from kerkov.core.workflows.registry import engagement_workflow_prompts
 from kerkov.models.basic_models import Message
 from kerkov.tools.base_tool import BaseTool
+from kerkov.tools.end_turn_tool import offered_tools
 
 MAX_TURN_ITERATIONS = 100
 
@@ -43,24 +44,27 @@ class SessionKernel:
         compactor: Optional[ContextCompactor] = None,
         interrupt_ends_turn: bool = False,
         transient_prompts: Sequence[str] = (),
-        retry_deferred_execution: bool = False,
+        one_shot: bool = False,
+        awaiting_agents: Optional[Callable[[], bool]] = None,
         compaction_warning_shown: bool = False,
         context_only: bool = False,
     ) -> LoopSession:
         """Assemble a turn's `LoopSession`, filling config/provider from state.
 
         The engagement's active workflow (e.g. CTF) prepends its objective
-        overlay to `transient_prompts`, so every main turn carries it.
+        overlay to `transient_prompts`, so every main turn carries it. A
+        `one_shot` turn has no later turn to stop for, so it always continues.
         """
         state = self.state
         config = state.config
         provider = state.provider_manager.provider
         # Callers guard that a provider is initialized before starting a turn.
         assert provider is not None, "no provider initialized for this turn"
+        continuation = state.continuation_manager.effective(one_shot)
         return LoopSession(
             provider=provider,
             history=history,
-            tools=tools,
+            tools=offered_tools(tools, continuation),
             approval=approval,
             output=output,
             max_iterations=MAX_TURN_ITERATIONS,
@@ -82,7 +86,9 @@ class SessionKernel:
                 *engagement_workflow_prompts(state.engagement_store.workflow),
                 *transient_prompts,
             ],
-            retry_deferred_execution=retry_deferred_execution,
+            continuation=continuation,
+            check_completion=not context_only,
+            awaiting_agents=awaiting_agents,
             compaction_warning_shown=compaction_warning_shown,
             context_only=context_only,
         )

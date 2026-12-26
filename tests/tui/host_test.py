@@ -233,7 +233,15 @@ def _echo_turn(text: str = "hi", follow_up: str = "Done.") -> list[LLMResponse]:
                 ToolCall(tool_name="echo", parameters={"text": text}, call_id="c1")
             ],
         ),
-        LLMResponse(content=follow_up, model="m"),
+        LLMResponse(
+            content=follow_up,
+            model="m",
+            tool_calls=[
+                ToolCall(
+                    tool_name="end_turn", parameters={"status": "done"}, call_id="c2"
+                )
+            ],
+        ),
     ]
 
 

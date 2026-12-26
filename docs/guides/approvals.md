@@ -6,7 +6,7 @@ does with a call depends on two things: the **approval mode**, and the
 frictionless without relaxing your whole policy.
 
 Approval gating is independent of narration — see
-[Modes and autonomy](modes-and-autonomy.md) for the verbosity axis.
+[Modes and behavior](modes-and-autonomy.md) for continuation and verbosity.
 
 ## The four modes
 
@@ -17,7 +17,7 @@ Approval gating is independent of narration — see
 | **permissive** | applied | applied | auto-approved |
 | **yolo** | — | — | auto-approved (no prompts, rules skipped) |
 
-Set the mode with [`/approval`](../reference/slash-commands.md#modes-and-autonomy)
+Set the mode with [`/approval`](../reference/slash-commands.md#modes-and-behavior)
 or `--approval`; `/yolo` and `--yolo` are shorthand for toggling `yolo`:
 
 ```text

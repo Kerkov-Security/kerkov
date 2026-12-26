@@ -81,14 +81,16 @@ Two design choices matter at the architecture level:
   summaries, so a scan cannot flood the context window. This ties into the
   [knowledge base](knowledge-base.md) and [compaction](context-and-compaction.md).
 
-## Modes and the two autonomy axes
+## Modes and behavior settings
 
 A **mode** (`RED`, `PURPLE`, `BLUE`) is a security-team role that carries a
-system prompt and a posture. Independently, **autonomy** is a preset over two axes that can each be
-pinned on their own: narration **verbosity** and approval **gating**. Keeping them
-independent is deliberate — "how much it tells me" and "how much it asks me" are
-different questions. See [modes and autonomy](../guides/modes-and-autonomy.md) and
-[approvals](../guides/approvals.md).
+system prompt and a posture. Three settings beside it are independent of the mode
+and of each other: **approval** gating, **continuation** and narration
+**verbosity**. "How much it asks me", "when it stops" and "how much it tells me"
+are different questions. See
+[modes and behavior](../guides/modes-and-autonomy.md),
+[approvals](../guides/approvals.md) and
+[when a turn ends](conversation-loop.md#when-a-turn-ends).
 
 ## Memory that outlives the context window
 

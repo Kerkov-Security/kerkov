@@ -165,7 +165,7 @@ async def test_mode_switch_keeps_the_engagement(tmp_path: Path) -> None:
         assert saved.metadata.mode == "Blue"
         # The transcript is append-only, so resume has to rebuild this message.
         names = {tool.name for tool in session.tools}
-        sync_mode_prompt(saved.messages, BLUE_MODE, names, "", "", Verbosity.STANDARD)
+        sync_mode_prompt(saved.messages, BLUE_MODE, names, "", "", Verbosity.NORMAL)
         assert saved.messages[0].content.startswith(_blue_prompt(session))
     finally:
         session.close()

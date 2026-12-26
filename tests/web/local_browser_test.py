@@ -232,7 +232,15 @@ async def test_resume_is_measured_without_the_browser_it_disconnects(
 
     async def estimate(tools: list[Any]) -> int:
         fit = await measure_history_fit(
-            checked, tools, None, TokenTracker(), session.config, 100_000, 2048
+            checked,
+            tools,
+            None,
+            TokenTracker(),
+            session.config,
+            100_000,
+            2048,
+            continuation=session.continuation_manager.current,
+            ledger_active=session.config.kb_enabled,
         )
         return fit.estimate(checked)
 

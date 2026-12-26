@@ -5,6 +5,7 @@ import unittest
 from kerkov.cli.input_parser import InputParser, find_command
 from kerkov.cli.messages.approval_info_message import ApprovalInfoMessage
 from kerkov.cli.messages.autonomy_info_message import AutonomyInfoMessage
+from kerkov.cli.messages.continuation_message import ContinuationMessage
 from kerkov.cli.messages.credentials_message import CredentialsMessage
 from kerkov.cli.messages.general_message import GeneralMessage
 from kerkov.cli.messages.logout_message import LogoutMessage
@@ -61,6 +62,11 @@ class InputParserVerbosityTest(unittest.TestCase):
         result = InputParser.parse_for_message_type("/verbosity silent")
         self.assertIsInstance(result, SwitchVerbosityMessage)
         self.assertEqual(result.verbosity_str, "silent")
+
+    def test_continuation_command(self):
+        result = InputParser.parse_for_message_type("/continuation step")
+        self.assertIsInstance(result, ContinuationMessage)
+        self.assertEqual(result.argument, "step")
 
 
 class InputParserApprovalTest(unittest.TestCase):

@@ -139,7 +139,7 @@ async def test_stop_cancels_provider_work_and_next_turn_keeps_session(
     web = WebKerkovSession(WebEventBus(), config=config, provider=provider)
     await web.initialize()
     web.approval_mode_manager.set(ApprovalMode.STRICT)
-    web.verbosity_manager.set(Verbosity.GUIDED)
+    web.verbosity_manager.set(Verbosity.DETAILED)
     await web.handle_inventory_message(
         {
             "type": "inventory.save",
@@ -173,7 +173,7 @@ async def test_stop_cancels_provider_work_and_next_turn_keeps_session(
         assert web.knowledge_base is knowledge_base
         assert web.inventory.context_id == inventory_context
         assert web.approval_mode_manager.current == ApprovalMode.STRICT
-        assert web.verbosity_manager.current == Verbosity.GUIDED
+        assert web.verbosity_manager.current == Verbosity.DETAILED
         assert await web.findings_ledger.list(section=LedgerSection.ASSETS) == before
         assert not web._closed
         assert not web._lock.locked()

@@ -14,7 +14,8 @@ from kerkov.context.token_tracker import TokenTracker
 from kerkov.core.conversation_engine import format_tool_result
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.knowledge_base.models import LedgerSection
-from kerkov.models.basic_models import LLMResponse, Message, TokenUsage
+from kerkov.core.session.continuation import CONTINUATION_PROMPTS, Continuation
+from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.http_tool import _CookieSession
 from kerkov.web.runtime import engagements as engagement_runtime
@@ -112,6 +113,30 @@ async def test_direct_answer_feedback_persists_across_resume(session):
 
 
 @pytest.mark.asyncio
+async def test_unreadable_usage_restores_messages_without_ratings(session, monkeypatch):
+    await session.initialize()
+    session.provider.responses = [LLMResponse(content="Four", model="fake-model")]
+    await session.handle_user_message("What is two plus two?")
+    eid = session.engagement_store.engagement_id
+    usage = session.engagement_store.store_dir / "usage" / f"{eid}.jsonl"
+    assert usage.is_file()
+    await request(session, "new")
+    original_open = Path.open
+
+    def open_without_usage(path, *args, **kwargs):
+        if path == usage:
+            raise PermissionError("Usage unavailable")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_without_usage)
+    restored = await request(session, "resume", engagement_id=eid)
+    assert session.engagement_store.engagement_id == eid
+    rows = restored["messages"]
+    assert [row["content"] for row in rows[-2:]] == ["What is two plus two?", "Four"]
+    assert all("turn_id" not in row for row in rows)
+
+
+@pytest.mark.asyncio
 async def test_output_limit_preserves_usage_and_excludes_partial_reply_on_resume(
     session,
 ):
@@ -154,6 +179,112 @@ async def test_output_limit_preserves_usage_and_excludes_partial_reply_on_resume
     result = await request(session, "training", action="good", turn_id=partial.turn_id)
     assert "completed direct reply" in result["detail"]
     assert not (await request(session, "training", action="review"))["previews"]
+
+
+def _end_turn(text=""):
+    call = ToolCall(
+        tool_name="end_turn", parameters={"status": "done"}, call_id="call-end"
+    )
+    return LLMResponse(content=text, model="fake-model", tool_calls=[call])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "after_reply",
+    [
+        [_end_turn()],
+        [_end_turn("Port 80 is open.")],
+        [RuntimeError("503")],
+    ],
+    ids=["confirmed", "continued", "failed"],
+)
+async def test_every_rating_offered_after_a_completion_check_can_be_saved(
+    session, after_reply
+):
+    await session.initialize()
+    session.provider.responses = [
+        LLMResponse(content="I'll look at it now.", model="fake-model"),
+        *after_reply,
+        LLMResponse(content="Four", model="fake-model"),
+    ]
+    await session.handle_user_message("Is the port open?")
+    assert len(session.provider.requests) == 2
+    # An unchecked reply in the same conversation keeps its control.
+    await session.handle_user_message("What is two plus two?")
+    live = [
+        event["payload"]["turn_id"]
+        for event in session.bus.drain_nowait()
+        if event["type"] == "assistant.message" and "turn_id" in event["payload"]
+    ]
+    eid = session.engagement_store.engagement_id
+
+    for turn_id in live:
+        saved_rating = await request(
+            session, "training", action="good", turn_id=turn_id
+        )
+        assert "Saved for local review" in saved_rating["message"]
+    await request(session, "new")
+    restored = await request(session, "resume", engagement_id=eid)
+    offered = [row["turn_id"] for row in restored["messages"] if "turn_id" in row]
+    assert offered == live and len(live) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("continuation", list(Continuation))
+async def test_resume_counts_what_continuation_adds_to_a_request(
+    session, monkeypatch, continuation
+):
+    await session.initialize()
+    await session.handle_user_message("hello")
+    session.continuation_manager.set(continuation)
+    session.tools = []
+    current_id = session.engagement_store.engagement_id
+    current_history = session.conversation_history
+    _, ident = saved(session)
+    measured = []
+    original = engagement_runtime.saved_history_fits
+
+    async def record(engagement, **kwargs):
+        measured.append((engagement.messages, kwargs))
+        return False
+
+    monkeypatch.setattr(engagement_runtime, "saved_history_fits", record)
+    assert (
+        "too large" in (await request(session, "resume", engagement_id=ident))["detail"]
+    )
+    monkeypatch.setattr(engagement_runtime, "saved_history_fits", original)
+    [(messages, kwargs)] = measured
+    fit = await history_fit.measure_history_fit(
+        messages,
+        [],
+        None,
+        TokenTracker(),
+        session.config,
+        100_000,
+        1000,
+        continuation=continuation,
+        ledger_active=session.config.kb_enabled,
+    )
+    policy = CONTINUATION_PROMPTS[continuation]
+    needed = fit.estimate(messages)
+    without_policy = needed - len(policy.encode()) // 3
+    for window, fits in ((without_policy, False), (needed, True)):
+        monkeypatch.setattr(
+            session.provider,
+            "get_max_output_tokens",
+            AsyncMock(return_value=1000),
+        )
+        monkeypatch.setattr(
+            session.provider,
+            "get_max_context_tokens",
+            AsyncMock(return_value=1000 + window),
+        )
+        result = await request(session, "resume", engagement_id=ident)
+        assert ("messages" in result) is fits
+        if not fits:
+            assert "too large" in result["detail"]
+            assert session.engagement_store.engagement_id == current_id
+            assert session.conversation_history is current_history
 
 
 @pytest.mark.asyncio

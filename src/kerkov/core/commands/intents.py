@@ -14,6 +14,7 @@ class Intent(Enum):
     QUIT = "quit"
     MODE = "mode"
     AUTONOMY = "autonomy"
+    CONTINUATION = "continuation"
     VERBOSITY = "verbosity"
     APPROVAL = "approval"
     YOLO = "yolo"

@@ -6,10 +6,8 @@ tool-execution loop with operator approval.
 
 ## Working in this repository
 
-- Treat the implementation, `pyproject.toml`, and the CI workflows as the source
-  of truth for current behavior. This file, the design plans, and older docs can
-  describe work that is incomplete or has since changed. When they disagree with
-  the code, the code wins — and fix the stale text.
+- The implementation, `pyproject.toml` and CI workflows define current behavior.
+  Fix stale instructions, plans or docs when they disagree with the code.
 - Follow the requested scope. Extend the existing execution, approval,
   persistence, and proxy abstractions before adding parallel implementations.
 - Preserve unrelated local changes and keep formatting limited to files you edit.
@@ -43,17 +41,14 @@ repeating comments.
 
 `tests/` mirrors `src/kerkov/`. Paths below are relative to `src/kerkov/`.
 
-- Interfaces live in `cli/`, `tui/` and `web/`. See `core/conversation_engine.py`
-  for the loop, `core/commands/` for the registry and `core/session/` for modes.
-- `providers/` holds `openai_compatible.py`, the factory in `__init__.py` and
-  `provider_manager.py`. `tools/tool_suite.py` registers tools.
-- `agents/` manages delegation. `routing/` tracks model policy and costs.
-  `context/` and `models/` cover compaction and messages.
-- `core/` owns config, credentials, paths, logs, Docker and approvals. Within it,
-  see `engagement/` for transcripts, `knowledge_base/` for the ledger, `process/`
-  for PTYs, `compliance/` for Cinc, `automation/` for Ansible, `labs.py` and
-  `lab_*.py` for Proving Ground, and `proxy/`, `intel/`, `websearch/` and
-  `browser/` for integrations.
+- `cli/`, `tui/` and `web/` share `core/conversation_engine.py`, `core/commands/`
+  and `core/session/`. See `providers/__init__.py` and `tools/tool_suite.py`
+  for registration.
+- `agents/` handles delegation, `routing/` model policy and costs, `context/`
+  compaction and `models/` messages.
+- In `core/`, see `engagement/` for transcripts, `knowledge_base/` for the ledger,
+  `process/` for PTYs, `compliance/` for Cinc, `automation/` for Ansible and
+  `lab*.py` for Proving Ground.
 
 At the root, `config/` complements `src/kerkov/config/`. `skills/` and `agents/`
 hold skills and profiles. `image/` and `compose.yaml` define the local stack.
@@ -289,9 +284,7 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   conversations only, and `/resume <agent-engagement-id>` opens that run
   **read-only** — an agent engagement's `mode="agent"` is not a `ModeType`, and
   continuing one would detach it from the `report` its parent awaits.
-- See `docs/concepts/agent-subsystem.md` for lifecycle, attach/stop and
-  operator-input mechanism, and `docs/reference/tools/delegate.md` for the tool
-  surface.
+- See `docs/concepts/agent-subsystem.md` and `docs/reference/tools/delegate.md`.
 
 ## Modes, commands and approvals
 
@@ -302,9 +295,11 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   `--mode` selects the CLI unless `--interface tui` is explicit. Web uses `/mode`.
   Both reject `recon`, `audit`, `offensive` and `ctf`. Restoring those names must
   raise `EngagementRestoreError`.
-- Verbosity and approval mode are independent axes (`core/session/`).
-  `/autonomy` and `AUTONOMY_LEVEL` apply legacy presets to both. Level 4 and
-  approval mode `yolo` are available without an additional opt-in setting.
+- Verbosity, approval mode and continuation are independent (`core/session/`).
+  `autonomy_presets.py` maps retired autonomy levels onto the first two.
+- `continuation=auto` questions an unmarked stop (`core/turn_completion.py`), never
+  after a denial or interrupt, in compliance or while agents run. Strip `end_turn`
+  before persistence. See `docs/concepts/conversation-loop.md`.
 - Approval is rules-based — there is **no** per-tool `NONE/OPTIONAL/REQUIRED`
   enum. Rules match first-wins in tier order: workspace (per-engagement),
   session (approved interactively this run), then file rules (user-level before
@@ -451,8 +446,8 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   pass (level-2s among themselves) is not optional: summaries are excluded from
   every compactable range, so without it level-2s accumulate until the threshold
   is crossed with nothing left to compact.
-- `docs/concepts/context-and-compaction.md` and
-  `docs/concepts/knowledge-base.md` have the full mechanism.
+- See `docs/concepts/context-and-compaction.md` and
+  `docs/concepts/knowledge-base.md`.
 
 ## Development and verification
 
