@@ -54,6 +54,9 @@ again.
 and leave your tabs open. Connecting and disconnecting change the tool list, so the next request
 rebuilds the provider's prompt cache; avoid switching often.
 
+If the server stops by itself, Kerkov tells you at your next message and withdraws
+the tools. Run `/browser local` to connect again.
+
 Kerkov never sets up the extension's token, which would skip the approval page.
 A one-shot `--message` run cannot connect. `MCP_ENABLED=false` turns the feature
 off.
