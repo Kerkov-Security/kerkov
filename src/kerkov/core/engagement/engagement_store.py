@@ -614,26 +614,40 @@ class EngagementStore:
         )
         self._turn_id = None
 
-    def override_engagement_messages(self, update_messages: List[Message]) -> None:
+    def _rewrite_metadata(self, path: Path) -> dict[str, Any]:
+        """Refuse to drop messages saved by another writer since selection."""
+        count = 0
+
+        def count_message(_: Message) -> None:
+            nonlocal count
+            count += 1
+
+        metadata = _scan_transcript(path, count_message)
+        if (
+            _parse_metadata(metadata).id != self._recorded_id
+            or count != self._message_count
+        ):
+            raise ValueError("The selected conversation has changed.")
+        return metadata
+
+    def override_engagement_messages(
+        self, update_messages: List[Message], *, title: str = ""
+    ) -> None:
         """Replace all stored messages in the current engagement with the given list.
 
         Folds appended settings into a new metadata header and rewrites all
         message lines. Used after context compaction when the in-memory history
-        has been collapsed into a summary and should be re-persisted.
+        has been collapsed into a summary and should be re-persisted. A failed
+        rewrite of a selected transcript must raise so callers keep live history.
         """
         if not self._engagement_id:
             return
 
         path = self._engagement_path(self._engagement_id)
-        if not path.exists():
-            logger.warning(f"Engagement file not found: {self._engagement_id}")
-            return
-
-        try:
-            metadata = _scan_transcript(path)
-        except ValueError as exc:
-            logger.warning(f"Not rewriting {self._engagement_id}: {exc}")
-            return
+        revision = _transcript_revision(path)
+        metadata = self._rewrite_metadata(path)
+        if title and not metadata.get("summary", "").strip():
+            metadata["summary"] = title
         now = datetime.now(timezone.utc).isoformat()
         metadata["updated_at"] = now
 
@@ -653,6 +667,8 @@ class EngagementStore:
             ) as stream:
                 temporary = Path(stream.name)
                 stream.write("\n".join(new_lines) + "\n")
+            if _transcript_revision(path) != revision:
+                raise ValueError("The saved conversation changed during the rewrite.")
             os.replace(temporary, path)
         finally:
             if temporary is not None:
@@ -661,6 +677,7 @@ class EngagementStore:
         for message in update_messages:
             if not message.timestamp:
                 message.timestamp = now
+        self._summary = metadata.get("summary", "")
         self._message_count = len(update_messages)
         logger.info(
             f"Overrode engagement {self._engagement_id} with {self._message_count} messages"

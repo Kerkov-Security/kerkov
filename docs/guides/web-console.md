@@ -536,9 +536,10 @@ the current provider and model active; use **Retry** to reload a failed catalog.
 When history is too large for a smaller model, the current provider summarizes
 older messages before the switch is applied. This can use model tokens and has
 a separate three-minute timeout. Errors identify when the current provider
-cannot summarize the history. If the
-remaining history cannot fit, the switch is rejected and the original history
-stays active. Tool exchanges are translated for the selected provider.
+cannot summarize the history. If the shorter history still cannot fit or
+Kerkov cannot save it, the current model and original history stay active.
+Usage still includes the work spent on the summary.
+Tool exchanges are translated for the selected provider.
 Use **Refresh** beside Model to reload the catalog. For **Custom**, the
 picker keeps your active model selected even if the server omits it from
 the list. If you set up a different endpoint, the picker suggests the model

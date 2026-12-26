@@ -96,6 +96,61 @@ async def test_smaller_model_compacts_with_old_provider_before_first_completion(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["missing", "empty", "locked"])
+async def test_failed_history_save_preserves_model_and_allows_retry(
+    session, candidate, monkeypatch, failure
+):
+    long_history(session)
+    old = session.provider
+    old.context_limit = 200_000
+    await session._ensure_compactor()
+    history = list(session.conversation_history)
+    store = session.engagement_store
+    path = store.store_dir / f"{store.engagement_id}.jsonl"
+    original = path.read_bytes()
+    summary = AsyncMock(
+        return_value=LLMResponse(
+            content="Short summary",
+            model=old.model,
+            usage=TokenUsage(prompt_tokens=100, completion_tokens=10),
+        )
+    )
+    monkeypatch.setattr(old, "complete", summary)
+    with monkeypatch.context() as change:
+        if failure == "missing":
+            path.unlink()
+        elif failure == "empty":
+            path.write_bytes(b"")
+        else:
+            change.setattr(
+                "kerkov.core.engagement.engagement_store.os.replace",
+                Mock(side_effect=PermissionError("private path")),
+            )
+        event, usage = await _switch(session)
+
+    assert event["type"] == "provider.selection_error"
+    assert "save" in event["payload"]["detail"]
+    assert "private path" not in str(event)
+    assert session.provider is old
+    assert session.conversation_history == history
+    assert not session.providers.switching
+    assert usage == [
+        {"context_tokens": 80_000, "session_tokens": 80_330, "complete": True}
+    ]
+    if failure == "missing":
+        assert not path.exists()
+    else:
+        assert path.read_bytes() == (b"" if failure == "empty" else original)
+
+    path.write_bytes(original)
+    event, _ = await _switch(session)
+    assert event["type"] == "provider.changed"
+    assert session.provider is candidate
+    assert session.token_tracker.cumulative_tokens == 80_660
+    assert b"Short summary" in path.read_bytes()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "failure",
     ["error", "empty", "truncated", "thinking_only", "too_large", "uncompactable"],
