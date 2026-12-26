@@ -151,6 +151,50 @@ def test_correction_preview_approval_and_export_are_local(dashboard, width):
     expect(page.locator("#message-stream")).not_to_contain_text(answer)
 
 
+@pytest.mark.parametrize("action", ["revoke", "correct"])
+def test_export_removal_notice_survives_automatic_review(dashboard, action):
+    page = dashboard
+    _connected_turn(page)
+    dialog = page.locator("#training-dialog")
+    status = dialog.get_by_role("status")
+    kept = {
+        "prompt": "How many days in a week?",
+        "answer": "Seven.",
+        "approved": True,
+        "code": "abcd1234abcd",
+    }
+    if action == "revoke":
+        page.get_by_role("button", name="Review training examples").click()
+        other = {
+            **kept,
+            "prompt": "Two plus two?",
+            "answer": "Four.",
+            "code": "1234abcd1234",
+        }
+        _reply(page, "review", previews=[other, kept], approved_count=2)
+        dialog.get_by_role("button", name="Revoke approval").first.click()
+    else:
+        page.get_by_role("button", name="Correct answer").click()
+        dialog.get_by_label("Corrected answer").fill("Four boxes.")
+        dialog.get_by_role("button", name="Save for review").click()
+
+    notice = "The old export was removed. Export remaining approvals again."
+    _reply(page, action, message=notice)
+    assert notice in status.inner_text()
+    _reply(
+        page,
+        "review",
+        message="Check both messages.",
+        previews=[kept],
+        approved_count=1,
+    )
+    expect(status).to_contain_text(notice)
+    expect(status).to_contain_text("Check both messages.")
+    dialog.get_by_role("button", name="Export approved JSONL").click()
+    _reply(page, "export", message="Wrote one example.")
+    expect(status).to_have_text("Wrote one example.")
+
+
 def test_switching_context_dismisses_unsubmitted_correction(dashboard):
     page = dashboard
     _connected_turn(page)

@@ -91,39 +91,41 @@ class TrainingReview {
     if (!this.dialog.open) this.dialog.showModal();
   }
 
-  review(page = 1) {
+  review(page = 1, actionMessage = '') {
     this.open();
-    this.request('review', String(page));
+    this.request('review', String(page), '', this.status, actionMessage);
   }
 
-  request(action, value = '', turnId = '', notice = this.status) {
+  request(action, value = '', turnId = '', notice = this.status, actionMessage = '') {
     if (this.disabled || this.pending) return;
+    // An automatic refresh can follow a change that removed the existing export.
+    const showNotice = (text) => {
+      notice.textContent = [actionMessage, text].filter(Boolean).join(' ');
+    };
     const id = this.panel.request('training', { action, value, turn_id: turnId });
     if (!id) {
-      notice.textContent = 'Disconnected. Reload to reconnect.';
+      showNotice('Disconnected. Reload to reconnect.');
       return;
     }
-    notice.textContent = 'Working…';
-    this.pending = { id, action, notice, context: this.panel.contextId };
+    showNotice('Working…');
+    this.pending = { id, action, notice, showNotice, context: this.panel.contextId };
     this.sync();
   }
 
   receive(payload) {
     if (!this.pending || this.pending.id !== payload.request_id) return;
-    const { action, notice, context } = this.pending;
+    const { action, notice, showNotice, context } = this.pending;
     this.pending = null;
     this.sync();
     if (context !== this.panel.contextId || (payload.context_id && context !== payload.context_id)) return;
     if (notice === this.status && !this.dialog.open) return;
-    notice.textContent = payload.detail || payload.message;
-    if (payload.detail) return;
-    if (action === 'correct') {
-      this.review(payload.page);
-    } else if (action === 'approve' || action === 'revoke') {
-      this.review(action === 'revoke' ? 1 : this.page);
-    } else if (action === 'review') {
-      this.render(payload);
+    if (!payload.detail && ['correct', 'approve', 'revoke'].includes(action)) {
+      const page = action === 'correct' ? payload.page : action === 'revoke' ? 1 : this.page;
+      this.review(page, payload.message);
+      return;
     }
+    showNotice(payload.detail || payload.message);
+    if (!payload.detail && action === 'review') this.render(payload);
   }
 
   render({ previews, page, pages, approved_count }) {
