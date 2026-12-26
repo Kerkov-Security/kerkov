@@ -7,8 +7,8 @@ execute, and so on. The plan §4 ("the one security rule") forbids
 widening these sets at spawn time.
 
 Tool names match the values registered in `src/kerkov/tools/*.py`:
-- `read`, `write`, `http`, `exec`, `process`, `container_lifecycle`,
-  `sast_scan`, `skill_lookup`, `recall`, `ledger`, `zap`.
+- `read`, `write`, `http`, `read_url`, `cve_lookup`, `exec`, `process`,
+  `container_lifecycle`, `sast_scan`, `skill_lookup`, `recall`, `ledger`, `zap`.
 """
 
 from typing import Dict, List
@@ -134,6 +134,8 @@ BUILTIN_PROFILES: Dict[str, AgentProfile] = {
         allowed_tools=[
             "read",
             "http",
+            "read_url",
+            "cve_lookup",
             "exec",
             "process",
             "sbom_generate",
@@ -172,6 +174,8 @@ BUILTIN_PROFILES: Dict[str, AgentProfile] = {
         allowed_tools=[
             "read",
             "http",
+            "read_url",
+            "cve_lookup",
             "exec",
             "process",
             "skill_lookup",

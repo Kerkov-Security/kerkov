@@ -212,6 +212,30 @@ class ValidationTest(unittest.TestCase):
         self.assertIn("not permitted", err)
         self.assertIn("exec", err)
 
+    def test_research_tools_may_be_requested_but_not_web_search(self):
+        research = ["read_url", "cve_lookup"]
+        tool, _ = _make_tool(
+            provider=MagicMock(),
+            master_tools=[_NoopTool(name) for name in (*research, "web_search")],
+        )
+
+        def validate(allowed_tools):
+            return tool.validate_params(
+                SpawnAgentParams(
+                    tasks=[
+                        {
+                            "agent_type": "general",
+                            "instruction": "research recent CVEs",
+                            "success_criteria": "",
+                            "allowed_tools": allowed_tools,
+                        }
+                    ]
+                )
+            )
+
+        self.assertIsNone(validate(research))
+        self.assertIn("web_search", validate([*research, "web_search"]))
+
     def test_report_may_be_named_in_allowed_tools(self):
         """It is the tool an agent must call to finish, and no profile lists it."""
         tool, _ = _make_tool(provider=MagicMock(), master_tools=[_NoopTool("read")])
