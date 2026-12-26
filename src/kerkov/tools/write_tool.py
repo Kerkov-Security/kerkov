@@ -1,4 +1,10 @@
+import asyncio
+import os
+import secrets
+import stat
+from contextlib import suppress
 from pathlib import Path
+from threading import Event
 from typing import Any, Dict, Optional
 
 from pydantic import Field
@@ -6,6 +12,51 @@ from pydantic import Field
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.run_workspace import get_current_workspace, resolve_file_path
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
+
+
+def _overwrite(path: Path, content: str, cancelled: Event) -> int:
+    """Publish the complete replacement and return its size in bytes."""
+    try:
+        current = path.stat()
+    except FileNotFoundError:
+        current = None
+    if current is not None:
+        if not stat.S_ISREG(current.st_mode):
+            raise OSError(f"Not a regular file: {path}")
+        # Replacing a directory entry alone wouldn't check write access to the file.
+        os.close(os.open(path, os.O_WRONLY))
+
+    temporary = path.with_name(f".kerkov-write-{secrets.token_hex(12)}")
+    fd = os.open(
+        temporary,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+        0o600 if current is not None else 0o666,
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            fd = -1
+            stream.write(content)
+            stream.flush()
+            staged = os.fstat(stream.fileno())
+            if current is not None and os.name != "nt":
+                if (staged.st_uid, staged.st_gid) != (current.st_uid, current.st_gid):
+                    try:
+                        os.fchown(stream.fileno(), current.st_uid, current.st_gid)
+                    except PermissionError as exc:
+                        raise OSError(
+                            f"Cannot preserve owner and group of {path}. "
+                            "The original file is unchanged."
+                        ) from exc
+                os.fchmod(stream.fileno(), current.st_mode & 0o777)
+        if cancelled.is_set():
+            raise asyncio.CancelledError
+        os.replace(temporary, path)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        temporary.unlink(missing_ok=True)
+        raise
+    return staged.st_size
 
 
 class WriteToolParams(ToolParams):
@@ -67,17 +118,38 @@ class WriteTool(BaseTool):
                 ),
             )
 
+        cancelled = Event()
+        worker = asyncio.create_task(
+            asyncio.to_thread(self._write, toolParams, cancelled)
+        )
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # A thread cannot be interrupted. Settle it before the caller switches
+            # workspace, even if another cancellation arrives during cleanup.
+            cancelled.set()
+            while not worker.done():
+                with suppress(asyncio.CancelledError):
+                    await asyncio.shield(worker)
+            raise
+
+    def _write(self, toolParams: WriteToolParams, cancelled: Event) -> ToolResult:
         try:
             file_path = toolParams.file_path
             path = self._resolve_write_path(file_path)
-
+            if cancelled.is_set():
+                raise asyncio.CancelledError
             path.parent.mkdir(parents=True, exist_ok=True)
 
             mode = "a" if toolParams.append else "w"
-            with open(path, mode, encoding="utf-8") as f:
-                f.write(toolParams.content)
-
-            file_size = path.stat().st_size
+            if toolParams.append:
+                with open(path, "a", encoding="utf-8") as f:
+                    if cancelled.is_set():
+                        raise asyncio.CancelledError
+                    f.write(toolParams.content)
+                file_size = path.stat().st_size
+            else:
+                file_size = _overwrite(path, toolParams.content, cancelled)
 
             workspace = get_current_workspace()
             action = "appended to" if toolParams.append else "written to"

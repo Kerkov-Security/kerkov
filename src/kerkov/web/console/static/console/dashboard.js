@@ -921,6 +921,7 @@ function setMode(modeId, modeName) {
   modeSelect.value = modeId;
   const name = modeName || modeSelect.selectedOptions[0]?.textContent || modeId;
   document.querySelector("#mode-name").textContent = name;
+  if (welcomeShowing()) welcomeState.querySelector("#welcome-mode").textContent = name;
   workspaceTitle.textContent = `${name} Workspace`;
 }
 
@@ -1449,10 +1450,7 @@ function handleSocketEvent(data) {
     setWorkflow(payload.workflow);
     syncControls();
     setMode(payload.to, payload.name);
-    if (welcomeShowing() && pendingSubmission?.preserveWelcome) {
-      welcomeState.querySelector(".welcome-description").textContent = `Now in ${payload.name} mode.`;
-      return;
-    }
+    if (welcomeShowing() && pendingSubmission?.preserveWelcome) return;
     const stopped = payload.stopped_agents || [];
     const ended = [
       payload.ended_workflow ? `${payload.ended_workflow} objective stopped.` : "",

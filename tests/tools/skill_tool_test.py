@@ -331,6 +331,25 @@ class SkillToolSearchTest(unittest.TestCase):
         assert result.success is True
         assert "second-skill" in result.output
 
+    def test_list_names_a_shadowed_skill_without_counting_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            primary = os.path.join(tmp, "main")
+            external = os.path.join(tmp, "installed")
+            _create_skill_dir(primary, "second", SECOND_SKILL_MD)
+            _create_skill_dir(external, "second", SECOND_SKILL_MD)
+            mgr = SkillManager(skills_dir=primary, extra_dirs=[external])
+            (collision,) = mgr.collisions()
+
+            result = asyncio.run(SkillTool(mgr).run(SkillToolParams(action="list")))
+
+            shadowed = [
+                line for line in result.output.splitlines() if "Shadowed:" in line
+            ]
+            assert len(shadowed) == 1
+            assert collision.shadowed_path in shadowed[0]
+            assert collision.selected_path in shadowed[0]
+            assert result.metadata["count"] == 1
+
     def test_search_by_extended_metadata_via_query(self):
         tool = _build_tool_with_skills(("test-skill", VALID_SKILL_MD))
         params = SkillToolParams(action="search", query="CVE-2024-9999")

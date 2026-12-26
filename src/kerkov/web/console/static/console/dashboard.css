@@ -551,6 +551,14 @@ p, h1, h2 {
   text-align: left;
 }
 
+.welcome-actions small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
 .welcome-actions button:hover {
   border-color: var(--accent);
   background: var(--accent-tint);

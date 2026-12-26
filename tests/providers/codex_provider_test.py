@@ -505,6 +505,44 @@ class CodexProviderTest(unittest.TestCase):
         self.assertIsNotNone(usage)
         self.assertEqual(usage.total_tokens, 0)
 
+    def test_invalid_cache_counter_keeps_the_completed_reply_and_usage(self):
+        usage = {
+            "input_tokens": 18,
+            "output_tokens": 4,
+            "total_tokens": 22,
+            "input_tokens_details": {"cached_tokens": "n/a"},
+        }
+        response = self._complete_with_events(
+            [
+                {"type": "response.output_text.delta", "delta": "Hello"},
+                {
+                    "type": "response.completed",
+                    "response": {"output": [], "usage": usage},
+                },
+            ]
+        )
+        self.assertEqual(response.content, "Hello")
+        self.assertEqual(response.usage.total_tokens, 22)
+        self.assertEqual(response.usage.prompt_tokens, 18)
+        self.assertEqual(response.usage.completion_tokens, 4)
+        self.assertFalse(response.usage.cache_reported)
+
+    def test_malformed_components_cannot_turn_a_partial_sum_into_a_total(self):
+        for invalid in ("n/a", -2, True, 1.5, {}, float("inf")):
+            with self.subTest(invalid=invalid):
+                counts = {"input_tokens": invalid, "output_tokens": 4}
+                self.assertIsNone(self._provider()._extract_usage({"usage": counts}))
+                counts["total_tokens"] = 22
+                usage = self._provider()._extract_usage({"usage": counts})
+                self.assertEqual(usage.total_tokens, 22)
+                self.assertEqual(usage.completion_tokens, 4)
+
+    def test_valid_components_can_replace_a_malformed_total(self):
+        usage = self._provider()._extract_usage(
+            {"usage": {"input_tokens": "18", "output_tokens": 4, "total_tokens": "?"}}
+        )
+        self.assertEqual(usage.total_tokens, 22)
+
     def test_malformed_terminal_arguments_replace_empty_placeholder(self):
         cases = {
             '{"command":"p': "arguments were not valid JSON",

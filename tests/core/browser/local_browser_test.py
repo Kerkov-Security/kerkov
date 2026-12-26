@@ -162,6 +162,28 @@ def test_a_refused_connection_stops_the_server_and_can_be_retried(
     asyncio.run(scenario())
 
 
+def test_no_supported_tools_closes_the_server_before_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _FakeClient()
+    browser = _browser(tmp_path, client)
+
+    async def scenario() -> None:
+        with monkeypatch.context() as patch:
+            patch.setattr(__name__ + "._NAMES", ("browser_evaluate",))
+            with pytest.raises(LocalBrowserError, match="no supported browser tools"):
+                await browser.connect()
+        assert not client.open and not client.calls
+        assert browser.status() == module.LocalBrowserStatus(
+            connected=False, detail="off"
+        )
+        assert not await browser.disconnect()
+        assert (await browser.connect()).connected
+        await browser.disconnect()
+
+    asyncio.run(scenario())
+
+
 def test_cancelling_the_wait_for_approval_stops_the_server(tmp_path: Path) -> None:
     client = _FakeClient()
 

@@ -33,6 +33,7 @@ from kerkov.providers.model_catalog import (
 )
 from kerkov.providers.openai_stream import content_to_text, reconstruct_openai_stream
 from kerkov.providers.tool_arguments import parse_tool_arguments
+from kerkov.providers.usage import parse_token_usage
 
 if TYPE_CHECKING:
     from kerkov.tools.base_tool import BaseTool
@@ -42,18 +43,6 @@ MODEL_LIST_TIMEOUT_SECONDS = 10
 # Statuses that mean "no usable `/models` here", not "the endpoint is broken".
 # 403 is included because a key scoped to inference may not read the catalog.
 CATALOG_MISSING_STATUSES = frozenset({403, 404, 405, 501})
-
-
-def _token_count(value: object) -> Optional[int]:
-    """Accept whole, non-negative counts without guessing or rounding."""
-    if isinstance(value, str) and value.strip().isdecimal():
-        try:
-            return int(value)
-        except ValueError:
-            return None
-    if isinstance(value, float) and value.is_integer():
-        value = int(value)
-    return value if type(value) is int and value >= 0 else None
 
 
 class OpenAICompatibleProvider(BaseLLMProvider):
@@ -432,31 +421,15 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         """Keep usable counters even if the endpoint omits or mangles the rest."""
         if not isinstance(usage_data, dict):
             return None
-        prompt = _token_count(usage_data.get("prompt_tokens"))
-        completion = _token_count(usage_data.get("completion_tokens"))
-        total = _token_count(usage_data.get("total_tokens"))
-        if prompt is None and completion is None and total is None:
-            return None
-        # A malformed component must not turn a partial sum into a billable total.
-        if total is None and (
-            (prompt is None and usage_data.get("prompt_tokens") is not None)
-            or (completion is None and usage_data.get("completion_tokens") is not None)
-        ):
-            return None
         details = usage_data.get("prompt_tokens_details")
-        cache_read = _token_count(self._cache_read_tokens(usage_data))
-        cache_write = (
-            _token_count(details.get("cache_write_tokens"))
-            if isinstance(details, dict)
-            else None
-        )
-        return TokenUsage(
-            prompt_tokens=prompt or 0,
-            completion_tokens=completion or 0,
-            total_tokens=total or (prompt or 0) + (completion or 0),
-            cache_read_tokens=cache_read or 0,
-            cache_creation_tokens=cache_write or 0,
-            cache_reported=cache_read is not None,
+        return parse_token_usage(
+            prompt=usage_data.get("prompt_tokens"),
+            completion=usage_data.get("completion_tokens"),
+            total=usage_data.get("total_tokens"),
+            cache_read=self._cache_read_tokens(usage_data),
+            cache_creation=(
+                details.get("cache_write_tokens") if isinstance(details, dict) else None
+            ),
         )
 
     def _cache_read_tokens(self, usage_data: Dict[str, Any]) -> Any:

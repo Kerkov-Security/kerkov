@@ -59,6 +59,19 @@ Writes content to a file, creating parent directories as needed. `content` must
 be non-empty — writing an empty or whitespace-only string is rejected as a
 probable mistake, so truncating a file is `exec`'s job.
 
+For an overwrite, Kerkov writes a temporary file in the destination directory
+and replaces the requested file only after the write succeeds. This requires
+write access to the directory and the existing file. On POSIX, the write
+fails if the replacement cannot retain the owner, group and ordinary
+permission bits. Kerkov does not copy extended attributes or access control
+lists. Other hard links keep the old contents. Appending still writes
+directly to the file.
+
+File operations run off the main event loop. If you stop a write, Kerkov
+waits for the file operation to finish cleaning up. A stop before the final
+replacement discards the staged file. An append or replacement already in
+progress can still take effect.
+
 ### Parameters
 
 | Parameter | Type | Default | Description |

@@ -712,8 +712,9 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "computer. `/browser local` opens the extension's page, where you "
                 "choose the tabs to share. Kerkov can use only those tabs and ones "
                 "it opens, but the connection can read cookies for every site in "
-                "the profile, so a separate browser profile is safer. Every action "
-                "prompts until you save an approval for it. Agents never get these "
+                "the profile, so a separate browser profile is safer. In normal mode, "
+                "unmatched actions prompt for approval. Permissive and yolo modes "
+                "can skip prompts. Agents never get these "
                 "tools. `/browser off`, `/clear`, `/resume` and quitting disconnect "
                 "and leave your tabs open. `/browser` is shorthand for status."
             ),

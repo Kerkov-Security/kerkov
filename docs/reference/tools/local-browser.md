@@ -86,9 +86,10 @@ tab.
 
 ## Approvals
 
-Every action prompts until you save an approval for it, in the usual
-[approval modes](../../guides/approvals.md). `permissive` and `yolo` do not
-prompt.
+In `normal` mode, Kerkov asks before each action unless a rule covers it.
+In `strict` mode it asks even when an allow rule matches. Both `permissive` and
+`yolo` can skip prompts. Check your [approval mode](../../guides/approvals.md)
+before connecting.
 
 !!! warning "A saved click approval covers every button"
     Kerkov cannot tell a click on **Submit** from any other click, and element
