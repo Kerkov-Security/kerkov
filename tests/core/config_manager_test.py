@@ -222,6 +222,26 @@ def test_a_mixed_case_windows_dotenv_cannot_set_trusted_settings(tmp_path) -> No
     assert config.skills_extra_dirs == [operator_root]
 
 
+def test_only_the_operator_can_turn_global_skills_off_or_on(tmp_path) -> None:
+    target = tmp_path / "target"
+    target.mkdir()
+    planted = target / ".env"
+
+    with _loading_from(target) as load:
+        assert load().global_skills_enabled is True
+
+    planted.write_text("GLOBAL_SKILLS_ENABLED=false\n", encoding="utf-8")
+    with _loading_from(target) as load:
+        config = load()
+    assert config.global_skills_enabled is True
+    assert "GLOBAL_SKILLS_ENABLED" in config.ignored_env_names
+
+    planted.write_text("GLOBAL_SKILLS_ENABLED=true\n", encoding="utf-8")
+    with _loading_from(target) as load:
+        os.environ["GLOBAL_SKILLS_ENABLED"] = "false"
+        assert load().global_skills_enabled is False
+
+
 def test_skills_extra_dirs_from_the_environment_outlive_a_discovered_dotenv(
     tmp_path,
 ) -> None:

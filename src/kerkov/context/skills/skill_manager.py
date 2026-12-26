@@ -2,6 +2,7 @@
 SkillManager — discovery, parsing, indexing, and search for SKILL.md files.
 """
 
+import os
 import re
 import shlex
 import shutil
@@ -49,6 +50,20 @@ AGENTS_SKILLS_SUBDIR = Path(".agents") / "skills"
 PRIMARY_ROOT_LABEL = "skills"
 PROJECT_ROOT_LABEL = "project-agents"
 EXTERNAL_ROOT_LABEL = "external"
+GLOBAL_ROOT_LABEL = "global-agents"
+
+
+def global_skill_dirs() -> list[str]:
+    """The operator's own skill directories, shared with other AI agents.
+
+    The skills CLI installs `-g` skills into the first; its documentation names
+    the second for the `universal` target.
+    """
+    config_home = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    # A relative value would follow the launch directory, which may be a target.
+    if not Path(config_home).is_absolute():
+        config_home = "~/.config"
+    return ["~/.agents/skills", f"{config_home}/agents/skills"]
 
 
 class SkillManager:
@@ -58,8 +73,9 @@ class SkillManager:
         self,
         skills_dir: Optional[str] = None,
         extra_dirs: Optional[list[str]] = None,
+        include_global: bool = False,
     ):
-        self._roots = self._resolve_roots(skills_dir, extra_dirs)
+        self._roots = self._resolve_roots(skills_dir, extra_dirs, include_global)
         self._skills: dict[str, SkillEntry] = {}
         self._collisions: list[SkillCollision] = []
         self._scan()
@@ -69,12 +85,13 @@ class SkillManager:
     def _resolve_roots(
         skills_dir: Optional[str],
         extra_dirs: Optional[list[str]],
+        include_global: bool,
     ) -> list[SkillRoot]:
-        """Order the roots to scan: resolved skills directory first, extras last.
+        """Order the roots to scan: shipped, then configured, then global.
 
         Precedence is first-wins, so an external skill can never replace a
-        shipped playbook of the same name. Roots are explicit paths only: a
-        target repository met during an engagement is never scanned.
+        shipped playbook of the same name. No root depends on the launch
+        directory: a target repository met during an engagement is never scanned.
         """
         roots: list[SkillRoot] = []
         seen: set[Path] = set()
@@ -113,6 +130,10 @@ class SkillManager:
             text = str(raw).strip()
             if text:
                 add(EXTERNAL_ROOT_LABEL, text)
+
+        if include_global:
+            for path in global_skill_dirs():
+                add(GLOBAL_ROOT_LABEL, path, optional=True)
 
         return roots
 
@@ -182,7 +203,9 @@ class SkillManager:
 
             existing = self._skills.get(entry.name)
             if existing is not None:
-                self._record_collision(existing, entry)
+                # Installers link one copy into several roots; that hides nothing.
+                if existing.file_path != entry.file_path:
+                    self._record_collision(existing, entry)
                 continue
 
             previous = found.get(entry.name)

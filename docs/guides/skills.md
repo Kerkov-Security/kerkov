@@ -72,20 +72,26 @@ published through [skills.sh](https://skills.sh/) and installed by its
 `skills` CLI. Nothing Kerkov-specific is required: a skill with only `name`,
 `description`, and a body works.
 
-The CLI's `universal` target installs into a project's `.agents/skills/` and
-the global `~/.config/agents/skills/`:
+The CLI's `universal` target installs into the current project's
+`.agents/skills/`, or into `~/.agents/skills/` with `-g`:
 
 ```bash
-npx skills find pdf                                    # browse the directory
-npx skills add vercel-labs/skills --agent universal     # install
+npx skills find pdf                                      # browse the directory
+npx skills add vercel-labs/skills --agent universal      # this project
+npx skills add vercel-labs/skills --agent universal -g   # every project
 ```
 
-Kerkov picks up `.agents/skills/` automatically when it runs from a source
-checkout and that directory exists. Any other root — the global one, or a
-project checkout you are not running Kerkov from — must be named explicitly:
+Kerkov loads global skills automatically, from `~/.agents/skills/` and
+`~/.config/agents/skills/`. Other AI agents share those directories, so skills
+you installed for them appear in Kerkov too. Set `GLOBAL_SKILLS_ENABLED=false` to
+leave them out.
+
+It also picks up `.agents/skills/` in its own source checkout. Any other root,
+such as a project checkout you are not running Kerkov from, must be named
+explicitly:
 
 ```bash
-SKILLS_EXTRA_DIRS=~/.config/agents/skills,/srv/myrepo/.agents/skills
+SKILLS_EXTRA_DIRS=~/my-skills,/srv/myrepo/.agents/skills
 ```
 
 Set it in your shell or in the `.env` at the root of your Kerkov checkout.
@@ -107,7 +113,9 @@ Roots are scanned in this order, and the **first** one to define a name wins:
 1. the resolved skills directory — a checkout's `skills/`, else
    `~/.kerkov/skills`, else the bundled copy;
 2. `<checkout>/.agents/skills/`, when running from a source checkout;
-3. each path in `SKILLS_EXTRA_DIRS`, in the order listed.
+3. each path in `SKILLS_EXTRA_DIRS`, in the order listed;
+4. `~/.agents/skills/`, then `~/.config/agents/skills/`, unless
+   `GLOBAL_SKILLS_ENABLED` is `false`.
 
 So an installed skill can never silently replace a shipped playbook. `/skill`
 names the source of any skill that came from outside the main directory and
@@ -118,7 +126,8 @@ load.
 
 New and removed skills are picked up when a **session starts**: restart the
 CLI after installing one, or reload the web console page, which opens a new
-session. A changed `SKILLS_EXTRA_DIRS` value still needs a restart.
+session. A changed `SKILLS_EXTRA_DIRS` or `GLOBAL_SKILLS_ENABLED` value still
+needs a restart.
 
 !!! warning "Review what you install"
     A skill is instructions for the model, and its `scripts/` are code you are

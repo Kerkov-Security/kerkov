@@ -99,7 +99,10 @@ def build_session_state(
             ),
         ),
         workspace_manager=RunWorkspaceManager(config.workspace_dir),
-        skill_manager=SkillManager(extra_dirs=config.skills_extra_dirs),
+        skill_manager=SkillManager(
+            extra_dirs=config.skills_extra_dirs,
+            include_global=config.global_skills_enabled,
+        ),
         agent_manager=AgentManager(),
         agent_registry=AgentRegistry(
             max_depth=config.agent_max_depth,
