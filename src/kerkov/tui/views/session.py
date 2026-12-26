@@ -78,6 +78,20 @@ class SessionView(Horizontal):
     def on_unmount(self) -> None:
         self._unsubscribe()
 
+    def on_resize(self) -> None:
+        self.call_after_refresh(self._sync_after_resize)
+
+    def _sync_after_resize(self) -> None:
+        # The end can come into view without a change in scroll_y.
+        transcript = self.transcript
+        if (
+            transcript.size
+            and transcript.is_following
+            and self.query_one(JumpToLatest).display
+        ):
+            transcript.anchor()
+        self._update_jump_hint()
+
     def _on_store_event(self, event: StoreEvent) -> None:
         if event.name in ("approval.requested", "approval.resolved"):
             self._sync_approval()

@@ -112,6 +112,35 @@ class ViewTest(unittest.TestCase):
 
 
 class JumpToLatestTest(unittest.TestCase):
+    def test_resize_that_reveals_the_end_restores_following(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.show_view("session")
+            for index in range(25):
+                app.store.add_notice(f"line {index}")
+            await pilot.pause()
+            transcript = app.session_view.transcript
+            hint = app.query_one(JumpToLatest)
+            transcript.scroll_home(animate=False)
+            await pilot.pause()
+            await pilot.resize_terminal(90, 30)
+            await pilot.pause()
+            self.assertEqual(transcript.scroll_y, 0)
+            self.assertFalse(transcript.is_following)
+            self.assertTrue(hint.display)
+
+            await pilot.resize_terminal(90, 70)
+            await pilot.pause()
+            self.assertEqual(transcript.max_scroll_y, 0)
+            self.assertFalse(hint.display)
+            for index in range(25):
+                app.store.add_notice(f"more {index}")
+            await pilot.pause()
+            self.assertGreater(transcript.max_scroll_y, 0)
+            self.assertTrue(transcript.is_following)
+            self.assertFalse(hint.display)
+
+        _run(_create_mock_app(), body, size=(90, 22))
+
     async def _scroll_up(self, app: KerkovTui, pilot: Any) -> None:
         app.show_view("session")
         for i in range(50):
