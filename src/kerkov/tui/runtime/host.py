@@ -393,10 +393,10 @@ class TuiHost(KerkovCLI):
 
     def cycle_approval_mode(self) -> ApprovalMode:
         """strict → normal → permissive; yolo is never a keypress away."""
-        mode = self.approval_mode_manager.set(
-            next_approval_mode(self.approval_mode_manager.current)
+        mode = self.approval_mode_manager.set_for_engagement(
+            next_approval_mode(self.approval_mode_manager.current),
+            self.engagement_store,
         )
-        self.engagement_store.update_approval_mode(mode.value)
         self.refresh_status()
         return mode
 

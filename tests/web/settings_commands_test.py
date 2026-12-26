@@ -92,6 +92,38 @@ async def test_autonomy_change_sets_both_axes(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["/autonomy 1", "/approval strict"])
+async def test_preference_save_failure_does_not_confirm_a_change(
+    tmp_path: Path, command: str
+) -> None:
+    session = _session(tmp_path, APPROVAL_MODE="normal", VERBOSITY="normal")
+    store = session.engagement_store
+    eid = store.start_engagement("Purple", "model", "normal", "normal")
+    path = store.store_dir / f"{eid}.jsonl"
+    saved = path.read_bytes()
+    path.unlink()
+    await session.handle_user_message(command)
+
+    events = session.bus.drain_nowait()
+    assert not any(e["type"] == "settings.changed" for e in events)
+    assert any(
+        e["type"] == "error" and "Could not save" in e["payload"]["detail"]
+        for e in events
+    )
+    assert not path.exists()
+    assert session.approval_mode_manager.current.value == "normal"
+    assert session.verbosity_manager.current.value == "normal"
+
+    path.write_bytes(saved)
+    await session.handle_user_message(command)
+    assert _last(session.bus, "settings.changed")["approval_mode"] == "strict"
+    assert len(path.read_bytes().splitlines()) == 2
+    metadata = store.read_snapshot(eid).engagement.metadata
+    assert metadata.approval_mode == "strict"
+    assert metadata.verbosity == ("detailed" if command == "/autonomy 1" else "normal")
+
+
+@pytest.mark.asyncio
 async def test_continuation_change_applies_to_the_session(tmp_path: Path) -> None:
     session = _session(tmp_path)
     with patch(

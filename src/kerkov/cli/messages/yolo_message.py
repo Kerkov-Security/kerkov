@@ -35,13 +35,12 @@ class YoloMessage(UserMessage):
         target_mode = ApprovalMode.YOLO if target_yolo else ApprovalMode.NORMAL
 
         try:
-            manager.set(target_mode)
+            manager.set_for_engagement(target_mode, cli.engagement_store)
         except ValueError as e:
+            cli._record_one_shot_failure()
             console.print(f"[bold red]Error:[/bold red] {e}")
             console.print()
             return
-
-        cli.engagement_store.update_approval_mode(target_mode.value)
 
         console.print()
         if target_yolo:

@@ -1111,6 +1111,22 @@ class ApprovalPromptTest(unittest.TestCase):
 
 
 class ApprovalModeTest(unittest.TestCase):
+    def test_failed_shortcut_save_keeps_the_displayed_mode(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            store = host.engagement_store
+            store.start_engagement("Purple", "model", "normal", "normal")
+            with (
+                patch.object(store, "_append_record", side_effect=PermissionError),
+                patch.object(app, "notify") as notice,
+            ):
+                await pilot.press("shift+tab")
+                await pilot.pause()
+            self.assertIs(host.approval_mode_manager.current, ApprovalMode.NORMAL)
+            self.assertEqual(app.status.approval_mode, "normal")
+            self.assertIn("Could not save", notice.call_args.args[0])
+
+        _run([], body)
+
     def test_shift_tab_cycles_and_never_reaches_yolo(self):
         async def body(app, host, pilot):
             seen = []

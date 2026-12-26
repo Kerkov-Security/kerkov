@@ -7,9 +7,12 @@ verbosity lives in `verbosity_manager.py`.
 """
 
 from enum import Enum
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from kerkov.core.logging.logger_factory import get_logger
+
+if TYPE_CHECKING:
+    from kerkov.core.engagement.engagement_store import EngagementStore
 
 logger = get_logger("ApprovalModeManager")
 
@@ -56,6 +59,27 @@ class ApprovalModeManager:
             f"Approval mode switched: {previous.value} -> {self._current.value}"
         )
         return self._current
+
+    def set_for_engagement(
+        self,
+        mode: ApprovalMode,
+        store: "EngagementStore",
+        *,
+        verbosity: Optional[str] = None,
+    ) -> ApprovalMode:
+        """Apply a preference only after the selected transcript records it."""
+        if store.engagement_id:
+            try:
+                saved = store.update_approval_mode(mode.value, verbosity=verbosity)
+            except OSError as exc:
+                logger.warning("Could not save approval mode (%s)", type(exc).__name__)
+                saved = False
+            if not saved:
+                raise ValueError(
+                    "Could not save settings. Approval mode remains "
+                    f"{self.current.value}."
+                )
+        return self.set(mode)
 
     def list_modes(self) -> dict[ApprovalMode, str]:
         return APPROVAL_MODE_DESCRIPTIONS.copy()

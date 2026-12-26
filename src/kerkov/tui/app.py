@@ -438,7 +438,11 @@ class KerkovTui(App[int]):
             return
         if self.host is None:
             return
-        mode = self.host.cycle_approval_mode()
+        try:
+            mode = self.host.cycle_approval_mode()
+        except ValueError as exc:
+            self.notify(str(exc), severity="error", markup=False)
+            return
         self.notify(f"Approval mode: {mode.value}", timeout=3)
 
     async def confirm_yolo(self) -> bool:

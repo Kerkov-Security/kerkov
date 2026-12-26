@@ -13,6 +13,9 @@ the existing conversation intact.
 
 Kerkov appends each message on its own line. A `metadata_update` line
 records changes to the title, verbosity, approval mode or workflow.
+Kerkov saves approval mode changes before applying them. The legacy
+`/autonomy` command saves verbosity and approval mode in one record.
+If either write fails, Kerkov reports the error and keeps the prior settings.
 If the transcript is temporarily missing when Kerkov tries to save the
 first title, it can retry on a later turn.
 
