@@ -62,7 +62,8 @@ partial assistant message in the engagement. The console labels unfinished text
 Text left visible after a provider failure or disconnect is a preview and may
 not have been saved. If you scroll up to read earlier messages, new replies
 leave your position in place whether they arrive in chunks or all at once.
-Scroll back to the bottom to follow incoming replies again.
+Scroll back to the bottom to follow incoming replies again. The latest
+reply then stays in view as you resize the window or type a longer draft.
 
 Slash commands typed in the composer (`/help`, `/clear`, `/mode`,
 `/continuation`, `/verbosity`, `/approval`, `/autonomy`, `/effort`, `/daybreak`,
@@ -430,7 +431,9 @@ the browser.
 
 Recent messages appear first. **Load earlier messages** appears only when
 the saved transcript has older messages to display. It reads from the copy
-opened when you resumed the conversation. Saved tool results appear as collapsed
+opened when you resumed the conversation. The button is unavailable while
+the console is busy, disconnected or already loading a page.
+Saved tool results appear as collapsed
 activity entries (**Tool finished**, **Tool failed** or **Tool not completed**),
 as they did during the live turn; expand one to read the saved result. Long individual messages have explicitly
 clipped previews, while full messages and provider replay data remain in the

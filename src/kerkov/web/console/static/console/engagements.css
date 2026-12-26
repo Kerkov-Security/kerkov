@@ -101,7 +101,8 @@
   font-weight: 500;
 }
 
-.engagement-resume:hover:enabled, .history-earlier:hover:enabled { border-color: var(--accent); }
+.engagement-resume:hover:enabled, .history-earlier:hover:not([aria-disabled="true"]) { border-color: var(--accent); }
 .engagement-resume { margin-right: 12px; }
 .engagement-resume:disabled { opacity: .6; }
 .history-earlier { align-self: center; }
+.history-earlier[aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
