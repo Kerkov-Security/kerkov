@@ -1,14 +1,22 @@
 """Tests for CLI exit messaging and agent teardown."""
 
 import asyncio
+import shlex
+import sys
 import unittest
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, MagicMock, patch
+
+from rich.console import Console
 
 from kerkov.agents.agent_registry import AgentRegistry
 from kerkov.agents.agent_session import AgentSession, AgentState
 from kerkov.agents.agent_supervisor import AgentSpawnSpec, AgentSupervisor
 from kerkov.agents.models import AgentRunReport
 from kerkov.cli.kerkov_cli import KerkovCLI
+from kerkov.core.engagement.engagement_store import EngagementStore
 
 
 class KerkovCliExitTest(unittest.TestCase):
@@ -36,26 +44,42 @@ class KerkovCliExitTest(unittest.TestCase):
             "No active engagement has been saved yet, so there is no resume command.",
         )
 
-    def test_print_resume_command_uses_shared_message(self):
-        cli = self._create_cli_with_engagement("abc123")
-        mock_console = cli.console = MagicMock()
+    def test_resume_hint_keeps_a_path_as_one_literal_argument(self) -> None:
+        with TemporaryDirectory() as folder:
+            store = EngagementStore(Path(folder) / "Local Notes [archive]")
+            saved_id = store.start_engagement("purple", "demo", "normal", "normal")
+            path = str(store.store_dir / saved_id)
+            self.assertIsNotNone(store.load_engagement(path))
+            cli = KerkovCLI.__new__(KerkovCLI)
+            cli.engagement_store = store
+            output = StringIO()
+            cli.console = Console(file=output, width=45)
+            cli.print_resume_command()
+            hint = output.getvalue().rstrip()
+            self.assertIn("--resume ", hint)
+            argument = hint.split("--resume ", 1)[1]
+            if sys.platform == "win32":
+                self.assertEqual(argument, f'"{path}"')
+            else:
+                self.assertEqual(shlex.split(argument), [path])
 
-        cli.print_resume_command()
-
-        mock_console.print.assert_called_once_with(
-            "[dim]Resume this session with: uv run kerkov --resume abc123[/dim]"
-        )
+    def test_windows_resume_argument_uses_double_quotes(self) -> None:
+        path = r"C:\Local Notes [archive]\abc"
+        cli = self._create_cli_with_engagement(path)
+        with patch.object(sys, "platform", "win32"):
+            self.assertTrue(
+                cli.get_resume_command_message().endswith(f'--resume "{path}"')
+            )
 
     def test_print_resume_command_is_idempotent(self):
         cli = self._create_cli_with_engagement("abc123")
-        mock_console = cli.console = MagicMock()
+        output = StringIO()
+        cli.console = Console(file=output)
 
         cli.print_resume_command()
         cli.print_resume_command()
 
-        mock_console.print.assert_called_once_with(
-            "[dim]Resume this session with: uv run kerkov --resume abc123[/dim]"
-        )
+        self.assertEqual(output.getvalue(), cli.get_resume_command_message() + "\n")
 
 
 class _HangingRunner:
