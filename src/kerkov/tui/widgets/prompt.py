@@ -36,7 +36,11 @@ class PromptInput(TextArea):
     ]
 
     class Submitted(Message):
-        """Enter was pressed; the box decides what that means."""
+        """The draft as it was when Enter was pressed."""
+
+        def __init__(self, text: str) -> None:
+            super().__init__()
+            self.text = text
 
     def __init__(self, **kwargs: object) -> None:
         super().__init__(
@@ -53,7 +57,7 @@ class PromptInput(TextArea):
         if event.key == "enter":
             event.stop()
             event.prevent_default()
-            self.post_message(self.Submitted())
+            self.post_message(self.Submitted(self.text))
         elif event.key in NEWLINE_KEYS:
             event.stop()
             event.prevent_default()
@@ -300,7 +304,9 @@ class PromptBox(Vertical):
 
     def on_prompt_input_submitted(self, event: PromptInput.Submitted) -> None:
         event.stop()
-        text = self.text
+        text = event.text
+        if self.text != text:
+            return
         command = self._highlighted()
         if command is not None and find_command(text.strip()) is None:
             # Only an exact name or alias runs. Anything else, a typo included,

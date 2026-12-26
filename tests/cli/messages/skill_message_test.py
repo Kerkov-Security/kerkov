@@ -1,10 +1,13 @@
 """Tests for skill slash command message types."""
 
 import asyncio
+import io
 import os
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+from rich.console import Console
 
 from kerkov.cli.messages.skill_message import (
     SkillListMessage,
@@ -210,6 +213,72 @@ class SkillLoadMessageTest(unittest.TestCase):
             # Check that a warning about missing binaries was printed
             printed_args = [str(call) for call in cli.console.print.call_args_list]
             assert any("Missing required binaries" in s for s in printed_args)
+
+
+class SkillLiteralTextTest(unittest.TestCase):
+    """Installed skills bring their own paths and descriptions."""
+
+    def test_a_bracketed_description_is_shown_as_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            content = VALID_SKILL_MD.replace("A test skill", "Review [/tmp] files")
+            _create_skill_dir(tmp, "test-skill", content)
+            cli = _create_mock_cli(SkillManager(skills_dir=tmp))
+            cli.console = Console(file=io.StringIO(), width=2000)
+
+            for message in (SkillListMessage(), SkillSearchMessage("recon")):
+                cli.console.file = io.StringIO()
+                asyncio.run(message.execute(cli))
+                self.assertIn("Review [/tmp] files", cli.console.file.getvalue())
+
+    @patch("kerkov.context.skills.skill_manager.shutil.which", return_value=None)
+    def test_bracketed_metadata_is_shown_as_written(self, mock_which):
+        with tempfile.TemporaryDirectory() as tmp:
+            content = (
+                VALID_SKILL_MD.replace("recon/local", "'[/cat]'")
+                .replace("beginner", "'[/level]'")
+                .replace("[nmap]", "['[/bin]']")
+            )
+            _create_skill_dir(tmp, "test-skill", content)
+            cli = _create_mock_cli(SkillManager(skills_dir=tmp))
+            cli.console = Console(file=io.StringIO(), width=2000)
+
+            expected = {
+                SkillListMessage(): ("[/cat]", "[/level]", "[/bin]"),
+                SkillSearchMessage("test"): ("[/level]",),
+                SkillLoadMessage("test-skill"): ("[/bin]",),
+            }
+            for message, values in expected.items():
+                cli.console.file = io.StringIO()
+                asyncio.run(message.execute(cli))
+                for value in values:
+                    self.assertIn(value, cli.console.file.getvalue())
+
+    def test_search_shows_the_bracketed_difficulty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _create_skill_dir(tmp, "test-skill", VALID_SKILL_MD)
+            cli = _create_mock_cli(SkillManager(skills_dir=tmp))
+            cli.console = Console(file=io.StringIO(), width=2000)
+
+            asyncio.run(SkillSearchMessage("recon").execute(cli))
+
+            self.assertIn("A test skill [beginner]", cli.console.file.getvalue())
+
+    def test_bracketed_paths_are_shown_as_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            primary = os.path.join(tmp, "[red]main")
+            external = os.path.join(tmp, "[1]installed")
+            _create_skill_dir(primary, "test-skill", VALID_SKILL_MD)
+            _create_skill_dir(external, "test-skill", VALID_SKILL_MD)
+            mgr = SkillManager(skills_dir=primary, extra_dirs=[external])
+            (collision,) = mgr.collisions()
+            cli = _create_mock_cli(mgr)
+            cli.console = Console(file=io.StringIO(), width=2000)
+
+            asyncio.run(SkillListMessage().execute(cli))
+
+            printed = cli.console.file.getvalue()
+            self.assertIn(collision.shadowed_path, printed)
+            self.assertIn(collision.selected_path, printed)
 
 
 # ---------------------------------------------------------------------------

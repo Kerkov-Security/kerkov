@@ -49,7 +49,9 @@ later load cannot tell them from the operator's own environment, and
 `ProviderManager` and the web runtime both call `get_config(reload=True)`. The
 provenance is therefore kept in `config_manager._DOTENV_INJECTED` until the
 recorded value leaves the environment; stale records are dropped before a
-`.env` loads, so a trusted source may set the same name later.
+`.env` loads, so a trusted source may set the same name later. Names are
+compared as `os.environ` stores them, so on Windows a mixed-case spelling of a
+setting or placeholder is treated the same way.
 
 `resolve_config_path` resolves a relative `MCP_CONFIG_PATH` through
 `resolve_project_dir` — the Kerkov checkout, then `~/.kerkov` — because an
@@ -262,6 +264,72 @@ dropped stream marks the server stale and is reopened after a pause; once the
 new stream is acknowledged it marks the server stale again, because a
 subscription has no replay and a boundary may have refetched during the gap.
 Running agents keep the tool objects they were built with.
+
+### Comparing eager and deferred catalogs
+
+Keep eager loading as the default. A short catalog costs little to send again,
+and an operator can use a known tool on the first request. Selecting one tool
+at a time can save input on large catalogs, especially when the same tool is
+used repeatedly. It also adds a model round trip before the first useful
+result. There is no discovery switch in Kerkov.
+
+To reproduce [#592](https://github.com/Kerkov-Security/kerkov/issues/592),
+[prepare the tokenizer](../contributing/testing.md#measuring-fixed-prompt-size)
+once. Then run from the checkout root.
+
+```bash
+uv run --offline --with tiktoken==0.12.0 python -m scripts.benchmark_mcp > mcp-benchmark.json
+```
+
+The script gives `McpManager` in-memory stationery catalogs, freezes its sorted
+adapters and disconnects. It never runs a tool or contacts a model. Every
+replay starts with a fresh selection. Eager exposes all eligible tools. The
+other strategies start with one schema listing server names. A unique match
+activates its whole server or that tool alone for the rest of the replay.
+A lookup checks exact qualified names or searches the first 128 characters of
+each description. Missing and ambiguous queries activate nothing.
+
+These are cumulative **offline input tokens** across the scripted Codex
+requests, using the 23-tool Purple fixture from
+[`scripts/benchmark_prompt.py`](../contributing/testing.md#measuring-fixed-prompt-size)
+and `o200k_base`.
+The count covers compact JSON for tools, instructions and input, including
+discovery calls, results and the request for the final answer. Only MCP
+visibility varies across strategies. The built-in tools stay eager and all
+strategies use the same result format. The no-MCP control includes a user
+message and JSON framing in addition to the 13,088 fixed tokens.
+
+| Eligible MCP tools | Workload | Eager | Whole server | One tool |
+|---:|---|---:|---:|---:|
+| 0 | No MCP use | 13,207 | 13,207 | 13,207 |
+| 2 | One known tool | 27,087 | 40,611 | 40,353 |
+| 2 | Same tool eight times | 125,647 | 140,130 | 138,969 |
+| 64 | No MCP use | 21,525 | 13,264 | 13,264 |
+| 64 | One known tool | 43,207 | 56,731 | 40,353 |
+| 64 | Same tool eight times | 198,187 | 212,670 | 138,969 |
+| 64 | Two tools alternating eight times | 198,187 | 212,670 | 154,250 |
+| 64 | Missing tool | 21,523 | 26,588 | 26,588 |
+| 16 | Switch servers twice in the web console | 61,998 | 89,526 | 82,212 |
+
+For these descriptions and schemas, one-tool selection overtook eager
+loading between **53 and 54 tools** for a single use and **13 and 14** for
+eight uses. Activating an entire single-server catalog kept all subsequent
+schemas and added the discovery exchange. Changing schema sizes, model
+behavior or cache reuse can move both thresholds.
+
+The JSON separates CLI/TUI, web and synthetic agent cases. The agent cases
+start with the analysis fixture and apply profile and trust restrictions to
+the MCP pool. Codex and Anthropic conversions use the same tokenizer for
+comparison. `prelude_changes` records the request, added names and first
+changed UTF-8 byte in compact `[tools, system]` JSON. For eight uses of one
+tool, selection changed that prefix on request 2. The next eight requests
+kept it and extended the history. The script checks converted history before
+rolling cache markers, a transient instruction and the changing stock tally.
+
+Two runs produced identical measurements. They cannot establish warm or cold
+cache behavior. With no provider telemetry, cache hits and writes, billed
+usage, latency and model task completion remain unknown. Measure these with
+representative catalogs before offering an opt-in alternative.
 
 ## Requests for input
 

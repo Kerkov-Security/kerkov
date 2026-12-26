@@ -273,6 +273,11 @@ includes the provider's reported total or, if absent, the reported output.
 `/usage` shows the cache counts separately and leaves the cost of that call
 unknown.
 
+Codex, Ollama and OpenAI-compatible endpoints can return a complete reply
+with malformed usage counters. Kerkov keeps the reply and any reliable total.
+If an input or output count is invalid and the provider gave no total,
+usage for that call stays unknown.
+
 The terminal CLI prints one line when a turn ends or is interrupted, for example
 `↩ 3m50s · Context: 40,437 · Turn: 1,480,000 in (97% cached), 6,200 out`.
 **Turn** adds up the model calls in that turn. Each call re-sends the
@@ -286,8 +291,10 @@ input. Compaction summaries count towards the session total, not the turn. Use
 the main conversation, including repeated history, retries and summaries.
 For example, two calls of 1,000 and 1,200 tokens show a context of 1,200
 and a session total of 2,200. A new conversation starts at zero. Resuming
-restores the saved counts. Missing usage leaves a partial subtotal or
-`unknown` if no count is available.
+restores the saved counts. If a usage record is damaged, Kerkov still counts
+valid records before and after it. Missing usage leaves a partial subtotal or
+`unknown` if no count is available. After a damaged record, context stays
+unknown until a later completion reports its size.
 
 In the terminal, `/agents` shows each agent's own session total. Use
 `/usage` to compare the main conversation with the combined total for the

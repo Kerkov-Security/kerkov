@@ -9,10 +9,48 @@ from kerkov.core.tool_output import (
     build_clipped_metadata,
     build_clipped_output,
     build_evicted_tool_clip,
+    deduplicate_history_metadata,
     history_error,
     normalize_tool_output,
     split_tool_output,
 )
+
+
+class HistoryMetadataTest(unittest.TestCase):
+    def test_keeps_malformed_or_nonmatching_json_and_other_tools(self):
+        metadata = {"parsed": {"a": [True]}, "status": 400}
+        for output in ("", "bad json", '{"a":[1]}', '["other"]'):
+            with self.subTest(output=output):
+                self.assertIs(
+                    deduplicate_history_metadata("http", metadata, output), metadata
+                )
+        self.assertIs(
+            deduplicate_history_metadata("custom", metadata, '{"a":[true]}'),
+            metadata,
+        )
+
+    def test_escaped_evidence_remains_available_for_indexing(self):
+        metadata = {"parsed": "artifact#42"}
+        self.assertEqual(
+            deduplicate_history_metadata("http", metadata, r'"artifact\u002342"'),
+            metadata,
+        )
+
+    def test_never_drops_partial_or_unmatched_report_text(self):
+        body = "### first\nFINDINGS:\nstatus changed\nNEXT STEPS:\nreview"
+        report = {"findings": "status changed", "next_steps": "review"}
+        for reports in (
+            [{"findings": "status"}],
+            [report, report],
+            [None],
+            [{**report, "next_steps": "check"}],
+            [{"findings": 3}],
+        ):
+            with self.subTest(reports=reports):
+                metadata = {"reports": reports}
+                self.assertIs(
+                    deduplicate_history_metadata("agent_wait", metadata, body), metadata
+                )
 
 
 class HistoryErrorTest(unittest.TestCase):

@@ -16,8 +16,10 @@ stays available to `/engagements`, `--continue` and `/usage`. A file with an
 unreadable header is skipped during discovery and cannot be resumed. Only
 [context compaction](../concepts/context-and-compaction.md) rewrites a
 transcript, and it replaces the file in one atomic step. The pickers keep a small
-listing cache (title, settings, message count) under `index/`, refreshed only for
-transcripts that changed since the last listing; deleting it is harmless.
+listing cache (title, settings, message count) under `index/`. Kerkov rebuilds
+missing, outdated or incomplete entries from the corresponding transcripts.
+Keep the original filename when restoring a backup. The pickers skip files
+whose name no longer matches the engagement ID in the header.
 Alongside the transcripts, each engagement *tree* (a conversation plus any agents
 it spawned) shares one SQLite knowledge base at
 `~/.kerkov/engagements/<root-id>.kb.sqlite`. Everything is local; nothing is
@@ -78,8 +80,9 @@ and snapshots of proposed pairs. This keeps them available for review after
 conversation compaction. `exports/<id>.jsonl` holds the latest manual export.
 Both files are plaintext. Keep them private. Deleting the engagement removes
 both. Revoking or changing an approved example removes the previous export,
-so run export again for the remaining approvals. Copies, imported batches
-and models trained elsewhere require separate removal.
+so run export again for the remaining approvals. The web review dialog
+keeps the removal notice visible when it refreshes the examples. Copies,
+imported batches and models trained elsewhere require separate removal.
 
 For the [Kerkov training lab](https://github.com/Kerkov-Security/kerkov-model/blob/main/docs/training-lab.md#add-reviewed-data),
 inspect the file and use `kerkov-lab approve "<export-path>"` in the lab's

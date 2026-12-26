@@ -9,6 +9,8 @@ from kerkov.agents.agent_session import AgentSession
 from kerkov.agents.agent_supervisor import AgentSpawnSpec, AgentSupervisor
 from kerkov.agents.agent_wait_tool import AgentWaitParams, AgentWaitTool
 from kerkov.agents.models import AgentRunReport
+from kerkov.agents.report_format import format_report_for_injection
+from kerkov.core.tool_output import deduplicate_history_metadata
 
 
 def _run(coro):
@@ -98,6 +100,50 @@ class AgentWaitTest(unittest.TestCase):
         self.assertIn("FINDINGS:\nport 80 open", result.output)
         self.assertIn("NEXT STEPS:\nfingerprint it", result.output)
         self.assertEqual(result.metadata["agent_ids"], ["a1"])
+
+    def test_history_omits_only_the_rendered_report_fields(self):
+        async def scenario():
+            supervisor = _supervisor()
+            first, second = supervisor.spawn(
+                [
+                    _spec(
+                        "analysis",
+                        "first",
+                        findings="three notes",
+                        next_steps="check dates",
+                        status="partial",
+                    ),
+                    _spec("analysis", "second", findings="no dates", status="stuck"),
+                ],
+                parent_depth=0,
+            )
+            first.cancel_requested = True
+            first.model = "example"
+            first.routing_tier = "small"
+            result = await AgentWaitTool(supervisor).run(
+                AgentWaitParams(ids=[first.id, second.id, "missing"])
+            )
+            self.assertEqual(supervisor.drain_finished_reports(), [])
+            return result, format_report_for_injection(first, first.report)
+
+        result, injected = _run(scenario())
+        for text in ("three notes", "check dates", "Run stopped by the operator."):
+            self.assertIn(text, injected)
+            self.assertEqual(result.output.count(text), 1)
+        for tool_name in ("agent_wait", "delegate"):
+            metadata = deduplicate_history_metadata(
+                tool_name, result.metadata, result.output
+            )
+            self.assertEqual(metadata["agent_ids"], ["a1", "a2"])
+            self.assertEqual(metadata["unknown"], ["missing"])
+            self.assertTrue(metadata["any_stuck"])
+            self.assertEqual(metadata["reports"][0]["routing_tier"], "small")
+            self.assertEqual(metadata["reports"][0]["status"], "partial")
+            for report in metadata["reports"]:
+                self.assertIn("tokens_used", report)
+                self.assertNotIn("findings", report)
+                self.assertNotIn("next_steps", report)
+        self.assertEqual(result.metadata["reports"][0]["findings"], "three notes")
 
     def test_timeout_returns_partial_with_still_running_ids(self):
         async def scenario():
