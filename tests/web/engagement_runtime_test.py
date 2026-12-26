@@ -569,6 +569,8 @@ async def test_history_only_offers_pages_with_visible_messages(
             [
                 Message(role="assistant", content="hidden", context_only=True),
                 Message(role="assistant", content=""),
+                Message(role="assistant", content=" \t\n"),
+                Message(role="user", content="  "),
                 Message(role="user", content=str(index)),
             ]
         )
@@ -582,6 +584,32 @@ async def test_history_only_offers_pages_with_visible_messages(
             assert page["before"] is not None
             page = await request(session, "history", before=page["before"])
     assert page["before"] is None
+
+
+@pytest.mark.asyncio
+async def test_blank_history_filter_preserves_text_and_status_rows(session):
+    messages = [
+        Message(role="system", content="saved context"),
+        Message(role="user", content=" question "),
+        Message(role="assistant", content="\n\t"),
+        Message(role="assistant", content="    indented\n"),
+        Message(role="tool", content=" \n", call_id="example"),
+        Message(role="assistant", content="  ", partial=True),
+    ]
+    store, ident = saved(session, messages=messages)
+    transcript = store.store_dir / f"{ident}.jsonl"
+    original = transcript.read_bytes()
+    page = await request(session, "resume", engagement_id=ident)
+    user, answer, activity, partial = page["messages"]
+    assert user["content"] == " question "
+    assert answer["content"] == "    indented\n"
+    assert activity["status"] == "not_completed"
+    assert partial["partial"]
+    assert page["before"] is None
+    assert [m.content for m in session.conversation_history[1:]] == [
+        m.content for m in messages[1:]
+    ]
+    assert transcript.read_bytes() == original
 
 
 @pytest.mark.asyncio

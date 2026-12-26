@@ -396,6 +396,8 @@ visible user message with nonblank text. **Load more
 sessions** pages through matching results. If another session changes the
 page order while you browse, the console reloads the affected list. If the
 order changes again during that refresh, it returns to the first page.
+If a refresh removes the row you were using, keyboard focus moves to
+**Load more sessions**, the first remaining row or **Refresh** for an empty list.
 Changing the search starts again at the first page and clears the previous
 results while the new results load. If **New engagement** or **Resume** fails
 while results are loading, the console reloads the interrupted page and
@@ -436,7 +438,9 @@ programs, it names the next step, such as `/daybreak on`. The provider's own
 response text can echo request content, so it goes to the server log instead of
 the browser.
 
-Recent messages appear first. **Load earlier messages** appears only when
+Recent messages appear first. Blank chat messages do not take up a slot on
+the page. Activity entries and incomplete reply notices remain visible.
+**Load earlier messages** appears only when
 the saved transcript has older messages to display. It reads from the copy
 opened when you resumed the conversation. The button is unavailable while
 the console is busy, disconnected or already loading a page.

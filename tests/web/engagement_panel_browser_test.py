@@ -309,6 +309,54 @@ def test_load_more_keeps_keyboard_focus_and_ignores_repeated_enter(dashboard):
     expect(page.locator('[data-engagement-id="c"]')).to_be_focused()
 
 
+@pytest.mark.parametrize("focus_resume", [False, True])
+def test_background_refresh_keeps_focus_when_a_later_page_disappears(
+    dashboard: Page, focus_resume: bool
+) -> None:
+    page = dashboard
+    listing(page, [row("first")], next_offset=1)
+    more = page.locator("#engagement-more")
+    more.press("Enter")
+    listing(page, [row("second")], previous_id="first")
+    page.locator(".engagement-item").last.press("Enter")
+    if focus_resume:
+        page.locator("#engagement-resume").focus()
+    emit(page, "user.message.complete", {"message_id": "done"})
+    listing(page, [row("first")], next_offset=1)
+    expect(more).to_be_focused()
+    page.keyboard.press("Enter")
+    assert last_request(page, "engagement.list")["offset"] == 1
+    assert not sent(page, "engagement.resume")
+
+
+def test_background_refresh_moves_focus_to_the_row_when_resume_becomes_unavailable(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    select(page)
+    page.locator("#engagement-resume").focus()
+    emit(page, "user.message.complete", {"message_id": "done"})
+    listing(page, [row(in_use=True)])
+    expect(page.locator("#engagement-resume")).to_be_disabled()
+    expect(page.locator(".engagement-item")).to_be_focused()
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_background_refresh_has_a_fallback_only_for_focus_in_the_list(
+    dashboard: Page, empty: bool
+) -> None:
+    page = dashboard
+    select(page)
+    emit(page, "user.message.complete", {"message_id": "done"})
+    listing(page, [] if empty else [row("other")])
+    target = "#engagement-refresh" if empty else ".engagement-item"
+    expect(page.locator(target)).to_be_focused()
+    page.locator("#engagement-search").focus()
+    emit(page, "user.message.complete", {"message_id": "another"})
+    listing(page)
+    expect(page.locator("#engagement-search")).to_be_focused()
+
+
 def test_repeated_page_changes_stop_at_the_first_page(dashboard):
     page = dashboard
     more = page.locator("#engagement-more")

@@ -284,8 +284,10 @@ class EngagementPanel {
 
   render() {
     const focused = document.activeElement;
+    const restoreFocus = this.list.contains(focused);
     const focusedId = focused?.dataset.engagementId;
     const resumeWasFocused = focused === this.resumeButton;
+    let focusedRow = null;
     this.resumeButton = null;
     this.list.replaceChildren();
     for (const row of this.rows) {
@@ -322,10 +324,19 @@ class EngagementPanel {
       item.append(rowElement);
       if (isSelected) item.append(this.buildSelection(row));
       this.list.append(item);
-      if (row.id === focusedId) button.focus({ preventScroll: true });
+      if (row.id === focusedId || (resumeWasFocused && isSelected)) focusedRow = button;
     }
     this.moreButton.hidden = this.nextOffset === null;
-    if (resumeWasFocused && this.resumeButton) this.resumeButton.focus({ preventScroll: true });
     this.updateControls();
+    if (!restoreFocus) return;
+    if (resumeWasFocused && this.resumeButton && !this.resumeButton.disabled) {
+      this.resumeButton.focus();
+    } else if (focusedRow) {
+      focusedRow.focus();
+    } else if (!this.moreButton.hidden) {
+      this.moreButton.focus();
+    } else {
+      (this.list.querySelector('.engagement-item') || this.refreshButton).focus();
+    }
   }
 }
