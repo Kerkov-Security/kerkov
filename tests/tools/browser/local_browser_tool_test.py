@@ -11,6 +11,7 @@ from kerkov.core.session.approval_rules import (
     ApprovalRule,
     ApprovalRulesEngine,
     allow_rule_choices,
+    parse_rules,
     permitted_without_prompt,
 )
 from kerkov.tools.browser.local_browser_tool import (
@@ -237,6 +238,60 @@ def test_a_navigation_deny_matches_the_url_as_sent_and_normalized(
     engine = ApprovalRulesEngine(file_rules=[rule])
 
     assert engine.evaluate_call(navigate, {"url": url}) == "deny"
+
+
+@pytest.mark.parametrize("sent", ["https://ctf.example", "https://ctf.example/"])
+def test_saved_navigation_rules_match_a_bare_origin(sent: str) -> None:
+    navigate = _tools()["navigate"]
+
+    for engine in _saved(navigate, {"url": sent}):
+        for url in ("https://ctf.example", "https://ctf.example/"):
+            assert engine.evaluate_call(navigate, {"url": url}) == "allow"
+        for url in ("https://ctf.example.attacker.test", "https://other.example"):
+            assert engine.evaluate_call(navigate, {"url": url}) is None
+
+
+@pytest.mark.parametrize("action", ["allow", "deny"])
+def test_a_hand_written_navigation_rule_may_omit_the_slash(action: str) -> None:
+    navigate = _tools()["navigate"]
+    rule = ApprovalRule(
+        action=action, tool=navigate.name, params={"url": "https://ctf.example"}
+    )
+    engine = ApprovalRulesEngine(file_rules=[rule])
+
+    assert engine.evaluate_call(navigate, {"url": "https://CTF.example"}) == action
+
+
+@pytest.mark.parametrize(
+    ("name", "sent", "option"),
+    [
+        ("tabs", {"action": "close"}, {"index": 0}),
+        ("snapshot", {}, {"target": "e4"}),
+        ("wait_for", {"time": 1}, {"text": "Done"}),
+    ],
+)
+def test_this_exact_call_excludes_options_that_were_not_sent(
+    name: str, sent: Dict[str, Any], option: Dict[str, Any]
+) -> None:
+    tool = _tools()[name]
+    exact = allow_rule_choices(tool, sent)[-1]
+    # As the rules file would load it.
+    (rule,) = parse_rules([{"allow": exact.rule_string}])
+    engine = ApprovalRulesEngine(file_rules=[rule])
+
+    assert exact.label == "this exact call"
+    assert engine.evaluate_call(tool, sent) == "allow"
+    assert engine.evaluate_call(tool, {**sent, **option}) is None
+
+
+def test_an_empty_snapshot_request_still_offers_the_whole_tool() -> None:
+    snapshot = _tools()["snapshot"]
+    broad, _exact = allow_rule_choices(snapshot, {})
+    engine = ApprovalRulesEngine()
+    engine.add_session_rule(broad.rule)
+
+    assert broad.label == "any local_browser_snapshot call"
+    assert engine.evaluate_call(snapshot, {"target": "e4"}) == "allow"
 
 
 def test_a_saved_tab_rule_keeps_its_action() -> None:

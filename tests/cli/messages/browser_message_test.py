@@ -227,6 +227,44 @@ def test_an_unsuccessful_reconnect_withdraws_a_failed_servers_tools(
     assert ("The browser did not connect" in output) != interrupted
 
 
+def test_the_next_turn_withdraws_a_lost_servers_tools(tmp_path: Path) -> None:
+    client = _FakeClient()
+    kernel = MagicMock()
+    kernel.build_loop_session.side_effect = RuntimeError("tools recorded")
+    cli = _create_mock_cli(
+        _browser(tmp_path, client),
+        kernel=kernel,
+        _ensure_compactor=AsyncMock(),
+        conversation_history=[],
+        _knowledge_base=None,
+        _findings_ledger=None,
+        compactor=None,
+        _transient_system_prompts=[],
+        labs=MagicMock(),
+        _compaction_warning_shown=False,
+    )
+    cli.labs.connections.prompts.return_value = []
+
+    async def offered() -> List[str]:
+        with pytest.raises(RuntimeError, match="tools recorded"):
+            await cli._run_turn(approval=MagicMock(), output=MagicMock())
+        return _names(kernel.build_loop_session.call_args.kwargs["tools"])
+
+    async def scenario() -> None:
+        await BrowserMessage.parse("/browser local").execute(cli)
+        assert "local_browser_click" in await offered()
+
+        client.lost.set()
+        while cli.local_browser.connected:
+            await asyncio.sleep(0)
+        assert await offered() == ["browser"]
+        assert await offered() == ["browser"]
+
+    asyncio.run(scenario())
+    # Said once, not on every later turn.
+    assert cli.console.export_text().count("tools were withdrawn") == 1
+
+
 def test_connecting_again_keeps_the_existing_connection(tmp_path: Path) -> None:
     client = _FakeClient()
     cli = _create_mock_cli(_browser(tmp_path, client))

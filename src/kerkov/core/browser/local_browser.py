@@ -46,10 +46,12 @@ from kerkov.core.mcp.connection import (
 )
 from kerkov.core.private_files import prepare_private_parent
 from kerkov.core.process.ansi_strip import strip_ansi
+from kerkov.tools.base_tool import BaseTool
 from kerkov.tools.browser.local_browser_tool import (
     SERVER_KEY,
     LocalBrowserTool,
     build_local_browser_tools,
+    without_local_browser_tools,
 )
 from kerkov.tools.mcp.results import adapt_call_result
 
@@ -129,8 +131,16 @@ class LocalBrowser:
         )
 
     def tools(self) -> List[LocalBrowserTool]:
-        """The tools for the main assistant; never add them to an agent's pool."""
-        return list(self._tools)
+        """The tools for the main assistant, none once the server is lost.
+
+        Never add them to an agent's pool.
+        """
+        return list(self._tools) if self.connected else []
+
+    def lost_tools(self, advertised: Sequence[BaseTool]) -> bool:
+        """Whether `advertised` still holds tools of a server that is gone."""
+        stale = len(without_local_browser_tools(advertised)) < len(advertised)
+        return stale and not self.connected
 
     async def connect(
         self, browser: Optional[str] = None, profile: Optional[str] = None
@@ -240,7 +250,7 @@ class LocalBrowser:
             detail=self._connection.describe_state(),
             browser=self._profile.label,
             pid=self._connection.pid,
-            tools=tuple(tool.name for tool in self._tools),
+            tools=tuple(tool.name for tool in self.tools()),
             tabs=self._tabs,
         )
 
