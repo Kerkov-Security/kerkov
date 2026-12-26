@@ -94,6 +94,34 @@ def test_tab_completes_a_command_with_args_then_offers_them(console: Page) -> No
     assert sent_messages(page) == []
 
 
+def test_argument_menu_starts_at_first_option_after_choosing_a_command(
+    console: Page,
+) -> None:
+    field = message(console)
+    field.fill("/")
+    field.press("ArrowUp")
+    field.press("Tab")
+    expect(field).to_have_value("/mode ")
+    expect(options(console).first).to_have_attribute("aria-selected", "true")
+    expect(field).to_have_attribute("aria-activedescendant", "command-suggestion-0")
+    field.press("ArrowDown")
+    field.press("Tab")
+    expect(field).to_have_value("/mode purple")
+    assert sent_messages(console) == []
+
+
+def test_an_edit_does_not_apply_the_previous_highlight_to_new_matches(
+    console: Page,
+) -> None:
+    field = message(console)
+    field.fill("/mode ")
+    field.press("ArrowDown")
+    field.fill("/")
+    field.press("Tab")
+    expect(field).to_have_value("/help")
+    assert sent_messages(console) == []
+
+
 def test_enter_completes_a_partial_command_before_sending(console: Page) -> None:
     page = console
     message(page).fill("/cl")

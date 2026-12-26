@@ -84,6 +84,9 @@ the command without an argument unless you select one. A complete setting
 such as `/Verbosity quiet` submits on the first Enter. For a partial value
 such as `/verbosity qui`, the first Enter completes it and the next sends it.
 
+Use the arrow keys to choose a suggestion and Tab to fill it in. A new list
+of matches starts with its first option highlighted, including when you
+complete a command and its arguments appear.
 Press Escape to dismiss slash-command suggestions until you edit the message
 again. If you switch windows and return, Enter still submits the text as typed.
 

@@ -102,9 +102,7 @@ class CommandSuggestions {
       this.close();
       return;
     }
-    if (this.activeIndex < 0 || this.activeIndex >= this.matches.length) {
-      this.activeIndex = 0;
-    }
+    this.activeIndex = 0;
     this.open = true;
     this.render();
   }
