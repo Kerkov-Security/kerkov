@@ -367,6 +367,18 @@ class EngagementStore:
     def _engagement_path(self, engagement_id: str) -> Path:
         return self.store_dir / f"{engagement_id}.jsonl"
 
+    def _create_transcript(self, metadata: EngagementMetadata) -> None:
+        """Write a new header without replacing an existing conversation."""
+        path = self._engagement_path(metadata.id)
+        header = json.dumps({"type": "metadata", **metadata.model_dump()}) + "\n"
+        transcript = open(path, "x", encoding="utf-8")
+        try:
+            with transcript as stream:
+                stream.write(header)
+        except OSError:
+            path.unlink(missing_ok=True)
+            raise
+
     def start_engagement(
         self,
         mode: str,
@@ -387,17 +399,12 @@ class EngagementStore:
         Pass `kind="agent"` plus the parent/agent fields to record an agent
         sub-run. Conversation engagements leave them at their defaults.
         """
-        self._message_count = 0
-        self._usage_gap = False
-        self._turn_id = None
         now_dt = datetime.now(timezone.utc)
         date_str = now_dt.strftime("%Y-%m-%d")
-        self._engagement_id = f"{date_str}-{uuid.uuid4().hex[:8]}"
-        self._recorded_id = self._engagement_id
         now = now_dt.isoformat()
 
         metadata = EngagementMetadata(
-            id=self._engagement_id,
+            id=f"{date_str}-{uuid.uuid4().hex[:8]}",
             created_at=now,
             updated_at=now,
             mode=mode,
@@ -414,10 +421,17 @@ class EngagementStore:
             routing_reason=routing_reason,
         )
 
-        path = self._engagement_path(self._engagement_id)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(json.dumps({"type": "metadata", **metadata.model_dump()}) + "\n")
+        try:
+            self._create_transcript(metadata)
+        except FileExistsError:
+            metadata.id = f"{date_str}-{uuid.uuid4().hex[:8]}"
+            self._create_transcript(metadata)
 
+        self._engagement_id = metadata.id
+        self._recorded_id = metadata.id
+        self._message_count = 0
+        self._usage_gap = False
+        self._turn_id = None
         self._routing_tier = routing_tier
         self._workflow = None
         self._summary = ""
