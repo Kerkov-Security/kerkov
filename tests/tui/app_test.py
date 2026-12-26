@@ -22,6 +22,7 @@ from kerkov.tui.runtime.summary import EngagementSummary
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import mode_accent
 from kerkov.tui.views.home import Briefing
+from kerkov.tui.views.session import JumpToLatest
 from kerkov.tui.widgets.prompt import PromptBox
 
 
@@ -108,6 +109,83 @@ class ViewTest(unittest.TestCase):
             self.assertIn("strict approvals", str(meta.render()))
 
         _run(_create_mock_app(), body)
+
+
+class JumpToLatestTest(unittest.TestCase):
+    async def _scroll_up(self, app: KerkovTui, pilot: Any) -> None:
+        app.show_view("session")
+        for i in range(50):
+            app.store.add_notice(f"line {i}")
+        await pilot.pause()
+        await pilot.press(*"draft", "shift+left", "shift+left", "pageup")
+        await pilot.pause()
+        self.assertFalse(app.session_view.transcript.is_following)
+        self.assertEqual(app.active_prompt.input.selected_text, "ft")
+
+    def test_click_reaches_the_label_with_and_without_a_sidebar(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await self._scroll_up(app, pilot)
+            hint = app.query_one(JumpToLatest)
+            pane = app.query_one("#transcript-pane")
+            self.assertTrue(hint.display)
+            self.assertTrue(pane.region.contains_region(hint.region))
+            await pilot.click(hint, offset=(hint.region.width - 4, 0))
+            await pilot.pause()
+            self.assertTrue(app.session_view.transcript.is_following)
+            self.assertFalse(hint.display)
+            self.assertEqual(app.active_prompt.input.selected_text, "ft")
+
+        for size in ((80, 25), (120, 40)):
+            with self.subTest(size=size):
+                _run(_create_mock_app(), body, size=size)
+
+    def test_palette_jump_keeps_the_draft_selection(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await self._scroll_up(app, pilot)
+            jump = next(
+                command
+                for command in app.get_system_commands(app.screen)
+                if command.title == "Jump to latest"
+            )
+            await jump.callback()
+            await pilot.pause()
+            self.assertTrue(app.session_view.transcript.is_following)
+            self.assertEqual(app.active_prompt.input.selected_text, "ft")
+
+        _run(_create_mock_app(), body)
+
+    def test_end_edits_a_draft_and_jumps_from_an_empty_prompt(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await self._scroll_up(app, pilot)
+            await pilot.press("end")
+            self.assertFalse(app.session_view.transcript.is_following)
+            self.assertEqual(app.active_prompt.input.cursor_location, (0, 5))
+            app.active_prompt.clear()
+            await pilot.press("end")
+            await pilot.pause()
+            self.assertTrue(app.session_view.transcript.is_following)
+
+        _run(_create_mock_app(), body)
+
+    def test_rebound_jump_keeps_the_draft_selection(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await self._scroll_up(app, pilot)
+            await pilot.press("f6")
+            await pilot.pause()
+            self.assertTrue(app.session_view.transcript.is_following)
+            self.assertEqual(app.active_prompt.input.selected_text, "ft")
+
+        _run(_create_mock_app(key_overrides='{"transcript.latest":"end,f6"}'), body)
+
+    def test_end_reassigned_to_help_still_opens_help(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.press(*"draft", "shift+left", "end")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, HelpDialog)
+            await pilot.press("escape")
+            self.assertEqual(app.active_prompt.input.selected_text, "t")
+
+        _run(_create_mock_app(key_overrides='{"help.show":"end"}'), body)
 
 
 class TerminalCursorTest(unittest.TestCase):

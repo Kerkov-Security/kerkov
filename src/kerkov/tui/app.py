@@ -570,17 +570,32 @@ class KerkovTui(App[int]):
             self.host.run_message(ClearMessage()), group="turn", exit_on_error=False
         )
 
-    def action_jump_to_latest(self) -> None:
-        # `end` is a priority key, so give it back to whichever input has text.
+    async def on_event(self, event: events.Event) -> None:
+        # Only the physical End key doubles as an editor command. The palette,
+        # mouse and other keys bound to the same action always scroll.
+        if (
+            isinstance(event, events.Key)
+            and event.key == "end"
+            and not event.is_forwarded
+            and "end" in self.direct_keys.get("transcript.latest", ())
+            and self._end_in_editor()
+        ):
+            return
+        await super().on_event(event)
+
+    def _end_in_editor(self) -> bool:
         focused = self.focused
         in_dialog = len(self.screen_stack) > 1
         if isinstance(focused, Input) and (focused.value or in_dialog):
             focused.action_end()
-            return
+            return True
         if isinstance(focused, TextArea) and (focused.text or in_dialog):
             focused.action_cursor_line_end()
-            return
-        if in_dialog:
+            return True
+        return False
+
+    def action_jump_to_latest(self) -> None:
+        if len(self.screen_stack) > 1:
             return
         self.show_view("session")
         self.session_view.transcript.jump_to_latest()
