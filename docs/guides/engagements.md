@@ -7,9 +7,15 @@ automatically, so you can close Kerkov and pick up exactly where you left off.
 ## How they're stored
 
 Each engagement is a JSONL transcript under `~/.kerkov/engagements/`, written as
-you work. The first line holds the engagement's metadata; every message after it
-is appended, and later settings changes (title, verbosity, approval mode,
-workflow) are appended as `metadata_update` lines rather than rewriting the file.
+you work. Kerkov selects a new transcript once it saves the metadata header.
+If the chosen filename already exists, it tries a fresh ID once and leaves
+the existing conversation intact.
+
+Kerkov appends each message on its own line. A `metadata_update` line
+records changes to the title, verbosity, approval mode or workflow.
+If the transcript is temporarily missing when Kerkov tries to save the
+first title, it can retry on a later turn.
+
 If a write is interrupted, Kerkov skips the damaged message and logs a warning
 when it reads the transcript. As long as the header is intact, the conversation
 stays available to `/engagements`, `--continue` and `/usage`. A file with an

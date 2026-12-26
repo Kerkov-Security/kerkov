@@ -4,7 +4,9 @@ import asyncio
 import json
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator, TextIO
 from unittest.mock import MagicMock, patch
 
 from kerkov.core.engagement import engagement_store as engagement_store_module
@@ -96,6 +98,74 @@ class EngagementLifecycleTest(unittest.TestCase):
         assert self.store.engagement_id == self.eid
         assert (self.store_dir / f"{self.eid}.jsonl").exists()
 
+    def test_failed_first_start_leaves_the_store_detached(self) -> None:
+        store = EngagementStore(self.store_dir)
+        with patch("builtins.open", side_effect=PermissionError("read-only")):
+            with self.assertRaises(PermissionError):
+                store.start_engagement("purple", "test", "standard", "normal")
+
+        assert store.engagement_id is None
+        assert store.recorded_id is None
+
+    def test_failed_header_write_preserves_the_previous_conversation(self) -> None:
+        self.store.update_summary("Original")
+        self.store.append_message(_create_message(content="first"))
+        path = self.store_dir / f"{self.eid}.jsonl"
+
+        @contextmanager
+        def fail_on_flush(file: Path, mode: str, *, encoding: str) -> Iterator[TextIO]:
+            with open(file, mode, encoding=encoding) as stream:
+                yield stream
+                raise OSError("disk full")
+
+        with patch.object(engagement_store_module, "open", fail_on_flush):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                self.store.start_engagement("purple", "test", "standard", "normal")
+
+        assert self.store.engagement_id == self.store.recorded_id == self.eid
+        assert self.store.summary == "Original"
+        assert self.store._message_count == 1
+        assert list(self.store_dir.glob("*.jsonl")) == [path]
+        self.store.append_message(_create_message(content="second"))
+        assert [m.content for m in self._saved().messages] == ["first", "second"]
+
+    def test_interrupt_during_creation_removes_the_empty_transcript(self) -> None:
+        @contextmanager
+        def interrupt_on_write(
+            file: Path, mode: str, *, encoding: str
+        ) -> Iterator[TextIO]:
+            with open(file, mode, encoding=encoding) as stream:
+                with patch.object(stream, "write", side_effect=KeyboardInterrupt):
+                    yield stream
+
+        self.store.detach()
+        with patch.object(engagement_store_module, "open", interrupt_on_write):
+            with self.assertRaises(KeyboardInterrupt):
+                self.store.start_engagement("purple", "test", "standard", "normal")
+
+        assert self.store.engagement_id is None
+        assert list(self.store_dir.glob("*.jsonl")) == [
+            self.store_dir / f"{self.eid}.jsonl"
+        ]
+
+    def test_duplicate_id_never_replaces_a_transcript_or_its_usage(self) -> None:
+        self.store.append_message(_create_message(content="original"))
+        path = self.store_dir / f"{self.eid}.jsonl"
+        usage = self.store_dir / "usage" / path.name
+        original = path.read_bytes(), usage.read_bytes()
+        repeated = MagicMock(hex=self.eid[-8:])
+        fresh = MagicMock(hex="00112233" if repeated.hex != "00112233" else "11223344")
+        with patch.object(
+            engagement_store_module.uuid, "uuid4", side_effect=[repeated, fresh]
+        ):
+            new = self.store.start_engagement("purple", "test", "standard", "normal")
+
+        assert (path.read_bytes(), usage.read_bytes()) == original
+        assert new != self.eid
+        assert self.store.engagement_id == self.store.recorded_id == new
+        assert self.store.read_metadata(new).id == new
+        assert (self.store_dir / "usage" / f"{new}.jsonl").is_file()
+
     def test_start_engagement_writes_metadata(self):
         records = _read_jsonl(self.store_dir / f"{self.eid}.jsonl")
         assert len(records) == 1
@@ -139,6 +209,27 @@ class EngagementLifecycleTest(unittest.TestCase):
     def test_update_summary(self):
         self.store.update_summary("Discussed nmap scanning")
         assert self._saved().metadata.summary == "Discussed nmap scanning"
+
+    def test_unavailable_transcript_does_not_cache_an_unsaved_title(self) -> None:
+        path = self.store_dir / f"{self.eid}.jsonl"
+        moved = path.with_suffix(".moved")
+        path.rename(moved)
+        self.store.update_summary("First question")
+        assert self.store.summary == ""
+        assert not path.exists()
+
+        moved.rename(path)
+        self.store.update_summary("First question")
+        assert self.store.summary == self._saved().metadata.summary == "First question"
+        path.rename(moved)
+        self.store.update_summary("Unwritten")
+        assert self.store.summary == "First question"
+
+    def test_detached_store_has_no_title(self) -> None:
+        self.store.detach()
+        self.store.update_summary("Unwritten")
+        assert self.store.summary == ""
+        assert self._saved().metadata.summary == ""
 
     def test_update_summary_preserves_messages(self):
         self.store.append_message(_create_message(content="hi"))
