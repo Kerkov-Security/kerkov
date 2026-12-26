@@ -112,6 +112,22 @@ Save the JSON for each revision. A missing vocabulary stops the benchmark.
 uv run --offline --with tiktoken==0.12.0 python scripts/benchmark_prompt.py > prompt.json
 ```
 
+Save the two reports as `before.json` and `after.json`. From a checkout
+with the comparison script, run the following command with the Git revisions
+that produced those files. The script uses the supplied labels in its Markdown
+table and reads only the two reports.
+
+```bash
+uv run --offline python scripts/compare_prompt.py before.json after.json --revisions 26dec460 c8c92300
+```
+
+The table shows the change in fixed tokens and the before and after counts
+for the system, tool array and description fields. The last column measures
+the difference from removing descriptions, including their JSON syntax.
+Tool availability changes appear below the table, even if the number of
+visible tools stays the same. Different tokenizers, host settings, providers,
+verbosity levels, catalog sizes or fixture names stop the comparison.
+
 The benchmark uses the Codex tool converter and the assembled instructions,
 including connection guidance when applicable. It isolates settings, uses fake
 keys and loads seven bundled skills and six profiles. The simulated Windows host
