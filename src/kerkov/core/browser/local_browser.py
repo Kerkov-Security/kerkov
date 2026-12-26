@@ -129,8 +129,11 @@ class LocalBrowser:
         )
 
     def tools(self) -> List[LocalBrowserTool]:
-        """The tools for the main assistant; never add them to an agent's pool."""
-        return list(self._tools)
+        """The tools for the main assistant, none once the server is lost.
+
+        Never add them to an agent's pool.
+        """
+        return list(self._tools) if self.connected else []
 
     async def connect(
         self, browser: Optional[str] = None, profile: Optional[str] = None
@@ -240,7 +243,7 @@ class LocalBrowser:
             detail=self._connection.describe_state(),
             browser=self._profile.label,
             pid=self._connection.pid,
-            tools=tuple(tool.name for tool in self._tools),
+            tools=tuple(tool.name for tool in self.tools()),
             tabs=self._tabs,
         )
 
