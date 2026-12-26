@@ -16,8 +16,8 @@ stays available to `/engagements`, `--continue` and `/usage`. A file with an
 unreadable header is skipped during discovery and cannot be resumed. Only
 [context compaction](../concepts/context-and-compaction.md) rewrites a
 transcript, and it replaces the file in one atomic step. The pickers keep a small
-listing cache (title, settings, message count) under `index/`, refreshed only for
-transcripts that changed since the last listing; deleting it is harmless.
+listing cache (title, settings, message count) under `index/`. Kerkov rebuilds
+missing, outdated or incomplete entries from the corresponding transcripts.
 Alongside the transcripts, each engagement *tree* (a conversation plus any agents
 it spawned) shares one SQLite knowledge base at
 `~/.kerkov/engagements/<root-id>.kb.sqlite`. Everything is local; nothing is

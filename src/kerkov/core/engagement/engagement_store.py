@@ -788,7 +788,10 @@ class EngagementStore:
             if (
                 cached.get("version") == LISTING_CACHE_VERSION
                 and cached.get("stamp") == stamp
-                and isinstance(cached.get("metadata"), dict)
+                and isinstance(cached.get("summary"), str)
+                and type(cached.get("message_count")) is int
+                and cached["message_count"] >= 0
+                and _parse_metadata(cached.get("metadata")).id == path.stem
             ):
                 return cached
         except (OSError, ValueError, AttributeError):

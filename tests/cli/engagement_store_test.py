@@ -1099,6 +1099,44 @@ class ListingCacheTest(unittest.TestCase):
         assert scans == 1
         assert infos[self.ids[0]].summary == "first"
 
+    def test_incomplete_cache_cannot_hide_the_latest_conversation(self) -> None:
+        latest = self.ids[-1]
+        self.store.append_message(
+            Message(role="user", content="last", timestamp="2099-01-01T00:00:00+00:00")
+        )
+        original, _ = self._list_counting_scans()
+        assert self.store.get_latest_engagement_id() == latest
+        transcript = self.store_dir / f"{latest}.jsonl"
+        contents = transcript.read_bytes()
+        cache = self.store_dir / "index" / f"{latest}.json"
+        valid = json.loads(cache.read_bytes())
+        for field in ("message_count", "summary", "metadata"):
+            with self.subTest(field=field):
+                broken = valid.copy()
+                del broken[field]
+                cache.write_text(json.dumps(broken), encoding="utf-8")
+                assert self.store.get_latest_engagement_id() == latest
+                assert json.loads(cache.read_bytes()) == valid
+                assert self._list_counting_scans() == (original, 0)
+                assert transcript.read_bytes() == contents
+
+    def test_malformed_cached_fields_rescan_only_the_affected_transcript(self) -> None:
+        original, _ = self._list_counting_scans()
+        cache = self.store_dir / "index" / f"{self.ids[-1]}.json"
+        valid = json.loads(cache.read_bytes())
+        for change in (
+            {"message_count": False},
+            {"message_count": -1},
+            {"summary": []},
+            {"metadata": {}},
+            {"metadata": {**valid["metadata"], "id": self.ids[0]}},
+            {"metadata": {**valid["metadata"], "updated_at": None}},
+        ):
+            with self.subTest(change=change):
+                cache.write_text(json.dumps({**valid, **change}), encoding="utf-8")
+                assert self._list_counting_scans() == (original, 1)
+                assert json.loads(cache.read_bytes()) == valid
+
     def test_an_entry_folded_before_mode_was_saved_is_rescanned(self):
         self.store.update_mode("Blue")
         cache = self.store_dir / "index" / f"{self.ids[2]}.json"
