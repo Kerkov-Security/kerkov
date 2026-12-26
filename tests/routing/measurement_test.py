@@ -191,18 +191,33 @@ def test_last_context_is_unknown_after_a_truncated_record(tmp_path):
     assert last_context_tokens(tmp_path, store.engagement_id) == 560
 
 
-def test_a_write_cut_off_mid_line_does_not_swallow_the_next_record(tmp_path):
+@pytest.mark.parametrize(
+    "fragment",
+    [
+        b'{"version": 1, "type": "model_call", "usage": {"prompt_',
+        b'{"version": 1, "type": "model_call", "model": "\xe2\x82',
+    ],
+)
+def test_a_write_cut_off_mid_line_does_not_swallow_the_next_record(tmp_path, fragment):
     store = _store(tmp_path)
-    _call(store, _usage(300, 40))
+    _call(store, _usage(100, 10))
     sidecar = tmp_path / "usage" / f"{store.engagement_id}.jsonl"
-    with sidecar.open("a", encoding="utf-8") as handle:
-        handle.write('{"version": 1, "type": "model_call", "usage": {"prompt_')
+    with sidecar.open("ab") as handle:
+        handle.write(fragment)
     assert last_context_tokens(tmp_path, store.engagement_id) is None
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        None, 110, False
+    )
 
-    _call(store, _usage(500, 60))
-    assert last_context_tokens(tmp_path, store.engagement_id) == 560
-    summary = summarize_engagement(tmp_path, store.engagement_id)
+    _call(store, _usage(200, 10))
+    assert last_context_tokens(tmp_path, store.engagement_id) == 210
+    assert load_token_snapshot(tmp_path, store.engagement_id) == TokenSnapshot(
+        210, 320, False
+    )
+    summary = summarize_engagement(tmp_path, store.engagement_id, PRICES)
     assert summary["totals"]["calls"] == 2
+    assert summary["totals"]["total_tokens"] == 320
+    assert summary["totals"]["estimated_cost_usd"] is None
     assert summary["agents"][0]["measurement_complete"] is False
 
 
