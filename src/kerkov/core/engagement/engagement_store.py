@@ -220,6 +220,18 @@ def _parse_metadata(record: Any) -> EngagementMetadata:
     )
 
 
+def local_transcript_id(store_dir: Path, engagement_id: str) -> Optional[str]:
+    """Identify a store entry by its filename, even when resumed by path."""
+    path = store_dir / f"{engagement_id}.jsonl"
+    if path.parent != store_dir:
+        try:
+            if not path.parent.samefile(store_dir):
+                return None
+        except OSError:
+            return None
+    return path.stem
+
+
 def read_engagement_header(path: Path) -> Optional[EngagementMetadata]:
     """Read only the first physical line, even if later records contain invalid UTF-8."""
     try:
@@ -457,7 +469,11 @@ class EngagementStore:
         """
         if not self._engagement_id:
             return
-        path = self.store_dir / "usage" / f"{self._engagement_id}.jsonl"
+        local_id = local_transcript_id(self.store_dir, self._engagement_id)
+        if local_id is None:
+            self._usage_gap = True
+            return
+        path = self.store_dir / "usage" / f"{local_id}.jsonl"
         try:
             prepare_private_data_dir(path.parent)
             needs_start = not path.exists() and event["type"] != "measurement_start"
@@ -962,19 +978,24 @@ class EngagementStore:
         one's sidecars before its transcript: a retry finds the subtree through
         its transcripts, so one that still has files must keep its own.
         """
-        path = self._engagement_path(engagement_id)
-        if not path.exists():
+        local_id = local_transcript_id(self.store_dir, engagement_id)
+        if local_id is None or not self._engagement_path(local_id).exists():
             return False
 
-        parent_id = self.parent_engagement_id_of(engagement_id)
-        doomed = [*self._descendants_of(engagement_id), engagement_id]
+        selected = (
+            local_transcript_id(self.store_dir, self._engagement_id)
+            if self._engagement_id is not None
+            else None
+        )
+        parent_id = self.parent_engagement_id_of(local_id)
+        doomed = [*self._descendants_of(local_id), local_id]
         self._delete_knowledge_base(doomed, parent_id)
         for doomed_id in doomed:
             forget_training(self.store_dir, doomed_id)
             (self.store_dir / "usage" / f"{doomed_id}.jsonl").unlink(missing_ok=True)
             self._listing_cache_path(doomed_id).unlink(missing_ok=True)
             self._engagement_path(doomed_id).unlink(missing_ok=True)
-            if self._engagement_id == doomed_id:
+            if selected == doomed_id:
                 self.detach()
 
         logger.info(

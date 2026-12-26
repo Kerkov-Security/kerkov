@@ -149,6 +149,72 @@ def test_resumed_totals_use_only_the_selected_sidecar_and_keep_unknowns(tmp_path
     assert "Session total (including agents): 30,330 (partial)" in text
 
 
+def test_local_path_resumes_the_same_usage_without_editing_the_transcript(
+    tmp_path: Path,
+) -> None:
+    original = _store(tmp_path)
+    original.append_message(Message(role="user", content="notes"))
+    _call(original, _usage(100))
+    eid = original.engagement_id
+    transcript = tmp_path / f"{eid}.jsonl"
+    before = transcript.read_bytes()
+    full_name = str(transcript.with_suffix(""))
+    resumed = EngagementStore(tmp_path)
+    assert resumed.load_engagement(full_name) is not None
+    assert resumed.engagement_id == full_name
+    assert resumed.recorded_id == eid
+    assert load_token_snapshot(tmp_path, full_name) == TokenSnapshot(100, 100, True)
+
+    _call(resumed, _usage(20))
+    resumed.record_run_outcome(status="completed", elapsed_seconds=1, iterations=1)
+    assert transcript.read_bytes() == before
+    for name in (eid, full_name, f"./{eid}"):
+        assert last_context_tokens(tmp_path, name) == 20
+        assert load_token_snapshot(tmp_path, name) == TokenSnapshot(20, 120, True)
+        totals = summarize_engagement(tmp_path, name)["totals"]
+        assert totals["total_tokens"] == 120
+        assert totals["outcomes"] == {"completed": 1}
+
+
+def test_renamed_copy_does_not_inherit_or_change_the_original_usage(
+    tmp_path: Path,
+) -> None:
+    original = _store(tmp_path)
+    _call(original, _usage(100))
+    eid = original.engagement_id
+    copied = tmp_path / "other notes.jsonl"
+    before = (tmp_path / f"{eid}.jsonl").read_bytes()
+    copied.write_bytes(before)
+    resumed = EngagementStore(tmp_path)
+    assert resumed.load_engagement(str(copied.with_suffix(""))) is not None
+    _call(resumed, _usage(20))
+    assert copied.read_bytes() == before
+    assert load_token_snapshot(tmp_path, copied.stem) == TokenSnapshot(20, 20, False)
+    assert load_token_snapshot(tmp_path, eid) == TokenSnapshot(100, 100, True)
+
+
+def test_matching_filename_in_another_store_cannot_change_local_usage(
+    tmp_path: Path,
+) -> None:
+    original = _store(tmp_path)
+    _call(original, _usage(100))
+    eid = original.engagement_id
+    other = tmp_path / "backup" / f"{eid}.jsonl"
+    other.parent.mkdir()
+    before = (tmp_path / other.name).read_bytes()
+    other.write_bytes(before)
+    full_name = str(other.with_suffix(""))
+    resumed = EngagementStore(tmp_path)
+    assert resumed.load_engagement(full_name) is not None
+    _call(resumed, _usage(20))
+    assert other.read_bytes() == before
+    assert load_token_snapshot(tmp_path, full_name) == TokenSnapshot(None, 0, False)
+    assert last_context_tokens(tmp_path, full_name) is None
+    with pytest.raises(ValueError, match="Engagement not found"):
+        summarize_engagement(tmp_path, full_name)
+    assert load_token_snapshot(tmp_path, eid) == TokenSnapshot(100, 100, True)
+
+
 def test_missing_or_damaged_measurements_do_not_block_resume(tmp_path):
     store = _store(tmp_path)
     path = tmp_path / "usage" / f"{store.engagement_id}.jsonl"

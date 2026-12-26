@@ -11,7 +11,10 @@ from pathlib import Path
 from typing import Any, Optional, TypeGuard
 
 from kerkov.context.token_tracker import TokenSnapshot, format_session_tokens
-from kerkov.core.engagement.engagement_store import read_engagement_header
+from kerkov.core.engagement.engagement_store import (
+    local_transcript_id,
+    read_engagement_header,
+)
 from kerkov.core.engagement.usage_events import parse_usage_event
 from kerkov.providers.base_provider import normalize_provider_name
 
@@ -151,8 +154,12 @@ def _add_totals(target: dict, source: dict) -> None:
         target["call_outcomes"][status] = target["call_outcomes"].get(status, 0) + count
 
 
-def _read_records(path: Path) -> list[Optional[dict]]:
+def _read_records(store_dir: Path, engagement_id: str) -> list[Optional[dict]]:
     """Keep readable usage events and mark unreadable lines or tails with None."""
+    local_id = local_transcript_id(store_dir, engagement_id)
+    if local_id is None:
+        return [None]
+    path = store_dir / "usage" / f"{local_id}.jsonl"
     records: list[Optional[dict]] = []
     try:
         with path.open("rb") as stream:
@@ -164,8 +171,10 @@ def _read_records(path: Path) -> list[Optional[dict]]:
     return records
 
 
-def _read_events(path: Path) -> tuple[list[dict], bool, Optional[int]]:
-    records = _read_records(path)
+def _read_events(
+    store_dir: Path, engagement_id: str
+) -> tuple[list[dict], bool, Optional[int]]:
+    records = _read_records(store_dir, engagement_id)
     events = [event for event in records if event is not None]
     complete = len(events) == len(records) and not any(
         event.get("type") == "measurement_gap" for event in events
@@ -185,7 +194,7 @@ def last_context_tokens(store_dir: Path, engagement_id: str) -> Optional[int]:
     the latest one, or an unreadable record, a compaction or a gap in the
     record since, any of which leaves the recorded size out of date.
     """
-    return _last_context(_read_records(store_dir / "usage" / f"{engagement_id}.jsonl"))
+    return _last_context(_read_records(store_dir, engagement_id))
 
 
 def _last_context(records: list[Optional[dict]]) -> Optional[int]:
@@ -211,9 +220,7 @@ def _call_tokens(usage: dict[str, int]) -> int:
 
 def load_token_snapshot(store_dir: Path, engagement_id: str) -> TokenSnapshot:
     """Restore just this conversation, without scanning other engagements."""
-    events, complete, context = _read_events(
-        store_dir / "usage" / f"{engagement_id}.jsonl"
-    )
+    events, complete, context = _read_events(store_dir, engagement_id)
     tokens = 0
     for event in events:
         if event.get("type") != "model_call":
@@ -245,8 +252,10 @@ def summarize_engagement(
         header = read_engagement_header(path)
         if header is not None and header.id == path.stem:
             metadata[path.stem] = header
-    if engagement_id not in metadata:
+    local_id = local_transcript_id(store_dir, engagement_id)
+    if local_id is None or local_id not in metadata:
         raise ValueError(f"Engagement not found: {engagement_id}")
+    engagement_id = local_id
 
     selected = {engagement_id}
     while True:
@@ -264,9 +273,7 @@ def summarize_engagement(
     groups: dict[tuple, dict] = {}
     for agent_id in [engagement_id, *sorted(selected - {engagement_id})]:
         entry = metadata[agent_id]
-        events, complete, context = _read_events(
-            store_dir / "usage" / f"{agent_id}.jsonl"
-        )
+        events, complete, context = _read_events(store_dir, agent_id)
         agent = {
             **_empty_totals(),
             "context_tokens": context,
