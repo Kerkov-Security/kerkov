@@ -13,7 +13,7 @@ worked examples, and the configuration and tools related to it.
 
 `ToolSuite.get_tools()` (`src/kerkov/tools/tool_suite.py`) always builds fifteen
 tools. Two more are conditional, and the CLI adds six on top once the session
-exists.
+exists. The main assistant also has `end_turn`.
 
 | Tool | Page | Registered |
 |---|---|---|
@@ -42,6 +42,7 @@ exists.
 | `agent_wait` | [Delegate and agent_wait](delegate.md) | CLI level, always |
 | `load_tools` | [load_tools](load-tools.md) | CLI level, always; offered while a specialist group is deferred |
 | `mcp__<server>__<tool>` | [MCP servers](mcp.md) | CLI level, one per tool on each connected server in `mcp.json` |
+| `local_browser_*` | [Local browser](local-browser.md) | CLI and web, only while connected with `/browser local`; never given to agents |
 
 Registered does not mean sent. The definitions of the specialist tools — compliance
 and Ansible, SBOM, vulnerability and SAST scanning, `browser`, `zap`,
@@ -53,6 +54,11 @@ need something that does not exist when tools are built: `recall` and `ledger`
 need a store keyed to the live engagement id, `delegate` and `agent_wait` need the
 session's agent supervisor, and `load_tools` needs the finished tool list. They take
 late-bound getters instead of the objects themselves.
+
+`end_turn` is how the main assistant marks a turn as done, blocked or waiting for
+you. It has no side effects, needs no approval, and never appears in the
+transcript. It is offered unless
+[continuation](../../guides/modes-and-autonomy.md#continuation) is `step`.
 
 Delegated agents receive a subset of this same snapshot, filtered by their
 profile's whitelist — see [agent profiles](../agent-profiles.md). They also get

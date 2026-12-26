@@ -47,7 +47,7 @@ async def test_legacy_conversations_list_and_resume_with_saved_approval(
         result = await _until(socket, "engagement.resumed")
         assert result["engagement_id"] == ident
         assert result["approval_mode"] == expected_approval
-        assert result["verbosity"] == ("silent" if autonomy == 4 else "standard")
+        assert result["verbosity"] == ("quiet" if autonomy == 4 else "normal")
         assert result["messages"][-1]["content"] == "Saved finding"
         assert path.read_bytes() == original
     finally:

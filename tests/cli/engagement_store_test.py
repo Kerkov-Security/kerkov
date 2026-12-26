@@ -725,12 +725,12 @@ class ListEngagementsTest(unittest.TestCase):
 
     def test_legacy_settings_match_in_listing_and_load_without_rewriting(self):
         for autonomy, expected in (
-            (None, ("standard", "normal")),
-            (1, ("guided", "strict")),
-            (2, ("standard", "normal")),
-            (3, ("aggressive", "permissive")),
-            (4, ("silent", "yolo")),
-            ("2", ("standard", "normal")),
+            (None, ("normal", "normal")),
+            (1, ("detailed", "strict")),
+            (2, ("normal", "normal")),
+            (3, ("quiet", "permissive")),
+            (4, ("quiet", "yolo")),
+            ("2", ("normal", "normal")),
         ):
             with self.subTest(autonomy=autonomy):
                 eid = self.store.start_engagement(
@@ -768,7 +768,7 @@ class ListEngagementsTest(unittest.TestCase):
         metadata["autonomy"] = 4
         for missing, expected in (
             (None, ("guided", "strict")),
-            ("verbosity", ("silent", "strict")),
+            ("verbosity", ("quiet", "strict")),
             ("approval_mode", ("guided", "yolo")),
         ):
             with self.subTest(missing=missing):

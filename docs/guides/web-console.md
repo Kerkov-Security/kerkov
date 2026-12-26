@@ -65,8 +65,8 @@ leave your position in place whether they arrive in chunks or all at once.
 Scroll back to the bottom to follow incoming replies again.
 
 Slash commands typed in the composer (`/help`, `/clear`, `/mode`,
-`/verbosity`, `/approval`, `/autonomy`, `/effort`, `/daybreak` and `/mcp`) never reach the
-model, except
+`/continuation`, `/verbosity`, `/approval`, `/autonomy`, `/effort`, `/daybreak`,
+`/mcp` and `/browser`) never reach the model, except
 `/mcp prompt`, which sends the server's prompt as your message. Each of the
 others answers with a reply card under the command. The card has a coloured edge,
 red with ✗ when the command failed, so it is not mistaken for the model's
@@ -200,6 +200,17 @@ Browser sessions normally expire 60 minutes after launch when a tool call next
 checks for expired sessions. The page under operator control is exempt until
 **Return to Kerkov**; if it is already older than the limit, the next tool call
 can close it. Persistent profile data remains available when reopened.
+
+### Using the browser you already have open
+
+`/browser local` connects Kerkov to tabs you choose in your own Chrome or Edge,
+with your sign-ins, for steps such as starting a CTF challenge from its web page.
+It is separate from the **Browser** panel, and the browser must be on the computer
+running Kerkov. **Stop** ends the wait for your approval, and drops the connection
+if you approved at the same moment. `/browser off`, `/clear`,
+opening another engagement and closing the console all disconnect it. Do not share
+the console's own tab. See [Local browser](../reference/tools/local-browser.md)
+for setup and risks.
 
 ## Connecting Hack The Box
 
@@ -378,7 +389,7 @@ results while the new results load.
 
 Conversations saved before the separate verbosity and approval settings were
 introduced also appear. Their legacy autonomy preset supplies those settings;
-files with neither setting nor a preset use standard verbosity and normal
+files with neither setting nor a preset use normal verbosity and normal
 approvals. Opening or listing a conversation does not rewrite its transcript.
 
 Select a session to expand it in place, showing its saved mode, approval

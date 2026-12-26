@@ -9,6 +9,7 @@ import pytest
 
 from kerkov.models.basic_models import Message
 from kerkov.providers.anthrophic_provider import AnthropicProvider
+from kerkov.tools.browser.local_browser_tool import LocalBrowserTool
 from kerkov.tools.load_tools_tool import (
     INDEX_MAX_CHARS,
     SUMMARY_MAX_CHARS,
@@ -63,6 +64,20 @@ def _load(loader, **params):
 
 def _shown(tools, store) -> List[str]:
     return [tool.name for tool in visible_tools(tools, store.loaded_tools)]
+
+
+def test_a_connected_local_browser_is_never_deferred() -> None:
+    browser = LocalBrowserTool(
+        original_name="browser_snapshot",
+        description="Read the page. " * 50,
+        input_schema={"type": "object", "properties": {}},
+        caller=AsyncMock(),
+        timeout_seconds=5,
+    )
+    tools, loader, store = _create_session(browser, *_large())
+
+    assert _shown(tools, store) == ["exec", "local_browser_snapshot", "load_tools"]
+    assert "local_browser" not in loader.get_generic_schema().description
 
 
 def test_only_servers_over_the_limit_are_deferred() -> None:

@@ -69,11 +69,51 @@ Each pass of the loop:
 5. **Branch on the response:**
     - **Tool calls** → `_handle_tool_calls` (below), then record usage, then a
       [compaction](context-and-compaction.md) check, then loop again.
-    - **Prose** → append it, update the engagement summary, render it, check
-      compaction, and end the turn.
+    - **Prose** → decide whether the [turn has ended](#when-a-turn-ends). If it
+      has, append the reply, update the engagement summary, render it, check
+      compaction, and stop.
 6. **Iteration cap.** At `max_iterations` the loop stops with a warning rather than
    looping forever. The warning is only for a loop the cap actually cut short; an
    answer or terminating `report` on the last allowed iteration ends it normally.
+
+## When a turn ends
+
+Providers finish a response the same way whether the task is done or the model
+only stopped to describe its next step. Prose alone therefore does not prove the
+work is finished.
+
+With `/continuation auto`, the main assistant is offered `end_turn`, with a
+status of `done`, `blocked` or `needs_operator`, and a system-prompt policy says
+to use it alongside the final reply. `split_end_turn` (`core/turn_completion.py`)
+removes the call before anything is persisted or shown, including from the raw
+provider blocks, so transcripts never hold a call without a result. The status is
+saved as `turn_end` in the usage sidecar. Beside other calls `end_turn` is
+ignored, because their results are still unread. A call with malformed arguments
+or an unknown status is removed too, but records nothing: the reply counts as
+unmarked.
+
+If a reply arrives unmarked after the turn used tools, or announces work it did
+not do, the reply is saved and `_check_completion` sends one follow-up question:
+
+- The model calls `end_turn`: the original reply is the final one and nothing
+  about the check is stored.
+- The model carries on: the question is appended as `context_only`, and the new
+  response is handled as the next iteration.
+- The check fails, is interrupted or is cancelled by a disconnect: the reply
+  stands and the turn ends.
+
+The check never runs with `/continuation step`, in a Compliance turn, after a
+denied or interrupted call, or while background agents are running, since their
+reports start the next turn. It runs once between tool calls and at most
+`MAX_COMPLETION_CHECKS` times per turn, and counts toward `max_iterations` and
+the turn's reported token usage. A checked reply took more than one request, so it
+offers no feedback controls.
+
+Agents end with `report` instead. An agent that stops in prose gets one reminder
+unless a call was denied or interrupted, the output limit was reached or the agent
+has no iterations left.
+If it still does not report, or the reminder request fails, its text is returned
+as `partial`.
 
 ## Executing a batch of tool calls
 
@@ -107,7 +147,7 @@ nothing outside the run and carries the findings a graceful stop exists to prese
 ## Building the provider request
 
 `_messages_for_provider` assembles what actually goes to the provider: the history,
-plus the transient prompts (a non-interactive nudge, a verbosity instruction), plus
+plus the transient prompts (a one-shot nudge, workflow overlays), plus
 the ledger block. Neither the ledger nor the transient prompts are written into
 `history` — they are rebuilt each turn.
 

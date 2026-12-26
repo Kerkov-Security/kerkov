@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from kerkov.cli.kerkov_cli import KerkovCLI
+from kerkov.core.browser.local_browser import LocalBrowser
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW
@@ -111,6 +112,7 @@ def test_turn_appends_workflow_overlays_after_session_prompts() -> None:
     cli = KerkovCLI.__new__(KerkovCLI)
     cli._ensure_compactor = AsyncMock()
     cli._transient_system_prompts = ["NON-INTERACTIVE"]
+    cli.local_browser = LocalBrowser()
     cli._non_interactive = False
     cli._mcp_elicitor = None
     cli._compaction_warning_shown = False

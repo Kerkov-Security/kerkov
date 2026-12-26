@@ -248,7 +248,7 @@ class Workbench:
             self.tool_names,
             self.skills.get_catalog_summary(),
             self.agents.get_index_summary(self.disabled),
-            Verbosity.STANDARD,
+            Verbosity.NORMAL,
         )
 
     @property
@@ -270,7 +270,7 @@ class Workbench:
         engagement_id = self.store.start_engagement(
             mode=self.mode.name,
             model="fixture",
-            verbosity="standard",
+            verbosity="normal",
             approval_mode="normal",
         )
         if self.fixture.loaded and "load_tools" in self.tool_names:

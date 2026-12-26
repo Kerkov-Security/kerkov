@@ -11,7 +11,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from rich.console import Console
 
 from kerkov.cli.kerkov_cli import KerkovCLI
+from kerkov.context.history_fit import measure_history_fit
 from kerkov.context.token_tracker import TokenSnapshot, TokenTracker
+from kerkov.core.conversation_engine import standing_policies
 from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.engagement.engagement_store import (
     EngagementMetadata,
@@ -19,11 +21,13 @@ from kerkov.core.engagement.engagement_store import (
     Engangement,
 )
 from kerkov.core.session.approval_mode_manager import ApprovalMode
+from kerkov.core.session.continuation import Continuation, ContinuationManager
 from kerkov.core.session.mode_manager import ModeManager
 from kerkov.core.session.modes import BLUE_MODE, PURPLE_MODE, ModeType
 from kerkov.core.session.verbosity_manager import Verbosity
 from kerkov.core.session.verbosity_prompts import VERBOSITY_MARKER
 from kerkov.models.basic_models import Message, TokenUsage
+from tests.tools.browser.local_browser_tool_test import _tools as _local_browser_tools
 
 
 def _create_engagement(messages, **overrides):
@@ -75,6 +79,7 @@ class _RestoreFixture(unittest.TestCase):
         cli.agent_manager = MagicMock()
         cli.tools = []
         cli.verbosity_manager = MagicMock()
+        cli.continuation_manager = ContinuationManager()
         cli.approval_mode_manager = MagicMock()
         cli.workspace_manager = MagicMock()
         cli.tool_approval_helper = MagicMock()
@@ -137,10 +142,10 @@ class RestoreEngagementTest(_RestoreFixture):
         self.assertEqual(result, engagement)
         cli.engagement_store.load_engagement.assert_called_once_with("abc123")
         cli.mode_manager.switch_mode.assert_called_once_with(mode_type=ModeType.PURPLE)
-        cli.verbosity_manager.set.assert_called_once_with(Verbosity.STANDARD)
+        cli.verbosity_manager.set.assert_called_once_with(Verbosity.NORMAL)
         cli.approval_mode_manager.set.assert_called_once_with(ApprovalMode.NORMAL)
         self.assertIs(cli.conversation_history, result.messages)
-        mock_apply.assert_called_once_with(result.messages, Verbosity.STANDARD)
+        mock_apply.assert_called_once_with(result.messages, Verbosity.NORMAL)
         cli.workspace_manager.activate.assert_called_once_with("abc123")
         cli.tool_approval_helper.set_workspace.assert_called_once_with("/tmp/workspace")
 
@@ -378,6 +383,67 @@ class RestoreChecksTheContextWindowTest(_RestoreFixture):
         self.assertIsNotNone(result)
         cli.engagement_store.load_engagement.assert_called_once_with("abc123")
 
+    def _near_limit_resume(self, continuation, **kwargs):
+        """Resume a history that fits only without `continuation`'s overhead."""
+        messages = [Message(role="user", content="x" * 6_000)]
+        cli = self._create_sized_cli(_create_mock_provider())
+        cli.continuation_manager = ContinuationManager(continuation)
+        self._save(_create_engagement(messages))
+        bare = asyncio.run(
+            measure_history_fit(
+                messages,
+                [],
+                None,
+                TokenTracker(),
+                cli.config,
+                10_000,
+                1_000,
+                continuation=Continuation.STEP,
+            )
+        )
+        policy = standing_policies([], Continuation.STEP, ledger_active=False)
+        step = bare.estimate(messages)
+        self.assertGreater(len(policy), 150)
+        window = 1_000 + (step - 20 if kwargs.pop("tight", False) else step + 20)
+        cli.provder_manager = MagicMock(
+            provider=_create_mock_provider(max_context=window)
+        )
+        with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
+            asyncio.run(cli.restore_engagement("abc123", **kwargs))
+        return cli
+
+    def test_the_check_counts_what_continuation_adds_to_a_request(self):
+        self.assertEqual(
+            len(self._near_limit_resume(Continuation.STEP).conversation_history), 1
+        )
+        for continuation, kwargs in (
+            # `end_turn` and the longer policy no longer fit there.
+            (Continuation.AUTO, {}),
+            # A one-shot run keeps working whatever the preference says.
+            (Continuation.STEP, {"one_shot": True}),
+            # The Step policy itself is counted too.
+            (Continuation.STEP, {"tight": True}),
+        ):
+            with self.subTest(continuation=continuation, **kwargs):
+                with self.assertRaises(EngagementRestoreError):
+                    self._near_limit_resume(continuation, **kwargs)
+
+    def test_the_check_leaves_out_the_browser_a_resume_disconnects(self):
+        cli = self._create_sized_cli(_create_mock_provider(max_context=3_300))
+        cli.continuation_manager.set(Continuation.STEP)
+        browser_tools = list(_local_browser_tools().values())
+        cli.tools = list(browser_tools)
+        self._save(_create_engagement([Message(role="user", content="x" * 6_000)]))
+
+        with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
+            self.assertIsNotNone(asyncio.run(cli.restore_engagement("abc123")))
+
+            self._save(_create_engagement([Message(role="user", content="x" * 9_000)]))
+            with self.assertRaises(EngagementRestoreError):
+                asyncio.run(cli.restore_engagement("abc123"))
+        # Only a completed switch disconnects the browser.
+        self.assertEqual(cli.tools, browser_tools)
+
     def test_the_check_measures_the_prompt_resuming_will_send(self):
         """A transcript switched to Blue still records its Purple system prompt."""
         cli = self._create_sized_cli(_create_mock_provider())
@@ -428,6 +494,7 @@ class SwitchWarnsWhenHistoryOverflowsTest(unittest.TestCase):
         cli.tools = []
         cli.engagement_store = MagicMock(loaded_tools=())
         cli._findings_ledger = None
+        cli.continuation_manager = ContinuationManager()
         cli.token_tracker = TokenTracker()
         self.output = io.StringIO()
         cli.console = Console(file=self.output, width=300, no_color=True)

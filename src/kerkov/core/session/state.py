@@ -21,11 +21,8 @@ from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.install_support import refresh_installed_defaults
 from kerkov.core.run_workspace import RunWorkspaceManager
 from kerkov.core.session.approval_mode_manager import ApprovalMode, ApprovalModeManager
-from kerkov.core.session.autonomy_manager import (
-    AutonomyLevel,
-    AutonomyManager,
-    preset_for,
-)
+from kerkov.core.session.autonomy_presets import AutonomyLevel, preset_for
+from kerkov.core.session.continuation import Continuation, ContinuationManager
 from kerkov.core.session.mode_manager import ModeManager
 from kerkov.core.session.modes import ModeType
 from kerkov.core.session.reasoning_effort_manager import ReasoningEffortManager
@@ -44,7 +41,7 @@ class SessionState:
     mode_manager: ModeManager
     verbosity_manager: VerbosityManager
     approval_mode_manager: ApprovalModeManager
-    autonomy_manager: AutonomyManager
+    continuation_manager: ContinuationManager
     reasoning_effort_manager: ReasoningEffortManager
     workspace_manager: RunWorkspaceManager
     skill_manager: SkillManager
@@ -60,10 +57,10 @@ def build_session_state(
     *,
     mode: Optional[ModeType] = None,
 ) -> SessionState:
-    """Build the managers a session needs, deriving the autonomy axes identically.
+    """Build the managers a session needs, identically for every front end.
 
-    Verbosity and approval start from the autonomy preset, overridden by their
-    explicit config values when set — the same derivation both front ends used.
+    Verbosity and approval use their own settings, or the retired
+    `AUTONOMY_LEVEL` when those are unset.
     """
     refresh_installed_defaults()
     preset_verbosity, preset_approval = preset_for(AutonomyLevel(config.autonomy_level))
@@ -77,11 +74,6 @@ def build_session_state(
             else preset_approval
         ),
     )
-    autonomy_manager = AutonomyManager(
-        initial_level=config.autonomy_level,
-        verbosity_manager=verbosity_manager,
-        approval_mode_manager=approval_mode_manager,
-    )
     return SessionState(
         config=config,
         credentials=credentials,
@@ -89,7 +81,7 @@ def build_session_state(
         mode_manager=ModeManager(initial_mode=mode),
         verbosity_manager=verbosity_manager,
         approval_mode_manager=approval_mode_manager,
-        autonomy_manager=autonomy_manager,
+        continuation_manager=ContinuationManager(Continuation(config.continuation)),
         reasoning_effort_manager=ReasoningEffortManager(
             ReasoningEffort(config.reasoning_effort),
             agent_override=(

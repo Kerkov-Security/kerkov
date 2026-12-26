@@ -31,7 +31,7 @@ def _build(mode: ModeType, tools: set[str]) -> str:
         tools,
         "SKILLS CATALOG:",
         "AGENT PROFILES:",
-        Verbosity.STANDARD,
+        Verbosity.NORMAL,
     )
 
 
@@ -79,9 +79,9 @@ class SystemPromptTest(unittest.TestCase):
             Message(role="system", content="You are Kerkov. Older wording."),
             Message(role="user", content="hello"),
         ]
-        sync_mode_prompt(history, mode, ALL_TOOLS, "SKILLS", "AGENTS", Verbosity.SILENT)
+        sync_mode_prompt(history, mode, ALL_TOOLS, "SKILLS", "AGENTS", Verbosity.QUIET)
         self.assertTrue(history[0].content.startswith(mode.prompt_for(ALL_TOOLS)))
-        self.assertIn(VERBOSITY_PROMPTS[Verbosity.SILENT], history[0].content)
+        self.assertIn(VERBOSITY_PROMPTS[Verbosity.QUIET], history[0].content)
         self.assertEqual(history[1].content, "hello")
 
     def test_mode_and_verbosity_switches_are_byte_stable_when_reversed(self) -> None:
@@ -95,11 +95,11 @@ class SystemPromptTest(unittest.TestCase):
                 ALL_TOOLS,
                 "SKILLS CATALOG:",
                 "AGENT PROFILES:",
-                Verbosity.STANDARD,
+                Verbosity.NORMAL,
             )
-        apply_verbosity_to_system_prompt(history, Verbosity.GUIDED)
+        apply_verbosity_to_system_prompt(history, Verbosity.DETAILED)
         self.assertNotEqual(history[0].content, original)
-        apply_verbosity_to_system_prompt(history, Verbosity.STANDARD)
+        apply_verbosity_to_system_prompt(history, Verbosity.NORMAL)
         self.assertEqual(history[0].content, original)
 
 

@@ -31,21 +31,23 @@ budget. Before you raise the budget, read the per-tool counts.
 
 ## Fixed cost of a request
 
-Measured offline with `scripts/benchmark_prompt.py` against `b4c179d5`. No MCP server is
-connected. The middle column shows the shorter text with every tool still visible.
+Measured offline with `scripts/benchmark_prompt.py` against `34cdeefc`. No MCP server is
+connected. The middle column shows the shorter text with every tool still visible. The
+fixture leaves out `end_turn` and the continuation prompt, which are the same before and
+after.
 
 | Fixture | Before | Shorter text | Specialist tools deferred |
 |---|---:|---:|---:|
-| Purple, everything enabled | 13,088 | 10,352 | 5,237 |
-| Red, everything enabled | 13,091 | 10,353 | 5,238 |
-| Blue, everything enabled | 13,205 | 10,469 | 5,354 |
-| Purple, execution and writing off | 7,888 | 5,801 | 4,124 |
-| Purple, knowledge base off | 10,763 | 9,025 | 3,910 |
-| Purple, search not configured | 12,865 | 10,201 | 5,086 |
+| Purple, everything enabled | 13,092 | 10,369 | 5,254 |
+| Red, everything enabled | 13,095 | 10,370 | 5,255 |
+| Blue, everything enabled | 13,209 | 10,486 | 5,371 |
+| Purple, execution and writing off | 7,892 | 5,818 | 4,141 |
+| Purple, knowledge base off | 10,767 | 9,042 | 3,927 |
+| Purple, search not configured | 12,869 | 10,218 | 5,103 |
 | `analysis` agent limited to `read` and `recall` | 971 | 805 | 805 |
 
 In the Purple prompt, tool definitions went from 10,962 to 3,783 tokens and system text
-from 2,126 to 1,454.
+from 2,130 to 1,471.
 
 ## Live tasks
 
@@ -108,8 +110,8 @@ small saving for an extra call in most conversations.
 ## Decision: MCP servers
 
 Three ways to expose a server were compared: every definition from the start, the whole
-server on demand, and single tools on demand, by name or after a search. Offline, for
-one 80-tool server (61,506 bytes of definitions):
+server on demand, and single tools on demand, by name or after a search. Offline at
+`911bca49`, for one 80-tool server (61,506 bytes of definitions):
 
 | Strategy | First request | No MCP call | 1 call | 12 calls |
 |---|---:|---:|---:|---:|

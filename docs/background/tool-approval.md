@@ -16,7 +16,7 @@ The tool approval system gates every LLM tool call before it executes. It decide
 
 ## Approval Modes
 
-The active mode controls how the rules engine result is acted on. It is set via `APPROVAL_MODE` in `.env`, via the `/autonomy` command, or via the `--autonomy` CLI flag.
+The active mode controls how the rules engine result is acted on. It is set via `APPROVAL_MODE` in `.env`, via the `/approval` command, or via the `--approval` CLI flag.
 
 | Mode | Value | Behaviour |
 |------|-------|-----------|
@@ -183,14 +183,15 @@ are still stored. Literal glob characters in captured values are escaped.
 
 ## Autonomy Presets
 
-The `/autonomy` command (or `AUTONOMY_LEVEL` in `.env`) sets both verbosity and approval mode together as a preset. The approval mode can be overridden independently afterward with `APPROVAL_MODE`.
+Autonomy levels are retired. `AUTONOMY_LEVEL` and `/autonomy <level>` still set
+verbosity and approval mode together, and `APPROVAL_MODE` overrides the level.
 
 | Autonomy level | Approval mode |
 |----------------|---------------|
-| 1 — Guided | Strict |
-| 2 — Standard | Normal |
-| 3 — Aggressive | Permissive |
-| 4 — Autonomous | YOLO |
+| 1 | Strict |
+| 2 | Normal |
+| 3 | Permissive |
+| 4 | YOLO |
 
 ---
 
@@ -201,7 +202,7 @@ The `/autonomy` command (or `AUTONOMY_LEVEL` in `.env`) sets both verbosity and 
 | `src/kerkov/cli/approval_rules.py` | `ApprovalRulesEngine`, `ApprovalRule`, rule parsing, glob/regex matching, `append_rule_to_file`, `from_files` factory |
 | `src/kerkov/cli/tool_approval_helper.py` | `ToolApprovalCliHelper` — bridges the engine to the CLI: runs evaluation, shows the prompt, persists workspace rules via `set_workspace()` |
 | `src/kerkov/cli/approval_mode_manager.py` | `ApprovalMode` enum and `ApprovalModeManager` |
-| `src/kerkov/cli/autonomy_manager.py` | Autonomy presets that couple approval mode to verbosity |
+| `src/kerkov/core/session/autonomy_presets.py` | Retired autonomy levels, mapped to approval mode and verbosity |
 | `config/approvals.yaml` | Project default rules |
 | `~/.kerkov/approvals.yaml` | User rules (not in repo) |
 | `~/.kerkov/workspaces/<id>/approvals.yaml` | Per-engagement rules written at runtime |

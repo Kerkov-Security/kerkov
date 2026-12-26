@@ -46,7 +46,7 @@ an axis independent of how much narration you want.
 
 -   **[Guides](guides/modes-and-autonomy.md)**
 
-    Task-shaped how-tos — modes and autonomy, approvals, providers, engagements,
+    Task-shaped how-tos — modes and behavior, approvals, providers, engagements,
     skills, memory, and non-interactive use.
 
 -   **[Reference](reference/cli.md)**

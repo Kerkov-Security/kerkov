@@ -27,7 +27,7 @@ class SuggestTest(unittest.TestCase):
     def test_text_with_arguments_or_without_slash_suggests_nothing(self):
         for separator in (" ", "\t", "\n", "\u00a0"):
             with self.subTest(separator=separator):
-                self.assertEqual(suggest(f"/verbosity{separator}silent"), [])
+                self.assertEqual(suggest(f"/verbosity{separator}quiet"), [])
         self.assertEqual(suggest("hello"), [])
 
     def test_bare_slash_lists_commands(self):

@@ -50,6 +50,8 @@ from kerkov.cli.provider_setup_extension import (
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.history_fit import measure_history_fit, saved_history_fits
+from kerkov.core.browser.local_browser import LocalBrowser
+from kerkov.core.browser.local_browser_command import BROWSER_DISCONNECTED, BROWSER_LOST
 from kerkov.core.config_manager import get_config
 from kerkov.core.conversation_engine import (
     ApprovalStrategy,
@@ -86,6 +88,7 @@ from kerkov.core.session.approval_rules import (
     ApprovalRulesEngine,
     default_approvals_source,
 )
+from kerkov.core.session.continuation import Continuation
 from kerkov.core.session.modes import Mode, ModeType
 from kerkov.core.session.system_prompt import (
     build_system_prompt,
@@ -115,6 +118,7 @@ from kerkov.providers.codex.provider import (
 )
 from kerkov.routing.measurement import load_token_snapshot
 from kerkov.tools.base_tool import BaseTool
+from kerkov.tools.browser.local_browser_tool import without_local_browser_tools
 from kerkov.tools.http_profile_loader import load_http_profiles
 from kerkov.tools.ledger_tool import LedgerTool
 from kerkov.tools.load_tools_tool import LoadToolsTool
@@ -155,8 +159,7 @@ NON-INTERACTIVE EXECUTION MODE:
 class KerkovCLI(ProviderSetupExtension):
     """Interactive CLI for Kerkov."""
 
-    # A `--message` one-shot has no follow-up turn, so a plan-only answer gets
-    # one nudge to act; workflow turns also carry transient prompts but don't.
+    # A `--message` one-shot has no follow-up turn, so it never stops to check in.
     _non_interactive: bool = False
     _one_shot_status: int = 0
     # How the operator opens the agent list; front ends name their own key.
@@ -182,7 +185,7 @@ class KerkovCLI(ProviderSetupExtension):
         self.mode_manager = self.state.mode_manager
         self.verbosity_manager = self.state.verbosity_manager
         self.approval_mode_manager = self.state.approval_mode_manager
-        self.autonomy_manager = self.state.autonomy_manager
+        self.continuation_manager = self.state.continuation_manager
         self.reasoning_effort_manager = self.state.reasoning_effort_manager
         self.console = self._create_console()
         self.output_sink = self._create_output_sink()
@@ -288,6 +291,7 @@ class KerkovCLI(ProviderSetupExtension):
                 on_warning=self._print_mcp_warning,
             )
         self._mcp_elicitor = CliElicitor(self)
+        self.local_browser = LocalBrowser()
         self.agent_attach = AgentAttachView(
             self.console, self.agent_supervisor, self.agent_focus, self.output_sink
         )
@@ -396,7 +400,7 @@ class KerkovCLI(ProviderSetupExtension):
         )
 
     def register_mcp_tools(self) -> None:
-        """Swap the advertised MCP tools; changes the cached prompt prefix once."""
+        """Swap the MCP and local browser tools; changes the cached prefix once."""
         mcp_tools = self.mcp.tools() if self.mcp is not None else []
         # Mutate the shared lists so future agents and nested delegates see the
         # same pool. Agents only receive a tool their profile names explicitly.
@@ -404,6 +408,30 @@ class KerkovCLI(ProviderSetupExtension):
             tools[:] = [
                 t for t in tools if not isinstance(t, McpServerTool)
             ] + mcp_tools
+        # Main assistant only: agents draw from `_master_tools`, and their
+        # whitelisted calls bypass approval.
+        self.tools.extend(self.local_browser.tools())
+
+    async def disconnect_local_browser(self) -> bool:
+        """Withdraw the local browser and its tools; the operator's tabs stay open."""
+        try:
+            disconnected = await self.local_browser.disconnect()
+        except BaseException:
+            # A failed shutdown has already dropped the connection and its tools.
+            self.register_mcp_tools()
+            raise
+        if not disconnected:
+            return False
+        self.register_mcp_tools()
+        self.console.print(f"[dim]{BROWSER_DISCONNECTED}[/dim]")
+        return True
+
+    def _withdraw_lost_local_browser(self) -> None:
+        """Stop offering the tools of a browser server that died since last turn."""
+        if not self.local_browser.lost_tools(self.tools):
+            return
+        self.register_mcp_tools()
+        self.console.print(f"[yellow]{BROWSER_LOST}[/yellow]")
 
     async def apply_mcp_tool_changes(self) -> None:
         """Re-register servers that changed their tools; only at a turn boundary."""
@@ -420,8 +448,11 @@ class KerkovCLI(ProviderSetupExtension):
 
     async def shutdown_mcp(self) -> None:
         """Close every MCP connection so no server process outlives Kerkov."""
-        if self.mcp is not None:
-            await self.mcp.close()
+        try:
+            await self.local_browser.disconnect()
+        finally:
+            if self.mcp is not None:
+                await self.mcp.close()
 
     @cached_property
     def labs(self) -> ManagedLabs:
@@ -479,6 +510,7 @@ class KerkovCLI(ProviderSetupExtension):
             self.config,
             max_context,
             max_output,
+            continuation=self._effective_continuation(),
             use_compaction_threshold=False,
         )
         if fit.budget > 0 and fit.fits(history):
@@ -621,6 +653,16 @@ class KerkovCLI(ProviderSetupExtension):
         if self.mcp is not None:
             # Connections persist across engagements; only in-flight work stops.
             self.mcp.cancel_inflight()
+        try:
+            # The operator shared these tabs with the engagement being left.
+            await self.disconnect_local_browser()
+        except Exception:
+            # The conversation may already have changed; its agents must still go.
+            logger.exception("Local browser did not shut down cleanly")
+            self.console.print(
+                "[yellow]The local browser was disconnected, but its server did "
+                "not shut down cleanly. Details are in the session log.[/yellow]"
+            )
         await self.labs.connections.close()
         await self.shutdown_agents()
         for tool in self.tools:
@@ -766,14 +808,13 @@ class KerkovCLI(ProviderSetupExtension):
         self, inputs: List[str], *, show_welcome: bool = False
     ) -> int:
         """Process all inputs in order and return the run's exit status."""
-        if show_welcome:
-            self._display_welcome()
-
         self.tool_approval_helper.non_interactive_auto_approve = True
         self._non_interactive = True
         self._one_shot_status = 0
         self._transient_system_prompts.append(NON_INTERACTIVE_EXECUTION_PROMPT)
         try:
+            if show_welcome:
+                self._display_welcome()
             for raw_input in inputs:
                 user_message = InputParser.parse_for_message_type(raw_input)
                 await self._execute_user_message_safely(user_message)
@@ -844,17 +885,20 @@ class KerkovCLI(ProviderSetupExtension):
             )
             self.console.print()
 
+    def _effective_continuation(self, one_shot: bool = False) -> Continuation:
+        """What turns will use; `one_shot` is for before such a run has begun."""
+        return self.continuation_manager.effective(one_shot or self._non_interactive)
+
     def _display_welcome(self) -> None:
         """Display welcome message."""
         current_mode = self.mode_manager.current_mode
-        current_autonomy = self.autonomy_manager.current_level
         welcome_text = """
 # Kerkov
 
 Security-focused conversational AI assistant for penetration testing and security analysis.
 
-**Mode:** {mode_name} ({mode_desc}) · **Autonomy:** {autonomy_label}
-**Verbosity:** {verbosity} · **Approval:** {approval_mode}
+**Mode:** {mode_name} ({mode_desc})
+**Approval:** {approval_mode} · **Continuation:** {continuation} · **Verbosity:** {verbosity}
 **Model:** {model} · **Effort:** {effort}
 **Workspace:** {workspace}
 
@@ -862,11 +906,7 @@ Type `/help` for commands · `/q` to exit
         """.format(
             mode_name=current_mode.name,
             mode_desc=current_mode.description,
-            autonomy_label=(
-                f"Level {current_autonomy.value} ({current_autonomy.name.capitalize()})"
-                if current_autonomy is not None
-                else "Custom (verbosity and approval set independently)"
-            ),
+            continuation=self._effective_continuation().value.capitalize(),
             effort=self.reasoning_effort_manager.current.value,
             verbosity=self.verbosity_manager.current.value.capitalize(),
             approval_mode=self.approval_mode_manager.current.value.capitalize(),
@@ -986,7 +1026,11 @@ Type `/help` for commands · `/q` to exit
         )
 
     async def restore_engagement(
-        self, engagement_id: str, *, clear_session_rules: bool = False
+        self,
+        engagement_id: str,
+        *,
+        clear_session_rules: bool = False,
+        one_shot: bool = False,
     ) -> Optional[Engangement]:
         """Restore CLI state from a saved engagement.
 
@@ -1025,7 +1069,7 @@ Type `/help` for commands · `/q` to exit
         self._sync_prompt(
             engagement.messages, self.mode_manager.get_mode(mode_type), verbosity
         )
-        await self._check_saved_history_fits(engagement)
+        await self._check_saved_history_fits(engagement, one_shot=one_shot)
         saved_usage = await asyncio.to_thread(
             load_token_snapshot, reader.store_dir, engagement_id
         )
@@ -1054,7 +1098,9 @@ Type `/help` for commands · `/q` to exit
 
         return engagement
 
-    async def _check_saved_history_fits(self, engagement: Engangement) -> None:
+    async def _check_saved_history_fits(
+        self, engagement: Engangement, *, one_shot: bool
+    ) -> None:
         """Refuse a saved history the current model cannot take.
 
         A resumed tracker has no usage, so compaction could never start and
@@ -1067,11 +1113,15 @@ Type `/help` for commands · `/q` to exit
         max_context, max_output = await self._context_limits(provider)
         fits = await saved_history_fits(
             engagement,
-            tools=visible_tools(self.tools, engagement.metadata.loaded_tools),
+            tools=visible_tools(
+                without_local_browser_tools(self.tools),
+                engagement.metadata.loaded_tools,
+            ),
             config=self.config,
             store_dir=self.engagement_store.store_dir,
             max_context=max_context,
             max_output=max_output,
+            continuation=self._effective_continuation(one_shot),
         )
         if not fits:
             raise EngagementRestoreError(
@@ -1153,6 +1203,9 @@ Type `/help` for commands · `/q` to exit
             context_only=True,
         )
 
+    def _has_running_agents(self) -> bool:
+        return bool(self.agent_supervisor.active())
+
     def interactive_approval(self) -> InteractiveApproval:
         """The operator's approval path under the current approval mode."""
         return InteractiveApproval(
@@ -1169,6 +1222,7 @@ Type `/help` for commands · `/q` to exit
         context_only: bool = False,
     ) -> None:
         """Run the engine over the current history until the model stops."""
+        self._withdraw_lost_local_browser()
         await self._ensure_compactor()
 
         session = self.kernel.build_loop_session(
@@ -1184,9 +1238,14 @@ Type `/help` for commands · `/q` to exit
             transient_prompts=[
                 *self._transient_system_prompts,
                 *self.labs.connections.prompts(),
+                *self.local_browser.prompts({tool.name for tool in self.tools}),
                 *transient_prompts,
             ],
-            retry_deferred_execution=self._non_interactive,
+            one_shot=self._non_interactive,
+            # Reports wake the prompt; a one-shot has none, so it must collect them.
+            awaiting_agents=(
+                None if self._non_interactive else self._has_running_agents
+            ),
             compaction_warning_shown=self._compaction_warning_shown,
             context_only=context_only,
         )

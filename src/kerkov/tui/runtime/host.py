@@ -322,11 +322,15 @@ class TuiHost(KerkovCLI):
         ]
 
     async def restore_engagement(
-        self, engagement_id: str, *, clear_session_rules: bool = False
+        self,
+        engagement_id: str,
+        *,
+        clear_session_rules: bool = False,
+        one_shot: bool = False,
     ) -> Optional[Engangement]:
         previous_id = self.engagement_store.engagement_id
         engagement = await super().restore_engagement(
-            engagement_id, clear_session_rules=clear_session_rules
+            engagement_id, clear_session_rules=clear_session_rules, one_shot=one_shot
         )
         if engagement is not None:
             self._summary_generation += 1

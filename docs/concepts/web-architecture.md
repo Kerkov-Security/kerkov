@@ -104,6 +104,8 @@ Initial event families:
 - `mcp.status`, `mcp.error`, `mcp.result` (the outcome of a `/mcp` command;
   `view` is `status` or `list` when the browser should draw the reply from the
   status it carries, otherwise `message`)
+- `local_browser.result` (the outcome of a `/browser` command: `title`, `detail`
+  and `failed`)
 - `approval.request`, `approval.auto`
 - `token.usage` includes the main conversation's `context_tokens` (nullable),
   `session_tokens` and `complete` flag. The `token_usage` field of
@@ -164,10 +166,12 @@ Browser-to-server messages currently include:
 
 Server acknowledgements include:
 
-- `user.message.accepted` (includes server-classified `stoppable`), `user.message.rejected`, `user.message.complete`.
-  Only local commands are unstoppable. Every event a local command emits in
+- `user.message.accepted` (includes server-classified `stoppable` and
+  `typed_command`), `user.message.rejected`, `user.message.complete`.
+  Only local commands are unstoppable, except `/browser local`, which waits for the
+  operator and can be stopped. Every event a local command emits in
   answer carries `reply_to` with that command's `message_id`. The browser draws
-  the `settings.*`, `mode.*`, `mcp.result` and `error` events whose `reply_to`
+  the `settings.*`, `mode.*`, `mcp.result`, `local_browser.result` and `error` events whose `reply_to`
   matches a command typed in the composer as a reply card. Events without it,
   such as a picker change made while a slow command is still running, stay
   activity.
@@ -492,7 +496,10 @@ and waits for `browser.changed` before retrying, avoiding a request loop while a
 action owns the lock. Other temporary errors and timeouts retain the last preview
 with a status message. Session closure and context changes clear it.
 
-Engagement retirement cancels in-flight MCP calls but keeps MCP connections.
+Engagement retirement cancels in-flight MCP calls but keeps MCP connections. It
+disconnects the local browser, whose tabs were shared for the old engagement. If
+its server does not shut down cleanly, the `/clear` or resume still completes and
+a `log.warning` follows.
 It emits `browser.reset` before settling agents, drains the
 preview/action lock, and closes all browser resources before opening the next
 engagement. Cleanup runs even if agent reset fails or is cancelled, and the old

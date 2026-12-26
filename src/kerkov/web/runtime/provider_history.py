@@ -44,6 +44,7 @@ async def prepare_history(
         session.config,
         max_context,
         max_output,
+        continuation=session.continuation_manager.current,
     )
     budget = fit.budget
     if fit.fits(history):

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import List, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from kerkov.agents.agent_runner import AgentRunner
+from kerkov.agents.agent_runner import MISSING_REPORT_PROMPT, AgentRunner
 from kerkov.agents.agent_session import AgentSession, AgentState
 from kerkov.agents.models import AgentProfile
 from kerkov.agents.report_tool import REPORT_TOOL_NAME, ReportTool
@@ -20,6 +20,7 @@ from kerkov.core.conversation_engine import ConversationEngine, WhitelistAutoApp
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.run_workspace import get_current_workspace
 from kerkov.models.basic_models import LLMResponse, TokenUsage, ToolCall
+from kerkov.providers.base_provider import ProviderAPIError
 from kerkov.tools.base_tool import (
     BaseTool,
     ToolParams,
@@ -555,19 +556,88 @@ class StuckPathsTest(unittest.TestCase):
             self.assertEqual(outcome["status"], "partial")
             self.assertEqual(outcome["report_status"], "partial")
 
-    def test_final_text_without_report_becomes_completed(self):
-        provider = _provider([LLMResponse(content="here is the answer", model="test")])
+    def _stopping_run(self, *responses):
+        provider = _provider([LLMResponse(content=r, model="test") for r in responses])
         runner = AgentRunner(
-            profile=_profile(),
-            instruction="answer",
-            provider=provider,
-            tools=[],
+            profile=_profile(), instruction="answer", provider=provider, tools=[]
+        )
+        return provider, _run(runner.run())
+
+    def test_text_without_report_is_reminded_once_then_partial(self):
+        provider, report = self._stopping_run(
+            "The next step is to enumerate the web app.", "Done."
+        )
+
+        self.assertEqual(provider.complete.await_count, 2)
+        reminder = provider.complete.await_args_list[1].kwargs["messages"]
+        self.assertTrue(any(m.content == MISSING_REPORT_PROMPT for m in reminder))
+        self.assertEqual(report.status, "partial")
+        # The closing line alone would lose the text that held the findings.
+        self.assertEqual(
+            report.findings, "The next step is to enumerate the web app.\n\nDone."
+        )
+
+    def test_a_reminded_agent_can_still_report(self):
+        provider = _provider(
+            [LLMResponse(content="Port 80 is open.", model="test"), _report_response()]
+        )
+        runner = AgentRunner(
+            profile=_profile(), instruction="answer", provider=provider, tools=[]
         )
 
         report = _run(runner.run())
 
         self.assertEqual(report.status, "completed")
-        self.assertEqual(report.findings, "here is the answer")
+        self.assertEqual(report.findings, "done")
+
+    def test_a_failed_reminder_keeps_the_prose_as_a_partial_report(self):
+        prose = LLMResponse(content="Port 80 is open.", model="test")
+        error = ProviderAPIError("upstream said: secret detail", status_code=504)
+        with tempfile.TemporaryDirectory() as d:
+            store = EngagementStore(store_dir=Path(d) / "engagements")
+            runner = AgentRunner(
+                profile=_profile(),
+                instruction="scan",
+                provider=_provider([prose, error]),
+                tools=[],
+                engagement_store=store,
+                run_workspace=Path(d) / "workspace",
+            )
+            report = _run(runner.run())
+            usage = store.store_dir / "usage" / f"{report.engagement_id}.jsonl"
+            outcome = json.loads(usage.read_text().splitlines()[-1])
+
+        self.assertEqual(report.status, "partial")
+        self.assertTrue(report.findings.startswith("Port 80 is open.\n\n"))
+        self.assertIn("HTTP 504", report.findings)
+        self.assertNotIn("secret detail", report.findings)
+        self.assertEqual(outcome["report_status"], "partial")
+
+    def test_other_failures_and_cancellation_still_propagate(self):
+        prose = LLMResponse(content="Port 80 is open.", model="test")
+        call = ToolCall(tool_name="echo", parameters={"text": "x"}, call_id="c")
+        tool_turn = LLMResponse(content="", model="test", tool_calls=[call])
+        cases = {
+            "before any reply": ([RuntimeError("down")], RuntimeError),
+            "after the reminder was answered": (
+                [prose, tool_turn, RuntimeError("down")],
+                RuntimeError,
+            ),
+            "cancelled reminder": (
+                [prose, asyncio.CancelledError()],
+                asyncio.CancelledError,
+            ),
+        }
+        for name, (responses, expected) in cases.items():
+            with self.subTest(name):
+                runner = AgentRunner(
+                    profile=_profile(),
+                    instruction="scan",
+                    provider=_provider(responses),
+                    tools=[_EchoTool()],
+                )
+                with self.assertRaises(expected):
+                    _run(runner.run())
 
 
 class InitialHistoryTest(unittest.TestCase):
@@ -627,7 +697,7 @@ class ReportToolIsAlwaysAddedTest(unittest.TestCase):
 
 class EngagementPersistenceTest(unittest.TestCase):
     def test_routing_selection_is_persisted_and_shown_in_live_output(self):
-        provider = _provider([LLMResponse(content="done", model="test-model")])
+        provider = _provider([_report_response()])
         session = AgentSession(
             id="a1",
             agent_run_id="run1",

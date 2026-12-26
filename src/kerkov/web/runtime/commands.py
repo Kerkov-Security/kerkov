@@ -19,7 +19,7 @@ from kerkov.core.session.approval_mode_manager import (
     APPROVAL_MODE_DESCRIPTIONS,
     ApprovalMode,
 )
-from kerkov.core.session.autonomy_manager import AUTONOMY_DESCRIPTIONS, AutonomyLevel
+from kerkov.core.session.continuation import CONTINUATION_DESCRIPTIONS
 from kerkov.core.session.mode_manager import ModeManager
 from kerkov.core.session.verbosity_manager import VERBOSITY_DESCRIPTIONS, Verbosity
 from kerkov.models.reasoning_effort import REASONING_EFFORT_DESCRIPTIONS
@@ -95,10 +95,10 @@ def _approval_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
     )
 
 
-def _autonomy_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
+def _continuation_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
     return tuple(
-        WebCommandArg(level.name.lower(), AUTONOMY_DESCRIPTIONS[level])
-        for level in AutonomyLevel
+        WebCommandArg(continuation.value, description)
+        for continuation, description in CONTINUATION_DESCRIPTIONS.items()
     )
 
 
@@ -127,6 +127,14 @@ def _mcp_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
     )
 
 
+def _browser_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
+    return (
+        WebCommandArg("status", "What is connected, and the tabs it can use."),
+        WebCommandArg("local", "Connect the Chrome or Edge you have open."),
+        WebCommandArg("off", "Disconnect and leave your tabs open."),
+    )
+
+
 def _workflow_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
     return (
         WebCommandArg("ctf", "Whether the CTF objective is active."),
@@ -149,7 +157,7 @@ _WEB_COMMANDS: Tuple[_WebCommandSpec, ...] = (
     _WebCommandSpec(name="/clear", scope=WebCommandScope.SERVER),
     _WebCommandSpec(name="/mode", scope=WebCommandScope.SERVER, args=_mode_args),
     _WebCommandSpec(
-        name="/autonomy", scope=WebCommandScope.SERVER, args=_autonomy_args
+        name="/continuation", scope=WebCommandScope.SERVER, args=_continuation_args
     ),
     _WebCommandSpec(
         name="/verbosity", scope=WebCommandScope.SERVER, args=_verbosity_args
@@ -168,6 +176,7 @@ _WEB_COMMANDS: Tuple[_WebCommandSpec, ...] = (
         summary_override="Show, connect or disconnect MCP servers, or use a prompt.",
         args=_mcp_args,
     ),
+    _WebCommandSpec(name="/browser", scope=WebCommandScope.SERVER, args=_browser_args),
     _WebCommandSpec(
         name="/workflow",
         scope=WebCommandScope.SERVER,

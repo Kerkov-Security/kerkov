@@ -23,6 +23,14 @@ if TYPE_CHECKING:
 console = Console()
 
 
+def _verbosity_name(value: str) -> str:
+    """Accept the former level names; anything else is left for `choices`."""
+    from kerkov.core.session.verbosity_manager import VerbosityManager
+
+    parsed = VerbosityManager.parse(value)
+    return parsed.value if parsed is not None else value
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser without reading process arguments."""
     parser = argparse.ArgumentParser(
@@ -123,10 +131,10 @@ Examples:
 
     parser.add_argument(
         "--verbosity",
-        type=str,
-        choices=["guided", "standard", "aggressive", "silent"],
+        type=_verbosity_name,
+        choices=["quiet", "normal", "detailed"],
         default=None,
-        help="Narration verbosity (overrides VERBOSITY env var and the AUTONOMY_LEVEL preset)",
+        help="How much Kerkov explains while it works (overrides VERBOSITY)",
     )
 
     parser.add_argument(
@@ -134,7 +142,7 @@ Examples:
         type=str,
         choices=["strict", "normal", "permissive", "yolo"],
         default=None,
-        help="Approval gating (overrides APPROVAL_MODE env var and the AUTONOMY_LEVEL preset)",
+        help="Approval gating (overrides APPROVAL_MODE)",
     )
 
     parser.add_argument(
@@ -298,7 +306,9 @@ async def _run_session(
             return
 
         try:
-            engagement = await cli.restore_engagement(engagement_id)
+            engagement = await cli.restore_engagement(
+                engagement_id, one_shot=bool(non_interactive_inputs)
+            )
         except EngagementRestoreError as e:
             console.print(f"[red]Could not resume:[/red] {escape(str(e))}")
             sys.exit(1)

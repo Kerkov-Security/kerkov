@@ -1185,6 +1185,13 @@ function handleSocketEvent(data) {
     return;
   }
 
+  if (data.type === "local_browser.result") {
+    if (answersTypedCommand(payload)) {
+      appendCommandReply(payload.title, { body: payload.detail || "", failed: payload.failed === true });
+    }
+    return;
+  }
+
   if (data.type.startsWith("engagement.")) {
     engagementPanel.handleEvent(data.type, payload);
     return;
@@ -1274,8 +1281,9 @@ function handleSocketEvent(data) {
   if (data.type === "user.message.accepted") {
     if (pendingSubmission && pendingSubmission.id === payload.message_id) {
       pendingSubmission.canStop = payload.stoppable === true;
-      // Only local commands are unstoppable, and a workflow is never one.
-      pendingSubmission.typedCommand = payload.stoppable === false && pendingSubmission.showInConversation && !pendingSubmission.workflow;
+      // Every unstoppable message is a local command; `/browser local` is one that
+      // Stop can end. A workflow is never one.
+      pendingSubmission.typedCommand = (payload.typed_command === true || payload.stoppable === false) && pendingSubmission.showInConversation && !pendingSubmission.workflow;
       syncControls();
       if (pendingSubmission.showInConversation) {
         appendMessage("user", "You", pendingSubmission.message);
@@ -1484,7 +1492,7 @@ function handleSocketEvent(data) {
       appendActivity(payload.title, false, payload.detail);
     }
     setReasoningEffort(payload.reasoning_effort);
-    // Approval (and autonomy, which moves approval too) owns a status chip.
+    // Approval (and a retired autonomy level, which sets it) owns a status chip.
     if (typeof payload.approval_mode === "string") {
       idleApprovalState = payload.approval_mode;
       if (requestedApprovalMode === idleApprovalState) requestedApprovalMode = null;

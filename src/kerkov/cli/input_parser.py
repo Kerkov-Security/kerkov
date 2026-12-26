@@ -4,7 +4,9 @@ from typing import Callable, Dict, List, Optional
 from kerkov.cli.messages.agents_message import AgentsMessage, BackMessage
 from kerkov.cli.messages.approval_info_message import ApprovalInfoMessage
 from kerkov.cli.messages.autonomy_info_message import AutonomyInfoMessage
+from kerkov.cli.messages.browser_message import BrowserMessage
 from kerkov.cli.messages.clear_message import ClearMessage
+from kerkov.cli.messages.continuation_message import ContinuationMessage
 from kerkov.cli.messages.credentials_message import CredentialsMessage
 from kerkov.cli.messages.daybreak_message import DaybreakMessage
 from kerkov.cli.messages.effort_message import EffortMessage
@@ -122,6 +124,10 @@ def _build_autonomy(parts: List[str], raw_input: str) -> UserMessage:
     if len(parts) == 1:
         return AutonomyInfoMessage()
     return SwitchAutonomyMessage(parts[1].strip())
+
+
+def _build_continuation(parts: List[str], raw_input: str) -> UserMessage:
+    return ContinuationMessage(" ".join(parts[1:]) or None)
 
 
 def _build_verbosity(parts: List[str], raw_input: str) -> UserMessage:
@@ -278,6 +284,7 @@ _BUILDERS: Dict[Intent, CommandBuilder] = {
     Intent.QUIT: lambda parts, raw_input: QuitMessage(),
     Intent.MODE: _build_mode,
     Intent.AUTONOMY: _build_autonomy,
+    Intent.CONTINUATION: _build_continuation,
     Intent.VERBOSITY: _build_verbosity,
     Intent.APPROVAL: _build_approval,
     Intent.YOLO: _build_yolo,
@@ -302,6 +309,7 @@ _BUILDERS: Dict[Intent, CommandBuilder] = {
     Intent.ZAP: _build_zap,
     Intent.SEARXNG: _build_searxng,
     Intent.MCP: _build_mcp,
+    Intent.BROWSER: lambda parts, raw_input: BrowserMessage.parse(raw_input),
     Intent.LAB: lambda parts, raw_input: LabMessage(parts[1:]),
     Intent.VULNHUB: lambda parts, raw_input: VulnHubMessage(raw_input),
     Intent.WORKFLOW: lambda parts, raw_input: WorkflowMessage(raw_input),

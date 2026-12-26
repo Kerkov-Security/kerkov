@@ -20,6 +20,7 @@ from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.token_tracker import TokenTracker
 from kerkov.core.knowledge_base.engagement_kb import kb_path_for, open_knowledge_base
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
+from kerkov.core.session.continuation import Continuation
 from kerkov.models.basic_models import Message
 
 if TYPE_CHECKING:
@@ -59,15 +60,26 @@ async def measure_history_fit(
     max_context: int,
     max_output: int | None,
     *,
+    continuation: Continuation,
+    ledger_active: bool | None = None,
     use_compaction_threshold: bool = True,
 ) -> HistoryFit:
     """Budget `history` against a window, less the output reserve.
 
     With `use_compaction_threshold` the budget is also capped at the proactive
     compaction threshold, which a model switch must leave room under; resume
-    only needs the history to fit the window.
+    only needs the history to fit the window. `ledger_active` says whether the
+    turn will have a ledger when `findings_ledger` does not show it.
     """
-    overhead = sum(
+    # Imported here: the engine imports this package.
+    from kerkov.core.conversation_engine import standing_policies
+    from kerkov.tools.end_turn_tool import offered_tools
+
+    if ledger_active is None:
+        ledger_active = findings_ledger is not None
+    tools = offered_tools(tools, continuation)
+    policies = standing_policies(tools, continuation, ledger_active=ledger_active)
+    overhead = len(policies.encode("utf-8")) + sum(
         len(tool.get_generic_schema().model_dump_json().encode("utf-8"))
         for tool in tools
     )
@@ -106,6 +118,7 @@ async def saved_history_fits(
     store_dir: Path,
     max_context: int,
     max_output: int | None,
+    continuation: Continuation,
 ) -> bool:
     """Whether a saved conversation, with its own ledger, fits a model's window.
 
@@ -129,6 +142,9 @@ async def saved_history_fits(
             config,
             max_context,
             max_output,
+            continuation=continuation,
+            # Resuming opens a ledger even where none was saved.
+            ledger_active=bool(config.kb_enabled),
             use_compaction_threshold=False,
         )
     finally:

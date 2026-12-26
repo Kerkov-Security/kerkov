@@ -167,6 +167,7 @@ def test_resources_are_available_to_model_outside_conversation_history(make_cli)
         provider=SimpleNamespace(caches_prompt_prefix=False),
         history=cli.conversation_history,
         transient_prompts=[],
+        continuation=None,
     )
     engine = ConversationEngine()
     asyncio.run(engine._refresh_ledger_block(session))

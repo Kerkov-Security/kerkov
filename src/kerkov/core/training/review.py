@@ -141,10 +141,14 @@ class _Feedback(BaseModel):
         )
 
 
-def _completed(usage: Path, turn_id: str) -> bool:
-    """A visible answer can still be cancelled or fail before the turn ends."""
+def _completed_turns(usage: Path) -> set[str]:
+    """Turns that ended normally after one model call.
+
+    A visible answer can still be cancelled or fail before the turn ends.
+    """
+    outcomes: dict[str, bool] = {}
     if not usage.is_file() or usage.is_symlink():
-        return False
+        return set()
     with usage.open("rb") as stream:
         for line in stream:
             try:
@@ -154,13 +158,34 @@ def _completed(usage: Path, turn_id: str) -> bool:
             if (
                 isinstance(event, dict)
                 and event.get("version") == 1
-                and event.get("turn_id") == turn_id
+                and isinstance(event.get("turn_id"), str)
                 and event.get("type") == "run_outcome"
             ):
-                return (
-                    event.get("status") == "completed" and event.get("iterations") == 1
+                outcomes.setdefault(
+                    event["turn_id"],
+                    event.get("status") == "completed" and event.get("iterations") == 1,
                 )
-    return False
+    return {turn_id for turn_id, completed in outcomes.items() if completed}
+
+
+def rateable_turns(
+    history: Sequence[Message], usage: Path
+) -> dict[str, tuple[Message, Message]]:
+    """The prompt and reply of each turn that feedback can be saved for."""
+    turns: dict[str, list[Message]] = {}
+    for message in history:
+        if message.turn_id and _TURN.fullmatch(message.turn_id):
+            turns.setdefault(message.turn_id, []).append(message)
+    completed = _completed_turns(usage)
+    return {
+        turn_id: (messages[0], messages[1])
+        for turn_id, messages in turns.items()
+        if len(messages) == 2 and direct_pair(*messages) and turn_id in completed
+    }
+
+
+def usage_path(store: EngagementStore, engagement_id: str) -> Path:
+    return store.store_dir / "usage" / f"{engagement_id}.jsonl"
 
 
 def _pair(
@@ -168,10 +193,9 @@ def _pair(
 ) -> tuple[str, Message, Message]:
     # Never silently fall back to an earlier answer when the latest turn failed.
     key = selected or (history[-1].turn_id if history else None)
-    if key and _TURN.fullmatch(key):
-        messages = [msg for msg in history if msg.turn_id == key]
-        if len(messages) == 2 and direct_pair(*messages) and _completed(usage, key):
-            return key, messages[0], messages[1]
+    pair = rateable_turns(history, usage).get(key) if key else None
+    if key and pair:
+        return key, *pair
     raise ReviewError(
         "Select a completed direct reply in this conversation. Tool runs, interrupted replies and older untagged chats are excluded."
     )
@@ -312,7 +336,7 @@ def run_action(
                 return _export(data, export)
             previously_approved = data.approved_count()
             result = _change(
-                data, action, value, turn_id, history, base / "usage" / f"{eid}.jsonl"
+                data, action, value, turn_id, history, usage_path(store, eid)
             )
             if data.approved_count() < previously_approved and export.exists():
                 export.unlink()

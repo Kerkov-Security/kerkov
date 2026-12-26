@@ -1,52 +1,53 @@
 """Tests for VerbosityManager."""
 
+import asyncio
 import unittest
+from io import StringIO
+from types import SimpleNamespace
 
+from rich.console import Console
+
+from kerkov.cli.messages.verbosity_info_message import VerbosityInfoMessage
 from kerkov.core.session.verbosity_manager import Verbosity, VerbosityManager
+from kerkov.core.session.verbosity_prompts import VERBOSITY_PROMPTS
 
 
-class VerbosityEnumTest(unittest.TestCase):
+class VerbosityTest(unittest.TestCase):
+    def test_every_level_has_a_description_and_prompt(self):
+        self.assertEqual(set(VerbosityManager().list_levels()), set(Verbosity))
+        self.assertEqual(set(VERBOSITY_PROMPTS), set(Verbosity))
 
-    def test_string_values(self):
-        self.assertEqual(Verbosity.GUIDED.value, "guided")
-        self.assertEqual(Verbosity.STANDARD.value, "standard")
-        self.assertEqual(Verbosity.AGGRESSIVE.value, "aggressive")
-        self.assertEqual(Verbosity.SILENT.value, "silent")
-
-
-class VerbosityManagerTest(unittest.TestCase):
-
-    def test_default_is_standard(self):
+    def test_defaults_to_normal_and_can_be_set(self):
         manager = VerbosityManager()
-        self.assertEqual(manager.current, Verbosity.STANDARD)
+        self.assertIs(manager.current, Verbosity.NORMAL)
+        self.assertIs(manager.set(Verbosity.QUIET), Verbosity.QUIET)
+        self.assertIs(manager.current, Verbosity.QUIET)
 
-    def test_custom_initial(self):
-        manager = VerbosityManager(initial=Verbosity.SILENT)
-        self.assertEqual(manager.current, Verbosity.SILENT)
+    def test_info_shows_the_literal_choices(self) -> None:
+        output = StringIO()
+        cli = SimpleNamespace(
+            console=Console(file=output), verbosity_manager=VerbosityManager()
+        )
+        asyncio.run(VerbosityInfoMessage().execute(cli))
+        self.assertIn("/verbosity [quiet|normal|detailed]", output.getvalue())
 
-    def test_set(self):
-        manager = VerbosityManager()
-        result = manager.set(Verbosity.AGGRESSIVE)
-        self.assertEqual(result, Verbosity.AGGRESSIVE)
-        self.assertEqual(manager.current, Verbosity.AGGRESSIVE)
+    def test_former_names_still_load(self):
+        """Saved settings and transcripts keep the names they were written with."""
+        for former, current in {
+            "guided": Verbosity.DETAILED,
+            "standard": Verbosity.NORMAL,
+            "aggressive": Verbosity.QUIET,
+            "silent": Verbosity.QUIET,
+        }.items():
+            with self.subTest(former=former):
+                self.assertIs(Verbosity(former), current)
+                self.assertIs(VerbosityManager.parse(former.upper()), current)
 
-    def test_list_levels_returns_all(self):
-        manager = VerbosityManager()
-        self.assertEqual(set(manager.list_levels().keys()), set(Verbosity))
-
-
-class ParseTest(unittest.TestCase):
-
-    def test_parse_valid_names(self):
-        self.assertEqual(VerbosityManager.parse("guided"), Verbosity.GUIDED)
-        self.assertEqual(VerbosityManager.parse("STANDARD"), Verbosity.STANDARD)
-        self.assertEqual(VerbosityManager.parse("Aggressive"), Verbosity.AGGRESSIVE)
-        self.assertEqual(VerbosityManager.parse("silent"), Verbosity.SILENT)
-
-    def test_parse_invalid_returns_none(self):
-        self.assertIsNone(VerbosityManager.parse("autonomous"))
-        self.assertIsNone(VerbosityManager.parse("invalid"))
-        self.assertIsNone(VerbosityManager.parse(""))
+    def test_unknown_names_are_refused(self):
+        for value in ("autonomous", "invalid", ""):
+            self.assertIsNone(VerbosityManager.parse(value))
+        with self.assertRaises(ValueError):
+            Verbosity("invalid")
 
 
 if __name__ == "__main__":

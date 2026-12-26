@@ -15,7 +15,7 @@ from kerkov.core.workflows.registry import workflow_names
 # Category display order for the grouped /help listing.
 CATEGORIES = [
     "Session",
-    "Modes & Autonomy",
+    "Modes & Behavior",
     "Providers & Models",
     "Skills",
     "Agents",
@@ -136,7 +136,7 @@ COMMAND_SPECS: List[CommandSpec] = [
             syntax=["/clear"],
             details=(
                 "Resets the conversation history, token tracker, and session "
-                "approval rules. The current mode, autonomy, provider, and model "
+                "approval rules. The current mode, approval mode, provider, and model "
                 "are kept."
             ),
         ),
@@ -152,12 +152,12 @@ COMMAND_SPECS: List[CommandSpec] = [
             related=["/resume"],
         ),
     ),
-    # --- Modes & Autonomy ---------------------------------------------------
+    # --- Modes & Behavior ---------------------------------------------------
     CommandSpec(
         names=["/mode"],
         intent=Intent.MODE,
         help=HelpEntry(
-            category="Modes & Autonomy",
+            category="Modes & Behavior",
             summary="Show the current operational mode, or switch to another.",
             syntax=["/mode", "/mode [red|purple|blue]"],
             details=(
@@ -168,64 +168,63 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "(default; find and report with remediation), and blue (defensive)."
             ),
             examples=["/mode", "/mode red", "/mode blue"],
-            related=["/autonomy"],
+            related=["/continuation", "/approval"],
         ),
     ),
     CommandSpec(
-        names=["/autonomy"],
-        intent=Intent.AUTONOMY,
+        names=["/continuation"],
+        intent=Intent.CONTINUATION,
         help=HelpEntry(
-            category="Modes & Autonomy",
-            summary="Show or set the autonomy preset (verbosity + approval together).",
-            syntax=[
-                "/autonomy",
-                "/autonomy <1-4|guided|standard|aggressive|autonomous>",
-            ],
+            category="Modes & Behavior",
+            summary="Choose whether Kerkov keeps going or checks in after each step.",
+            syntax=["/continuation", "/continuation [auto|step]"],
             details=(
-                "With no argument, shows the current preset. Setting a level adjusts "
-                "both narration verbosity and approval gating at once. Levels: "
-                "1 guided, 2 standard (default), 3 aggressive, 4 autonomous."
+                "'auto' (default) keeps working until the task is done, blocked or "
+                "needs a decision from you. 'step' stops after each step and waits. "
+                "Tool approval is separate; see /approval. The choice is saved for "
+                "future sessions. CONTINUATION in the environment or .env overrides "
+                "it at startup."
             ),
-            examples=["/autonomy", "/autonomy 3", "/autonomy aggressive"],
-            related=["/verbosity", "/approval"],
+            examples=["/continuation", "/continuation step"],
+            related=["/approval", "/verbosity"],
         ),
     ),
     CommandSpec(
         names=["/verbosity"],
         intent=Intent.VERBOSITY,
         help=HelpEntry(
-            category="Modes & Autonomy",
-            summary="Change narration verbosity only (not approval gating).",
-            syntax=["/verbosity", "/verbosity <guided|standard|aggressive|silent>"],
+            category="Modes & Behavior",
+            summary="Change how much Kerkov explains while it works.",
+            syntax=["/verbosity", "/verbosity <quiet|normal|detailed>"],
             details=(
-                "Controls how much the assistant narrates its actions, independent "
-                "of approval gating. To change both at once, use /autonomy."
+                "Only changes the narration, not which calls ask first or when "
+                "Kerkov stops. The former names still work: guided is detailed, "
+                "standard is normal, and aggressive and silent are quiet."
             ),
-            examples=["/verbosity", "/verbosity silent"],
-            related=["/autonomy", "/approval"],
+            examples=["/verbosity", "/verbosity quiet"],
+            related=["/continuation", "/approval"],
         ),
     ),
     CommandSpec(
         names=["/approval"],
         intent=Intent.APPROVAL,
         help=HelpEntry(
-            category="Modes & Autonomy",
+            category="Modes & Behavior",
             summary="Change tool-approval gating only (not narration).",
             syntax=["/approval", "/approval <strict|normal|permissive|yolo>"],
             details=(
                 "Controls when tool calls require your approval, independent of "
-                "verbosity. 'yolo' bypasses all approvals. To change both at once, "
-                "use /autonomy."
+                "verbosity. 'yolo' bypasses all approvals."
             ),
             examples=["/approval", "/approval permissive"],
-            related=["/autonomy", "/yolo", "/verbosity"],
+            related=["/yolo", "/continuation", "/verbosity"],
         ),
     ),
     CommandSpec(
         names=["/yolo"],
         intent=Intent.YOLO,
         help=HelpEntry(
-            category="Modes & Autonomy",
+            category="Modes & Behavior",
             summary="Toggle the approval bypass (sugar for /approval yolo|normal).",
             syntax=["/yolo", "/yolo [on|off]"],
             details=(
@@ -235,6 +234,21 @@ COMMAND_SPECS: List[CommandSpec] = [
             ),
             examples=["/yolo", "/yolo on", "/yolo off"],
             related=["/approval"],
+        ),
+    ),
+    CommandSpec(
+        names=["/autonomy"],
+        intent=Intent.AUTONOMY,
+        help=HelpEntry(
+            category="Modes & Behavior",
+            summary="Retired; use /approval, /continuation and /verbosity.",
+            syntax=["/autonomy", "/autonomy <1-4>"],
+            details=(
+                "A level only set verbosity and approval together, and still does: "
+                "1 is detailed and strict, 2 normal and normal, 3 quiet and "
+                "permissive, 4 quiet and yolo."
+            ),
+            related=["/approval", "/continuation", "/verbosity"],
         ),
     ),
     # --- Providers & Models -------------------------------------------------
@@ -690,7 +704,41 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "/mcp prompt intel triage cve=CVE-2026-0001",
                 "/mcp disconnect burp",
             ],
-            related=["/auth"],
+            related=["/auth", "/browser"],
+        ),
+    ),
+    CommandSpec(
+        names=["/browser"],
+        intent=Intent.BROWSER,
+        help=HelpEntry(
+            category="Tools",
+            summary="Let Kerkov act in the Chrome or Edge you already have open.",
+            syntax=[
+                "/browser",
+                "/browser status",
+                "/browser local [chrome|edge] [profile]",
+                "/browser off",
+            ],
+            details=(
+                "For sites you are signed in to, such as a CTF platform that "
+                "starts challenges from a web page. Off by default. Needs Node.js "
+                "20 or later and the Playwright Extension in Chrome or Edge on this "
+                "computer. `/browser local` opens the extension's page, where you "
+                "choose the tabs to share. Kerkov can use only those tabs and ones "
+                "it opens, but the connection can read cookies for every site in "
+                "the profile, so a separate browser profile is safer. In normal mode, "
+                "unmatched actions prompt for approval. Permissive and yolo modes "
+                "can skip prompts. Agents never get these "
+                "tools. `/browser off`, `/clear`, `/resume` and quitting disconnect "
+                "and leave your tabs open. `/browser` is shorthand for status."
+            ),
+            examples=[
+                "/browser local",
+                "/browser local edge",
+                "/browser local chrome CTF",
+                "/browser off",
+            ],
+            related=["/mcp", "/approval"],
         ),
     ),
     # --- Auth ---------------------------------------------------------------

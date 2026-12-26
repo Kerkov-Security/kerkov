@@ -26,6 +26,8 @@ from kerkov.core.project_paths import (
     operator_data_dir,
     resolve_project_dir,
 )
+from kerkov.core.session.continuation import Continuation
+from kerkov.core.session.verbosity_manager import Verbosity
 from kerkov.models.reasoning_effort import ReasoningEffort, parse_reasoning_effort
 
 DEFAULT_CODEX_CONFIG_PATH = "config/codex.json"
@@ -51,6 +53,7 @@ SUPPORTED_USER_SETTINGS = frozenset(
         "CUSTOM_CONTEXT_TOKENS",
         "CUSTOM_CACHES_PROMPT_PREFIX",
         "REASONING_EFFORT",
+        "CONTINUATION",
         "OLLAMA_BASE",
         "SEARCH_BASE_URL",
         "SEARCH_PROVIDER",
@@ -428,10 +431,12 @@ class ConfigManager(BaseModel):
     tui_mouse: bool = Field(True, alias="TUI_MOUSE")
     max_rate_limit: int = Field(10, alias="MAX_RATE_LIMIT")
 
-    # Autonomy Settings (legacy preset bundle — also fills verbosity + approval_mode when those are unset)
+    # Keep working until a task is finished, or check in after each step.
+    continuation: str = Field("auto", alias="CONTINUATION")
+
+    # Retired: only fills verbosity and approval_mode when those are unset.
     autonomy_level: int = Field(2, alias="AUTONOMY_LEVEL")
 
-    # Explicit verbosity / approval axes (preferred). When unset, derive from AUTONOMY_LEVEL.
     verbosity: Optional[str] = Field(None, alias="VERBOSITY")
     approval_mode: Optional[str] = Field(None, alias="APPROVAL_MODE")
 
@@ -485,11 +490,20 @@ class ConfigManager(BaseModel):
         """Validate verbosity name; empty/None means 'derive from AUTONOMY_LEVEL'."""
         if v is None or (isinstance(v, str) and v.strip() == ""):
             return None
-        valid = {"guided", "standard", "aggressive", "silent"}
-        normalized = str(v).strip().lower()
-        if normalized not in valid:
-            raise ValueError(f"VERBOSITY must be one of {sorted(valid)}, got {v!r}")
-        return normalized
+        try:
+            return Verbosity(str(v).strip().lower()).value
+        except ValueError:
+            valid = ", ".join(level.value for level in Verbosity)
+            raise ValueError(f"VERBOSITY must be one of {valid}, got {v!r}")
+
+    @field_validator("continuation", mode="before")
+    @classmethod
+    def validate_continuation(cls, v):
+        """Validate the continuation setting; empty means `auto`."""
+        choice = str(v or "").strip().lower() or Continuation.AUTO.value
+        if choice not in {c.value for c in Continuation}:
+            raise ValueError(f"CONTINUATION must be auto or step, got {v!r}")
+        return choice
 
     @field_validator("approval_mode", mode="before")
     @classmethod
@@ -758,6 +772,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "STREAM_OUTPUT",
             "UPDATE_CHECK",
             "MAX_RATE_LIMIT",
+            "CONTINUATION",
             "AUTONOMY_LEVEL",
             "VERBOSITY",
             "APPROVAL_MODE",

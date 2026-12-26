@@ -10,6 +10,7 @@ from kerkov.core.conversation_engine import ApprovalStrategy, OutputSink, QuietS
 from kerkov.core.credentials import get_credential_manager
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session import SessionKernel, build_session_state
+from kerkov.core.session.continuation import Continuation
 from kerkov.core.workflows.registry import CTF_WORKFLOW
 from kerkov.models.basic_models import LLMResponse, Message
 from kerkov.models.reasoning_effort import ReasoningEffort
@@ -110,6 +111,32 @@ class BuildLoopSessionTest(unittest.TestCase):
         # Defaults preserve the previous per-call behavior.
         self.assertEqual(session.transient_prompts, [])
         self.assertFalse(session.compaction_warning_shown)
+
+    def _turn(self, continuation, **kwargs):
+        kernel = _kernel()
+        kernel.state.continuation_manager.set(continuation)
+        return kernel.build_loop_session(
+            history=[],
+            tools=[],
+            approval=_NullApproval(),
+            output=QuietSink(),
+            **kwargs,
+        )
+
+    def test_continuation_decides_whether_end_turn_is_offered(self):
+        auto = self._turn(Continuation.AUTO)
+        self.assertEqual([t.name for t in auto.tools], ["end_turn"])
+        self.assertTrue(auto.check_completion)
+        self.assertEqual(self._turn(Continuation.STEP).tools, [])
+
+    def test_a_one_shot_never_waits_for_an_operator(self):
+        turn = self._turn(Continuation.STEP, one_shot=True)
+        self.assertIs(turn.continuation, Continuation.AUTO)
+
+    def test_a_compliance_turn_keeps_its_tools_but_is_not_questioned(self):
+        turn = self._turn(Continuation.AUTO, context_only=True)
+        self.assertEqual([t.name for t in turn.tools], ["end_turn"])
+        self.assertFalse(turn.check_completion)
 
     def test_an_active_engagement_workflow_rides_every_turn(self):
         kernel = _kernel()

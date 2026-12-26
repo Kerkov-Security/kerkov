@@ -403,7 +403,7 @@ class WebInterfaceStartupTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(
             launch.call_args.kwargs["environment"],
-            {"APPROVAL_MODE": "strict", "VERBOSITY": "silent"},
+            {"APPROVAL_MODE": "strict", "VERBOSITY": "quiet"},
         )
         cli_cls.assert_not_called()
 
@@ -803,7 +803,9 @@ class ResumeEntryPointTest(unittest.TestCase):
 
         asyncio.run(main._run_cli(cli, self.conversation))
 
-        cli.restore_engagement.assert_called_once_with(self.conversation)
+        cli.restore_engagement.assert_called_once_with(
+            self.conversation, one_shot=False
+        )
         cli.run.assert_awaited_once_with()
 
     def test_an_unrestorable_engagement_exits_with_a_message(self):

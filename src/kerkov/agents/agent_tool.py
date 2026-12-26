@@ -464,7 +464,7 @@ class SpawnAgentTool(BaseTool):
                 session.engagement_id = store.start_engagement(
                     mode="agent",
                     model=decision.model,
-                    verbosity="silent",
+                    verbosity="quiet",
                     approval_mode="auto",
                     kind="agent",
                     parent_engagement_id=parent_id,
