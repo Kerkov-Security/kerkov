@@ -1,9 +1,12 @@
 import asyncio
 import tempfile
 import unittest
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+
+from rich.console import Console
 
 from kerkov.cli.messages.resume_message import ResumeMessage
 from kerkov.core.engagement.engagement_store import EngagementStore
@@ -149,3 +152,38 @@ class ResumeAgentRunTest(unittest.TestCase):
         listed = [cell for column in table.columns for cell in column.cells]
         self.assertIn(self.parent, listed)
         self.assertNotIn(self.agent_id, listed)
+
+    def test_picker_rejects_invalid_numbers_without_attempting_resume(self) -> None:
+        for choice in ("²", "9" * 5000, "0", "2"):
+            with self.subTest(choice=choice[:10]):
+                self.cli.input_manager = MagicMock(
+                    get_line=AsyncMock(return_value=choice)
+                )
+                self.cli.console.reset_mock()
+                self._resume(None)
+                self.cli.console.print.assert_any_call("[red]Invalid selection.[/red]")
+                self.cli.restore_engagement.assert_not_awaited()
+                self.cli.settle_agents_for_conversation_switch.assert_not_awaited()
+
+    def test_picker_prints_a_missing_id_literally(self) -> None:
+        output = StringIO()
+        self.cli.console = Console(file=output, width=160)
+        self.cli.input_manager = MagicMock(get_line=AsyncMock(return_value="[/old]"))
+        self.cli.restore_engagement.return_value = None
+        self._resume(None)
+        self.assertIn("Engagement '[/old]' not found.", output.getvalue())
+
+    def test_picker_accepts_ids_and_renders_the_workspace_literally(self) -> None:
+        output = StringIO()
+        self.cli.console = Console(file=output, width=160)
+        self.cli.input_manager = MagicMock(get_line=AsyncMock(return_value=self.parent))
+        self.cli.restore_engagement.return_value = SimpleNamespace(messages=[])
+        with patch(
+            "kerkov.cli.messages.resume_message.get_current_workspace",
+            return_value=Path("home") / "[drafts]",
+        ):
+            self._resume(None)
+        self.cli.restore_engagement.assert_awaited_once_with(
+            self.parent, clear_session_rules=True
+        )
+        self.assertIn(str(Path("home") / "[drafts]"), output.getvalue())
