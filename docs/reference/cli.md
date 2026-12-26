@@ -108,7 +108,8 @@ kerkov setup opengrep
 
 Updates an installed Kerkov. By default it checks for the latest stable
 [release](https://github.com/Kerkov-Security/kerkov/releases). Your
-`~/.kerkov/` data stays in place.
+`~/.kerkov/` data stays in place. If the release check times out, the command
+reports the timeout and exits without starting an update.
 
 | Installed with | What the command does |
 |---|---|

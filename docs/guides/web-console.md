@@ -18,6 +18,10 @@ kerkov --interface web   # starts the server and opens a browser
 kerkov-web runserver     # or start the server directly
 ```
 
+If your browser does not open automatically, open the address printed in the
+terminal. If the server exits during startup, check the error above the exit
+status before retrying.
+
 With no saved interface, running `kerkov` in an interactive terminal offers the
 [CLI](../reference/cli.md), the experimental [full-screen terminal](terminal-ui.md)
 and the web console. Use

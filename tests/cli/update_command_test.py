@@ -79,11 +79,23 @@ def test_git_install_skips_release_lookup(
         start.assert_called_once_with(plan)
 
 
-@pytest.mark.parametrize("failure", [httpx.ConnectError("offline"), TimeoutError(), ""])
-def test_failed_lookup_is_reported(start: MagicMock, failure: object) -> None:
+@pytest.mark.parametrize(
+    "failure, detail",
+    [
+        (httpx.ConnectError("offline"), "offline"),
+        (TimeoutError(), "timed out"),
+        (httpx.ReadTimeout(""), "timed out"),
+        (httpx.ConnectError(""), "ConnectError"),
+        ("", "Expected a stable"),
+    ],
+)
+def test_failed_lookup_is_reported(
+    start: MagicMock, failure: object, detail: str
+) -> None:
     code, output = _run(failure, _plan())
     assert code == 1
     assert "Could not check for a new release" in output
+    assert detail in output
     start.assert_not_called()
 
 
