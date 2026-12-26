@@ -408,6 +408,26 @@ dropped (Kerkov opens it again and refetches, since missed events are not
 replayed), or why it stopped, such as a server that does not offer the
 subscription. Agents keep the tools they were spawned with.
 
+## Large servers
+
+Every tool definition is sent with every request, so a server with dozens of tools
+costs more than the rest of Kerkov's prompt. When one server's definitions together
+exceed [`MCP_DEFER_SCHEMA_BYTES`](../configuration.md#mcp-servers), Kerkov lists that
+server's tool names and sends no definitions. The model loads the tools a task needs
+with [`load_tools`](load-tools.md), by name or after a keyword search, and they stay
+loaded for the engagement.
+
+- Smaller servers are unaffected: their tools are sent from the start.
+- Set `MCP_DEFER_SCHEMA_BYTES=0` to send every definition always, for example when a
+  model does not load tools reliably.
+- Loading is not approval. An untrusted server's tools still prompt on every call,
+  and a trusted server's still follow your rules.
+- Names and descriptions come from the server. The list holds names only, up to 2,000
+  characters for each server; a search shows at most 160 characters of a description.
+- Agents are unaffected. They get the full definitions of the tools their profile
+  names.
+- To shrink a server for good, filter it with `tools.allow` or `tools.deny`.
+
 ## Lifetime
 
 Servers connect when the CLI starts and close on `/q`, Ctrl-C, end of input and

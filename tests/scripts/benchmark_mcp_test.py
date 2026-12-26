@@ -142,7 +142,7 @@ def test_benchmark_keeps_an_offline_control_and_counts_extra_calls() -> None:
     for provider in ("codex", "anthropic"):
         control = [row[provider] for row in rows if row["catalog"] == "none"]
         assert len(control) == 3 and control[0] == control[1] == control[2]
-        assert control[0]["initial"]["tools"] == 23
+        assert control[0]["initial"]["tools"] == 14
         switch = {
             row["strategy"]: row[provider]
             for row in rows

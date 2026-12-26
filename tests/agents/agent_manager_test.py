@@ -231,11 +231,9 @@ class IndexSummaryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             mgr = AgentManager(agents_dir=d)
         summary = mgr.get_index_summary()
-        self.assertIn(
-            "Delegate when you are about to run the SAME enumeration", summary
-        )
-        self.assertIn("fan them out in parallel", summary)
-        self.assertIn("could just run yourself", summary)
+        self.assertIn("the same enumeration covers several hosts", summary)
+        self.assertIn("Put parallel tasks in one call", summary)
+        self.assertIn("Run a single quick command yourself", summary)
 
     def test_summary_tells_master_to_redispatch_short_reports(self):
         with tempfile.TemporaryDirectory() as d:

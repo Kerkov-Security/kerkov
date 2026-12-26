@@ -104,47 +104,36 @@ def matching_regions(body: str, query: str) -> str:
 class RecallToolParams(ToolParams):
     query: str = Field(
         description=(
-            "What to look for, in plain words or keywords "
-            "(e.g. 'port 8080', 'SMB signing', 'creds for 10.10.10.5'). "
-            "Pass 'artifact#42' to fetch that stored artifact directly. "
-            "Add keywords before or after the handle to return matching "
-            "excerpts from that artifact (e.g. 'SV-270743 artifact#42')."
+            "Keywords, e.g. 'SMB signing' or 'creds for 10.10.10.5'. "
+            "'artifact#42' returns that artifact; keywords beside the handle "
+            "return its matching excerpts."
         )
     )
     kind: Optional[ArtifactKind] = Field(
         default=None,
-        description=(
-            "Filter by artifact kind: 'file' for files read, 'http_response' "
-            "for fetched pages, 'tool_output' for everything else."
-        ),
+        description="file (files read), http_response (pages fetched) or "
+        "tool_output (everything else).",
     )
     source: Optional[str] = Field(
         default=None,
         description=(
-            "Filter by substring of the producing tool name or of the target "
-            "it acted on — the command, URL, or path the artifact is titled "
-            "with (e.g. 'exec', 'http', '10.10.10.5', '/etc/passwd')."
+            "Substring of the tool name, or of the command, URL or path it ran on."
         ),
     )
     engagement: Optional[str] = Field(
         default=None,
         description=(
-            "Restrict to one engagement id. Omit to search this engagement and "
-            "every agent spawned from it. Pass the id printed next to a "
-            "delegated agent's report to read the raw output behind its "
-            "summarized findings."
+            "Limit to one engagement id, such as the one printed in a delegated "
+            "agent's report. Omit to include this engagement and all its agents."
         ),
     )
     limit: Optional[int] = Field(
         default=DEFAULT_LIMIT,
-        description=f"Maximum results to return (capped at {MAX_LIMIT}).",
+        description=f"Maximum results, up to {MAX_LIMIT}.",
     )
     full: Optional[bool] = Field(
         default=False,
-        description=(
-            "Return each match's complete stored body instead of a snippet. "
-            "Use after a snippet shows the artifact is the one you need."
-        ),
+        description="Return whole stored bodies instead of snippets.",
     )
 
 
@@ -155,15 +144,11 @@ class RecallTool(BaseTool):
         super().__init__(
             name="recall",
             description=(
-                "Search the engagement knowledge base — the full output of every "
-                "tool run so far in this engagement, including runs by delegated "
-                "agents. Use it before re-running a scan or re-fetching a page: "
-                "if you already did it, the output is here in full even when the "
-                "conversation only kept a short reference to it. Returns ranked "
-                "snippets by default; set full=true or query 'artifact#N' to "
-                "expand one record. When a delegated agent's findings are too "
-                "thin, pass its engagement id as `engagement` to read the raw "
-                "output behind them."
+                "Search the full output of every tool run in this engagement, "
+                "including runs by a delegated agent. Check here before repeating "
+                "a scan or fetch: the conversation may hold only a clipped copy "
+                "or an artifact#N reference. Returns ranked snippets unless `full` "
+                "is set or the query names an artifact."
             ),
         )
         # Late-bound: the engagement id does not exist when tools are built.

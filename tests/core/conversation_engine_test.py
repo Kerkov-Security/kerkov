@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from rich.console import Console
 
 from kerkov.context.context_compactor import ContextCompactor
+from kerkov.context.skills.skill_manager import SkillManager
 from kerkov.context.token_tracker import TokenSnapshot, TokenTracker
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.approval_types import RULE_DENIAL_MESSAGE, ToolApprovalResult
@@ -57,6 +58,7 @@ from kerkov.tools.ledger_tool import LedgerTool
 from kerkov.tools.mcp.mcp_tool import McpTool
 from kerkov.tools.read_url_tool import ReadUrlTool
 from kerkov.tools.recall_tool import RecallTool
+from kerkov.tools.skill_tool import SkillTool
 
 
 def _run(coro):
@@ -2408,6 +2410,42 @@ class KnowledgeBaseIngestionTest(unittest.TestCase):
                             page.output,
                         )
 
+    def test_a_loaded_skill_keeps_its_middle_step_with_or_without_a_working_kb(self):
+        steps = [f"{n}. Routine step number {n}." for n in range(400)]
+        steps[200] = "200. REQUIRED: snapshot the target first."
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "long"
+            folder.mkdir()
+            (folder / "SKILL.md").write_text(
+                "---\nname: long\ndescription: d\n---\n" + "\n".join(steps), "utf-8"
+            )
+            tool = SkillTool(SkillManager(skills_dir=directory))
+        for kb_fails in (False, True):
+            with self.subTest(kb_fails=kb_fails):
+                provider = _make_provider(
+                    [
+                        _tool_response(
+                            "skill_lookup", {"action": "load", "skill_id": "long"}
+                        ),
+                        LLMResponse(content="", model="t"),
+                    ]
+                )
+                session = _make_session(provider, tools=[tool])
+                session.kb_clip_threshold_bytes = 1_000
+                if kb_fails:
+                    session.knowledge_base = MagicMock()
+                    session.knowledge_base.root_engagement_id = "root-1"
+                    session.knowledge_base.add_artifact = AsyncMock(
+                        side_effect=RuntimeError("disk full")
+                    )
+
+                _run(ConversationEngine().run_loop(session))
+
+                content = session.history[1].content
+                self.assertGreater(len(content), session.tool_output_max_chars)
+                self.assertIn(steps[200], content)
+                self.assertNotIn("elided", content)
+
     def test_the_full_body_is_recoverable_from_the_store_after_clipping(self):
         provider = _make_provider(
             [
@@ -3258,10 +3296,15 @@ class LedgerInjectionTest(unittest.TestCase):
                 first = self.engine._messages_for_provider(session)
                 second = self.engine._messages_for_provider(session)
                 self.assertEqual(first, second)
-                self.assertIn(
-                    "Automatically record successful host connections", first[0].content
-                )
-                self.assertIn("a password prompt", first[0].content)
+                for rule in (
+                    "record it before moving on, replying or reporting, without "
+                    "being asked",
+                    "password prompt",
+                    "artifact_ref",
+                    "the remote host for commands run inside an SSH session",
+                    "Never invent a source, port, hop or evidence",
+                ):
+                    self.assertIn(rule, first[0].content)
                 self.assertEqual(history[0].content, "custom agent")
                 self.assertEqual(len(history), 2)
 

@@ -14,7 +14,7 @@ from kerkov.agents.agent_wait_tool import AgentWaitTool
 from kerkov.context.skills.skill_manager import SkillManager
 from kerkov.providers.anthrophic_provider import AnthropicProvider
 from kerkov.tools.exec_tool import ExecTool
-from kerkov.tools.http_tool import HTTPTool
+from kerkov.tools.http_tool import HTTPTool, HTTPToolParams
 from kerkov.tools.skill_tool import SkillTool
 from kerkov.tools.tool_suite import ToolSuite
 
@@ -75,8 +75,7 @@ class AnthropicToolSchemaTest(unittest.TestCase):
         self.assertNotEqual(properties["json"].get("type"), "string")
         self.assertEqual(
             properties["json"]["description"],
-            "JSON body. Sets Content-Type: application/json automatically. "
-            "Mutually exclusive with `data`.",
+            HTTPToolParams.model_fields["json"].description,
         )
 
     def test_active_tool_schemas_convert_without_defs_or_titles(self):

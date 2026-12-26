@@ -58,53 +58,28 @@ _BACKGROUND_WAIT_TASKS: set[asyncio.Task[None]] = set()
 class ExecToolParams(ToolParams):
     command: str = Field(description="Shell command to execute")
     mode: ExecMode = Field(
-        description=(
-            "What kind of work this command is. Pick by intent, not by binary:\n"
-            "- one_shot: Runs and exits on its own. Use when you only need the "
-            "final output (ls, curl, grep, file ops, scripts that print and quit).\n"
-            "- session: Opens something you will keep talking to. Use whenever "
-            "you plan to send follow-up commands or input — SSH/sshpass/telnet/su "
-            "shells, REPLs (python, msfconsole, sqlite3), or anything that needs "
-            "a terminal (sudo password prompts, vim, less). Allocates a PTY and "
-            "returns a session_id; drive it via the process tool "
-            "(paste/submit/poll/log/kill).\n"
-            "- daemon: Long-lived process you start and leave running. Use for "
-            "openvpn, tunnels, listening servers — things that don't terminate "
-            "on their own and don't need stdin. Returns a session_id for "
-            "poll/log/kill."
-        )
+        description="How the command runs: one_shot, session or daemon."
     )
     stdio: ExecStdio = Field(
         default=ExecStdio.AUTO,
         description=(
-            "Terminal/stdio shape. Use auto unless you need a specific behavior. "
-            "auto runs one_shot, session, and daemon commands through a PTY. "
-            "pty forces terminal semantics "
-            "(isatty=true, merged stdout/stderr, interactive-friendly). pipe "
-            "forces non-PTY subprocess semantics for clean machine-readable "
-            "output, separate stderr, or raw automation. mode=session rejects "
-            "pipe because interactive sessions require a PTY."
+            "auto and pty use a terminal. pipe gives raw machine-readable output "
+            "with separate stderr; not valid with mode=session."
         ),
     )
     workdir: Optional[str] = Field(
-        default=None, description="Working directory (defaults to cwd)"
+        default=None,
+        description="Working directory. Defaults to the engagement workspace.",
     )
     timeout: int = Field(
         default=DEFAULT_ONE_SHOT_TIMEOUT_SECONDS,
-        description=(
-            "Overall timeout in seconds (kills process on expiry). "
-            "Applies only to mode=one_shot; session and daemon modes are "
-            "unbounded and reject non-default values."
-        ),
+        description="one_shot only: kill the command after this many seconds.",
     )
     no_output_timeout: int = Field(
         default=DEFAULT_NO_OUTPUT_TIMEOUT_SECONDS,
         description=(
-            "Kill the process if it produces no output for this many "
-            "seconds. Applies only to mode=one_shot — fail-fast guard for "
-            "stuck network calls and hung subprocesses. Session and daemon "
-            "modes ignore it (interactive sessions pause between commands; "
-            "daemons like openvpn go quiet after the handshake by design)."
+            "one_shot only: kill the command after this many seconds without "
+            "output. Raise it for commands that work silently."
         ),
     )
 
@@ -126,25 +101,16 @@ class ExecTool(BaseTool):
         super().__init__(
             name="exec",
             description=(
-                "Execute a shell command. The required `mode` parameter expresses "
-                "intent and selects the right execution shape:\n"
-                "- one_shot — runs to completion, returns output. Right for "
-                "ls/curl/grep/scripts that print-and-quit.\n"
-                "- session — opens an interactive PTY session you'll keep talking "
-                "to. Required for SSH/sshpass shells, REPLs (python, msfconsole), "
-                "and anything that needs a terminal (sudo, vim, less). Returns a "
-                "session_id; drive it via the process tool "
-                "(paste/submit/poll/log/send_keys/kill).\n"
-                "- daemon — long-lived process you start and leave running "
-                "(openvpn, tunnels, listening servers). Returns a session_id; no "
-                "stdin expected.\n"
-                "`stdio` defaults to auto: one_shot/session/daemon use "
-                "PTY-backed execution. Set `stdio=pipe` only when you explicitly "
-                "need raw/non-interactive subprocess semantics.\n"
-                "If you'll send a second command to the same target, you want "
-                "session — not a second one_shot. When `workdir` is omitted, "
-                "commands run in the active engagement workspace.\n"
-                + describe_host_shell()
+                "Run a shell command. Pick `mode` by intent, not by program:\n"
+                "- one_shot: runs, prints and exits by itself.\n"
+                "- session: anything you will send more input to or that needs a "
+                "terminal, such as SSH, REPLs, msfconsole, sudo prompts and "
+                "editors. Returns a session_id to drive with `process`. If a "
+                "second command will go to the same target, use one session "
+                "instead of repeated one_shots.\n"
+                "- daemon: a long-lived process that needs no input, such as a "
+                "VPN, tunnel or listener. Returns a session_id for `process` "
+                "poll, log and kill.\n" + describe_host_shell()
             ),
         )
         self.execution_enabled = execution_enabled

@@ -46,8 +46,10 @@ received reports available for inspection.
     the `FindingsLedger` over it, registers `recall` and `ledger` under
     `KB_ENABLED`, and drains finished agent reports at the turn boundary so a
     detached agent's findings reach the conversation even when nothing called
-    `agent_wait`. When the conversation is idle, `ConsoleConsumer` starts a turn
-    for them (`agent.turn`) under its own message ID, so **Stop** works. Its `McpManager` connects the operator's MCP servers for this
+    `agent_wait`. Like the CLI it registers `load_tools` last and sends only the
+    visible tools. When the conversation is idle, `ConsoleConsumer` starts a turn
+    for finished reports (`agent.turn`) under its own message ID, so **Stop** works.
+    Its `McpManager` connects the operator's MCP servers for this
     connection only; see [MCP client](mcp-client.md#cleanup-paths).
   - `WebInventory` reads and edits assets and targets in that same ledger and
     previews linked artifacts from the root engagement's knowledge base.

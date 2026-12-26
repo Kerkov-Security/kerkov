@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, Optional
+from unittest.mock import MagicMock
 
 import pytest
 from mcp import Client
@@ -16,6 +17,8 @@ from mcp.server.mcpserver import Context, MCPServer
 from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.core.mcp import connection
 from kerkov.core.mcp.manager import McpManager
+from kerkov.tools.load_tools_tool import LoadToolsTool
+from kerkov.tools.tool_groups import visible_tools
 
 
 def _server() -> MCPServer:
@@ -238,3 +241,29 @@ def test_a_reestablished_watch_marks_the_unwatched_gap_stale(
     assert gap == ("reconnecting", False)
     assert resubscribed is True
     assert watch == "watching"
+
+
+def test_a_loaded_selection_survives_a_tool_list_change(tmp_path: Path) -> None:
+    manager = _manager(tmp_path, {"command": "x", "toolsListChanged": True})
+    tools: list = []
+    loader = LoadToolsTool(lambda: tools, MagicMock(), mcp_schema_limit=1)
+    loaded = ("mcp__lab__unlock", "mcp__lab__extra")
+
+    def shown() -> list[str]:
+        tools[:] = [*manager.tools(), loader]
+        return [tool.name for tool in visible_tools(tools, loaded)]
+
+    async def scenario():
+        await manager.start(set())
+        before = shown()
+        unlock = next(t for t in manager.tools() if t.original_name == "unlock")
+        await unlock.execute({})
+        await _settle(manager)
+        await manager.apply_tool_changes()
+        after = shown()
+        await manager.close()
+        return before, after
+
+    before, after = asyncio.run(scenario())
+    assert before == ["load_tools", "mcp__lab__unlock"]
+    assert after == ["load_tools", "mcp__lab__unlock", "mcp__lab__extra"]

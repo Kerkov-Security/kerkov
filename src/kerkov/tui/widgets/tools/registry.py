@@ -169,6 +169,7 @@ def default_tool_renderers() -> ToolRendererRegistry:
                 "read",
                 "ledger",
                 "skill",
+                "load_tools",
                 "delegate",
                 "agent_wait",
                 "report",

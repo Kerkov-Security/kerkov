@@ -22,13 +22,12 @@ class AgentWaitParams(ToolParams):
 
     ids: Optional[List[str]] = Field(
         default=None,
-        description='Agent ids to wait for (e.g. ["a1", "a2"]). '
-        "Omit to wait for every agent whose report you have not seen yet.",
+        description='Agent ids such as ["a1", "a2"]. Omit for every report you '
+        "have not seen.",
     )
     timeout_s: Optional[float] = Field(
         default=None,
-        description="Give up waiting after this many seconds and return the "
-        "reports that are ready. Omit to wait until every agent finishes.",
+        description="Seconds to wait. Omit to wait for all of them.",
         gt=0,
     )
 
@@ -40,10 +39,8 @@ class AgentWaitTool(BaseTool):
         super().__init__(
             name=WAIT_TOOL_NAME,
             description=(
-                "Wait for agents you delegated and read their reports. "
-                "Pass the ids `delegate` gave you, or omit `ids` to collect "
-                "every report you have not seen. A timeout returns whatever "
-                "is ready plus the ids still running."
+                "Wait for delegated agents and read their reports. A timeout "
+                "returns the reports that are ready and the ids still running."
             ),
         )
         self._supervisor = supervisor

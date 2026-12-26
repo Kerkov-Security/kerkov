@@ -541,7 +541,9 @@ class ConversationTurnTest(unittest.TestCase):
             self.assertTrue(any("Mode switched" in text for text in _notice_texts(app)))
             self.assertTrue(
                 host.conversation_history[0].content.startswith(
-                    host.mode_manager.current_mode.system_prompt
+                    host.mode_manager.current_mode.prompt_for(
+                        {tool.name for tool in host.tools}
+                    )
                 )
             )
             self.assertEqual(app.status.mode, ModeType.RED)

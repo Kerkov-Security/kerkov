@@ -168,7 +168,10 @@ unchanged.
   of clipping would hide part of the requested head before `next_offset`, so
   continuing from the paging marker would skip text nobody ever saw. The pages are
   still evictable later and recoverable through `recall`.
-- Successful `ledger` graph and profile pages retain their own pagination limits.
+- **`skill_lookup`** pages and the ledger's `graph` and `profile` answers page or bound
+  their own output, so a successful one is not clipped either.
+- **Agent reports** from `delegate` and `agent_wait` stay whole when they are too large
+  for the limits and no artifact exists. Compaction never evicts them.
 
 ## Search
 

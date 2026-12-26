@@ -67,6 +67,11 @@ class LocalBrowserTool(McpTool):
         )
         self.description = f"[Operator's own browser] {description.strip()}"
 
+    @property
+    def mcp_server(self) -> Optional[str]:
+        """None: connecting is the operator's opt-in, so size never hides it."""
+        return None
+
     def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
         return ApprovalScope.whole_tool()
 

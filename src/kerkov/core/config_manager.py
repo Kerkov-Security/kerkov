@@ -153,6 +153,7 @@ UNTRUSTED_DOTENV_SETTINGS = frozenset(
         "KB_ENABLED",
         "KB_CLIP_THRESHOLD_BYTES",
         "MCP_ENABLED",
+        "MCP_DEFER_SCHEMA_BYTES",
         "TOOL_OUTPUT_MAX_CHARS",
         "TOOL_OUTPUT_HEAD_CHARS",
         "TOOL_OUTPUT_TAIL_CHARS",
@@ -385,6 +386,9 @@ class ConfigManager(BaseModel):
     # lookup order when MCP_CONFIG_PATH is unset); never from the working dir.
     mcp_enabled: bool = Field(True, alias="MCP_ENABLED")
     mcp_config_path: Optional[str] = Field(None, alias="MCP_CONFIG_PATH")
+    # A server whose tool schemas exceed this many bytes is listed by name and
+    # loaded on demand; 0 always sends every schema.
+    mcp_defer_schema_bytes: int = Field(16_000, alias="MCP_DEFER_SCHEMA_BYTES", ge=0)
 
     # Engagement knowledge base (recall). One SQLite/FTS5 store per root
     # engagement; spawned agents write into their master's store so the master
@@ -743,6 +747,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "KB_ENABLED",
             "MCP_ENABLED",
             "MCP_CONFIG_PATH",
+            "MCP_DEFER_SCHEMA_BYTES",
             "KB_CLIP_THRESHOLD_BYTES",
             "KB_EMBEDDINGS",
             "KB_EMBEDDING_PROVIDER",

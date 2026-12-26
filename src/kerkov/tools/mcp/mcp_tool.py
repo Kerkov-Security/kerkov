@@ -45,6 +45,10 @@ class McpServerTool(BaseTool):
     server_key: str
     original_name: str
 
+    @property
+    def mcp_server(self) -> Optional[str]:
+        return self.server_key
+
     def loggable_params(self, dict_params: Dict[str, Any]) -> Any:
         return sorted(dict_params)
 

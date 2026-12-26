@@ -225,8 +225,8 @@ cannot reach the consumer's `disconnect()`, which waits for `connect()` to
 return; the ASGI server cancels the application instead, so a cancelled
 `initialize` runs `aclose()` itself before re-raising. Registration replaces the MCP tools in
 `_master_tools_snapshot` in place, because each engagement's delegate tool is
-rebuilt from that list, and puts them in `tools` ahead of `delegate` and
-`agent_wait`, the order `_configure_agents` uses, so a later engagement on the
+rebuilt from that list, and puts them in `tools` ahead of `delegate`,
+`agent_wait` and `load_tools`, the order `_configure_agents` uses, so a later engagement on the
 same connection advertises the same prefix.
 
 `/mcp connect` in both front ends goes through `McpManager.reconnect`, which
@@ -250,6 +250,15 @@ byte-identical across turns. So:
 `tests/tools/mcp/mcp_tool_test.py` checks that two builds of an Anthropic request
 with MCP tools are byte-identical.
 
+A server over `MCP_DEFER_SCHEMA_BYTES` is registered in full but hidden from the main
+model until [`load_tools`](../reference/tools/load-tools.md) names its tools.
+`visible_tools` (`src/kerkov/tools/tool_groups.py`) derives the split from the frozen
+schemas, so the same connections and selection always give the same list, and appends
+loaded tools after every other definition. Loading therefore leaves the definitions
+before it byte-identical and rebuilds the cache behind them once. The `load_tools`
+description lists the deferred names, so connecting or removing a large server changes
+it, at the point where the tool list changes anyway.
+
 With `toolsListChanged` the holder task, rather than parking on the stop event,
 holds a `subscriptions/listen` stream: anyio needs the stream entered and left
 in the task that owns the client, so the listen lives there and a child task
@@ -267,11 +276,17 @@ Running agents keep the tool objects they were built with.
 
 ### Comparing eager and deferred catalogs
 
-Keep eager loading as the default. A short catalog costs little to send again,
-and an operator can use a known tool on the first request. Selecting one tool
-at a time can save input on large catalogs, especially when the same tool is
-used repeatedly. It also adds a model round trip before the first useful
-result. There is no discovery switch in Kerkov.
+A short catalog costs little to send again, and a known tool can be used on the
+first request. Selecting one tool at a time can save input on large catalogs,
+especially when the same tool is used repeatedly. It also adds a model round
+trip before the first useful result. Kerkov therefore sends small servers whole
+and defers only those over `MCP_DEFER_SCHEMA_BYTES`.
+
+This experiment simulated discovery before `load_tools` existed, with every
+built-in tool visible, so its totals are higher than today's. It counts tools,
+while the setting counts bytes.
+[Prompt cost](../contributing/prompt-cost.md#decision-mcp-servers) measures
+`load_tools` itself, offline and with a live model, and explains the default.
 
 To reproduce [#592](https://github.com/Kerkov-Security/kerkov/issues/592),
 [prepare the tokenizer](../contributing/testing.md#measuring-fixed-prompt-size)
@@ -289,8 +304,8 @@ activates its whole server or that tool alone for the rest of the replay.
 A lookup checks exact qualified names or searches the first 128 characters of
 each description. Missing and ambiguous queries activate nothing.
 
-These are cumulative **offline input tokens** across the scripted Codex
-requests, using the 23-tool Purple fixture from
+These are cumulative **offline input tokens** at `26629197` across the scripted
+Codex requests, using the 23-tool Purple fixture from
 [`scripts/benchmark_prompt.py`](../contributing/testing.md#measuring-fixed-prompt-size)
 and `o200k_base`.
 The count covers compact JSON for tools, instructions and input, including
@@ -328,8 +343,7 @@ rolling cache markers, a transient instruction and the changing stock tally.
 
 Two runs produced identical measurements. They cannot establish warm or cold
 cache behavior. With no provider telemetry, cache hits and writes, billed
-usage, latency and model task completion remain unknown. Measure these with
-representative catalogs before offering an opt-in alternative.
+usage, latency and model task completion remain unknown in this experiment.
 
 ## Requests for input
 

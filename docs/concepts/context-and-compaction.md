@@ -110,7 +110,8 @@ The body becomes one of two things:
 - **A head/tail clip** (`build_evicted_tool_clip`) when it does not — the knowledge
   base was off, or ingestion failed. Unrecoverable.
 
-Every candidate over the floor is evicted; there is no largest-first ordering,
+Agent reports are not candidates: the report is the master's only account of that run.
+Every other candidate over the floor is evicted; there is no largest-first ordering,
 because the floor, not a byte budget, is the cutoff.
 
 ## Summarizing in chunks

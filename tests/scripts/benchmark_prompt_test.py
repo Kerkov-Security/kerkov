@@ -6,8 +6,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 from kerkov.core.conversation_engine import CONFIRMED_CONNECTION_INSTRUCTIONS
+from kerkov.tools.tool_groups import TOOL_GROUPS
 from kerkov.tools.tool_suite import EXECUTION_TOOLS, WRITE_TOOLS
+from kerkov.web.runtime.events import WebEventBus
+from kerkov.web.runtime.session import WebKerkovSession
 from scripts.benchmark_prompt import benchmark, fixed_fixture
+from tests.web.web_runtime_test import _config, _FakeProvider
+
+# Raise this only after reading the per-tool counts: every request pays for it.
+PURPLE_CHARACTER_LIMIT = 25_000
+SPECIALIST_TOOLS = {name for group in TOOL_GROUPS for name in group.tools}
 
 
 def test_measures_assembled_instructions_and_codex_tools_once() -> None:
@@ -21,7 +29,8 @@ def test_measures_assembled_instructions_and_codex_tools_once() -> None:
     assert (report["skills"], report["profiles"]) == (7, 6)
     fixtures = report["fixtures"]
     full = fixtures["purple"]
-    assert len(full["tools"]) == 23
+    assert len(full["tools"]) == 14 and "load_tools" in full["tools"]
+    assert set(full["deferred"]) == SPECIALIST_TOOLS
     assert not full["unavailable"]
     assert full["fixed_tokens"] == full["system_tokens"] + full["tools_tokens"]
     system = inputs[full["system_tokens"]]
@@ -40,6 +49,7 @@ def test_measures_assembled_instructions_and_codex_tools_once() -> None:
 
     for mode in ("red", "blue"):
         assert inputs[fixtures[mode]["tools_tokens"]] == raw
+        assert fixtures[mode]["deferred"] == full["deferred"]
         assert f"MODE: {mode.upper()}" in inputs[fixtures[mode]["system_tokens"]]
     gated = fixtures["no_execution_or_write"]
     assert set(gated["unavailable"]) == EXECUTION_TOOLS | WRITE_TOOLS
@@ -50,7 +60,33 @@ def test_measures_assembled_instructions_and_codex_tools_once() -> None:
     for case in ("analysis", "no_kb"):
         assert inputs[fixtures[case]["sections"]["connections"]] == ""
         assert guidance not in inputs[fixtures[case]["system_tokens"]]
-    assert all(row["deferred"] == [] for row in fixtures.values())
+    assert not EXECUTION_TOOLS & set(gated["deferred"])
+    assert fixtures["analysis"]["deferred"] == []
+
+
+def test_the_fixed_prompt_stays_within_its_budget() -> None:
+    fixed = benchmark(len)["fixtures"]["purple"]["fixed_tokens"]
+    assert fixed < PURPLE_CHARACTER_LIMIT
+
+
+def test_the_fixture_registers_what_a_console_session_registers(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path, execution_enabled=True).model_copy(
+        update={
+            "write_tool_enabled": True,
+            "search_provider": "searxng",
+            "search_base_url": "http://search.invalid",
+        }
+    )
+    session = WebKerkovSession(WebEventBus(), config=config, provider=_FakeProvider([]))
+    try:
+        registered = {tool.name for tool in session.tools}
+    finally:
+        session.close()
+
+    full = benchmark(len)["fixtures"]["purple"]
+    assert {*full["tools"], *full["deferred"]} == registered
 
 
 def test_fixture_ignores_local_settings_and_host(tmp_path: Path) -> None:

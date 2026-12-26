@@ -20,8 +20,10 @@ from typing import Callable, Coroutine, List, Optional, Tuple
 from kerkov.context.token_tracker import TokenTracker
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.tool_output import (
+    AGENT_REPORT_TOOLS,
     build_evicted_tool_clip,
     build_evicted_tool_reference,
+    formatted_tool_name,
     split_tool_output,
 )
 from kerkov.models.basic_models import Message
@@ -255,7 +257,8 @@ class ContextCompactor:
         the message, since the artifact holds `ToolResult.output` alone, so
         replacing the whole thing would destroy them. The floor is measured
         against that body for the same reason — a metadata-heavy result with a
-        short output has nothing worth evicting.
+        short output has nothing worth evicting. Agent reports stay whole: they are
+        findings, not raw output, and the summarizer needs their text.
 
         Every candidate over the floor is evicted, which is why there is no
         largest-first ordering here — the floor, not a budget, is the cutoff.
@@ -269,7 +272,10 @@ class ContextCompactor:
                 continue
 
             header, body = split_tool_output(message.content)
-            if len(body.encode("utf-8")) < self.EVICT_TOOL_RESULT_MIN_BYTES:
+            if (
+                len(body.encode("utf-8")) < self.EVICT_TOOL_RESULT_MIN_BYTES
+                or formatted_tool_name(message.content) in AGENT_REPORT_TOOLS
+            ):
                 rewritten.append(message)
                 continue
 

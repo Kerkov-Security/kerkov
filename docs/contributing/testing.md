@@ -151,10 +151,10 @@ locate differences but can split token boundaries. The separate
 `without_descriptions_tokens` count removes description fields from a copy of
 the array, including their JSON syntax. If costs move unexpectedly, check
 `unavailable` for changes to the tool set before attributing the change to
-prose. All registered tools are visible up front, so `deferred` is always
-empty. It is reserved for the discovery experiment in
-[#590](https://github.com/Kerkov-Security/kerkov/issues/590). Keep the fixture
-and tokenizer constant and record both Git revisions.
+prose. `deferred` lists tools that are registered but not sent until
+[`load_tools`](../reference/tools/load-tools.md) loads them. Keep the fixture
+and tokenizer constant and record both Git revisions. See
+[Prompt cost](prompt-cost.md) for later results and the decisions behind them.
 
 The comparison excludes user input, history, populated ledger data, workflow
 overlays, MCP and provider framing. Billing and cache hits require provider usage.
