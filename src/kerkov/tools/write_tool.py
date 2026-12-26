@@ -1,3 +1,6 @@
+import os
+import secrets
+import stat
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -6,6 +9,41 @@ from pydantic import Field
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.run_workspace import get_current_workspace, resolve_file_path
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
+
+
+def _overwrite(path: Path, content: str) -> int:
+    """Publish the complete replacement and return its size in bytes."""
+    try:
+        current = path.stat()
+    except FileNotFoundError:
+        current = None
+    if current is not None:
+        if not stat.S_ISREG(current.st_mode):
+            raise OSError(f"Not a regular file: {path}")
+        # Replacing a directory entry alone wouldn't check write access to the file.
+        os.close(os.open(path, os.O_WRONLY))
+
+    temporary = path.with_name(f".kerkov-write-{secrets.token_hex(12)}")
+    fd = os.open(
+        temporary,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+        0o600 if current is not None else 0o666,
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            fd = -1
+            stream.write(content)
+            stream.flush()
+            size = os.fstat(stream.fileno()).st_size
+            if current is not None and os.name != "nt":
+                os.fchmod(stream.fileno(), current.st_mode & 0o777)
+        os.replace(temporary, path)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        temporary.unlink(missing_ok=True)
+        raise
+    return size
 
 
 class WriteToolParams(ToolParams):
@@ -74,10 +112,12 @@ class WriteTool(BaseTool):
             path.parent.mkdir(parents=True, exist_ok=True)
 
             mode = "a" if toolParams.append else "w"
-            with open(path, mode, encoding="utf-8") as f:
-                f.write(toolParams.content)
-
-            file_size = path.stat().st_size
+            if toolParams.append:
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(toolParams.content)
+                file_size = path.stat().st_size
+            else:
+                file_size = _overwrite(path, toolParams.content)
 
             workspace = get_current_workspace()
             action = "appended to" if toolParams.append else "written to"

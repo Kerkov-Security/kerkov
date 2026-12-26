@@ -59,6 +59,11 @@ Writes content to a file, creating parent directories as needed. `content` must
 be non-empty — writing an empty or whitespace-only string is rejected as a
 probable mistake, so truncating a file is `exec`'s job.
 
+For an overwrite, Kerkov writes a temporary file in the destination directory
+and replaces the requested file only after the write succeeds. This requires
+write access to the directory and the existing file. Other hard links keep
+the old contents. Appending still writes directly to the file.
+
 ### Parameters
 
 | Parameter | Type | Default | Description |
