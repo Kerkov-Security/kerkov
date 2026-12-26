@@ -53,14 +53,14 @@ class EngagementPanel {
       if (operation === 'list' && id !== this.listRequest) return;
       if (operation === 'list') this.updateControls();
       if (operation === 'history' && id !== this.historyRequest) return;
-      this.status.textContent = operation === 'resume' || operation === 'new'
+      this.showStatus(operation, operation === 'resume' || operation === 'new'
         ? 'Opening is taking longer than expected. Wait for completion or reload to reconnect.'
-        : 'No response. Refresh to try again.';
+        : 'No response. Refresh to try again.');
       // Do not unlock a mutation whose outcome is unknown. A late completion
       // remains correlated by mutationId and can still complete the switch.
       if (operation === 'history') this.onHistory(null);
     }, 20000);
-    this.pending.set(id, { operation, timer });
+    this.pending.set(id, { operation, timer, offset: payload.offset });
     if (!this.send({ type: `engagement.${operation}`, request_id: id, context_id: this.contextId, ...payload })) {
       clearTimeout(timer);
       this.pending.delete(id);
@@ -70,9 +70,17 @@ class EngagementPanel {
     return id;
   }
 
-  refresh(offset = 0, replay = null) {
+  showStatus(operation, message) {
+    this.status.textContent = operation === 'list' && this.listNotice
+      ? `${this.listNotice} ${message}` : message;
+  }
+
+  refresh(offset = 0, replay = null, notice = '') {
     if (!this.connected || this.switching || offset === null) return;
-    this.status.textContent = 'Loading saved engagements…';
+    clearTimeout(this.searchTimer);
+    this.searchTimer = null;
+    this.listNotice = notice;
+    this.status.textContent = notice || 'Loading saved engagements…';
     this.replay = replay;
     this.listRequest = this.request('list', { query: this.search.value, offset });
     this.updateControls();
@@ -86,6 +94,12 @@ class EngagementPanel {
       this.status.textContent = reason;
       return;
     }
+    // A successful switch always reloads page one. On rejection, retry only
+    // the interrupted search or page and ignore its pre-switch response.
+    this.interruptedOffset = this.searchTimer ? 0 : this.pending.get(this.listRequest)?.offset;
+    clearTimeout(this.searchTimer);
+    this.searchTimer = null;
+    this.listRequest = null;
     this.switching = true;
     this.onPendingChange();
     this.updateControls();
@@ -174,14 +188,14 @@ class EngagementPanel {
         if (payload.previous_id !== previous.at(-1)?.id ||
             payload.engagements.some(row => seen.has(row.id))) {
           // Replay the requested pages once. If the list moves again, stop at page one.
-          this.refresh(0, this.replay ? null : { through: payload.offset, rows: [] });
+          this.refresh(0, this.replay ? null : { through: payload.offset, rows: [] }, this.listNotice);
           return;
         }
       }
       // Keep the current rows and selection visible until the whole replay arrives.
       const rows = payload.offset ? [...previous, ...payload.engagements] : payload.engagements;
       if (this.replay && payload.next_offset !== null && payload.next_offset <= this.replay.through) {
-        this.refresh(payload.next_offset, { through: this.replay.through, rows });
+        this.refresh(payload.next_offset, { through: this.replay.through, rows }, this.listNotice);
         return;
       }
       this.replay = null;
@@ -192,8 +206,9 @@ class EngagementPanel {
       this.nextOffset = payload.next_offset;
       this.rows = rows;
       this.selected = this.rows.find((row) => row.id === this.selected?.id) || null;
-      this.status.textContent = this.rows.length ? `${this.rows.length} saved engagement${this.rows.length === 1 ? '' : 's'}`
+      const summary = this.rows.length ? `${this.rows.length} saved engagement${this.rows.length === 1 ? '' : 's'}`
         : this.search.value.trim() ? 'No matching engagements.' : 'No saved engagements yet. Start a conversation to create one.';
+      this.showStatus('list', summary);
       this.render();
       if (focusNext) {
         const items = this.list.querySelectorAll('.engagement-item');
@@ -217,8 +232,13 @@ class EngagementPanel {
       if (payload.operation === 'list' && payload.request_id !== this.listRequest) return;
       if (payload.operation === 'list') this.updateControls();
       if (payload.operation === 'history' && payload.request_id !== this.historyRequest) return;
-      this.status.textContent = payload.detail;
-      if (payload.request_id === this.mutationId) this.finishSwitch();
+      this.showStatus(payload.operation, payload.detail);
+      if (payload.request_id === this.mutationId) {
+        this.finishSwitch();
+        if (this.interruptedOffset !== undefined) {
+          this.refresh(this.interruptedOffset, this.replay, payload.detail);
+        }
+      }
       if (payload.request_id === this.historyRequest) {
         this.historyRequest = null;
         this.onHistory(null);

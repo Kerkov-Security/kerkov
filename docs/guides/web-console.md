@@ -397,7 +397,9 @@ sessions** pages through matching results. If another session changes the
 page order while you browse, the console reloads the affected list. If the
 order changes again during that refresh, it returns to the first page.
 Changing the search starts again at the first page and clears the previous
-results while the new results load.
+results while the new results load. If **New engagement** or **Resume** fails
+while results are loading, the console reloads the interrupted page and
+keeps the reason for the failure visible.
 
 Conversations saved before the separate verbosity and approval settings were
 introduced also appear. Their legacy autonomy preset supplies those settings;
