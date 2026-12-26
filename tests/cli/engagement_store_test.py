@@ -129,6 +129,25 @@ class EngagementLifecycleTest(unittest.TestCase):
         self.store.append_message(_create_message(content="second"))
         assert [m.content for m in self._saved().messages] == ["first", "second"]
 
+    def test_interrupt_during_creation_removes_the_empty_transcript(self) -> None:
+        @contextmanager
+        def interrupt_on_write(
+            file: Path, mode: str, *, encoding: str
+        ) -> Iterator[TextIO]:
+            with open(file, mode, encoding=encoding) as stream:
+                with patch.object(stream, "write", side_effect=KeyboardInterrupt):
+                    yield stream
+
+        self.store.detach()
+        with patch.object(engagement_store_module, "open", interrupt_on_write):
+            with self.assertRaises(KeyboardInterrupt):
+                self.store.start_engagement("purple", "test", "standard", "normal")
+
+        assert self.store.engagement_id is None
+        assert list(self.store_dir.glob("*.jsonl")) == [
+            self.store_dir / f"{self.eid}.jsonl"
+        ]
+
     def test_duplicate_id_never_replaces_a_transcript_or_its_usage(self) -> None:
         self.store.append_message(_create_message(content="original"))
         path = self.store_dir / f"{self.eid}.jsonl"

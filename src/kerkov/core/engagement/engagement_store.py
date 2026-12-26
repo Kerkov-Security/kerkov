@@ -375,7 +375,7 @@ class EngagementStore:
         try:
             with transcript as stream:
                 stream.write(header)
-        except OSError:
+        except BaseException:
             path.unlink(missing_ok=True)
             raise
 
