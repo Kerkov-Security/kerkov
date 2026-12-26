@@ -191,6 +191,28 @@ def assert_help_ran_locally(page: Page) -> None:
     assert sent_messages(page) == []
 
 
+@pytest.mark.parametrize("action", ["enter", "send", "escape"])
+def test_mixed_case_help_stays_local(console: Page, action: str) -> None:
+    field = message(console)
+    field.fill("/HeLp")
+    if action == "send":
+        console.get_by_role("button", name="Send message").click()
+    else:
+        if action == "escape":
+            field.press("Escape")
+        field.press("Enter")
+
+    assert_help_ran_locally(console)
+
+
+def test_mixed_case_command_does_not_choose_an_argument(console: Page) -> None:
+    field = message(console)
+    field.fill("/MoDe ")
+    expect(options(console)).to_have_count(3)
+    field.press("Enter")
+    assert [event["message"] for event in sent_messages(console)] == ["/MoDe"]
+
+
 def test_send_button_runs_help_in_the_browser(console: Page) -> None:
     page = console
     message(page).fill("/help")

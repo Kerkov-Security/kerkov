@@ -14,7 +14,7 @@ from typing import Optional
 
 from textual.fuzzy import Matcher
 
-from kerkov.core.commands.registry import COMMAND_SPECS, CommandSpec
+from kerkov.core.commands.registry import COMMAND_SPECS, CommandSpec, spec_by_name
 
 MAX_SUGGESTIONS = 8
 # How alike a typed name must be to a command's to suggest it (0 to 1).
@@ -61,10 +61,10 @@ def slash_commands() -> tuple[SlashCommand, ...]:
 
 
 def find_command(name: str) -> Optional[SlashCommand]:
-    for command in slash_commands():
-        if name == command.name or name in command.aliases:
-            return command
-    return None
+    spec = spec_by_name(name)
+    if spec is None or not spec.name.startswith("/"):
+        return None
+    return _from_spec(spec)
 
 
 def suggest(text: str, limit: int = MAX_SUGGESTIONS) -> list[SlashCommand]:

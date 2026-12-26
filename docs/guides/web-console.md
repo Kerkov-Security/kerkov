@@ -73,6 +73,10 @@ red with ✗ when the command failed, so it is not mistaken for the model's
 answer. Approval picker changes appear in the activity feed with tool calls,
 warnings and other background events.
 
+Command names ignore case. For example, `/Help` opens the command list in
+the browser. Pressing Enter on a complete name with a trailing space runs
+the command without an argument unless you select one.
+
 Press Escape to dismiss slash-command suggestions until you edit the message
 again. If you switch windows and return, Enter still submits the text as typed.
 

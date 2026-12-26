@@ -148,10 +148,11 @@ the first `ctrl+c` on an empty prompt interrupts it and a second one quits.
 Quitting mid-turn still saves the reply streamed so far.
 
 On a focused tool row, `enter` expands it, `o` opens its full output and `c`
-copies it. Typing `/` in the prompt opens command completion: `tab`
-completes, `↑`/`↓` move and `esc` closes. A space, newline or pasted tab after
-the command name closes suggestions so `enter` sends the full command and its
-arguments.
+copies it. Typing `/` in the prompt opens command completion. Use `tab` to
+complete, `↑`/`↓` to move and `esc` to close. Complete names and aliases ignore
+case, so `/Resume` and `/resume` both submit on the first `enter`. A space,
+newline or pasted tab after the command name closes suggestions so `enter`
+sends the full command and its arguments.
 
 The table shows the default keys. To change them, set
 [`TUI_KEYBINDINGS`](../reference/configuration.md#interface-selection)

@@ -47,10 +47,10 @@ class CommandSuggestions {
     if (document.activeElement === this.input) this.refresh();
   }
 
-  // The catalog command `text` names outright, ignoring surrounding blanks.
+  // Match complete names like the shared parser, ignoring case and outer blanks.
   commandNamed(text) {
-    const name = text.trim();
-    return this.commands.find((command) => command.name === name) || null;
+    const name = text.trim().toLowerCase();
+    return this.commands.find((command) => command.name.toLowerCase() === name) || null;
   }
 
   // Parse the composer into the command being typed and any argument after it.
@@ -71,9 +71,7 @@ class CommandSuggestions {
         .filter((command) => command.name.toLowerCase().startsWith(token))
         .map((command) => ({ kind: "command", command }));
     }
-    const command = this.commands.find(
-      (entry) => entry.name.toLowerCase() === parsed.name.toLowerCase(),
-    );
+    const command = this.commandNamed(parsed.name);
     if (!command || !command.args.length) return [];
     const token = parsed.arg.trimStart().toLowerCase();
     return command.args
