@@ -238,14 +238,16 @@ def test_interrupt_settles_setup_and_resets_for_the_next_turn(cli, monkeypatch):
 
 def test_only_safe_errors_reach_the_terminal(cli):
     cli.get_resource_ledger(create=True)
+    error_detail = "internal-os-error-detail"
     cli.labs.change.side_effect = [
         LabPowerError("Stop the lab first."),
-        OSError("private"),
+        OSError(error_detail),
     ]
     execute(cli, "/lab remove 7 --confirm")
     execute(cli, "/lab connect 7")
     assert "Stop the lab first" in output(cli)
-    assert "private" not in output(cli)
+    assert "Could not confirm lab state" in output(cli)
+    assert error_detail not in output(cli)
 
 
 def test_conversation_switch_and_exit_close_session_forwards(cli, monkeypatch):
