@@ -73,6 +73,10 @@ reports in one turn. You can keep typing during the reply. Pressing `enter`
 while the turn is running keeps your draft, selection and undo history.
 Press `enter` again when the turn finishes to send it.
 
+While a reply streams, fenced code stays in one block. For example, a
+Markdown sample wrapped in four backticks can show a three-backtick fence
+without turning the rest of the sample into formatted text.
+
 ## Finding a saved conversation
 
 Press `ctrl+x r` or type `/resume` or `/engagements` to open the same picker.
