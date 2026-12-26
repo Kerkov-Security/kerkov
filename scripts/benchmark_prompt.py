@@ -157,7 +157,7 @@ def _fixture(
         names = {tool.name for tool in tools}
         catalog = skills.get_catalog_summary()
         index = agents.get_index_summary(disabled_tools(tools))
-        prompt = build_system_prompt(mode, names, catalog, index, Verbosity.STANDARD)
+        prompt = build_system_prompt(mode, names, catalog, index, Verbosity.NORMAL)
         shared, marker, role = mode.prompt_for(names).partition("MODE: ")
         sections = {
             "shared": shared,

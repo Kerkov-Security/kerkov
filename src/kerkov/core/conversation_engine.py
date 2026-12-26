@@ -1209,8 +1209,9 @@ class ConversationEngine:
         """Ask whether the last reply ends the turn; return the response if not.
 
         A check that ends the turn returns only its usage, which no later
-        iteration reports. The reply is already in history, so nothing that goes wrong here may
-        cost the operator it: a failed or interrupted check just ends the turn.
+        iteration reports. The reply is already in history, so nothing that goes
+        wrong here may cost the operator it: a failed or interrupted check just
+        ends the turn.
         """
         state = session.completion
         state.checks += 1
