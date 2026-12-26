@@ -540,12 +540,12 @@ async def test_console_websocket_validates_message_type_and_length() -> None:
         communicator = _communicator(_allowed_headers())
         connected, _ = await communicator.connect()
         assert connected
-        await communicator.receive_json_from()
+        await communicator.receive_json_from(timeout=5)
 
         await communicator.send_json_to(
             {"type": "user.message", "message_id": "bad-type", "message": {}}
         )
-        bad_type = await communicator.receive_json_from()
+        bad_type = await communicator.receive_json_from(timeout=5)
 
         await communicator.send_json_to(
             {
@@ -554,7 +554,7 @@ async def test_console_websocket_validates_message_type_and_length() -> None:
                 "message": "x" * 32_001,
             }
         )
-        too_long = await communicator.receive_json_from()
+        too_long = await communicator.receive_json_from(timeout=5)
 
         await communicator.send_json_to(
             {
@@ -563,12 +563,12 @@ async def test_console_websocket_validates_message_type_and_length() -> None:
                 "message": (" " * 32_000) + "x",
             }
         )
-        whitespace_padding = await communicator.receive_json_from()
+        whitespace_padding = await communicator.receive_json_from(timeout=5)
 
         await communicator.send_json_to(
             {"type": "user.message", "message_id": "", "message": "hello"}
         )
-        empty_id = await communicator.receive_json_from()
+        empty_id = await communicator.receive_json_from(timeout=5)
 
         assert bad_type["type"] == "user.message.rejected"
         assert "string" in bad_type["payload"]["detail"]
