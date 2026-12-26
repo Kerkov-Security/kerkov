@@ -2,11 +2,16 @@
 Configuration management for Kerkov
 """
 
+import asyncio
+import errno
 import json
 import logging
 import os
 import re
 import threading
+import time
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path, PurePath
 from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
@@ -20,7 +25,11 @@ from pydantic import (
 )
 
 from kerkov.core.json_state import load_json_file
-from kerkov.core.private_files import write_private_json
+from kerkov.core.private_files import (
+    FileLease,
+    prepare_private_parent,
+    write_private_json,
+)
 from kerkov.core.project_paths import (
     bundled_asset_path,
     operator_data_dir,
@@ -37,6 +46,7 @@ DEFAULT_USER_SETTINGS_PATH = "~/.kerkov/settings.json"
 SKILLS_EXTRA_DIRS_KEY = "SKILLS_EXTRA_DIRS"
 USER_SETTINGS_FILE_ENV_VAR = "KERKOV_SETTINGS_FILE"
 _USER_SETTINGS_LOCK = threading.RLock()
+_SETTINGS_LOCK_TIMEOUT = 1.0
 SUPPORTED_USER_SETTINGS = frozenset(
     {
         "LLM_PROVIDER",
@@ -963,22 +973,62 @@ def save_user_settings(values: Mapping[str, str]) -> Path:
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{name} cannot be empty.")
         normalized[name] = value.strip()
-    with _USER_SETTINGS_LOCK:
-        path = get_user_settings_path()
+    path = get_user_settings_path()
+    with _locked_settings(path):
         settings = _settings_for_update(path)
         settings.update(normalized)
         _write_user_settings(path, settings)
     return path
 
 
-def _settings_for_update(path: Path) -> dict:
+@contextmanager
+def _locked_settings(path: Path) -> Iterator[None]:
+    prepare_private_parent(
+        path.parent, managed_parent=Path(DEFAULT_USER_SETTINGS_PATH).expanduser().parent
+    )
+    # A synchronous caller on an event loop must not poll for another process.
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        deadline = time.monotonic() + _SETTINGS_LOCK_TIMEOUT
+    else:
+        deadline = time.monotonic()
+    # The settings file itself is replaced on every write, so lock a stable sibling.
+    lock = path.with_name(f".{path.name}.lock")
+    while True:
+        # Serialize local writers, but never hold the thread lock during retry delays.
+        with _USER_SETTINGS_LOCK:
+            try:
+                lease = FileLease(lock)
+            except OSError as exc:
+                # msvcrt.locking reports a busy byte range as EACCES.
+                busy = isinstance(exc, BlockingIOError) or (
+                    os.name == "nt" and exc.errno == errno.EACCES
+                )
+                remaining = deadline - time.monotonic()
+                if not busy or remaining <= 0:
+                    raise OSError(
+                        exc.errno, "Could not lock user settings for writing", str(path)
+                    ) from exc
+            else:
+                with closing(lease):
+                    yield
+                return
+        time.sleep(min(0.02, remaining))
+
+
+def _settings_exist(path: Path) -> bool:
     if path.is_symlink():
         raise PermissionError(f"User settings file must not be a symlink: {path}")
     if path.parent.exists() and path.parent.is_symlink():
         raise PermissionError(
             f"User settings directory must not be a symlink: {path.parent}"
         )
-    if not path.exists():
+    return path.exists()
+
+
+def _settings_for_update(path: Path) -> dict:
+    if not _settings_exist(path):
         return {}
     # A malformed/unreadable file is not an empty configuration: preserve it.
     try:
@@ -1008,8 +1058,10 @@ def remove_user_settings(*names: str) -> Path:
     unsupported = [name for name in names if name not in SUPPORTED_USER_SETTINGS]
     if unsupported:
         raise ValueError(f"Unsupported user setting: {unsupported[0]}")
-    with _USER_SETTINGS_LOCK:
-        path = get_user_settings_path()
+    path = get_user_settings_path()
+    if not _settings_exist(path):
+        return path
+    with _locked_settings(path):
         settings = _settings_for_update(path)
         changed = any(name in settings for name in names)
         for name in names:

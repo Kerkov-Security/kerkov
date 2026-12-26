@@ -392,6 +392,21 @@ class ThemeTest(unittest.TestCase):
         _run_app(_create_mock_app(save_setting=save), body)
         save.assert_called_once_with(THEME_SETTING, "kerkov-light")
 
+    def test_failed_theme_save_warns_and_keeps_the_change_for_this_session(self):
+        async def body(app, pilot):
+            with (
+                patch.object(app.dialogs, "open", return_value="kerkov-light"),
+                patch.object(app, "notify") as notify,
+            ):
+                await app._pick_theme()
+                self.assertEqual(app.theme, "kerkov-light")
+                self.assertIn("theme", notify.call_args.args[0])
+                self.assertIn("this session only", notify.call_args.args[0])
+                self.assertEqual(notify.call_args.kwargs["severity"], "warning")
+
+        save = MagicMock(side_effect=ValueError("invalid settings"))
+        _run_app(_create_mock_app(save_setting=save), body)
+
     def test_saved_theme_applies_and_unknown_falls_back(self):
         self.assertEqual(_create_mock_app(theme="kerkov-light").theme, "kerkov-light")
         self.assertEqual(_create_mock_app(theme="nope").theme, "kerkov-dark")

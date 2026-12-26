@@ -410,10 +410,17 @@ class KerkovTui(App[int]):
         if chosen is None:
             return
         self.theme = chosen
+        await self._remember_preference(THEME_SETTING, chosen, "theme")
+
+    async def _remember_preference(self, setting: str, value: str, label: str) -> None:
         try:
-            self._save_setting(THEME_SETTING, chosen)
+            await asyncio.to_thread(self._save_setting, setting, value)
         except (OSError, ValueError) as exc:
-            logger.warning(f"Could not save the theme: {exc}")
+            logger.warning(f"Could not save the {label}: {exc}")
+            self.notify(
+                f"Could not save the {label}. This change applies to this session only.",
+                severity="warning",
+            )
 
     def action_toggle_activity(self) -> None:
         drawer = self.session_view.drawer
@@ -634,7 +641,7 @@ class KerkovTui(App[int]):
         )
         self.push_screen(HelpDialog(table))
 
-    def action_toggle_sidebar(self) -> None:
+    async def action_toggle_sidebar(self) -> None:
         session = self.session_view
         if session.panel.is_open:
             visible = sidebar_visible(self.sidebar_preference, self.size.width)
@@ -643,10 +650,9 @@ class KerkovTui(App[int]):
             visible = bool(session.sidebar.display)
         self.sidebar_preference = "hide" if visible else "show"
         self._apply_sidebar()
-        try:
-            self._save_setting(SIDEBAR_SETTING, self.sidebar_preference)
-        except (OSError, ValueError) as exc:
-            logger.warning(f"Could not save the sidebar preference: {exc}")
+        await self._remember_preference(
+            SIDEBAR_SETTING, self.sidebar_preference, "sidebar preference"
+        )
 
     async def action_clear_or_quit(self) -> None:
         """ctrl+c: copy, close, clear, interrupt; quit only when idle or asked twice."""

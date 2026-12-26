@@ -4,9 +4,11 @@ import asyncio
 import json
 import os
 import re
+import threading
 import unittest
 from collections.abc import Iterator
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from unittest.mock import patch
 
@@ -23,6 +25,7 @@ from kerkov.core.config_manager import (
     save_user_setting,
     save_user_settings,
 )
+from kerkov.core.private_files import FileLease
 
 
 class ReadUrlConfigTest(unittest.TestCase):
@@ -852,6 +855,140 @@ def test_provider_preferences_are_written_as_one_atomic_batch(tmp_path, monkeypa
         assert path.stat().st_mode & 0o777 == 0o600
 
 
+def test_settings_retry_reads_the_file_after_the_competing_writer_finishes(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "settings.json"
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(path))
+    contended = threading.Event()
+
+    def acquire(lock_path: Path) -> FileLease:
+        try:
+            return FileLease(lock_path)
+        except OSError:
+            contended.set()
+            raise
+
+    monkeypatch.setattr(config_manager, "FileLease", acquire)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with closing(FileLease(tmp_path / ".settings.json.lock")):
+            save = pool.submit(save_user_setting, "TUI_THEME", "kerkov-light")
+            assert contended.wait(timeout=5)
+            path.write_text('{"INTERFACE": "tui"}')
+        assert save.result(timeout=5) == path
+    assert json.loads(path.read_text()) == {
+        "INTERFACE": "tui",
+        "TUI_THEME": "kerkov-light",
+    }
+
+
+def test_local_writes_still_serialize_before_trying_the_file_lock(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "settings.json"
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(path))
+    writing = threading.Event()
+    release = threading.Event()
+    write = config_manager._write_user_settings
+
+    def pause_first_write(path, data):
+        if "INTERFACE" not in data:
+            writing.set()
+            assert release.wait(timeout=5)
+        write(path, data)
+
+    async def save() -> None:
+        save_user_setting("INTERFACE", "tui")
+
+    monkeypatch.setattr(config_manager, "_write_user_settings", pause_first_write)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(save_user_setting, "TUI_THEME", "kerkov-light")
+        assert writing.wait(timeout=5)
+        timer = threading.Timer(0.1, release.set)
+        timer.start()
+        try:
+            asyncio.run(save())
+        finally:
+            release.set()
+            timer.join()
+        assert first.result(timeout=5) == path
+    assert json.loads(path.read_text()) == {
+        "INTERFACE": "tui",
+        "TUI_THEME": "kerkov-light",
+    }
+
+
+def test_busy_settings_never_sleep_on_a_running_event_loop(tmp_path, monkeypatch):
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(tmp_path / "settings.json"))
+
+    async def save() -> None:
+        with closing(FileLease(tmp_path / ".settings.json.lock")):
+            with patch("time.sleep", side_effect=AssertionError("blocked event loop")):
+                with pytest.raises(OSError, match="lock"):
+                    save_user_setting("TUI_THEME", "kerkov-light")
+
+    asyncio.run(save())
+
+
+def test_settings_updates_report_contention_and_retry_from_disk(tmp_path, monkeypatch):
+    monkeypatch.setattr(config_manager, "_SETTINGS_LOCK_TIMEOUT", 0.03)
+    path = tmp_path / "settings.json"
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(path))
+    save_user_setting("TUI_SIDEBAR", "hide")
+
+    with closing(FileLease(tmp_path / ".settings.json.lock")):
+        with pytest.raises(OSError, match="lock"):
+            save_user_setting("TUI_THEME", "kerkov-light")
+        with pytest.raises(OSError, match="lock"):
+            remove_user_settings("TUI_SIDEBAR")
+        assert load_user_setting("TUI_SIDEBAR") == "hide"
+        assert load_user_setting("TUI_THEME") is None
+        path.write_text('{"TUI_SIDEBAR": "hide", "INTERFACE": "tui"}')
+
+    save_user_setting("TUI_THEME", "kerkov-light")
+    remove_user_settings("TUI_SIDEBAR")
+    assert json.loads(path.read_text()) == {
+        "INTERFACE": "tui",
+        "TUI_THEME": "kerkov-light",
+    }
+
+
+def test_settings_lease_covers_read_and_replace(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(path))
+    save_user_setting("TUI_SIDEBAR", "hide")
+    read = config_manager._settings_for_update
+    write = config_manager._write_user_settings
+
+    def check_lease():
+        with (
+            pytest.raises(OSError),
+            closing(FileLease(tmp_path / ".settings.json.lock")),
+        ):
+            pass
+
+    def read_locked(path):
+        check_lease()
+        return read(path)
+
+    def write_locked(path, data):
+        check_lease()
+        write(path, data)
+
+    monkeypatch.setattr(config_manager, "_settings_for_update", read_locked)
+    monkeypatch.setattr(config_manager, "_write_user_settings", write_locked)
+    save_user_setting("TUI_THEME", "kerkov-light")
+    remove_user_settings("TUI_SIDEBAR")
+    assert json.loads(path.read_text()) == {"TUI_THEME": "kerkov-light"}
+
+
+def test_removing_absent_settings_creates_no_directory(tmp_path, monkeypatch):
+    path = tmp_path / "new" / "settings.json"
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(path))
+    assert remove_user_settings("TUI_THEME") == path
+    assert not path.parent.exists()
+
+
 def test_failed_atomic_settings_write_preserves_entire_original_file(
     tmp_path, monkeypatch
 ):
@@ -859,17 +996,20 @@ def test_failed_atomic_settings_write_preserves_entire_original_file(
     monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(path))
     save_user_settings({"LLM_PROVIDER": "gemini", "DEFAULT_GEMINI_MODEL": "old-model"})
     before = path.read_bytes()
-    monkeypatch.setattr(
-        config_manager.os,
-        "replace",
-        lambda *args: (_ for _ in ()).throw(OSError("disk failed")),
-    )
-    with pytest.raises(OSError):
-        save_user_settings(
-            {"LLM_PROVIDER": "ollama", "DEFAULT_OLLAMA_MODEL": "new-model"}
+    with monkeypatch.context() as failing:
+        failing.setattr(
+            config_manager.os,
+            "replace",
+            lambda *args: (_ for _ in ()).throw(OSError("disk failed")),
         )
+        with pytest.raises(OSError):
+            save_user_settings(
+                {"LLM_PROVIDER": "ollama", "DEFAULT_OLLAMA_MODEL": "new-model"}
+            )
     assert path.read_bytes() == before
     assert list(tmp_path.glob(".settings-*")) == []
+    save_user_setting("TUI_SIDEBAR", "show")
+    assert load_user_setting("TUI_SIDEBAR") == "show"
 
 
 @pytest.mark.parametrize("contents", ["", "not-json", "[]"])

@@ -177,6 +177,20 @@ class SidebarTest(unittest.TestCase):
         _run(_create_mock_app(save_setting=save), body)
         save.assert_called_once_with(SIDEBAR_SETTING, "hide")
 
+    def test_failed_sidebar_save_warns_and_keeps_the_change_for_this_session(self):
+        async def body(app, pilot):
+            app.show_view("session")
+            with patch.object(app, "notify") as notify:
+                await app.action_toggle_sidebar()
+                self.assertFalse(app.session_view.sidebar.display)
+                self.assertIn("sidebar", notify.call_args.args[0])
+                self.assertIn("this session only", notify.call_args.args[0])
+                self.assertEqual(notify.call_args.kwargs["severity"], "warning")
+
+        _run(
+            _create_mock_app(save_setting=MagicMock(side_effect=OSError("busy"))), body
+        )
+
     def test_saved_preference_overrides_the_width_rule(self):
         async def body(app, pilot):
             app.show_view("session")
@@ -224,7 +238,7 @@ class SidebarTest(unittest.TestCase):
             app.show_view("session")
             await pilot.resize_terminal(90, 30)
             await pilot.pause()
-            app.action_toggle_sidebar()
+            await app.action_toggle_sidebar()
             await pilot.pause()
             self.assertTrue(app.session_view.sidebar.display)
 
