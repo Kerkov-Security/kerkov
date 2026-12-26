@@ -473,6 +473,11 @@ class WebEngagements:
                 message.context_only
                 or message.role not in {"user", "assistant", "tool"}
                 or not message.content
+                or (
+                    message.role != "tool"
+                    and not message.partial
+                    and message.content.isspace()
+                )
             ):
                 cursor -= 1
                 continue
