@@ -639,6 +639,10 @@ class EngagementStore:
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
+        # Only a successful replacement establishes a new message's first save.
+        for message in update_messages:
+            if not message.timestamp:
+                message.timestamp = now
         self._message_count = len(update_messages)
         logger.info(
             f"Overrode engagement {self._engagement_id} with {self._message_count} messages"

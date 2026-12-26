@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, TextIO
 from unittest.mock import MagicMock, patch
@@ -1172,6 +1173,28 @@ class OverrideEngagementMessagesTest(unittest.TestCase):
         assert records[2]["timestamp"] == saved[1]
         assert records[1]["timestamp"] == records[0]["updated_at"]
         assert records[1]["timestamp"] >= saved[1]
+
+    def test_live_summary_keeps_its_first_rewrite_time(self) -> None:
+        first = Message(role="assistant", content="first", summary_level=1)
+        second = Message(role="assistant", content="second", summary_level=1)
+        times = [datetime(2026, 5, day, tzinfo=timezone.utc) for day in (1, 2)]
+        with patch.object(engagement_store_module, "datetime", wraps=datetime) as clock:
+            clock.now.side_effect = times
+            self.store.override_engagement_messages([first])
+            self.store.override_engagement_messages([first, second])
+
+        expected = [stamp.isoformat() for stamp in times]
+        assert [row["timestamp"] for row in _read_jsonl(self._path())[1:]] == expected
+        assert [first.timestamp, second.timestamp] == expected
+
+    def test_failed_rewrite_leaves_a_new_summary_undated(self) -> None:
+        before = self._path().read_bytes()
+        summary = Message(role="assistant", content="new", summary_level=1)
+        with patch.object(os, "replace", side_effect=OSError("busy")):
+            with self.assertRaises(OSError):
+                self.store.override_engagement_messages([summary])
+        assert summary.timestamp is None
+        assert self._path().read_bytes() == before
 
     def test_resumed_messages_keep_their_timestamps_through_compaction(self):
         self.store.append_message(_create_message(content="first"))
