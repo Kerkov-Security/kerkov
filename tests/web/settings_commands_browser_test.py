@@ -29,7 +29,7 @@ COMMANDS = [
         "name": "/verbosity",
         "scope": "server",
         "summary": "Change narration verbosity only (not approval gating).",
-        "args": [{"value": "silent", "summary": "No narration."}],
+        "args": [{"value": "quiet", "summary": "No narration."}],
     },
 ]
 
@@ -38,6 +38,29 @@ COMMANDS = [
 def console(dashboard: Page) -> Page:
     emit(dashboard, "session.ready", {"provider_ready": True, "commands": COMMANDS})
     return dashboard
+
+
+@pytest.mark.parametrize(
+    "text", ["/VerBosity quiet", "/verbosity QUIET", "/verbosity   quiet"]
+)
+def test_enter_submits_a_complete_setting_as_typed(console: Page, text: str) -> None:
+    field = console.get_by_label("Message", exact=True)
+    field.fill(text)
+    expect(console.locator(".command-suggestion")).to_have_count(1)
+    field.press("Enter")
+    assert [
+        event["message"]
+        for event in sent_events(console)
+        if event["type"] == "user.message"
+    ] == [text]
+
+
+def test_enter_only_completes_a_partial_setting(console: Page) -> None:
+    field = console.get_by_label("Message", exact=True)
+    field.fill("/VerBosity qui")
+    field.press("Enter")
+    expect(field).to_have_value("/verbosity quiet")
+    assert not any(event["type"] == "user.message" for event in sent_events(console))
 
 
 def test_menu_offers_the_settings_commands(console: Page) -> None:
