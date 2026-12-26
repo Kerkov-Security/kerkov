@@ -8,7 +8,12 @@ import httpx
 from rich.console import Console
 
 from kerkov.core.install_support import is_installed_build
-from kerkov.core.self_update import plan_update, start_update, update_source
+from kerkov.core.self_update import (
+    UNREADABLE_METADATA,
+    plan_update,
+    start_update,
+    update_source,
+)
 from kerkov.core.update_check import (
     latest_release,
     manual_upgrade_instructions,
@@ -27,11 +32,20 @@ def run_update(console: Console) -> int:
 
     latest = None
     target = "from its git source"
-    if update_source() != "uv-git":
-        current = metadata.version("kerkov")
+    source = update_source()
+    if source is None:
+        console.print(UNREADABLE_METADATA, style="red", markup=False)
+        return 1
+    if source != "uv-git":
+        try:
+            current = metadata.version("kerkov")
+            installed = parse_version(current or "")
+        except (metadata.PackageNotFoundError, OSError, ValueError):
+            console.print(UNREADABLE_METADATA, style="red", markup=False)
+            return 1
         try:
             latest = asyncio.run(latest_release())
-            newer = parse_version(latest) > parse_version(current)
+            newer = parse_version(latest) > installed
         except (httpx.HTTPError, TimeoutError, ValueError) as exc:
             detail = str(exc).strip()
             if not detail and isinstance(exc, (TimeoutError, httpx.TimeoutException)):
