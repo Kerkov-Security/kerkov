@@ -2,8 +2,10 @@
 
 import asyncio
 import io
+import threading
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from rich.console import Console
 
@@ -21,6 +23,7 @@ from kerkov.tui.features.sidebar import (
 from kerkov.tui.runtime.store import ToolRow, ToolState
 from kerkov.tui.runtime.summary import (
     EngagementSummary,
+    engagement_cost,
     format_cost,
     ledger_counts,
     service_states,
@@ -80,6 +83,21 @@ class SummaryTest(unittest.TestCase):
     def test_unpriced_usage_is_unknown_not_zero(self):
         self.assertEqual(format_cost({"estimated_cost_usd": None}), "cost unknown")
         self.assertEqual(format_cost({"estimated_cost_usd": 0.4123}), "$0.41 spent")
+
+    def test_pricing_home_lookup_does_not_block_the_sidebar(self) -> None:
+        config = MagicMock(model_pricing_file="~missing/prices.json")
+        threads: list[int] = []
+
+        def missing_home() -> Path:
+            threads.append(threading.get_ident())
+            raise RuntimeError("No home")
+
+        with patch.object(Path, "expanduser", side_effect=missing_home):
+            cost = asyncio.run(engagement_cost(config, Path("unused"), "saved"))
+
+        self.assertEqual(cost, "cost unknown")
+        self.assertTrue(threads)
+        self.assertNotIn(threading.get_ident(), threads)
 
     def test_services_come_from_configuration(self):
         config = ConfigManager(

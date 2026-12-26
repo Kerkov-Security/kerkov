@@ -283,7 +283,7 @@ not change the main conversation's model or the agent's tool permissions.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `MODEL_PRICING_FILE` | _(unset)_ | Local JSON pricing file used by `/usage` to estimate costs from saved token counts. No rates are bundled; unavailable rates or token counts remain unknown. |
+| `MODEL_PRICING_FILE` | _(unset)_ | Local JSON pricing file for `/usage` and the terminal sidebar. A path can start with `~/`. If the file cannot be located or read, `/usage` still shows known token counts and reports the cost as unknown. No rates are bundled. |
 
 Use version `1` with rates in USD per million tokens, keyed by `provider/model`.
 For example, these illustrative rates are not a provider price quote:
