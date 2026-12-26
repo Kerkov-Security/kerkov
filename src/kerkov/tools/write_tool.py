@@ -34,8 +34,10 @@ def _overwrite(path: Path, content: str) -> int:
             fd = -1
             stream.write(content)
             stream.flush()
-            size = os.fstat(stream.fileno()).st_size
+            staged = os.fstat(stream.fileno())
             if current is not None and os.name != "nt":
+                if (staged.st_uid, staged.st_gid) != (current.st_uid, current.st_gid):
+                    os.fchown(stream.fileno(), current.st_uid, current.st_gid)
                 os.fchmod(stream.fileno(), current.st_mode & 0o777)
         os.replace(temporary, path)
     except BaseException:
@@ -43,7 +45,7 @@ def _overwrite(path: Path, content: str) -> int:
             os.close(fd)
         temporary.unlink(missing_ok=True)
         raise
-    return size
+    return staged.st_size
 
 
 class WriteToolParams(ToolParams):

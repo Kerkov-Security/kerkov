@@ -96,6 +96,34 @@ class WriteToolWorkspaceTest(unittest.TestCase):
             self.assertFalse(result.success)
             self.assertEqual(list(target.parent.iterdir()), [])
 
+    @unittest.skipIf(os.name == "nt", "POSIX file ownership")
+    def test_existing_owner_and_group_are_required_before_replacement(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp).resolve() / "draft"
+            target.write_bytes(b"original")
+            original_stat = Path.stat
+            uid, gid = os.geteuid() + 1, os.getegid() + 1
+
+            def different_owner(path: Path, **kwargs) -> os.stat_result:
+                info = original_stat(path, **kwargs)
+                if path == target:
+                    return os.stat_result((*info[:4], uid, gid, *info[6:]))
+                return info
+
+            with (
+                patch.object(Path, "stat", different_owner),
+                patch("os.fchown", side_effect=PermissionError) as chown,
+            ):
+                result = self._write(target, "replacement")
+                self.assertFalse(result.success)
+                self.assertEqual(target.read_bytes(), b"original")
+                self.assertEqual(list(target.parent.iterdir()), [target])
+                chown.side_effect = None
+                result = self._write(target, "replacement")
+                self.assertTrue(result.success, result.error)
+                self.assertEqual(chown.call_args.args[1:], (uid, gid))
+                self.assertEqual(target.read_bytes(), b"replacement")
+
     def test_overwrite_then_append_reports_the_final_size(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "draft"
