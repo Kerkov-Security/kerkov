@@ -18,7 +18,7 @@ open pickers when you omit the name. Use `/help <command>` for details.
 
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
-| `/help` | — | `/help [<command>]` | List every command by category; pass a command for its full docs. |
+| `/help` | — | `/help [<command>]` | List commands by category or show one command's syntax and examples. Square brackets mark optional arguments. |
 | `/prompt` | — | `/prompt [<path>]` | Compose a message in `$VISUAL` or `$EDITOR`, or [send a UTF-8 file](../guides/terminal-ui.md#composing-long-messages) up to 100 KiB. |
 | `/clear` | — | `/clear` | Clear history, token tracker, and session approval rules. Mode, approval mode, provider, and model are kept. |
 | `/q` | `quit`, `exit` | `/q` | Exit Kerkov and print the command to resume this engagement. `quit` and `exit` work only on their own, so a message such as "Exit code 137?" is sent as chat. |

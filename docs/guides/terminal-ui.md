@@ -135,6 +135,9 @@ its dialog.
 | `ctrl+x t` | Theme |
 | `pageup` `pagedown` `end` | Scroll the transcript; jump to latest |
 
+If you type or paste more text before the TUI processes `enter`, it keeps
+the updated draft. Press `enter` again to send it.
+
 Use `ctrl+j` (or `shift+enter`, where the terminal sends it) to start a
 new line. For multiline pastes in the classic console, see [Windows](#windows).
 
@@ -239,6 +242,7 @@ comment lines to cancel.
 
 To send an existing file, use `/prompt "notes for today.md"`. This keeps
 `#` headings and works even when the terminal cannot open an editor.
-Both an existing file and the editor's saved file must be UTF-8 text no
-larger than 100 KiB, including any comment lines. If Kerkov cannot read
-the file, it shows the error and sends nothing.
+Both files must be UTF-8 text. Kerkov ignores a leading UTF-8 byte order
+mark (BOM) in either file. The 100 KiB limit includes the BOM and any
+comment lines. If Kerkov cannot read the file, it shows the error and
+sends nothing.

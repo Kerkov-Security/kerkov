@@ -49,7 +49,9 @@ later load cannot tell them from the operator's own environment, and
 `ProviderManager` and the web runtime both call `get_config(reload=True)`. The
 provenance is therefore kept in `config_manager._DOTENV_INJECTED` until the
 recorded value leaves the environment; stale records are dropped before a
-`.env` loads, so a trusted source may set the same name later.
+`.env` loads, so a trusted source may set the same name later. Names are
+compared as `os.environ` stores them, so on Windows a mixed-case spelling of a
+setting or placeholder is treated the same way.
 
 `resolve_config_path` resolves a relative `MCP_CONFIG_PATH` through
 `resolve_project_dir` — the Kerkov checkout, then `~/.kerkov` — because an
