@@ -1448,10 +1448,12 @@ Type `/help` for commands · `/q` to exit
             argument = shlex.quote(engagement_id)
         elif re.fullmatch(r"[A-Za-z0-9_.-]+", engagement_id):
             argument = engagement_id
-        elif any(char in engagement_id for char in "$`%!"):
-            # Double quotes still allow expansion in one or both Windows shells.
+        elif re.search(r"[$`%!\u201c-\u201e]", engagement_id):
+            # PowerShell also recognizes typographic quotes. Double each kind
+            # of apostrophe inside the literal to preserve the original path.
             shell = " in PowerShell"
-            argument = "'" + engagement_id.replace("'", "''") + "'"
+            literal = re.sub(r"(['\u2018-\u201b])", r"\1\1", engagement_id)
+            argument = f"'{literal}'"
         else:
             argument = f'"{engagement_id}"'
         return f"Resume this session{shell} with: uv run kerkov --resume {argument}"

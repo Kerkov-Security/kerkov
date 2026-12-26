@@ -71,12 +71,17 @@ class KerkovCliExitTest(unittest.TestCase):
                     cli.get_resume_command_message().endswith(f'--resume "{path}"')
                 )
 
-    def test_windows_resume_uses_a_powershell_literal_for_dollar_signs(self) -> None:
-        cli = self._create_cli_with_engagement(r"C:\Sam's $Budget\abc")
-        with patch.object(sys, "platform", "win32"):
-            hint = cli.get_resume_command_message()
-        self.assertIn("PowerShell", hint)
-        self.assertTrue(hint.endswith(r"--resume 'C:\Sam''s $Budget\abc'"))
+    def test_windows_resume_keeps_dollar_signs_and_smart_quotes_literal(self) -> None:
+        for path, literal in (
+            (r"C:\Sam's $Budget\abc", r"C:\Sam''s $Budget\abc"),
+            (r"C:\Sam’s $Budget\abc", r"C:\Sam’’s $Budget\abc"),
+            (r"C:\“Meeting notes”\abc", r"C:\“Meeting notes”\abc"),
+        ):
+            with self.subTest(path=path), patch.object(sys, "platform", "win32"):
+                cli = self._create_cli_with_engagement(path)
+                hint = cli.get_resume_command_message()
+                self.assertIn("PowerShell", hint)
+                self.assertTrue(hint.endswith(f"--resume '{literal}'"))
 
     def test_print_resume_command_is_idempotent(self):
         cli = self._create_cli_with_engagement("abc123")
