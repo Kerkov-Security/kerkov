@@ -2,11 +2,14 @@
 Configuration management for Kerkov
 """
 
+import asyncio
+import errno
 import json
 import logging
 import os
 import re
 import threading
+import time
 from contextlib import closing
 from pathlib import Path, PurePath
 from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
@@ -42,6 +45,7 @@ DEFAULT_USER_SETTINGS_PATH = "~/.kerkov/settings.json"
 SKILLS_EXTRA_DIRS_KEY = "SKILLS_EXTRA_DIRS"
 USER_SETTINGS_FILE_ENV_VAR = "KERKOV_SETTINGS_FILE"
 _USER_SETTINGS_LOCK = threading.RLock()
+_SETTINGS_LOCK_TIMEOUT = 1.0
 SUPPORTED_USER_SETTINGS = frozenset(
     {
         "LLM_PROVIDER",
@@ -969,7 +973,7 @@ def save_user_settings(values: Mapping[str, str]) -> Path:
             raise ValueError(f"{name} cannot be empty.")
         normalized[name] = value.strip()
     path = get_user_settings_path()
-    with _USER_SETTINGS_LOCK, closing(_settings_lease(path)):
+    with closing(_settings_lease(path)), _USER_SETTINGS_LOCK:
         settings = _settings_for_update(path)
         settings.update(normalized)
         _write_user_settings(path, settings)
@@ -980,13 +984,29 @@ def _settings_lease(path: Path) -> FileLease:
     prepare_private_parent(
         path.parent, managed_parent=Path(DEFAULT_USER_SETTINGS_PATH).expanduser().parent
     )
-    # The settings file itself is replaced on every write, so lock a stable sibling.
+    # Synchronous callers on an event loop must never sleep while waiting.
     try:
-        return FileLease(path.with_name(f".{path.name}.lock"))
-    except OSError as exc:
-        raise OSError(
-            exc.errno, "Could not lock user settings for writing", str(path)
-        ) from exc
+        asyncio.get_running_loop()
+    except RuntimeError:
+        deadline = time.monotonic() + _SETTINGS_LOCK_TIMEOUT
+    else:
+        deadline = time.monotonic()
+    # The settings file itself is replaced on every write, so lock a stable sibling.
+    lock = path.with_name(f".{path.name}.lock")
+    while True:
+        try:
+            return FileLease(lock)
+        except OSError as exc:
+            # msvcrt.locking reports a busy byte range as EACCES.
+            busy = isinstance(exc, BlockingIOError) or (
+                os.name == "nt" and exc.errno == errno.EACCES
+            )
+            remaining = deadline - time.monotonic()
+            if not busy or remaining <= 0:
+                raise OSError(
+                    exc.errno, "Could not lock user settings for writing", str(path)
+                ) from exc
+            time.sleep(min(0.02, remaining))
 
 
 def _settings_exist(path: Path) -> bool:
@@ -1033,7 +1053,7 @@ def remove_user_settings(*names: str) -> Path:
     path = get_user_settings_path()
     if not _settings_exist(path):
         return path
-    with _USER_SETTINGS_LOCK, closing(_settings_lease(path)):
+    with closing(_settings_lease(path)), _USER_SETTINGS_LOCK:
         settings = _settings_for_update(path)
         changed = any(name in settings for name in names)
         for name in names:

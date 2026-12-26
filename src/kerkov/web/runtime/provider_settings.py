@@ -537,10 +537,10 @@ class WebProviderSettings:
                 if self.session._closed:
                     return
                 self.guard_mutation()
-                # Validation workers never save anything. Credential commits
+                # Validation workers never save anything. Settings and credential commits
                 # drain before releasing this lock, even on disconnect.
                 if operation == "default":
-                    self._save_default(request_id, provider_id, model)
+                    await self._save_default(request_id, provider_id, model)
                 else:
                     await self._configure(
                         request_id, provider_id, submitted.api_key, persist, result
@@ -549,7 +549,7 @@ class WebProviderSettings:
             self.providers.switching = False
 
     async def commit_worker(self, function: Callable[[], _T]) -> _T:
-        """Drain an admitted credential commit without blocking other sockets.
+        """Drain an admitted save without blocking other sockets.
 
         Cancellation cannot roll back an OS store write already in progress.
         Keep the session lock and worker capacity until it finishes, then
@@ -617,14 +617,16 @@ class WebProviderSettings:
                 "ollama_base": normalize_ollama_url(self.session.config.ollama_base)
             }
         if settings:
-            self._save_endpoint(payload, settings, persist)
+            await self._save_endpoint(payload, settings, persist)
+            if self.session._closed:
+                return
         if provider_id == CUSTOM_PROVIDER:
             # Keys are per origin, so only the server knows whether this one has one.
             payload["has_key"] = bool(result.credential)
             payload["label"] = provider_label(provider_id, payload["base_url"])
         self.providers._emit("provider.configured", payload)
 
-    def _save_endpoint(
+    async def _save_endpoint(
         self, payload: dict[str, Any], settings: dict[str, Any], persist: bool
     ) -> None:
         """Apply a checked server setup here, and save it if asked to."""
@@ -637,7 +639,7 @@ class WebProviderSettings:
                 for name, value in settings.items()
             }
             try:
-                save_user_settings(values)
+                await self.commit_worker(lambda: save_user_settings(values))
             except Exception:
                 _add_warning(
                     payload,
@@ -649,20 +651,23 @@ class WebProviderSettings:
                 warning = _environment_warning(values)
                 if warning:
                     _add_warning(payload, warning)
-        self.session.config = self.session.config.model_copy(update=settings)
+        if not self.session._closed:
+            self.session.config = self.session.config.model_copy(update=settings)
 
-    def _save_default(
+    async def _save_default(
         self, request_id: str, provider_id: str, model: Optional[str]
     ) -> None:
         assert model is not None
         field = MODEL_FIELDS[provider_id]
         values = {"LLM_PROVIDER": provider_id, field.upper(): model}
         try:
-            save_user_settings(values)
+            await self.commit_worker(lambda: save_user_settings(values))
         except Exception as exc:
             raise ProviderSelectionError(
                 "The default could not be saved. Check the user settings file and retry."
             ) from exc
+        if self.session._closed:
+            return
         self.session.config = self.session.config.model_copy(
             update={"llm_provider": provider_id, field: model}
         )

@@ -181,7 +181,7 @@ class SidebarTest(unittest.TestCase):
         async def body(app, pilot):
             app.show_view("session")
             with patch.object(app, "notify") as notify:
-                app.action_toggle_sidebar()
+                await app.action_toggle_sidebar()
                 self.assertFalse(app.session_view.sidebar.display)
                 self.assertIn("sidebar", notify.call_args.args[0])
                 self.assertIn("this session only", notify.call_args.args[0])
@@ -238,7 +238,7 @@ class SidebarTest(unittest.TestCase):
             app.show_view("session")
             await pilot.resize_terminal(90, 30)
             await pilot.pause()
-            app.action_toggle_sidebar()
+            await app.action_toggle_sidebar()
             await pilot.pause()
             self.assertTrue(app.session_view.sidebar.display)
 

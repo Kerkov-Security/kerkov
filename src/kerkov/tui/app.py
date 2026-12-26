@@ -410,11 +410,11 @@ class KerkovTui(App[int]):
         if chosen is None:
             return
         self.theme = chosen
-        self._remember_preference(THEME_SETTING, chosen, "theme")
+        await self._remember_preference(THEME_SETTING, chosen, "theme")
 
-    def _remember_preference(self, setting: str, value: str, label: str) -> None:
+    async def _remember_preference(self, setting: str, value: str, label: str) -> None:
         try:
-            self._save_setting(setting, value)
+            await asyncio.to_thread(self._save_setting, setting, value)
         except (OSError, ValueError) as exc:
             logger.warning(f"Could not save the {label}: {exc}")
             self.notify(
@@ -641,7 +641,7 @@ class KerkovTui(App[int]):
         )
         self.push_screen(HelpDialog(table))
 
-    def action_toggle_sidebar(self) -> None:
+    async def action_toggle_sidebar(self) -> None:
         session = self.session_view
         if session.panel.is_open:
             visible = sidebar_visible(self.sidebar_preference, self.size.width)
@@ -650,7 +650,7 @@ class KerkovTui(App[int]):
             visible = bool(session.sidebar.display)
         self.sidebar_preference = "hide" if visible else "show"
         self._apply_sidebar()
-        self._remember_preference(
+        await self._remember_preference(
             SIDEBAR_SETTING, self.sidebar_preference, "sidebar preference"
         )
 

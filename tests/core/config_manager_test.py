@@ -4,8 +4,10 @@ import asyncio
 import json
 import os
 import re
+import threading
 import unittest
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from unittest.mock import patch
@@ -853,7 +855,47 @@ def test_provider_preferences_are_written_as_one_atomic_batch(tmp_path, monkeypa
         assert path.stat().st_mode & 0o777 == 0o600
 
 
+def test_settings_retry_reads_the_file_after_the_competing_writer_finishes(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "settings.json"
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(path))
+    contended = threading.Event()
+
+    def acquire(lock_path: Path) -> FileLease:
+        try:
+            return FileLease(lock_path)
+        except OSError:
+            contended.set()
+            raise
+
+    monkeypatch.setattr(config_manager, "FileLease", acquire)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with closing(FileLease(tmp_path / ".settings.json.lock")):
+            save = pool.submit(save_user_setting, "TUI_THEME", "kerkov-light")
+            assert contended.wait(timeout=5)
+            path.write_text('{"INTERFACE": "tui"}')
+        assert save.result(timeout=5) == path
+    assert json.loads(path.read_text()) == {
+        "INTERFACE": "tui",
+        "TUI_THEME": "kerkov-light",
+    }
+
+
+def test_busy_settings_never_sleep_on_a_running_event_loop(tmp_path, monkeypatch):
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(tmp_path / "settings.json"))
+
+    async def save() -> None:
+        with closing(FileLease(tmp_path / ".settings.json.lock")):
+            with patch("time.sleep", side_effect=AssertionError("blocked event loop")):
+                with pytest.raises(OSError, match="lock"):
+                    save_user_setting("TUI_THEME", "kerkov-light")
+
+    asyncio.run(save())
+
+
 def test_settings_updates_report_contention_and_retry_from_disk(tmp_path, monkeypatch):
+    monkeypatch.setattr(config_manager, "_SETTINGS_LOCK_TIMEOUT", 0.03)
     path = tmp_path / "settings.json"
     monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(path))
     save_user_setting("TUI_SIDEBAR", "hide")
