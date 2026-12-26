@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal, Sequence
 
 from pydantic import BaseModel, Field, ValidationError
 
+from kerkov.core.engagement.usage_events import parse_usage_event
 from kerkov.core.private_files import (
     FileLease,
     prepare_private_data_dir,
@@ -151,19 +152,18 @@ def _completed_turns(usage: Path) -> set[str]:
         return set()
     with usage.open("rb") as stream:
         for line in stream:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
+            event = parse_usage_event(line)
             if (
-                isinstance(event, dict)
-                and event.get("version") == 1
+                event is not None
                 and isinstance(event.get("turn_id"), str)
                 and event.get("type") == "run_outcome"
             ):
+                iterations = event.get("iterations")
                 outcomes.setdefault(
                     event["turn_id"],
-                    event.get("status") == "completed" and event.get("iterations") == 1,
+                    event.get("status") == "completed"
+                    and type(iterations) is int
+                    and iterations == 1,
                 )
     return {turn_id for turn_id, completed in outcomes.items() if completed}
 

@@ -59,8 +59,9 @@ For example, if the original answer was wrong, the exported line can look like t
 
 The export contains only the two visible text fields and their roles.
 Kerkov excludes tool runs, agent transcripts, interrupted turns, hidden
-context and summaries. If the provider reaches its output token limit, the
-reply stays marked as partial when you resume. The reported tokens still
+context and summaries. Feedback requires a saved outcome confirming that a
+single model call completed the turn. If the provider reaches its output
+token limit, the reply stays marked as partial when you resume. The reported tokens still
 count toward usage, and the reply is ineligible for feedback.
 
 New turns carry a local `turn_id` in the saved messages
