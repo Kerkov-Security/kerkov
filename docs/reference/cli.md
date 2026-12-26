@@ -45,6 +45,10 @@ and piped prompts select the CLI even if you saved `tui` or `web`. An explicit
 `kerkov --interface tui --continue` or `kerkov --interface tui --resume <id>`
 to resume in the [full-screen TUI](../guides/terminal-ui.md).
 
+At either first-run interface prompt, Ctrl+D (end of input) exits without
+saving a choice or launching an interface. If saving fails after you confirm,
+Kerkov shows the error and uses your selection for this run.
+
 There is no flag for [continuation](../guides/modes-and-autonomy.md#continuation).
 Set `CONTINUATION`, or use
 [`/continuation`](slash-commands.md#modes-and-behavior) at runtime.
@@ -143,6 +147,9 @@ startup prompt does the same when you pick **web**. `kerkov-web` is the direct
 entry point and a thin wrapper over Django's management commands, so it accepts
 the usual Django subcommands; `runserver` is the one you want. It loads the same
 `.env` as the CLI.
+
+If the operating system cannot start the server or check its readiness,
+the launcher reports the error and exits with status 1 without opening a browser.
 
 | Behavior | Detail |
 |---|---|

@@ -77,7 +77,9 @@ def prompt_for_interface(console: Console) -> str:
                 "[dim]Saved. Run with --interface cli|tui|web to override.[/dim]"
             )
         except (OSError, ValueError) as exc:
-            console.print(f"[yellow]Could not save preference:[/yellow] {exc}")
+            console.print(
+                f"Could not save preference: {exc}", style="yellow", markup=False
+            )
 
     return choice
 
@@ -167,11 +169,12 @@ def launch_web_console(
     url = f"http://{addrport}"
     console.print("[bold]Starting the Kerkov web console...[/bold]")
 
-    process = subprocess.Popen(
-        [sys.executable, "-m", "kerkov.web.manage", "runserver", addrport],
-        env={**os.environ, **(environment or {})},
-    )
+    process = None
     try:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "kerkov.web.manage", "runserver", addrport],
+            env={**os.environ, **(environment or {})},
+        )
         ready = _wait_for_port(process, host, port, WEB_READY_TIMEOUT_SECONDS)
         exit_code = process.poll()
         if exit_code is not None:
@@ -202,7 +205,10 @@ def launch_web_console(
         return process.wait()
     except KeyboardInterrupt:
         console.print("\n[dim]Stopping the web console...[/dim]")
-        _terminate(process)
         return 0
+    except OSError as exc:
+        console.print(f"Web console error: {exc}", style="red", markup=False)
+        return 1
     finally:
-        _terminate(process)
+        if process is not None:
+            _terminate(process)
