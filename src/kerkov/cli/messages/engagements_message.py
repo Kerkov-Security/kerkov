@@ -58,7 +58,7 @@ class EngagementsMessage(UserMessage):
                 Text(engagement.mode),
                 Text(engagement.model),
                 str(engagement.message_count),
-                Text(_updated(engagement)),
+                Text(engagement.updated_label),
                 Text(engagement.summary) if engagement.summary else "[dim]—[/dim]",
             )
 
@@ -100,7 +100,7 @@ class EngagementsMessage(UserMessage):
                     else "[dim]—[/dim]"
                 ),
                 str(run.message_count),
-                Text(_updated(run)),
+                Text(run.updated_label),
                 Text(task) if task else "[dim]—[/dim]",
             )
 
@@ -110,8 +110,3 @@ class EngagementsMessage(UserMessage):
             "read-only, it is not resumed.[/dim]"
         )
         cli.console.print()
-
-
-def _updated(engagement: EngagementInfo) -> str:
-    """ISO 8601 UTC -> "YYYY-MM-DD HH:MM:SS" for display."""
-    return engagement.updated_at[:19].replace("T", " ")

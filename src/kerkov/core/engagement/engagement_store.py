@@ -80,17 +80,22 @@ def _describe_record_error(exc: Exception) -> str:
     return type(exc).__name__
 
 
-def _timestamp_key(value: Any) -> datetime:
-    """Compare saved instants in UTC, sorting unreadable timestamps last."""
+def _utc_timestamp(value: Any) -> Optional[datetime]:
+    """Interpret older timestamps without a zone as UTC, just like new records."""
     if not isinstance(value, str):
-        return _UNKNOWN_TIMESTAMP
+        return None
     try:
         stamp = datetime.fromisoformat(value)
         if stamp.tzinfo is None:
             return stamp.replace(tzinfo=timezone.utc)
         return stamp.astimezone(timezone.utc)
     except (ValueError, OverflowError):
-        return _UNKNOWN_TIMESTAMP
+        return None
+
+
+def _timestamp_key(value: Any) -> datetime:
+    """Compare saved instants in UTC, sorting unreadable timestamps last."""
+    return _utc_timestamp(value) or _UNKNOWN_TIMESTAMP
 
 
 def _fold_record(metadata: dict[str, Any], record: dict[str, Any]) -> None:
@@ -301,12 +306,7 @@ class EngagementEntry(BaseModel):
 
 
 class EngagementInfo(BaseModel):
-    """Summary info for listing engagements.
-
-    Timestamps are ISO 8601 UTC strings. When displaying to users, callers
-    should format as "YYYY-MM-DD HH:MM:SS" by slicing [:19] and replacing
-    'T' with a space (e.g. "2026-03-23T14:30:00" -> "2026-03-23 14:30:00").
-    """
+    """Listing data with the original timestamps preserved."""
 
     id: str
     created_at: str  # ISO 8601 UTC
@@ -324,6 +324,17 @@ class EngagementInfo(BaseModel):
     provider: Optional[str] = None
     routing_tier: Optional[str] = None
     routing_reason: Optional[str] = None
+
+    @property
+    def updated_at_utc(self) -> str:
+        """Explicit UTC for clients that interpret unzoned times as local."""
+        stamp = _utc_timestamp(self.updated_at)
+        return stamp.isoformat() if stamp is not None else ""
+
+    @property
+    def updated_label(self) -> str:
+        """UTC update time for terminal tables and pickers."""
+        return self.updated_at_utc[:19].replace("T", " ") or "Unknown date"
 
 
 def _text_or_none(value: Any) -> Optional[str]:

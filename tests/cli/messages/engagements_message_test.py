@@ -1,6 +1,7 @@
 """Tests for `/engagements` and its opt-in agent sub-run listing."""
 
 import asyncio
+import json
 import tempfile
 import threading
 import unittest
@@ -106,6 +107,21 @@ class EngagementsMessageTest(unittest.TestCase):
 
         for value in ("chat[local]", "chat[/old]", "profile[other]", "saved[team]"):
             self.assertIn(value, output.getvalue())
+
+    def test_list_and_picker_use_the_utc_day_of_the_update(self) -> None:
+        ident = self._start_conversation()
+        path = self.store.store_dir / f"{ident}.jsonl"
+        header = json.loads(path.read_bytes())
+        header["updated_at"] = "2026-05-01T19:30:00-05:00"
+        original = (json.dumps(header) + "\n").encode()
+        path.write_bytes(original)
+        self.cli.input_manager = SimpleNamespace(get_line=AsyncMock(return_value=""))
+
+        _run(EngagementsMessage().execute(self.cli))
+        _run(ResumeMessage().execute(self.cli))
+
+        self.assertEqual(_rendered(self.cli.console).count("2026-05-02 00:30:00"), 2)
+        self.assertEqual(path.read_bytes(), original)
 
     def test_listing_and_picker_scan_off_the_event_loop(self) -> None:
         self._start_conversation()

@@ -507,6 +507,30 @@ async def test_list_searches_all_conversations_before_paging_and_skips_bad_files
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stamp", "expected"),
+    [
+        ("2026-05-01T19:30:00-05:00", "2026-05-02T00:30:00+00:00"),
+        ("2026-05-02T00:30:00", "2026-05-02T00:30:00+00:00"),
+        ("2026-05-02T00:30:00Z", "2026-05-02T00:30:00+00:00"),
+        ("bad date", ""),
+    ],
+)
+async def test_list_sends_an_explicit_zone_or_an_unknown_date(
+    session: WebKerkovSession, stamp: str, expected: str
+) -> None:
+    store = EngagementStore(session.engagement_store.store_dir)
+    ident = store.start_engagement("Purple", "m", "standard", "normal")
+    path = store.store_dir / f"{ident}.jsonl"
+    header = json.loads(path.read_bytes())
+    header["updated_at"] = stamp
+    path.write_text(json.dumps(header) + "\n", encoding="utf-8")
+
+    [listing] = (await request(session, "list"))["engagements"]
+    assert listing["updated_at"] == expected
+
+
+@pytest.mark.asyncio
 async def test_list_reports_the_current_page_boundary_after_an_update(session):
     oldest, oldest_id = saved(session)
     for _ in range(21):

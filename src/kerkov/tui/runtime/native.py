@@ -25,15 +25,11 @@ if TYPE_CHECKING:
     from kerkov.tui.runtime.host import TuiHost
 
 
-def _updated(info: EngagementInfo) -> str:
-    return info.updated_at[:19].replace("T", " ")
-
-
 def conversation_option(info: EngagementInfo) -> SelectOption:
     return SelectOption(
         info.id,
         f"{info.id}  {info.mode}  {info.message_count} messages",
-        f"{_updated(info)}  {info.model}  {info.summary}".strip(),
+        f"{info.updated_label}  {info.model}  {info.summary}".strip(),
     )
 
 

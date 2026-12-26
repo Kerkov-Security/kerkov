@@ -43,14 +43,12 @@ class ResumeMessage(UserMessage):
             table.add_column("Summary", max_width=40)
 
             for i, info in enumerate(engagement_infos, 1):
-                # ISO 8601 UTC -> "YYYY-MM-DD HH:MM:SS" for display
-                updated = info.updated_at[:19].replace("T", " ")
                 table.add_row(
                     str(i),
                     Text(info.id),
                     Text(info.mode),
                     str(info.message_count),
-                    Text(updated),
+                    Text(info.updated_label),
                     Text(info.summary) if info.summary else "[dim]—[/dim]",
                 )
 

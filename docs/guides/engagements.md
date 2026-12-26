@@ -24,6 +24,9 @@ The conversation list counts only readable saved messages. When a conversation
 has no title, the list and search use your first visible, nonblank message.
 `--continue` and the list use the most recent valid timestamp. A damaged
 timestamp does not hide the message or move the conversation to the top.
+The CLI and TUI show update times in UTC. The web console shows the same
+instant in your browser's time zone. Kerkov treats older timestamps without
+a time zone as UTC.
 
 As long as the header is intact, the conversation
 stays available to `/engagements`, `--continue` and `/usage`. A file with an

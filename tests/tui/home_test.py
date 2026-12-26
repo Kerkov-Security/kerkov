@@ -17,6 +17,7 @@ from kerkov.core.engagement.engagement_store import EngagementInfo, EngagementSt
 from kerkov.core.session.modes import ModeType
 from kerkov.models.basic_models import Message
 from kerkov.tui.app import KerkovTui
+from kerkov.tui.runtime.native import conversation_option
 from kerkov.tui.runtime.summary import EngagementSummary
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import mode_accent
@@ -133,6 +134,11 @@ class BriefingTextTest(unittest.TestCase):
         for stamp, expected in cases.items():
             with self.subTest(stamp=stamp):
                 self.assertEqual(time_ago(stamp, NOW), expected)
+
+    def test_recent_and_picker_agree_across_a_utc_date_boundary(self) -> None:
+        info = _create_mock_info(updated_at="2026-05-01T19:30:00-05:00")
+        self.assertIn("2026-05-02", recent_label(info, NOW).plain)
+        self.assertIn("2026-05-02 00:30:00", conversation_option(info).description)
 
     def test_briefing_shows_mode_provider_and_approvals(self):
         text = briefing_text(
