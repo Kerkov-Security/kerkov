@@ -13,7 +13,7 @@ import json
 import os
 import tempfile
 import uuid
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -945,7 +945,8 @@ class EngagementStore:
             logger.debug(f"Could not cache listing for {cache.stem}: {exc}")
         finally:
             if temporary is not None:
-                temporary.unlink(missing_ok=True)
+                with suppress(OSError):
+                    temporary.unlink(missing_ok=True)
 
     def list_engagements(
         self,
