@@ -42,16 +42,16 @@ class ResumeMessage(UserMessage):
             table.add_column("Updated", style="dim")
             table.add_column("Summary", max_width=40)
 
-            for i, engagement in enumerate(engagement_infos, 1):
+            for i, info in enumerate(engagement_infos, 1):
                 # ISO 8601 UTC -> "YYYY-MM-DD HH:MM:SS" for display
-                updated = engagement.updated_at[:19].replace("T", " ")
+                updated = info.updated_at[:19].replace("T", " ")
                 table.add_row(
                     str(i),
-                    engagement.id,
-                    engagement.mode,
-                    str(engagement.message_count),
-                    updated,
-                    Text(engagement.summary) if engagement.summary else "[dim]—[/dim]",
+                    Text(info.id),
+                    Text(info.mode),
+                    str(info.message_count),
+                    Text(updated),
+                    Text(info.summary) if info.summary else "[dim]—[/dim]",
                 )
 
             cli.console.print(table)

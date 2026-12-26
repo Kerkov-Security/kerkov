@@ -54,11 +54,11 @@ class EngagementsMessage(UserMessage):
 
         for engagement in engagements:
             table.add_row(
-                engagement.id,
-                engagement.mode,
-                engagement.model,
+                Text(engagement.id),
+                Text(engagement.mode),
+                Text(engagement.model),
                 str(engagement.message_count),
-                _updated(engagement),
+                Text(_updated(engagement)),
                 Text(engagement.summary) if engagement.summary else "[dim]—[/dim]",
             )
 
@@ -92,11 +92,15 @@ class EngagementsMessage(UserMessage):
         for run in runs:
             task = run.task_instruction or run.summary
             table.add_row(
-                run.id,
-                run.agent_type or "[dim]—[/dim]",
-                run.parent_engagement_id or "[dim]—[/dim]",
+                Text(run.id),
+                Text(run.agent_type) if run.agent_type else "[dim]—[/dim]",
+                (
+                    Text(run.parent_engagement_id)
+                    if run.parent_engagement_id
+                    else "[dim]—[/dim]"
+                ),
                 str(run.message_count),
-                _updated(run),
+                Text(_updated(run)),
                 Text(task) if task else "[dim]—[/dim]",
             )
 

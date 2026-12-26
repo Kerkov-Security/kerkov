@@ -84,6 +84,29 @@ class EngagementsMessageTest(unittest.TestCase):
             conversation, clear_session_rules=True
         )
 
+    def test_saved_metadata_renders_literally_in_lists_and_picker(self) -> None:
+        self.store.start_engagement("purple", "chat[local]", "standard", "normal")
+        self.store.start_engagement("purple", "chat[/old]", "standard", "normal")
+        self.store.start_engagement(
+            "agent",
+            "chat",
+            "standard",
+            "normal",
+            kind="agent",
+            agent_type="profile[other]",
+            parent_engagement_id="saved[team]",
+        )
+        output = StringIO()
+        self.cli.console = Console(file=output, width=200, color_system=None)
+        self.cli.input_manager = SimpleNamespace(get_line=AsyncMock(return_value=""))
+
+        _run(EngagementsMessage().execute(self.cli))
+        _run(EngagementsMessage(show_agents=True).execute(self.cli))
+        _run(ResumeMessage().execute(self.cli))
+
+        for value in ("chat[local]", "chat[/old]", "profile[other]", "saved[team]"):
+            self.assertIn(value, output.getvalue())
+
     def test_listing_and_picker_scan_off_the_event_loop(self) -> None:
         self._start_conversation()
         self.cli.input_manager = SimpleNamespace(get_line=AsyncMock(return_value=""))

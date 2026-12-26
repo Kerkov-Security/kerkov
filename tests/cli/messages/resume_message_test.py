@@ -149,9 +149,23 @@ class ResumeAgentRunTest(unittest.TestCase):
         console = cli.console
 
         table = console.print.call_args_list[0].args[0]
-        listed = [cell for column in table.columns for cell in column.cells]
+        listed = [str(cell) for column in table.columns for cell in column.cells]
         self.assertIn(self.parent, listed)
         self.assertNotIn(self.agent_id, listed)
+
+    def test_picker_preserves_bracketed_ids_for_display_and_selection(self) -> None:
+        info = self.store.list_engagements(1, kind="conversation")[0]
+        info.id = "saved[draft]"
+        output = StringIO()
+        self.cli.console = Console(file=output, width=160)
+        self.cli.input_manager = MagicMock(get_line=AsyncMock(return_value="1"))
+        self.cli.restore_engagement.return_value = None
+        with patch.object(self.store, "list_engagements", return_value=[info]):
+            self._resume(None)
+        self.assertEqual(output.getvalue().count(info.id), 2)
+        self.cli.restore_engagement.assert_awaited_once_with(
+            info.id, clear_session_rules=True
+        )
 
     def test_picker_rejects_invalid_numbers_without_attempting_resume(self) -> None:
         for choice in ("²", "9" * 5000, "0", "2"):

@@ -155,7 +155,7 @@ def launch_web_console(
         console.print(
             "[bold red]The web console requires the 'web' extra.[/bold red]\n"
             "Install it with [cyan]uv sync --extra web[/cyan] "
-            '(or [cyan]pip install "kerkov[web]"[/cyan]), '
+            r'(or [cyan]pip install "kerkov\[web]"[/cyan]), '
             "then run [cyan]uv run kerkov[/cyan] again.\n"
             "To stay in the terminal, start with [cyan]--interface cli[/cyan]."
         )
