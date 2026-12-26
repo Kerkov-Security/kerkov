@@ -29,7 +29,7 @@ open pickers when you omit the name. Use `/help <command>` for details.
 |---|---|---|
 | `/mode` | `/mode [red\|purple\|blue]` | Show or switch the [team role](../guides/modes-and-autonomy.md). Switching keeps the engagement, stops running agents and clears session approval rules. Purple is the default. The old names (`recon`, `audit`, `offensive`, `ctf`) are no longer accepted. |
 | `/continuation` | `/continuation [auto\|step]` | Keep working until the task is finished, or [check in after each step](../guides/modes-and-autonomy.md#continuation). Saved for future sessions. |
-| `/verbosity` | `/verbosity [quiet\|normal\|detailed]` | Change narration only, independent of approvals. |
+| `/verbosity` | `/verbosity [quiet\|normal\|detailed]` | Change narration independently of approvals. If the active conversation cannot save the change, the previous setting stays in effect. |
 | `/approval` | `/approval [strict\|normal\|permissive\|yolo]` | Change approval gating only, independent of narration. |
 | `/yolo` | `/yolo [on\|off]` | Toggle the approval bypass; sugar for `/approval yolo\|normal`. |
 | `/autonomy` | `/autonomy [<1-4>]` | Retired. A level still sets [verbosity and approval](../guides/modes-and-autonomy.md#autonomy-levels) together. |

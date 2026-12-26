@@ -745,9 +745,9 @@ class EngagementStore:
         else:
             self._append_metadata_update(mode=mode)
 
-    def update_verbosity(self, verbosity: str) -> None:
-        """Update the verbosity in metadata."""
-        self._update_metadata(verbosity=verbosity)
+    def update_verbosity(self, verbosity: str) -> bool:
+        """Return whether the selected transcript recorded the verbosity."""
+        return self._update_metadata(verbosity=verbosity)
 
     def update_approval_mode(self, approval_mode: str) -> None:
         """Update the approval mode in metadata."""

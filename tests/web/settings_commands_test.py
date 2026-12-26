@@ -9,6 +9,8 @@ from unittest.mock import patch
 import pytest
 
 from kerkov.core.config_manager import USER_SETTINGS_FILE_ENV_VAR, ConfigManager
+from kerkov.core.engagement.engagement_store import EngagementStore
+from kerkov.models.basic_models import Message
 from kerkov.providers.codex.daybreak import DaybreakChoice
 from kerkov.providers.codex.provider import CodexProvider
 from kerkov.web.runtime.events import WebEventBus
@@ -66,6 +68,35 @@ async def test_verbosity_change_updates_manager_and_emits(tmp_path: Path) -> Non
     payload = _last(session.bus, "settings.changed")
     assert payload["setting"] == "verbosity"
     assert "quiet" in payload["title"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+async def test_failed_verbosity_save_preserves_the_current_setting(
+    tmp_path: Path, error: type[OSError]
+) -> None:
+    session = _session(tmp_path, VERBOSITY="normal")
+    store = EngagementStore(tmp_path / "engagements")
+    eid = store.start_engagement("Purple", "model", "normal", "normal")
+    session.engagement_store = store
+    session.conversation_history.append(Message(role="system", content="Original"))
+    with patch.object(store, "_append_record", side_effect=error):
+        await session.handle_user_message("/verbosity quiet")
+
+    events = session.bus.drain_nowait()
+    assert not any(e["type"] == "settings.changed" for e in events)
+    assert any(
+        e["type"] == "error" and "Could not save verbosity" in e["payload"]["detail"]
+        for e in events
+    )
+    assert session.verbosity_manager.current.value == "normal"
+    assert session.conversation_history[0].content == "Original"
+    assert store.read_snapshot(eid).engagement.metadata.verbosity == "normal"
+
+    await session.handle_user_message("/verbosity quiet")
+    assert _last(session.bus, "settings.changed")["setting"] == "verbosity"
+    assert session.verbosity_manager.current.value == "quiet"
+    assert store.read_snapshot(eid).engagement.metadata.verbosity == "quiet"
 
 
 @pytest.mark.asyncio
