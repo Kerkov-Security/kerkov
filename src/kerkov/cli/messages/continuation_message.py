@@ -16,7 +16,11 @@ class ContinuationMessage(UserMessage):
     async def execute(self, cli):
         console = cli.console
         try:
-            reply = run_continuation_command(cli.continuation_manager, self.argument)
+            reply = run_continuation_command(
+                cli.continuation_manager,
+                self.argument,
+                one_shot=cli._non_interactive,
+            )
         except ValueError as exc:
             console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
             console.print()

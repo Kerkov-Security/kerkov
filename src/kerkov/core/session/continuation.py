@@ -49,6 +49,10 @@ class ContinuationManager:
     def current(self) -> Continuation:
         return self._current
 
+    def effective(self, one_shot: bool) -> Continuation:
+        """What turns use; a run with no later turn never stops to wait for one."""
+        return Continuation.AUTO if one_shot else self._current
+
     def set(self, continuation: Continuation) -> Continuation:
         previous = self._current
         self._current = continuation

@@ -306,7 +306,9 @@ async def _run_session(
             return
 
         try:
-            engagement = await cli.restore_engagement(engagement_id)
+            engagement = await cli.restore_engagement(
+                engagement_id, one_shot=bool(non_interactive_inputs)
+            )
         except EngagementRestoreError as e:
             console.print(f"[red]Could not resume:[/red] {escape(str(e))}")
             sys.exit(1)

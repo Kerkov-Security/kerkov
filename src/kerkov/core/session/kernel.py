@@ -16,12 +16,11 @@ from kerkov.core.cancellable_task import InterruptHandle
 from kerkov.core.conversation_engine import ApprovalStrategy, LoopSession, OutputSink
 from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
-from kerkov.core.session.continuation import Continuation
 from kerkov.core.session.state import SessionState
 from kerkov.core.workflows.registry import engagement_workflow_prompts
 from kerkov.models.basic_models import Message
 from kerkov.tools.base_tool import BaseTool
-from kerkov.tools.end_turn_tool import EndTurnTool
+from kerkov.tools.end_turn_tool import offered_tools
 
 MAX_TURN_ITERATIONS = 100
 
@@ -61,15 +60,11 @@ class SessionKernel:
         provider = state.provider_manager.provider
         # Callers guard that a provider is initialized before starting a turn.
         assert provider is not None, "no provider initialized for this turn"
-        continuation = (
-            Continuation.AUTO if one_shot else state.continuation_manager.current
-        )
-        if continuation is Continuation.AUTO:
-            tools = [*tools, EndTurnTool()]
+        continuation = state.continuation_manager.effective(one_shot)
         return LoopSession(
             provider=provider,
             history=history,
-            tools=tools,
+            tools=offered_tools(tools, continuation),
             approval=approval,
             output=output,
             max_iterations=MAX_TURN_ITERATIONS,

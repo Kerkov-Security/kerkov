@@ -4,23 +4,12 @@
 shown, so `run()` never executes there and transcripts hold only the reply.
 """
 
-from typing import Any, Dict, Literal, Optional, Type
-
-from pydantic import Field
+from typing import Any, Dict, List, Optional, Sequence, Type
 
 from kerkov.core.approval_scope import ApprovalScope
-from kerkov.core.turn_completion import END_TURN_TOOL_NAME
+from kerkov.core.session.continuation import Continuation
+from kerkov.core.turn_completion import END_TURN_TOOL_NAME, EndTurnParams
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
-
-
-class EndTurnParams(ToolParams):
-    status: Literal["done", "blocked", "needs_operator"] = Field(
-        description=(
-            '"done": the request is finished. "blocked": you cannot get further '
-            'with the tools and access you have. "needs_operator": only the '
-            "operator can decide or supply what comes next."
-        )
-    )
 
 
 class EndTurnTool(BaseTool):
@@ -48,3 +37,12 @@ class EndTurnTool(BaseTool):
     def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
         """Widen to the whole tool: it changes nothing."""
         return ApprovalScope.whole_tool()
+
+
+def offered_tools(
+    tools: Sequence[BaseTool], continuation: Continuation
+) -> List[BaseTool]:
+    """The tools a main turn advertises under `continuation`."""
+    if continuation is Continuation.AUTO:
+        return [*tools, EndTurnTool()]
+    return list(tools)

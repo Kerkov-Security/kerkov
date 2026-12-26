@@ -86,6 +86,7 @@ from kerkov.core.session.approval_rules import (
     ApprovalRulesEngine,
     default_approvals_source,
 )
+from kerkov.core.session.continuation import Continuation
 from kerkov.core.session.modes import Mode, ModeType
 from kerkov.core.session.system_prompt import (
     build_system_prompt,
@@ -468,6 +469,7 @@ class KerkovCLI(ProviderSetupExtension):
             self.config,
             max_context,
             max_output,
+            continuation=self._effective_continuation(),
             use_compaction_threshold=False,
         )
         if fit.budget > 0 and fit.fits(history):
@@ -755,14 +757,13 @@ class KerkovCLI(ProviderSetupExtension):
         self, inputs: List[str], *, show_welcome: bool = False
     ) -> int:
         """Process all inputs in order and return the run's exit status."""
-        if show_welcome:
-            self._display_welcome()
-
         self.tool_approval_helper.non_interactive_auto_approve = True
         self._non_interactive = True
         self._one_shot_status = 0
         self._transient_system_prompts.append(NON_INTERACTIVE_EXECUTION_PROMPT)
         try:
+            if show_welcome:
+                self._display_welcome()
             for raw_input in inputs:
                 user_message = InputParser.parse_for_message_type(raw_input)
                 await self._execute_user_message_safely(user_message)
@@ -833,6 +834,10 @@ class KerkovCLI(ProviderSetupExtension):
             )
             self.console.print()
 
+    def _effective_continuation(self, one_shot: bool = False) -> Continuation:
+        """What turns will use; `one_shot` is for before such a run has begun."""
+        return self.continuation_manager.effective(one_shot or self._non_interactive)
+
     def _display_welcome(self) -> None:
         """Display welcome message."""
         current_mode = self.mode_manager.current_mode
@@ -850,7 +855,7 @@ Type `/help` for commands · `/q` to exit
         """.format(
             mode_name=current_mode.name,
             mode_desc=current_mode.description,
-            continuation=self.continuation_manager.current.value.capitalize(),
+            continuation=self._effective_continuation().value.capitalize(),
             effort=self.reasoning_effort_manager.current.value,
             verbosity=self.verbosity_manager.current.value.capitalize(),
             approval_mode=self.approval_mode_manager.current.value.capitalize(),
@@ -970,7 +975,11 @@ Type `/help` for commands · `/q` to exit
         )
 
     async def restore_engagement(
-        self, engagement_id: str, *, clear_session_rules: bool = False
+        self,
+        engagement_id: str,
+        *,
+        clear_session_rules: bool = False,
+        one_shot: bool = False,
     ) -> Optional[Engangement]:
         """Restore CLI state from a saved engagement.
 
@@ -1009,7 +1018,7 @@ Type `/help` for commands · `/q` to exit
         self._sync_prompt(
             engagement.messages, self.mode_manager.get_mode(mode_type), verbosity
         )
-        await self._check_saved_history_fits(engagement)
+        await self._check_saved_history_fits(engagement, one_shot=one_shot)
         saved_usage = await asyncio.to_thread(
             load_token_snapshot, reader.store_dir, engagement_id
         )
@@ -1038,7 +1047,9 @@ Type `/help` for commands · `/q` to exit
 
         return engagement
 
-    async def _check_saved_history_fits(self, engagement: Engangement) -> None:
+    async def _check_saved_history_fits(
+        self, engagement: Engangement, *, one_shot: bool
+    ) -> None:
         """Refuse a saved history the current model cannot take.
 
         A resumed tracker has no usage, so compaction could never start and
@@ -1056,6 +1067,7 @@ Type `/help` for commands · `/q` to exit
             store_dir=self.engagement_store.store_dir,
             max_context=max_context,
             max_output=max_output,
+            continuation=self._effective_continuation(one_shot),
         )
         if not fits:
             raise EngagementRestoreError(

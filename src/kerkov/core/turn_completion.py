@@ -7,9 +7,12 @@ turn with `end_turn`; an unmarked one gets a bounded check from the engine.
 
 import re
 from dataclasses import dataclass
-from typing import Any, List, Optional, Tuple
+from typing import Any, List, Literal, Optional, Tuple
 
-from kerkov.models.basic_models import LLMResponse
+from pydantic import Field, ValidationError
+
+from kerkov.models.basic_models import LLMResponse, ToolCall
+from kerkov.tools.base_tool import ToolParams
 
 END_TURN_TOOL_NAME = "end_turn"
 # Unmarked stops questioned per turn. Each needs new tool calls after the last
@@ -36,6 +39,16 @@ _DEFERRED = re.compile(
 )
 
 
+class EndTurnParams(ToolParams):
+    status: Literal["done", "blocked", "needs_operator"] = Field(
+        description=(
+            '"done": the request is finished. "blocked": you cannot get further '
+            'with the tools and access you have. "needs_operator": only the '
+            "operator can decide or supply what comes next."
+        )
+    )
+
+
 @dataclass
 class TurnCompletion:
     """What one turn has shown about whether it is finished."""
@@ -56,10 +69,18 @@ def looks_like_deferred_execution(content: str) -> bool:
     return _DEFERRED.search(content) is not None
 
 
+def tried_to_end_turn(response: LLMResponse) -> bool:
+    """Whether a response calls `end_turn`, even with arguments that do not count."""
+    return any(
+        call.tool_name == END_TURN_TOOL_NAME for call in response.tool_calls or []
+    )
+
+
 def split_end_turn(response: LLMResponse) -> Tuple[LLMResponse, Optional[str]]:
     """Remove `end_turn` from a response; return its status if it ended the turn.
 
-    Beside other calls it does not count: their results are still unread.
+    Beside other calls it does not count: their results are still unread. Nor
+    does a malformed one: it is removed, and the reply counts as unmarked.
     """
     calls = response.tool_calls or []
     marks = [call for call in calls if call.tool_name == END_TURN_TOOL_NAME]
@@ -75,7 +96,16 @@ def split_end_turn(response: LLMResponse) -> Tuple[LLMResponse, Optional[str]]:
     )
     if others:
         return remaining, None
-    return remaining, str(marks[-1].parameters.get("status") or "done")
+    return remaining, _declared_status(marks[-1])
+
+
+def _declared_status(call: ToolCall) -> Optional[str]:
+    if call.argument_error:
+        return None
+    try:
+        return EndTurnParams.model_validate(call.parameters).status
+    except ValidationError:
+        return None
 
 
 def extract_raw_blocks(raw_response: Any) -> Optional[List[Any]]:

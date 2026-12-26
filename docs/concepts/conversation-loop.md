@@ -88,7 +88,9 @@ to use it alongside the final reply. `split_end_turn` (`core/turn_completion.py`
 removes the call before anything is persisted or shown, including from the raw
 provider blocks, so transcripts never hold a call without a result. The status is
 saved as `turn_end` in the usage sidecar. Beside other calls `end_turn` is
-ignored, because their results are still unread.
+ignored, because their results are still unread. A call with malformed arguments
+or an unknown status is removed too, but records nothing: the reply counts as
+unmarked.
 
 If a reply arrives unmarked after the turn used tools, or announces work it did
 not do, the reply is saved and `_check_completion` sends one follow-up question:
@@ -103,7 +105,9 @@ not do, the reply is saved and `_check_completion` sends one follow-up question:
 The check never runs with `/continuation step`, in a Compliance turn, after a
 denied or interrupted call, or while background agents are running, since their
 reports start the next turn. It runs once between tool calls and at most
-`MAX_COMPLETION_CHECKS` times per turn, and counts toward `max_iterations`.
+`MAX_COMPLETION_CHECKS` times per turn, and counts toward `max_iterations` and
+the turn's reported token usage. A checked reply took more than one request, so it
+offers no feedback controls.
 
 Agents end with `report` instead. An agent that stops in prose gets one reminder.
 If it still does not report, or the reminder request fails, its text is returned

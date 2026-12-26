@@ -7,11 +7,12 @@ class AutonomyInfoMessage(UserMessage):
 
     async def execute(self, cli):
         console = cli.console
+        continuation = cli.continuation_manager.effective(cli._non_interactive)
         console.print()
         console.print(AUTONOMY_RETIRED)
         console.print(
             f"[dim]Now: approval {cli.approval_mode_manager.current.value}, "
-            f"continuation {cli.continuation_manager.current.value}, "
+            f"continuation {continuation.value}, "
             f"verbosity {cli.verbosity_manager.current.value}[/dim]"
         )
         console.print()

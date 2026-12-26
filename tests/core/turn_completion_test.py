@@ -1,13 +1,18 @@
 """A turn ends when the model says so, not whenever it stops calling tools."""
 
 import asyncio
+import io
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from rich.console import Console
 
+from kerkov.context.token_tracker import TokenTracker
 from kerkov.core.approval_types import ToolApprovalResult
 from kerkov.core.conversation_engine import (
+    ConsoleSink,
     ConversationEngine,
     InterruptedByUser,
     LoopSession,
@@ -23,7 +28,7 @@ from kerkov.core.turn_completion import (
     looks_like_deferred_execution,
     split_end_turn,
 )
-from kerkov.models.basic_models import LLMResponse, Message, ToolCall
+from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.tools.end_turn_tool import EndTurnTool
 from tests.core.conversation_engine_test import _EchoTool, _make_provider
 
@@ -209,6 +214,96 @@ def test_a_cancelled_check_keeps_the_reply_in_history_and_on_disk(tmp_path):
         assert messages[-1].content == STOPPED
         assert not messages[-1].partial
         assert [m.content for m in messages].count(STOPPED) == 1
+
+
+def _malformed(text: str = "", **call) -> LLMResponse:
+    settings = {"parameters": {}, **call}
+    end = ToolCall(tool_name="end_turn", call_id="e", **settings)
+    return LLMResponse(content=text, model="test", tool_calls=[end])
+
+
+_MALFORMED = pytest.mark.parametrize(
+    "call",
+    [
+        {"argument_error": "Tool arguments were not valid JSON."},
+        {"parameters": {}},
+        {"parameters": {"status": "finished"}},
+        {"parameters": {"status": {"value": "done"}}},
+    ],
+    ids=["malformed-json", "missing", "unknown", "not-a-string"],
+)
+
+
+def _run_recorded(tmp_path, responses) -> tuple[LoopSession, list[dict]]:
+    """Run one turn and return its usage history as well."""
+    store = EngagementStore(store_dir=tmp_path)
+    store.start_engagement("purple", "test", "normal", "normal")
+    provider = _make_provider(responses)
+    provider.model = "test"
+    session = _run([], provider=provider, engagement_store=store)
+    path = tmp_path / "usage" / f"{store.engagement_id}.jsonl"
+    events = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+    return session, events
+
+
+@_MALFORMED
+def test_a_malformed_end_turn_leaves_the_reply_unmarked(tmp_path, call):
+    session, events = _run_recorded(
+        tmp_path, [_echo(), _malformed("Port 80 is open.", **call), _end("blocked")]
+    )
+    assert _calls(session) == 3
+    assert session.completion.checks == 1
+    assert session.output.finals == ["Port 80 is open."]
+    assert not any(m.call_id == "e" for m in session.history)
+    assert [e["type"] for e in events].count("model_call") == 3
+    assert events[-1]["turn_end"] == "blocked"
+
+
+@_MALFORMED
+def test_a_check_answered_with_a_malformed_end_turn_records_no_status(tmp_path, call):
+    session, events = _run_recorded(
+        tmp_path, [_echo(), _say("Port 80 is open."), _malformed(**call)]
+    )
+    assert session.output.finals == ["Port 80 is open."]
+    assert session.completion.status is None
+    assert events[-1]["type"] == "run_outcome" and events[-1]["turn_end"] is None
+
+
+def test_a_malformed_end_turn_without_a_reply_still_asks_for_one():
+    session = _run([_echo(), _malformed(), _end("done", "Port 80 is open.")])
+    assert session.output.finals == ["Port 80 is open."]
+
+
+def _used(response: LLMResponse, prompt: int, completion: int) -> LLMResponse:
+    usage = TokenUsage(
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        total_tokens=prompt + completion,
+    )
+    return response.model_copy(update={"usage": usage})
+
+
+@pytest.mark.parametrize(
+    ("after_reply", "expected"),
+    [
+        ([_used(_end("done"), 125, 4)], "Turn: 225 in, 9 out\n"),
+        ([RuntimeError("503")], "Turn: 100 in, 5 out (partial)\n"),
+        (
+            [_used(_echo(), 125, 4), _used(_end("done", "Done."), 150, 6)],
+            "Turn: 375 in, 15 out\n",
+        ),
+    ],
+    ids=["confirmed", "failed", "continued"],
+)
+def test_the_turn_summary_counts_the_check_once(after_reply, expected):
+    console = Console(file=io.StringIO(), width=200, color_system=None)
+    tracker = TokenTracker()
+    _run(
+        [_used(_say("I'll scan it now."), 100, 5), *after_reply],
+        output=ConsoleSink(console, stream=False),
+        token_tracker=tracker,
+    )
+    assert expected in console.file.getvalue()
 
 
 def test_ending_without_a_reply_asks_for_one_once():

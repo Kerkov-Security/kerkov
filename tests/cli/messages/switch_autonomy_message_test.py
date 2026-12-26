@@ -24,6 +24,7 @@ def _create_mock_cli(history: bool = True) -> SimpleNamespace:
         verbosity_manager=VerbosityManager(),
         approval_mode_manager=ApprovalModeManager(),
         continuation_manager=ContinuationManager(),
+        _non_interactive=False,
         engagement_store=MagicMock(),
         conversation_history=(
             [Message(role="system", content=prompt)] if history else []
