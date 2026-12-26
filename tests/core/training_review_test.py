@@ -185,6 +185,28 @@ def test_private_prompts_answers_and_corrections_never_enter_feedback(store, pri
     assert not _paths(store)[0].exists()
 
 
+@pytest.mark.parametrize("field", ["version", "iterations"])
+@pytest.mark.parametrize("value", [True, 1.0])
+def test_feedback_requires_an_integer_version_and_iteration_count(
+    store: EngagementStore, field: str, value: object
+) -> None:
+    first = _turn(store)
+    second = _turn(store)
+    path = store.store_dir / "usage" / f"{store.engagement_id}.jsonl"
+    events = [json.loads(line) for line in path.read_bytes().splitlines()]
+    for event in events:
+        if event["type"] == "run_outcome" and event["turn_id"] == second[0].turn_id:
+            event[field] = value
+    path.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+
+    run_action(store, first, "good")
+    feedback, _ = _paths(store)
+    before = feedback.read_bytes()
+    with pytest.raises(ReviewError, match="completed direct reply"):
+        run_action(store, first + second, "good")
+    assert feedback.read_bytes() == before
+
+
 def test_ambiguous_missing_tool_or_incomplete_turn_is_rejected(store):
     tool = _turn(store, iterations=2)
     incomplete = _turn(store, status="failed")

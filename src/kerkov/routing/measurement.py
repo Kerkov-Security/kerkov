@@ -12,9 +12,9 @@ from typing import Any, Optional, TypeGuard
 
 from kerkov.context.token_tracker import TokenSnapshot, format_session_tokens
 from kerkov.core.engagement.engagement_store import read_engagement_header
+from kerkov.core.engagement.usage_events import parse_usage_event
 from kerkov.providers.base_provider import normalize_provider_name
 
-_EVENT_TYPES = ("measurement_start", "measurement_gap", "model_call", "run_outcome")
 _TOKEN_FIELDS = (
     "prompt_tokens",
     "completion_tokens",
@@ -151,24 +151,8 @@ def _read_records(path: Path) -> list[Optional[dict]]:
     """Every non-blank line in order, with None for each one that cannot be read."""
     if not path.exists():
         return []
-    records: list[Optional[dict]] = []
     with path.open("rb") as stream:
-        for line in stream:
-            if not line.strip():
-                continue
-            try:
-                event = json.loads(line.decode("utf-8"))
-            except ValueError:
-                event = None
-            if (
-                not isinstance(event, dict)
-                or type(event.get("version")) is not int
-                or event["version"] != 1
-                or event.get("type") not in _EVENT_TYPES
-            ):
-                event = None
-            records.append(event)
-    return records
+        return [parse_usage_event(line) for line in stream if line.strip()]
 
 
 def _read_events(path: Path) -> tuple[list[dict], bool, Optional[int]]:
