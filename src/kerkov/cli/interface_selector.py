@@ -118,9 +118,11 @@ def _split_addrport(addrport: str) -> tuple[str, int]:
     return host.strip("[]") or "127.0.0.1", int(port)
 
 
-def _wait_for_port(host: str, port: int, timeout: float) -> bool:
+def _wait_for_port(
+    process: "subprocess.Popen[bytes]", host: str, port: int, timeout: float
+) -> bool:
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    while process.poll() is None and time.monotonic() < deadline:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.settimeout(0.5)
             if sock.connect_ex((host, port)) == 0:
@@ -170,13 +172,25 @@ def launch_web_console(
         env={**os.environ, **(environment or {})},
     )
     try:
-        if _wait_for_port(host, port, WEB_READY_TIMEOUT_SECONDS):
+        ready = _wait_for_port(process, host, port, WEB_READY_TIMEOUT_SECONDS)
+        exit_code = process.poll()
+        if exit_code is not None:
+            console.print(
+                f"The web console exited during startup (status {exit_code}).",
+                style="red",
+            )
+            return exit_code
+        if ready:
             console.print(f"  → {url}  (opening browser)")
             try:
-                webbrowser.open(url)
+                opened = webbrowser.open(url)
             except Exception:
+                opened = False
+            if not opened:
                 console.print(
-                    f"[dim]Could not open a browser automatically; visit {url}.[/dim]"
+                    f"Could not open a browser automatically. Visit {url} manually.",
+                    style="dim",
+                    markup=False,
                 )
         else:
             console.print(f"  → {url}")
