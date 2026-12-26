@@ -10,7 +10,8 @@ import os
 import re
 import threading
 import time
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path, PurePath
 from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
@@ -973,18 +974,19 @@ def save_user_settings(values: Mapping[str, str]) -> Path:
             raise ValueError(f"{name} cannot be empty.")
         normalized[name] = value.strip()
     path = get_user_settings_path()
-    with closing(_settings_lease(path)), _USER_SETTINGS_LOCK:
+    with _locked_settings(path):
         settings = _settings_for_update(path)
         settings.update(normalized)
         _write_user_settings(path, settings)
     return path
 
 
-def _settings_lease(path: Path) -> FileLease:
+@contextmanager
+def _locked_settings(path: Path) -> Iterator[None]:
     prepare_private_parent(
         path.parent, managed_parent=Path(DEFAULT_USER_SETTINGS_PATH).expanduser().parent
     )
-    # Synchronous callers on an event loop must never sleep while waiting.
+    # A synchronous caller on an event loop must not poll for another process.
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -994,19 +996,25 @@ def _settings_lease(path: Path) -> FileLease:
     # The settings file itself is replaced on every write, so lock a stable sibling.
     lock = path.with_name(f".{path.name}.lock")
     while True:
-        try:
-            return FileLease(lock)
-        except OSError as exc:
-            # msvcrt.locking reports a busy byte range as EACCES.
-            busy = isinstance(exc, BlockingIOError) or (
-                os.name == "nt" and exc.errno == errno.EACCES
-            )
-            remaining = deadline - time.monotonic()
-            if not busy or remaining <= 0:
-                raise OSError(
-                    exc.errno, "Could not lock user settings for writing", str(path)
-                ) from exc
-            time.sleep(min(0.02, remaining))
+        # Serialize local writers, but never hold the thread lock during retry delays.
+        with _USER_SETTINGS_LOCK:
+            try:
+                lease = FileLease(lock)
+            except OSError as exc:
+                # msvcrt.locking reports a busy byte range as EACCES.
+                busy = isinstance(exc, BlockingIOError) or (
+                    os.name == "nt" and exc.errno == errno.EACCES
+                )
+                remaining = deadline - time.monotonic()
+                if not busy or remaining <= 0:
+                    raise OSError(
+                        exc.errno, "Could not lock user settings for writing", str(path)
+                    ) from exc
+            else:
+                with closing(lease):
+                    yield
+                return
+        time.sleep(min(0.02, remaining))
 
 
 def _settings_exist(path: Path) -> bool:
@@ -1053,7 +1061,7 @@ def remove_user_settings(*names: str) -> Path:
     path = get_user_settings_path()
     if not _settings_exist(path):
         return path
-    with closing(_settings_lease(path)), _USER_SETTINGS_LOCK:
+    with _locked_settings(path):
         settings = _settings_for_update(path)
         changed = any(name in settings for name in names)
         for name in names:

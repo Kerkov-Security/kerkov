@@ -882,6 +882,42 @@ def test_settings_retry_reads_the_file_after_the_competing_writer_finishes(
     }
 
 
+def test_local_writes_still_serialize_before_trying_the_file_lock(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "settings.json"
+    monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(path))
+    writing = threading.Event()
+    release = threading.Event()
+    write = config_manager._write_user_settings
+
+    def pause_first_write(path, data):
+        if "INTERFACE" not in data:
+            writing.set()
+            assert release.wait(timeout=5)
+        write(path, data)
+
+    async def save() -> None:
+        save_user_setting("INTERFACE", "tui")
+
+    monkeypatch.setattr(config_manager, "_write_user_settings", pause_first_write)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(save_user_setting, "TUI_THEME", "kerkov-light")
+        assert writing.wait(timeout=5)
+        timer = threading.Timer(0.1, release.set)
+        timer.start()
+        try:
+            asyncio.run(save())
+        finally:
+            release.set()
+            timer.join()
+        assert first.result(timeout=5) == path
+    assert json.loads(path.read_text()) == {
+        "INTERFACE": "tui",
+        "TUI_THEME": "kerkov-light",
+    }
+
+
 def test_busy_settings_never_sleep_on_a_running_event_loop(tmp_path, monkeypatch):
     monkeypatch.setenv(USER_SETTINGS_FILE_ENV_VAR, str(tmp_path / "settings.json"))
 
