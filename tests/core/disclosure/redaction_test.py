@@ -66,6 +66,48 @@ def test_all_tree_credentials_are_masked_before_excerpting(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize(
+    "encoded",
+    [
+        "Caf%c3%A9+%2fMini%2B",
+        "Caf%C3%a9%20/Mini+",
+        r"Caf\u00E9 \/Mini+",
+        r"\u0043afé /Mini+",
+    ],
+)
+def test_encoded_ledger_values_hide_only_the_matching_line(encoded: str) -> None:
+    ledger = AsyncMock(spec=FindingsLedger)
+    ledger.list.return_value = [
+        LedgerEntry(
+            section=LedgerSection.CREDENTIALS,
+            engagement_id="child",
+            entry={"password": "Café /Mini+"},
+        )
+    ]
+    before = r"unrelated %0A and \n" + "\r\n"
+    after = "café /Mini+\r\n%zz"
+    draft = asyncio.run(redact_draft(before + encoded + "\r\n" + after, ledger))
+    assert draft == RedactedDraft(
+        before + "[redacted]\r\n" + after, ("ledger credential",)
+    )
+
+
+def test_escaped_newlines_in_credentials_do_not_hide_adjacent_lines() -> None:
+    ledger = AsyncMock(spec=FindingsLedger)
+    ledger.list.return_value = [
+        LedgerEntry(
+            section=LedgerSection.CREDENTIALS,
+            engagement_id="root",
+            entry={"secret": "one\ntwo 📎"},
+        )
+    ]
+    text = (
+        "start\none%0Atwo+%f0%9f%93%8e\nmiddle\n" + r"one\ntwo \uD83D\uDCCE" + "\nend"
+    )
+    draft = asyncio.run(redact_draft(text, ledger))
+    assert draft.text == "start\n[redacted]\nmiddle\n[redacted]\nend"
+
+
+@pytest.mark.parametrize(
     "line, category",
     [
         ("aUtHoRiZaTiOn: Basic opaque", "authorization"),
