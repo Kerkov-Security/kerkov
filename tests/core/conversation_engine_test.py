@@ -1058,6 +1058,62 @@ class EngagementTitleTest(unittest.TestCase):
             self.store.read_snapshot(self.eid).engagement.messages, history
         )
 
+    def test_concurrent_append_does_not_bill_for_repeated_summaries(self) -> None:
+        history = _topic_history()
+        for message in history:
+            self.store.append_message(message)
+        other = EngagementStore(store_dir=self.store.store_dir)
+        other.load_engagement(self.eid)
+
+        def append_during_summary(*args, **kwargs):
+            other.append_message(Message(role="user", content="Newer question"))
+            return LLMResponse(content="Stale summary", model="test")
+
+        provider = _make_provider([])
+        provider.model = "test"
+        provider.complete.side_effect = append_during_summary
+        sink = _RecordingSink()
+        session = _make_session(
+            provider,
+            history=history,
+            compactor=_over_threshold_compactor(),
+            output=sink,
+        )
+        session.engagement_store = self.store
+        engine = ConversationEngine()
+        _run(engine._check_compaction(session))
+        _run(engine._check_compaction(session))
+
+        provider.complete.assert_awaited_once()
+        self.assertEqual(len(sink.warning_calls), 1)
+        self.assertIn("reopen", sink.warning_calls[0])
+        self.assertEqual(history[-1].content, "latest")
+        restored = other.load_engagement(self.eid)
+        self.assertEqual(restored.messages[-1].content, "Newer question")
+
+    def test_missing_transcript_skips_summary_until_restored(self) -> None:
+        history = _topic_history()
+        for message in history:
+            self.store.append_message(message)
+        path = self.store.store_dir / f"{self.eid}.jsonl"
+        moved = path.rename(path.with_suffix(".bak"))
+        provider = _make_provider([LLMResponse(content="Summary", model="test")])
+        provider.model = "test"
+        session = _make_session(
+            provider, history=history, compactor=_over_threshold_compactor()
+        )
+        session.engagement_store = self.store
+        engine = ConversationEngine()
+
+        _run(engine._check_compaction(session))
+        provider.complete.assert_not_awaited()
+        self.assertFalse(path.exists())
+        moved.rename(path)
+        _run(engine._check_compaction(session))
+        provider.complete.assert_awaited_once()
+        self.assertTrue(any(m.summary_level for m in history))
+        self.assertEqual(self.store.summary, "Topic 1")
+
     def test_compaction_keeps_the_first_prompt_as_the_title(self):
         compactor = _over_threshold_compactor()
         usage = TokenUsage(prompt_tokens=800, completion_tokens=10, total_tokens=810)

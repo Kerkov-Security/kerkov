@@ -198,9 +198,11 @@ hierarchy.
 ## Persistence: compaction rewrites the transcript
 
 For a saved conversation, Kerkov replaces the transcript before changing the
-live history. It checks the conversation ID and readable message count, folds
-the settings and first title into the header, then checks the file revision
-again just before replacing the original with `os.replace`. If the transcript
+live history. Before asking for an automatic summary, it checks the saved
+conversation ID and readable message count so a stale session does not keep
+paying for summaries it cannot save. Kerkov folds the settings and first
+title into the header, then checks the file revision again just before
+replacing the original with `os.replace`. If the transcript
 is missing, has an invalid header, changes during preparation or cannot be
 replaced, Kerkov warns and keeps the current history in memory. If another
 session has added messages, reopen the conversation to load them.

@@ -1892,6 +1892,17 @@ class ConversationEngine:
             self._warn_if_approaching_threshold(session)
             return
 
+        store = session.engagement_store
+        snapshot = None
+        if store is not None:
+            try:
+                snapshot = await asyncio.to_thread(store.prepare_rewrite)
+            except (OSError, ValueError):
+                self._warn_compaction_failed(session, save_failed=True)
+                return
+            if self._stop_requested(session):
+                return
+
         compaction = session.compactor.compact(
             session.history, summarize_fn=self._make_summarize_fn(session)
         )
@@ -1918,13 +1929,15 @@ class ConversationEngine:
             self._warn_compaction_stalled(session)
             return
 
-        if session.engagement_store is not None:
+        if store is not None and snapshot is not None:
             try:
-                session.engagement_store.override_engagement_messages(
-                    updated_history, title=self._engagement_title(session)
+                store.override_engagement_messages(
+                    updated_history,
+                    title=self._engagement_title(session),
+                    snapshot=snapshot,
                 )
             except (OSError, TypeError, ValueError):
-                self._warn_compaction_failed(session, "could not save the conversation")
+                self._warn_compaction_failed(session, save_failed=True)
                 return
         session.history[:] = updated_history
         session.compaction_warning_shown = False
@@ -1954,12 +1967,20 @@ class ConversationEngine:
             "compacted — recent messages are filling the window"
         )
 
-    def _warn_compaction_failed(self, session: LoopSession, detail: str) -> None:
+    def _warn_compaction_failed(
+        self, session: LoopSession, detail: str = "", *, save_failed: bool = False
+    ) -> None:
         """Surface a compaction failure once, until a compaction succeeds."""
         if session.compaction_failed_warning_shown:
             return
 
         session.compaction_failed_warning_shown = True
+        if save_failed:
+            session.output.warning(
+                "Could not save the compacted conversation. History was kept in memory. "
+                "Check the transcript and reopen the conversation if it changed."
+            )
+            return
         session.output.warning(
             f"Context compaction failed ({detail}). "
             "History was kept as is; compaction will be retried after the next "
