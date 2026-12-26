@@ -17,7 +17,7 @@ from rich.panel import Panel
 
 from kerkov.core.engagement.engagement_restore import (
     EngagementRestoreError,
-    load_saved_engagement,
+    read_saved_snapshot,
 )
 from kerkov.core.engagement.engagement_store import EngagementMetadata, EngagementStore
 from kerkov.models.basic_models import Message
@@ -71,15 +71,13 @@ def show_agent_run_if_agent(
     if metadata is None or metadata.kind != AGENT_KIND:
         return False
 
-    # Loading changes a store's active engagement, and viewing is read-only.
-    reader = EngagementStore(store_dir=store.store_dir)
     try:
-        engagement = load_saved_engagement(reader, engagement_id)
+        snapshot = read_saved_snapshot(store, engagement_id)
     except EngagementRestoreError as exc:
         console.print(f"[red]Could not open agent run:[/red] {escape(str(exc))}")
         console.print()
         return True
-    messages = engagement.messages if engagement is not None else []
+    messages = snapshot.engagement.messages if snapshot is not None else []
     render_agent_transcript(console, metadata, messages)
     return True
 

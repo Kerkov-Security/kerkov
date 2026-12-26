@@ -705,6 +705,33 @@ async def test_busy_stale_and_another_tab_are_rejected(session, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_resume_rechecks_the_saved_file_before_leaving_current_conversation(
+    session: WebKerkovSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await session.initialize()
+    session._apply_system_prompt_if_needed()
+    current = session.engagement_store
+    history = session.conversation_history
+    context = session.engagements.context_id
+    writer, ident = saved(session)
+
+    async def new_reply(_engagement: object) -> None:
+        writer.append_message(Message(role="assistant", content="Later reply"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session.engagements, "_validate_history", new_reply)
+        result = await request(session, "resume", engagement_id=ident)
+
+    assert "changed" in result.get("detail", "")
+    assert session.engagement_store is current
+    assert session.conversation_history is history
+    assert session.engagements.context_id == context
+    assert session.engagements._key(ident) not in session.engagements._owners
+    retried = await request(session, "resume", engagement_id=ident)
+    assert retried["messages"][-1]["content"] == "Later reply"
+
+
+@pytest.mark.asyncio
 async def test_bad_workspace_rules_leave_current_conversation_untouched(session):
     await session.initialize()
     session._apply_system_prompt_if_needed()
