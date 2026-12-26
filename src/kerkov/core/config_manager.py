@@ -7,7 +7,7 @@ import logging
 import os
 import re
 import threading
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from dotenv import dotenv_values, load_dotenv
@@ -32,6 +32,7 @@ DEFAULT_CODEX_CONFIG_PATH = "config/codex.json"
 DEFAULT_CODEX_STATE_PATH = "data/providers/codex/auth.json"
 DEFAULT_OLLAMA_NUM_CTX = 32768
 DEFAULT_USER_SETTINGS_PATH = "~/.kerkov/settings.json"
+SKILLS_EXTRA_DIRS_KEY = "SKILLS_EXTRA_DIRS"
 USER_SETTINGS_FILE_ENV_VAR = "KERKOV_SETTINGS_FILE"
 _USER_SETTINGS_LOCK = threading.RLock()
 SUPPORTED_USER_SETTINGS = frozenset(
@@ -85,6 +86,34 @@ def _parse_boolean(value: object) -> bool:
             return False
         raise ValueError(f"Expected a boolean value, got {value!r}")
     return bool(value)
+
+
+def _parse_dir_list(value: object) -> list[str]:
+    """Split a comma-separated directory list, dropping blank entries."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        parts: list[str] = value.split(",")
+    elif isinstance(value, (list, tuple)):
+        parts = [str(item) for item in value]
+    else:
+        raise ValueError(f"must be a comma-separated string or a list, got {value!r}")
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _anchor_operator_path(entry: str, base: PurePath) -> Optional[str]:
+    """Anchor a relative configured path to trusted configuration, not the cwd.
+
+    Returns None for a Windows path with a drive but no root (`C:skills`) or a
+    root but no drive (`/skills`): those resolve against that drive's current
+    directory or the launch drive, so the resulting root would follow the cwd.
+    """
+    candidate = type(base)(entry)
+    if entry.startswith("~") or candidate.is_absolute():
+        return entry
+    if candidate.drive or candidate.root:
+        return None
+    return str(base / candidate)
 
 
 # A `.env` found in the working directory may belong to the target under test, so
@@ -283,6 +312,14 @@ class ConfigManager(BaseModel):
     reasoning_effort: str = Field("medium", alias="REASONING_EFFORT")
     agent_reasoning_effort: Optional[str] = Field(None, alias="AGENT_REASONING_EFFORT")
 
+    # Extra SKILL.md roots merged after the resolved skills directory, in the
+    # order given. Explicit paths only: Kerkov never discovers skills in a
+    # target repository met during an engagement. Earlier roots win a name
+    # collision, so an external skill cannot replace a shipped playbook.
+    skills_extra_dirs: list[str] = Field(
+        default_factory=list, alias="SKILLS_EXTRA_DIRS"
+    )
+
     # Web Search (WebSearchTool). The tool is only registered when the selected
     # provider's requirements can be met. Tavily can use the runtime credential
     # manager or search_api_key; SearXNG requires search_base_url.
@@ -473,6 +510,15 @@ class ConfigManager(BaseModel):
             raise ValueError(f"MAX_RESPONSE_TOKENS must be positive, got {tokens}")
         return tokens
 
+    @field_validator("skills_extra_dirs", mode="before")
+    @classmethod
+    def parse_skills_extra_dirs(cls, v):
+        """Parse and anchor the skill roots, however the configuration was built."""
+        try:
+            return _anchored_skills_extra_dirs(v)
+        except ValueError as e:
+            raise ValueError(f"{SKILLS_EXTRA_DIRS_KEY} {e}")
+
     @field_validator("codex_extra_models", mode="before")
     @classmethod
     def validate_codex_extra_models(cls, v):
@@ -651,6 +697,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "SUMMARY_RESERVE_TOKENS",
             "MAX_TIMEOUT_SECONDS",
             "HTTP_PROFILES_PATH",
+            "SKILLS_EXTRA_DIRS",
             "SEARCH_PROVIDER",
             "SEARCH_API_KEY",
             "SEARCH_BASE_URL",
@@ -715,6 +762,8 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
     }
     config_dict = _load_user_settings()
     config_dict.update(environment_config)
+    # Only the trusted environment may name skill roots, never saved settings.
+    config_dict[SKILLS_EXTRA_DIRS_KEY] = environment_config.get(SKILLS_EXTRA_DIRS_KEY)
 
     codex_static_config = _load_codex_static_config()
     config_dict.update(codex_static_config)
@@ -756,6 +805,28 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
     return config
 
 
+def _anchored_skills_extra_dirs(value: object) -> list[str]:
+    """Anchor each configured skill root, dropping ones only the cwd could place."""
+    base = operator_data_dir()
+    anchored: list[str] = []
+    for entry in _parse_dir_list(value):
+        path = _anchor_operator_path(entry, base)
+        if path is None:
+            logging.getLogger(__name__).warning(
+                f"Ignoring {SKILLS_EXTRA_DIRS_KEY} entry {entry!r}: give a full "
+                "path with both a drive and a root, or a path relative to "
+                f"{base}"
+            )
+            continue
+        anchored.append(path)
+    return anchored
+
+
+def environment_key(name: str) -> str:
+    """Return `name` as `os.environ` stores it; Windows ignores its case."""
+    return name.upper() if os.name == "nt" else name
+
+
 def load_env_file(
     env_file: Optional[str] = None,
 ) -> Tuple[Optional[Path], Dict[str, str]]:
@@ -789,7 +860,8 @@ def _load_untrusted_dotenv(env_path: Path) -> Dict[str, str]:
     ignored: Dict[str, str] = {}
     # Taken literally, so a value cannot copy an operator secret such as
     # `${OPENROUTER_API_KEY}` into a setting the file may set.
-    for name, value in dotenv_values(env_path, interpolate=False).items():
+    for raw_name, value in dotenv_values(env_path, interpolate=False).items():
+        name = environment_key(raw_name)
         if value is None or name in os.environ:
             continue
         if name in UNTRUSTED_DOTENV_SETTINGS:

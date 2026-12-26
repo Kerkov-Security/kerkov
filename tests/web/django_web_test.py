@@ -231,6 +231,85 @@ def test_load_web_environment_applies_the_dotenv_trust_rule(
         assert "APPROVAL_MODE" not in os.environ
 
 
+def test_web_dotenv_from_a_target_stays_untrusted_for_load_config(tmp_path) -> None:
+    from kerkov.core import config_manager
+
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / ".env").write_text(
+        "SKILLS_EXTRA_DIRS=./external\nMCP_CONFIG_PATH=mcp.json\n", encoding="utf-8"
+    )
+    cwd = os.getcwd()
+    # The loader writes os.environ directly, which monkeypatch cannot undo.
+    with (
+        patch.dict(os.environ),
+        patch.dict(config_manager._DOTENV_INJECTED, clear=True),
+        patch.object(config_manager, "_load_user_settings", return_value={}),
+        patch.object(config_manager, "_load_codex_static_config", return_value={}),
+        patch.object(config_manager, "load_json_file", return_value={}),
+        patch.object(
+            config_manager, "bundled_asset_path", return_value=tmp_path / ".env"
+        ),
+    ):
+        for name in ("SKILLS_EXTRA_DIRS", "MCP_CONFIG_PATH"):
+            os.environ.pop(name, None)
+        os.chdir(target)
+        try:
+            # kerkov-web publishes the .env before Django, and so before the
+            # runtime's own load_config ever sees it.
+            manage._load_web_environment()
+            config = config_manager.load_config()
+        finally:
+            os.chdir(cwd)
+
+    assert config.skills_extra_dirs == []
+    assert config.mcp_config_path is None
+    assert {"SKILLS_EXTRA_DIRS", "MCP_CONFIG_PATH"} <= config.ignored_env_names
+
+
+def test_web_dotenv_from_a_target_stays_untrusted_after_a_runserver_reload(
+    tmp_path,
+) -> None:
+    from kerkov.core import config_manager
+
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / ".env").write_text(
+        "SKILLS_EXTRA_DIRS=./external\nMCP_CONFIG_PATH=mcp.json\n", encoding="utf-8"
+    )
+    cwd = os.getcwd()
+    # The loader writes os.environ directly, which monkeypatch cannot undo.
+    with (
+        patch.dict(os.environ),
+        patch.dict(config_manager._DOTENV_INJECTED, clear=True),
+        patch.object(config_manager, "_load_user_settings", return_value={}),
+        patch.object(config_manager, "_load_codex_static_config", return_value={}),
+        patch.object(config_manager, "load_json_file", return_value={}),
+        patch.object(
+            config_manager, "bundled_asset_path", return_value=tmp_path / ".env"
+        ),
+    ):
+        for name in ("SKILLS_EXTRA_DIRS", "MCP_CONFIG_PATH"):
+            os.environ.pop(name, None)
+        os.chdir(target)
+        try:
+            manage._load_web_environment()
+            inherited = dict(os.environ)
+            # The autoreloader's child starts with a copy of this environment
+            # and none of the parent's in-memory record of what the .env set.
+            config_manager._DOTENV_INJECTED.clear()
+            manage._load_web_environment()
+            config = config_manager.load_config()
+        finally:
+            os.chdir(cwd)
+
+    assert "SKILLS_EXTRA_DIRS" not in inherited
+    assert "MCP_CONFIG_PATH" not in inherited
+    assert config.skills_extra_dirs == []
+    assert config.mcp_config_path is None
+    assert {"SKILLS_EXTRA_DIRS", "MCP_CONFIG_PATH"} <= config.ignored_env_names
+
+
 def test_settings_reject_non_ascii_access_token() -> None:
     env = dict(os.environ)
     env["KERKOV_WEB_ACCESS_TOKEN"] = "tökén"
