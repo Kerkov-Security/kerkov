@@ -451,8 +451,10 @@ messages previously replaced by compaction.
 Use **New engagement** to start fresh without deleting the previous conversation.
 The new conversation is saved when you send a message or save an inventory item.
 Send or clear message drafts and save or cancel resource edits before
-switching. Switching waits for chat, provider changes, and active agents to finish;
-a failed load keeps the current conversation. The same engagement cannot be
+switching. Switching waits for chat, provider changes, and active agents to finish.
+If **New engagement** or **Resume** fails, the current conversation stays open.
+Keyboard focus stays on the button so you can press Enter to retry.
+The same engagement cannot be
 opened by two browser connections to this server at once. This guard is local to
 the server process: avoid editing the same engagement simultaneously through the
 CLI or another server process.
