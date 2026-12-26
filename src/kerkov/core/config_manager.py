@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import threading
+from contextlib import closing
 from pathlib import Path, PurePath
 from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
@@ -20,7 +21,11 @@ from pydantic import (
 )
 
 from kerkov.core.json_state import load_json_file
-from kerkov.core.private_files import write_private_json
+from kerkov.core.private_files import (
+    FileLease,
+    prepare_private_parent,
+    write_private_json,
+)
 from kerkov.core.project_paths import (
     bundled_asset_path,
     operator_data_dir,
@@ -963,22 +968,39 @@ def save_user_settings(values: Mapping[str, str]) -> Path:
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{name} cannot be empty.")
         normalized[name] = value.strip()
-    with _USER_SETTINGS_LOCK:
-        path = get_user_settings_path()
+    path = get_user_settings_path()
+    with _USER_SETTINGS_LOCK, closing(_settings_lease(path)):
         settings = _settings_for_update(path)
         settings.update(normalized)
         _write_user_settings(path, settings)
     return path
 
 
-def _settings_for_update(path: Path) -> dict:
+def _settings_lease(path: Path) -> FileLease:
+    prepare_private_parent(
+        path.parent, managed_parent=Path(DEFAULT_USER_SETTINGS_PATH).expanduser().parent
+    )
+    # The settings file itself is replaced on every write, so lock a stable sibling.
+    try:
+        return FileLease(path.with_name(f".{path.name}.lock"))
+    except OSError as exc:
+        raise OSError(
+            exc.errno, "Could not lock user settings for writing", str(path)
+        ) from exc
+
+
+def _settings_exist(path: Path) -> bool:
     if path.is_symlink():
         raise PermissionError(f"User settings file must not be a symlink: {path}")
     if path.parent.exists() and path.parent.is_symlink():
         raise PermissionError(
             f"User settings directory must not be a symlink: {path.parent}"
         )
-    if not path.exists():
+    return path.exists()
+
+
+def _settings_for_update(path: Path) -> dict:
+    if not _settings_exist(path):
         return {}
     # A malformed/unreadable file is not an empty configuration: preserve it.
     try:
@@ -1008,8 +1030,10 @@ def remove_user_settings(*names: str) -> Path:
     unsupported = [name for name in names if name not in SUPPORTED_USER_SETTINGS]
     if unsupported:
         raise ValueError(f"Unsupported user setting: {unsupported[0]}")
-    with _USER_SETTINGS_LOCK:
-        path = get_user_settings_path()
+    path = get_user_settings_path()
+    if not _settings_exist(path):
+        return path
+    with _USER_SETTINGS_LOCK, closing(_settings_lease(path)):
         settings = _settings_for_update(path)
         changed = any(name in settings for name in names)
         for name in names:

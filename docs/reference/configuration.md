@@ -14,6 +14,12 @@ Settings come from these places, in order of precedence:
    writes these preferences; it does not rewrite `.env`.
 4. **Built-in defaults** — listed below.
 
+Kerkov coordinates preference changes through a small lock file beside the
+settings file. If another session is saving preferences, a competing save
+can fail. Retry the change when the other save finishes. The lock file can
+remain on disk between saves. If the TUI cannot save the theme or sidebar
+choice, it warns you and keeps the change for the current session.
+
 Successful interactive CLI provider selections also save `LLM_PROVIDER` there;
 credentials stay in their separate store. Remove existing `LLM_PROVIDER` and
 `DEFAULT_*_MODEL` lines from `.env` to use saved choices instead of explicit
