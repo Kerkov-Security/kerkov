@@ -805,7 +805,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
     )
     config_dict["codex_state_path"] = codex_state_path
 
-    codex_state = load_json_file(Path(codex_state_path))
+    codex_state = _read_codex_settings(Path(codex_state_path))
 
     if codex_state:
         for env_key in (
@@ -1109,25 +1109,29 @@ def resolve_codex_state_path(value: str = DEFAULT_CODEX_STATE_PATH) -> Path:
     return operator_data_dir() / Path(value).expanduser()
 
 
+def _read_codex_settings(path: Path) -> dict[str, Any]:
+    """Read optional startup settings without modifying a damaged file."""
+    try:
+        return load_json_file(path)
+    except UnicodeDecodeError:
+        logging.getLogger(__name__).warning(
+            "Ignoring Codex settings in %s at startup. The file is not valid UTF-8.",
+            path,
+        )
+        return {}
+
+
 def _load_codex_static_config() -> dict[str, str]:
     """Read Codex endpoints from the Kerkov checkout or `~/.kerkov`.
 
     They decide where OAuth tokens are sent, so the file is never looked for in
     the working directory, which may belong to the target.
     """
-    static_config = load_json_file(resolve_project_dir(DEFAULT_CODEX_CONFIG_PATH))
-    static_config.update(
-        {
-            env_key: value
-            for env_key in CODEX_STATIC_FIELDS
-            if (value := os.getenv(env_key)) is not None
-        }
-    )
-
+    static_config = _read_codex_settings(resolve_project_dir(DEFAULT_CODEX_CONFIG_PATH))
     return {
-        _codex_static_field_name(key): str(value)
-        for key, value in static_config.items()
-        if value is not None
+        field: str(value)
+        for key, field in CODEX_STATIC_FIELDS.items()
+        if (value := os.getenv(key, static_config.get(key))) is not None
     }
 
 
@@ -1138,10 +1142,6 @@ def _codex_runtime_field_name(env_key: str) -> str:
         "CODEX_ACCOUNT_ID": "codex_account_id",
         "CODEX_TOKEN_EXPIRES_AT": "codex_token_expires_at",
     }[env_key]
-
-
-def _codex_static_field_name(env_key: str) -> str:
-    return CODEX_STATIC_FIELDS[env_key]
 
 
 # Global config instance

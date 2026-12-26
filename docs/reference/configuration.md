@@ -110,7 +110,9 @@ OAuth client configuration normally lives in `config/codex.json` (see
 these variables override it. Kerkov reads that file from its own checkout, or from
 `~/.kerkov/config/codex.json` if the checkout has none or Kerkov is installed. It
 never reads one from the working directory, because the file chooses where Codex
-tokens are sent.
+tokens are sent. Kerkov ignores unrecognized keys in `config/codex.json`.
+If either that file or the file at `CODEX_STATE_PATH` contains invalid UTF-8,
+startup warns and skips the affected file. Repair the file before using Codex.
 
 | Variable | Default | Effect |
 |---|---|---|
