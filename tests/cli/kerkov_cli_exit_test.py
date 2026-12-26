@@ -63,13 +63,20 @@ class KerkovCliExitTest(unittest.TestCase):
             else:
                 self.assertEqual(shlex.split(argument), [path])
 
-    def test_windows_resume_argument_uses_double_quotes(self) -> None:
-        path = r"C:\Local Notes [archive]\abc"
-        cli = self._create_cli_with_engagement(path)
+    def test_windows_resume_quotes_paths_even_without_spaces(self) -> None:
+        for path in (r"C:\Local Notes [archive]\abc", r"C:\R&D\abc"):
+            with self.subTest(path=path), patch.object(sys, "platform", "win32"):
+                cli = self._create_cli_with_engagement(path)
+                self.assertTrue(
+                    cli.get_resume_command_message().endswith(f'--resume "{path}"')
+                )
+
+    def test_windows_resume_uses_a_powershell_literal_for_dollar_signs(self) -> None:
+        cli = self._create_cli_with_engagement(r"C:\Sam's $Budget\abc")
         with patch.object(sys, "platform", "win32"):
-            self.assertTrue(
-                cli.get_resume_command_message().endswith(f'--resume "{path}"')
-            )
+            hint = cli.get_resume_command_message()
+        self.assertIn("PowerShell", hint)
+        self.assertTrue(hint.endswith(r"--resume 'C:\Sam''s $Budget\abc'"))
 
     def test_print_resume_command_is_idempotent(self):
         cli = self._create_cli_with_engagement("abc123")

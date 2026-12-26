@@ -5,8 +5,8 @@ Interactive CLI for Kerkov
 """
 
 import asyncio
+import re
 import shlex
-import subprocess
 import sys
 import traceback
 from functools import cached_property
@@ -1443,12 +1443,18 @@ Type `/help` for commands · `/q` to exit
         engagement_id = self.engagement_store.engagement_id
         if not engagement_id:
             return "No active engagement has been saved yet, so there is no resume command."
-        argument = (
-            subprocess.list2cmdline([engagement_id])
-            if sys.platform == "win32"
-            else shlex.quote(engagement_id)
-        )
-        return f"Resume this session with: uv run kerkov --resume {argument}"
+        shell = ""
+        if sys.platform != "win32":
+            argument = shlex.quote(engagement_id)
+        elif re.fullmatch(r"[A-Za-z0-9_.-]+", engagement_id):
+            argument = engagement_id
+        elif any(char in engagement_id for char in "$`%!"):
+            # Double quotes still allow expansion in one or both Windows shells.
+            shell = " in PowerShell"
+            argument = "'" + engagement_id.replace("'", "''") + "'"
+        else:
+            argument = f'"{engagement_id}"'
+        return f"Resume this session{shell} with: uv run kerkov --resume {argument}"
 
     def print_resume_command(self) -> None:
         """Print the resume command after an interactive session exits."""
