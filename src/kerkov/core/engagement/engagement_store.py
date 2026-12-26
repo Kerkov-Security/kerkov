@@ -749,9 +749,14 @@ class EngagementStore:
         """Update the verbosity in metadata."""
         self._update_metadata(verbosity=verbosity)
 
-    def update_approval_mode(self, approval_mode: str) -> None:
-        """Update the approval mode in metadata."""
-        self._update_metadata(approval_mode=approval_mode)
+    def update_approval_mode(
+        self, approval_mode: str, *, verbosity: Optional[str] = None
+    ) -> bool:
+        """Record an approval preference and any paired verbosity in one line."""
+        fields = {"approval_mode": approval_mode}
+        if verbosity is not None:
+            fields["verbosity"] = verbosity
+        return self._update_metadata(**fields)
 
     def update_workflow(self, workflow: Optional[str]) -> None:
         """Record (or with None, clear) the selected engagement's workflow."""
