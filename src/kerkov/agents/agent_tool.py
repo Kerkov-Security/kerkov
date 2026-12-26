@@ -42,7 +42,7 @@ from kerkov.agents.agent_runner import AgentRunner
 from kerkov.agents.agent_session import AgentSession, truncate_task
 from kerkov.agents.agent_supervisor import AgentSpawnSpec, AgentSupervisor
 from kerkov.agents.models import AgentProfile, tool_grant_matches
-from kerkov.agents.report_format import build_report_result, report_history_metadata
+from kerkov.agents.report_format import build_report_result
 from kerkov.agents.report_tool import REPORT_TOOL_NAME
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.engagement.engagement_store import EngagementStore
@@ -226,10 +226,6 @@ class SpawnAgentTool(BaseTool):
         batch must not carry to the next.
         """
         return ApprovalScope.exact_only()
-
-    def history_metadata(self, result: ToolResult) -> Optional[Dict[str, Any]]:
-        """Leave out report text the output already renders."""
-        return report_history_metadata(result.metadata or {})
 
     def validate_params(self, toolParams: ToolParams) -> Optional[str]:
         assert isinstance(toolParams, SpawnAgentParams)

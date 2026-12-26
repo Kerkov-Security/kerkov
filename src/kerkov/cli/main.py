@@ -6,6 +6,7 @@ Main entry point for the command-line interface
 
 import argparse
 import asyncio
+import io
 import os
 import shutil
 import sys
@@ -338,8 +339,18 @@ async def _run_session(
                 check.cancel()
 
 
+def _write_captured_output_as_utf8() -> None:
+    """Windows gives captured output a legacy code page that cannot encode `→`."""
+    if sys.platform != "win32" or os.environ.get("PYTHONIOENCODING"):
+        return
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper) and not stream.isatty():
+            stream.reconfigure(encoding="utf-8")
+
+
 def main() -> None:
     """Main entry point for the CLI."""
+    _write_captured_output_as_utf8()
     cli: Optional["KerkovCLI"] = None
     try:
         args = parse_args()

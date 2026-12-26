@@ -6,57 +6,52 @@ what the measurements showed and which decisions rest on them.
 
 ## Measure it
 
-```bash
-uv run --with tiktoken==0.14.0 python scripts/prompt_cost fixed
-uv run --with tiktoken==0.14.0 python scripts/prompt_cost replay
-uv run --with tiktoken==0.14.0 python scripts/prompt_cost mcp
-```
-
-| Command | Reports |
+| Script | Reports |
 |---|---|
-| `fixed` | The first request, by tool and by section of system text, for each mode, for settings that remove tools, and for an agent |
-| `replay` | The stored size of fixed tool results, a 12-request conversation and the injected ledger. `--no-kb` turns the knowledge base off |
-| `mcp` | Synthetic MCP servers of several sizes, sending every definition against loading on demand |
-| `live` | Scripted tasks against a real Codex model, with canned tool results. Uses your account's quota |
-
-The offline commands need no key and read none of your settings, transcripts or
-credentials. To compare revisions, save one run and pass it to the next:
+| [`scripts/benchmark_prompt.py`](testing.md#measuring-fixed-prompt-size) | The first request, by tool and by section of system text. `scripts/compare_prompt.py` turns two runs into a table |
+| [`scripts/benchmark_history.py`](../concepts/knowledge-base.md#measuring-replay-cost) | What stored tool results add to later requests |
+| `scripts/prompt_cost mcp` | Synthetic MCP servers of several sizes, sending every definition against loading on demand |
+| `scripts/prompt_cost live` | Scripted tasks against a real Codex model, with canned tool results. Uses your account's quota |
 
 ```bash
-PYTHONPATH=../kerkov-main/src python scripts/prompt_cost fixed --save before.json
-python scripts/prompt_cost fixed --before before.json
+uv run --with tiktoken==0.12.0 python scripts/prompt_cost mcp --part catalogs
+uv run --with tiktoken==0.12.0 python scripts/prompt_cost mcp --part break-even
 ```
+
+The two parts are independent, so run them side by side. Everything except `live` works
+offline, needs no key and reads none of your settings, transcripts or credentials.
 
 Token counts use `o200k_base` over the Codex Responses request shape. Use them to
-compare revisions, not to predict a bill: providers add their own framing, and the live
-runs below report slightly fewer tokens. `--tokenizer bytes` needs no download. The
+compare revisions, not to predict a bill: providers add their own framing. The
 runtime never uses this code; it relies on
 [provider-reported usage](../concepts/context-and-compaction.md#the-trigger-is-authoritative-not-estimated).
 
-`tests/cli/prompt_cost_test.py` fails when the fixed Purple prompt outgrows its byte
-budget. Before you raise the budget, read the per-tool table.
+`tests/scripts/benchmark_prompt_test.py` fails when the fixed Purple prompt outgrows its
+budget. Before you raise the budget, read the per-tool counts.
 
 ## Fixed cost of a request
 
-Measured offline against revision `e01ee2ee`. No MCP server is connected.
+Measured offline with `scripts/benchmark_prompt.py` against `b4c179d5`. No MCP server is
+connected. The middle column shows the shorter text with every tool still visible.
 
-| Fixture | Before | Shorter text | Specialist tools deferred | Now |
-|---|---:|---:|---:|---:|
-| Purple, everything enabled | 13,036 | 10,273 | 5,154 | 5,185 |
-| Red, everything enabled | 13,039 | 10,274 | 5,155 | 5,186 |
-| Blue, everything enabled | 13,153 | 10,390 | 5,271 | 5,302 |
-| Purple, execution and writing off | 7,871 | 5,757 | 4,076 | 4,107 |
-| Purple, knowledge base off | 10,711 | 8,946 | 3,840 | 3,858 |
-| Purple, search not configured | 12,813 | 10,122 | 5,003 | 5,034 |
-| `recon` agent | 6,327 | 4,342 | 4,369 | 4,369 |
-| Purple, compliance group loaded | — | — | 7,551 | 7,582 |
-| Purple, every group loaded | — | — | 10,509 | 10,540 |
+| Fixture | Before | Shorter text | Specialist tools deferred |
+|---|---:|---:|---:|
+| Purple, everything enabled | 13,088 | 10,352 | 5,237 |
+| Red, everything enabled | 13,091 | 10,353 | 5,238 |
+| Blue, everything enabled | 13,205 | 10,469 | 5,354 |
+| Purple, execution and writing off | 7,888 | 5,801 | 4,124 |
+| Purple, knowledge base off | 10,763 | 9,025 | 3,910 |
+| Purple, search not configured | 12,865 | 10,201 | 5,086 |
+| `analysis` agent limited to `read` and `recall` | 971 | 805 | 805 |
 
-In the Purple prompt, tool definitions went from 10,927 to 3,748 tokens and system text
-from 2,109 to 1,437. The last column also includes the ledger rule described below and
-MCP support in `load_tools`.
+In the Purple prompt, tool definitions went from 10,962 to 3,783 tokens and system text
+from 2,126 to 1,454.
 
 ## Live tasks
+
+These runs used `45d0cc62`, before it was merged with the
+[history changes](../concepts/knowledge-base.md#what-gets-saved-once) from #610, and
+compare it with `e01ee2ee`. Repeat them before relying on a small difference.
 
 Means of three runs with `gpt-6.1-sol` at medium effort. Input is the total over the
 task. Every run listed completed its task.
@@ -110,35 +105,6 @@ Three runs per task cannot separate small differences from chance. What the runs
 tasks use them or the system prompt refers to them, so deferring them would trade a
 small saving for an extra call in most conversations.
 
-## Decision: tool results in history
-
-`replay` stores the same results before and after:
-
-| Stored result | Before | After |
-|---|---:|---:|
-| HTTP JSON, short | 160 | 122 |
-| HTTP JSON, medium | 1,844 | 965 |
-| HTTP JSON, just under the clip limit | 2,608 | 2,540 |
-| One agent report | 398 | 284 |
-| Three agent reports | 1,680 | 1,050 |
-| MCP text, short | 42 | 23 |
-| MCP text, medium | 1,037 | 1,018 |
-| Controls: HTML page, command output, repeated lines | 96, 51, 108 | 96, 51, 108 |
-
-Over the 12-request conversation, history alone fell from 74,481 to 59,623 tokens. With
-the knowledge base off nothing changes, because the dropped copy could not be
-recovered. The [knowledge base page](../concepts/knowledge-base.md#what-metadata-the-history-copy-keeps)
-lists what is kept.
-
-### The ledger
-
-The [findings ledger](../concepts/findings-ledger.md) is sent on every turn, so its
-format was tested as well. Shorter bullets and one pointer for omitted fields take a
-typical 34-entry ledger from 649 to 593 tokens. A ledger over the 16,000-byte limit now
-fits 319 entries instead of 221; that costs more tokens (6,068 against 5,302) because
-the limit is in bytes. Field labels and entry ids were kept, since the model edits
-entries by id.
-
 ## Decision: MCP servers
 
 Three ways to expose a server were compared: every definition from the start, the whole
@@ -147,9 +113,9 @@ one 80-tool server (61,506 bytes of definitions):
 
 | Strategy | First request | No MCP call | 1 call | 12 calls |
 |---|---:|---:|---:|---:|
-| Every definition | 19,629 | 19,629 | 39,533 | 276,627 |
-| Load the server | 5,504 | 5,504 | 47,069 | 295,339 |
-| Load one tool by name | 5,504 | 5,504 | 17,423 | 102,640 |
+| Every definition | 19,629 | 19,629 | 39,554 | 278,265 |
+| Load the server | 5,504 | 5,504 | 47,090 | 296,977 |
+| Load one tool by name | 5,504 | 5,504 | 17,444 | 104,278 |
 
 Loading a whole server costs more than sending it from the start as soon as one tool is
 used, which is why `load_tools` asks for single tools. The break-even for one tool

@@ -166,6 +166,26 @@ class LoadPromptFromFileTest(unittest.TestCase):
 
         self.assertEqual(result.prompt, "# Heading\nfirst\nsecond")
 
+    def test_file_ignores_only_the_leading_utf8_bom(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "input.md"
+            path.write_bytes("# Notes\r\ncafé\ufeffend".encode("utf-8-sig"))
+            result = self.delegate.load_prompt_from_file(str(path))
+            self.assertEqual(result.prompt, "# Notes\ncafé\ufeffend")
+
+            path.write_bytes("  \r\n".encode("utf-8-sig"))
+            blank = self.delegate.load_prompt_from_file(str(path))
+            self.assertFalse(blank.success)
+            self.assertIn("empty", blank.errorMessage)
+
+    def test_bom_counts_toward_the_file_size_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "input.md"
+            path.write_bytes(("a" * MAX_PROMPT_BYTES).encode("utf-8-sig"))
+            result = self.delegate.load_prompt_from_file(str(path))
+            self.assertFalse(result.success)
+            self.assertIn("too large", result.errorMessage)
+
     def test_rejects_empty_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "empty.md"
@@ -234,6 +254,15 @@ class ComposePromptTest(unittest.TestCase):
         ):
             result = _run(self.delegate.compose_prompt())
 
+        self.assertTrue(result.success)
+        self.assertEqual(result.prompt, "")
+
+    def test_editor_saving_only_the_header_with_a_bom_still_cancels(self) -> None:
+        async def save_header(command: list[str]) -> None:
+            path = Path(command[-1])
+            path.write_bytes(path.read_text(encoding="utf-8").encode("utf-8-sig"))
+
+        result = _run(self.delegate.compose_prompt(save_header))
         self.assertTrue(result.success)
         self.assertEqual(result.prompt, "")
 

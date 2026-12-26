@@ -7,7 +7,11 @@ function Install-Kerkov {
     $ProgressPreference = 'SilentlyContinue'
 
     function Write-Fail([string]$Message) { [Console]::Error.WriteLine($Message) }
-    function Format-Command([string]$Path) { "& '" + $Path.Replace("'", "''") + "'" }
+    # PowerShell also treats curly apostrophes as quotes, so doubling "'" is not enough.
+    function Format-Literal([string]$Text) {
+        "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text) + "'"
+    }
+    function Format-Command([string]$Path) { "& $(Format-Literal $Path)" }
 
     $web = $false; $chromium = 'ask'; $setupPath = $true
     foreach ($arg in $args) {
@@ -95,6 +99,7 @@ Usage: install.ps1 [--web] [--chromium | --no-chromium] [--no-modify-path]
         $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
     }
     try {
+        $uvHint = 'uv'
         $uv = Get-Command uv -CommandType Application -ErrorAction SilentlyContinue |
             Select-Object -First 1 -ExpandProperty Source
         if (-not $uv) {
@@ -116,6 +121,8 @@ Usage: install.ps1 [--web] [--chromium | --no-chromium] [--no-modify-path]
                 Remove-Item -LiteralPath $uvScript -Force -ErrorAction SilentlyContinue
             }
             $uv = Join-Path $binDir 'uv.exe'
+            # The caller's next terminal may not have $binDir on PATH.
+            $uvHint = Format-Command $uv
         }
 
         $env:UV_TOOL_BIN_DIR = $binDir
@@ -141,7 +148,7 @@ Usage: install.ps1 [--web] [--chromium | --no-chromium] [--no-modify-path]
         if (-not (Test-Path -LiteralPath $kerkovExe)) {
             # uv treats a repeat install as a no-op even when INSTALL_DIR changed.
             Write-Fail "Verification failed: $kerkovExe was not created."
-            Write-Fail 'Rerun with the original INSTALL_DIR, or run uv tool uninstall kerkov first.'
+            Write-Fail "Rerun with the original INSTALL_DIR, or run $uvHint tool uninstall kerkov first."
             return 1
         }
         $installed = (& $kerkovExe --version | Out-String).Trim()
@@ -192,13 +199,14 @@ Usage: install.ps1 [--web] [--chromium | --no-chromium] [--no-modify-path]
 
         Write-Host ''
         Write-Host "$installed installed. Open a new terminal or run:"
-        Write-Host ("  `$env:Path = '" + $binDir.Replace("'", "''") + ";' + `$env:Path")
+        Write-Host "  `$env:Path = $(Format-Literal "$binDir;") + `$env:Path"
         Write-Host '  kerkov'
         Write-Host ''
         Write-Host 'Follow the first-run provider prompt. Use /auth, /provider, and /help.'
         Write-Host 'Modes: kerkov --mode red|purple|blue'
         Write-Host 'Upgrade: rerun this installer (include --web to retain web dependencies).'
-        Write-Host 'Uninstall: uv tool uninstall kerkov (your ~\.kerkov data is preserved).'
+        Write-Host "Uninstall: $uvHint tool uninstall kerkov"
+        Write-Host '  (Kerkov is installed as a uv tool; your ~\.kerkov data is preserved.)'
         return 0
     } finally {
         foreach ($name in $savedEnv.Keys) {

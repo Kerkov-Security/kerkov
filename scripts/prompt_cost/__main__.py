@@ -1,4 +1,4 @@
-"""Measure the prompt offline: `python scripts/prompt_cost fixed --help`."""
+"""Measure tool loading: `python scripts/prompt_cost mcp --help`."""
 
 from __future__ import annotations
 
@@ -8,11 +8,10 @@ import io
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 
 from harness import (
     ENCODING,
-    FIXED_FIXTURES,
     Tokenizer,
     checkout_on_path,
     isolated_home,
@@ -23,10 +22,6 @@ from harness import (
 def _parse() -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="prompt_cost", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    fixed = commands.add_parser("fixed", help="input sent before the first message")
-    fixed.add_argument(
-        "--fixture", action="append", choices=list(FIXED_FIXTURES), help="repeatable"
-    )
     live = commands.add_parser(
         "live", help="scenarios against the configured provider; uses your quota"
     )
@@ -40,26 +35,21 @@ def _parse() -> argparse.Namespace:
         help="defer MCP servers whose schemas exceed this many bytes",
     )
     live.add_argument("--save", type=Path, help="write the results as JSON")
-    replay = commands.add_parser(
-        "replay", help="what tool results and the ledger add to later requests"
-    )
-    replay.add_argument("--no-kb", action="store_true", help="knowledge base off")
     mcp = commands.add_parser(
         "mcp", help="sending every MCP schema against loading tools on demand"
     )
-    for command in (fixed, replay, mcp):
-        command.add_argument(
-            "--tokenizer",
-            choices=[ENCODING, "bytes"],
-            default=ENCODING,
-            help="`bytes` needs no extra package and no vocabulary download",
-        )
-        command.add_argument(
-            "--save", type=Path, help="write the results as JSON; - prints only them"
-        )
-        command.add_argument(
-            "--before", type=Path, help="a file from --save to compare against"
-        )
+    mcp.add_argument(
+        "--tokenizer",
+        choices=[ENCODING, "bytes"],
+        default=ENCODING,
+        help="`bytes` needs no extra package and no vocabulary download",
+    )
+    mcp.add_argument(
+        "--part",
+        choices=["catalogs", "break-even"],
+        help="measure one half; run both halves side by side to finish sooner",
+    )
+    mcp.add_argument("--save", type=Path, help="write the results as JSON")
     return parser.parse_args()
 
 
@@ -113,40 +103,6 @@ def _run_live(args: argparse.Namespace) -> int:
     return 0
 
 
-def _measure_fixed(
-    args: argparse.Namespace, home: Path, tokenizer: Tokenizer, before: Any
-) -> Tuple[dict, str]:
-    from fixed import measure_fixed, render_fixed
-
-    names = args.fixture or list(FIXED_FIXTURES)
-    costs = asyncio.run(measure_fixed(names, home, tokenizer))
-    results = {name: cost.as_dict() for name, cost in costs.items()}
-    return results, render_fixed(results, before)
-
-
-def _measure_replay(
-    args: argparse.Namespace, home: Path, tokenizer: Tokenizer, before: Any
-) -> Tuple[dict, str]:
-    from replay import measure_ledger, measure_replay, render_replay
-
-    results = asyncio.run(measure_replay(home / "replay", tokenizer, kb=not args.no_kb))
-    results["ledger"] = asyncio.run(measure_ledger(home / "ledger", tokenizer))
-    return results, render_replay(results, before)
-
-
-def _measure_mcp(
-    args: argparse.Namespace, home: Path, tokenizer: Tokenizer, before: Any
-) -> Tuple[dict, str]:
-    from discovery import measure_break_even, measure_mcp, render_mcp
-
-    results = asyncio.run(measure_mcp(home / "mcp", tokenizer))
-    results["break_even"] = asyncio.run(measure_break_even(home / "even", tokenizer))
-    return results, render_mcp(results)
-
-
-_MEASURES = {"fixed": _measure_fixed, "replay": _measure_replay, "mcp": _measure_mcp}
-
-
 def main() -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -157,33 +113,31 @@ def main() -> int:
         tokenizer = Tokenizer(args.tokenizer)
     except ImportError:
         print(
-            "tiktoken is not installed. Run with `uv run --with tiktoken==0.14.0`, "
+            "tiktoken is not installed. Run with `uv run --with tiktoken==0.12.0`, "
             "or pass --tokenizer bytes.",
             file=sys.stderr,
         )
         return 2
-    before = json.loads(args.before.read_text("utf-8")) if args.before else None
-    if before and before["tokenizer"] != tokenizer.label:
-        print(f"--before used {before['tokenizer']}", file=sys.stderr)
-        return 2
     checkout_on_path()
     with isolated_home() as home:
-        measure = _MEASURES[args.command]
-        results, body = measure(args, home, tokenizer, before and before["results"])
+        from discovery import measure_break_even, measure_mcp, render_mcp
+
+        results: Dict[str, Any] = {}
+        if args.part != "break-even":
+            results["rows"] = asyncio.run(measure_mcp(home / "mcp", tokenizer))
+        if args.part != "catalogs":
+            results["break_even"] = asyncio.run(
+                measure_break_even(home / "even", tokenizer)
+            )
+        body = render_mcp(results)
         report = {
             "tokenizer": tokenizer.label,
             "provider_shape": "codex",
             "revision": revision(),
             "results": results,
         }
-    if str(args.save) == "-":
-        print(json.dumps(report, indent=2))
-        return 0
     print(f"Tokenizer: {tokenizer.label}. Provider shape: Codex Responses.")
-    if before:
-        print(f"Before: {before['revision']}. After: {report['revision']}.")
-    else:
-        print(f"Revision: {report['revision']}.")
+    print(f"Revision: {report['revision']}.")
     print(f"\n{body}")
     if args.save:
         args.save.write_text(json.dumps(report, indent=2) + "\n", "utf-8")

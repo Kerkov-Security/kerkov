@@ -16,7 +16,6 @@ import os
 import subprocess
 import sys
 import tempfile
-from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
@@ -127,22 +126,6 @@ class Fixture:
     skill: Optional[str] = None
     # Synthetic MCP servers and how many tools each has.
     mcp: Dict[str, int] = field(default_factory=dict)
-
-
-FIXED_FIXTURES: "OrderedDict[str, Fixture]" = OrderedDict(
-    purple=Fixture("Purple, everything enabled"),
-    red=Fixture("Red, everything enabled", mode="red"),
-    blue=Fixture("Blue, everything enabled", mode="blue"),
-    locked=Fixture("Purple, execution and writing off", execution=False, write=False),
-    no_kb=Fixture("Purple, knowledge base off", kb=False),
-    no_search=Fixture("Purple, search not configured", search=False),
-    agent=Fixture("`recon` agent", agent_type="recon"),
-    compliance=Fixture("Purple, compliance group loaded", loaded=("compliance",)),
-    all_loaded=Fixture(
-        "Purple, every group loaded",
-        loaded=("compliance", "supply_chain", "browser", "proxy", "containers"),
-    ),
-)
 
 
 class Workbench:

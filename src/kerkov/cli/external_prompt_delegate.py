@@ -86,7 +86,7 @@ def _read_prompt_text(raw_path: str) -> str:
     if len(data) > MAX_PROMPT_BYTES:
         raise _PromptFileError(f"Prompt file too large (max {MAX_PROMPT_BYTES} bytes).")
     try:
-        text = data.decode("utf-8")
+        text = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise _PromptFileError("File is not valid UTF-8 text.") from exc
     return text.replace("\r\n", "\n").replace("\r", "\n")

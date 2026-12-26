@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -61,6 +62,9 @@ class ReadTool(BaseTool):
         return None
 
     async def run(self, toolParams: ReadToolParams) -> ToolResult:
+        return await asyncio.to_thread(self._read, toolParams)
+
+    def _read(self, toolParams: ReadToolParams) -> ToolResult:
         try:
             path = self._resolve_read_path(toolParams.file_path)
 

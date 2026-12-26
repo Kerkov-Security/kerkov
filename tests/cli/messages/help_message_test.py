@@ -1,8 +1,11 @@
 """Tests for the /help command and the command table it renders from."""
 
 import asyncio
+import io
 import unittest
 from unittest.mock import MagicMock
+
+from rich.console import Console
 
 from kerkov.cli.input_parser import COMMANDS, InputParser, find_command
 from kerkov.cli.messages.general_message import GeneralMessage
@@ -74,6 +77,28 @@ class HelpMessageTest(unittest.TestCase):
         self._run(HelpMessage("/nonsense").execute(cli))
 
         self.assertIn("Unknown command", _printed_text(cli))
+
+    def test_unknown_topic_is_printed_literally(self) -> None:
+        cli = _create_mock_cli()
+        output = io.StringIO()
+        cli.console = Console(file=output, force_terminal=False)
+        self._run(HelpMessage("[/report]").execute(cli))
+        self.assertIn("Unknown command: [/report]", output.getvalue())
+
+    def test_overview_and_detail_preserve_optional_arguments(self) -> None:
+        cli = _create_mock_cli()
+        overview = io.StringIO()
+        cli.console = Console(file=overview, width=5000, force_terminal=False)
+        self._run(HelpMessage().execute(cli))
+        for command in COMMANDS:
+            with self.subTest(command=command.name):
+                forms = command.help.syntax or [command.name]
+                self.assertIn(forms[0], overview.getvalue())
+                output = io.StringIO()
+                cli.console = Console(file=output, width=5000, force_terminal=False)
+                self._run(HelpMessage(command.name).execute(cli))
+                for form in forms:
+                    self.assertIn(form, output.getvalue())
 
     def test_zap_help_documents_automatic_start(self):
         cli = _create_mock_cli()

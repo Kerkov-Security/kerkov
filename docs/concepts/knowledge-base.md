@@ -91,44 +91,69 @@ become a `recall(kind=...)` filter that returns confidently empty results foreve
 `credential` and `note` are pointedly *absent* — those facts belong in the
 [findings ledger](findings-ledger.md) as its own sections, not as an artifact kind.
 
-## What metadata the history copy keeps
-
-A result's metadata often repeats its output. Once the output is stored as an
-artifact, `BaseTool.history_metadata` drops the repeated part from the copy the
-conversation keeps:
-
-| Tool | Dropped from history |
-|---|---|
-| `http` | `parsed`, the decoded JSON body |
-| `delegate`, `agent_wait` | Each report's `findings` and `next_steps`, and each agent's `task` |
-| MCP tools | `mcp_server` and `mcp_tool`, when the tool's name already spells both |
-
-Everything else stays, including status, ids, paths, errors and paging offsets. When
-nothing was stored — the knowledge base is off, or ingestion failed — the metadata is
-kept whole. Sinks always receive the original result.
-
 ## Clipping: the footprint is output *plus* metadata
 
-The clip threshold, `KB_CLIP_THRESHOLD_BYTES` (8000), is checked against
-`history_footprint_bytes` — the serialized **output and metadata together**. This
-matters because `format_tool_result` renders both, and some tools (notably `http`)
-can carry large values in metadata. Measuring output alone would let
-those sail past the threshold and into history.
+`KB_CLIP_THRESHOLD_BYTES` (8000) applies to the UTF-8 size of the original output
+and its rendered metadata together. Above the threshold, a stored result gets an
+`artifact#N` reference and a preview. The character limit also applies when the
+store is unavailable. Crossing either limit keeps the existing
+`build_clipped_metadata` behavior of replacing oversized values with notices.
+A change to the output during normalization still gets a recall handle whenever
+the store has the original, even below the byte threshold.
 
-So when a result is clipped:
+### What gets saved once
 
-- Oversized metadata values are elided (`build_clipped_metadata`), not just the
-  output — otherwise the parsed-body copy would leak in even as the output was
-  trimmed.
-- The output body is replaced with a clipped reference carrying the `artifact#N`
-  handle.
+For results inside both limits, new transcript messages omit these exact copies
+from the metadata header when the body is intact.
 
-A result whose stored output is changed by normalization gets a handle **even below
-the clip threshold**, because that is exactly the small-result case that
-[eviction](context-and-compaction.md) later exploits: a stamped `artifact_ref` lets
-a modest result be turned into a pure handle when the window fills.
+- `http` omits `parsed` when decoding the JSON body reproduces the displayed
+  value. Status, headers, redirects, session information and errors stay.
+- `agent_wait` and blocking `delegate` omit `findings` and `next_steps` when the
+  report sections already show them in order. The reports keep their status,
+  identity, routing and token counts. Pending and unknown IDs stay too.
 
-## Tools that are special-cased
+A field containing an `artifact#` handle stays in the header because
+[compaction](context-and-compaction.md) indexes handles **after** evicting large
+bodies. If storage failed or is disabled, messages large enough for eviction keep
+their metadata copies. These safeguards apply before saving and provider replay.
+Live displays and workflow callbacks receive the original result. Resuming an
+older transcript leaves its existing headers intact.
+
+### Measuring replay cost
+
+`scripts/benchmark_history.py` uses temporary storage, synthetic results and the
+Codex input converter. Cache the tokenizer once, then run the fixture offline.
+
+```bash
+uv run --with tiktoken==0.12.0 python -c "import tiktoken; tiktoken.get_encoding('o200k_base')"
+uv run --offline --with tiktoken==0.12.0 python scripts/benchmark_history.py
+```
+
+The baseline disables only metadata deduplication. Each row measures one stored
+tool message and the complete compact JSON `input` array for the next request,
+including all earlier results and the same eight-row ledger. Fixed instructions
+and tool schemas are excluded. Values are offline `o200k_base` tokens. Provider
+usage, cache reads and billing remain unknown.
+
+| Result in order | Stored before | Stored after | Request before | Request after |
+| --- | ---: | ---: | ---: | ---: |
+| Short text | 14 | 14 | 250 | 250 |
+| JSON, 48 records | 1,286 | 562 | 1,668 | 944 |
+| Agent report | 491 | 286 | 2,247 | 1,295 |
+| MCP list | 37 | 37 | 2,326 | 1,374 |
+| Same JSON again | 1,286 | 562 | 3,744 | 2,068 |
+| Clipped JSON, 400 records | 904 | 904 | 4,834 | 3,158 |
+| **Total** | **4,018** | **2,365** | **15,069** | **9,089** |
+
+The MCP metadata line costs 18 tokens here. Keeping it preserves the original
+server and tool names. A separate ledger experiment removed bullet indentation
+after fitting the same rows to the 16,000-byte budget. Empty blocks stayed empty.
+Eight findings went from 147 to 139 tokens. With 300 findings submitted, the
+15,964-byte block including the omission notice went from 4,215 to 3,954.
+The small typical saving leaves the current layout, prioritization and budget
+unchanged.
+
+## Results with their own size limits
 
 - **`recall`** is in `KB_INGEST_SKIP_TOOLS`: its output is not re-ingested (that
   would archive the archive) and, crucially, it is exempt from clipping. Explicitly
@@ -145,8 +170,8 @@ a modest result be turned into a pure handle when the window fills.
   still evictable later and recoverable through `recall`.
 - **`skill_lookup`** pages and the ledger's `graph` and `profile` answers page or bound
   their own output, so a successful one is not clipped either.
-- **Agent reports** from `delegate` and `agent_wait` stay whole when no artifact exists,
-  and are never evicted.
+- **Agent reports** from `delegate` and `agent_wait` stay whole when they are too large
+  for the limits and no artifact exists. Compaction never evicts them.
 
 ## Search
 

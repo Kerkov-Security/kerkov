@@ -91,7 +91,7 @@ async def _play(
 
 async def measure_mcp(
     home: Path, tokenizer: Tokenizer, uses: Sequence[int] = (0, 1, 4, 12)
-) -> dict:
+) -> List[dict]:
     rows = []
     for number, (title, servers) in enumerate(CATALOGS.items()):
         schemas = sum(tool.schema_bytes for tool in mcp_tools(servers))
@@ -115,7 +115,7 @@ async def measure_mcp(
                         "weighted": played.weighted,
                     }
                 )
-    return {"rows": rows}
+    return rows
 
 
 async def measure_break_even(home: Path, tokenizer: Tokenizer) -> List[dict]:
@@ -146,21 +146,33 @@ async def measure_break_even(home: Path, tokenizer: Tokenizer) -> List[dict]:
     return points
 
 
-def render_mcp(results: dict) -> str:
+def render_mcp(results: Dict[str, List[dict]]) -> str:
+    parts = []
+    if "rows" in results:
+        parts.append(_render_catalogs(results["rows"]))
+    if "break_even" in results:
+        parts.append(_render_break_even(results["break_even"]))
+    return "\n\n".join(parts)
+
+
+def _render_catalogs(rows: List[dict]) -> str:
     lines = [
         "| Catalog | Tools | Strategy | MCP calls | Requests | First input "
         "| Total input | Repeated prefix | Weighted | Tool list changes |",
         "|---|---:|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
-    for row in results["rows"]:
+    for row in rows:
         lines.append(
             f"| {row['catalog']} | {row['tools']} | {STRATEGIES[row['strategy']]} "
             f"| {row['calls']} | {row['requests']} | {row['first']:,} "
             f"| {row['total']:,} | {row['repeated']:,} | {row['weighted']:,} "
             f"| {row['prefix_changes']} |"
         )
-    lines += [
-        "",
+    return "\n".join(lines)
+
+
+def _render_break_even(points: List[dict]) -> str:
+    lines = [
         "Loading one tool by name instead of sending every schema. Negative is a "
         f"saving. Weighted counts repeated prefix at {CACHE_READ_WEIGHT:.0%}.",
         "",
@@ -168,7 +180,7 @@ def render_mcp(results: dict) -> str:
         "| Weighted, no call | Weighted, 1 call | Weighted, 4 | Weighted, 12 |",
         "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
-    for row in results["break_even"]:
+    for row in points:
         cells = [row[f"total_{n}"] for n in (0, 1, 4, 12)]
         cells += [row[f"weighted_{n}"] for n in (0, 1, 4, 12)]
         lines.append(

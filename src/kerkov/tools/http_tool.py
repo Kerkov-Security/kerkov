@@ -616,11 +616,6 @@ class HTTPTool(BaseTool):
             f"params={sorted(query or {})}"
         )
 
-    def history_metadata(self, result: ToolResult) -> Optional[Dict[str, Any]]:
-        """Leave out `parsed`: it is the JSON body, which is the output."""
-        metadata = result.metadata or {}
-        return {key: value for key, value in metadata.items() if key != "parsed"}
-
     def _process_response(self, response: httpx.Response, url: str) -> ToolResult:
         try:
             content = response.text

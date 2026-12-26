@@ -799,14 +799,35 @@ class EngagementStore:
         total = 0
         for path in self.store_dir.glob("*.jsonl"):
             header = read_engagement_header(path)
-            if header is not None and header.kind == kind:
+            if header is not None and header.id == path.stem and header.kind == kind:
                 total += 1
         return total
 
     def _listing_cache_path(self, engagement_id: str) -> Path:
         return self.store_dir / "index" / f"{engagement_id}.json"
 
-    def _listing_record(self, path: Path) -> dict[str, Any]:
+    @staticmethod
+    def _listing_info(record: dict[str, Any], expected_id: str) -> EngagementInfo:
+        """Use the same validation for cached and freshly scanned listings."""
+        metadata = record["metadata"]
+        if not isinstance(metadata, dict) or metadata.get("id") != expected_id:
+            raise ValueError("Listing does not match the transcript")
+        count = record["message_count"]
+        if type(count) is not int or count < 0:
+            raise ValueError("Invalid message count")
+        verbosity, approval_mode = _metadata_settings(metadata)
+        return EngagementInfo.model_validate(
+            {
+                **metadata,
+                "verbosity": verbosity,
+                "approval_mode": approval_mode,
+                "summary": record["summary"],
+                "message_count": count,
+            },
+            strict=True,
+        )
+
+    def _listing_record(self, path: Path) -> EngagementInfo:
         """Folded metadata, message count and display title for one transcript.
 
         The scan is cached under `index/` and reused while the transcript's
@@ -822,10 +843,9 @@ class EngagementStore:
             if (
                 cached.get("version") == LISTING_CACHE_VERSION
                 and cached.get("stamp") == stamp
-                and isinstance(cached.get("metadata"), dict)
             ):
-                return cached
-        except (OSError, ValueError, AttributeError):
+                return self._listing_info(cached, path.stem)
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
             pass
 
         metadata, entries = _scan_transcript(path)
@@ -848,8 +868,9 @@ class EngagementStore:
             "summary": summary,
             "message_count": len(entries),
         }
+        listing = self._listing_info(record, path.stem)
         self._write_listing_cache(cache, record)
-        return record
+        return listing
 
     @staticmethod
     def _write_listing_cache(cache: Path, record: dict[str, Any]) -> None:
@@ -889,48 +910,23 @@ class EngagementStore:
 
         for path in self.store_dir.glob("*.jsonl"):
             header = read_engagement_header(path)
-            if header is None or (kind is not None and header.kind != kind):
+            if (
+                header is None
+                or header.id != path.stem
+                or (kind is not None and header.kind != kind)
+            ):
                 continue
             try:
                 listing = self._listing_record(path)
-                metadata = listing["metadata"]
-                summary = listing["summary"]
-                verbosity, approval_mode = _metadata_settings(metadata)
                 if (
                     search
                     and search
                     not in " ".join(
-                        str(value)
-                        for value in (
-                            metadata.get("id", ""),
-                            summary,
-                            metadata.get("mode", ""),
-                            metadata.get("model", ""),
-                        )
+                        (listing.id, listing.summary, listing.mode, listing.model)
                     ).casefold()
                 ):
                     continue
-
-                engagements.append(
-                    EngagementInfo(
-                        id=metadata["id"],
-                        created_at=metadata["created_at"],
-                        updated_at=metadata["updated_at"],
-                        mode=metadata.get("mode", "unknown"),
-                        model=metadata.get("model", "unknown"),
-                        verbosity=verbosity,
-                        approval_mode=approval_mode,
-                        summary=summary,
-                        message_count=listing["message_count"],
-                        kind=metadata.get("kind", "conversation"),
-                        parent_engagement_id=metadata.get("parent_engagement_id"),
-                        agent_type=metadata.get("agent_type"),
-                        task_instruction=metadata.get("task_instruction"),
-                        provider=metadata.get("provider"),
-                        routing_tier=metadata.get("routing_tier"),
-                        routing_reason=metadata.get("routing_reason"),
-                    )
-                )
+                engagements.append(listing)
             except (
                 ValueError,
                 KeyError,

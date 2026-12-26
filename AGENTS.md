@@ -112,15 +112,14 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   `search.formats: json`, or every request gets 403. Setup/start/stop reload search
   tools for the CLI and future agents; running agents keep theirs.
 - CLI and web add `SkillTool`, `SpawnAgentTool` (`delegate`), `AgentWaitTool`
-  (`agent_wait`) and, last, `LoadToolsTool` (`load_tools`). With `KB_ENABLED`, both register `RecallTool` and `LedgerTool`
-  outside `ToolSuite` to bind the live engagement through late-bound getters.
+  (`agent_wait`) and, last, `LoadToolsTool` (`load_tools`). With `KB_ENABLED`, both
+  add `RecallTool` and `LedgerTool`, bound to the live engagement by late getters.
 - Registered is not visible. `tools/tool_groups.py` hides specialist groups and MCP
   servers over `MCP_DEFER_SCHEMA_BYTES` from the main model until `load_tools` or a
   workflow's `tool_groups` loads them. The selection lives in `EngagementStore`
   metadata; only registered tools can become visible, and loading approves nothing.
   Append loaded tools after all others. Keep `load_tools` out of the agents' pool.
-  Measure prompt or schema changes with `scripts/prompt_cost`
-  (`docs/contributing/prompt-cost.md`).
+  Measure prompt and schema changes (`docs/contributing/prompt-cost.md`).
 - Use `ExecTool` and `ProcessTool` for commands and sessions, and
   `ContainerLifecycleTool` for Compose lifecycle and readiness. Keep the
   legacy `shell_tool.py` and `core/shell/` deleted.
@@ -377,8 +376,7 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   When output plus metadata exceeds `KB_CLIP_THRESHOLD_BYTES`, include an
   `artifact#N` reference and elide oversized metadata. Exempt `recall`, `read_url`
   (`KB_CLIP_EXEMPT_TOOLS`), loaded skill pages and ledger graph/profile answers.
-  `BaseTool.history_metadata` drops metadata the output repeats, only once an
-  artifact holds that output.
+  `deduplicate_history_metadata` drops only metadata an intact output repeats.
 - Both front ends pass `ledger=` to `LoopSession` under `KB_ENABLED`.
   `FindingsLedger` shares the KB and survives compaction. Reinject it every
   turn outside `history`. `serialize()` trims to `max_injected_bytes` by

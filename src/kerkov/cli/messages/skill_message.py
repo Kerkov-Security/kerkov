@@ -4,8 +4,10 @@ Skill slash command message types:
 """
 
 from rich.table import Table
+from rich.text import Text
 
 from kerkov.cli.messages.user_message import UserMessage
+from kerkov.context.skills.skill_manager import PRIMARY_ROOT_LABEL
 
 
 class SkillListMessage(UserMessage):
@@ -20,12 +22,17 @@ class SkillListMessage(UserMessage):
             console.print()
             return
 
+        # Only worth a column when a skill came from outside the main root.
+        show_source = any(entry.source != PRIMARY_ROOT_LABEL for entry in skills)
+
         table = Table(title="Available Skills", border_style="cyan")
         table.add_column("Name", style="bold cyan")
         table.add_column("Description")
         table.add_column("Difficulty", style="dim")
         table.add_column("Category", style="dim")
         table.add_column("Status", style="dim")
+        if show_source:
+            table.add_column("Source", style="dim")
 
         for entry in skills:
             difficulty = ""
@@ -36,16 +43,33 @@ class SkillListMessage(UserMessage):
 
             eligibility = cli.skill_manager.check_eligibility(entry)
             if eligibility.eligible:
-                status = "[green]ready[/green]"
+                status = Text("ready", style="green")
             else:
                 missing = ", ".join(eligibility.missing_bins)
-                status = f"[yellow]missing: {missing}[/yellow]"
+                status = Text(f"missing: {missing}", style="yellow")
 
-            table.add_row(entry.name, entry.description, difficulty, category, status)
+            # Frontmatter values are the skill author's text, not Rich markup.
+            row = [
+                entry.name,
+                Text(entry.description),
+                Text(difficulty),
+                Text(category),
+                status,
+            ]
+            if show_source:
+                row.append(entry.source)
+            table.add_row(*row)
 
         console.print()
         console.print(table)
         console.print()
+
+        for collision in cli.skill_manager.collisions():
+            # `escape()` would drop the separator in a Windows path like `C:\[x]`.
+            console.print(Text.assemble(("Shadowed: ", "yellow"), collision.describe()))
+        if cli.skill_manager.collisions():
+            console.print()
+
         console.print(
             "[dim]Use /skill <name> [args] to load a skill, /skill search <query> to search[/dim]"
         )
@@ -104,7 +128,7 @@ class SkillLoadMessage(UserMessage):
         if not eligibility.eligible:
             missing = ", ".join(eligibility.missing_bins)
             console.print(
-                f"[yellow]Warning: Missing required binaries: {missing}[/yellow]"
+                Text(f"Warning: Missing required binaries: {missing}", style="yellow")
             )
 
         loaded_msg = f"[dim]Loaded skill: {entry.name}"
@@ -148,7 +172,9 @@ class SkillSearchMessage(UserMessage):
             if entry.kerkov and entry.kerkov.difficulty:
                 difficulty = f" [{entry.kerkov.difficulty}]"
             console.print(
-                f"  [cyan]{entry.name}[/cyan]: {entry.description}{difficulty}"
+                Text.assemble(
+                    "  ", (entry.name, "cyan"), f": {entry.description}{difficulty}"
+                )
             )
 
         console.print()

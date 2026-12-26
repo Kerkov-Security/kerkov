@@ -12,7 +12,6 @@ from jsonschema.validators import validator_for
 from pydantic import ConfigDict
 
 from kerkov.core.approval_scope import ApprovalScope
-from kerkov.core.mcp.naming import PREFIX, SEPARATOR
 from kerkov.tools.base_tool import BaseTool, GenericToolSchema, ToolParams, ToolResult
 from kerkov.tools.mcp.results import adapt_call_result
 from kerkov.tools.schema import normalize_schema
@@ -52,22 +51,6 @@ class McpServerTool(BaseTool):
 
     def loggable_params(self, dict_params: Dict[str, Any]) -> Any:
         return sorted(dict_params)
-
-    def history_metadata(self, result: ToolResult) -> Optional[Dict[str, Any]]:
-        """Leave out server and tool labels that the tool's own name spells out."""
-        metadata = result.metadata or {}
-        labels = (self.server_key, self.original_name)
-        # A sanitized, shortened or suffixed name cannot be read back, and a
-        # separator inside either part makes it ambiguous. Those keep the labels.
-        if any(
-            SEPARATOR in label for label in labels
-        ) or self.name != PREFIX + SEPARATOR.join(labels):
-            return metadata
-        return {
-            key: value
-            for key, value in metadata.items()
-            if key not in ("mcp_server", "mcp_tool")
-        }
 
 
 class McpTool(McpServerTool):

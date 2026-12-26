@@ -129,15 +129,6 @@ class BaseTool(ABC):
         finally:
             self._execution_call_id.reset(call_id_token)
 
-    def history_metadata(self, result: ToolResult) -> Optional[Dict[str, Any]]:
-        """The metadata worth replaying to the model beside `result.output`.
-
-        Override to leave out values the output already states, never the only
-        record of a fact. Displays, callbacks and workflow checks get the original
-        result, and a result whose output could not be stored keeps everything.
-        """
-        return result.metadata
-
     def reset_engagement_state(self) -> None:
         """Drop in-memory state that must not outlive the current engagement."""
 

@@ -56,18 +56,11 @@ _SECTION_PRIORITY = (
 )
 
 LEDGER_HEADER = "=== FINDINGS LEDGER (working memory — kept verbatim) ==="
-# Rendered again on every turn, so each entry's framing is kept short.
-_BULLET = "- "
 
 # The block is re-injected on every provider call and sits outside compaction,
 # so an unbounded ledger would eventually fill the window with no way to
 # reclaim it. Roughly 4k tokens — 8% of the default 50k context.
 DEFAULT_MAX_INJECTED_BYTES = 16000
-
-
-def _omitted_text(*fields: str) -> str:
-    """Name the fields a rendered entry leaves out and where to read them."""
-    return f" [{', '.join(fields)}: ledger op=list]"
 
 
 def _utf8_len(text: str) -> int:
@@ -262,7 +255,7 @@ class FindingsLedger:
                 continue
             lines.append(section.value.upper())
             for entry in section_entries:
-                lines.append(_BULLET + self._render_entry(section, entry))
+                lines.append("  - " + self._render_entry(section, entry))
         if omitted:
             lines.append(self._omission_notice(omitted))
         return "\n".join(lines)
@@ -282,7 +275,7 @@ class FindingsLedger:
             return list(entries), 0
         # Every line after the header costs its UTF-8 bytes plus a newline.
         costs = [
-            _utf8_len(_BULLET + self._render_entry(entry.section, entry)) + 1
+            _utf8_len("  - " + self._render_entry(entry.section, entry)) + 1
             for entry in entries
         ]
         header_costs = {
@@ -361,7 +354,7 @@ class FindingsLedger:
                         text = text[:157] + "..."
                     line += f" {field}={text}"
             if data.get("notes"):
-                line += _omitted_text("notes")
+                line += " notes=[read full text with ledger op=list]"
         elif section is LedgerSection.CONNECTIONS:
             source = (
                 f"vantage {json.dumps(data['source_vantage'])}"
@@ -409,15 +402,14 @@ class FindingsLedger:
             line = self._render_credential(data)
         elif section is LedgerSection.FINDINGS:
             line = self._render_finding(data, entry.artifact_ref)
-            unshown = [f for f in ("description", "remediation") if data.get(f)]
             if data.get("status"):
                 status = json.dumps(data["status"], ensure_ascii=True)
                 if len(status) > 128:
-                    unshown.insert(0, "status")
-                else:
-                    line += f" status={status}"
-            if unshown:
-                line += _omitted_text(*unshown)
+                    status = "[read full text with ledger op=list]"
+                line += f" status={status}"
+            for field in ("description", "remediation"):
+                if data.get(field):
+                    line += f" {field}=[read full text with ledger op=list]"
         elif section is LedgerSection.FLAGS:
             line = self._render_flag(data)
         else:
@@ -429,7 +421,7 @@ class FindingsLedger:
             technologies = json.dumps(data["technologies"], ensure_ascii=True)
             line += f" technologies={technologies[:157]}"
             if len(technologies) > 157:
-                line += "..." + _omitted_text("technologies")
+                line += "... [read full text with ledger op=list]"
         extras = self._render_extras(section, data)
         if extras:
             line = f"{line} {extras}".strip()

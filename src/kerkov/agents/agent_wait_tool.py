@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Type
 from pydantic import Field
 
 from kerkov.agents.agent_supervisor import AgentSupervisor
-from kerkov.agents.report_format import build_report_result, report_history_metadata
+from kerkov.agents.report_format import build_report_result
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 
@@ -51,10 +51,6 @@ class AgentWaitTool(BaseTool):
     def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
         """Widen to the whole tool: blocks on agents already spawned."""
         return ApprovalScope.whole_tool()
-
-    def history_metadata(self, result: ToolResult) -> Optional[Dict[str, Any]]:
-        """Leave out report text the output already renders."""
-        return report_history_metadata(result.metadata or {})
 
     def validate_params(self, toolParams: ToolParams) -> Optional[str]:
         return None
