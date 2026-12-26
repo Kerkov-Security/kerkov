@@ -148,11 +148,16 @@ def _add_totals(target: dict, source: dict) -> None:
 
 
 def _read_records(path: Path) -> list[Optional[dict]]:
-    """Every non-blank line in order, with None for each one that cannot be read."""
-    if not path.exists():
-        return []
-    with path.open("rb") as stream:
-        return [parse_usage_event(line) for line in stream if line.strip()]
+    """Keep readable usage events and mark unreadable lines or tails with None."""
+    records: list[Optional[dict]] = []
+    try:
+        with path.open("rb") as stream:
+            for line in stream:
+                if line.strip():
+                    records.append(parse_usage_event(line))
+    except (OSError, UnicodeError):
+        records.append(None)
+    return records
 
 
 def _read_events(path: Path) -> tuple[list[dict], bool, Optional[int]]:
@@ -202,12 +207,9 @@ def _call_tokens(usage: dict[str, int]) -> int:
 
 def load_token_snapshot(store_dir: Path, engagement_id: str) -> TokenSnapshot:
     """Restore just this conversation, without scanning other engagements."""
-    try:
-        events, complete, context = _read_events(
-            store_dir / "usage" / f"{engagement_id}.jsonl"
-        )
-    except (OSError, UnicodeError):
-        return TokenSnapshot(None, 0, False)
+    events, complete, context = _read_events(
+        store_dir / "usage" / f"{engagement_id}.jsonl"
+    )
     tokens = 0
     for event in events:
         if event.get("type") != "model_call":
