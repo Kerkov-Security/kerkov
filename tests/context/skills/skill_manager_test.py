@@ -13,7 +13,9 @@ from kerkov.context.skills.models import (
     RequiresSpec,
     SkillEntry,
 )
-from kerkov.context.skills.skill_manager import SkillManager
+from kerkov.context.skills.skill_manager import SkillManager, global_skill_dirs
+
+GLOBAL_DIRS = "kerkov.context.skills.skill_manager.global_skill_dirs"
 
 VALID_SKILL_MD = """\
 ---
@@ -228,6 +230,70 @@ class SkillManagerRootsTest(unittest.TestCase):
 
             assert len(mgr.roots()) == 1
             assert mgr.collisions() == []
+
+    def test_global_roots_are_scanned_last_when_included(self):
+        with (
+            tempfile.TemporaryDirectory() as primary,
+            tempfile.TemporaryDirectory() as external,
+            tempfile.TemporaryDirectory() as shared,
+        ):
+            _create_skill_dir(primary, "minimal", MINIMAL_SKILL_MD)
+            _create_skill_dir(external, "listed", _named_skill("listed"))
+            for name in ("minimal", "listed", "shared"):
+                _create_skill_dir(shared, name, _named_skill(name))
+
+            with patch(GLOBAL_DIRS, return_value=[shared, f"{shared}/missing"]):
+                included = SkillManager(primary, [external], include_global=True)
+                excluded = SkillManager(primary, [external])
+
+            sources = {entry.name: entry.source for entry in included.list_skills()}
+            assert sources == {
+                "minimal": "skills",
+                "listed": "external",
+                "shared": "global-agents",
+            }
+            assert {c.name for c in included.collisions()} == {"minimal", "listed"}
+            assert excluded.get_skill("shared") is None
+
+    def test_a_listed_global_root_keeps_its_place(self):
+        with (
+            tempfile.TemporaryDirectory() as primary,
+            tempfile.TemporaryDirectory() as shared,
+        ):
+            _create_skill_dir(shared, "shared", _named_skill("shared"))
+
+            with patch(GLOBAL_DIRS, return_value=[shared]):
+                mgr = SkillManager(primary, [shared], include_global=True)
+
+            assert mgr.get_skill("shared").source == "external"
+            assert mgr.collisions() == []
+
+    @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
+    def test_one_skill_linked_into_two_roots_is_not_a_collision(self):
+        with (
+            tempfile.TemporaryDirectory() as primary,
+            tempfile.TemporaryDirectory() as shared,
+            tempfile.TemporaryDirectory() as linked,
+        ):
+            _create_skill_dir(shared, "shared", _named_skill("shared"))
+            os.symlink(os.path.join(shared, "shared"), os.path.join(linked, "shared"))
+
+            with patch(GLOBAL_DIRS, return_value=[shared, linked]):
+                mgr = SkillManager(primary, include_global=True)
+
+            assert mgr.get_skill("shared") is not None
+            assert mgr.collisions() == []
+
+    def test_global_dirs_never_follow_the_launch_directory(self):
+        defaults = ["~/.agents/skills", "~/.config/agents/skills"]
+        with tempfile.TemporaryDirectory() as config_home:
+            for value, expected in (
+                ("", defaults),
+                ("relative", defaults),
+                (config_home, [defaults[0], f"{config_home}/agents/skills"]),
+            ):
+                with patch.dict(os.environ, {"XDG_CONFIG_HOME": value}):
+                    assert global_skill_dirs() == expected
 
     def test_blank_extra_roots_are_ignored(self):
         with tempfile.TemporaryDirectory() as primary:
