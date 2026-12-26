@@ -10,6 +10,7 @@ from textual.widgets import Input, OptionList, Static
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.dialogs import (
     ConfirmDialog,
+    Dialog,
     SelectDialog,
     SelectOption,
     TextPromptDialog,
@@ -329,15 +330,23 @@ class TextPromptDialogTest(unittest.TestCase):
 
 
 class DialogStackTest(unittest.TestCase):
-    def test_replace_and_clear_resolve_every_waiter(self):
-        async def scenario():
+    def test_replace_and_clear_resolve_every_waiter(self) -> None:
+        async def scenario() -> None:
             app = KerkovTui(StatusState(), show_launch_notice=False)
             async with app.run_test(size=(120, 40)) as pilot:
-                first = asyncio.create_task(app.dialogs.open(TextPromptDialog("one")))
-                await pilot.pause()
-                second = asyncio.create_task(app.dialogs.replace(ConfirmDialog("two")))
-                await pilot.pause()
+
+                async def wait_for_dialog(dialog: Dialog[Any]) -> None:
+                    async with asyncio.timeout(5):
+                        while app.dialogs.top is not dialog or not dialog.is_mounted:
+                            await pilot.pause()
+
+                prompt = TextPromptDialog("one")
+                first = asyncio.create_task(app.dialogs.open(prompt))
+                await wait_for_dialog(prompt)
+                replacement = ConfirmDialog("two")
+                second = asyncio.create_task(app.dialogs.replace(replacement))
                 self.assertIsNone(await asyncio.wait_for(first, 5))
+                await wait_for_dialog(replacement)
                 self.assertEqual(app.dialogs.depth, 1)
                 await app.dialogs.clear()
                 self.assertFalse(await asyncio.wait_for(second, 5))
