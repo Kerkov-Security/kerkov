@@ -7,11 +7,16 @@ decides when a turn ends (`continuation.py`) or which calls ask first
 """
 
 from enum import Enum
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from kerkov.core.logging.logger_factory import get_logger
 
+if TYPE_CHECKING:
+    from kerkov.core.engagement.engagement_store import EngagementStore
+
 logger = get_logger("VerbosityManager")
+
+VERBOSITY_SAVE_ERROR = "Could not save verbosity. The current setting is unchanged."
 
 
 class Verbosity(str, Enum):
@@ -64,6 +69,20 @@ class VerbosityManager:
         self._current = verbosity
         logger.info(f"Verbosity switched: {previous.value} -> {self._current.value}")
         return self._current
+
+    def try_set_for_engagement(
+        self, verbosity: Verbosity, store: "EngagementStore"
+    ) -> bool:
+        """Save a change before applying it when a conversation is selected."""
+        if store.engagement_id:
+            try:
+                if not store.update_verbosity(verbosity.value):
+                    return False
+            except OSError as exc:
+                logger.warning("Could not save verbosity (%s)", type(exc).__name__)
+                return False
+        self.set(verbosity)
+        return True
 
     def list_levels(self) -> dict[Verbosity, str]:
         return VERBOSITY_DESCRIPTIONS.copy()
