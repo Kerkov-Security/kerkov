@@ -127,8 +127,10 @@ kerkov › /resume
 kerkov › /resume abc123
 ```
 
-When you exit with `/q`, Kerkov prints the exact resume command for the
-engagement you were in.
+When you exit with `/q`, the CLI and TUI print the resume command on one
+line. If you opened the conversation by path, keep any quotes when you
+copy the command. On Windows, use PowerShell when the hint names it so
+characters such as `$` stay part of the path.
 
 ## Listing
 

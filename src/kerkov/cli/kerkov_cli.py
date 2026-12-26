@@ -5,6 +5,8 @@ Interactive CLI for Kerkov
 """
 
 import asyncio
+import re
+import shlex
 import sys
 import traceback
 from functools import cached_property
@@ -17,6 +19,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.markup import escape
 from rich.panel import Panel
+from rich.text import Text
 
 from kerkov.agents.agent_approval import AgentDenyRules
 from kerkov.agents.agent_session import AgentSession
@@ -1440,14 +1443,29 @@ Type `/help` for commands · `/q` to exit
         engagement_id = self.engagement_store.engagement_id
         if not engagement_id:
             return "No active engagement has been saved yet, so there is no resume command."
-        return f"Resume this session with: uv run kerkov --resume {engagement_id}"
+        shell = ""
+        if sys.platform != "win32":
+            argument = shlex.quote(engagement_id)
+        elif re.fullmatch(r"[A-Za-z0-9_.-]+", engagement_id):
+            argument = engagement_id
+        elif re.search(r"[$`%!\u201c-\u201e]", engagement_id):
+            # PowerShell also recognizes typographic quotes. Double each kind
+            # of apostrophe inside the literal to preserve the original path.
+            shell = " in PowerShell"
+            literal = re.sub(r"(['\u2018-\u201b])", r"\1\1", engagement_id)
+            argument = f"'{literal}'"
+        else:
+            argument = f'"{engagement_id}"'
+        return f"Resume this session{shell} with: uv run kerkov --resume {argument}"
 
     def print_resume_command(self) -> None:
         """Print the resume command after an interactive session exits."""
         if getattr(self, "_resume_command_printed", False):
             return
         self._resume_command_printed = True
-        self.console.print(f"[dim]{self.get_resume_command_message()}[/dim]")
+        self.console.print(
+            Text(self.get_resume_command_message(), style="dim"), soft_wrap=True
+        )
 
     def quit(self) -> None:
         self.print_resume_command()
