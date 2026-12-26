@@ -116,6 +116,7 @@ class WriteToolWorkspaceTest(unittest.TestCase):
             ):
                 result = self._write(target, "replacement")
                 self.assertFalse(result.success)
+                self.assertIn("Cannot preserve owner and group", result.error)
                 self.assertEqual(target.read_bytes(), b"original")
                 self.assertEqual(list(target.parent.iterdir()), [target])
                 chown.side_effect = None

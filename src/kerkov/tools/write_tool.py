@@ -37,7 +37,13 @@ def _overwrite(path: Path, content: str) -> int:
             staged = os.fstat(stream.fileno())
             if current is not None and os.name != "nt":
                 if (staged.st_uid, staged.st_gid) != (current.st_uid, current.st_gid):
-                    os.fchown(stream.fileno(), current.st_uid, current.st_gid)
+                    try:
+                        os.fchown(stream.fileno(), current.st_uid, current.st_gid)
+                    except PermissionError as exc:
+                        raise OSError(
+                            f"Cannot preserve owner and group of {path}. "
+                            "The original file is unchanged."
+                        ) from exc
                 os.fchmod(stream.fileno(), current.st_mode & 0o777)
         os.replace(temporary, path)
     except BaseException:
