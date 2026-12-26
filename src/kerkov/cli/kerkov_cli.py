@@ -1379,7 +1379,7 @@ Type `/help` for commands · `/q` to exit
 
     def _announce_workspace(self, workspace_path: Path) -> None:
         """Say where a new engagement's artifacts go."""
-        self.console.print(f"[dim]Workspace: {workspace_path}[/dim]")
+        self.console.print(f"[dim]Workspace: {escape(str(workspace_path))}[/dim]")
 
     def engagement_workspace(self) -> Optional[Path]:
         """The run workspace, starting the engagement if this is its first turn."""

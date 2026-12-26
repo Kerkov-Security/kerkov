@@ -1,10 +1,13 @@
 """Tests for the CLI's provider-free setup state."""
 
 import asyncio
+import io
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from prompt_toolkit.formatted_text import to_formatted_text
+from rich.console import Console
 
 from kerkov.cli.agent_focus_manager import AgentFocusManager
 from kerkov.cli.kerkov_cli import SETUP_LATER_PROVIDER, KerkovCLI
@@ -29,6 +32,17 @@ def test_command_failure_is_contained_by_interactive_boundary() -> None:
     assert "Command failed (RuntimeError)" in output
     assert "still running" in output
     assert "simulated command bug" not in output
+
+
+def test_first_workspace_announcement_preserves_brackets() -> None:
+    cli = KerkovCLI.__new__(KerkovCLI)
+    output = io.StringIO()
+    cli.console = Console(file=output, width=120)
+    path = Path("notes") / "[drafts]" / "example"
+
+    cli._announce_workspace(path)
+
+    assert output.getvalue().strip() == f"Workspace: {path}"
 
 
 def test_blank_chat_submission_is_a_no_op() -> None:
