@@ -785,6 +785,63 @@ def test_codex_sign_in_ignores_the_working_directory(tmp_path, monkeypatch) -> N
     assert load_config().codex_access_token is None
 
 
+def _load_with_optional_codex_files(directory: Path) -> ConfigManager:
+    environment = {
+        "LLM_PROVIDER": "ollama",
+        "CODEX_STATE_PATH": str(directory / "state.json"),
+        "CODEX_BASE_URL": "https://override.example",
+        USER_SETTINGS_FILE_ENV_VAR: str(directory / "settings.json"),
+    }
+    with (
+        patch.dict(os.environ, environment, clear=True),
+        patch.dict(config_manager._DOTENV_INJECTED, clear=True),
+        patch.object(project_paths, "_find_project_root", return_value=directory),
+    ):
+        return load_config(env_file=str(directory / "missing.env"))
+
+
+def test_unknown_codex_fields_leave_supported_settings_intact(tmp_path: Path) -> None:
+    path = tmp_path / config_manager.DEFAULT_CODEX_CONFIG_PATH
+    path.parent.mkdir(parents=True)
+    contents = json.dumps(
+        {
+            "$schema": "schema.json",
+            "LLM_PROVIDER": "codex",
+            "CODEX_OAUTH_SCOPE": "offline_access",
+            "CODEX_BASE_URL": "https://file.example",
+        }
+    )
+    path.write_text(contents, encoding="utf-8")
+
+    config = _load_with_optional_codex_files(tmp_path)
+
+    assert config.llm_provider == "ollama"
+    assert config.codex_oauth_scope == "offline_access"
+    assert config.codex_base_url == "https://override.example"
+    assert path.read_text(encoding="utf-8") == contents
+
+
+@pytest.mark.parametrize(
+    "filename", [config_manager.DEFAULT_CODEX_CONFIG_PATH, "state.json"]
+)
+def test_unreadable_codex_encoding_does_not_block_other_providers(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, filename: str
+) -> None:
+    path = tmp_path / filename
+    path.parent.mkdir(parents=True, exist_ok=True)
+    contents = b'{"note": "private-invalid-json\xff"}'
+    path.write_bytes(contents)
+
+    config = _load_with_optional_codex_files(tmp_path)
+
+    assert config.llm_provider == "ollama"
+    assert config.codex_base_url == "https://override.example"
+    assert str(path) in caplog.text
+    assert "UTF-8" in caplog.text
+    assert "private-invalid-json" not in caplog.text
+    assert path.read_bytes() == contents
+
+
 def test_codex_static_environment_overrides_are_loaded(tmp_path, monkeypatch) -> None:
     state_path = tmp_path / "state" / "codex-auth.json"
     monkeypatch.chdir(tmp_path)
