@@ -227,14 +227,19 @@ const engagementPanel = new EngagementPanel({
     const button = stream.querySelector('.history-earlier');
     if (!payload) {
       if (button) {
-        button.removeAttribute("aria-disabled");
         button.textContent = "Retry earlier messages";
+        syncHistoryButton();
       }
       return;
     }
     renderSavedHistory(payload, true);
   },
 });
+
+function syncHistoryButton() {
+  const earlier = stream.querySelector(".history-earlier");
+  earlier?.setAttribute("aria-disabled", String(!engagementPanel.canLoadEarlier));
+}
 
 function renderSavedHistory(payload, prepend = false) {
   const previousHeight = stream.scrollHeight;
@@ -283,13 +288,13 @@ function renderSavedHistory(payload, prepend = false) {
     earlier.className = 'history-earlier';
     earlier.textContent = 'Load earlier messages';
     earlier.addEventListener('click', () => {
-      if (earlier.getAttribute("aria-disabled") === "true") return;
       if (engagementPanel.loadEarlier(payload.before)) {
-        earlier.setAttribute("aria-disabled", "true");
         earlier.textContent = 'Loading earlier messages…';
+        syncHistoryButton();
       }
     });
     stream.prepend(earlier);
+    syncHistoryButton();
   }
   if (prepend) stream.scrollTop = previousTop + stream.scrollHeight - previousHeight;
   else scrollToLatest();
@@ -839,6 +844,7 @@ function syncControls() {
   mcpPanel.setConnected(connected);
   engagementPanel.setState({ connected, blocked: busy || inventoryPanel.saving || providerPanel.switching || providerPanel.saving ||
     Array.from(agentsPanel.agents.values()).some((agent) => agentsPanel.isActive(agent)) });
+  syncHistoryButton();
   providerPanel.setState({ connected, busy: busy || engagementPanel.switching, saving: inventoryPanel.saving,
     activeAgents: Array.from(agentsPanel.agents.values()).some((agent) => agentsPanel.isActive(agent)) });
   inventoryPanel.setState({ connected, busy: busy || providerPanel.switching || providerPanel.saving || engagementPanel.switching });

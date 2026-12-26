@@ -320,6 +320,47 @@ def test_earlier_messages_keep_keyboard_focus_through_retry_and_last_page(
     assert [req["before"] for req in sent(page, "engagement.history")] == [4, 4, 2]
 
 
+def test_earlier_messages_reflect_busy_and_disconnected_states(dashboard: Page) -> None:
+    page = dashboard
+    select(page)
+    page.locator("#engagement-resume").click()
+    resumed(page, before=4)
+    earlier = page.locator(".history-earlier")
+    field = page.locator("#message-input")
+    field.fill("A follow-up question")
+    field.press("Enter")
+    message_id = last_request(page, "user.message")["message_id"]
+    expect(earlier).to_be_disabled()
+    earlier.focus()
+    page.keyboard.press("Enter")
+    assert sent(page, "engagement.history") == []
+    emit(page, "user.message.complete", {"message_id": message_id})
+    expect(earlier).to_be_enabled()
+    earlier.click()
+    assert len(sent(page, "engagement.history")) == 1
+    page.evaluate("window.testSocket.close()")
+    expect(earlier).to_be_disabled()
+
+
+def test_earlier_messages_do_not_unlock_while_another_page_is_loading(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    select(page)
+    page.locator("#engagement-resume").click()
+    resumed(page, before=4)
+    earlier = page.locator(".history-earlier")
+    earlier.click()
+    field = page.locator("#message-input")
+    field.fill("A follow-up question")
+    field.press("Enter")
+    message_id = last_request(page, "user.message")["message_id"]
+    emit(page, "user.message.complete", {"message_id": message_id})
+    expect(earlier).to_be_disabled()
+    _earlier_page(page, before=2)
+    expect(earlier).to_be_enabled()
+
+
 def test_earlier_messages_do_not_move_focus_from_a_new_draft(dashboard: Page) -> None:
     page = dashboard
     select(page)

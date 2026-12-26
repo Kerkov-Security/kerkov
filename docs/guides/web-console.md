@@ -425,7 +425,9 @@ the browser.
 
 Recent messages appear first. **Load earlier messages** appears only when
 the saved transcript has older messages to display. It reads from the copy
-opened when you resumed the conversation. Saved tool results appear as collapsed
+opened when you resumed the conversation. The button is unavailable while
+the console is busy, disconnected or already loading a page.
+Saved tool results appear as collapsed
 activity entries (**Tool finished**, **Tool failed** or **Tool not completed**),
 as they did during the live turn; expand one to read the saved result. Long individual messages have explicitly
 clipped previews, while full messages and provider replay data remain in the

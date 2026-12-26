@@ -94,8 +94,12 @@ class EngagementPanel {
     if (!this.mutationId) this.finishSwitch();
   }
 
+  get canLoadEarlier() {
+    return this.connected && !this.switching && !this.blocked && !this.pending.has(this.historyRequest);
+  }
+
   loadEarlier(before) {
-    if (!this.connected || this.switching || this.blocked) return false;
+    if (!this.canLoadEarlier) return false;
     this.historyRequest = this.request('history', { before });
     return Boolean(this.historyRequest);
   }
