@@ -370,6 +370,43 @@ named `resources` always maps to the same hashed name. Like tools, the resource
 tool is a plain or a trusted class chosen at connect, so an agent profile's
 `mcp__<server>__*` grant covers it only for a trusted server.
 
+## The local browser
+
+The operator-facing page is [Local browser](../reference/tools/local-browser.md).
+`core/browser/local_browser.py` connects the operator's own Chrome or Edge by
+running a pinned Playwright MCP server over the same `McpConnection`. It is not
+an `mcp.json` entry and does not appear in `/mcp`, so a config reload cannot
+drop or change it.
+
+- **Connecting.** The server starts without a browser and opens the extension's
+  approval page on its first tool call. `connect()` therefore lists the tabs and
+  reports success only once that call returns. A refusal, a timeout or a
+  cancelled wait stops the server. Only one attempt runs at a time, and
+  `disconnect()` ends one that is still waiting.
+- **Process.** `npx` obeys an `.npmrc` and a `node_modules` in its working
+  directory, so the server runs in `~/.kerkov/local-browser` through
+  `ResolvedServer.cwd`, and `npx` itself is never taken from the working
+  directory. The SDK's minimal environment is extended only with the variables
+  needed to find a browser and open a page in it. The extension's
+  approval-bypass token is not passed on.
+- **Tools.** `tools/browser/local_browser_tool.py` offers eight of the server's
+  tools and withholds arguments that would let a saved approval do more than its
+  name says: `filename` writes files, `submit` and `slowly` can press Enter, and
+  a new tab's `url` would skip the per-site navigation approval. Element
+  references change on every page, so a saved click or typing rule covers the
+  whole tool. Navigation refuses loopback addresses: Kerkov's own web console may
+  be open in the same browser, where the assistant could approve its own calls.
+  Percent-encoded and Unicode spellings of those addresses are refused too, and so
+  is any URL with a backslash in its host.
+  Saved navigation rules ignore the case of the host. They never cover a URL that
+  carries a sign-in.
+- **Page content.** `--no-webmcp` stops a page registering tools of its own, and
+  `--snapshot-mode none` stops the server writing a snapshot file after each
+  action.
+- **Scope.** The tools join the main assistant's list only, never the pool
+  agents draw from. While connected, a short guidance prompt is sent as a
+  transient message, so it stays out of the transcript and the cached prefix.
+
 ## Schemas
 
 An MCP tool's `inputSchema` is arbitrary JSON Schema, not a Pydantic model. The

@@ -27,6 +27,7 @@ from kerkov.core.session.modes import BLUE_MODE, PURPLE_MODE, ModeType
 from kerkov.core.session.verbosity_manager import Verbosity
 from kerkov.core.session.verbosity_prompts import VERBOSITY_MARKER
 from kerkov.models.basic_models import Message, TokenUsage
+from tests.tools.browser.local_browser_tool_test import _tools as _local_browser_tools
 
 
 def _create_engagement(messages, **overrides):
@@ -426,6 +427,22 @@ class RestoreChecksTheContextWindowTest(_RestoreFixture):
             with self.subTest(continuation=continuation, **kwargs):
                 with self.assertRaises(EngagementRestoreError):
                     self._near_limit_resume(continuation, **kwargs)
+
+    def test_the_check_leaves_out_the_browser_a_resume_disconnects(self):
+        cli = self._create_sized_cli(_create_mock_provider(max_context=3_300))
+        cli.continuation_manager.set(Continuation.STEP)
+        browser_tools = list(_local_browser_tools().values())
+        cli.tools = list(browser_tools)
+        self._save(_create_engagement([Message(role="user", content="x" * 6_000)]))
+
+        with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
+            self.assertIsNotNone(asyncio.run(cli.restore_engagement("abc123")))
+
+            self._save(_create_engagement([Message(role="user", content="x" * 9_000)]))
+            with self.assertRaises(EngagementRestoreError):
+                asyncio.run(cli.restore_engagement("abc123"))
+        # Only a completed switch disconnects the browser.
+        self.assertEqual(cli.tools, browser_tools)
 
     def test_the_check_measures_the_prompt_resuming_will_send(self):
         """A transcript switched to Blue still records its Purple system prompt."""

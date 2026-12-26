@@ -23,6 +23,8 @@ from kerkov.agents.report_format import (
 )
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.agents_message import AgentReportWakeMessage
+from kerkov.cli.messages.resume_message import ResumeMessage
+from kerkov.core.browser.local_browser import LocalBrowser
 from kerkov.core.session.continuation import ContinuationManager
 from kerkov.core.session.kernel import SessionKernel
 from kerkov.core.session.reasoning_effort_manager import ReasoningEffortManager
@@ -83,6 +85,7 @@ def _create_mock_cli() -> KerkovCLI:
     )
     cli.tools = []
     cli.mcp = None
+    cli.local_browser = LocalBrowser()
     cli._mcp_elicitor = None
     cli.tool_approval_helper = MagicMock()
     cli.approval_mode_manager = MagicMock()
@@ -147,6 +150,45 @@ class ConversationSwitchTest(unittest.TestCase):
         asyncio.run(cli.settle_agents_for_conversation_switch())
 
         self.assertEqual(order, ["agents", "tools"])
+
+    def test_a_failed_browser_shutdown_leaves_no_report_for_the_resumed_chat(self):
+        async def scenario() -> KerkovCLI:
+            cli = _create_mock_cli()
+            cli.agent_attach = MagicMock()
+            cli.labs = SimpleNamespace(
+                connections=MagicMock(
+                    close=AsyncMock(), prompts=MagicMock(return_value=[])
+                )
+            )
+            cli.local_browser = MagicMock(
+                disconnect=AsyncMock(side_effect=OSError("close failed")),
+                tools=MagicMock(return_value=[]),
+                prompts=MagicMock(return_value=[]),
+                lost_tools=MagicMock(return_value=False),
+            )
+            cli._master_tools = []
+            cli.restore_engagement = AsyncMock(
+                return_value=SimpleNamespace(messages=[])
+            )
+            [agent] = cli.agent_supervisor.spawn([_spec()], parent_depth=0)
+            await agent.task_handle
+            assert cli.agent_supervisor.has_undelivered_reports()
+
+            await ResumeMessage("other").execute(cli)
+            await cli.get_response("continue")
+            return cli
+
+        with patch(
+            "kerkov.cli.messages.resume_message.show_agent_run_if_agent",
+            return_value=False,
+        ):
+            cli = asyncio.run(scenario())
+
+        cli.labs.connections.close.assert_awaited_once()
+        self.assertEqual([m.content for m in cli.conversation_history], ["continue"])
+        printed = " ".join(str(call) for call in cli.console.print.call_args_list)
+        self.assertIn("did not shut down cleanly", printed)
+        self.assertIn("Resumed engagement", printed)
 
 
 class ReportDeliveryTest(unittest.TestCase):

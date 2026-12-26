@@ -68,6 +68,10 @@ class BaseTool(ABC):
         """Returns the type of a given tool's ToolParams implementation."""
         pass
 
+    def omitted_params(self) -> Dict[str, Any]:
+        """What approval rules compare for omitted options the params class lacks."""
+        return {}
+
     async def execute(
         self, dict_params: Dict[str, Any], *, call_id: Optional[str] = None
     ) -> ToolResult:

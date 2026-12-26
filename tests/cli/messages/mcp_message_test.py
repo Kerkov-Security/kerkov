@@ -13,6 +13,7 @@ from rich.console import Console
 from kerkov.cli.input_parser import InputParser
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.mcp_message import McpMessage
+from kerkov.core.browser.local_browser import LocalBrowser
 from kerkov.core.credentials import (
     CredentialInput,
     CredentialManager,
@@ -333,6 +334,7 @@ def test_register_swaps_mcp_tools_in_both_pools(tmp_path: Path) -> None:
     cli._master_tools = [builtin, tool("mcp__s__old")]
     pool = cli._master_tools
     cli.mcp = SimpleNamespace(tools=lambda: [tool("mcp__s__new")])
+    cli.local_browser = LocalBrowser()
 
     cli.register_mcp_tools()
 

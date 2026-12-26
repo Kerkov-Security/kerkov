@@ -169,6 +169,8 @@ Close up:
 
 ## Related
 
+- [Local browser](local-browser.md) — acts in the Chrome or Edge you already have
+  open, with your sign-ins. Keep using `browser` for targets.
 - [`read_url`](web-search.md#read_url) — far cheaper for a page whose content is
   in the HTML. Reach for `browser` when it is not.
 - [`http`](http.md) — once `browser` has shown you the request, replaying it with

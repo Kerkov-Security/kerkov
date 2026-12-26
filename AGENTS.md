@@ -171,6 +171,7 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   `prompts_every_call` (never given to agents) unless `trusted`. One
   `McpManager` per CLI/web socket: switches cancel calls, quit/disconnect
   closes it. See `docs/concepts/mcp-client.md`.
+- `/browser` tools: main assistant only, never one-shot runs.
 - Keep tool adapters thin: CVE intelligence belongs in `core/intel/`, search in
   `core/websearch/`, and ZAP integration behind the vendor-neutral
   `core/proxy/adapter.py`. Preserve process ownership and cancellation cleanup.

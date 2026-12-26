@@ -35,6 +35,7 @@ class Intent(Enum):
     ZAP = "zap"
     SEARXNG = "searxng"
     MCP = "mcp"
+    BROWSER = "browser"
     LAB = "lab"
     VULNHUB = "vulnhub"
     WORKFLOW = "workflow"
