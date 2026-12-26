@@ -950,6 +950,35 @@ class EngagementTitleTest(unittest.TestCase):
 
         self.assertEqual(self.store.summary, "")
 
+    def test_automatic_title_skips_blank_text_before_clipping_and_survives_rewrite(
+        self,
+    ) -> None:
+        history = [
+            Message(role="user", content=""),
+            Message(role="user", content=" \t\n"),
+            Message(role="user", content="hidden notes", context_only=True),
+            Message(role="user", content=" " * 90 + "Status\r\n notes\tfor Friday"),
+        ]
+        for message in history:
+            self.store.append_message(message)
+        self.assertEqual(self._listed_title(), "Status notes for Friday")
+        self._run_session(history, [LLMResponse(content="OK", model="test")])
+        self.assertEqual(self.store.summary, "Status notes for Friday")
+        self.store.override_engagement_messages(
+            [Message(role="assistant", content="OK")]
+        )
+        self.assertEqual(self._listed_title(), "Status notes for Friday")
+
+    def test_a_blank_legacy_title_can_be_replaced_on_resume(self) -> None:
+        self.store.update_summary("   ")
+        self.store.load_engagement(self.eid)
+        history = [
+            Message(role="user", content=" \n\t "),
+            Message(role="user", content="a" * 90),
+        ]
+        self._run_session(history, [LLMResponse(content="OK", model="test")])
+        self.assertEqual(self.store.summary, "a" * 80)
+
     def test_compaction_keeps_the_first_prompt_as_the_title(self):
         compactor = _over_threshold_compactor()
         usage = TokenUsage(prompt_tokens=800, completion_tokens=10, total_tokens=810)

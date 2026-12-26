@@ -1302,6 +1302,24 @@ class ListingCacheTest(unittest.TestCase):
         assert self._list_counting_scans() == (original, 1)
         assert self._list_counting_scans() == (original, 0)
 
+    def test_blank_saved_title_and_old_index_cannot_hide_search_results(self) -> None:
+        latest = self.ids[-1]
+        self.store.update_summary(" \t ")
+        path = self.store_dir / f"{latest}.jsonl"
+        original = path.read_bytes()
+        self._list_counting_scans()
+        cache = self.store_dir / "index" / f"{latest}.json"
+        entry = json.loads(cache.read_bytes())
+        entry.update(version=5, summary=" \t ")
+        cache.write_text(json.dumps(entry), encoding="utf-8")
+
+        infos, scans = self._list_counting_scans()
+        assert infos[latest].summary == "third"
+        assert scans == 1
+        assert self.store.list_engagements(None, query="third") == [infos[latest]]
+        assert self._list_counting_scans() == (infos, 0)
+        assert path.read_bytes() == original
+
     def test_restored_backup_with_matching_size_and_mtime_is_rescanned(self) -> None:
         self._list_counting_scans()
         path = self.store_dir / f"{self.ids[0]}.jsonl"
