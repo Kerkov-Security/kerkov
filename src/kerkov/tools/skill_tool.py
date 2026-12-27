@@ -89,6 +89,12 @@ class SkillTool(BaseTool):
         tool._skill_manager = skill_manager
         return tool
 
+    def with_tool_names(self, tool_names: Callable[[], Collection[str]]) -> "SkillTool":
+        """This tool for a caller that holds other tools than its owner."""
+        tool = copy.copy(self)
+        tool._tool_names = tool_names
+        return tool
+
     def _registered_tools(self) -> Optional[Collection[str]]:
         return self._tool_names() if self._tool_names is not None else None
 

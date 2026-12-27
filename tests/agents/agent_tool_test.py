@@ -21,6 +21,7 @@ from kerkov.agents.agent_tool import (
 )
 from kerkov.agents.models import tool_grant_matches
 from kerkov.agents.report_tool import REPORT_TOOL_NAME
+from kerkov.context.skills.skill_manager import SkillManager
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.credentials import CredentialManager, MemorySecretStore
@@ -37,6 +38,7 @@ from kerkov.tools.base_tool import (
     ToolResult,
 )
 from kerkov.tools.recall_tool import RecallTool
+from kerkov.tools.skill_tool import SkillTool, SkillToolParams
 from kerkov.tools.web_search_tool import WebSearchTool
 
 
@@ -567,6 +569,48 @@ class ReviewGateWiringTest(unittest.TestCase):
         nested = [t for t in runner.tools if t.name == SPAWN_TOOL_NAME][0]
 
         self.assertIs(nested._deny_rules, deny_rules)
+
+
+class SkillCompatibilityTest(unittest.TestCase):
+    """Skills are checked against the tools of whoever looks them up."""
+
+    def test_an_agent_is_told_about_tools_only_the_master_has(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "web").mkdir()
+            (Path(tmp) / "web" / "SKILL.md").write_text(
+                "---\nname: web\ndescription: d\nallowed-tools: read http\n---\n\nBody.\n",
+                encoding="utf-8",
+            )
+            manager = SkillManager(skills_dir=tmp)
+        master_tools: List[BaseTool] = [_NoopTool("read"), _NoopTool("http")]
+        master_skill = SkillTool(
+            manager, tool_names=lambda: {tool.name for tool in master_tools}
+        )
+        master_tools.append(master_skill)
+        master, _ = _make_tool(provider=MagicMock(), master_tools=master_tools)
+
+        def build(delegate: SpawnAgentTool, profile: str, depth: int):
+            return delegate._build_runner(
+                AgentTaskSpec(agent_type=profile, instruction="t"),
+                target_depth=depth,
+                provider=MagicMock(),
+                session=AgentSession(
+                    id="a0", agent_run_id="run", profile=profile, task="t"
+                ),
+                workspace=None,
+            )
+
+        def missing(tools: List[BaseTool]) -> bool:
+            (skill,) = [tool for tool in tools if isinstance(tool, SkillTool)]
+            loaded = _run(skill.run(SkillToolParams(action="load", skill_id="web")))
+            return "Tools Kerkov does not have: http" in loaded.output
+
+        recon = build(master, "recon", 1)
+        (nested,) = [t for t in recon.tools if isinstance(t, SpawnAgentTool)]
+        self.assertFalse(missing(recon.tools))
+        self.assertTrue(missing(build(master, "analysis", 1).tools))
+        self.assertTrue(missing(build(nested, "analysis", 2).tools))
+        self.assertFalse(missing(master_tools))
 
 
 class NestedDelegationTest(unittest.TestCase):
