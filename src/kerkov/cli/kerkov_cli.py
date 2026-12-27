@@ -53,6 +53,7 @@ from kerkov.cli.provider_setup_extension import (
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
 from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.history_fit import measure_history_fit, saved_history_fits
+from kerkov.context.skills.models import SkillReload
 from kerkov.core.browser.local_browser import LocalBrowser
 from kerkov.core.browser.local_browser_command import BROWSER_DISCONNECTED, BROWSER_LOST
 from kerkov.core.config_manager import get_config
@@ -101,6 +102,7 @@ from kerkov.core.session.system_prompt import (
     mode_switch_save_failure,
     record_mode_switch,
     sync_mode_prompt,
+    sync_skill_catalog,
 )
 from kerkov.core.session.verbosity_manager import Verbosity
 from kerkov.core.session.verbosity_prompts import (
@@ -126,7 +128,7 @@ from kerkov.tools.http_profile_loader import load_http_profiles
 from kerkov.tools.ledger_tool import LedgerTool
 from kerkov.tools.mcp.mcp_tool import McpServerTool
 from kerkov.tools.recall_tool import RecallTool
-from kerkov.tools.skill_tool import SkillTool
+from kerkov.tools.skill_tool import SkillTool, use_catalog
 from kerkov.tools.tool_suite import ToolSuite, disabled_tools
 
 console = Console()
@@ -340,6 +342,24 @@ class KerkovCLI(ProviderSetupExtension):
             tools[:] = [
                 tool for tool in tools if tool.name != "web_search"
             ] + search_tools
+
+    async def reload_skills(self) -> SkillReload:
+        """Rescan the skill directories for this conversation and future agents."""
+        self.skill_manager, report = await asyncio.to_thread(
+            self.skill_manager.reloaded
+        )
+        self.state.skill_manager = self.skill_manager
+        for tools in (self.tools, self._master_tools):
+            use_catalog(tools, self.skill_manager)
+        report.prompt_updated = sync_skill_catalog(
+            self.conversation_history,
+            self.mode_manager.current_mode,
+            {tool.name for tool in self.tools},
+            self.skill_manager.get_catalog_summary(),
+            self.agent_manager.get_index_summary(disabled_tools(self.tools)),
+            self.verbosity_manager.current,
+        )
+        return report
 
     def warn_ignored_env_settings(self) -> None:
         """Name the settings a working-directory `.env` was not allowed to set."""

@@ -75,6 +75,39 @@ class SkillCollision(BaseModel):
         )
 
 
+class SkillReload(BaseModel):
+    """What changed between two scans of the same skill directories."""
+
+    added: list[str] = []
+    changed: list[str] = []
+    removed: list[str] = []
+    shadowed: list[SkillCollision] = []
+    problems: list[str] = []
+    prompt_updated: bool = False
+
+    def lines(self) -> list[str]:
+        """The report as plain text, one fact per line."""
+        lines = [
+            f"{label}: {', '.join(names)}"
+            for label, names in (
+                ("Added", self.added),
+                ("Changed", self.changed),
+                ("Removed", self.removed),
+            )
+            if names
+        ]
+        lines += [f"Shadowed: {collision.describe()}" for collision in self.shadowed]
+        if not lines:
+            lines.append("No skills changed.")
+        lines += [f"Problem: {problem}" for problem in self.problems]
+        if self.prompt_updated:
+            lines.append(
+                "The skill catalog in the system prompt changed; the next request "
+                "rebuilds the provider's prompt cache."
+            )
+        return lines
+
+
 class SkillEntry(BaseModel):
     """A parsed skill from a SKILL.md file."""
 

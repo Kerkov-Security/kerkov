@@ -107,8 +107,9 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   for readable page text, or `HTTPTool` for raw responses and API requests.
   `/searxng setup` (`core/websearch/searxng_runtime.py`) provisions keyless
   SearXNG, including the `search.formats: json` entry a stock instance omits
-  (without it every request gets 403). Setup/start/stop reload search tools for
-  the CLI and future agents; running agents keep theirs.
+  (without it every request gets 403). Search setup and `/skill reload` update
+  the session and future agents; running agents keep theirs. A reload that finds
+  no catalog change must leave the system prompt unchanged.
 - CLI and web add `SkillTool`, `SpawnAgentTool` (`delegate`) and `AgentWaitTool`
   (`agent_wait`). With `KB_ENABLED`, both register `RecallTool` and `LedgerTool`
   outside `ToolSuite` to bind the live engagement through late-bound getters.

@@ -350,16 +350,23 @@ COMMAND_SPECS: List[CommandSpec] = [
         intent=Intent.SKILL,
         help=HelpEntry(
             category="Skills",
-            summary="List skills, search them, or load one with optional input.",
-            syntax=["/skill", "/skill search <query>", "/skill <name> [args]"],
+            summary="List, search or reload skills, or load one with optional input.",
+            syntax=[
+                "/skill",
+                "/skill search <query>",
+                "/skill reload",
+                "/skill <name> [args]",
+            ],
             details=(
                 "With no argument, lists available skills. 'search <query>' filters "
-                "by keyword. '<name> [args]' loads a skill, optionally passing input "
+                "by keyword. 'reload' picks up added, edited and removed skills "
+                "without a restart. '<name> [args]' loads a skill, optionally passing input "
                 "to it."
             ),
             examples=[
                 "/skill",
                 "/skill search sqli",
+                "/skill reload",
                 "/skill localhost-scan 10.0.0.1",
             ],
         ),

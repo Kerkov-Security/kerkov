@@ -1,16 +1,61 @@
-"""Live search registration must preserve session state and agent tool pools."""
+"""Live search and skill reloads must preserve session state and agent tool pools."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from kerkov.agents.agent_tool import SpawnAgentTool
 from kerkov.agents.agent_wait_tool import AgentWaitTool
+from kerkov.cli.input_parser import InputParser
 from kerkov.cli.kerkov_cli import KerkovCLI
+from kerkov.context.skills.skill_manager import SkillManager
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.credentials import CredentialManager, MemorySecretStore
+from kerkov.core.session.mode_manager import ModeManager
+from kerkov.core.session.verbosity_manager import VerbosityManager
 from kerkov.core.websearch.searxng_backend import SearxngBackend
+from kerkov.tools.read_tool import ReadTool
+from kerkov.tools.skill_tool import SkillTool, SkillToolParams
 from kerkov.tools.tool_suite import ToolSuite
+
+
+def test_skill_reload_updates_the_pool_and_leaves_running_agents(tmp_path) -> None:
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    manager = SkillManager(skills_dir=str(skills))
+    cli = KerkovCLI.__new__(KerkovCLI)
+    cli.state = MagicMock()
+    cli.skill_manager = manager
+    cli.mode_manager = ModeManager()
+    cli.verbosity_manager = VerbosityManager()
+    cli.agent_manager = MagicMock()
+    cli.agent_manager.get_index_summary.return_value = ""
+    cli.conversation_history = []
+    cli.tools = [ReadTool(), SkillTool(manager)]
+    cli._master_tools = list(cli.tools)
+    pool_ref = cli._master_tools
+    running_agent_tools = list(pool_ref)
+
+    (skills / "added").mkdir()
+    (skills / "added" / "SKILL.md").write_text(
+        "---\nname: added\ndescription: New\n---\n\nBody.\n", encoding="utf-8"
+    )
+    message = InputParser.parse_for_message_type("/skill reload")
+    cli.console = MagicMock()
+    asyncio.run(message.execute(cli))
+
+    printed = [
+        str(call.args[0]) for call in cli.console.print.call_args_list if call.args
+    ]
+    assert printed == ["Added: added"]
+    assert cli.state.skill_manager is cli.skill_manager
+    assert cli._master_tools is pool_ref
+    assert [tool.name for tool in pool_ref] == ["read", "skill_lookup"]
+    load = SkillToolParams(action="load", skill_id="added")
+    assert asyncio.run(cli.tools[1].run(load)).success
+    assert asyncio.run(pool_ref[1].run(load)).success
+    assert not asyncio.run(running_agent_tools[1].run(load)).success
 
 
 @pytest.mark.parametrize(

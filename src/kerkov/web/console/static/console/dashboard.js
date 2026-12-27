@@ -1208,7 +1208,7 @@ function handleSocketEvent(data) {
     return;
   }
 
-  if (data.type === "local_browser.result") {
+  if (data.type === "local_browser.result" || data.type === "skill.result") {
     if (answersTypedCommand(payload)) {
       appendCommandReply(payload.title, { body: payload.detail || "", failed: payload.failed === true });
     }
