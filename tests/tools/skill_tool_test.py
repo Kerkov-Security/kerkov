@@ -4,8 +4,10 @@ import asyncio
 import os
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, patch
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from kerkov.context.skills.models import EligibilityResult
 from kerkov.context.skills.skill_manager import SkillManager
 from kerkov.core.credentials import (
     CredentialInput,
@@ -13,7 +15,19 @@ from kerkov.core.credentials import (
     MemorySecretStore,
     credential_spec_for_env_var,
 )
-from kerkov.tools.skill_tool import SkillTool, SkillToolParams
+from kerkov.tools.skill_tool import SKILL_PAGE_CHARS, SkillTool, SkillToolParams
+
+LONG_SKILL_MD = (
+    """\
+---
+name: long-skill
+description: "Longer than one page"
+---
+
+"""
+    + "".join(f"{n}. Étape {n} — vérifier 🔍 le résultat.\n" for n in range(1, 1200))
+    + "Final step: confirm."
+)
 
 VALID_SKILL_MD = """\
 ---
@@ -283,6 +297,96 @@ class SkillToolLoadTest(unittest.TestCase):
 
         assert result.success is False
         assert "/auth set HTB_API_TOKEN" in (result.error or "")
+
+
+# ---------------------------------------------------------------------------
+# Long skills
+# ---------------------------------------------------------------------------
+def _read_all_pages(tool: SkillTool) -> tuple[str, list]:
+    """Follow every continuation the way a model does; return the rejoined body."""
+    offset, body, pages = 0, "", []
+    while offset is not None:
+        result = asyncio.run(
+            tool.execute({"action": "load", "skill_id": "long-skill", "offset": offset})
+        )
+        assert result.success, result.error
+        pages.append(result)
+        text = result.output.split("against this directory.\n\n", 1)[1]
+        if offset:
+            text = text.split(f"Continued from offset {offset}.\n\n", 1)[1]
+        body += text.split("\n\n[Skill incomplete:", 1)[0]
+        offset = (result.metadata or {}).get("next_offset")
+    return body, pages
+
+
+class SkillToolPagingTest(unittest.TestCase):
+
+    def setUp(self):
+        self.tool = _build_tool_with_skills(("long", LONG_SKILL_MD))
+        self.body = self.tool._skill_manager.load_skill("long-skill")
+
+    def test_the_pages_join_into_the_whole_skill(self):
+        body, pages = _read_all_pages(self.tool)
+
+        self.assertGreater(len(pages), 2)
+        self.assertEqual(body, self.body)
+        self.assertTrue(all("# Skill: long-skill" in p.output for p in pages))
+        self.assertTrue(all(len(p.output) < SKILL_PAGE_CHARS + 1_000 for p in pages))
+
+    def test_an_unfinished_page_says_so_and_how_to_continue(self):
+        _, pages = _read_all_pages(self.tool)
+
+        for page in pages[:-1]:
+            next_offset = page.metadata["next_offset"]
+            self.assertIn(f"offset={next_offset})", page.output)
+            self.assertEqual(self.body[next_offset - 1], "\n")
+        self.assertNotIn("Skill incomplete", pages[-1].output)
+
+    def test_offsets_are_stable_after_an_interrupted_load(self):
+        _, pages = _read_all_pages(self.tool)
+        fresh = SkillTool(self.tool._skill_manager)
+        params = {
+            "action": "load",
+            "skill_id": "long-skill",
+            "offset": pages[0].metadata["next_offset"],
+        }
+
+        self.assertEqual(asyncio.run(fresh.execute(params)).output, pages[1].output)
+
+    def test_a_single_long_line_still_advances(self):
+        text = "---\nname: long-skill\ndescription: d\n---\n" + "é" * 40_000
+        body, pages = _read_all_pages(_build_tool_with_skills(("long", text)))
+
+        self.assertEqual(body, "é" * 40_000)
+        self.assertEqual(len(pages), 3)
+
+    def test_offsets_outside_the_skill_are_refused(self):
+        for offset in (-1, len(self.body), 10**9):
+            with self.subTest(offset=offset):
+                result = asyncio.run(
+                    self.tool.execute(
+                        {"action": "load", "skill_id": "long-skill", "offset": offset}
+                    )
+                )
+                self.assertFalse(result.success)
+                self.assertIn("offset", result.error)
+
+    def test_every_bundled_skill_loads_in_one_page(self):
+        root = Path(__file__).resolve().parents[2] / "skills"
+        manager = SkillManager(skills_dir=str(root))
+        manager.check_eligibility = lambda entry: EligibilityResult(eligible=True)
+        manager.load_skill = lambda name: manager.get_skill(name).content
+        credentials = MagicMock()
+        credentials.ensure_environment_credentials = AsyncMock(
+            return_value=MagicMock(ready=True)
+        )
+        tool = SkillTool(manager, credentials=credentials)
+
+        self.assertTrue(manager.list_skills())
+        for entry in manager.list_skills():
+            with self.subTest(skill=entry.name):
+                result = asyncio.run(tool._handle_load(entry.name))
+                self.assertTrue(result.output.endswith(entry.content))
 
 
 # ---------------------------------------------------------------------------

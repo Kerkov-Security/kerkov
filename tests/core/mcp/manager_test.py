@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -16,6 +17,8 @@ from kerkov.core.credentials import (
     credential_spec_for_env_var,
 )
 from kerkov.core.mcp.manager import McpManager
+from kerkov.tools.load_tools_tool import LoadToolsTool
+from kerkov.tools.tool_groups import visible_tools
 
 _SCHEMA = {
     "type": "object",
@@ -583,3 +586,29 @@ def test_the_sdk_is_imported_off_the_event_loop_before_connecting(
     imported_on, connected = events
     assert connected == "on"
     assert imported_on != threading.get_ident()
+
+
+def test_a_loaded_tool_still_calls_its_server_and_leaves_with_it(
+    tmp_path: Path,
+) -> None:
+    client = _FakeClient([_tool("scan"), _tool("status"), _tool("stop")])
+    manager = _manager(tmp_path, {"lab": {"command": "x"}}, {"lab": client})
+    tools: List[Any] = []
+    loader = LoadToolsTool(lambda: tools, MagicMock(), mcp_schema_limit=1)
+
+    def shown() -> Dict[str, Any]:
+        tools[:] = [*manager.tools(), loader]
+        return {t.name: t for t in visible_tools(tools, ("mcp__lab__scan",))}
+
+    async def scenario():
+        await manager.start(set())
+        visible = shown()
+        result = await visible["mcp__lab__scan"].execute({"host": "h1"})
+        await manager.disconnect("lab")
+        return visible, result, shown()
+
+    visible, result, after = asyncio.run(scenario())
+    assert list(visible) == ["load_tools", "mcp__lab__scan"]
+    assert result.output == "scan on h1"
+    assert client.calls == [("scan", {"host": "h1"})]
+    assert after == {}

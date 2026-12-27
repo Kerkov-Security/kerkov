@@ -54,6 +54,14 @@ end warns that the note was not saved. Resume validates the saved name and fails
 with `EngagementRestoreError` if it names no engagement-scoped workflow. Agents
 build their own `LoopSession`s and do not receive the overlay.
 
+## Tools a workflow needs
+
+A definition's `tool_groups` names the
+[deferred tool groups](../reference/tools/load-tools.md) its instructions rely on.
+Both front ends load them before the workflow's first model call, so a compliance run
+never spends a turn discovering `compliance_scan`. The groups stay loaded for the
+engagement, like any the model loads itself.
+
 ## Prompt layers
 
 | Layer | Content | Delivered as |

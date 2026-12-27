@@ -29,7 +29,7 @@ Each task spec:
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `agent_type` | string | **required** | Profile: a built-in (`recon`, `analysis`, `exploit`, `general`, `container-operator`) or a user-defined `AGENT.md`. |
+| `agent_type` | string | **required** | Profile: a built-in (`recon`, `analysis`, `exploit`, `general`, `research`, `container-operator`) or a user-defined `AGENT.md`. |
 | `instruction` | string | **required** | A clear, self-contained task. The agent does not share the master's conversation. |
 | `name` | string | derived | A short kebab-case name (2–4 words) — what you see while it runs, e.g. `tomcat-enum`. Falls back to a slug of the instruction, then the profile. |
 | `success_criteria` | string | — | How the agent knows it is done. Optional but recommended. |
@@ -173,6 +173,10 @@ stopped, cancelled or denied: that waits until you ask for it.
 The report also prints the agent's **engagement id**. Pass that to
 [`recall`](recall.md)'s `engagement` filter to read the raw tool output behind a
 summary that was too thin.
+
+Metadata carries each report's fields for the console. The conversation keeps
+`FINDINGS` and `NEXT STEPS` once, in the output, and context compaction never
+replaces a report with a handle: it is the only account the master has of the run.
 
 ### Example
 

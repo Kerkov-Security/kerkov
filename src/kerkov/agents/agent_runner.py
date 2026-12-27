@@ -36,6 +36,7 @@ from kerkov.core.conversation_engine import (
     QuietSink,
     WhitelistAutoApproval,
 )
+from kerkov.core.credentials import refuse_credential_prompts
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
@@ -122,10 +123,12 @@ class AgentRunner:
         # The master's store, shared — not a private one keyed by this agent's
         # own engagement id, which the master could never read back.
         self.knowledge_base = knowledge_base
-        # The ledger wraps the same shared store, so the agent reads the tree's
-        # confirmed facts (injected each turn) and its writes land there too.
+        # The injected ledger contains plaintext secrets. Check effective grants
+        # after task narrowing and parent intersection, even with a shared KB.
         self._findings_ledger = (
-            FindingsLedger(knowledge_base) if knowledge_base is not None else None
+            FindingsLedger(knowledge_base)
+            if knowledge_base is not None and any(t.name == "ledger" for t in tools)
+            else None
         )
         self.parent_engagement_id = parent_engagement_id
         self.parent_call_id = parent_call_id
@@ -198,9 +201,11 @@ class AgentRunner:
                 )
 
     async def _run(self) -> AgentRunReport:
-        # Agents run unattended: an MCP server's request for input is refused,
-        # not shown to an operator who may be in the middle of something else.
+        # Agents run unattended: a request for input, from an MCP server or for a
+        # missing search key, is refused rather than shown to an operator who may
+        # be in the middle of something else.
         mcp_elicitation.unanswerable()
+        refuse_credential_prompts()
         history = self._build_initial_history()
         tools = list(self.tools) + [ReportTool()]
         provider_name = (
