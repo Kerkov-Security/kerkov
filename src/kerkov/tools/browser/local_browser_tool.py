@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import ipaddress
+import re
 import socket
 import unicodedata
 from typing import Any, Dict, Iterable, List, Mapping, Optional
@@ -21,6 +22,12 @@ from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tools.mcp.mcp_tool import McpCaller, McpTool, secret_arguments
 
 SERVER_KEY = "local_browser"
+
+# Points at a console log, which Kerkov deletes.
+_CONSOLE_NOTICE = re.compile(
+    r"^- New console entries: .*\.log#L\d+(?:-L\d+)?(?:\n|\Z)", re.MULTILINE
+)
+_EMPTY_EVENTS = re.compile(r"^### Events(?:\n(?!- )|\Z)", re.MULTILINE)
 
 # Dropped so that a saved approval cannot do more than its name says: `filename`
 # turns a read into a file write, `submit` and `slowly` let typing press Enter,
@@ -76,10 +83,10 @@ class LocalBrowserTool(McpTool):
 
     async def run(self, toolParams: ToolParams) -> ToolResult:
         result = await super().run(toolParams)
-        output = strip_ansi(result.output)
+        output = _without_console_notice(strip_ansi(result.output))
         if result.success and not output.strip():
             output = "Done. The page may have changed; look before the next action."
-        error = strip_ansi(result.error) if result.error else result.error
+        error = result.error and _without_console_notice(strip_ansi(result.error))
         return result.model_copy(update={"output": output, "error": error})
 
 
@@ -182,6 +189,11 @@ def build_local_browser_tools(
 def without_local_browser_tools(tools: Iterable[BaseTool]) -> List[BaseTool]:
     """What remains once the browser disconnects, as every engagement switch does."""
     return [tool for tool in tools if not isinstance(tool, LocalBrowserTool)]
+
+
+def _without_console_notice(text: str) -> str:
+    kept, removed = _CONSOLE_NOTICE.subn("", text)
+    return _EMPTY_EVENTS.sub("", kept).rstrip("\n") if removed else text
 
 
 def _browser_host(host: str) -> str:

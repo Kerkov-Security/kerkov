@@ -68,6 +68,12 @@ APPROVAL_TIMEOUT_SECONDS = 180.0
 # A call after the operator disconnected in the browser waits for approval again.
 TOOL_TIMEOUT_SECONDS = APPROVAL_TIMEOUT_SECONDS + 30.0
 
+# The server's own folder name. It holds the operator's downloads too, so only
+# files with the exact name the server gives a console log are ever deleted.
+_OUTPUT_DIRECTORY = ".playwright-mcp"
+_CONSOLE_LOG = re.compile(r"console-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z\.log")
+_TAB_LINE = re.compile(r"- (\d+: .*)")
+
 # The MCP SDK passes a stdio server only a minimal environment. These let the
 # server find the browser and open a page in it. `PLAYWRIGHT_MCP_EXTENSION_TOKEN`,
 # which would skip the approval in the browser, is deliberately not among them.
@@ -143,11 +149,16 @@ class LocalBrowser:
         return stale and not self.connected
 
     async def connect(
-        self, browser: Optional[str] = None, profile: Optional[str] = None
+        self,
+        browser: Optional[str] = None,
+        profile: Optional[str] = None,
+        *,
+        on_approval_needed: Callable[[], None] = lambda: None,
     ) -> LocalBrowserStatus:
         """Start the server and wait for the operator to approve in the browser.
 
         Only one attempt runs at a time; `disconnect()` ends a waiting one.
+        `on_approval_needed` runs once the server is up, just before its page opens.
         """
         if self._attempt is not None:
             raise LocalBrowserError(
@@ -162,7 +173,8 @@ class LocalBrowser:
             )
         # A task of its own, so `disconnect()` can end it without cancelling us.
         attempt = asyncio.create_task(
-            self._connect(browser, profile), name="local-browser-connect"
+            self._connect(browser, profile, on_approval_needed),
+            name="local-browser-connect",
         )
         self._attempt = attempt
         attempt.add_done_callback(self._attempt_finished)
@@ -177,12 +189,19 @@ class LocalBrowser:
             raise LocalBrowserError("The local browser was stopped while connecting.")
         return self.status()
 
-    async def _connect(self, browser: Optional[str], profile: Optional[str]) -> None:
+    async def _connect(
+        self,
+        browser: Optional[str],
+        profile: Optional[str],
+        on_approval_needed: Callable[[], None],
+    ) -> None:
         await self._close_connection()
         chosen = choose_profile(
             await asyncio.to_thread(self._find_profiles), browser, profile
         )
         prepare_private_parent(self._directory, managed_parent=self._directory.parent)
+        # A crash leaves the previous session's logs behind.
+        await asyncio.to_thread(_delete_console_logs, self._directory)
         command = await asyncio.to_thread(self._find_command, self._directory)
         if self._client_factory is None:
             await asyncio.to_thread(preload_sdk)
@@ -204,6 +223,7 @@ class LocalBrowser:
                 raise LocalBrowserError(
                     "The Playwright server offered no supported browser tools."
                 )
+            on_approval_needed()
             await self._await_approval()
         except BaseException:
             await self._close_connection()
@@ -239,7 +259,10 @@ class LocalBrowser:
         self._tools, self._tabs, self._profile = [], (), None
         if connection is None:
             return False
-        await connection.close()
+        try:
+            await connection.close()
+        finally:
+            await asyncio.to_thread(_delete_console_logs, self._directory)
         return True
 
     def cancel_inflight(self) -> int:
@@ -297,11 +320,8 @@ class LocalBrowser:
             )
         result = await connection.call_tool(tool, arguments, timeout)
         if tool == "browser_tabs" and not getattr(result, "is_error", False):
-            self._tabs = tuple(
-                line.removeprefix("- ")
-                for line in _text(result).splitlines()
-                if line.startswith("- ")
-            )
+            lines = map(_TAB_LINE.fullmatch, _text(result).splitlines())
+            self._tabs = tuple(line[1] for line in lines if line)
         return result
 
 
@@ -390,6 +410,10 @@ def _server(command: str, profile: BrowserProfile, directory: Path) -> ResolvedS
         "none",
         "--codegen",
         "none",
+        # The default can fall back to the shared temporary directory. Relative to
+        # `cwd`, so that no shell has to quote the operator's home directory.
+        "--output-dir",
+        _OUTPUT_DIRECTORY,
     )
     environment: Mapping[str, str] = os.environ
     env = {
@@ -419,6 +443,24 @@ def _server(command: str, profile: BrowserProfile, directory: Path) -> ResolvedS
         cwd=directory,
         client_name="Kerkov",
     )
+
+
+def _delete_console_logs(directory: Path) -> None:
+    """Remove what signed-in pages logged; the server cannot be told not to save it.
+
+    Another session's logs may go too, which is harmless: nothing reads them.
+    """
+    try:
+        entries = list((directory / _OUTPUT_DIRECTORY).iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if not _CONSOLE_LOG.fullmatch(entry.name):
+            continue
+        try:
+            entry.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("Could not delete a browser console log: %s", exc)
 
 
 def _text(result: Any) -> str:
