@@ -824,7 +824,7 @@ class CredentialManager:
             )
             if self.get(spec):
                 continue
-            if prompt is None:
+            if prompt is None or credential_prompts_refused():
                 return CredentialEnsureResult(missing=spec, saved=tuple(saved))
 
             credential_input = await prompt(spec, True)

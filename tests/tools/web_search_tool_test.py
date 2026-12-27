@@ -174,6 +174,16 @@ class BackendFactoryTest(unittest.TestCase):
 
 
 class RuntimeCredentialPromptTest(unittest.TestCase):
+    def test_search_log_omits_query_and_site(self) -> None:
+        tool = _build_tool(backend=_RecordingBackend())
+        with patch("kerkov.tools.web_search_tool.logger") as logger:
+            result = _run(
+                tool.execute({"query": "private-value", "site": "client.test"})
+            )
+        self.assertTrue(result.success)
+        self.assertNotIn("private-value", str(logger.mock_calls))
+        self.assertNotIn("client.test", str(logger.mock_calls))
+
     def test_config_key_remains_fallback_with_empty_credential_manager(self) -> None:
         manager = CredentialManager(
             environment={},

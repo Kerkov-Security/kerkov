@@ -202,12 +202,10 @@ class WebSearchTool(BaseTool):
         num_results = min(requested, self.config.search_max_results)
 
         logger.info(
-            "web_search provider=%s query=%r num_results=%d recency=%s site=%s",
+            "web_search provider=%s num_results=%d recency=%s",
             self.config.search_provider,
-            query,
             num_results,
             toolParams.recency,
-            toolParams.site,
         )
 
         try:

@@ -809,6 +809,34 @@ def _tool_then_report(tool_name: str) -> List[LLMResponse]:
 class AgentKnowledgeBaseTest(unittest.TestCase):
     """An agent's raw output must be recallable by the master that spawned it."""
 
+    def test_research_and_its_children_do_not_receive_the_shared_ledger(self):
+        kb = MagicMock(spec=EngagementKnowledgeBase)
+        tool, _ = _make_tool(
+            master_tools=[_NoopTool(n) for n in ("skill_lookup", "recall", "ledger")],
+            knowledge_base_getter=lambda: kb,
+        )
+
+        def build(spawn: SpawnAgentTool, profile: str, depth: int):
+            return spawn._build_runner(
+                AgentTaskSpec(agent_type=profile, instruction="check documentation"),
+                target_depth=depth,
+                provider=MagicMock(),
+                session=AgentSession(
+                    id="a1", agent_run_id="run", profile=profile, task="t"
+                ),
+                workspace=None,
+            )
+
+        research = build(tool, "research", 1)
+        nested = next(t for t in research.tools if isinstance(t, SpawnAgentTool))
+        for runner in (research, build(nested, "analysis", 2)):
+            self.assertIs(runner.knowledge_base, kb)
+            self.assertIsNone(runner._findings_ledger)
+            self.assertTrue(
+                {"ledger", "recall"}.isdisjoint(t.name for t in runner.tools)
+            )
+        self.assertIsNotNone(build(tool, "analysis", 1)._findings_ledger)
+
     def test_agent_output_is_written_to_the_masters_knowledge_base(self):
         provider = _provider_per_call(_tool_then_report("read"))
         with tempfile.TemporaryDirectory() as d:

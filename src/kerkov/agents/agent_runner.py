@@ -123,10 +123,12 @@ class AgentRunner:
         # The master's store, shared — not a private one keyed by this agent's
         # own engagement id, which the master could never read back.
         self.knowledge_base = knowledge_base
-        # The ledger wraps the same shared store, so the agent reads the tree's
-        # confirmed facts (injected each turn) and its writes land there too.
+        # The injected ledger contains plaintext secrets. Check effective grants
+        # after task narrowing and parent intersection, even with a shared KB.
         self._findings_ledger = (
-            FindingsLedger(knowledge_base) if knowledge_base is not None else None
+            FindingsLedger(knowledge_base)
+            if knowledge_base is not None and any(t.name == "ledger" for t in tools)
+            else None
         )
         self.parent_engagement_id = parent_engagement_id
         self.parent_call_id = parent_call_id

@@ -17,7 +17,7 @@ For how agents run, see [`delegate` and `agent_wait`](tools/delegate.md) and the
 | `analysis` | Read-only review of logs, code, or artifacts. | `read`, `skill_lookup`, `recall`, `ledger` |
 | `exploit` | Exploitation and payload work on authorized targets. | `read`, `write`, `http`, `web_search`, `read_url`, `cve_lookup`, `exec`, `process`, `skill_lookup`, `recall`, `ledger`, `zap` |
 | `general` | Default ad-hoc delegation. | `read`, `http`, `web_search`, `read_url`, `cve_lookup`, `exec`, `process`, `skill_lookup`, `recall`, `ledger` |
-| `research` | CVE, advisory and documentation research from public web sources — no commands, no target contact. | `web_search`, `read_url`, `cve_lookup`, `skill_lookup`, `recall`, `ledger` |
+| `research` | Public advisory and documentation research without commands or access to engagement memory. | `web_search`, `read_url`, `cve_lookup`, `skill_lookup` |
 | `container-operator` | Low-token Docker Compose startup, readiness, status, and shutdown. | `read`, `exec`, `container_lifecycle`, `skill_lookup`, `recall`, `ledger` |
 
 Two things every profile has that are not in the table: the `report` tool (how any
@@ -48,9 +48,11 @@ name `read_url` as well as `http`.
 An agent never asks for a missing Tavily key, because nobody is watching for the
 prompt. Its search fails until you save one with `/auth set tavily`.
 
-`research` has no `read`, `http` or `exec`, which limits what a hostile page could
-make it do. Its prompt tells it to keep target and client details out of queries.
-That is an instruction, not an enforced limit.
+`research` and its children cannot read the ledger or recall stored outputs.
+The master can still recall their tool results. Keep secrets out of delegated
+instructions and success criteria. The prompt asks the agent to avoid targets
+and keep client details out of queries, but `read_url` can contact any reachable
+HTTP or HTTPS address allowed by the operator's rules.
 
 ## The `AGENT.md` schema
 
@@ -112,9 +114,10 @@ selected profile tools, plus `report` and the depth-dependent `delegate` describ
 above.
 
 Tool names must match the registered names exactly — see the [tools
-reference](tools/index.md) — except for an MCP server grant, below. `recall` and `ledger` follow the same rule as any other
-tool: every built-in profile whitelists them so agents can read what the engagement
-already gathered, but a user-defined profile that omits them does not get them.
+reference](tools/index.md) — except for an MCP server grant, below. Every built-in
+profile except `research` lists `recall` and `ledger`. An agent receives the
+automatic ledger copy only if it actually receives the `ledger` tool after
+task and parent restrictions.
 
 ### MCP tools
 
