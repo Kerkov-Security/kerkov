@@ -23,6 +23,7 @@ from kerkov.core.credentials import (
     CredentialManager,
     MemorySecretStore,
     credential_spec_for_env_var,
+    refuse_credential_prompts,
 )
 from kerkov.core.session.approval_mode_manager import (
     ApprovalMode,
@@ -325,6 +326,28 @@ class ProfileResolutionTest(unittest.TestCase):
 
         self.assertFalse(result.success)
         self.assertIn("/auth set HTB_API_TOKEN", result.error or "")
+
+    def test_an_unattended_request_cannot_open_a_profile_prompt(self) -> None:
+        prompt = AsyncMock(return_value=None)
+        profile = _make_profile(headers={"Authorization": "Bearer ${HTB_API_TOKEN}"})
+        tool = HTTPTool(
+            {"htb": profile},
+            credentials=CredentialManager(
+                environment={}, persistent_store=MemorySecretStore()
+            ),
+            credential_prompt=prompt,
+        )
+
+        async def request() -> None:
+            refuse_credential_prompts()
+            result = await tool.execute(
+                {"method": "GET", "profile": "htb", "path": "/me"}
+            )
+            self.assertFalse(result.success)
+            self.assertIn("/auth set HTB_API_TOKEN", result.error or "")
+
+        _run(request())
+        prompt.assert_not_awaited()
 
     def test_raw_url_works_without_profile(self) -> None:
         tool = HTTPTool({})

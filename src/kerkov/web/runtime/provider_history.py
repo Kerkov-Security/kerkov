@@ -8,6 +8,7 @@ from kerkov.context.context_compactor import ContextCompactor, summary_limit_mes
 from kerkov.context.history_fit import measure_history_fit
 from kerkov.models.basic_models import Message
 from kerkov.models.reasoning_effort import SUMMARY_EFFORT
+from kerkov.tools.tool_groups import visible_tools
 
 if TYPE_CHECKING:
     from kerkov.web.runtime.session import WebKerkovSession
@@ -37,7 +38,7 @@ async def prepare_history(
         return None
     fit = await measure_history_fit(
         history,
-        session.tools,
+        visible_tools(session.tools, session.engagement_store.loaded_tools),
         session.findings_ledger,
         session.token_tracker,
         session.config,

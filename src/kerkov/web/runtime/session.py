@@ -92,14 +92,16 @@ from kerkov.providers.base_provider import (
 from kerkov.providers.daybreak_command import run_daybreak_command
 from kerkov.providers.effort_command import run_effort_command
 from kerkov.providers.labels import active_provider_label
+from kerkov.tools import tool_groups as groups
 from kerkov.tools.base_tool import BaseTool, ToolResult
 from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
 from kerkov.tools.http_profile_loader import load_http_profiles
 from kerkov.tools.ledger_tool import LedgerTool
+from kerkov.tools.load_tools_tool import LoadToolsTool
 from kerkov.tools.mcp.mcp_tool import McpServerTool
 from kerkov.tools.recall_tool import RecallTool
 from kerkov.tools.skill_tool import SkillTool
-from kerkov.tools.tool_suite import ToolSuite, disabled_tools
+from kerkov.tools.tool_suite import ToolSuite, disabled_tools, unoffered_tools
 from kerkov.web.runtime.agents import WebAgents
 from kerkov.web.runtime.approval import WebApprovalController, WebApprovalStrategy
 from kerkov.web.runtime.browser import WebBrowser
@@ -353,6 +355,14 @@ class WebKerkovSession:
             )
         )
         self.tools.append(AgentWaitTool(self.agent_supervisor))
+        # Main model only: agents get their profile's tools without loading.
+        self.tools.append(
+            LoadToolsTool(
+                lambda: self.tools,
+                lambda: self.engagement_store,
+                mcp_schema_limit=self.config.mcp_defer_schema_bytes,
+            )
+        )
 
     def _on_agent_event(
         self, supervisor: AgentSupervisor, agent: AgentSession, event: str
@@ -654,6 +664,7 @@ class WebKerkovSession:
                     workflow_bus=event_bus if workflow_id else None,
                     compliance_run=run,
                     transient_prompts=overlay,
+                    tool_groups=COMPLIANCE_WORKFLOW.tool_groups if run else (),
                 )
             except InterruptedByUser:
                 event_bus.emit("log.info", {"message": "Run stopped by user"})
@@ -1236,6 +1247,7 @@ class WebKerkovSession:
         workflow_bus: Optional[WebEventBus] = None,
         compliance_run: Optional[ComplianceRun] = None,
         transient_prompts: Sequence[str] = (),
+        tool_groups: Sequence[str] = (),
     ) -> None:
         if not self.provider:
             (workflow_bus or self.bus).emit(
@@ -1253,6 +1265,8 @@ class WebKerkovSession:
             self.register_mcp_tools()
             self.bus.emit("log.warning", {"message": BROWSER_LOST})
         self._apply_system_prompt_if_needed()
+        if tool_groups:
+            groups.load_tools(self.engagement_store, self.tools, tool_groups)
         # Without an operator message, stopped agents' reports keep waiting.
         self._deliver_agent_reports(include_stopped=user_message is not None)
         prompt: Optional[Message] = None
@@ -1334,7 +1348,7 @@ class WebKerkovSession:
             new_mode,
             {tool.name for tool in self.tools},
             self.skill_manager.get_catalog_summary(),
-            self.agent_manager.get_index_summary(disabled_tools(self.tools)),
+            self.agent_manager.get_index_summary(unoffered_tools(self.tools)),
             self.verbosity_manager.current,
         )
         return ended
@@ -1359,7 +1373,7 @@ class WebKerkovSession:
             self.mode_manager.current_mode,
             {tool.name for tool in self.tools},
             self.skill_manager.get_catalog_summary(),
-            self.agent_manager.get_index_summary(disabled_tools(self.tools)),
+            self.agent_manager.get_index_summary(unoffered_tools(self.tools)),
             self.verbosity_manager.current,
         )
 

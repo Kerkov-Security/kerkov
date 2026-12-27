@@ -111,6 +111,39 @@ class ValidationTest(_LedgerToolTestCase):
         self.assertFalse(result.success)
         self.assertIn("entry_id", result.error)
 
+    def test_rejected_resource_and_connection_entries_return_the_field_reference(self):
+        for section, entry, expected in (
+            ("assets", {"kind": "host", "value": "a"}, "repository (absolute"),
+            ("targets", {"kind": "ip", "value": "nope"}, "up to 4096"),
+            (
+                "connections",
+                {"target_id": 1, "relation": "reaches", "provenance": "observed"},
+                "ISO 8601 with a timezone",
+            ),
+        ):
+            with self.subTest(section=section):
+                result = self._execute(op="add", section=section, entry=entry)
+                self.assertFalse(result.success)
+                self.assertIn(f"Invalid {section} entry", result.error)
+                self.assertIn(expected, result.error)
+
+    def test_the_schema_states_what_every_section_requires(self):
+        properties = self.tool.get_generic_schema().parameters["properties"]
+        entry = properties["entry"]["description"]
+        for rule in (
+            "kind* (domain, ip, url or repository), value*",
+            "relation*, target_id*, provenance*",
+            "ip* or hostname*",
+            "host*, port*",
+            "username*, host* or source*",
+            "title*",
+            "value*, label, host",
+            "step*",
+            "needs artifact_ref",
+            "never key contents",
+        ):
+            self.assertIn(rule, entry)
+
     def test_unknown_op_errors(self):
         result = self._execute(op="update", section="hosts", entry={"ip": "1.1.1.1"})
         self.assertFalse(result.success)

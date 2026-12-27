@@ -120,14 +120,16 @@ from kerkov.providers.codex.provider import (
     CodexResponseError,
 )
 from kerkov.routing.measurement import load_token_snapshot
+from kerkov.tools import tool_groups as groups
 from kerkov.tools.base_tool import BaseTool
 from kerkov.tools.browser.local_browser_tool import without_local_browser_tools
 from kerkov.tools.http_profile_loader import load_http_profiles
 from kerkov.tools.ledger_tool import LedgerTool
+from kerkov.tools.load_tools_tool import LoadToolsTool
 from kerkov.tools.mcp.mcp_tool import McpServerTool
 from kerkov.tools.recall_tool import RecallTool
 from kerkov.tools.skill_tool import SkillTool
-from kerkov.tools.tool_suite import ToolSuite, disabled_tools
+from kerkov.tools.tool_suite import ToolSuite, disabled_tools, unoffered_tools
 
 console = Console()
 
@@ -276,6 +278,14 @@ class KerkovCLI(ProviderSetupExtension):
             )
         )
         self.tools.append(AgentWaitTool(self.agent_supervisor))
+        # Main model only: agents get their profile's tools without loading.
+        self.tools.append(
+            LoadToolsTool(
+                lambda: self.tools,
+                lambda: self.engagement_store,
+                mcp_schema_limit=self.config.mcp_defer_schema_bytes,
+            )
+        )
         self.mcp: Optional[McpManager] = None
         if self.config.mcp_enabled:
             self.mcp = McpManager(
@@ -498,7 +508,7 @@ class KerkovCLI(ProviderSetupExtension):
         max_context, max_output = await self._context_limits(provider)
         fit = await measure_history_fit(
             history,
-            self.tools,
+            groups.visible_tools(self.tools, self.engagement_store.loaded_tools),
             self._findings_ledger,
             self.token_tracker,
             self.config,
@@ -1015,7 +1025,7 @@ Type `/help` for commands · `/q` to exit
             mode,
             {tool.name for tool in self.tools},
             self.skill_manager.get_catalog_summary(),
-            self.agent_manager.get_index_summary(disabled_tools(self.tools)),
+            self.agent_manager.get_index_summary(unoffered_tools(self.tools)),
             verbosity,
         )
 
@@ -1109,7 +1119,10 @@ Type `/help` for commands · `/q` to exit
         max_context, max_output = await self._context_limits(provider)
         fits = await saved_history_fits(
             engagement,
-            tools=without_local_browser_tools(self.tools),
+            tools=groups.visible_tools(
+                without_local_browser_tools(self.tools),
+                engagement.metadata.loaded_tools,
+            ),
             config=self.config,
             store_dir=self.engagement_store.store_dir,
             max_context=max_context,
@@ -1177,9 +1190,12 @@ Type `/help` for commands · `/q` to exit
         approval: ApprovalStrategy,
         output: OutputSink,
         overlay: str,
+        tool_groups: Sequence[str] = (),
     ) -> None:
         """Send a workflow's plan as a context-only turn under its overlay."""
         self._deliver_agent_reports()
+        if tool_groups:
+            groups.load_tools(self.engagement_store, self.tools, tool_groups)
         self._append_message_to_conversation(
             Message(role="user", content=plan_message, context_only=True)
         )
@@ -1360,7 +1376,7 @@ Type `/help` for commands · `/q` to exit
                 self.mode_manager.current_mode,
                 {tool.name for tool in self.tools},
                 self.skill_manager.get_catalog_summary(),
-                self.agent_manager.get_index_summary(disabled_tools(self.tools)),
+                self.agent_manager.get_index_summary(unoffered_tools(self.tools)),
                 self.verbosity_manager.current,
             )
 

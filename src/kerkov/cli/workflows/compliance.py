@@ -321,6 +321,7 @@ async def start_run(
                 approval=run,
                 output=run.output,
                 overlay=definition.overlay,
+                tool_groups=definition.tool_groups,
             )
     except InterruptedByUser:
         pass

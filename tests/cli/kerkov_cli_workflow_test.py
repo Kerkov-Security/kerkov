@@ -4,8 +4,16 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.core.browser.local_browser import LocalBrowser
+from kerkov.core.config_manager import ConfigManager
+from kerkov.core.engagement.engagement_store import EngagementStore
+from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW
+from kerkov.tools.load_tools_tool import LoadToolsTool
+from kerkov.tools.tool_groups import visible_tools
+from kerkov.tools.tool_suite import ToolSuite
 
 
 def _create_mock_cli() -> KerkovCLI:
@@ -41,6 +49,63 @@ def test_workflow_plan_is_context_only_and_the_overlay_is_transient() -> None:
         interrupt_ends_turn=True,
         context_only=True,
     )
+
+
+def test_workflow_loads_its_tools_before_the_plan_reaches_the_model(tmp_path) -> None:
+    cli = _create_mock_cli()
+    cli.engagement_store = EngagementStore(store_dir=tmp_path)
+    cli.engagement_store.start_engagement("purple", "test", "standard", "normal")
+    cli.tools = ToolSuite.get_tools(
+        {}, config=ConfigManager(EXECUTION_ENABLED=True), credentials=MagicMock()
+    )
+    cli.tools.append(LoadToolsTool(lambda: cli.tools, lambda: cli.engagement_store))
+    seen = []
+
+    async def turn(**_) -> None:
+        seen.extend(
+            tool.name
+            for tool in visible_tools(cli.tools, cli.engagement_store.loaded_tools)
+        )
+
+    cli._run_turn = turn
+    for _ in range(2):
+        asyncio.run(
+            cli.run_workflow_turn(
+                "plan",
+                approval=MagicMock(),
+                output=MagicMock(),
+                overlay=COMPLIANCE_WORKFLOW.overlay,
+                tool_groups=COMPLIANCE_WORKFLOW.tool_groups,
+            )
+        )
+
+    assert seen.count("compliance_scan") == seen.count("ansible") == 2
+    assert "sast_scan" not in seen
+    assert cli.engagement_store.loaded_tools == ("compliance",)
+
+
+def test_a_workflow_whose_tools_cannot_be_saved_sends_no_plan() -> None:
+    cli = _create_mock_cli()
+    cli.tools = [LoadToolsTool(lambda: [], MagicMock())]
+    cli.tools += ToolSuite.get_tools(
+        {}, config=ConfigManager(EXECUTION_ENABLED=True), credentials=MagicMock()
+    )
+    cli.engagement_store = MagicMock(loaded_tools=())
+    cli.engagement_store.update_loaded_tools.side_effect = OSError("disk full")
+
+    with pytest.raises(OSError):
+        asyncio.run(
+            cli.run_workflow_turn(
+                "plan",
+                approval=MagicMock(),
+                output=MagicMock(),
+                overlay="",
+                tool_groups=("compliance",),
+            )
+        )
+
+    assert cli.conversation_history == []
+    cli._run_turn.assert_not_awaited()
 
 
 def test_turn_appends_workflow_overlays_after_session_prompts() -> None:
