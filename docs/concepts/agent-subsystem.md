@@ -30,7 +30,7 @@ the master's conversation, attributed to an agent the master never spawned.
 |---|---|
 | `src/kerkov/core/conversation_engine.py` | Shared tool-execution loop (`ConversationEngine.run_loop`). Drives both the master CLI and any agent. |
 | `src/kerkov/agents/models.py` | `AgentProfile` pydantic model + `effective_tools()` whitelist intersection. |
-| `src/kerkov/agents/base_agent.py` | Built-in profiles: `recon`, `analysis`, `exploit`, `general`, `container-operator`. |
+| `src/kerkov/agents/base_agent.py` | Built-in profiles: `recon`, `analysis`, `exploit`, `general`, `research`, `container-operator`. |
 | `src/kerkov/agents/agent_manager.py` | Loads built-ins + `AGENT.md` files; exposes the index injected into the master's system prompt. |
 | `src/kerkov/agents/report_tool.py` | `report` tool — every agent has it; calling it terminates the agent loop. |
 | `src/kerkov/agents/agent_runner.py` | Runs one agent's isolated loop and returns an `AgentRunReport`. |
@@ -624,7 +624,7 @@ The `allowed_tools` list is the **maximum** tool whitelist for spawns of
 this profile. A spawn call may narrow it but never widen it; names not in
 the whitelist are rejected.
 
-`recall` is subject to the same rule. Every built-in profile whitelists it,
+`recall` is subject to the same rule. Every built-in profile except `research` whitelists it,
 so agents can read what the engagement already gathered instead of re-running
 it; a user-defined profile that omits the name does not get the tool.
 

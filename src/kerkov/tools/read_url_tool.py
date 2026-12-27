@@ -12,6 +12,7 @@ from kerkov.core.approval_scope import (
     escape_glob_literal,
     split_approval_url,
 )
+from kerkov.core.approval_types import followup_permitted
 from kerkov.core.config_manager import ConfigManager, get_config
 from kerkov.core.tls import shared_tls_context
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
@@ -169,7 +170,9 @@ class ReadUrlTool(BaseTool):
             return "`max_chars` must be greater than 0"
         return None
 
-    async def _fetch_html(self, url: str) -> tuple[Union[str, bytes], str]:
+    async def _fetch_html(
+        self, url: str, **options: Optional[int]
+    ) -> tuple[Union[str, bytes], str]:
         """Stream HTML with a guard on the decompressed response size."""
         async with httpx.AsyncClient(
             timeout=self.config.read_timeout_seconds,
@@ -185,6 +188,11 @@ class ReadUrlTool(BaseTool):
                         if next_url.scheme not in {"http", "https"}:
                             raise ValueError("Redirect URL must use HTTP or HTTPS")
                         url = str(next_url)
+                        if not followup_permitted({"url": url, **options}):
+                            raise ValueError(
+                                "Redirect stopped. The destination is not covered "
+                                "by the current approval."
+                            )
                         continue
                     return await self._read_html(response), str(response.url)
             raise httpx.TooManyRedirects("Exceeded maximum allowed redirects")
@@ -228,7 +236,8 @@ class ReadUrlTool(BaseTool):
             self.config.read_max_chars,
         )
         try:
-            html, resolved_url = await self._fetch_html(url)
+            options = toolParams.model_dump(exclude={"url"}, exclude_unset=True)
+            html, resolved_url = await self._fetch_html(url, **options)
         except httpx.TimeoutException:
             return ToolResult(
                 success=False,

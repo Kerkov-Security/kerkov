@@ -340,8 +340,8 @@ copy of a fact.
 
 ## Tree-shared, and unmasked
 
-Like the knowledge base, the ledger is shared down the agent tree: delegated agents
-both write to it and receive the injected copy. Because tools pass by reference, an
+The ledger is shared with agents that receive the `ledger` tool. Agents without
+that tool receive no injected copy. Because tools pass by reference, an
 agent's writes are recorded under the master's `engagement_id` — cosmetic, since the
 row is tree-shared regardless.
 

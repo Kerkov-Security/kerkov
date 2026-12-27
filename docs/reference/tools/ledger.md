@@ -535,8 +535,8 @@ so it inherits the same root-keying, concurrency settings, and lifecycle. A
 database created before the ledger existed migrates in place, keeping its
 artifacts.
 
-Tree-shared like the knowledge base: delegated agents both write to the ledger and
-receive the injected copy. Because tools pass by reference, an agent's writes are
+Only agents granted the `ledger` tool receive the injected copy and can write
+to it. Because tools pass by reference, an agent's writes are
 recorded under the master's engagement id — cosmetic, since the row is tree-shared
 either way.
 

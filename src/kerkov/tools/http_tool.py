@@ -32,6 +32,7 @@ from kerkov.core.credentials import (
     CredentialManager,
     CredentialPrompt,
     CredentialSpec,
+    credential_prompts_refused,
     credential_spec_for_env_var,
 )
 from kerkov.core.logging.logger_factory import get_logger
@@ -531,6 +532,7 @@ class HTTPTool(BaseTool):
                     not value
                     and self._credentials is not None
                     and self._credential_prompt is not None
+                    and not credential_prompts_refused()
                 ):
                     credential_input = await self._credential_prompt(spec, True)
                     if credential_input is not None:
