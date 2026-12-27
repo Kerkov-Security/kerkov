@@ -14,6 +14,8 @@ from kerkov.cli.messages.skill_install_message import SkillInstallMessage
 from kerkov.context.skills.models import SkillReload
 from kerkov.context.skills.skill_installer import SkillInstaller
 from kerkov.context.skills.skill_manager import SkillManager
+from kerkov.core.cancellable_task import EventInterrupt
+from kerkov.core.github_repositories import GitHubRepositories
 from tests.context.skills.skill_installer_test import (
     FIRST,
     SECOND,
@@ -46,6 +48,7 @@ def cli(tmp_path: Path) -> MagicMock:
     cli.skill_manager = SkillManager(skills_dir=str(tmp_path / "skills"))
     cli.console = Console(file=io.StringIO(), width=2000)
     cli.reload_skills = AsyncMock(return_value=SkillReload(added=["pdf"]))
+    cli.input_manager = EventInterrupt()
     cli.input_manager.choose = AsyncMock(return_value="yes")
     return cli
 
@@ -126,6 +129,54 @@ def test_update_and_remove_report_what_they_did(
     printed, _ = _run(cli, github, root, "/skill remove pdf")
     assert "✓ Removed pdf" in printed
     assert not (root / "pdf").exists()
+
+
+@pytest.mark.parametrize("command", ["update", "remove"])
+def test_a_skill_an_interrupted_update_set_aside_can_be_changed(
+    cli: MagicMock, github: _FakeGitHub, tmp_path: Path, command: str
+) -> None:
+    root = tmp_path / "installed"
+    _run(cli, github, root, "/skill install example/skills")
+    cli.reload_skills.reset_mock()
+    (root / ".previous").mkdir()
+    (root / "pdf").rename(root / ".previous" / "pdf")
+
+    cli.input_manager.choose.return_value = "cancel"
+    printed, _ = _run(cli, github, root, f"/skill {command} pdf")
+
+    assert "Restored a skill" in printed and "did not install" not in printed
+    assert (root / "pdf" / "SKILL.md").is_file()
+    cli.reload_skills.assert_awaited_once()
+
+
+@pytest.mark.parametrize("stalled", [True, False])
+@pytest.mark.parametrize(
+    "command", ["/skill install example/skills other", "/skill update pdf"]
+)
+def test_stopping_a_download_never_opens_the_review(
+    cli: MagicMock, github: _FakeGitHub, tmp_path: Path, command: str, stalled: bool
+) -> None:
+    root = tmp_path / "installed"
+    _run(cli, github, root, "/skill install example/skills pdf")
+    files = {"other/SKILL.md": _skill_md("other"), "pdf/SKILL.md": _skill_md("pdf")}
+    github.push(_create_archive(files))
+    cli.input_manager.choose.reset_mock()
+    download = GitHubRepositories.download_commit
+
+    async def stopped_download(*args) -> bytes:
+        cli.input_manager.interrupt_requested.set()
+        if stalled:
+            await asyncio.Event().wait()
+        return await download(*args)
+
+    with patch.object(GitHubRepositories, "download_commit", stopped_download):
+        printed, _ = _run(cli, github, root, command)
+
+    assert "Stopped. Nothing was changed." in printed
+    cli.input_manager.choose.assert_not_awaited()
+    assert not cli.input_manager.interrupt_requested.is_set()
+    assert [path.name for path in root.iterdir() if path.name[0] != "."] == ["pdf"]
+    assert list((root / ".staging").iterdir()) == []
 
 
 @pytest.mark.parametrize(

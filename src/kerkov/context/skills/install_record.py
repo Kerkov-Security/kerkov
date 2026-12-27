@@ -99,7 +99,11 @@ def read_record(directory: Path) -> Optional[InstallRecord]:
 
 def local_edits(directory: Path, record: InstallRecord) -> list[str]:
     """Files added, changed or removed since the skill was installed."""
-    current = hash_files(directory)
+    return edited_files(hash_files(directory), record)
+
+
+def edited_files(current: dict[str, str], record: InstallRecord) -> list[str]:
+    """`local_edits` for files already hashed with `hash_files`."""
     return sorted(
         path
         for path in current.keys() | record.files.keys()

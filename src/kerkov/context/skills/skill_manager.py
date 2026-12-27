@@ -3,6 +3,7 @@ SkillManager — discovery, parsing, indexing, and search for SKILL.md files.
 """
 
 import copy
+import errno
 import os
 import re
 import shlex
@@ -245,19 +246,20 @@ class SkillManager:
 
             skill_file = child / "SKILL.md"
             try:
-                if not skill_file.is_file():
+                if not self._has_skill_file(child):
                     if child.is_symlink() and not child.exists():
                         self._skip(f"Skipping broken skill symlink: {child}")
                     elif skill_file.is_symlink():
                         self._skip(f"Skipping broken SKILL.md symlink: {skill_file}")
                     continue
+                entry = self._parse_skill_file(skill_file, root)
             except (OSError, ValueError) as e:
-                # Before Python 3.14, is_file() raises rather than returning
-                # False when a subdirectory cannot be traversed.
-                self._skip(f"Skipping unreadable skill entry {child}: {e}")
-                continue
-
-            entry = self._parse_skill_file(skill_file, root)
+                self._skip(f"Cannot read skill {child}: {e}")
+                # As for a whole root: unknown is not gone.
+                entry = next(
+                    (k for k in previous.values() if k.listed_path == str(skill_file)),
+                    None,
+                )
             if entry is None:
                 continue
 
@@ -277,6 +279,22 @@ class SkillManager:
             found[entry.name] = entry
 
         self._skills.update(found)
+
+    @staticmethod
+    def _has_skill_file(directory: Path) -> bool:
+        """Whether a SKILL.md is there; raises when that cannot be determined."""
+        skill_file = directory / "SKILL.md"
+        if skill_file.is_file():
+            return True
+        try:
+            # From Python 3.14, is_file() answers False for a denied directory.
+            skill_file.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError as e:
+            if e.errno != errno.ELOOP:
+                raise
+        return False
 
     def _record_collision(self, selected: SkillEntry, shadowed: SkillEntry) -> None:
         """Note a skill name an earlier root already claimed."""
@@ -303,7 +321,7 @@ class SkillManager:
         return list(self._collisions)
 
     def _parse_skill_file(self, path: Path, root: SkillRoot) -> Optional[SkillEntry]:
-        """Parse a SKILL.md file into a SkillEntry."""
+        """Parse a SKILL.md file into a SkillEntry; raises when it cannot be read."""
         try:
             file_size = path.stat().st_size
             if file_size > MAX_SKILL_FILE_BYTES:
@@ -389,6 +407,7 @@ class SkillManager:
                 disable_model_invocation=meta.get("disable-model-invocation", False),
                 kerkov=kerkov_meta,
                 file_path=str(resolved),
+                listed_path=str(path),
                 skill_dir=str(resolved.parent),
                 content=content,
                 source=root.label,
@@ -401,6 +420,8 @@ class SkillManager:
                 allowed_tools=parse_allowed_tools(meta.get("allowed-tools")),
             )
 
+        except OSError:
+            raise
         except yaml.YAMLError as e:
             self._skip(f"Skipping {path}: YAML parse error: {e}")
             return None
@@ -494,12 +515,8 @@ class SkillManager:
 
         lines = [
             SKILL_CATALOG_HEADING,
-            'You have access to security skill files via the "skill_lookup" tool.',
-            'This is a thin catalog; use skill_lookup action "search" to find the '
-            'right skill and action "load" to pull its full instructions before '
-            "applying a technique.",
-            "",
-            "Available skills:",
+            "Before applying a technique one of these covers, load its full "
+            'instructions with `skill_lookup` (action "load").',
         ]
 
         count = 0

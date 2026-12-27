@@ -16,6 +16,7 @@ For what skills are and how to write one, see the
 | `query` | string | — | Keyword search, for `search`. |
 | `tags` | array[string] | — | Filter by tags, for `search`. |
 | `category` | string | — | Filter by category, for `search`. |
+| `offset` | integer | `0` | For `load`: where to continue a long skill. |
 
 `search` requires at least one of `query`, `tags`, or `category`; a search with
 none of them is rejected rather than silently returning everything.
@@ -58,6 +59,12 @@ against the engagement workspace, where it does not exist.
 
 The same compatibility lines follow the header, with a caution when the skill does
 not declare its requirements.
+
+A skill longer than 16,000 characters is returned in pages that break between lines.
+An incomplete page ends with `[Skill incomplete: …]` and the `offset` that continues
+it, also in metadata as `next_offset`. Pages are kept whole in the conversation
+rather than clipped to an [artifact preview](index.md#output-size-and-artifacts), so
+no step is hidden in the middle.
 
 Metadata carries `skill_id` and `eligible`, `requirements_declared: false` when
 nothing could be checked, plus a `credentials` map when the skill

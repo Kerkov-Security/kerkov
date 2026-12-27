@@ -97,8 +97,9 @@ kerkov › /skill remove pdf
 ```
 
 `/skill update` shows a diff first and warns if you edited the installed copy. A
-skill installed from a commit stays there until you give another `--ref`. If an
-install or update fails or is cancelled, the version you had stays in place.
+skill installed from a commit stays there until you give another `--ref`. Esc (Ctrl+C
+in the CLI on Windows) stops a download. If an install or update fails or is
+cancelled, the version you had stays in place.
 
 Installed skills live in `~/.kerkov/installed-skills/`, separate from the
 `~/.agents/skills/` directory that other agents and the `skills` CLI manage. Each has
@@ -186,8 +187,8 @@ skip.
   stays as it was.
 - Agents that are already running keep the skills they started with. New agents
   get the reloaded ones.
-- If a directory cannot be read, its skills stay as they were and the problem is
-  reported. A directory that no longer exists loses its skills.
+- If a directory or a skill in it cannot be read, those skills stay as they were
+  and the problem is reported. A directory that no longer exists loses its skills.
 - A resumed conversation keeps the catalog it was saved with until you reload.
 - Companion files such as `scripts/` are read when they are used, so editing one
   needs no reload.

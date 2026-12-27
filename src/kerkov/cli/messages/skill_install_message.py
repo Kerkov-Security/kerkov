@@ -2,23 +2,39 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Callable, List, Optional
+import asyncio
+import contextlib
+from typing import (
+    TYPE_CHECKING,
+    AsyncIterator,
+    Callable,
+    List,
+    Optional,
+    TypeVar,
+)
 
 from rich.text import Text
 
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.context.skills.compatibility import load_notes, plain_text, visible_text
-from kerkov.context.skills.install_record import InstallRecord, local_edits
+from kerkov.context.skills.install_record import (
+    InstallRecord,
+    edited_files,
+    hash_files,
+)
 from kerkov.context.skills.skill_installer import (
     SkillChange,
     SkillInstaller,
     SkillInstallError,
     SkillSource,
 )
+from kerkov.core.cancellable_task import InterruptedByUser, run_interruptible
 from kerkov.core.tool_output import format_bytes
 
 if TYPE_CHECKING:
     from kerkov.cli.kerkov_cli import KerkovCLI
+
+T = TypeVar("T")
 
 INSTALL_USAGE = (
     "Use /skill install <owner/repo | GitHub URL> [skill] [--ref <branch|tag|commit>], "
@@ -30,6 +46,21 @@ MAX_SCRIPTS_IN_QUESTION = 12
 def _say(cli: KerkovCLI, line: str, style: str = "") -> None:
     # Everything here may quote a repository, so none of it is Rich markup.
     cli.console.print(Text(line, style=style))
+
+
+@contextlib.asynccontextmanager
+async def _interruptible(
+    cli: KerkovCLI, staging: contextlib.AbstractAsyncContextManager[T]
+) -> AsyncIterator[T]:
+    """Enter `staging`, letting the operator stop the download it starts with."""
+    change = await run_interruptible(staging.__aenter__(), cli.input_manager)
+    try:
+        # A stop can land just as the download ends; it still wins.
+        if cli.input_manager.interrupt_requested.is_set():
+            raise InterruptedByUser()
+        yield change
+    finally:
+        await staging.__aexit__(None, None, None)
 
 
 class SkillInstallMessage(UserMessage):
@@ -52,12 +83,18 @@ class SkillInstallMessage(UserMessage):
         try:
             names, ref = self._parse()
             installer = SkillInstaller()
+            if await installer.settle():
+                _say(cli, "Restored a skill that an interrupted update set aside.")
+                await cli.reload_skills()
             if self.action == "install":
                 await self._install(cli, installer, names, ref)
             elif self.action == "update":
                 await self._update(cli, installer, names[0], ref)
             else:
                 await self._remove(cli, installer, names[0])
+        except InterruptedByUser:
+            cli.input_manager.reset_interrupt()
+            _say(cli, "Stopped. Nothing was changed.", "yellow")
         except (SkillInstallError, OSError) as exc:
             for line in str(exc).splitlines():
                 _say(cli, line, "red")
@@ -86,7 +123,9 @@ class SkillInstallMessage(UserMessage):
         source = SkillSource.parse(names[0])
         wanted = names[1] if len(names) > 1 else None
         _say(cli, "Downloading for review; nothing is installed yet.", "dim")
-        async with installer.install(source, wanted, ref, cli.skill_manager) as change:
+        async with _interruptible(
+            cli, installer.install(source, wanted, ref, cli.skill_manager)
+        ) as change:
             self._show_source(cli, change)
             hidden = cli.skill_manager.get_skill(change.record.name)
             if hidden is not None:
@@ -100,7 +139,7 @@ class SkillInstallMessage(UserMessage):
         self, cli: KerkovCLI, installer: SkillInstaller, name: str, ref: Optional[str]
     ) -> None:
         _say(cli, "Checking for a newer version.", "dim")
-        async with installer.update(name, ref) as change:
+        async with _interruptible(cli, installer.update(name, ref)) as change:
             if change is None:
                 _say(cli, f"{name} is already at that commit; nothing to update.")
                 return
@@ -122,7 +161,8 @@ class SkillInstallMessage(UserMessage):
     ) -> None:
         record: InstallRecord = installer.record(name)
         directory = installer.root / name
-        self._warn_edits(cli, local_edits(directory, record))
+        files = await asyncio.to_thread(hash_files, directory)
+        self._warn_edits(cli, edited_files(files, record))
         chosen = await cli.input_manager.choose(
             f"Remove {name} ({record.label}) from {directory}?",
             [("remove", f"Remove {name}"), ("cancel", "Cancel")],
@@ -131,7 +171,7 @@ class SkillInstallMessage(UserMessage):
         if chosen != "remove":
             _say(cli, "Nothing was removed.")
             return
-        await installer.remove(name, record)
+        await installer.remove(name, record, files)
         await self._finished(cli, f"Removed {name}")
 
     def _show_source(self, cli: KerkovCLI, change: SkillChange) -> None:

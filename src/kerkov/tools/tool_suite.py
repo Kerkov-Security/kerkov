@@ -68,11 +68,21 @@ EXECUTION_TOOLS = frozenset(
     }
 )
 WRITE_TOOLS = frozenset({"write"})
+SEARCH_TOOLS = frozenset({"web_search"})
 
 
 def disabled_tools(tools: Iterable[BaseTool]) -> frozenset[str]:
     """The gated built-ins that configuration left out of `tools`."""
     return (EXECUTION_TOOLS | WRITE_TOOLS) - {tool.name for tool in tools}
+
+
+def unoffered_tools(tools: Iterable[BaseTool]) -> frozenset[str]:
+    """`disabled_tools` plus `web_search` when no search backend is configured.
+
+    Search can be configured mid-session, so this describes `tools` as they are
+    now; do not store it.
+    """
+    return disabled_tools(tools) | (SEARCH_TOOLS - {tool.name for tool in tools})
 
 
 class ToolSuite:

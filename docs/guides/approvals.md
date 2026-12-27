@@ -104,8 +104,8 @@ validation offers no rule to save, because its defaults are unknown.
 The packaged defaults deny obviously destructive `exec` patterns (`rm` with a
 recursive or force flag, `sudo`, `mkfs`, `shred`) and auto-approve read-only
 calls — `read`, the read-only `process` actions (`list`, `poll`, `log`),
-read-only `zap` actions, `skill_lookup`, `recall`, `ledger`, and agent report
-collection.
+read-only `zap` actions, `skill_lookup`, `recall`, `ledger`,
+`load_tools`, and agent report collection.
 
 The `rm` deny matches only where `rm` runs as a command, so `docker run --rm`,
 `docker rm -f` and `hydra … http-post-form … -f` are not caught. Deny rules

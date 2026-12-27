@@ -148,6 +148,21 @@ def test_declared_runtime_credential_is_prompted_and_saved() -> None:
     assert persistent.get(spec.key) == "profile-secret"
 
 
+def test_unattended_skill_cannot_open_a_credential_prompt() -> None:
+    manager = CredentialManager(environment={}, persistent_store=MemorySecretStore())
+    prompt = AsyncMock(return_value=None)
+
+    async def load() -> None:
+        credentials_module.refuse_credential_prompts()
+        result = await manager.ensure_environment_credentials(
+            ["MISSING_KEY"], prompt, context="skill"
+        )
+        assert not result.ready
+
+    asyncio.run(load())
+    prompt.assert_not_awaited()
+
+
 def test_declared_runtime_credential_reports_missing_without_prompt() -> None:
     manager = CredentialManager(
         environment={},

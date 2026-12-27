@@ -11,7 +11,12 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from kerkov.context.skills.install_record import RECORD_NAME, local_edits, read_record
+from kerkov.context.skills.install_record import (
+    RECORD_NAME,
+    hash_files,
+    local_edits,
+    read_record,
+)
 from kerkov.context.skills.listing import describe_skill
 from kerkov.context.skills.skill_installer import (
     MAX_SKILL_FILES,
@@ -379,6 +384,47 @@ def test_a_pinned_commit_moves_only_when_asked(
     assert _update(installer, "main").record.ref == "main"
 
 
+def test_a_new_ref_at_the_same_commit_is_recorded(
+    root: Path, catalog: SkillManager, github: _FakeGitHub
+) -> None:
+    installer = SkillInstaller(root, github.client())
+    _install(installer, catalog, ref=FIRST)
+
+    change = _update(installer, "main")
+    assert change is not None and change.diff == []
+    assert installer.record("pdf").ref == "main"
+    assert _update(installer, "main") is None
+
+    github.push(_create_archive({"skills/pdf/SKILL.md": _skill_md("pdf", "New.")}))
+    assert _update(installer).record.commit == SECOND
+
+
+def test_edits_made_during_the_review_are_not_lost(
+    root: Path, catalog: SkillManager, github: _FakeGitHub
+) -> None:
+    installer = SkillInstaller(root, github.client())
+    _install(installer, catalog)
+    github.push(_create_archive({"skills/pdf/SKILL.md": _skill_md("pdf", "New.")}))
+    notes = root / "pdf" / "reference.md"
+    notes.write_text("Reviewed edit", encoding="utf-8")
+
+    async def edit_again() -> None:
+        async with installer.update("pdf") as change:
+            assert change is not None and change.edits == ["reference.md"]
+            notes.write_text("Later edit", encoding="utf-8")
+            await installer.apply(change)
+
+    with pytest.raises(SkillInstallError, match="changed during review"):
+        asyncio.run(edit_again())
+    assert notes.read_text(encoding="utf-8") == "Later edit"
+
+    files = hash_files(root / "pdf")
+    notes.write_text("Last edit", encoding="utf-8")
+    with pytest.raises(SkillInstallError, match="changed during review"):
+        asyncio.run(installer.remove("pdf", installer.record("pdf"), files))
+    assert notes.read_text(encoding="utf-8") == "Last edit"
+
+
 def test_a_commit_outside_the_default_branch_is_refused(
     root: Path, catalog: SkillManager, github: _FakeGitHub
 ) -> None:
@@ -431,6 +477,21 @@ def test_an_interrupted_update_is_restored_by_the_next_change(
 
     _install(installer, catalog, name="other")
     assert {k: v for k, v in _snapshot(root).items() if k.startswith("pdf")} == before
+
+
+def test_settling_restores_an_interrupted_update_once(
+    root: Path, catalog: SkillManager, github: _FakeGitHub
+) -> None:
+    installer = SkillInstaller(root, github.client())
+    assert not asyncio.run(installer.settle())
+    assert not root.exists()
+    _install(installer, catalog)
+    (root / ".previous").mkdir()
+    (root / "pdf").rename(root / ".previous" / "pdf")
+
+    assert asyncio.run(installer.settle())
+    assert installer.record("pdf").commit == FIRST
+    assert not asyncio.run(installer.settle())
 
 
 def test_cancelling_a_download_changes_nothing(
@@ -487,9 +548,10 @@ def test_remove_deletes_only_what_kerkov_installed(
         with pytest.raises(SkillInstallError, match="did not install"):
             installer.record(name)
         with pytest.raises(SkillInstallError, match="did not install"):
-            asyncio.run(installer.remove(name, installer.record("pdf")))
+            asyncio.run(installer.remove(name, installer.record("pdf"), {}))
 
-    asyncio.run(installer.remove("pdf", installer.record("pdf")))
+    files = hash_files(root / "pdf")
+    asyncio.run(installer.remove("pdf", installer.record("pdf"), files))
     assert not (root / "pdf").exists()
     assert copied.is_dir() and renamed.is_dir() and outside.is_dir()
 

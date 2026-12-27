@@ -30,9 +30,9 @@ from kerkov.context.skills.install_record import (
     RECORD_NAME,
     REF_PATTERN,
     InstallRecord,
+    edited_files,
     hash_files,
     installed_skills_dir,
-    local_edits,
     read_record,
 )
 from kerkov.context.skills.models import SkillEntry
@@ -111,6 +111,8 @@ class SkillChange:
     sizes: dict[str, int]
     scripts: list[str]
     previous: Optional[InstallRecord] = None
+    # Hashes of the installed files this change replaces, as they were reviewed.
+    replaces: dict[str, str] = field(default_factory=dict)
     edits: list[str] = field(default_factory=list)
     diff: list[str] = field(default_factory=list)
 
@@ -370,7 +372,8 @@ class SkillInstaller:
         pinned = ProfileSource(repository.owner, repository.repository, ref)
         try:
             commit = await self._remote.resolve(pinned)
-            if previous is not None and commit == previous.commit:
+            # A new ref is worth recording even while it names the same commit.
+            if previous and (commit, ref) == (previous.commit, previous.ref):
                 yield None
                 return
             raw = await self._remote.download_commit(
@@ -444,9 +447,10 @@ class SkillInstaller:
         )
         if previous is not None:
             current = self.root / name
-            change.edits = local_edits(current, previous)
+            change.replaces = hash_files(current)
+            change.edits = edited_files(change.replaces, previous)
             change.diff = _diff(
-                {n: (current / n).read_bytes() for n in hash_files(current)},
+                {n: (current / n).read_bytes() for n in change.replaces},
                 {n: file.content for n, file in files.items()},
             )
         return change
@@ -483,11 +487,7 @@ class SkillInstaller:
                     raise SkillInstallError(f"{name} was installed meanwhile")
                 change.stage.rename(target)
                 return
-            if (
-                self.record(name) != change.previous
-                or local_edits(target, change.previous) != change.edits
-            ):
-                raise SkillInstallError(f"{name} changed during review; try again")
+            self._check_unchanged(name, change.previous, change.replaces)
             backup = self.root / ".previous" / name
             backup.parent.mkdir(exist_ok=True)
             target.rename(backup)
@@ -498,23 +498,50 @@ class SkillInstaller:
                 raise
             shutil.rmtree(backup, ignore_errors=True)
 
-    async def remove(self, name: str, reviewed: InstallRecord) -> None:
-        """Delete a skill Kerkov installed, if it is still the one reviewed."""
-        await _finish(self._remove, name, reviewed)
+    def _check_unchanged(
+        self, name: str, record: InstallRecord, files: dict[str, str]
+    ) -> None:
+        """Refuse to discard edits made after the operator saw the review."""
+        if self.record(name) != record or hash_files(self.root / name) != files:
+            raise SkillInstallError(f"{name} changed during review; try again")
 
-    def _remove(self, name: str, reviewed: InstallRecord) -> None:
+    async def remove(
+        self, name: str, reviewed: InstallRecord, files: dict[str, str]
+    ) -> None:
+        """Delete a skill Kerkov installed, if its files are still those reviewed."""
+        await _finish(self._remove, name, reviewed, files)
+
+    def _remove(
+        self, name: str, reviewed: InstallRecord, files: dict[str, str]
+    ) -> None:
         with self._lease():
-            if self.record(name) != reviewed:
-                raise SkillInstallError(f"{name} changed during review; try again")
+            self._check_unchanged(name, reviewed, files)
             trash = self.root / ".staging" / uuid.uuid4().hex
             trash.parent.mkdir(exist_ok=True)
             # One rename, so a failed removal cannot leave half a skill behind.
             (self.root / name).rename(trash)
             shutil.rmtree(trash, ignore_errors=True)
 
+    async def settle(self) -> bool:
+        """Restore what an interrupted update set aside; say whether it did.
+
+        Such a skill has no directory, so nothing finds its record until then.
+        """
+        return await _finish(self._settle)
+
+    def _settle(self) -> bool:
+        previous = self.root / ".previous"
+        if not previous.is_dir() or not any(previous.iterdir()):
+            return False
+        with self._lease() as restored:
+            return restored
+
     @contextlib.contextmanager
-    def _lease(self) -> Iterator[None]:
-        """Hold the root for one change, first settling one that was cut short."""
+    def _lease(self) -> Iterator[bool]:
+        """Hold the root for one change, first settling one that was cut short.
+
+        Yields whether that restored a skill.
+        """
         prepare_private_data_dir(self.root)
         try:
             lease = FileLease(self.root / ".lock")
@@ -523,23 +550,25 @@ class SkillInstaller:
                 "Another Kerkov session is changing installed skills; try again"
             ) from exc
         try:
-            self._recover()
-            yield
+            yield self._recover()
         except OSError as exc:
             raise SkillInstallError(f"Could not change {self.root}: {exc}") from exc
         finally:
             lease.close()
 
-    def _recover(self) -> None:
+    def _recover(self) -> bool:
         """Restore a version set aside by an update that never finished."""
+        restored = False
         previous = self.root / ".previous"
         for backup in list(previous.iterdir()) if previous.is_dir() else []:
             if (self.root / backup.name).exists():
                 shutil.rmtree(backup, ignore_errors=True)
             else:
                 backup.rename(self.root / backup.name)
+                restored = True
         staging = self.root / ".staging"
         for stage in list(staging.iterdir()) if staging.is_dir() else []:
             # A newer one may belong to a review open in another session.
             if time.time() - stage.stat().st_mtime > STALE_STAGE_SECONDS:
                 shutil.rmtree(stage, ignore_errors=True)
+        return restored

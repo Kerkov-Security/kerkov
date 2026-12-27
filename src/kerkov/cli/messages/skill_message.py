@@ -3,6 +3,8 @@ Skill slash command message types:
 /skill, /skill <id>, /skill <id> <args>, /skill search <query>
 """
 
+import asyncio
+
 from rich.table import Table
 from rich.text import Text
 
@@ -77,7 +79,7 @@ class SkillListMessage(UserMessage):
                 status,
             ]
             if show_source:
-                row.append(source_label(entry))
+                row.append(await asyncio.to_thread(source_label, entry))
             table.add_row(*row)
 
         console.print()

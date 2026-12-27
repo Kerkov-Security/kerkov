@@ -123,6 +123,8 @@ class SkillEntry(BaseModel):
     content: str
     source: str = "skills"
     source_root: str = ""
+    # Where the scan found it, before links are resolved.
+    listed_path: str = ""
     # Set only for a skill Kerkov installed.
     origin: Optional[InstallRecord] = None
     compatibility: Optional[str] = None

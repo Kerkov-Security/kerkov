@@ -3,13 +3,18 @@
 import json
 import types
 import unittest
+from unittest.mock import MagicMock
 
+from kerkov.core.config_manager import ConfigManager
 from kerkov.core.workflows.registry import CTF_OVERLAY
 from kerkov.models.basic_models import Message
 from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.anthrophic_provider import AnthropicProvider
 from kerkov.tools.exec_tool import ExecTool
 from kerkov.tools.http_tool import HTTPTool
+from kerkov.tools.load_tools_tool import LoadToolsTool
+from kerkov.tools.tool_groups import visible_tools
+from kerkov.tools.tool_suite import ToolSuite
 
 
 def _make_provider() -> AnthropicProvider:
@@ -194,6 +199,47 @@ class ByteStabilityTest(unittest.TestCase):
         # System + tools prefix is identical despite the ledger changing.
         self.assertEqual(turn1["system"], turn2["system"])
         self.assertEqual(turn1["tools"], turn2["tools"])
+
+
+class DeferredToolsPrefixTest(unittest.TestCase):
+    """Loading a tool group changes the prefix once, and only after the core."""
+
+    def setUp(self) -> None:
+        self.tools = ToolSuite.get_tools(
+            {}, config=ConfigManager(EXECUTION_ENABLED=True), credentials=MagicMock()
+        )
+        self.store = MagicMock(loaded_tools=())
+        self.tools.append(LoadToolsTool(lambda: self.tools, lambda: self.store))
+
+    def _request(self, *loaded, turns=1):
+        messages = [Message(role="system", content="STABLE SYSTEM PROMPT")]
+        messages += [Message(role="user", content=f"turn {n}") for n in range(turns)]
+        return _make_provider()._build_request(
+            messages, None, None, visible_tools(self.tools, loaded)
+        )
+
+    def test_the_core_definitions_survive_every_load_byte_for_byte(self):
+        core = self._request()["tools"]
+        one = self._request("compliance")["tools"]
+        two = self._request("compliance", "supply_chain")["tools"]
+
+        self.assertEqual(json.dumps(one[: len(core)]), json.dumps(core))
+        self.assertEqual(json.dumps(two[: len(one)]), json.dumps(one))
+        self.assertGreater(len(two), len(one))
+
+    def test_the_prefix_is_stable_between_loads(self):
+        first = self._request("compliance", turns=1)
+        later = self._request("compliance", turns=5)
+
+        for key in ("tools", "system"):
+            self.assertEqual(json.dumps(first[key]), json.dumps(later[key]))
+
+    def test_both_breakpoints_stay_with_a_group_loaded(self):
+        request = self._request("compliance")
+
+        self.assertEqual(request["system"][-1]["cache_control"], CACHE)
+        self.assertEqual(_cache_control(request["messages"][-1]["content"][-1]), CACHE)
+        self.assertFalse([t for t in request["tools"] if "cache_control" in t])
 
 
 class ReasoningEffortTest(unittest.TestCase):

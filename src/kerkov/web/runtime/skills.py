@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from kerkov.context.skills.listing import describe_catalog, describe_skill
@@ -24,13 +25,12 @@ async def run_skill_command(session: Any, message: str, bus: WebEventBus) -> Non
     manager = session.skill_manager
     tool_names = {tool.name for tool in session.tools}
     if verb == "list" and not rest:
-        _result(
-            bus, "Skills", describe_catalog(manager, tool_names) or "No skills loaded."
-        )
+        listing = await asyncio.to_thread(describe_catalog, manager, tool_names)
+        _result(bus, "Skills", listing or "No skills loaded.")
     elif verb == "search" and rest:
         query = " ".join(rest)
         found = [
-            describe_skill(manager, entry, tool_names)
+            await asyncio.to_thread(describe_skill, manager, entry, tool_names)
             for entry in manager.search(query=query)
         ]
         _result(
