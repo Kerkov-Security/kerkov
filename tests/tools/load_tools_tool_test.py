@@ -119,6 +119,12 @@ class LoadToolsTest(unittest.TestCase):
                 self.assertEqual(store.loaded_tools, ("compliance",))
                 self.assertIn("ansible, compliance_scan", result.output)
 
+    def test_blank_query_does_not_turn_a_load_into_a_search(self):
+        _, loader, store = _create_session(["compliance_report"])
+        result = asyncio.run(loader.execute({"names": ["compliance"], "query": " "}))
+        self.assertTrue(result.success)
+        self.assertEqual(store.loaded_tools, ("compliance",))
+
     def test_repeating_a_load_changes_and_saves_nothing(self):
         _, loader, store = _create_session(["ansible"])
         _load(loader, "compliance", "ansible")

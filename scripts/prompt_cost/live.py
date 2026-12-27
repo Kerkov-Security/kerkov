@@ -65,6 +65,10 @@ class LiveRun:
     def as_dict(self) -> Dict[str, Any]:
         data = asdict(self)
         del data["params"]
+        if not self.completions or self.unknown_usage:
+            data["input"] = data["output"] = None
+        if not self.completions or self.calls_reporting_cache != self.completions:
+            data["cached"] = None
         return data
 
 
@@ -459,15 +463,16 @@ async def run_scenario(
         response = await complete(*args, **kwargs)
         run.completions += 1
         usage = response.usage
+        after_resume, resumed = resumed, False
         if usage is None or not usage.prompt_tokens:
             run.unknown_usage += 1
             return response
-        if run.first_input is None:
+        if run.completions == 1:
             run.first_input = usage.prompt_tokens
-        if resumed:
+        if after_resume:
             run.resumed_input = usage.prompt_tokens
-            run.resumed_cached = usage.cache_read_tokens
-            resumed = False
+            if usage.cache_reported:
+                run.resumed_cached = usage.cache_read_tokens
         run.input += usage.prompt_tokens
         run.output += usage.completion_tokens
         if usage.cache_reported:
@@ -527,7 +532,8 @@ async def run_scenario(
         if name == "ssh":
             run.completed = run.completed and await _map_updated(bench)
     except Exception as exc:
-        run.error = f"{type(exc).__name__}: {str(exc)[:300]}"
+        # Provider exceptions can include request URLs or credential fragments.
+        run.error = type(exc).__name__
     finally:
         run.seconds = round(time.monotonic() - started, 1)
         bench.close()
@@ -555,7 +561,9 @@ def render_live(runs: Dict[str, List[Dict[str, Any]]]) -> str:
         count = len(items)
 
         def mean(key: str) -> str:
-            values = [item[key] or 0 for item in items]
+            values = [item[key] for item in items]
+            if None in values:
+                return "unknown"
             return f"{sum(values) / count:,.0f}"
 
         lines.append(

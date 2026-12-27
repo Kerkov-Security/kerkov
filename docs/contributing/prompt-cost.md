@@ -11,7 +11,7 @@ what the measurements showed and which decisions rest on them.
 | [`scripts/benchmark_prompt.py`](testing.md#measuring-fixed-prompt-size) | The first request, by tool and by section of system text. `scripts/compare_prompt.py` turns two runs into a table |
 | [`scripts/benchmark_history.py`](../concepts/knowledge-base.md#measuring-replay-cost) | What stored tool results add to later requests |
 | `scripts/prompt_cost mcp` | Synthetic MCP servers of several sizes, sending every definition against loading on demand |
-| `scripts/prompt_cost live` | Scripted tasks against a real Codex model, with canned tool results. Uses your account's quota |
+| `scripts/prompt_cost live` | Scripted tasks against your configured provider, with canned tool results. Uses your account's quota |
 
 ```bash
 uv run --with tiktoken==0.12.0 python scripts/prompt_cost mcp --part catalogs
@@ -20,6 +20,10 @@ uv run --with tiktoken==0.12.0 python scripts/prompt_cost mcp --part break-even
 
 The two parts are independent, so run them side by side. Everything except `live` works
 offline, needs no key and reads none of your settings, transcripts or credentials.
+
+The live benchmark resolves your configured provider and saved credentials before
+switching to a temporary home. Missing usage or cache measurements appear as
+`unknown` in the table and `null` in JSON. A mean requires data for every run.
 
 Token counts use `o200k_base` over the Codex Responses request shape. Use them to
 compare revisions, not to predict a bill: providers add their own framing. The

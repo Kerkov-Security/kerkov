@@ -57,25 +57,27 @@ def _run_live(args: argparse.Namespace) -> int:
     checkout_on_path()
     # Resolved before the home is swapped, so the operator's sign-in is found.
     from kerkov.core.config_manager import load_config
+    from kerkov.core.credentials import get_credential_manager
     from kerkov.providers import create_initial_provider
 
     config = load_config()
+    provider = create_initial_provider(config, get_credential_manager())
+    if provider is None:
+        raise ValueError(f"Unknown provider: {config.llm_provider}")
 
-    def provider() -> Any:
-        return create_initial_provider(config)
-
-    with isolated_home() as home:
+    # Forked providers share their SDK clients, so keep them on one event loop.
+    with isolated_home() as home, asyncio.Runner() as runner:
         from live import SCENARIOS, render_live, run_scenario
 
         names = args.scenario or list(SCENARIOS)
         runs: Dict[str, List[Dict[str, Any]]] = {}
         for name in names:
             for attempt in range(args.repeat):
-                result = asyncio.run(
+                result = runner.run(
                     run_scenario(
                         name,
                         home / f"{name}-{attempt}",
-                        provider,
+                        provider.fork,
                         args.effort,
                         args.mcp_limit,
                     )
@@ -88,7 +90,7 @@ def _run_live(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
         report = {
-            "model": provider().model,
+            "model": provider.model,
             "effort": args.effort,
             "revision": revision(),
             "runs": runs,

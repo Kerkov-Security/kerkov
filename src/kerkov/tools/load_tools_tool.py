@@ -1,6 +1,6 @@
 """LoadToolsTool — bring deferred tools' schemas into the conversation."""
 
-from typing import Any, Callable, Dict, List, Optional, Sequence, Type
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence, Type
 
 from pydantic import Field
 
@@ -10,12 +10,14 @@ from kerkov.tools.tool_groups import (
     LOAD_TOOLS_NAME,
     MAX_SEARCH_MATCHES,
     DeferredGroup,
-    LoadedToolStore,
     LoadOutcome,
     deferred_groups,
     load_tools,
     search_deferred,
 )
+
+if TYPE_CHECKING:
+    from kerkov.core.engagement.engagement_store import EngagementStore
 
 # Server-supplied text: bounded, and only ever shown as a search result.
 SUMMARY_MAX_CHARS = 160
@@ -53,7 +55,7 @@ class LoadToolsTool(BaseTool):
     def __init__(
         self,
         tools_getter: Callable[[], Sequence[BaseTool]],
-        store_getter: Callable[[], LoadedToolStore],
+        store_getter: Callable[[], "EngagementStore"],
         *,
         mcp_schema_limit: int = 0,
     ) -> None:
@@ -88,8 +90,8 @@ class LoadToolsTool(BaseTool):
 
     async def run(self, toolParams: ToolParams) -> ToolResult:
         assert isinstance(toolParams, LoadToolsParams)
-        if toolParams.query:
-            return self._search(toolParams.query)
+        if not toolParams.names:
+            return self._search(toolParams.query or "")
         try:
             outcome = load_tools(
                 self._store_getter(),

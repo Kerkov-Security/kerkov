@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Dict, List, Protocol, Sequence
+from typing import TYPE_CHECKING, Dict, List, Sequence
 
 if TYPE_CHECKING:
+    from kerkov.core.engagement.engagement_store import EngagementStore
     from kerkov.tools.base_tool import BaseTool
 
 LOAD_TOOLS_NAME = "load_tools"
@@ -67,15 +68,6 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
         tools=("container_lifecycle",),
     ),
 )
-
-
-class LoadedToolStore(Protocol):
-    """Where a conversation keeps the names it loaded: its engagement."""
-
-    @property
-    def loaded_tools(self) -> tuple[str, ...]: ...
-
-    def update_loaded_tools(self, names: Sequence[str]) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -160,7 +152,7 @@ def visible_tools(tools: Sequence[BaseTool], loaded: Sequence[str]) -> List[Base
 
 
 def load_tools(
-    store: LoadedToolStore,
+    store: EngagementStore,
     tools: Sequence[BaseTool],
     names: Sequence[str],
     *,
