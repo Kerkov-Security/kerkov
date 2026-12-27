@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from kerkov.core.compliance.workflows import WorkflowStore
+from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session.modes import ModeType
 from kerkov.models.basic_models import LLMResponse, TokenUsage
 from kerkov.web.console.consumers import ConsoleConsumer
@@ -128,6 +129,54 @@ async def test_public_progress_streams_once_before_the_final_summary(
         complete.return_value.usage
     )
     session.engagement_store.record_model_call.assert_called_once()
+
+
+async def test_shared_reasoning_budget_leaves_room_for_a_report(tmp_path: Path) -> None:
+    session, request, summaries, complete = _create_mock_summary(tmp_path)
+
+    async def limited(*, max_tokens: int, **kwargs: object) -> LLMResponse:
+        return complete.return_value.model_copy(
+            update={"output_limit_reached": max_tokens <= 1024}
+        )
+
+    complete.side_effect = limited
+    summaries.handle(request)
+    await summaries.task
+    assert _events(session)[-1]["phase"] == "complete"
+
+
+async def test_cancelled_usage_stays_with_the_original_assessment(
+    tmp_path: Path,
+) -> None:
+    session, request, summaries, complete = _create_mock_summary(tmp_path)
+    store = session.engagement_store = EngagementStore(tmp_path / "history")
+    original = store.start_engagement("blue", "model", "normal", "normal")
+    started = asyncio.Event()
+
+    async def pending(**kwargs: object) -> None:
+        started.set()
+        await asyncio.Future()
+
+    complete.side_effect = pending
+    summaries.handle(request)
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        summaries.cancel()
+        session.inventory.context_id = "new"
+        store.detach()
+        current = store.start_engagement("blue", "model", "normal", "normal")
+        await asyncio.gather(summaries.task, return_exceptions=True)
+    finally:
+        await summaries.close()
+    files = store.store_dir / "usage"
+    events = (files / f"{original}.jsonl").read_text(encoding="utf-8").splitlines()
+    event = json.loads(events[-1])
+    assert event["purpose"] == "compliance_summary"
+    assert event["status"] == "cancelled" and event["usage"] is None
+    assert "compliance_summary" not in (files / f"{current}.jsonl").read_text(
+        encoding="utf-8"
+    )
+    session.token_tracker.record_call.assert_not_called()
 
 
 async def test_non_streaming_model_gets_only_counts(tmp_path: Path) -> None:

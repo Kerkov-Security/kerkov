@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from copy import copy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -235,6 +236,8 @@ class ComplianceSummaries:
     ) -> LLMResponse:
         session = self.session
         context = session.inventory.context_id
+        # Retirement can detach or reuse the store during provider cancellation.
+        original = copy(session.engagement_store)
         messages = [
             Message(role="system", content=_INSTRUCTIONS),
             Message(role="user", content=json.dumps(counts)),
@@ -247,7 +250,9 @@ class ComplianceSummaries:
                 async with asyncio.timeout(60):
                     response = await provider.complete(
                         messages=messages,
-                        max_tokens=1024,
+                        # Some providers share this limit with a 1,024-token
+                        # reasoning budget even at the lowest effort.
+                        max_tokens=3072,
                         reasoning_effort=SUMMARY_EFFORT,
                         on_delta=delta if session.config.stream_output else None,
                     )
@@ -257,16 +262,18 @@ class ComplianceSummaries:
                 status = "cancelled"
                 raise
             finally:
-                if session.inventory.context_id == context:
-                    usage = response.usage if response else None
+                same_context = session.inventory.context_id == context
+                store = session.engagement_store if same_context else original
+                usage = response.usage if response else None
+                store.record_model_call(
+                    provider=provider_name(provider),
+                    model=provider.model,
+                    usage=usage,
+                    elapsed_seconds=time.monotonic() - started,
+                    status=status,
+                    purpose="compliance_summary",
+                    reasoning_effort=sent.reasoning_effort,
+                )
+                if same_context:
                     session.token_tracker.record_call(usage)
-                    session.engagement_store.record_model_call(
-                        provider=provider_name(provider),
-                        model=provider.model,
-                        usage=usage,
-                        elapsed_seconds=time.monotonic() - started,
-                        status=status,
-                        purpose="compliance_summary",
-                        reasoning_effort=sent.reasoning_effort,
-                    )
                     session.output.token_usage(None, session.token_tracker.snapshot())
