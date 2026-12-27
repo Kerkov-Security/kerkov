@@ -109,16 +109,15 @@ def briefing_text(status: StatusState, *, cycle_key: str = "shift+tab") -> Text:
 def recent_label(info: "EngagementInfo", now: Optional[datetime] = None) -> Text:
     """One recent engagement: its first request, mode and age."""
     title = " ".join(info.summary.split()) or "(no messages)"
-    if len(title) > RECENT_TITLE_WIDTH:
-        title = title[: RECENT_TITLE_WIDTH - 1] + "…"
-    label = Text(no_wrap=True, overflow="ellipsis")
-    label.append(f"{title:<{RECENT_TITLE_WIDTH}}  ")
+    label = Text(title, no_wrap=True, overflow="ellipsis")
+    label.truncate(RECENT_TITLE_WIDTH, pad=True)
+    label.append("  ")
     try:
         mode = ModeType[info.mode.upper()]
         label.append(f"{mode.name.lower():<7}", style=mode_accent(mode))
     except KeyError:
         label.append(f"{info.mode[:7]:<7}", style="dim")
-    label.append(f"{time_ago(info.updated_at, now):>11}", style="dim")
+    label.append(f"{time_ago(info.updated_at_utc, now):>11}", style="dim")
     return label
 
 

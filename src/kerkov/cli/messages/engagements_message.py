@@ -1,3 +1,4 @@
+import asyncio
 from typing import TYPE_CHECKING, List
 
 from rich.table import Table
@@ -19,17 +20,19 @@ class EngagementsMessage(UserMessage):
     def __init__(self, show_agents: bool = False):
         self.show_agents = show_agents
 
-    async def execute(self, cli):
+    async def execute(self, cli: "KerkovCLI") -> None:
+        engagements = await asyncio.to_thread(
+            cli.engagement_store.list_engagements,
+            limit=LIST_LIMIT,
+            kind="agent" if self.show_agents else "conversation",
+        )
         if self.show_agents:
-            self._list_agent_runs(cli)
+            self._list_agent_runs(cli, engagements)
             return
 
-        # Agent sub-runs persist alongside conversations but are noise here;
-        # `/engagements agents` is where they are on purpose.
-        engagements = cli.engagement_store.list_engagements(
-            limit=LIST_LIMIT, kind="conversation"
+        hidden_agent_count = await asyncio.to_thread(
+            cli.engagement_store.count_by_kind, "agent"
         )
-        hidden_agent_count = cli.engagement_store.count_by_kind("agent")
 
         if not engagements:
             cli.console.print("[dim]No saved engagements found.[/dim]")
@@ -51,11 +54,11 @@ class EngagementsMessage(UserMessage):
 
         for engagement in engagements:
             table.add_row(
-                engagement.id,
-                engagement.mode,
-                engagement.model,
+                Text(engagement.id),
+                Text(engagement.mode),
+                Text(engagement.model),
                 str(engagement.message_count),
-                _updated(engagement),
+                Text(engagement.updated_label),
                 Text(engagement.summary) if engagement.summary else "[dim]—[/dim]",
             )
 
@@ -68,11 +71,8 @@ class EngagementsMessage(UserMessage):
         cli.console.print("[dim]Use /resume <id> to resume an engagement.[/dim]")
         cli.console.print()
 
-    def _list_agent_runs(self, cli: "KerkovCLI") -> None:
+    def _list_agent_runs(self, cli: "KerkovCLI", runs: List[EngagementInfo]) -> None:
         """Agent transcripts, each linked back to the conversation that spawned it."""
-        runs: List[EngagementInfo] = cli.engagement_store.list_engagements(
-            limit=LIST_LIMIT, kind="agent"
-        )
         if not runs:
             cli.console.print("[dim]No agent sub-runs have been recorded.[/dim]")
             cli.console.print(
@@ -92,11 +92,15 @@ class EngagementsMessage(UserMessage):
         for run in runs:
             task = run.task_instruction or run.summary
             table.add_row(
-                run.id,
-                run.agent_type or "[dim]—[/dim]",
-                run.parent_engagement_id or "[dim]—[/dim]",
+                Text(run.id),
+                Text(run.agent_type) if run.agent_type else "[dim]—[/dim]",
+                (
+                    Text(run.parent_engagement_id)
+                    if run.parent_engagement_id
+                    else "[dim]—[/dim]"
+                ),
                 str(run.message_count),
-                _updated(run),
+                Text(run.updated_label),
                 Text(task) if task else "[dim]—[/dim]",
             )
 
@@ -106,8 +110,3 @@ class EngagementsMessage(UserMessage):
             "read-only, it is not resumed.[/dim]"
         )
         cli.console.print()
-
-
-def _updated(engagement: EngagementInfo) -> str:
-    """ISO 8601 UTC -> "YYYY-MM-DD HH:MM:SS" for display."""
-    return engagement.updated_at[:19].replace("T", " ")

@@ -44,6 +44,21 @@ def _notices(enabled: bool = True) -> list[str]:
     return messages
 
 
+def test_undecodable_release_cache_is_replaced_once(
+    installed: MagicMock, tmp_path: Path
+) -> None:
+    cache = tmp_path / ".kerkov" / "cache" / "update-check.json"
+    cache.parent.mkdir(parents=True)
+    cache.write_bytes(b'{"latest":"\xff"}')
+    assert _notices(enabled=False) == []
+    installed.assert_not_called()
+    assert cache.read_bytes() == b'{"latest":"\xff"}'
+    notices = _notices()
+    assert len(notices) == 1 and "0.10.0" in notices[0]
+    assert _notices() == notices
+    installed.assert_called_once()
+
+
 def test_notices_reuse_the_cached_release_until_expiry(installed: MagicMock) -> None:
     with patch.object(update_check, "time") as clock:
         clock.time.return_value = 1000
@@ -220,6 +235,19 @@ def test_notice_keeps_the_manual_command_when_kerkov_cannot_update(
     assert "original uv tool install" in notice
     assert "same options and directories" in notice
     assert "kerkov-0.10.0-py3-none-any.whl" in notice
+
+
+def test_unreadable_source_never_suggests_switching_to_a_wheel(
+    installed: MagicMock,
+) -> None:
+    update_check.metadata.distribution("kerkov").read_text.side_effect = {
+        "INSTALLER": "uv",
+        "direct_url.json": "{",
+    }.get
+    [message] = _notices()
+    assert "installation metadata" in message
+    assert ".whl" not in message
+    assert "run: kerkov update" not in message
 
 
 def test_manual_wheel_upgrade_targets_the_new_version(installed: MagicMock) -> None:

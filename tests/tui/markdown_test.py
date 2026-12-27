@@ -47,6 +47,36 @@ class StreamSplitTest(unittest.TestCase):
         text = "```\n" + _lines(10) + "\n" + _lines(3) + "```\n"
         self.assertIsNone(stream_split(text + "after", 0, min_lines=10))
 
+    def test_only_a_matching_closer_allows_the_next_split(self):
+        for opener, example in (
+            ("````", "```"),
+            ("~~~~", "~~~"),
+            ("```", "~~~"),
+            ("~~~", "```"),
+            ("```", "```text"),
+            ("~~~", "    ~~~"),
+        ):
+            with self.subTest(opener=opener, example=example):
+                prefix = f"  {opener}markdown\n" + _lines(10)
+                block = prefix + f"{example}\n\n# still code\n"
+                self.assertIsNone(stream_split(block, len(prefix), min_lines=10))
+                closed = block + f"   {opener}{opener[0]} \t\n\n"
+                self.assertEqual(
+                    stream_split(closed + "after", len(prefix), min_lines=10),
+                    (len(closed), True),
+                )
+
+    def test_a_long_fenced_example_also_blocks_a_forced_split(self):
+        text = "````\n" + _lines(18) + "```\nmore code"
+        self.assertIsNone(stream_split(text, 0, min_lines=10))
+
+    def test_non_fence_lines_do_not_prevent_splitting(self):
+        for ordinary in ("    ~~~", "```a`b"):
+            text = f"{ordinary}\n" + _lines(10) + "\n"
+            self.assertEqual(
+                stream_split(text + "after", 0, min_lines=10), (len(text), True)
+            )
+
     def test_no_cut_before_a_table_row_or_indented_text(self):
         for following in ("| a | b |", "   continued"):
             text = _lines(10) + "\n" + following
@@ -97,6 +127,12 @@ def _stream(text: str, chunk: int = 12) -> tuple[list[int], list[str], int]:
 
 
 class StreamingTest(unittest.TestCase):
+    def test_code_sample_stays_in_one_widget_while_streaming(self):
+        text = "````markdown\n" + _lines(41) + "```\n\n# still code\n````\n"
+        counts, sources, _ = _stream(text, chunk=len(text))
+        self.assertEqual(max(counts), 1)
+        self.assertEqual(sources, [text])
+
     def test_paragraphs_stream_into_several_widgets_that_add_up(self):
         text = "".join(f"Paragraph {n}.\nSecond line.\n\n" for n in range(40))
         counts, sources, _ = _stream(text)

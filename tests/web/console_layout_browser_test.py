@@ -47,6 +47,42 @@ def collapse(page: Page) -> None:
     expect(page.locator(".site-header")).to_be_visible()
 
 
+def _wait_for_resize(page: Page) -> None:
+    page.evaluate(
+        "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+    )
+
+
+@pytest.mark.parametrize("change", ["draft", "window"])
+def test_resizing_the_transcript_keeps_the_latest_reply_visible(
+    dashboard: Page, change: str
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": 1200, "height": 900})
+    fill_stream(page)
+    assert stream_gap_below(page) < 2
+    if change == "draft":
+        page.locator("#message-input").fill("A new line\n" * 10)
+    else:
+        page.set_viewport_size({"width": 1200, "height": 620})
+    _wait_for_resize(page)
+    emit(page, "assistant.message", {"message": "Latest response"})
+    assert stream_gap_below(page) < 2
+
+
+def test_draft_growth_keeps_a_reader_on_earlier_messages(dashboard: Page) -> None:
+    fill_stream(dashboard)
+    stream = dashboard.locator("#message-stream")
+    stream.evaluate("""s => new Promise(resolve => {
+      s.addEventListener("scroll", resolve, { once: true });
+      s.scrollTop = 100;
+    })""")
+    dashboard.locator("#message-input").fill("A new line\n" * 10)
+    _wait_for_resize(dashboard)
+    emit(dashboard, "assistant.message", {"message": "Latest response"})
+    assert stream.evaluate("s => s.scrollTop") == 100
+
+
 def test_expanded_console_fills_viewport_and_keeps_latest_output_in_view(
     dashboard: Page,
 ) -> None:

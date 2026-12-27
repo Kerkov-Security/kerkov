@@ -135,7 +135,7 @@ select:focus-visible, input:focus-visible, #inventory-notes:focus-visible {
   color: var(--primary-text);
 }
 
-.inventory-primary:hover:enabled, .provider-primary:hover:enabled,
+.inventory-primary:hover:not(:disabled, [aria-disabled="true"]), .provider-primary:hover:enabled,
 .browser-controls .inventory-primary:hover:enabled, #send-button:hover:enabled {
   background: color-mix(in srgb, var(--primary) 89%, black);
   border-color: transparent;

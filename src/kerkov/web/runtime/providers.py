@@ -579,7 +579,13 @@ class WebProviders:
                 provider_info = candidate.get_model_info()
                 # No await after this point: a turn cannot observe half a switch.
                 if history is not None:
-                    session.engagement_store.override_engagement_messages(history)
+                    try:
+                        session.engagement_store.override_engagement_messages(history)
+                    except (OSError, TypeError, ValueError):
+                        raise ProviderSelectionError(
+                            "Could not save the conversation history. "
+                            "Your current provider is unchanged."
+                        ) from None
                     session.conversation_history[:] = history
                     session.token_tracker.invalidate_context()
                 session._configure_compactor(max_context)

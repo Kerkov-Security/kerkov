@@ -79,11 +79,68 @@ def test_git_install_skips_release_lookup(
         start.assert_called_once_with(plan)
 
 
-@pytest.mark.parametrize("failure", [httpx.ConnectError("offline"), TimeoutError(), ""])
-def test_failed_lookup_is_reported(start: MagicMock, failure: object) -> None:
+@pytest.mark.parametrize(
+    "failure, detail",
+    [
+        (httpx.ConnectError("offline"), "offline"),
+        (TimeoutError(), "timed out"),
+        (httpx.ReadTimeout(""), "timed out"),
+        (httpx.ConnectError(""), "ConnectError"),
+        ("", "Expected a stable"),
+    ],
+)
+def test_failed_lookup_is_reported(
+    start: MagicMock, failure: object, detail: str
+) -> None:
     code, output = _run(failure, _plan())
     assert code == 1
     assert "Could not check for a new release" in output
+    assert detail in output
+    start.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "record", ["{", "", "[]", '{"vcs_info":null}', '{"vcs_info":{}}']
+)
+def test_unreadable_source_stops_before_release_lookup(
+    start: MagicMock, record: str
+) -> None:
+    update_command.metadata.distribution("kerkov").read_text.side_effect = {
+        "INSTALLER": "uv",
+        "direct_url.json": record,
+    }.get
+    output = StringIO()
+    with patch.object(
+        update_command, "latest_release", new_callable=AsyncMock
+    ) as fetch:
+        code = update_command.run_update(Console(file=output, width=200))
+    assert code == 1
+    assert "installation metadata" in output.getvalue()
+    fetch.assert_not_called()
+    start.assert_not_called()
+
+
+@pytest.mark.parametrize("fault", ["source", "version", "missing-version"])
+def test_unreadable_package_metadata_stops_the_update(
+    start: MagicMock, fault: str
+) -> None:
+    output = StringIO()
+    with (
+        patch.object(update_command, "latest_release", new_callable=AsyncMock) as fetch,
+        patch.object(update_command.metadata, "version") as version,
+    ):
+        if fault == "source":
+            update_command.metadata.distribution("kerkov").read_text.side_effect = (
+                OSError()
+            )
+        elif fault == "version":
+            version.side_effect = update_command.metadata.PackageNotFoundError()
+        else:
+            version.return_value = None
+        code = update_command.run_update(Console(file=output, width=200))
+    assert code == 1
+    assert "installation metadata" in output.getvalue()
+    fetch.assert_not_called()
     start.assert_not_called()
 
 

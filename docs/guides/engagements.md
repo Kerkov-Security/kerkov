@@ -7,19 +7,44 @@ automatically, so you can close Kerkov and pick up exactly where you left off.
 ## How they're stored
 
 Each engagement is a JSONL transcript under `~/.kerkov/engagements/`, written as
-you work. The first line holds the engagement's metadata; every message after it
-is appended, and later settings changes (title, verbosity, approval mode,
-workflow) are appended as `metadata_update` lines rather than rewriting the file.
+you work. Kerkov selects a new transcript once it saves the metadata header.
+If the chosen filename already exists, it tries a fresh ID once and leaves
+the existing conversation intact.
+
+Kerkov appends each message on its own line. A `metadata_update` line
+records changes to the title, verbosity, approval mode or workflow.
+Kerkov saves approval mode changes before applying them. The legacy
+`/autonomy` command saves verbosity and approval mode in one record.
+If either write fails, Kerkov reports the error and keeps the prior settings.
+If Kerkov saves a reply but cannot write the first title, it still shows the
+reply. It can retry the title on a later turn.
+
 If a write is interrupted, Kerkov skips the damaged message and logs a warning
-when it reads the transcript. As long as the header is intact, the conversation
+when it reads the transcript. If the optional provider blocks are malformed,
+Kerkov keeps the message text and any valid blocks.
+
+The conversation list counts only readable saved messages. When a conversation
+has no title or its title is blank, the list and search use your first visible,
+nonblank message. Automatic titles combine lines and repeated spaces before
+keeping the first 80 characters. Existing nonblank titles stay unchanged.
+`--continue` and the list use the most recent valid timestamp. A damaged
+timestamp does not hide the message or move the conversation to the top.
+The CLI and TUI show update times in UTC. The web console shows the same
+instant in your browser's time zone. Kerkov treats older timestamps without
+a time zone as UTC.
+
+As long as the header is intact, the conversation
 stays available to `/engagements`, `--continue` and `/usage`. A file with an
 unreadable header is skipped during discovery and cannot be resumed. Only
 [context compaction](../concepts/context-and-compaction.md) rewrites a
 transcript, and it replaces the file in one atomic step. The pickers keep a small
 listing cache (title, settings, message count) under `index/`. Kerkov rebuilds
 missing, outdated or incomplete entries from the corresponding transcripts.
-Keep the original filename when restoring a backup. The pickers skip files
-whose name no longer matches the engagement ID in the header.
+If the cache is locked, the list and `--continue` still use the transcript.
+Keep the original filename when restoring a backup. Replacing the transcript
+refreshes the listing on the next search, even if the backup preserves the
+size and modification time. The pickers skip files whose name no longer
+matches the engagement ID in the header.
 Alongside the transcripts, each engagement *tree* (a conversation plus any agents
 it spawned) shares one SQLite knowledge base at
 `~/.kerkov/engagements/<root-id>.kb.sqlite`. Everything is local; nothing is
@@ -59,8 +84,9 @@ For example, if the original answer was wrong, the exported line can look like t
 
 The export contains only the two visible text fields and their roles.
 Kerkov excludes tool runs, agent transcripts, interrupted turns, hidden
-context and summaries. If the provider reaches its output token limit, the
-reply stays marked as partial when you resume. The reported tokens still
+context and summaries. Feedback requires a saved outcome confirming that a
+single model call completed the turn. If the provider reaches its output
+token limit, the reply stays marked as partial when you resume. The reported tokens still
 count toward usage, and the reply is ineligible for feedback.
 
 New turns carry a local `turn_id` in the saved messages
@@ -100,17 +126,20 @@ kerkov --continue
 kerkov --resume <engagement-id>
 ```
 
-From inside a session, [`/resume`](../reference/slash-commands.md#engagements)
-with no argument opens a picker of your saved conversations; pass an id to
-restore it directly:
+In the CLI, [`/resume`](../reference/slash-commands.md#engagements) lists the
+ten most recent conversations. Enter a row number or a full conversation ID.
+Press Enter on an empty line to cancel. An invalid row number leaves your
+current conversation open. You can also pass an ID directly to `/resume`.
 
 ```text
 kerkov › /resume
 kerkov › /resume abc123
 ```
 
-When you exit with `/q`, Kerkov prints the exact resume command for the
-engagement you were in.
+When you exit with `/q`, the CLI and TUI print the resume command on one
+line. If you opened the conversation by path, keep any quotes when you
+copy the command. On Windows, use PowerShell when the hint names it so
+characters such as `$` stay part of the path.
 
 ## Listing
 
@@ -138,6 +167,10 @@ Restoring an engagement brings back its conversation history and, with the
 knowledge base enabled, its findings ledger and recallable tool output. Its
 saved mode, verbosity and approval mode are restored; the provider and model
 stay the session's current ones.
+
+If the saved transcript changes while Kerkov checks it, the current
+conversation stays open. Retry `/resume` to load the latest copy. In the web
+console, refresh the list of engagements and select the conversation again.
 
 Before switching, Kerkov checks that the saved history, tool schemas and
 findings fit the current model's context window with room for its reply. If

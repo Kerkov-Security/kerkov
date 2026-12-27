@@ -40,6 +40,30 @@ def _create_mock_cli() -> MagicMock:
 class MainTest(unittest.TestCase):
     """Tests for kerkov.cli.main helpers and dispatch."""
 
+    def test_eof_at_either_interface_prompt_exits_before_startup(self) -> None:
+        for answers in ([EOFError()], ["web", EOFError()]):
+            console = Console(file=StringIO(), width=160)
+            with (
+                self.subTest(answers=answers),
+                patch.object(main.sys, "argv", ["kerkov"]),
+                patch.object(main.sys.stdin, "isatty", return_value=True),
+                patch.object(main.sys.stdout, "isatty", return_value=True),
+                patch.object(main, "console", console),
+                patch.object(console, "input", side_effect=answers),
+                patch(
+                    "kerkov.core.config_manager.load_user_setting", return_value=None
+                ),
+                patch("kerkov.cli.interface_selector.save_user_setting") as save,
+                patch("kerkov.cli.kerkov_cli.KerkovCLI") as cli,
+                patch.object(main, "_launch_web_console") as web,
+                patch.object(main, "_launch_tui") as tui,
+            ):
+                main.main()
+                save.assert_not_called()
+                cli.assert_not_called()
+                web.assert_not_called()
+                tui.assert_not_called()
+
     def test_parse_args_collects_repeated_messages(self):
         args = main.parse_args(
             ["--message", "/provider codex", "--message", "scan target"]
@@ -819,6 +843,17 @@ class ResumeEntryPointTest(unittest.TestCase):
         self.assertEqual(exit_info.exception.code, 1)
         printed = " ".join(str(c.args[0]) for c in console.print.call_args_list)
         self.assertIn("bad verbosity", printed)
+
+    def test_missing_resume_id_prints_literally_and_exits(self) -> None:
+        cli = self._create_cli()
+        cli.restore_engagement.return_value = None
+        output = StringIO()
+        with patch.object(main, "console", Console(file=output)):
+            with self.assertRaises(SystemExit) as caught:
+                asyncio.run(main._run_cli(cli, "[/old]"))
+        self.assertEqual(caught.exception.code, 1)
+        self.assertIn("Engagement '[/old]' not found.", output.getvalue())
+        cli.run.assert_not_awaited()
 
 
 if __name__ == "__main__":

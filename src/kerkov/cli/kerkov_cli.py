@@ -5,6 +5,8 @@ Interactive CLI for Kerkov
 """
 
 import asyncio
+import re
+import shlex
 import sys
 import traceback
 from functools import cached_property
@@ -17,6 +19,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.markup import escape
 from rich.panel import Panel
+from rich.text import Text
 
 from kerkov.agents.agent_approval import AgentDenyRules
 from kerkov.agents.agent_session import AgentSession
@@ -63,11 +66,11 @@ from kerkov.core.conversation_engine import (
 from kerkov.core.credentials import CredentialManager, get_credential_manager
 from kerkov.core.engagement.engagement_restore import (
     EngagementRestoreError,
-    load_saved_engagement,
+    read_saved_snapshot,
     restored_setting,
     restored_workflow,
 )
-from kerkov.core.engagement.engagement_store import EngagementStore, Engangement
+from kerkov.core.engagement.engagement_store import Engangement
 from kerkov.core.knowledge_base.embeddings import resolve_embedding_backend
 from kerkov.core.knowledge_base.engagement_kb import (
     EngagementKnowledgeBase,
@@ -1044,11 +1047,13 @@ Type `/help` for commands · `/q` to exit
         clear_session_rules=True for mid-session resumes (e.g. /resume) to drop
         approval rules from the prior session.
         """
-        reader = EngagementStore(store_dir=self.engagement_store.store_dir)
-        engagement = load_saved_engagement(reader, engagement_id)
-        if engagement is None:
+        snapshot = await asyncio.to_thread(
+            read_saved_snapshot, self.engagement_store, engagement_id
+        )
+        if snapshot is None:
             return None
 
+        engagement = snapshot.engagement
         metadata = engagement.metadata
         mode_type = restored_setting(
             ModeType,
@@ -1071,16 +1076,16 @@ Type `/help` for commands · `/q` to exit
         )
         await self._check_saved_history_fits(engagement, one_shot=one_shot)
         saved_usage = await asyncio.to_thread(
-            load_token_snapshot, reader.store_dir, engagement_id
+            load_token_snapshot, self.engagement_store.store_dir, engagement_id
         )
 
-        # Validated before anything is mutated, so a bad value cannot leave the
-        # CLI half-restored. Adopting the engagement on the live store is the
-        # first mutation: until then new turns still go to the current file.
-        if load_saved_engagement(self.engagement_store, engagement_id) is None:
+        try:
+            self.engagement_store.select_snapshot(snapshot)
+        except (OSError, ValueError) as exc:
             raise EngagementRestoreError(
-                f"Engagement '{engagement_id}' was removed while resuming."
-            )
+                f"Engagement '{engagement_id}' changed or became unavailable while "
+                "resuming. Your current conversation is unchanged. Retry /resume."
+            ) from exc
         if clear_session_rules:
             self.tool_approval_helper.clear_session_rules()
 
@@ -1395,7 +1400,7 @@ Type `/help` for commands · `/q` to exit
 
     def _announce_workspace(self, workspace_path: Path) -> None:
         """Say where a new engagement's artifacts go."""
-        self.console.print(f"[dim]Workspace: {workspace_path}[/dim]")
+        self.console.print(f"[dim]Workspace: {escape(str(workspace_path))}[/dim]")
 
     def engagement_workspace(self) -> Optional[Path]:
         """The run workspace, starting the engagement if this is its first turn."""
@@ -1454,14 +1459,29 @@ Type `/help` for commands · `/q` to exit
         engagement_id = self.engagement_store.engagement_id
         if not engagement_id:
             return "No active engagement has been saved yet, so there is no resume command."
-        return f"Resume this session with: uv run kerkov --resume {engagement_id}"
+        shell = ""
+        if sys.platform != "win32":
+            argument = shlex.quote(engagement_id)
+        elif re.fullmatch(r"[A-Za-z0-9_.-]+", engagement_id):
+            argument = engagement_id
+        elif re.search(r"[$`%!\u201c-\u201e]", engagement_id):
+            # PowerShell also recognizes typographic quotes. Double each kind
+            # of apostrophe inside the literal to preserve the original path.
+            shell = " in PowerShell"
+            literal = re.sub(r"(['\u2018-\u201b])", r"\1\1", engagement_id)
+            argument = f"'{literal}'"
+        else:
+            argument = f'"{engagement_id}"'
+        return f"Resume this session{shell} with: uv run kerkov --resume {argument}"
 
     def print_resume_command(self) -> None:
         """Print the resume command after an interactive session exits."""
         if getattr(self, "_resume_command_printed", False):
             return
         self._resume_command_printed = True
-        self.console.print(f"[dim]{self.get_resume_command_message()}[/dim]")
+        self.console.print(
+            Text(self.get_resume_command_message(), style="dim"), soft_wrap=True
+        )
 
     def quit(self) -> None:
         self.print_resume_command()

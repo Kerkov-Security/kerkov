@@ -71,6 +71,7 @@ let assistantStream = null;
 // The engagement's active engagement-scoped workflow ("ctf" or null).
 let activeWorkflow = null;
 let followingLatest = true;
+let deferredHistory = null;
 const inventoryPanel = new InventoryPanel({
   send: sendSocketEvent,
   requestId: createMessageId,
@@ -96,8 +97,13 @@ const inventoryPanel = new InventoryPanel({
     revealActiveTab();
     resizeInput();
     agentsPanel.visibilityChanged();
-    // A hidden stream ignores scrollTop, so catch up on output and resizes from while it was away.
-    if (view === "conversation" && followingLatest) scrollToLatest();
+    if (view === "conversation") {
+      if (deferredHistory) {
+        renderSavedHistory(deferredHistory, true);
+        deferredHistory = null;
+      }
+      if (followingLatest) scrollToLatest();
+    }
     if (view === "network") networkMap.show();
     if (view === "proving-ground") inventoryPanel.provingGround.power.refresh();
     if (view === "scripts") scriptsPanel.show();
@@ -200,8 +206,7 @@ const engagementPanel = new EngagementPanel({
   onResumed: (payload) => {
     engagementPanel.training.reset();
     finishAssistantStream();
-    stream.replaceChildren();
-    discardHeldActivity();
+    resetTranscript();
     approvalList.replaceChildren();
     elicitationPanel.reset();
     syncApprovalTray();
@@ -226,17 +231,29 @@ const engagementPanel = new EngagementPanel({
   onHistory: (payload) => {
     const button = stream.querySelector('.history-earlier');
     if (!payload) {
-      if (button) { button.disabled = false; button.textContent = "Retry earlier messages"; }
+      if (button) {
+        button.textContent = "Retry earlier messages";
+        syncHistoryButton();
+      }
       return;
     }
-    renderSavedHistory(payload, true);
+    // Prepending needs the old and new heights. Both are zero while hidden.
+    if (inventoryPanel.view === "conversation") renderSavedHistory(payload, true);
+    else deferredHistory = payload;
   },
 });
+
+function syncHistoryButton() {
+  const earlier = stream.querySelector(".history-earlier");
+  earlier?.setAttribute("aria-disabled", String(!engagementPanel.canLoadEarlier));
+}
 
 function renderSavedHistory(payload, prepend = false) {
   const previousHeight = stream.scrollHeight;
   const previousTop = stream.scrollTop;
-  stream.querySelector('.history-earlier')?.remove();
+  const previousButton = stream.querySelector(".history-earlier");
+  const restoreFocus = previousButton && document.activeElement === previousButton;
+  previousButton?.remove();
   const fragment = document.createDocumentFragment();
   let toolGroup = null;
   for (const message of payload.messages || []) {
@@ -279,14 +296,18 @@ function renderSavedHistory(payload, prepend = false) {
     earlier.textContent = 'Load earlier messages';
     earlier.addEventListener('click', () => {
       if (engagementPanel.loadEarlier(payload.before)) {
-        earlier.disabled = true;
         earlier.textContent = 'Loading earlier messages…';
+        syncHistoryButton();
       }
     });
     stream.prepend(earlier);
+    syncHistoryButton();
   }
   if (prepend) stream.scrollTop = previousTop + stream.scrollHeight - previousHeight;
   else scrollToLatest();
+  if (restoreFocus) {
+    (stream.querySelector(".history-earlier") || stream).focus({ preventScroll: true });
+  }
 }
 
 const SAVED_TOOL_TITLES = {
@@ -328,8 +349,9 @@ function dismissWelcome() {
   for (const notice of held) appendActivity(...notice);
 }
 
-// Replacing the stream removes the welcome screen, and with it what it held.
-function discardHeldActivity() {
+function resetTranscript() {
+  stream.replaceChildren();
+  deferredHistory = null;
   heldActivity = [];
   syncWelcomeNotices();
 }
@@ -830,6 +852,7 @@ function syncControls() {
   mcpPanel.setConnected(connected);
   engagementPanel.setState({ connected, blocked: busy || inventoryPanel.saving || providerPanel.switching || providerPanel.saving ||
     Array.from(agentsPanel.agents.values()).some((agent) => agentsPanel.isActive(agent)) });
+  syncHistoryButton();
   providerPanel.setState({ connected, busy: busy || engagementPanel.switching, saving: inventoryPanel.saving,
     activeAgents: Array.from(agentsPanel.agents.values()).some((agent) => agentsPanel.isActive(agent)) });
   inventoryPanel.setState({ connected, busy: busy || providerPanel.switching || providerPanel.saving || engagementPanel.switching });
@@ -1473,8 +1496,7 @@ function handleSocketEvent(data) {
     inventoryPanel.refresh();
     resetTokenUsage();
     resumedSavedHistory = false;
-    stream.replaceChildren();
-    discardHeldActivity();
+    resetTranscript();
     appendCommandReply("Conversation cleared", { body: "History and approvals granted this session were reset." });
     return;
   }
@@ -1616,6 +1638,10 @@ resizeInput();
 stream.addEventListener("scroll", () => {
   followingLatest = isFollowingLatest();
 });
+// A taller draft or a shorter window can move the bottom without a scroll event.
+new ResizeObserver(() => {
+  if (followingLatest && stream.clientHeight) scrollToLatest();
+}).observe(stream);
 
 expandToggle.addEventListener("click", () => {
   setConsoleExpanded(!document.body.classList.contains("console-expanded"));

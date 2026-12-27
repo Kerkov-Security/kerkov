@@ -94,6 +94,34 @@ def test_tab_completes_a_command_with_args_then_offers_them(console: Page) -> No
     assert sent_messages(page) == []
 
 
+def test_argument_menu_starts_at_first_option_after_choosing_a_command(
+    console: Page,
+) -> None:
+    field = message(console)
+    field.fill("/")
+    field.press("ArrowUp")
+    field.press("Tab")
+    expect(field).to_have_value("/mode ")
+    expect(options(console).first).to_have_attribute("aria-selected", "true")
+    expect(field).to_have_attribute("aria-activedescendant", "command-suggestion-0")
+    field.press("ArrowDown")
+    field.press("Tab")
+    expect(field).to_have_value("/mode purple")
+    assert sent_messages(console) == []
+
+
+def test_an_edit_does_not_apply_the_previous_highlight_to_new_matches(
+    console: Page,
+) -> None:
+    field = message(console)
+    field.fill("/mode ")
+    field.press("ArrowDown")
+    field.fill("/")
+    field.press("Tab")
+    expect(field).to_have_value("/help")
+    assert sent_messages(console) == []
+
+
 def test_enter_completes_a_partial_command_before_sending(console: Page) -> None:
     page = console
     message(page).fill("/cl")
@@ -189,6 +217,28 @@ def assert_help_ran_locally(page: Page) -> None:
     expect(page.locator(".command-reply-title")).to_have_text("Commands")
     expect(message(page)).to_have_value("")
     assert sent_messages(page) == []
+
+
+@pytest.mark.parametrize("action", ["enter", "send", "escape"])
+def test_mixed_case_help_stays_local(console: Page, action: str) -> None:
+    field = message(console)
+    field.fill("/HeLp")
+    if action == "send":
+        console.get_by_role("button", name="Send message").click()
+    else:
+        if action == "escape":
+            field.press("Escape")
+        field.press("Enter")
+
+    assert_help_ran_locally(console)
+
+
+def test_mixed_case_command_does_not_choose_an_argument(console: Page) -> None:
+    field = message(console)
+    field.fill("/MoDe ")
+    expect(options(console)).to_have_count(3)
+    field.press("Enter")
+    assert [event["message"] for event in sent_messages(console)] == ["/MoDe"]
 
 
 def test_send_button_runs_help_in_the_browser(console: Page) -> None:

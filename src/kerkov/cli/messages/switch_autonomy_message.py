@@ -29,12 +29,16 @@ class SwitchAutonomyMessage(UserMessage):
             return
 
         verbosity, approval_mode = preset_for(level)
+        try:
+            cli.approval_mode_manager.set_for_engagement(
+                approval_mode, cli.engagement_store, verbosity=verbosity.value
+            )
+        except ValueError as exc:
+            cli._record_one_shot_failure()
+            console.print(str(exc), style="bold red", markup=False)
+            return
         cli.verbosity_manager.set(verbosity)
-        cli.approval_mode_manager.set(approval_mode)
+        apply_verbosity_to_system_prompt(cli.conversation_history, verbosity)
         console.print()
         console.print(describe_applied_level(level))
         console.print()
-
-        apply_verbosity_to_system_prompt(cli.conversation_history, verbosity)
-        cli.engagement_store.update_verbosity(verbosity.value)
-        cli.engagement_store.update_approval_mode(approval_mode.value)

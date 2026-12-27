@@ -507,6 +507,30 @@ async def test_list_searches_all_conversations_before_paging_and_skips_bad_files
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stamp", "expected"),
+    [
+        ("2026-05-01T19:30:00-05:00", "2026-05-02T00:30:00+00:00"),
+        ("2026-05-02T00:30:00", "2026-05-02T00:30:00+00:00"),
+        ("2026-05-02T00:30:00Z", "2026-05-02T00:30:00+00:00"),
+        ("bad date", ""),
+    ],
+)
+async def test_list_sends_an_explicit_zone_or_an_unknown_date(
+    session: WebKerkovSession, stamp: str, expected: str
+) -> None:
+    store = EngagementStore(session.engagement_store.store_dir)
+    ident = store.start_engagement("Purple", "m", "standard", "normal")
+    path = store.store_dir / f"{ident}.jsonl"
+    header = json.loads(path.read_bytes())
+    header["updated_at"] = stamp
+    path.write_text(json.dumps(header) + "\n", encoding="utf-8")
+
+    [listing] = (await request(session, "list"))["engagements"]
+    assert listing["updated_at"] == expected
+
+
+@pytest.mark.asyncio
 async def test_list_reports_the_current_page_boundary_after_an_update(session):
     oldest, oldest_id = saved(session)
     for _ in range(21):
@@ -531,6 +555,61 @@ async def test_list_uses_first_user_message_as_title_without_creating_engagement
     result = await request(session, "list", query="localhost")
     assert result["engagements"][0]["summary"] == "Inspect localhost"
     assert session.engagement_store.engagement_id is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [2, 4, 5])
+async def test_history_only_offers_pages_with_visible_messages(
+    session: WebKerkovSession, monkeypatch: pytest.MonkeyPatch, count: int
+) -> None:
+    monkeypatch.setattr(engagement_runtime, "HISTORY_PAGE_SIZE", 2)
+    messages = [Message(role="system", content="saved context")]
+    for index in range(count):
+        messages.extend(
+            [
+                Message(role="assistant", content="hidden", context_only=True),
+                Message(role="assistant", content=""),
+                Message(role="assistant", content=" \t\n"),
+                Message(role="user", content="  "),
+                Message(role="user", content=str(index)),
+            ]
+        )
+    _, ident = saved(session, messages=messages)
+    page = await request(session, "resume", engagement_id=ident)
+    for end in range(count, 0, -2):
+        assert [row["content"] for row in page["messages"]] == [
+            str(i) for i in range(max(0, end - 2), end)
+        ]
+        if end > 2:
+            assert page["before"] is not None
+            page = await request(session, "history", before=page["before"])
+    assert page["before"] is None
+
+
+@pytest.mark.asyncio
+async def test_blank_history_filter_preserves_text_and_status_rows(session):
+    messages = [
+        Message(role="system", content="saved context"),
+        Message(role="user", content=" question "),
+        Message(role="assistant", content="\n\t"),
+        Message(role="assistant", content="    indented\n"),
+        Message(role="tool", content=" \n", call_id="example"),
+        Message(role="assistant", content="  ", partial=True),
+    ]
+    store, ident = saved(session, messages=messages)
+    transcript = store.store_dir / f"{ident}.jsonl"
+    original = transcript.read_bytes()
+    page = await request(session, "resume", engagement_id=ident)
+    user, answer, activity, partial = page["messages"]
+    assert user["content"] == " question "
+    assert answer["content"] == "    indented\n"
+    assert activity["status"] == "not_completed"
+    assert partial["partial"]
+    assert page["before"] is None
+    assert [m.content for m in session.conversation_history[1:]] == [
+        m.content for m in messages[1:]
+    ]
+    assert transcript.read_bytes() == original
 
 
 @pytest.mark.asyncio
@@ -702,6 +781,33 @@ async def test_busy_stale_and_another_tab_are_rejected(session, tmp_path):
         ] == ident
     finally:
         other.close()
+
+
+@pytest.mark.asyncio
+async def test_resume_rechecks_the_saved_file_before_leaving_current_conversation(
+    session: WebKerkovSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await session.initialize()
+    session._apply_system_prompt_if_needed()
+    current = session.engagement_store
+    history = session.conversation_history
+    context = session.engagements.context_id
+    writer, ident = saved(session)
+
+    async def new_reply(_engagement: object) -> None:
+        writer.append_message(Message(role="assistant", content="Later reply"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session.engagements, "_validate_history", new_reply)
+        result = await request(session, "resume", engagement_id=ident)
+
+    assert "changed" in result.get("detail", "")
+    assert session.engagement_store is current
+    assert session.conversation_history is history
+    assert session.engagements.context_id == context
+    assert session.engagements._key(ident) not in session.engagements._owners
+    retried = await request(session, "resume", engagement_id=ident)
+    assert retried["messages"][-1]["content"] == "Later reply"
 
 
 @pytest.mark.asyncio

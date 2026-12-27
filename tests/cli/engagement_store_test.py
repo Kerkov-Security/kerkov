@@ -2,9 +2,13 @@
 
 import asyncio
 import json
+import os
 import tempfile
 import unittest
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Iterator, TextIO
 from unittest.mock import MagicMock, patch
 
 from kerkov.core.engagement import engagement_store as engagement_store_module
@@ -96,6 +100,74 @@ class EngagementLifecycleTest(unittest.TestCase):
         assert self.store.engagement_id == self.eid
         assert (self.store_dir / f"{self.eid}.jsonl").exists()
 
+    def test_failed_first_start_leaves_the_store_detached(self) -> None:
+        store = EngagementStore(self.store_dir)
+        with patch("builtins.open", side_effect=PermissionError("read-only")):
+            with self.assertRaises(PermissionError):
+                store.start_engagement("purple", "test", "standard", "normal")
+
+        assert store.engagement_id is None
+        assert store.recorded_id is None
+
+    def test_failed_header_write_preserves_the_previous_conversation(self) -> None:
+        self.store.update_summary("Original")
+        self.store.append_message(_create_message(content="first"))
+        path = self.store_dir / f"{self.eid}.jsonl"
+
+        @contextmanager
+        def fail_on_flush(file: Path, mode: str, *, encoding: str) -> Iterator[TextIO]:
+            with open(file, mode, encoding=encoding) as stream:
+                yield stream
+                raise OSError("disk full")
+
+        with patch.object(engagement_store_module, "open", fail_on_flush):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                self.store.start_engagement("purple", "test", "standard", "normal")
+
+        assert self.store.engagement_id == self.store.recorded_id == self.eid
+        assert self.store.summary == "Original"
+        assert self.store._message_count == 1
+        assert list(self.store_dir.glob("*.jsonl")) == [path]
+        self.store.append_message(_create_message(content="second"))
+        assert [m.content for m in self._saved().messages] == ["first", "second"]
+
+    def test_interrupt_during_creation_removes_the_empty_transcript(self) -> None:
+        @contextmanager
+        def interrupt_on_write(
+            file: Path, mode: str, *, encoding: str
+        ) -> Iterator[TextIO]:
+            with open(file, mode, encoding=encoding) as stream:
+                with patch.object(stream, "write", side_effect=KeyboardInterrupt):
+                    yield stream
+
+        self.store.detach()
+        with patch.object(engagement_store_module, "open", interrupt_on_write):
+            with self.assertRaises(KeyboardInterrupt):
+                self.store.start_engagement("purple", "test", "standard", "normal")
+
+        assert self.store.engagement_id is None
+        assert list(self.store_dir.glob("*.jsonl")) == [
+            self.store_dir / f"{self.eid}.jsonl"
+        ]
+
+    def test_duplicate_id_never_replaces_a_transcript_or_its_usage(self) -> None:
+        self.store.append_message(_create_message(content="original"))
+        path = self.store_dir / f"{self.eid}.jsonl"
+        usage = self.store_dir / "usage" / path.name
+        original = path.read_bytes(), usage.read_bytes()
+        repeated = MagicMock(hex=self.eid[-8:])
+        fresh = MagicMock(hex="00112233" if repeated.hex != "00112233" else "11223344")
+        with patch.object(
+            engagement_store_module.uuid, "uuid4", side_effect=[repeated, fresh]
+        ):
+            new = self.store.start_engagement("purple", "test", "standard", "normal")
+
+        assert (path.read_bytes(), usage.read_bytes()) == original
+        assert new != self.eid
+        assert self.store.engagement_id == self.store.recorded_id == new
+        assert self.store.read_metadata(new).id == new
+        assert (self.store_dir / "usage" / f"{new}.jsonl").is_file()
+
     def test_start_engagement_writes_metadata(self):
         records = _read_jsonl(self.store_dir / f"{self.eid}.jsonl")
         assert len(records) == 1
@@ -139,6 +211,27 @@ class EngagementLifecycleTest(unittest.TestCase):
     def test_update_summary(self):
         self.store.update_summary("Discussed nmap scanning")
         assert self._saved().metadata.summary == "Discussed nmap scanning"
+
+    def test_unavailable_transcript_does_not_cache_an_unsaved_title(self) -> None:
+        path = self.store_dir / f"{self.eid}.jsonl"
+        moved = path.with_suffix(".moved")
+        path.rename(moved)
+        self.store.update_summary("First question")
+        assert self.store.summary == ""
+        assert not path.exists()
+
+        moved.rename(path)
+        self.store.update_summary("First question")
+        assert self.store.summary == self._saved().metadata.summary == "First question"
+        path.rename(moved)
+        self.store.update_summary("Unwritten")
+        assert self.store.summary == "First question"
+
+    def test_detached_store_has_no_title(self) -> None:
+        self.store.detach()
+        self.store.update_summary("Unwritten")
+        assert self.store.summary == ""
+        assert self._saved().metadata.summary == ""
 
     def test_update_summary_preserves_messages(self):
         self.store.append_message(_create_message(content="hi"))
@@ -457,6 +550,47 @@ class MalformedRecordLoggingTest(unittest.TestCase):
         assert f"message 3 of {self.path.name}: role: missing" in output
         assert self.SECRET not in output
 
+    def test_invalid_optional_blocks_do_not_hide_text_or_other_messages(self) -> None:
+        self.store.append_message(_create_message(content="first"))
+        text = {"type": "text", "text": "kept"}
+        with self.path.open("a", encoding="utf-8") as stream:
+            for blocks in (
+                True,
+                42,
+                {"text": self.SECRET},
+                [self.SECRET, None, {**text, "parsed_output": {}}],
+            ):
+                record = {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": "kept",
+                    "raw_blocks": blocks,
+                }
+                stream.write(json.dumps(record) + "\n")
+        self.store.append_message(_create_message(content="last"))
+        original = self.path.read_bytes()
+
+        with self.assertLogs("EngagementStore", level="WARNING") as logs:
+            engagement = self.store.load_engagement(self.eid)
+
+        assert engagement is not None
+        assert [m.content for m in engagement.messages] == [
+            "first",
+            "kept",
+            "kept",
+            "kept",
+            "kept",
+            "last",
+        ]
+        assert [m.raw_blocks for m in engagement.messages[1:-1]] == [
+            None,
+            None,
+            None,
+            [text],
+        ]
+        assert self.path.read_bytes() == original
+        assert self.SECRET not in "\n".join(logs.output)
+
     def test_malformed_header_value_is_not_logged_on_load(self):
         self._rewrite_header(task_instruction={"note": self.SECRET})
         with self.assertLogs("EngagementStore", level="WARNING") as logs:
@@ -522,6 +656,29 @@ class LegacyTranscriptTest(unittest.TestCase):
         [info] = store.list_engagements(limit=5)
         assert (info.summary, info.message_count) == ("Old title", 1)
         assert info.updated_at == "2026-01-02T11:00:00+00:00"
+
+    def test_latest_valid_instant_wins_without_discarding_message_text(self) -> None:
+        header, message = _read_jsonl(self.path)
+        header["updated_at"] = "2026-01-02T11:00:00Z"
+        newest = "2026-01-02T11:00:00.100+00:00"
+        records = [
+            header,
+            {**message, "timestamp": newest},
+            {**message, "timestamp": "not-a-date", "content": "still readable"},
+        ]
+        self.path.write_text(
+            "".join(json.dumps(row) + "\n" for row in records), encoding="utf-8"
+        )
+        original = self.path.read_bytes()
+        store = EngagementStore(store_dir=self.store_dir)
+        snapshot = store.read_snapshot(self.eid)
+        assert snapshot is not None
+        assert snapshot.engagement.metadata.updated_at == newest
+        assert snapshot.engagement.messages[-1].content == "still readable"
+        [info] = store.list_engagements(limit=1)
+        assert info.updated_at == newest
+        assert info.message_count == 2
+        assert self.path.read_bytes() == original
 
     def test_resumed_old_file_takes_appends_without_a_rewrite(self):
         original = self.path.read_bytes()
@@ -966,6 +1123,71 @@ class OverrideEngagementMessagesTest(unittest.TestCase):
         store.override_engagement_messages([_create_message()])
         assert store._message_count == 0
 
+    def test_rewrite_reports_a_missing_or_damaged_selected_transcript(self) -> None:
+        path = self.store_dir / f"{self.eid}.jsonl"
+        row = _create_message(content="Replacement")
+        path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.store.override_engagement_messages([row])
+        self.assertFalse(path.exists())
+        for header in (b"", b'{"type":"metadata"}\n'):
+            path.write_bytes(header)
+            with self.assertRaises(ValueError):
+                self.store.override_engagement_messages([row])
+            self.assertEqual(path.read_bytes(), header)
+        self.assertFalse(row.timestamp)
+        self.assertEqual(self.store._message_count, 0)
+
+    def test_rewrite_does_not_overwrite_a_different_conversation(self) -> None:
+        path = self.store_dir / f"{self.eid}.jsonl"
+        other = EngagementStore(store_dir=self.store_dir)
+        eid = other.start_engagement("purple", "test", "normal", "normal")
+        replacement = (self.store_dir / f"{eid}.jsonl").read_bytes()
+        path.write_bytes(replacement)
+
+        with self.assertRaises(ValueError):
+            self.store.override_engagement_messages([_create_message()])
+        self.assertEqual(path.read_bytes(), replacement)
+
+    def test_rewrite_preserves_a_concurrent_append_even_on_retry(self) -> None:
+        path = self.store_dir / f"{self.eid}.jsonl"
+        other = EngagementStore(store_dir=self.store_dir)
+        other.load_engagement(self.eid)
+        original_files = set(self.store_dir.iterdir())
+        create = tempfile.NamedTemporaryFile
+
+        def append_during_rewrite(**kwargs):
+            other.append_message(_create_message(content="Newer message"))
+            return create(**kwargs)
+
+        summary = _create_message(content="Stale summary")
+        with patch.object(tempfile, "NamedTemporaryFile", append_during_rewrite):
+            with self.assertRaises(ValueError):
+                self.store.override_engagement_messages([summary])
+        with self.assertRaises(ValueError):
+            self.store.override_engagement_messages([summary])
+        self.assertEqual(set(self.store_dir.iterdir()), original_files)
+        self.assertEqual(_read_jsonl(path)[-1]["content"], "Newer message")
+        self.assertIsNone(summary.timestamp)
+
+        self.store.load_engagement(self.eid)
+        self.store.override_engagement_messages([summary])
+        self.assertIsNotNone(summary.timestamp)
+
+    def test_rewrite_does_not_recreate_a_concurrently_removed_file(self) -> None:
+        path = self.store_dir / f"{self.eid}.jsonl"
+        original_files = set(self.store_dir.iterdir())
+        create = tempfile.NamedTemporaryFile
+
+        def remove_during_rewrite(**kwargs):
+            path.unlink()
+            return create(**kwargs)
+
+        with patch.object(tempfile, "NamedTemporaryFile", remove_during_rewrite):
+            with self.assertRaises(FileNotFoundError):
+                self.store.override_engagement_messages([_create_message()])
+        self.assertEqual(set(self.store_dir.iterdir()), original_files - {path})
+
     def test_preserves_call_id_and_raw_blocks(self):
         new_messages = [
             _create_message(
@@ -1016,6 +1238,33 @@ class OverrideEngagementMessagesTest(unittest.TestCase):
         assert records[2]["timestamp"] == saved[1]
         assert records[1]["timestamp"] == records[0]["updated_at"]
         assert records[1]["timestamp"] >= saved[1]
+
+    def test_live_summary_keeps_its_first_rewrite_time(self) -> None:
+        first = Message(role="assistant", content="first", summary_level=1)
+        second = Message(role="assistant", content="second", summary_level=1)
+        times = [datetime(2026, 5, day, tzinfo=timezone.utc) for day in (1, 2)]
+        with patch.object(engagement_store_module, "datetime", wraps=datetime) as clock:
+            clock.now.side_effect = times
+            self.store.override_engagement_messages([first])
+            self.store.override_engagement_messages([first, second])
+
+        expected = [stamp.isoformat() for stamp in times]
+        assert [row["timestamp"] for row in _read_jsonl(self._path())[1:]] == expected
+        assert [first.timestamp, second.timestamp] == expected
+
+    def test_failed_rewrite_leaves_a_new_summary_undated(self) -> None:
+        before = self._path().read_bytes()
+        summary = Message(role="assistant", content="new", summary_level=1)
+        with patch.object(os, "replace", side_effect=OSError("busy")):
+            with self.assertRaises(OSError):
+                self.store.override_engagement_messages([summary], title="First title")
+        assert summary.timestamp is None
+        assert self.store.summary == ""
+        assert self._path().read_bytes() == before
+
+        self.store.override_engagement_messages([summary], title="First title")
+        assert self.store.summary == "First title"
+        assert _read_jsonl(self._path())[0]["summary"] == "First title"
 
     def test_resumed_messages_keep_their_timestamps_through_compaction(self):
         self.store.append_message(_create_message(content="first"))
@@ -1085,6 +1334,81 @@ class ListingCacheTest(unittest.TestCase):
         assert infos[self.ids[2]].message_count == 2
         assert infos[self.ids[2]].summary == "Renamed"
 
+    def test_listing_uses_only_readable_messages_for_count_and_title(self) -> None:
+        eid = self.ids[-1]
+        path = self.store_dir / f"{eid}.jsonl"
+        header, question = _read_jsonl(path)
+        records = [
+            header,
+            {**question, "content": "rejected", "partial": "invalid"},
+            {**question, "content": None, "timestamp": "2099-01-01T00:00:00+00:00"},
+            {**question, "content": "hidden", "context_only": True},
+            {**question, "content": "  "},
+            question,
+        ]
+        path.write_text(
+            "".join(json.dumps(row) + "\n" for row in records), encoding="utf-8"
+        )
+        original = path.read_bytes()
+
+        snapshot = self.store.read_snapshot(eid)
+        infos, _ = self._list_counting_scans()
+        assert snapshot is not None
+        assert infos[eid].message_count == snapshot.message_count == 3
+        assert infos[eid].updated_at == snapshot.engagement.metadata.updated_at
+        assert infos[eid].updated_at == question["timestamp"]
+        assert infos[eid].summary == "third"
+        assert self._list_counting_scans() == (infos, 0)
+        assert self.store.list_engagements(10, query="rejected") == []
+        assert self.store.list_engagements(10, query="third") == [infos[eid]]
+        assert path.read_bytes() == original
+
+    def test_cache_from_before_message_validation_is_rebuilt(self) -> None:
+        original, _ = self._list_counting_scans()
+        cache = self.store_dir / "index" / f"{self.ids[-1]}.json"
+        stale = json.loads(cache.read_bytes())
+        stale.update(version=4, message_count=5, summary="rejected")
+        cache.write_text(json.dumps(stale), encoding="utf-8")
+        assert self._list_counting_scans() == (original, 1)
+        assert self._list_counting_scans() == (original, 0)
+
+    def test_blank_saved_title_and_old_index_cannot_hide_search_results(self) -> None:
+        latest = self.ids[-1]
+        self.store.update_summary(" \t ")
+        path = self.store_dir / f"{latest}.jsonl"
+        original = path.read_bytes()
+        self._list_counting_scans()
+        cache = self.store_dir / "index" / f"{latest}.json"
+        entry = json.loads(cache.read_bytes())
+        entry.update(version=5, summary=" \t ")
+        cache.write_text(json.dumps(entry), encoding="utf-8")
+
+        infos, scans = self._list_counting_scans()
+        assert infos[latest].summary == "third"
+        assert scans == 1
+        assert self.store.list_engagements(None, query="third") == [infos[latest]]
+        assert self._list_counting_scans() == (infos, 0)
+        assert path.read_bytes() == original
+
+    def test_restored_backup_with_matching_size_and_mtime_is_rescanned(self) -> None:
+        self._list_counting_scans()
+        path = self.store_dir / f"{self.ids[0]}.jsonl"
+        original = path.stat()
+        backup = path.with_suffix(".backup")
+        backup.write_bytes(path.read_bytes().replace(b'"first"', b'"other"'))
+        os.utime(backup, ns=(original.st_atime_ns, original.st_mtime_ns))
+        backup.replace(path)
+
+        assert path.stat().st_size == original.st_size
+        assert path.stat().st_mtime_ns == original.st_mtime_ns
+        infos, scans = self._list_counting_scans()
+        assert scans == 1
+        assert infos[self.ids[0]].summary == "other"
+        assert self.store.list_engagements(10, query="first") == []
+        assert self.store.list_engagements(10, query="other") == [infos[self.ids[0]]]
+        _, scans = self._list_counting_scans()
+        assert scans == 0
+
     def test_a_compaction_rewrite_is_rescanned(self):
         self._list_counting_scans()
         self.store.override_engagement_messages([])
@@ -1098,6 +1422,53 @@ class ListingCacheTest(unittest.TestCase):
         infos, scans = self._list_counting_scans()
         assert scans == 1
         assert infos[self.ids[0]].summary == "first"
+
+    def test_locked_cache_cleanup_cannot_hide_the_latest_conversation(self) -> None:
+        self._list_counting_scans()
+        latest = self.ids[-1]
+        self.store.append_message(
+            Message(role="user", content="last", timestamp="2099-01-01T00:00:00Z")
+        )
+        transcript = self.store_dir / f"{latest}.jsonl"
+        contents = transcript.read_bytes()
+        with (
+            patch.object(
+                engagement_store_module.os, "replace", side_effect=PermissionError
+            ),
+            patch.object(Path, "unlink", side_effect=PermissionError) as cleanup,
+        ):
+            infos, scans = self._list_counting_scans()
+            cleanup.assert_called_once_with(missing_ok=True)
+            assert scans == 1
+            assert set(infos) == set(self.ids)
+            assert infos[latest].message_count == 2
+            assert self.store.get_latest_engagement_id() == latest
+            assert self.store.list_engagements(1, query="third") == [infos[latest]]
+
+        assert self._list_counting_scans() == (infos, 1)
+        assert self._list_counting_scans() == (infos, 0)
+        assert transcript.read_bytes() == contents
+
+    def test_continue_orders_cached_and_fresh_conversations_by_instant(self) -> None:
+        timestamps = (
+            "2099-06-01T09:00:00Z",
+            "2099-06-01T09:00:00.100+00:00",
+            "2099-06-01T10:00:00+02:00",
+        )
+        for eid, timestamp in zip(self.ids, timestamps, strict=True):
+            self.store.load_engagement(eid)
+            self.store.append_message(
+                Message(role="user", content="next", timestamp=timestamp)
+            )
+
+        assert self.store.get_latest_engagement_id() == self.ids[1]
+        assert self._list_counting_scans()[1] == 0
+        assert self.store.get_latest_engagement_id() == self.ids[1]
+        assert [row.id for row in self.store.list_engagements(None)] == [
+            self.ids[1],
+            self.ids[0],
+            self.ids[2],
+        ]
 
     def test_incomplete_cache_cannot_hide_the_latest_conversation(self) -> None:
         latest = self.ids[-1]
@@ -1359,6 +1730,35 @@ class DeleteKnowledgeBaseTest(unittest.TestCase):
         self.store.load_engagement(root_id)
         self.store.delete_engagement(root_id)
         assert self.store.engagement_id is None
+
+    def test_deleting_a_conversation_resumed_by_path_cleans_up_by_either_name(
+        self,
+    ) -> None:
+        other = self._start_root()
+        for by_path in (False, True):
+            with self.subTest(by_path=by_path):
+                root = self._start_root()
+                child = self._start_agent(root)
+                self.store.list_engagements(limit=None)
+                full_name = str(self.store_dir / root)
+                assert self.store.load_engagement(full_name) is not None
+                assert self.store.delete_engagement(full_name if by_path else root)
+                assert self.store.engagement_id is None
+                for eid in (root, child):
+                    assert not any(p.exists() for p in self._files_of(eid))
+                assert all(p.exists() for p in self._files_of(other))
+
+    def test_backup_with_the_same_name_is_separate_from_a_local_delete(self) -> None:
+        root = self._start_root()
+        self.store.list_engagements(limit=None)
+        original = self._files_of(root)[0]
+        backup = self.store_dir / "backup" / original.name
+        backup.parent.mkdir()
+        backup.write_bytes(original.read_bytes())
+        assert not self.store.delete_engagement(str(backup.with_suffix("")))
+        assert all(p.exists() for p in self._files_of(root))
+        assert backup.read_bytes() == original.read_bytes()
+        assert self.store.engagement_id == root
 
     def test_an_interrupted_delete_detaches_from_a_removed_run(self):
         root_id = self._start_root()

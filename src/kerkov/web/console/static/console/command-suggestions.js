@@ -47,10 +47,10 @@ class CommandSuggestions {
     if (document.activeElement === this.input) this.refresh();
   }
 
-  // The catalog command `text` names outright, ignoring surrounding blanks.
+  // Match complete names like the shared parser, ignoring case and outer blanks.
   commandNamed(text) {
-    const name = text.trim();
-    return this.commands.find((command) => command.name === name) || null;
+    const name = text.trim().toLowerCase();
+    return this.commands.find((command) => command.name.toLowerCase() === name) || null;
   }
 
   // Parse the composer into the command being typed and any argument after it.
@@ -62,6 +62,14 @@ class CommandSuggestions {
     return { name: value.slice(0, spaceIndex), arg: value.slice(spaceIndex + 1) };
   }
 
+  typedInFull() {
+    const parsed = this.parse();
+    const command = parsed && this.commandNamed(parsed.name);
+    if (!command) return false;
+    const value = parsed.arg?.trim().toLowerCase();
+    return !value || command.args.some((arg) => arg.value.toLowerCase() === value);
+  }
+
   computeMatches() {
     const parsed = this.parse();
     if (!parsed) return [];
@@ -71,9 +79,7 @@ class CommandSuggestions {
         .filter((command) => command.name.toLowerCase().startsWith(token))
         .map((command) => ({ kind: "command", command }));
     }
-    const command = this.commands.find(
-      (entry) => entry.name.toLowerCase() === parsed.name.toLowerCase(),
-    );
+    const command = this.commandNamed(parsed.name);
     if (!command || !command.args.length) return [];
     const token = parsed.arg.trimStart().toLowerCase();
     return command.args
@@ -96,9 +102,7 @@ class CommandSuggestions {
       this.close();
       return;
     }
-    if (this.activeIndex < 0 || this.activeIndex >= this.matches.length) {
-      this.activeIndex = 0;
-    }
+    this.activeIndex = 0;
     this.open = true;
     this.render();
   }
@@ -205,8 +209,7 @@ class CommandSuggestions {
       // command typed out in full runs as typed: every catalog command works
       // bare (command_catalog_test holds the runtime to that), so the
       // default-highlighted argument is not a choice the user made.
-      const typedInFull = this.commandNamed(this.input.value) !== null;
-      if ((this.navigated || !typedInFull) && this.applyActive()) {
+      if ((this.navigated || !this.typedInFull()) && this.applyActive()) {
         event.preventDefault();
         return true;
       }

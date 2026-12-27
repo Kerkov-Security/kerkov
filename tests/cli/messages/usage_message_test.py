@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -53,18 +54,49 @@ def test_usage_can_read_saved_engagement_without_an_active_one(cli):
     assert "Saved usage" in _output(cli)
 
 
-def test_usage_loads_explicit_price_file(cli):
+def test_usage_loads_explicit_price_file(cli: SimpleNamespace, tmp_path: Path) -> None:
     cli.config.model_pricing_file = "~/model-prices.json"
     prices = {"provider/model": {"input": 1, "output": 2}}
+    path = tmp_path / "model-prices.json"
+    path.write_text(json.dumps({"version": 1, "models": prices}), encoding="utf-8")
+    caller = threading.get_ident()
+
+    def expand(requested: Path) -> Path:
+        assert requested == Path("~/model-prices.json")
+        assert threading.get_ident() != caller
+        return path
+
     with (
-        patch(f"{MODULE}.load_prices", return_value=prices) as load,
+        patch.object(Path, "expanduser", expand),
         patch(f"{MODULE}.summarize_engagement", return_value={}) as read,
         patch(f"{MODULE}.format_summary", return_value="Estimated cost"),
     ):
         asyncio.run(UsageMessage().execute(cli))
 
-    load.assert_called_once_with(Path("~/model-prices.json").expanduser())
     read.assert_called_once_with(cli.engagement_store.store_dir, "current", prices)
+
+
+def test_unresolved_pricing_home_preserves_usage(
+    cli: SimpleNamespace, tmp_path: Path
+) -> None:
+    store = EngagementStore(tmp_path)
+    store.start_engagement("purple", "main", "standard", "normal")
+    store.record_model_call(
+        provider="custom",
+        model="main",
+        usage=TokenUsage(prompt_tokens=79, completion_tokens=44, total_tokens=123),
+        elapsed_seconds=1,
+        status="completed",
+    )
+    cli.engagement_store = store
+    cli.config.model_pricing_file = "~missing/prices.json"
+    with patch.object(Path, "expanduser", side_effect=RuntimeError("No home")):
+        asyncio.run(UsageMessage().execute(cli))
+
+    output = _output(cli)
+    assert "Could not load MODEL_PRICING_FILE" in output
+    assert "79 input / 44 output" in output
+    assert "Estimated cost (USD): unknown" in output
 
 
 @pytest.mark.parametrize("error", [ValueError("invalid rates"), OSError("unreadable")])

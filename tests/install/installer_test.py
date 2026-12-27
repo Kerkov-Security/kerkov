@@ -67,8 +67,9 @@ def installer(tmp_path):
     home.mkdir()
     commands = tmp_path / "commands"
     commands.mkdir()
+    (commands / "stub-python").symlink_to(sys.executable)
     stub = tmp_path / "stub"
-    stub.write_text(f"#!{sys.executable}\n" + STUB)
+    stub.write_text("#!/usr/bin/env stub-python\n" + STUB)
     stub.chmod(0o755)
     fake_uv = tmp_path / "fake-uv"
     shutil.copy(stub, fake_uv)
@@ -108,6 +109,18 @@ def installer(tmp_path):
     run.events = events
     run.home = home
     return run
+
+
+def test_interpreter_path_with_spaces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    interpreter = tmp_path / "python with spaces"
+    interpreter.symlink_to(sys.executable)
+    monkeypatch.setattr(sys, "executable", str(interpreter))
+    installer = request.getfixturevalue("installer")
+    result, calls = installer()
+    assert result.returncode == 0, result.stderr
+    assert ["kerkov", "--version"] in calls
 
 
 def test_latest_release_install_and_default_no_download(installer):

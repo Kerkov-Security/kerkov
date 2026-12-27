@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Optional
 
 from markdown_it import MarkdownIt
@@ -14,6 +15,7 @@ from markdown_it.rules_core import StateCore
 # is made anyway at twice the length and the reply is re-rendered whole once
 # the stream ends.
 STREAM_CHUNK_LINES = 40
+_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 
 
 def markdown_parser() -> MarkdownIt:
@@ -46,21 +48,27 @@ def stream_split(
     """
     if text.count("\n") < min_lines:
         return None
-    in_fence = False
+    fence: Optional[str] = None
     lines = 0
     start = 0
     while (end := text.find("\n", start)) != -1:
-        line = text[start:end].strip()
+        line = text[start:end]
         start = end + 1
         lines += 1
-        if line.startswith(("```", "~~~")):
-            in_fence = not in_fence
-        if in_fence or lines < min_lines or not rendered <= start < len(text):
+        if match := _FENCE.match(line):
+            marker = match[1]
+            suffix = line[match.end() :]
+            if fence is None:
+                if marker[0] != "`" or "`" not in suffix:
+                    fence = marker
+            elif marker.startswith(fence) and not suffix.strip(" \t\r"):
+                fence = None
+        if fence or lines < min_lines or not rendered <= start < len(text):
             continue
         following = text[start]
         if following.isspace() or following == "|":
             continue
-        if not line:
+        if not line.strip():
             return start, True
         if lines >= 2 * min_lines:
             return start, False

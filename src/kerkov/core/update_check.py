@@ -19,7 +19,12 @@ from kerkov.core.private_files import (
     prepare_private_data_dir,
     write_private_json,
 )
-from kerkov.core.self_update import plan_update, update_source, wheel_url
+from kerkov.core.self_update import (
+    UNREADABLE_METADATA,
+    plan_update,
+    update_source,
+    wheel_url,
+)
 from kerkov.core.tls import shared_tls_context
 
 _RELEASE_URL = "https://api.github.com/repos/Kerkov-Security/kerkov/releases/latest"
@@ -38,6 +43,8 @@ def parse_version(value: str) -> tuple[int, ...]:
 
 def manual_upgrade_instructions(latest: str | None) -> str:
     source = update_source()
+    if source is None:
+        return UNREADABLE_METADATA
     if source == "uv-git":
         return "Run uv tool upgrade kerkov with your original tool and bin directories."
     if latest is None:
@@ -81,7 +88,10 @@ def _cached_release(cache: Path, now: float) -> str | None:
     """Return the cached version, an empty failure marker, or claim a new check."""
     prepare_private_data_dir(cache.parent)
     with closing(FileLease(cache.with_suffix(".lock"))):
-        saved = load_json_file(cache)
+        try:
+            saved = load_json_file(cache)
+        except UnicodeDecodeError:
+            saved = {}
         checked_at = saved.get("checked_at")
         if isinstance(checked_at, (float, int)) and abs(now - checked_at) < _DAY:
             latest = saved.get("latest")

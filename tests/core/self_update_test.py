@@ -88,12 +88,37 @@ def test_install_that_would_lose_packages_is_left_to_the_operator(
     assert self_update.plan_update("1.2.3") is None
 
 
-@pytest.mark.parametrize("receipt", [None, "not toml [", "[tool]\n"])
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        None,
+        "not toml [",
+        "[tool]\n",
+        "[tool]\nrequirements = 1\n",
+        '[tool]\nrequirements = [{ name = "kerkov" }]\nentrypoints = [1]\n',
+    ],
+)
 def test_unreadable_receipt_is_not_guessed_at(uv_tool: Path, receipt) -> None:
     path = uv_tool / "uv-receipt.toml"
     path.unlink()
     if receipt is not None:
         path.write_text(receipt, encoding="utf-8")
+    assert self_update.plan_update("1.2.3") is None
+
+
+@pytest.mark.parametrize(
+    "requirement",
+    [
+        '"kerkov"',
+        '{ name = "kerkov", extras = "web" }',
+        '{ name = "kerkov", extras = [1] }',
+        '{ name = "kerkov", extras = [""] }',
+    ],
+)
+def test_invalid_requirements_cannot_change_the_installed_extras(
+    uv_tool: Path, requirement: str
+) -> None:
+    _write_receipt(uv_tool, requirement)
     assert self_update.plan_update("1.2.3") is None
 
 

@@ -44,9 +44,7 @@ class UsageMessage(UserMessage):
         pricing_file = cli.config.model_pricing_file
         if pricing_file:
             try:
-                prices = await asyncio.to_thread(
-                    load_prices, Path(pricing_file).expanduser()
-                )
+                prices = await asyncio.to_thread(load_prices, Path(pricing_file))
             except (OSError, ValueError) as exc:
                 console.print(
                     f"Could not load MODEL_PRICING_FILE: {exc}. "

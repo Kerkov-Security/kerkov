@@ -28,7 +28,8 @@ the model's conversation. See [Review local training examples](engagements.md#re
   Typing, `esc` or a click skips it. Typed text stays in the prompt.
 - **Home**: the portrait beside a briefing of the mode, provider and model,
   approval mode and, when `mcp.json` lists servers, how many are connected and
-  the tools they expose, then your recent conversations. `↓` from the prompt
+  the tools they expose, then your recent conversations. Titles use up to
+  30 terminal columns so the mode and age stay aligned. `↓` from the prompt
   moves into that list and `enter` resumes the highlighted one (`↑` from the
   top goes back). The circuit line in the active mode's colour is lit; the
   other two are dimmed. Below 100 columns or 30 rows the portrait is hidden;
@@ -45,9 +46,14 @@ the model's conversation. See [Review local training examples](engagements.md#re
   hides when you resize the terminal below that width. Press `ctrl+x b`
   to save a fixed choice. To follow the terminal width again, set
   `TUI_SIDEBAR` to `auto` in `~/.kerkov/settings.json` and restart.
-  When you resume a long conversation,
+  New and resumed conversations start at the latest message. Scroll up to
+  read earlier messages without losing your place when a reply arrives.
+  If resizing brings the end into view, the transcript follows new replies again.
   `pageup` moves back one screen at a time as older messages load. Press
-  `end` from an empty prompt to return to the latest reply.
+  `end` from an empty prompt to return to the latest reply. While editing a
+  draft, `end` moves to the end of the line. Click **Jump to latest** below
+  the transcript or choose it from the command palette to scroll without
+  changing your draft or its selection.
 - **Agent**: one delegated agent's output. Open it from the activity drawer
   (`ctrl+x a`), with `/agents <name>`, or by clicking a `delegate` row. `esc`
   goes back. Your draft in the main conversation keeps its selection,
@@ -68,6 +74,10 @@ When several agents finish together, the main conversation handles their
 reports in one turn. You can keep typing during the reply. Pressing `enter`
 while the turn is running keeps your draft, selection and undo history.
 Press `enter` again when the turn finishes to send it.
+
+While a reply streams, fenced code stays in one block. For example, a
+Markdown sample wrapped in four backticks can show a three-backtick fence
+without turning the rest of the sample into formatted text.
 
 ## Finding a saved conversation
 
@@ -148,10 +158,11 @@ the first `ctrl+c` on an empty prompt interrupts it and a second one quits.
 Quitting mid-turn still saves the reply streamed so far.
 
 On a focused tool row, `enter` expands it, `o` opens its full output and `c`
-copies it. Typing `/` in the prompt opens command completion: `tab`
-completes, `↑`/`↓` move and `esc` closes. A space, newline or pasted tab after
-the command name closes suggestions so `enter` sends the full command and its
-arguments.
+copies it. Typing `/` in the prompt opens command completion. Use `tab` to
+complete, `↑`/`↓` to move and `esc` to close. Complete names and aliases ignore
+case, so `/Resume` and `/resume` both submit on the first `enter`. A space,
+newline or pasted tab after the command name closes suggestions so `enter`
+sends the full command and its arguments.
 
 The table shows the default keys. To change them, set
 [`TUI_KEYBINDINGS`](../reference/configuration.md#interface-selection)

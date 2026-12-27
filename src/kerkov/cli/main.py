@@ -313,14 +313,14 @@ async def _run_session(
             console.print(f"[red]Could not resume:[/red] {escape(str(e))}")
             sys.exit(1)
         if engagement is None:
-            console.print(f"[red]Engagement '{engagement_id}' not found.[/red]")
+            console.print(f"[red]Engagement '{escape(engagement_id)}' not found.[/red]")
             sys.exit(1)
 
         console.print(
-            f"[green]✓[/green] Resumed engagement [cyan]{engagement_id}[/cyan] "
+            f"[green]✓[/green] Resumed engagement [cyan]{escape(engagement_id)}[/cyan] "
             f"({len(engagement.messages)} messages)"
         )
-        console.print(f"[dim]Workspace: {get_current_workspace()}[/dim]")
+        console.print(f"[dim]Workspace: {escape(str(get_current_workspace()))}[/dim]")
 
     await cli.start_mcp()
     if not non_interactive_inputs:
@@ -412,7 +412,11 @@ def main() -> None:
         interactive_terminal = sys.stdin.isatty() and sys.stdout.isatty()
         if interface is None:
             if interactive_terminal:
-                interface = prompt_for_interface(console)
+                try:
+                    interface = prompt_for_interface(console)
+                except EOFError:
+                    console.print("\n[dim]Goodbye![/dim]")
+                    return
             else:
                 interface = "cli"
 

@@ -77,7 +77,9 @@ def prompt_for_interface(console: Console) -> str:
                 "[dim]Saved. Run with --interface cli|tui|web to override.[/dim]"
             )
         except (OSError, ValueError) as exc:
-            console.print(f"[yellow]Could not save preference:[/yellow] {exc}")
+            console.print(
+                f"Could not save preference: {exc}", style="yellow", markup=False
+            )
 
     return choice
 
@@ -118,9 +120,11 @@ def _split_addrport(addrport: str) -> tuple[str, int]:
     return host.strip("[]") or "127.0.0.1", int(port)
 
 
-def _wait_for_port(host: str, port: int, timeout: float) -> bool:
+def _wait_for_port(
+    process: "subprocess.Popen[bytes]", host: str, port: int, timeout: float
+) -> bool:
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    while process.poll() is None and time.monotonic() < deadline:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.settimeout(0.5)
             if sock.connect_ex((host, port)) == 0:
@@ -155,7 +159,7 @@ def launch_web_console(
         console.print(
             "[bold red]The web console requires the 'web' extra.[/bold red]\n"
             "Install it with [cyan]uv sync --extra web[/cyan] "
-            '(or [cyan]pip install "kerkov[web]"[/cyan]), '
+            r'(or [cyan]pip install "kerkov\[web]"[/cyan]), '
             "then run [cyan]uv run kerkov[/cyan] again.\n"
             "To stay in the terminal, start with [cyan]--interface cli[/cyan]."
         )
@@ -165,18 +169,31 @@ def launch_web_console(
     url = f"http://{addrport}"
     console.print("[bold]Starting the Kerkov web console...[/bold]")
 
-    process = subprocess.Popen(
-        [sys.executable, "-m", "kerkov.web.manage", "runserver", addrport],
-        env={**os.environ, **(environment or {})},
-    )
+    process = None
     try:
-        if _wait_for_port(host, port, WEB_READY_TIMEOUT_SECONDS):
+        process = subprocess.Popen(
+            [sys.executable, "-m", "kerkov.web.manage", "runserver", addrport],
+            env={**os.environ, **(environment or {})},
+        )
+        ready = _wait_for_port(process, host, port, WEB_READY_TIMEOUT_SECONDS)
+        exit_code = process.poll()
+        if exit_code is not None:
+            console.print(
+                f"The web console exited during startup (status {exit_code}).",
+                style="red",
+            )
+            return exit_code
+        if ready:
             console.print(f"  → {url}  (opening browser)")
             try:
-                webbrowser.open(url)
+                opened = webbrowser.open(url)
             except Exception:
+                opened = False
+            if not opened:
                 console.print(
-                    f"[dim]Could not open a browser automatically; visit {url}.[/dim]"
+                    f"Could not open a browser automatically. Visit {url} manually.",
+                    style="dim",
+                    markup=False,
                 )
         else:
             console.print(f"  → {url}")
@@ -188,7 +205,10 @@ def launch_web_console(
         return process.wait()
     except KeyboardInterrupt:
         console.print("\n[dim]Stopping the web console...[/dim]")
-        _terminate(process)
         return 0
+    except OSError as exc:
+        console.print(f"Web console error: {exc}", style="red", markup=False)
+        return 1
     finally:
-        _terminate(process)
+        if process is not None:
+            _terminate(process)

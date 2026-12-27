@@ -2,11 +2,16 @@
 Configuration management for Kerkov
 """
 
+import asyncio
+import errno
 import json
 import logging
 import os
 import re
 import threading
+import time
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path, PurePath
 from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
@@ -20,7 +25,11 @@ from pydantic import (
 )
 
 from kerkov.core.json_state import load_json_file
-from kerkov.core.private_files import write_private_json
+from kerkov.core.private_files import (
+    FileLease,
+    prepare_private_parent,
+    write_private_json,
+)
 from kerkov.core.project_paths import (
     bundled_asset_path,
     operator_data_dir,
@@ -37,6 +46,7 @@ DEFAULT_USER_SETTINGS_PATH = "~/.kerkov/settings.json"
 SKILLS_EXTRA_DIRS_KEY = "SKILLS_EXTRA_DIRS"
 USER_SETTINGS_FILE_ENV_VAR = "KERKOV_SETTINGS_FILE"
 _USER_SETTINGS_LOCK = threading.RLock()
+_SETTINGS_LOCK_TIMEOUT = 1.0
 SUPPORTED_USER_SETTINGS = frozenset(
     {
         "LLM_PROVIDER",
@@ -800,7 +810,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
     )
     config_dict["codex_state_path"] = codex_state_path
 
-    codex_state = load_json_file(Path(codex_state_path))
+    codex_state = _read_codex_settings(Path(codex_state_path))
 
     if codex_state:
         for env_key in (
@@ -941,7 +951,12 @@ def get_user_settings_path() -> Path:
         USER_SETTINGS_FILE_ENV_VAR,
         DEFAULT_USER_SETTINGS_PATH,
     )
-    return Path(configured).expanduser()
+    try:
+        return Path(configured).expanduser()
+    except RuntimeError as exc:
+        raise ValueError(
+            f"Cannot determine the home directory for user settings: {configured}"
+        ) from exc
 
 
 def save_user_setting(name: str, value: str) -> Path:
@@ -968,22 +983,62 @@ def save_user_settings(values: Mapping[str, str]) -> Path:
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{name} cannot be empty.")
         normalized[name] = value.strip()
-    with _USER_SETTINGS_LOCK:
-        path = get_user_settings_path()
+    path = get_user_settings_path()
+    with _locked_settings(path):
         settings = _settings_for_update(path)
         settings.update(normalized)
         _write_user_settings(path, settings)
     return path
 
 
-def _settings_for_update(path: Path) -> dict:
+@contextmanager
+def _locked_settings(path: Path) -> Iterator[None]:
+    prepare_private_parent(
+        path.parent, managed_parent=Path(DEFAULT_USER_SETTINGS_PATH).expanduser().parent
+    )
+    # A synchronous caller on an event loop must not poll for another process.
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        deadline = time.monotonic() + _SETTINGS_LOCK_TIMEOUT
+    else:
+        deadline = time.monotonic()
+    # The settings file itself is replaced on every write, so lock a stable sibling.
+    lock = path.with_name(f".{path.name}.lock")
+    while True:
+        # Serialize local writers, but never hold the thread lock during retry delays.
+        with _USER_SETTINGS_LOCK:
+            try:
+                lease = FileLease(lock)
+            except OSError as exc:
+                # msvcrt.locking reports a busy byte range as EACCES.
+                busy = isinstance(exc, BlockingIOError) or (
+                    os.name == "nt" and exc.errno == errno.EACCES
+                )
+                remaining = deadline - time.monotonic()
+                if not busy or remaining <= 0:
+                    raise OSError(
+                        exc.errno, "Could not lock user settings for writing", str(path)
+                    ) from exc
+            else:
+                with closing(lease):
+                    yield
+                return
+        time.sleep(min(0.02, remaining))
+
+
+def _settings_exist(path: Path) -> bool:
     if path.is_symlink():
         raise PermissionError(f"User settings file must not be a symlink: {path}")
     if path.parent.exists() and path.parent.is_symlink():
         raise PermissionError(
             f"User settings directory must not be a symlink: {path.parent}"
         )
-    if not path.exists():
+    return path.exists()
+
+
+def _settings_for_update(path: Path) -> dict:
+    if not _settings_exist(path):
         return {}
     # A malformed/unreadable file is not an empty configuration: preserve it.
     try:
@@ -1013,8 +1068,10 @@ def remove_user_settings(*names: str) -> Path:
     unsupported = [name for name in names if name not in SUPPORTED_USER_SETTINGS]
     if unsupported:
         raise ValueError(f"Unsupported user setting: {unsupported[0]}")
-    with _USER_SETTINGS_LOCK:
-        path = get_user_settings_path()
+    path = get_user_settings_path()
+    if not _settings_exist(path):
+        return path
+    with _locked_settings(path):
         settings = _settings_for_update(path)
         changed = any(name in settings for name in names)
         for name in names:
@@ -1025,7 +1082,11 @@ def remove_user_settings(*names: str) -> Path:
 
 
 def _load_user_settings() -> dict[str, str]:
-    path = get_user_settings_path()
+    try:
+        path = get_user_settings_path()
+    except ValueError as exc:
+        logging.getLogger(__name__).warning("User settings ignored. %s", exc)
+        return {}
     try:
         data = _settings_for_update(path)
     except (OSError, ValueError) as exc:
@@ -1053,25 +1114,29 @@ def resolve_codex_state_path(value: str = DEFAULT_CODEX_STATE_PATH) -> Path:
     return operator_data_dir() / Path(value).expanduser()
 
 
+def _read_codex_settings(path: Path) -> dict[str, Any]:
+    """Read optional startup settings without modifying a damaged file."""
+    try:
+        return load_json_file(path)
+    except UnicodeDecodeError:
+        logging.getLogger(__name__).warning(
+            "Ignoring Codex settings in %s at startup. The file is not valid UTF-8.",
+            path,
+        )
+        return {}
+
+
 def _load_codex_static_config() -> dict[str, str]:
     """Read Codex endpoints from the Kerkov checkout or `~/.kerkov`.
 
     They decide where OAuth tokens are sent, so the file is never looked for in
     the working directory, which may belong to the target.
     """
-    static_config = load_json_file(resolve_project_dir(DEFAULT_CODEX_CONFIG_PATH))
-    static_config.update(
-        {
-            env_key: value
-            for env_key in CODEX_STATIC_FIELDS
-            if (value := os.getenv(env_key)) is not None
-        }
-    )
-
+    static_config = _read_codex_settings(resolve_project_dir(DEFAULT_CODEX_CONFIG_PATH))
     return {
-        _codex_static_field_name(key): str(value)
-        for key, value in static_config.items()
-        if value is not None
+        field: str(value)
+        for key, field in CODEX_STATIC_FIELDS.items()
+        if (value := os.getenv(key, static_config.get(key))) is not None
     }
 
 
@@ -1082,10 +1147,6 @@ def _codex_runtime_field_name(env_key: str) -> str:
         "CODEX_ACCOUNT_ID": "codex_account_id",
         "CODEX_TOKEN_EXPIRES_AT": "codex_token_expires_at",
     }[env_key]
-
-
-def _codex_static_field_name(env_key: str) -> str:
-    return CODEX_STATIC_FIELDS[env_key]
 
 
 # Global config instance

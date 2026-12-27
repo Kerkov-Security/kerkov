@@ -2,6 +2,7 @@ from kerkov.cli.messages.user_message import UserMessage
 from kerkov.core.session.verbosity_manager import (
     VERBOSITY_COLORS,
     VERBOSITY_DESCRIPTIONS,
+    VERBOSITY_SAVE_ERROR,
     VerbosityManager,
 )
 from kerkov.core.session.verbosity_prompts import apply_verbosity_to_system_prompt
@@ -29,7 +30,12 @@ class SwitchVerbosityMessage(UserMessage):
             return
 
         old = manager.current
-        new = manager.set(parsed)
+        if not manager.try_set_for_engagement(parsed, cli.engagement_store):
+            cli._record_one_shot_failure()
+            console.print(VERBOSITY_SAVE_ERROR, style="bold red")
+            return
+        new = manager.current
+        apply_verbosity_to_system_prompt(cli.conversation_history, new)
 
         color = VERBOSITY_COLORS[new]
         console.print()
@@ -39,6 +45,3 @@ class SwitchVerbosityMessage(UserMessage):
         )
         console.print(f"[dim]{VERBOSITY_DESCRIPTIONS[new]}[/dim]")
         console.print()
-
-        apply_verbosity_to_system_prompt(cli.conversation_history, new)
-        cli.engagement_store.update_verbosity(new.value)

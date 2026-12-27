@@ -80,9 +80,7 @@ async def engagement_cost(
     if not config.model_pricing_file or engagement_id is None:
         return None
     try:
-        prices = await asyncio.to_thread(
-            load_prices, Path(config.model_pricing_file).expanduser()
-        )
+        prices = await asyncio.to_thread(load_prices, Path(config.model_pricing_file))
         summary = await asyncio.to_thread(
             summarize_engagement, store_dir, engagement_id, prices
         )

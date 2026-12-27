@@ -29,8 +29,9 @@ class SwitchApprovalMessage(UserMessage):
 
         try:
             old = manager.current
-            new = manager.set(parsed)
+            new = manager.set_for_engagement(parsed, cli.engagement_store)
         except ValueError as e:
+            cli._record_one_shot_failure()
             console.print(f"[bold red]Error:[/bold red] {e}")
             console.print()
             return
@@ -43,5 +44,3 @@ class SwitchApprovalMessage(UserMessage):
         )
         console.print(f"[dim]{APPROVAL_MODE_DESCRIPTIONS[new]}[/dim]")
         console.print()
-
-        cli.engagement_store.update_approval_mode(new.value)

@@ -18,6 +18,10 @@ kerkov --interface web   # starts the server and opens a browser
 kerkov-web runserver     # or start the server directly
 ```
 
+If your browser does not open automatically, open the address printed in the
+terminal. If the server exits during startup, check the error above the exit
+status before retrying.
+
 With no saved interface, running `kerkov` in an interactive terminal offers the
 [CLI](../reference/cli.md), the experimental [full-screen terminal](terminal-ui.md)
 and the web console. Use
@@ -62,7 +66,8 @@ partial assistant message in the engagement. The console labels unfinished text
 Text left visible after a provider failure or disconnect is a preview and may
 not have been saved. If you scroll up to read earlier messages, new replies
 leave your position in place whether they arrive in chunks or all at once.
-Scroll back to the bottom to follow incoming replies again.
+Scroll back to the bottom to follow incoming replies again. The latest
+reply then stays in view as you resize the window or type a longer draft.
 
 Slash commands typed in the composer (`/help`, `/clear`, `/mode`,
 `/continuation`, `/verbosity`, `/approval`, `/autonomy`, `/effort`, `/daybreak`,
@@ -73,6 +78,15 @@ red with ✗ when the command failed, so it is not mistaken for the model's
 answer. Approval picker changes appear in the activity feed with tool calls,
 warnings and other background events.
 
+Command names ignore case. For example, `/Help` opens the command list in
+the browser. Pressing Enter on a complete name with a trailing space runs
+the command without an argument unless you select one. A complete setting
+such as `/Verbosity quiet` submits on the first Enter. For a partial value
+such as `/verbosity qui`, the first Enter completes it and the next sends it.
+
+Use the arrow keys to choose a suggestion and Tab to fill it in. A new list
+of matches starts with its first option highlighted, including when you
+complete a command and its arguments appear.
 Press Escape to dismiss slash-command suggestions until you edit the message
 again. If you switch windows and return, Enter still submits the text as typed.
 
@@ -379,13 +393,18 @@ for eligibility, storage and removal.
 
 The **Engagements** tab lists saved conversations,
 most recently updated first. It uses the same local storage as CLI engagements;
-agent sub-runs are hidden. Search matches the session ID, summary (or first user
-message when no summary exists), operating mode, and saved model. **Load more
+agent sub-runs are hidden. Search matches the session ID, summary, operating
+mode, and saved model. Without a summary, search uses the first readable,
+visible user message with nonblank text. **Load more
 sessions** pages through matching results. If another session changes the
 page order while you browse, the console reloads the affected list. If the
 order changes again during that refresh, it returns to the first page.
+If a refresh removes the row you were using, keyboard focus moves to
+**Load more sessions**, the first remaining row or **Refresh** for an empty list.
 Changing the search starts again at the first page and clears the previous
-results while the new results load.
+results while the new results load. If **New engagement** or **Resume** fails
+while results are loading, the console reloads the interrupted page and
+keeps the reason for the failure visible.
 
 Conversations saved before the separate verbosity and approval settings were
 introduced also appear. Their legacy autonomy preset supplies those settings;
@@ -422,8 +441,15 @@ programs, it names the next step, such as `/daybreak on`. The provider's own
 response text can echo request content, so it goes to the server log instead of
 the browser.
 
-Recent messages appear first; **Load earlier messages** retrieves older messages
-from the transcript as it was opened. Saved tool results appear as collapsed
+Recent messages appear first. Blank chat messages do not take up a slot on
+the page. Activity entries and incomplete reply notices remain visible.
+**Load earlier messages** appears only when
+the saved transcript has older messages to display. It reads from the copy
+opened when you resumed the conversation. The button is unavailable while
+the console is busy, disconnected or already loading a page.
+If you switch tabs while earlier messages load, the console adds them
+when you return to Conversation and keeps your place in the transcript.
+Saved tool results appear as collapsed
 activity entries (**Tool finished**, **Tool failed** or **Tool not completed**),
 as they did during the live turn; expand one to read the saved result. Long individual messages have explicitly
 clipped previews, while full messages and provider replay data remain in the
@@ -434,8 +460,10 @@ messages previously replaced by compaction.
 Use **New engagement** to start fresh without deleting the previous conversation.
 The new conversation is saved when you send a message or save an inventory item.
 Send or clear message drafts and save or cancel resource edits before
-switching. Switching waits for chat, provider changes, and active agents to finish;
-a failed load keeps the current conversation. The same engagement cannot be
+switching. Switching waits for chat, provider changes, and active agents to finish.
+If **New engagement** or **Resume** fails, the current conversation stays open.
+Keyboard focus stays on the button so you can press Enter to retry.
+The same engagement cannot be
 opened by two browser connections to this server at once. This guard is local to
 the server process: avoid editing the same engagement simultaneously through the
 CLI or another server process.
@@ -508,9 +536,10 @@ the current provider and model active; use **Retry** to reload a failed catalog.
 When history is too large for a smaller model, the current provider summarizes
 older messages before the switch is applied. This can use model tokens and has
 a separate three-minute timeout. Errors identify when the current provider
-cannot summarize the history. If the
-remaining history cannot fit, the switch is rejected and the original history
-stays active. Tool exchanges are translated for the selected provider.
+cannot summarize the history. If the shorter history still cannot fit or
+Kerkov cannot save it, the current model and original history stay active.
+Usage still includes the work spent on the summary.
+Tool exchanges are translated for the selected provider.
 Use **Refresh** beside Model to reload the catalog. For **Custom**, the
 picker keeps your active model selected even if the server omits it from
 the list. If you set up a different endpoint, the picker suggests the model

@@ -1,6 +1,8 @@
 """Cumulative accounting, cache pricing, and engagement-tree persistence."""
 
 import json
+from collections.abc import Iterator
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -147,6 +149,72 @@ def test_resumed_totals_use_only_the_selected_sidecar_and_keep_unknowns(tmp_path
     assert "Session total (including agents): 30,330 (partial)" in text
 
 
+def test_local_path_resumes_the_same_usage_without_editing_the_transcript(
+    tmp_path: Path,
+) -> None:
+    original = _store(tmp_path)
+    original.append_message(Message(role="user", content="notes"))
+    _call(original, _usage(100))
+    eid = original.engagement_id
+    transcript = tmp_path / f"{eid}.jsonl"
+    before = transcript.read_bytes()
+    full_name = str(transcript.with_suffix(""))
+    resumed = EngagementStore(tmp_path)
+    assert resumed.load_engagement(full_name) is not None
+    assert resumed.engagement_id == full_name
+    assert resumed.recorded_id == eid
+    assert load_token_snapshot(tmp_path, full_name) == TokenSnapshot(100, 100, True)
+
+    _call(resumed, _usage(20))
+    resumed.record_run_outcome(status="completed", elapsed_seconds=1, iterations=1)
+    assert transcript.read_bytes() == before
+    for name in (eid, full_name, f"./{eid}"):
+        assert last_context_tokens(tmp_path, name) == 20
+        assert load_token_snapshot(tmp_path, name) == TokenSnapshot(20, 120, True)
+        totals = summarize_engagement(tmp_path, name)["totals"]
+        assert totals["total_tokens"] == 120
+        assert totals["outcomes"] == {"completed": 1}
+
+
+def test_renamed_copy_does_not_inherit_or_change_the_original_usage(
+    tmp_path: Path,
+) -> None:
+    original = _store(tmp_path)
+    _call(original, _usage(100))
+    eid = original.engagement_id
+    copied = tmp_path / "other notes.jsonl"
+    before = (tmp_path / f"{eid}.jsonl").read_bytes()
+    copied.write_bytes(before)
+    resumed = EngagementStore(tmp_path)
+    assert resumed.load_engagement(str(copied.with_suffix(""))) is not None
+    _call(resumed, _usage(20))
+    assert copied.read_bytes() == before
+    assert load_token_snapshot(tmp_path, copied.stem) == TokenSnapshot(20, 20, False)
+    assert load_token_snapshot(tmp_path, eid) == TokenSnapshot(100, 100, True)
+
+
+def test_matching_filename_in_another_store_cannot_change_local_usage(
+    tmp_path: Path,
+) -> None:
+    original = _store(tmp_path)
+    _call(original, _usage(100))
+    eid = original.engagement_id
+    other = tmp_path / "backup" / f"{eid}.jsonl"
+    other.parent.mkdir()
+    before = (tmp_path / other.name).read_bytes()
+    other.write_bytes(before)
+    full_name = str(other.with_suffix(""))
+    resumed = EngagementStore(tmp_path)
+    assert resumed.load_engagement(full_name) is not None
+    _call(resumed, _usage(20))
+    assert other.read_bytes() == before
+    assert load_token_snapshot(tmp_path, full_name) == TokenSnapshot(None, 0, False)
+    assert last_context_tokens(tmp_path, full_name) is None
+    with pytest.raises(ValueError, match="Engagement not found"):
+        summarize_engagement(tmp_path, full_name)
+    assert load_token_snapshot(tmp_path, eid) == TokenSnapshot(100, 100, True)
+
+
 def test_missing_or_damaged_measurements_do_not_block_resume(tmp_path):
     store = _store(tmp_path)
     path = tmp_path / "usage" / f"{store.engagement_id}.jsonl"
@@ -189,6 +257,61 @@ def test_last_context_is_unknown_after_a_truncated_record(tmp_path):
 
     _call(store, _usage(500, 60))
     assert last_context_tokens(tmp_path, store.engagement_id) == 560
+
+
+@pytest.mark.parametrize(
+    "damaged",
+    [
+        {"version": 1},
+        {"version": 1, "type": []},
+        {"version": 1, "type": "unexpected"},
+        {"version": True, "type": "run_outcome"},
+        {"version": 1.0, "type": "run_outcome"},
+        {"version": 1, "type": "measurement_start", "complete_history": False},
+        {"version": 1, "type": "measurement_start", "complete_history": True},
+    ],
+)
+def test_unrecognized_or_misplaced_event_leaves_a_gap_between_valid_calls(
+    tmp_path: Path, damaged: dict
+) -> None:
+    store = _store(tmp_path)
+    eid = store.engagement_id
+    _call(store, _usage(100, 10))
+    with (tmp_path / "usage" / f"{eid}.jsonl").open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(damaged) + "\n")
+
+    assert last_context_tokens(tmp_path, eid) is None
+    assert load_token_snapshot(tmp_path, eid) == TokenSnapshot(None, 110, False)
+    _call(store, _usage(200, 10))
+    assert load_token_snapshot(tmp_path, eid) == TokenSnapshot(210, 320, False)
+    summary = summarize_engagement(tmp_path, eid, PRICES)
+    for row in (summary["totals"], summary["agents"][0], summary["by_model"][0]):
+        assert row["calls"] == 2
+        assert row["total_tokens"] == 320
+        assert row["measurement_complete"] is False
+        assert row["known_cost_usd"] == pytest.approx(0.0034)
+        assert row["estimated_cost_usd"] is None
+
+
+@pytest.mark.parametrize("tier", [[], {"label": "invalid"}, 7])
+def test_bad_optional_tier_does_not_hide_measured_calls(
+    tmp_path: Path, tier: object
+) -> None:
+    store = _store(tmp_path, tier="SMALL")
+    _call(store, _usage(100))
+    path = tmp_path / "usage" / f"{store.engagement_id}.jsonl"
+    call = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps({**call, "tier": tier}) + "\n")
+    _call(store, _usage(200))
+
+    summary = summarize_engagement(tmp_path, store.engagement_id, PRICES)
+    assert summary["totals"]["total_tokens"] == 400
+    assert {row["tier"]: row["total_tokens"] for row in summary["by_model"]} == {
+        None: 100,
+        "SMALL": 300,
+    }
+    assert "unassigned" in format_summary(summary)
 
 
 @pytest.mark.parametrize(
@@ -410,6 +533,39 @@ def test_unmeasured_child_prevents_complete_engagement_estimate(tmp_path):
     totals = summarize_engagement(tmp_path, root.engagement_id, PRICES)["totals"]
     assert totals["estimated_cost_usd"] is None
     assert totals["known_cost_usd"] == pytest.approx(0.001)
+
+
+def test_unreadable_child_does_not_hide_known_parent_usage(tmp_path: Path) -> None:
+    root = _store(tmp_path)
+    child = _store(tmp_path, root.engagement_id)
+    _call(root, _usage(100))
+    unavailable = tmp_path / "usage" / f"{child.engagement_id}.jsonl"
+    unavailable.unlink()
+    unavailable.mkdir()
+
+    summary = summarize_engagement(tmp_path, root.engagement_id, PRICES)
+
+    assert summary["agents"][0]["context_tokens"] == 100
+    assert summary["agents"][0]["measurement_complete"] is True
+    assert summary["agents"][1]["measurement_complete"] is False
+    assert summary["totals"]["estimated_cost_usd"] is None
+    assert summary["totals"]["known_cost_usd"] == pytest.approx(0.001)
+    assert "Session total (including agents): 100 (partial)" in format_summary(summary)
+
+
+def test_interrupted_usage_read_preserves_the_known_subtotal(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _call(store, _usage(100, 20))
+    path = tmp_path / "usage" / f"{store.engagement_id}.jsonl"
+    records = path.read_bytes().splitlines(keepends=True)
+
+    def interrupted_read() -> Iterator[bytes]:
+        yield from records
+        raise OSError("read interrupted")
+
+    with patch.object(Path, "open", return_value=nullcontext(interrupted_read())):
+        saved = load_token_snapshot(tmp_path, store.engagement_id)
+    assert saved == TokenSnapshot(None, 120, False)
 
 
 def test_truncated_sidecar_keeps_known_measurements_but_marks_incomplete(tmp_path):

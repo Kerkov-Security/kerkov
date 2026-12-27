@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +15,7 @@ from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.context.history_fit import measure_history_fit
 from kerkov.context.token_tracker import TokenSnapshot, TokenTracker
 from kerkov.core.conversation_engine import standing_policies
+from kerkov.core.engagement import engagement_store
 from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.engagement.engagement_store import (
     EngagementMetadata,
@@ -71,6 +73,9 @@ class _RestoreFixture(unittest.TestCase):
         cli = KerkovCLI.__new__(KerkovCLI)
         cli.engagement_store = MagicMock()
         cli.engagement_store.store_dir = self.store_dir
+        cli.engagement_store.read_snapshot.side_effect = EngagementStore(
+            self.store_dir
+        ).read_snapshot
         # A restored conversation is a root: no parent to walk up to.
         cli.engagement_store.parent_engagement_id_of.return_value = None
         cli.provder_manager = MagicMock(provider=None)
@@ -140,7 +145,10 @@ class RestoreEngagementTest(_RestoreFixture):
             result = asyncio.run(cli.restore_engagement("abc123"))
 
         self.assertEqual(result, engagement)
-        cli.engagement_store.load_engagement.assert_called_once_with("abc123")
+        cli.engagement_store.select_snapshot.assert_called_once()
+        self.assertIs(
+            cli.engagement_store.select_snapshot.call_args.args[0].engagement, result
+        )
         cli.mode_manager.switch_mode.assert_called_once_with(mode_type=ModeType.PURPLE)
         cli.verbosity_manager.set.assert_called_once_with(Verbosity.NORMAL)
         cli.approval_mode_manager.set.assert_called_once_with(ApprovalMode.NORMAL)
@@ -263,7 +271,7 @@ class RestoreRejectsUnknownSettingsTest(_RestoreFixture):
         cli.approval_mode_manager.set.assert_not_called()
         cli.workspace_manager.activate.assert_not_called()
         cli.tool_approval_helper.clear_session_rules.assert_not_called()
-        cli.engagement_store.load_engagement.assert_not_called()
+        cli.engagement_store.select_snapshot.assert_not_called()
 
 
 class RejectedResumeKeepsTheLiveStoreTest(_RestoreFixture):
@@ -311,6 +319,80 @@ class RejectedResumeKeepsTheLiveStoreTest(_RestoreFixture):
         )
 
         self._assert_refused_and_isolated(cli, current, rejected)
+
+    def _change_saved_transcript(self, path: Path, change: str) -> None:
+        if change == "delete":
+            path.unlink()
+        elif change == "replace":
+            original = path.stat()
+            replacement = path.with_suffix(".new")
+            replacement.write_bytes(path.read_bytes().replace(b"from B", b"from C"))
+            os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+            replacement.replace(path)
+        else:
+            writer = EngagementStore(self.store_dir)
+            writer.load_engagement("abc123")
+            if change == "reply":
+                writer.append_message(Message(role="assistant", content="new"))
+            else:
+                writer.update_summary("New title")
+
+    def test_resume_refuses_a_conversation_changed_during_validation(self) -> None:
+        for change in ("reply", "title", "replace", "delete"):
+            with self.subTest(change=change):
+                cli, current = self._create_live_cli()
+                cli.token_tracker.record_usage(135)
+                history = [Message(role="user", content="from A")]
+                cli.conversation_history = history
+                path = self._save(
+                    _create_engagement([Message(role="user", content="from B")])
+                )
+
+                async def change_file(*args: object, **kwargs: object) -> None:
+                    self._change_saved_transcript(path, change)
+
+                with patch.object(
+                    cli, "_check_saved_history_fits", side_effect=change_file
+                ):
+                    with self.assertRaisesRegex(EngagementRestoreError, "abc123"):
+                        asyncio.run(
+                            cli.restore_engagement("abc123", clear_session_rules=True)
+                        )
+
+                self.assertIs(cli.conversation_history, history)
+                self.assertEqual(cli.engagement_store.engagement_id, current)
+                self.assertEqual(
+                    cli.token_tracker.snapshot(), TokenSnapshot(135, 135, True)
+                )
+                cli.tool_approval_helper.clear_session_rules.assert_not_called()
+                cli.workspace_manager.activate.assert_not_called()
+                cli.mode_manager.switch_mode.assert_not_called()
+                cli.engagement_store.append_message(
+                    Message(role="user", content="still A")
+                )
+                active = EngagementStore(self.store_dir).load_engagement(current)
+                self.assertEqual(
+                    [m.content for m in active.messages], ["from A", "still A"]
+                )
+
+    def test_successful_resume_uses_the_validated_transcript_once(self) -> None:
+        cli, _ = self._create_live_cli()
+        self._save(_create_engagement([Message(role="user", content="from B")]))
+        writer = EngagementStore(self.store_dir)
+        writer.load_engagement("abc123")
+        writer.update_summary("New title")
+        with patch.object(
+            engagement_store,
+            "_scan_transcript",
+            wraps=engagement_store._scan_transcript,
+        ) as scan:
+            saved = asyncio.run(cli.restore_engagement("abc123"))
+        scan.assert_called_once()
+        self.assertEqual(cli.engagement_store.summary, "New title")
+        self.assertIs(cli.conversation_history, saved.messages)
+        cli.engagement_store.append_message(Message(role="assistant", content="reply"))
+        resumed = writer.load_engagement("abc123")
+        self.assertEqual([m.content for m in resumed.messages], ["from B", "reply"])
 
     def test_unreadable_transcript_names_the_engagement(self):
         cli, _ = self._create_live_cli()
@@ -360,7 +442,7 @@ class RestoreChecksTheContextWindowTest(_RestoreFixture):
         self.assertIn("too large", message)
         self.assertIn("small-model", message)
         self.assertIn("10,000", message)
-        cli.engagement_store.load_engagement.assert_not_called()
+        cli.engagement_store.select_snapshot.assert_not_called()
         cli.mode_manager.switch_mode.assert_not_called()
         cli.workspace_manager.activate.assert_not_called()
         self.assertEqual(cli.conversation_history, [])
@@ -381,7 +463,7 @@ class RestoreChecksTheContextWindowTest(_RestoreFixture):
             result = asyncio.run(cli.restore_engagement("abc123"))
 
         self.assertIsNotNone(result)
-        cli.engagement_store.load_engagement.assert_called_once_with("abc123")
+        cli.engagement_store.select_snapshot.assert_called_once()
 
     def _near_limit_resume(self, continuation, **kwargs):
         """Resume a history that fits only without `continuation`'s overhead."""

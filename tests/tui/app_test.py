@@ -22,6 +22,7 @@ from kerkov.tui.runtime.summary import EngagementSummary
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import mode_accent
 from kerkov.tui.views.home import Briefing
+from kerkov.tui.views.session import JumpToLatest
 from kerkov.tui.widgets.prompt import PromptBox
 
 
@@ -110,6 +111,112 @@ class ViewTest(unittest.TestCase):
         _run(_create_mock_app(), body)
 
 
+class JumpToLatestTest(unittest.TestCase):
+    def test_resize_that_reveals_the_end_restores_following(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.show_view("session")
+            for index in range(25):
+                app.store.add_notice(f"line {index}")
+            await pilot.pause()
+            transcript = app.session_view.transcript
+            hint = app.query_one(JumpToLatest)
+            transcript.scroll_home(animate=False)
+            await pilot.pause()
+            await pilot.resize_terminal(90, 30)
+            await pilot.pause()
+            self.assertEqual(transcript.scroll_y, 0)
+            self.assertFalse(transcript.is_following)
+            self.assertTrue(hint.display)
+
+            await pilot.resize_terminal(90, 70)
+            await pilot.pause()
+            self.assertEqual(transcript.max_scroll_y, 0)
+            self.assertFalse(hint.display)
+            for index in range(25):
+                app.store.add_notice(f"more {index}")
+            await pilot.pause()
+            self.assertGreater(transcript.max_scroll_y, 0)
+            self.assertTrue(transcript.is_following)
+            self.assertFalse(hint.display)
+
+        _run(_create_mock_app(), body, size=(90, 22))
+
+    async def _scroll_up(self, app: KerkovTui, pilot: Any) -> None:
+        app.show_view("session")
+        for i in range(50):
+            app.store.add_notice(f"line {i}")
+        await pilot.pause()
+        await pilot.press(*"draft", "shift+left", "shift+left", "pageup")
+        await pilot.pause()
+        self.assertFalse(app.session_view.transcript.is_following)
+        self.assertEqual(app.active_prompt.input.selected_text, "ft")
+
+    def test_click_reaches_the_label_with_and_without_a_sidebar(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await self._scroll_up(app, pilot)
+            hint = app.query_one(JumpToLatest)
+            pane = app.query_one("#transcript-pane")
+            self.assertTrue(hint.display)
+            self.assertTrue(pane.region.contains_region(hint.region))
+            await pilot.click(hint, offset=(hint.region.width - 4, 0))
+            await pilot.pause()
+            self.assertTrue(app.session_view.transcript.is_following)
+            self.assertFalse(hint.display)
+            self.assertEqual(app.active_prompt.input.selected_text, "ft")
+
+        for size in ((80, 25), (120, 40)):
+            with self.subTest(size=size):
+                _run(_create_mock_app(), body, size=size)
+
+    def test_palette_jump_keeps_the_draft_selection(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await self._scroll_up(app, pilot)
+            jump = next(
+                command
+                for command in app.get_system_commands(app.screen)
+                if command.title == "Jump to latest"
+            )
+            await jump.callback()
+            await pilot.pause()
+            self.assertTrue(app.session_view.transcript.is_following)
+            self.assertEqual(app.active_prompt.input.selected_text, "ft")
+
+        _run(_create_mock_app(), body)
+
+    def test_end_edits_a_draft_and_jumps_from_an_empty_prompt(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await self._scroll_up(app, pilot)
+            await pilot.press("end")
+            self.assertFalse(app.session_view.transcript.is_following)
+            self.assertEqual(app.active_prompt.input.cursor_location, (0, 5))
+            app.active_prompt.clear()
+            await pilot.press("end")
+            await pilot.pause()
+            self.assertTrue(app.session_view.transcript.is_following)
+
+        _run(_create_mock_app(), body)
+
+    def test_rebound_jump_keeps_the_draft_selection(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await self._scroll_up(app, pilot)
+            await pilot.press("f6")
+            await pilot.pause()
+            self.assertTrue(app.session_view.transcript.is_following)
+            self.assertEqual(app.active_prompt.input.selected_text, "ft")
+
+        _run(_create_mock_app(key_overrides='{"transcript.latest":"end,f6"}'), body)
+
+    def test_end_reassigned_to_help_still_opens_help(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            await pilot.press(*"draft", "shift+left", "end")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, HelpDialog)
+            await pilot.press("escape")
+            self.assertEqual(app.active_prompt.input.selected_text, "t")
+
+        _run(_create_mock_app(key_overrides='{"help.show":"end"}'), body)
+
+
 class TerminalCursorTest(unittest.TestCase):
     def test_every_resize_hides_the_terminal_cursor_again(self):
         async def body(app, pilot):
@@ -177,6 +284,20 @@ class SidebarTest(unittest.TestCase):
         _run(_create_mock_app(save_setting=save), body)
         save.assert_called_once_with(SIDEBAR_SETTING, "hide")
 
+    def test_failed_sidebar_save_warns_and_keeps_the_change_for_this_session(self):
+        async def body(app, pilot):
+            app.show_view("session")
+            with patch.object(app, "notify") as notify:
+                await app.action_toggle_sidebar()
+                self.assertFalse(app.session_view.sidebar.display)
+                self.assertIn("sidebar", notify.call_args.args[0])
+                self.assertIn("this session only", notify.call_args.args[0])
+                self.assertEqual(notify.call_args.kwargs["severity"], "warning")
+
+        _run(
+            _create_mock_app(save_setting=MagicMock(side_effect=OSError("busy"))), body
+        )
+
     def test_saved_preference_overrides_the_width_rule(self):
         async def body(app, pilot):
             app.show_view("session")
@@ -224,7 +345,7 @@ class SidebarTest(unittest.TestCase):
             app.show_view("session")
             await pilot.resize_terminal(90, 30)
             await pilot.pause()
-            app.action_toggle_sidebar()
+            await app.action_toggle_sidebar()
             await pilot.pause()
             self.assertTrue(app.session_view.sidebar.display)
 

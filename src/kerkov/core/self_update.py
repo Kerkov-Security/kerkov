@@ -15,6 +15,10 @@ from kerkov.core.credentials import sanitized_subprocess_environment
 from kerkov.core.install_support import web_dependencies_available
 
 _COMMANDS = ("kerkov", "kerkov-web")
+UNREADABLE_METADATA = (
+    "Could not read the installation metadata. Check the original installation "
+    "before updating."
+)
 
 # Windows locks running executables and loaded extension modules, so replacing
 # them under a live session would leave a half-updated installation.
@@ -60,15 +64,25 @@ def wheel_url(version: str) -> str:
     )
 
 
-def update_source() -> str:
-    """Identify the update source independently of whether we can run the update."""
-    distribution = metadata.distribution("kerkov")
-    installer = (distribution.read_text("INSTALLER") or "").strip()
-    if installer == "uv":
-        source = json.loads(distribution.read_text("direct_url.json") or "{}")
-        if source.get("vcs_info", {}).get("vcs") == "git":
-            return "uv-git"
-    return installer
+def update_source() -> str | None:
+    """Return the installer, or None when its recorded source is unreadable."""
+    try:
+        distribution = metadata.distribution("kerkov")
+        installer = (distribution.read_text("INSTALLER") or "").strip()
+        if installer != "uv":
+            return installer
+        direct = distribution.read_text("direct_url.json")
+        if direct is None:
+            return installer
+        source = json.loads(direct)
+    except (metadata.PackageNotFoundError, OSError, ValueError):
+        return None
+    if not isinstance(source, dict):
+        return None
+    if "vcs_info" not in source:
+        return installer
+    vcs = source["vcs_info"]
+    return "uv-git" if isinstance(vcs, dict) and vcs.get("vcs") == "git" else None
 
 
 def plan_update(version: str | None) -> UpdatePlan | None:
@@ -92,16 +106,25 @@ def _uv_tool_plan(version: str | None) -> UpdatePlan | None:
             (environment / "uv-receipt.toml").read_text(encoding="utf-8")
         )["tool"]
         requirements = receipt["requirements"]
-        # Only a wheel reinstall would drop packages added with --with.
-        if not requirements or (version is not None and len(requirements) != 1):
+        if not isinstance(requirements, list) or not requirements:
             return None
+        # Only a wheel reinstall would drop packages added with --with.
+        extras: list[str] = []
+        if version is not None:
+            if len(requirements) != 1 or not isinstance(requirements[0], dict):
+                return None
+            extras = requirements[0].get("extras", [])
+            if not isinstance(extras, list) or not all(
+                isinstance(extra, str) and extra.strip() for extra in extras
+            ):
+                return None
         launchers = [
             Path(entry["install-path"])
             for entry in receipt["entrypoints"]
             if entry["name"] in _COMMANDS
         ]
         bin_dir = launchers[0].parent
-    except (OSError, ValueError, KeyError, IndexError):
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
         return None
     uv = _find_uv(bin_dir)
     if uv is None:
@@ -109,8 +132,7 @@ def _uv_tool_plan(version: str | None) -> UpdatePlan | None:
     if version is None:
         action = ["upgrade", "--no-config", "kerkov"]
     else:
-        extras = ",".join(requirements[0].get("extras", []))
-        package = f"kerkov[{extras}]" if extras else "kerkov"
+        package = f"kerkov[{','.join(extras)}]" if extras else "kerkov"
         action = [
             "install",
             "--no-config",

@@ -158,6 +158,96 @@ def test_search_clears_previous_query_pagination_before_results_arrive(dashboard
     assert last_request(page, "engagement.list")["offset"] == 20
 
 
+def _reject(page: Page, operation: str, detail: str) -> None:
+    request = last_request(page, f"engagement.{operation}")
+    emit(
+        page,
+        "engagement.error",
+        {
+            "operation": operation,
+            "request_id": request["request_id"],
+            "detail": detail,
+        },
+    )
+
+
+@pytest.mark.parametrize("search_sent", [False, True])
+def test_failed_new_restores_interrupted_search(
+    dashboard: Page, search_sent: bool
+) -> None:
+    page = dashboard
+    listing(page)
+    page.clock.install()
+    page.clock.pause_at(page.evaluate("new Date(Date.now() + 1500).toISOString()"))
+    search = page.locator("#engagement-search")
+    search.fill("notes")
+    if search_sent:
+        page.clock.fast_forward(250)
+        assert last_request(page, "engagement.list")["query"] == "notes"
+    page.locator("#engagement-new").press("Enter")
+    page.clock.fast_forward(250)
+    if search_sent:
+        listing(page, [row("stale")])
+    expect(page.locator("#engagement-list")).to_be_empty()
+    before = len(sent(page, "engagement.list"))
+    reason = "Wait for the current message to finish."
+    _reject(page, "new", reason)
+    page.clock.fast_forward(250)
+    assert len(sent(page, "engagement.list")) == before + 1
+    request = last_request(page, "engagement.list")
+    assert (request["query"], request["offset"]) == ("notes", 0)
+    listing(page, [row("matching", summary="Meeting notes")])
+    expect(search).to_have_value("notes")
+    expect(page.locator(".engagement-item")).to_have_attribute(
+        "data-engagement-id", "matching"
+    )
+    expect(page.locator("#engagement-status")).to_contain_text(reason)
+    assert len(sent(page, "engagement.new")) == 1
+
+
+def test_failed_resume_recovers_load_more_without_losing_selection(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    listing(page, [row("first")], next_offset=1)
+    page.locator(".engagement-item").click()
+    page.locator("#engagement-more").click()
+    stale = last_request(page, "engagement.list")
+    page.locator("#engagement-resume").click()
+    _reject(page, "resume", "Saved file is missing.")
+    request = last_request(page, "engagement.list")
+    assert request["request_id"] != stale["request_id"]
+    assert request["offset"] == 1
+    listing(page, [row("second")], previous_id="first")
+    listing(page, [row("old")], previous_id="first", request_id=stale["request_id"])
+    expect(page.locator('[data-engagement-id="first"]')).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(page.locator(".engagement-item").last).to_have_attribute(
+        "data-engagement-id", "second"
+    )
+    expect(page.locator("#engagement-status")).to_contain_text("Saved file is missing.")
+    assert len(sent(page, "engagement.resume")) == 1
+
+
+def test_failed_search_retry_shows_both_errors_without_repeating(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    listing(page)
+    page.locator("#engagement-refresh").click()
+    page.locator("#engagement-new").click()
+    _reject(page, "new", "Session busy.")
+    _reject(page, "list", "Refresh failed.")
+    expect(page.locator("#engagement-status")).to_have_text(
+        "Session busy. Refresh failed."
+    )
+    assert len(sent(page, "engagement.list")) == 3
+    page.locator("#engagement-refresh").click()
+    listing(page)
+    expect(page.locator("#engagement-status")).to_have_text("1 saved engagement")
+
+
 def test_load_more_reloads_changed_pages_without_duplicate_sessions(dashboard):
     page = dashboard
     rows = [row(f"chat-{i}") for i in range(22, 0, -1)]
@@ -219,6 +309,75 @@ def test_load_more_keeps_keyboard_focus_and_ignores_repeated_enter(dashboard):
     expect(page.locator('[data-engagement-id="c"]')).to_be_focused()
 
 
+@pytest.mark.parametrize("focus_resume", [False, True])
+def test_background_refresh_preserves_scroll_away_from_the_focused_row(
+    dashboard: Page, focus_resume: bool
+) -> None:
+    page = dashboard
+    rows = [row(f"chat-{index}") for index in range(20)]
+    listing(page, rows)
+    first = page.locator(".engagement-item").first
+    first.press("Enter")
+    target = page.locator("#engagement-resume") if focus_resume else first
+    target.focus()
+    results = page.locator("#engagement-view")
+    results.evaluate("list => list.scrollTop = list.scrollHeight")
+    position = results.evaluate("list => list.scrollTop")
+    assert position > 0
+    emit(page, "user.message.complete", {"message_id": "done"})
+    listing(page, rows)
+    expect(target).to_be_focused()
+    assert results.evaluate("list => list.scrollTop") == position
+
+
+@pytest.mark.parametrize("focus_resume", [False, True])
+def test_background_refresh_keeps_focus_when_a_later_page_disappears(
+    dashboard: Page, focus_resume: bool
+) -> None:
+    page = dashboard
+    listing(page, [row("first")], next_offset=1)
+    more = page.locator("#engagement-more")
+    more.press("Enter")
+    listing(page, [row("second")], previous_id="first")
+    page.locator(".engagement-item").last.press("Enter")
+    if focus_resume:
+        page.locator("#engagement-resume").focus()
+    emit(page, "user.message.complete", {"message_id": "done"})
+    listing(page, [row("first")], next_offset=1)
+    expect(more).to_be_focused()
+    page.keyboard.press("Enter")
+    assert last_request(page, "engagement.list")["offset"] == 1
+    assert not sent(page, "engagement.resume")
+
+
+def test_background_refresh_moves_focus_to_the_row_when_resume_becomes_unavailable(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    select(page)
+    page.locator("#engagement-resume").focus()
+    emit(page, "user.message.complete", {"message_id": "done"})
+    listing(page, [row(in_use=True)])
+    expect(page.locator("#engagement-resume")).to_be_disabled()
+    expect(page.locator(".engagement-item")).to_be_focused()
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_background_refresh_has_a_fallback_only_for_focus_in_the_list(
+    dashboard: Page, empty: bool
+) -> None:
+    page = dashboard
+    select(page)
+    emit(page, "user.message.complete", {"message_id": "done"})
+    listing(page, [] if empty else [row("other")])
+    target = "#engagement-refresh" if empty else ".engagement-item"
+    expect(page.locator(target)).to_be_focused()
+    page.locator("#engagement-search").focus()
+    emit(page, "user.message.complete", {"message_id": "another"})
+    listing(page)
+    expect(page.locator("#engagement-search")).to_be_focused()
+
+
 def test_repeated_page_changes_stop_at_the_first_page(dashboard):
     page = dashboard
     more = page.locator("#engagement-more")
@@ -273,6 +432,215 @@ def test_draft_and_failed_resume_preserve_conversation(dashboard):
     expect(page.locator("#engagement-status")).to_have_text("Saved file is missing.")
 
 
+@pytest.mark.parametrize("operation", ["new", "resume"])
+def test_failed_switch_keeps_keyboard_retry_available(
+    dashboard: Page, operation: str
+) -> None:
+    page = dashboard
+    select(page)
+    button = page.locator(f"#engagement-{operation}")
+    event = f"engagement.{operation}"
+
+    def fail_switch() -> None:
+        emit(
+            page,
+            "engagement.error",
+            {
+                "request_id": last_request(page, event)["request_id"],
+                "operation": operation,
+                "detail": "Could not open this conversation.",
+            },
+        )
+
+    button.focus()
+    page.keyboard.press("Enter")
+    expect(button).to_be_disabled()
+    expect(button).to_be_focused()
+    page.keyboard.press("Enter")
+    assert len(sent(page, event)) == 1
+    fail_switch()
+    expect(button).to_be_enabled()
+    expect(button).to_be_focused()
+    page.keyboard.press("Enter")
+    assert len(sent(page, event)) == 2
+
+    row_button = page.locator(".engagement-item")
+    row_button.focus()
+    fail_switch()
+    expect(row_button).to_be_focused()
+
+
+def _earlier_page(page: Page, before: int | None) -> None:
+    emit(
+        page,
+        "engagement.history",
+        {
+            "request_id": last_request(page, "engagement.history")["request_id"],
+            "context_id": "context-new",
+            "before": before,
+            "messages": [{"role": "user", "content": "An earlier question"}],
+        },
+    )
+
+
+@pytest.mark.parametrize("width", [390, 1400])
+def test_history_arriving_in_another_view_keeps_the_reading_position(
+    dashboard: Page, width: int
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 800})
+    select(page)
+    page.locator("#engagement-resume").click()
+    messages = [{"role": "user", "content": f"Saved {i}"} for i in range(20)]
+    resumed(page, before=4, messages=messages)
+    page.locator("#message-stream").evaluate("""s => new Promise(resolve => {
+      if (!s.scrollTop) return resolve();
+      s.addEventListener("scroll", resolve, { once: true });
+      s.scrollTop = 0;
+    })""")
+    page.locator(".history-earlier").click()
+    first = page.get_by_text("Saved 0", exact=True)
+    expect(first).to_be_in_viewport()
+    position = first.evaluate("row => row.getBoundingClientRect().top")
+    page.locator("#engagement-tab").click()
+    _earlier_page(page, before=2)
+    page.locator("#conversation-tab").click()
+    expect(page.locator("#conversation-tab")).to_be_focused()
+    expect(page.get_by_text("An earlier question", exact=True)).to_have_count(1)
+    assert first.evaluate("row => row.getBoundingClientRect().top") == pytest.approx(
+        position, abs=1
+    )
+    page.locator(".history-earlier").click()
+    assert last_request(page, "engagement.history")["before"] == 2
+
+
+def test_clearing_discards_hidden_history(dashboard: Page) -> None:
+    page = dashboard
+    select(page)
+    page.locator("#engagement-resume").click()
+    resumed(page, before=4)
+    page.locator(".history-earlier").click()
+    page.locator("#engagement-tab").click()
+    _earlier_page(page, before=2)
+    emit(page, "session.cleared", {})
+    page.locator("#conversation-tab").click()
+    expect(page.locator("#message-stream")).to_contain_text("Conversation cleared")
+    expect(page.locator("#message-stream")).not_to_contain_text("An earlier question")
+    expect(page.locator(".history-earlier")).to_have_count(0)
+
+
+def test_hidden_history_is_discarded_when_resuming_another_conversation(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    select(page)
+    page.locator("#engagement-resume").click()
+    resumed(page, before=4)
+    page.locator(".history-earlier").click()
+    page.locator("#engagement-tab").click()
+    _earlier_page(page, before=2)
+    listing(page, [row("second")], context_id="context-new")
+    page.locator(".engagement-item").click()
+    page.locator("#engagement-resume").click()
+    resumed(
+        page,
+        context_id="second-context",
+        engagement_id="second",
+        messages=[{"role": "user", "content": "Second conversation"}],
+    )
+    expect(page.locator("#message-stream")).to_contain_text("Second conversation")
+    expect(page.locator("#message-stream")).not_to_contain_text("An earlier question")
+    expect(page.locator(".history-earlier")).to_have_count(0)
+
+
+def test_earlier_messages_keep_keyboard_focus_through_retry_and_last_page(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    select(page)
+    page.locator("#engagement-resume").click()
+    resumed(page, before=4)
+    expect(page.locator("#message-input")).to_be_focused()
+    earlier = page.locator(".history-earlier")
+    earlier.focus()
+    page.keyboard.press("Enter")
+    expect(earlier).to_be_focused()
+    expect(earlier).to_have_attribute("aria-disabled", "true")
+    page.keyboard.press("Enter")
+    assert len(sent(page, "engagement.history")) == 1
+    emit(
+        page,
+        "engagement.error",
+        {
+            "operation": "history",
+            "request_id": last_request(page, "engagement.history")["request_id"],
+            "detail": "Retry",
+        },
+    )
+    expect(earlier).to_be_focused()
+    page.keyboard.press("Enter")
+    _earlier_page(page, before=2)
+    expect(earlier).to_be_focused()
+    page.keyboard.press("Enter")
+    _earlier_page(page, before=None)
+    expect(page.locator("#message-stream")).to_be_focused()
+    assert [req["before"] for req in sent(page, "engagement.history")] == [4, 4, 2]
+
+
+def test_earlier_messages_reflect_busy_and_disconnected_states(dashboard: Page) -> None:
+    page = dashboard
+    select(page)
+    page.locator("#engagement-resume").click()
+    resumed(page, before=4)
+    earlier = page.locator(".history-earlier")
+    field = page.locator("#message-input")
+    field.fill("A follow-up question")
+    field.press("Enter")
+    message_id = last_request(page, "user.message")["message_id"]
+    expect(earlier).to_be_disabled()
+    earlier.focus()
+    page.keyboard.press("Enter")
+    assert sent(page, "engagement.history") == []
+    emit(page, "user.message.complete", {"message_id": message_id})
+    expect(earlier).to_be_enabled()
+    earlier.click()
+    assert len(sent(page, "engagement.history")) == 1
+    page.evaluate("window.testSocket.close()")
+    expect(earlier).to_be_disabled()
+
+
+def test_earlier_messages_do_not_unlock_while_another_page_is_loading(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    select(page)
+    page.locator("#engagement-resume").click()
+    resumed(page, before=4)
+    earlier = page.locator(".history-earlier")
+    earlier.click()
+    field = page.locator("#message-input")
+    field.fill("A follow-up question")
+    field.press("Enter")
+    message_id = last_request(page, "user.message")["message_id"]
+    emit(page, "user.message.complete", {"message_id": message_id})
+    expect(earlier).to_be_disabled()
+    _earlier_page(page, before=2)
+    expect(earlier).to_be_enabled()
+
+
+def test_earlier_messages_do_not_move_focus_from_a_new_draft(dashboard: Page) -> None:
+    page = dashboard
+    select(page)
+    page.locator("#engagement-resume").click()
+    resumed(page, before=2)
+    page.locator(".history-earlier").click()
+    field = page.locator("#message-input")
+    field.fill("Follow-up")
+    _earlier_page(page, before=None)
+    expect(field).to_be_focused()
+    expect(field).to_have_value("Follow-up")
+
+
 def test_history_prepends_and_untrusted_content_is_inert(dashboard):
     page = dashboard
     select(page)
@@ -308,6 +676,8 @@ def test_history_prepends_and_untrusted_content_is_inert(dashboard):
 def test_new_session_and_disconnect(dashboard):
     page = dashboard
     listing(page)
+    page.locator("#engagement-refresh").click()
+    old = last_request(page, "engagement.list")
     page.get_by_role("button", name="+ New engagement", exact=True).click()
     req = last_request(page, "engagement.new")
     emit(
@@ -340,7 +710,10 @@ def test_new_session_and_disconnect(dashboard):
     expect(page.locator("#message-input")).to_be_visible()
     expect(page.locator("#message-input")).to_be_focused()
     page.get_by_role("tab", name="Engagements", exact=True).click()
-    listing(page)
+    assert last_request(page, "engagement.list")["context_id"] == "new-context"
+    assert len(sent(page, "engagement.list")) == 3
+    listing(page, context_id="new-context")
+    listing(page, [], request_id=old["request_id"])
     page.evaluate("window.testSocket.close()")
     expect(page.locator("#engagement-new")).to_be_disabled()
     expect(page.locator("#engagement-list")).to_contain_text("Local API assessment")

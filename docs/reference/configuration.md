@@ -14,6 +14,16 @@ Settings come from these places, in order of precedence:
    writes these preferences; it does not rewrite `.env`.
 4. **Built-in defaults** — listed below.
 
+If the home directory in `KERKOV_SETTINGS_FILE` cannot be resolved, Kerkov
+warns and uses environment settings and defaults. Correct the path before
+saving changes. Kerkov leaves the default settings file alone.
+
+Kerkov coordinates preference changes through a small lock file beside the
+settings file. Background saves wait up to a second for another writer.
+If a save fails, retry when the other save finishes. The lock file can
+remain on disk between saves. If the TUI cannot save the theme or sidebar
+choice, it warns you and keeps the change for the current session.
+
 Successful interactive CLI provider selections also save `LLM_PROVIDER` there;
 credentials stay in their separate store. Remove existing `LLM_PROVIDER` and
 `DEFAULT_*_MODEL` lines from `.env` to use saved choices instead of explicit
@@ -100,7 +110,9 @@ OAuth client configuration normally lives in `config/codex.json` (see
 these variables override it. Kerkov reads that file from its own checkout, or from
 `~/.kerkov/config/codex.json` if the checkout has none or Kerkov is installed. It
 never reads one from the working directory, because the file chooses where Codex
-tokens are sent.
+tokens are sent. Kerkov ignores unrecognized keys in `config/codex.json`.
+If either that file or the file at `CODEX_STATE_PATH` contains invalid UTF-8,
+startup warns and skips the affected file. Repair the file before using Codex.
 
 | Variable | Default | Effect |
 |---|---|---|
@@ -249,7 +261,7 @@ These settings are independent. See the
 | `CONTINUATION` | `auto` | `auto` keeps working until the task is done, blocked or needs your decision. `step` checks in after each step. `/continuation` saves this choice. |
 | `VERBOSITY` | _(unset)_ | How much Kerkov explains: `quiet`, `normal` or `detailed`. Unset means `normal`, or the value from `AUTONOMY_LEVEL`. |
 | `STREAM_OUTPUT` | `true` | Stream the assistant's reply as raw text in the CLI and web console. Set `false` to wait for the completed reply; the CLI then renders it as Markdown. Delegated agents do not stream. |
-| `UPDATE_CHECK` | `true` | Installed interactive sessions check [GitHub Releases](../security/data-handling.md#other-outbound-traffic) in the background every 24 hours. A cancelled check can retry on the next launch. Export `UPDATE_CHECK=false` before launching to disable checks and notices. Source checkouts, `--message` and piped runs skip the request. |
+| `UPDATE_CHECK` | `true` | Installed interactive sessions check [GitHub Releases](../security/data-handling.md#other-outbound-traffic) in the background every 24 hours. A cancelled check or unreadable cache can trigger a fresh check on the next launch. Export `UPDATE_CHECK=false` before launching to disable checks and notices. Source checkouts, `--message` and piped runs skip the request. |
 | `APPROVAL_MODE` | _(unset)_ | Which calls ask first: `strict`, `normal`, `permissive` or `yolo`. Unset means `normal`, or the value from `AUTONOMY_LEVEL`. |
 | `AUTONOMY_LEVEL` | `2` | Retired. Fills `VERBOSITY` and `APPROVAL_MODE` when they are unset; see [the levels](../guides/modes-and-autonomy.md#autonomy-levels). |
 | `USER_APPROVALS_PATH` | `~/.kerkov/approvals.yaml` | Per-user overrides for the packaged approval rules. |
@@ -277,7 +289,7 @@ not change the main conversation's model or the agent's tool permissions.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `MODEL_PRICING_FILE` | _(unset)_ | Local JSON pricing file used by `/usage` to estimate costs from saved token counts. No rates are bundled; unavailable rates or token counts remain unknown. |
+| `MODEL_PRICING_FILE` | _(unset)_ | Local JSON pricing file for `/usage` and the terminal sidebar. A path can start with `~/`. If the file cannot be located or read, `/usage` still shows known token counts and reports the cost as unknown. No rates are bundled. |
 
 Use version `1` with rates in USD per million tokens, keyed by `provider/model`.
 For example, these illustrative rates are not a provider price quote:

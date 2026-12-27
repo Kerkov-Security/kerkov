@@ -410,10 +410,17 @@ class KerkovTui(App[int]):
         if chosen is None:
             return
         self.theme = chosen
+        await self._remember_preference(THEME_SETTING, chosen, "theme")
+
+    async def _remember_preference(self, setting: str, value: str, label: str) -> None:
         try:
-            self._save_setting(THEME_SETTING, chosen)
+            await asyncio.to_thread(self._save_setting, setting, value)
         except (OSError, ValueError) as exc:
-            logger.warning(f"Could not save the theme: {exc}")
+            logger.warning(f"Could not save the {label}: {exc}")
+            self.notify(
+                f"Could not save the {label}. This change applies to this session only.",
+                severity="warning",
+            )
 
     def action_toggle_activity(self) -> None:
         drawer = self.session_view.drawer
@@ -431,7 +438,11 @@ class KerkovTui(App[int]):
             return
         if self.host is None:
             return
-        mode = self.host.cycle_approval_mode()
+        try:
+            mode = self.host.cycle_approval_mode()
+        except ValueError as exc:
+            self.notify(str(exc), severity="error", markup=False)
+            return
         self.notify(f"Approval mode: {mode.value}", timeout=3)
 
     async def confirm_yolo(self) -> bool:
@@ -563,17 +574,32 @@ class KerkovTui(App[int]):
             self.host.run_message(ClearMessage()), group="turn", exit_on_error=False
         )
 
-    def action_jump_to_latest(self) -> None:
-        # `end` is a priority key, so give it back to whichever input has text.
+    async def on_event(self, event: events.Event) -> None:
+        # Only the physical End key doubles as an editor command. The palette,
+        # mouse and other keys bound to the same action always scroll.
+        if (
+            isinstance(event, events.Key)
+            and event.key == "end"
+            and not event.is_forwarded
+            and "end" in self.direct_keys.get("transcript.latest", ())
+            and self._end_in_editor()
+        ):
+            return
+        await super().on_event(event)
+
+    def _end_in_editor(self) -> bool:
         focused = self.focused
         in_dialog = len(self.screen_stack) > 1
         if isinstance(focused, Input) and (focused.value or in_dialog):
             focused.action_end()
-            return
+            return True
         if isinstance(focused, TextArea) and (focused.text or in_dialog):
             focused.action_cursor_line_end()
-            return
-        if in_dialog:
+            return True
+        return False
+
+    def action_jump_to_latest(self) -> None:
+        if len(self.screen_stack) > 1:
             return
         self.show_view("session")
         self.session_view.transcript.jump_to_latest()
@@ -634,7 +660,7 @@ class KerkovTui(App[int]):
         )
         self.push_screen(HelpDialog(table))
 
-    def action_toggle_sidebar(self) -> None:
+    async def action_toggle_sidebar(self) -> None:
         session = self.session_view
         if session.panel.is_open:
             visible = sidebar_visible(self.sidebar_preference, self.size.width)
@@ -643,10 +669,9 @@ class KerkovTui(App[int]):
             visible = bool(session.sidebar.display)
         self.sidebar_preference = "hide" if visible else "show"
         self._apply_sidebar()
-        try:
-            self._save_setting(SIDEBAR_SETTING, self.sidebar_preference)
-        except (OSError, ValueError) as exc:
-            logger.warning(f"Could not save the sidebar preference: {exc}")
+        await self._remember_preference(
+            SIDEBAR_SETTING, self.sidebar_preference, "sidebar preference"
+        )
 
     async def action_clear_or_quit(self) -> None:
         """ctrl+c: copy, close, clear, interrupt; quit only when idle or asked twice."""

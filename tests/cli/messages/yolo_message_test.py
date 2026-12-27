@@ -20,9 +20,13 @@ def test_yolo_commands_enable_and_persist_without_opt_in(message):
     asyncio.run(message.execute(cli))
 
     assert cli.approval_mode_manager.current == ApprovalMode.YOLO
-    cli.engagement_store.update_approval_mode.assert_called_once_with("yolo")
+    cli.engagement_store.update_approval_mode.assert_called_once_with(
+        "yolo", verbosity=None
+    )
 
     asyncio.run(YoloMessage("off").execute(cli))
 
     assert cli.approval_mode_manager.current == ApprovalMode.NORMAL
-    cli.engagement_store.update_approval_mode.assert_called_with("normal")
+    cli.engagement_store.update_approval_mode.assert_called_with(
+        "normal", verbosity=None
+    )

@@ -72,6 +72,7 @@ from kerkov.core.session.system_prompt import (
 )
 from kerkov.core.session.verbosity_manager import (
     VERBOSITY_DESCRIPTIONS,
+    VERBOSITY_SAVE_ERROR,
     VerbosityManager,
 )
 from kerkov.core.session.verbosity_prompts import (
@@ -839,12 +840,12 @@ class WebKerkovSession:
             )
             return
         try:
-            new_mode = self.approval_mode_manager.set(approval)
+            new_mode = self.approval_mode_manager.set_for_engagement(
+                approval, self.engagement_store
+            )
         except ValueError as exc:
             bus.emit("error", {"detail": str(exc)})
             return
-        if self.engagement_store.engagement_id:
-            self.engagement_store.update_approval_mode(new_mode.value)
         bus.emit(
             "settings.changed",
             {
@@ -1165,10 +1166,13 @@ class WebKerkovSession:
                     {"detail": "Invalid verbosity. Use quiet, normal, or " "detailed."},
                 )
                 return
-            new = self.verbosity_manager.set(verbosity)
+            if not self.verbosity_manager.try_set_for_engagement(
+                verbosity, self.engagement_store
+            ):
+                bus.emit("error", {"detail": VERBOSITY_SAVE_ERROR})
+                return
+            new = self.verbosity_manager.current
             apply_verbosity_to_system_prompt(self.conversation_history, new)
-            if self.engagement_store.engagement_id:
-                self.engagement_store.update_verbosity(new.value)
             bus.emit(
                 "settings.changed",
                 {
@@ -1216,12 +1220,15 @@ class WebKerkovSession:
                 )
                 return
             new_verbosity, new_approval = preset_for(level)
+            try:
+                self.approval_mode_manager.set_for_engagement(
+                    new_approval, self.engagement_store, verbosity=new_verbosity.value
+                )
+            except ValueError as exc:
+                bus.emit("error", {"detail": str(exc)})
+                return
             self.verbosity_manager.set(new_verbosity)
-            self.approval_mode_manager.set(new_approval)
             apply_verbosity_to_system_prompt(self.conversation_history, new_verbosity)
-            if self.engagement_store.engagement_id:
-                self.engagement_store.update_verbosity(new_verbosity.value)
-                self.engagement_store.update_approval_mode(new_approval.value)
             bus.emit(
                 "settings.changed",
                 {

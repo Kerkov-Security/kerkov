@@ -92,7 +92,6 @@ class Transcript(VerticalScroll):
     def on_mount(self) -> None:
         self._unsubscribe = self.store.subscribe(self._on_store_event)
         self._rebuild()
-        self.anchor()
         self.set_interval(SPINNER_INTERVAL, self._tick)
 
     def on_unmount(self) -> None:
@@ -109,6 +108,7 @@ class Transcript(VerticalScroll):
         widgets = [self._widget_for(row) for row in rows[self._first_index :]]
         if widgets:
             self.mount_all(widgets)
+        self.anchor()
 
     def _widget_for(self, row: Row) -> Widget:
         widget = build_row_widget(row, self.renderers)
