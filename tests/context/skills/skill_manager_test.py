@@ -415,14 +415,14 @@ class SkillManagerRootsTest(unittest.TestCase):
         ):
             _create_skill_dir(primary, "minimal", MINIMAL_SKILL_MD)
             blocked_path = str(Path(blocked).resolve())
-            original = Path.is_dir
+            original = Path.iterdir
 
-            def fake_is_dir(self, **kwargs):
+            def fake_iterdir(self):
                 if str(self) == blocked_path:
                     raise PermissionError(13, "Permission denied")
-                return original(self, **kwargs)
+                return original(self)
 
-            with patch.object(Path, "is_dir", fake_is_dir):
+            with patch.object(Path, "iterdir", fake_iterdir):
                 mgr = SkillManager(skills_dir=primary, extra_dirs=[blocked])
 
             assert {entry.name for entry in mgr.list_skills()} == {"minimal"}

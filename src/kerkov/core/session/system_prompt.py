@@ -2,6 +2,7 @@
 
 from typing import Collection, List, Optional, Sequence
 
+from kerkov.context.skills.skill_manager import SKILL_CATALOG_HEADING
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session.modes import Mode
 from kerkov.core.session.verbosity_manager import Verbosity
@@ -43,6 +44,37 @@ def sync_mode_prompt(
     history[0].content = build_system_prompt(
         mode, tool_names, skill_index, agent_index, verbosity
     )
+
+
+def sync_skill_catalog(
+    history: List[Message],
+    mode: Mode,
+    tool_names: Collection[str],
+    skill_index: str,
+    agent_index: str,
+    verbosity: Verbosity,
+) -> bool:
+    """Rebuild the system message if it lists other skills; say whether it did.
+
+    An unchanged catalog leaves the message alone, so the cached prefix survives.
+    """
+    if not history or history[0].role != "system":
+        return False
+    content = history[0].content or ""
+    # The section must end where the catalog does: a shorter catalog is also the
+    # beginning of the one it replaces.
+    if skill_index:
+        current = any(
+            f"\n\n{skill_index}{end}" in content for end in ("\n\n", VERBOSITY_MARKER)
+        )
+    else:
+        current = SKILL_CATALOG_HEADING not in content
+    if current:
+        return False
+    history[0].content = build_system_prompt(
+        mode, tool_names, skill_index, agent_index, verbosity
+    )
+    return True
 
 
 def mode_switch_message(old: Mode, new: Mode) -> Message:

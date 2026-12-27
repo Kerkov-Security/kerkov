@@ -16,6 +16,7 @@ from kerkov.agents.agent_tool import SpawnAgentTool
 from kerkov.agents.agent_wait_tool import AgentWaitTool
 from kerkov.agents.report_format import format_report_for_injection
 from kerkov.context.context_compactor import ContextCompactor
+from kerkov.context.skills.models import SkillReload
 from kerkov.core.browser.local_browser import LocalBrowser
 from kerkov.core.browser.local_browser_command import (
     BROWSER_LOST,
@@ -69,6 +70,7 @@ from kerkov.core.session.system_prompt import (
     mode_switch_save_failure,
     record_mode_switch,
     sync_mode_prompt,
+    sync_skill_catalog,
 )
 from kerkov.core.session.verbosity_manager import (
     VERBOSITY_DESCRIPTIONS,
@@ -100,7 +102,7 @@ from kerkov.tools.ledger_tool import LedgerTool
 from kerkov.tools.load_tools_tool import LoadToolsTool
 from kerkov.tools.mcp.mcp_tool import McpServerTool
 from kerkov.tools.recall_tool import RecallTool
-from kerkov.tools.skill_tool import SkillTool
+from kerkov.tools.skill_tool import SkillTool, use_catalog
 from kerkov.tools.tool_suite import ToolSuite, disabled_tools, unoffered_tools
 from kerkov.web.runtime.agents import WebAgents
 from kerkov.web.runtime.approval import WebApprovalController, WebApprovalStrategy
@@ -130,6 +132,7 @@ from kerkov.web.runtime.output import WebOutputSink
 from kerkov.web.runtime.projects import ProjectPreparationRequest
 from kerkov.web.runtime.providers import WebProviders, provider_endpoint
 from kerkov.web.runtime.scripts import WebScripts
+from kerkov.web.runtime.skills import run_skill_command
 from kerkov.web.runtime.workflows import run_workflow_command
 
 logger = get_logger("WebSession")
@@ -170,6 +173,8 @@ def web_command(message: str) -> str | None:
     if parsed.intent is Intent.MCP:
         # A prompt becomes an ordinary, stoppable turn.
         return None if is_prompt_command(stripped) else "mcp"
+    if parsed.intent is Intent.SKILL:
+        return "skill"
     if parsed.intent is Intent.BROWSER:
         connecting = parse_browser_command(stripped).action == "local"
         return STOPPABLE_COMMAND if connecting else "browser"
@@ -569,6 +574,24 @@ class WebKerkovSession:
             # whitelisted calls bypass approval.
             local = self.local_browser.tools() if tools is self.tools else []
             tools[:] = kept[:at] + mcp_tools + local + kept[at:]
+
+    async def reload_skills(self) -> SkillReload:
+        """Rescan the skill directories for this conversation and future agents."""
+        self.skill_manager, report = await asyncio.to_thread(
+            self.skill_manager.reloaded
+        )
+        self.state.skill_manager = self.skill_manager
+        for tools in (self._master_tools_snapshot, self.tools):
+            use_catalog(tools, self.skill_manager)
+        report.prompt_updated = sync_skill_catalog(
+            self.conversation_history,
+            self.mode_manager.current_mode,
+            {tool.name for tool in self.tools},
+            self.skill_manager.get_catalog_summary(),
+            self.agent_manager.get_index_summary(unoffered_tools(self.tools)),
+            self.verbosity_manager.current,
+        )
+        return report
 
     async def disconnect_local_browser(self) -> bool:
         """Withdraw the local browser and its tools; the operator's tabs stay open."""
@@ -1059,6 +1082,10 @@ class WebKerkovSession:
 
         if command == "mcp":
             await run_mcp_command(self, message, bus)
+            return True
+
+        if command == "skill":
+            await run_skill_command(self, message, bus)
             return True
 
         if command in ("browser", STOPPABLE_COMMAND):

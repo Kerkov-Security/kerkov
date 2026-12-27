@@ -87,6 +87,12 @@ A missing *binary* is not a failure. The skill loads with a
 tool may not be needed for the path this engagement takes — and if it is, the model
 can install it or adapt.
 
+## Reloading
+
+[`/skill reload`](../../guides/skills.md#reloading-skills) replaces the catalog for
+the main assistant and for agents started afterwards. A running agent's
+`skill_lookup` keeps listing, finding and loading the skills it started with.
+
 ## Approval
 
 Auto-approved by the packaged rules:

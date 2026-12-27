@@ -7,15 +7,10 @@ from typing import Any, Callable, Collection, Dict, Optional
 
 from pydantic import Field
 
-from kerkov.context.skills.compatibility import (
-    UNDECLARED_REQUIREMENTS,
-    compatibility_notes,
-    ineligibility_text,
-    join_names,
-    load_notes,
-)
-from kerkov.context.skills.models import IneligibilityReason, SkillEntry
-from kerkov.context.skills.skill_manager import PRIMARY_ROOT_LABEL, SkillManager
+from kerkov.context.skills.compatibility import join_names, load_notes
+from kerkov.context.skills.listing import describe_catalog, describe_skill, source_tag
+from kerkov.context.skills.models import IneligibilityReason
+from kerkov.context.skills.skill_manager import SkillManager
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.credentials import CredentialManager, CredentialPrompt
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
@@ -51,11 +46,16 @@ class SkillToolParams(ToolParams):
     )
 
 
-def _source_tag(entry: SkillEntry) -> str:
-    """Name the root an externally installed skill came from."""
-    if entry.source == PRIMARY_ROOT_LABEL:
-        return ""
-    return f" (source: {entry.source})"
+def use_catalog(tools: list[BaseTool], skill_manager: SkillManager) -> None:
+    """Point a shared tool list at another catalog, in place.
+
+    Agents already running hold the old tool, so they keep the catalog they
+    started with; ones built from this list later get the new one.
+    """
+    tools[:] = [
+        tool.with_catalog(skill_manager) if isinstance(tool, SkillTool) else tool
+        for tool in tools
+    ]
 
 
 class SkillTool(BaseTool):
@@ -82,6 +82,12 @@ class SkillTool(BaseTool):
         self._credential_prompt = credential_prompt
         self._tool_names = tool_names
 
+    def with_catalog(self, skill_manager: SkillManager) -> "SkillTool":
+        """This tool over another catalog; agents holding this one keep theirs."""
+        tool = copy.copy(self)
+        tool._skill_manager = skill_manager
+        return tool
+
     def with_tool_names(self, tool_names: Callable[[], Collection[str]]) -> "SkillTool":
         """This tool for a caller that holds other tools than its owner."""
         tool = copy.copy(self)
@@ -90,22 +96,6 @@ class SkillTool(BaseTool):
 
     def _registered_tools(self) -> Optional[Collection[str]]:
         return self._tool_names() if self._tool_names is not None else None
-
-    def _describe(self, entry: SkillEntry) -> str:
-        """One listing entry: what the skill is and what is known about running it."""
-        difficulty = ""
-        if entry.kerkov and entry.kerkov.difficulty:
-            difficulty = f" [{entry.kerkov.difficulty}]"
-        status = ineligibility_text(self._skill_manager.check_eligibility(entry))
-        if not entry.requirements_declared:
-            status = UNDECLARED_REQUIREMENTS
-        line = (
-            f"- {entry.name}: {entry.description}{difficulty}"
-            f"{f' ({status})' if status else ''}{_source_tag(entry)}"
-        )
-        return "\n  ".join(
-            [line, *compatibility_notes(entry, self._registered_tools())]
-        )
 
     def get_params_class(self):
         return SkillToolParams
@@ -144,18 +134,9 @@ class SkillTool(BaseTool):
         if not skills:
             return ToolResult(success=True, output="No skills available.")
 
-        lines = [self._describe(entry) for entry in skills]
-
-        # The web console has no `/skill`; this listing is where its operator
-        # learns that an installed skill is not the one in use.
-        collisions = self._skill_manager.collisions()
-        if collisions:
-            lines.append("")
-            lines.extend(f"Shadowed: {c.describe()}" for c in collisions)
-
         return ToolResult(
             success=True,
-            output="\n".join(lines),
+            output=describe_catalog(self._skill_manager, self._registered_tools()),
             metadata={"count": len(skills)},
         )
 
@@ -234,7 +215,7 @@ class SkillTool(BaseTool):
 
         header = (
             f"# Skill: {entry.name}\n"
-            f"**Location:** `{entry.skill_dir}`{_source_tag(entry)}\n"
+            f"**Location:** `{entry.skill_dir}`{source_tag(entry)}\n"
             f"Resolve any relative paths in this skill "
             f"(e.g. `scripts/foo.py`) against this directory.\n\n"
         )
@@ -300,6 +281,9 @@ class SkillTool(BaseTool):
 
         return ToolResult(
             success=True,
-            output="\n".join(self._describe(entry) for entry in results),
+            output="\n".join(
+                describe_skill(self._skill_manager, entry, self._registered_tools())
+                for entry in results
+            ),
             metadata={"count": len(results)},
         )

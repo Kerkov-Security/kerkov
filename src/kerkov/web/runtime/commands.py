@@ -135,6 +135,13 @@ def _browser_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
     )
 
 
+def _skill_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
+    return (
+        WebCommandArg("search", "Find skills by keyword."),
+        WebCommandArg("reload", "Pick up added, edited and removed skills."),
+    )
+
+
 def _workflow_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
     return (
         WebCommandArg("ctf", "Whether the CTF objective is active."),
@@ -175,6 +182,12 @@ _WEB_COMMANDS: Tuple[_WebCommandSpec, ...] = (
         # Keys, logins and mcp.json edits stay in the CLI.
         summary_override="Show, connect or disconnect MCP servers, or use a prompt.",
         args=_mcp_args,
+    ),
+    _WebCommandSpec(
+        name="/skill",
+        scope=WebCommandScope.SERVER,
+        summary_override="List, search or reload skills.",
+        args=_skill_args,
     ),
     _WebCommandSpec(name="/browser", scope=WebCommandScope.SERVER, args=_browser_args),
     _WebCommandSpec(

@@ -107,8 +107,9 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   Search returns discovery snippets only — stage 2 is `ReadUrlTool` (`read_url`)
   for readable page text, or `HTTPTool` for raw responses and API requests.
   `/searxng setup` (`core/websearch/searxng_runtime.py`) must write
-  `search.formats: json`, or every request gets 403. Setup/start/stop reload search
-  tools for the CLI and future agents; running agents keep theirs.
+  `search.formats: json`, or every request gets 403. Search setup and
+  `/skill reload` update the session and future agents; running agents keep theirs.
+  A reload that finds no catalog change must leave the system prompt unchanged.
 - CLI and web add `SkillTool`, `SpawnAgentTool` (`delegate`), `AgentWaitTool`
   (`agent_wait`) and, last, `LoadToolsTool` (`load_tools`). With `KB_ENABLED`, both
   add `RecallTool` and `LedgerTool`, bound to the live engagement by late getters.
@@ -288,7 +289,7 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   conversations only, and `/resume <agent-engagement-id>` opens that run
   **read-only** — an agent engagement's `mode="agent"` is not a `ModeType`, and
   continuing one would detach it from the `report` its parent awaits.
-- See `docs/concepts/agent-subsystem.md` and `docs/reference/tools/delegate.md`.
+- See `docs/concepts/agent-subsystem.md`.
 
 ## Modes, commands and approvals
 
@@ -472,10 +473,8 @@ uv run python -m pytest tests -n auto
 - Format edited Python with `uv run black <paths>` and `uv run isort <paths>`.
   Flake8 and full pytest are CI gates; `uv run mypy src/` and
   `uv run bandit -r src/` are optional.
-- Container build CI is disabled
-  (`.github/workflows/build-kerkov.yml.disabled`), so nothing builds
-  `image/Dockerfile` or runs `.github/scripts/compose-smoke-test.sh`
-  automatically. Preserve the default stack's internal ZAP API, persistent state
+- Container build CI is disabled, so nothing builds `image/Dockerfile` or runs
+  `.github/scripts/compose-smoke-test.sh` automatically. Preserve the default stack's internal ZAP API, persistent state
   and workspace mounts.
 - Run focused tests while iterating, then the blank-line check and the full suite
   for code changes. For documentation-only edits, verify referenced paths,

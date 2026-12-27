@@ -90,9 +90,21 @@ class SkillListMessage(UserMessage):
             console.print()
 
         console.print(
-            "[dim]Use /skill <name> [args] to load a skill, /skill search <query> to search[/dim]"
+            "[dim]Use /skill <name> [args] to load a skill, /skill search <query> to "
+            "search, /skill reload to pick up changes[/dim]"
         )
         console.print()
+
+
+class SkillReloadMessage(UserMessage):
+    """Rescans the skill directories and reports what changed."""
+
+    async def execute(self, cli):
+        report = await cli.reload_skills()
+        for line in report.lines():
+            style = "yellow" if line.startswith(("Problem", "Shadowed")) else ""
+            cli.console.print(Text(line, style=style))
+        cli.console.print()
 
 
 class SkillLoadMessage(UserMessage):
