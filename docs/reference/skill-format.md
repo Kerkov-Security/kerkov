@@ -73,7 +73,8 @@ show them when they list, find or load a skill:
 
 `allowed-tools` may be a YAML list or one string separated by spaces or commas.
 Argument filters such as the one in `Bash(git add *)` are dropped, and names are
-compared with the tools registered in the session, ignoring case. `*` matches any
+compared with the tools registered in the session, or with an agent's own tools when
+an agent looks the skill up, ignoring case. `*` matches any
 text, as in `mcp__docs__*`. A reported tool is missing by name only: Kerkov has no
 `Bash`, but `exec` runs commands.
 
