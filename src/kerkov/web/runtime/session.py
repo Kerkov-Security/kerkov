@@ -92,6 +92,7 @@ from kerkov.providers.base_provider import (
 from kerkov.providers.daybreak_command import run_daybreak_command
 from kerkov.providers.effort_command import run_effort_command
 from kerkov.providers.labels import active_provider_label
+from kerkov.tools import tool_groups as groups
 from kerkov.tools.base_tool import BaseTool, ToolResult
 from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
 from kerkov.tools.http_profile_loader import load_http_profiles
@@ -100,7 +101,6 @@ from kerkov.tools.load_tools_tool import LoadToolsTool
 from kerkov.tools.mcp.mcp_tool import McpServerTool
 from kerkov.tools.recall_tool import RecallTool
 from kerkov.tools.skill_tool import SkillTool
-from kerkov.tools.tool_groups import load_tools
 from kerkov.tools.tool_suite import ToolSuite, disabled_tools
 from kerkov.web.runtime.agents import WebAgents
 from kerkov.web.runtime.approval import WebApprovalController, WebApprovalStrategy
@@ -1265,7 +1265,7 @@ class WebKerkovSession:
             self.bus.emit("log.warning", {"message": BROWSER_LOST})
         self._apply_system_prompt_if_needed()
         if tool_groups:
-            load_tools(self.engagement_store, self.tools, tool_groups)
+            groups.load_tools(self.engagement_store, self.tools, tool_groups)
         # Without an operator message, stopped agents' reports keep waiting.
         self._deliver_agent_reports(include_stopped=user_message is not None)
         prompt: Optional[Message] = None

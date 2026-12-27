@@ -37,8 +37,8 @@ from kerkov.core.training.review import (
 from kerkov.models.basic_models import Message
 from kerkov.providers.replay import is_missing_tool_result, replay_tool_calls
 from kerkov.routing.measurement import load_token_snapshot
+from kerkov.tools import tool_groups as groups
 from kerkov.tools.browser.local_browser_tool import without_local_browser_tools
-from kerkov.tools.tool_groups import visible_tools
 from kerkov.tools.tool_suite import disabled_tools
 from kerkov.web.runtime.compliance import compliance_readiness
 from kerkov.web.runtime.markdown_html import render_markdown
@@ -451,7 +451,7 @@ class WebEngagements:
                 return
             fits = await saved_history_fits(
                 engagement,
-                tools=visible_tools(
+                tools=groups.visible_tools(
                     without_local_browser_tools(session.tools),
                     engagement.metadata.loaded_tools,
                 ),

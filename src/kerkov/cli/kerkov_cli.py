@@ -120,6 +120,7 @@ from kerkov.providers.codex.provider import (
     CodexResponseError,
 )
 from kerkov.routing.measurement import load_token_snapshot
+from kerkov.tools import tool_groups as groups
 from kerkov.tools.base_tool import BaseTool
 from kerkov.tools.browser.local_browser_tool import without_local_browser_tools
 from kerkov.tools.http_profile_loader import load_http_profiles
@@ -128,7 +129,6 @@ from kerkov.tools.load_tools_tool import LoadToolsTool
 from kerkov.tools.mcp.mcp_tool import McpServerTool
 from kerkov.tools.recall_tool import RecallTool
 from kerkov.tools.skill_tool import SkillTool
-from kerkov.tools.tool_groups import load_tools, visible_tools
 from kerkov.tools.tool_suite import ToolSuite, disabled_tools
 
 console = Console()
@@ -507,7 +507,7 @@ class KerkovCLI(ProviderSetupExtension):
         max_context, max_output = await self._context_limits(provider)
         fit = await measure_history_fit(
             history,
-            visible_tools(self.tools, self.engagement_store.loaded_tools),
+            groups.visible_tools(self.tools, self.engagement_store.loaded_tools),
             self._findings_ledger,
             self.token_tracker,
             self.config,
@@ -1118,7 +1118,7 @@ Type `/help` for commands · `/q` to exit
         max_context, max_output = await self._context_limits(provider)
         fits = await saved_history_fits(
             engagement,
-            tools=visible_tools(
+            tools=groups.visible_tools(
                 without_local_browser_tools(self.tools),
                 engagement.metadata.loaded_tools,
             ),
@@ -1194,7 +1194,7 @@ Type `/help` for commands · `/q` to exit
         """Send a workflow's plan as a context-only turn under its overlay."""
         self._deliver_agent_reports()
         if tool_groups:
-            load_tools(self.engagement_store, self.tools, tool_groups)
+            groups.load_tools(self.engagement_store, self.tools, tool_groups)
         self._append_message_to_conversation(
             Message(role="user", content=plan_message, context_only=True)
         )
