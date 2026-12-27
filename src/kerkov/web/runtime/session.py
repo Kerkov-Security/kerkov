@@ -259,6 +259,7 @@ class WebKerkovSession:
             SkillTool(
                 self.skill_manager,
                 credentials=self.credentials,
+                tool_names=lambda: {tool.name for tool in self.tools},
             )
         )
         if self.config.kb_enabled:

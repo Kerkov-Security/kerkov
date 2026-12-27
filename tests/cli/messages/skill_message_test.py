@@ -263,6 +263,61 @@ class SkillLiteralTextTest(unittest.TestCase):
 
             self.assertIn("A test skill [beginner]", cli.console.file.getvalue())
 
+    def test_declared_compatibility_is_literal_and_never_ready(self):
+        content = """\
+---
+name: external-skill
+description: "Fill in PDF forms"
+license: "[/red]MIT"
+compatibility: "Needs [bold]Node.js[/bold]\\e[2J"
+allowed-tools: Read Bash(python *)
+---
+
+Body.
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            _create_skill_dir(tmp, "external", content)
+            cli = _create_mock_cli(SkillManager(skills_dir=tmp))
+            read = MagicMock()
+            read.name = "read"
+            cli.tools = [read]
+            cli.console = Console(file=io.StringIO(), width=2000)
+
+            for message in (
+                SkillListMessage(),
+                SkillSearchMessage("pdf"),
+                SkillLoadMessage("external-skill"),
+            ):
+                cli.console.file = io.StringIO()
+                asyncio.run(message.execute(cli))
+                printed = cli.console.file.getvalue()
+                self.assertIn("Compatibility: Needs [bold]Node.js[/bold][2J", printed)
+                self.assertIn("License: [/red]MIT", printed)
+                self.assertIn("Tools Kerkov does not have: Bash", printed)
+                self.assertNotIn("\x1b", printed)
+                self.assertNotIn("ready", printed)
+
+            prompt = cli.get_response.call_args.args[0]
+            self.assertIn("- Tools Kerkov does not have: Bash\n", prompt)
+            self.assertIn("Requirements: not declared", prompt)
+
+    @patch(
+        "kerkov.context.skills.skill_manager.is_process_elevated", return_value=False
+    )
+    def test_an_unmet_elevation_requirement_is_named(self, mock_elevated):
+        content = VALID_SKILL_MD.replace("bins: [nmap]", "elevated: true")
+        with tempfile.TemporaryDirectory() as tmp:
+            _create_skill_dir(tmp, "test-skill", content)
+            cli = _create_mock_cli(SkillManager(skills_dir=tmp))
+            cli.console = Console(file=io.StringIO(), width=2000)
+
+            for message in (SkillListMessage(), SkillLoadMessage("test-skill")):
+                cli.console.file = io.StringIO()
+                asyncio.run(message.execute(cli))
+                printed = cli.console.file.getvalue()
+                self.assertIn("needs elevated privileges", printed)
+                self.assertNotIn("missing", printed.lower())
+
     def test_bracketed_paths_are_shown_as_written(self):
         with tempfile.TemporaryDirectory() as tmp:
             primary = os.path.join(tmp, "[red]main")

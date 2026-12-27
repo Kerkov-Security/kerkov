@@ -22,6 +22,7 @@ LONG_SKILL_MD = (
 ---
 name: long-skill
 description: "Longer than one page"
+metadata: {kerkov: {requires: {}}}
 ---
 
 """
@@ -60,6 +61,18 @@ disable-model-invocation: true
 ---
 
 Hidden content.
+"""
+
+EXTERNAL_SKILL_MD = """\
+---
+name: external-skill
+description: "Fill in PDF forms"
+license: Apache-2.0
+compatibility: Requires Python 3.10 and pdfplumber
+allowed-tools: Read, Bash(python *)
+---
+
+External instructions.
 """
 
 SECOND_SKILL_MD = """\
@@ -354,7 +367,10 @@ class SkillToolPagingTest(unittest.TestCase):
         self.assertEqual(asyncio.run(fresh.execute(params)).output, pages[1].output)
 
     def test_a_single_long_line_still_advances(self):
-        text = "---\nname: long-skill\ndescription: d\n---\n" + "é" * 40_000
+        text = (
+            "---\nname: long-skill\ndescription: d\n"
+            "metadata: {kerkov: {requires: {}}}\n---\n" + "é" * 40_000
+        )
         body, pages = _read_all_pages(_build_tool_with_skills(("long", text)))
 
         self.assertEqual(body, "é" * 40_000)
@@ -453,6 +469,36 @@ class SkillToolSearchTest(unittest.TestCase):
             assert collision.shadowed_path in shadowed[0]
             assert collision.selected_path in shadowed[0]
             assert result.metadata["count"] == 1
+
+    def test_declared_compatibility_is_shown_by_every_action(self):
+        built = _build_tool_with_skills(("external", EXTERNAL_SKILL_MD))
+        tool = SkillTool(built._skill_manager, tool_names=lambda: {"read", "exec"})
+        for params in (
+            SkillToolParams(action="list"),
+            SkillToolParams(action="search", query="pdf"),
+            SkillToolParams(action="load", skill_id="external-skill"),
+        ):
+            with self.subTest(action=params.action):
+                output = asyncio.run(tool.run(params)).output
+                self.assertIn(
+                    "Compatibility: Requires Python 3.10 and pdfplumber", output
+                )
+                self.assertIn("License: Apache-2.0", output)
+                self.assertIn("Tools Kerkov does not have: Bash\n", output + "\n")
+                self.assertIn("not declared", output)
+
+    @patch(
+        "kerkov.context.skills.skill_manager.shutil.which", return_value="/usr/bin/nmap"
+    )
+    def test_a_checked_skill_carries_no_caution(self, mock_which):
+        tool = _build_tool_with_skills(("test-skill", VALID_SKILL_MD))
+        listed = asyncio.run(tool.run(SkillToolParams(action="list")))
+        loaded = asyncio.run(
+            tool.run(SkillToolParams(action="load", skill_id="test-skill"))
+        )
+        self.assertEqual(listed.output, "- test-skill: A test skill [beginner]")
+        self.assertNotIn("not declared", loaded.output)
+        self.assertEqual(loaded.metadata, {"skill_id": "test-skill", "eligible": True})
 
     def test_search_by_extended_metadata_via_query(self):
         tool = _build_tool_with_skills(("test-skill", VALID_SKILL_MD))

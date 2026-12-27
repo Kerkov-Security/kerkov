@@ -129,14 +129,19 @@ CLI after installing one, or reload the web console page, which opens a new
 session. A changed `SKILLS_EXTRA_DIRS` or `GLOBAL_SKILLS_ENABLED` value still
 needs a restart.
 
+Skills written for another agent may need tools or programs you don't have.
+`/skill` shows the `compatibility` and `license` a skill declares, the tools it
+names that Kerkov lacks, and `requirements not declared` when it does not say
+what it needs. Only a skill whose declared requirements are met is `ready`; see
+[compatibility fields](../reference/skill-format.md#compatibility-fields).
+
 !!! warning "Review what you install"
     A skill is instructions for the model, and its `scripts/` are code you are
     inviting it to run. Read both before installing. Loading a skill never
     executes its scripts or installs its dependencies, and imported
     instructions earn no extra privileges: every tool call still goes through
-    your mode and approval policy, and an `allowed-tools` field in the
-    frontmatter is ignored rather than honored. A skill written for another
-    agent may also name tools or hooks Kerkov does not have.
+    your approval mode and rules, and an `allowed-tools` field in the
+    frontmatter grants nothing.
 
 !!! note "Skill format reference"
     [Skill format](../reference/skill-format.md) documents the full `SKILL.md`

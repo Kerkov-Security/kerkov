@@ -45,11 +45,37 @@ skill.
 | `description` | string | **required** | One line describing the skill. Shown in listings and searched. |
 | `user-invocable` | boolean | `true` | Whether an operator can load it with `/skill`. |
 | `disable-model-invocation` | boolean | `false` | When `true`, the model's `skill_lookup load` is refused — the skill is operator-only. |
+| `compatibility` | string | — | Where the skill works, in the author's words. Shown as written, up to 500 characters. |
+| `license` | string | — | The skill's license. Shown as written, up to 100 characters. |
+| `allowed-tools` | string or list | — | Tools the skill expects. Kerkov reports the ones it does not have; the field **grants no permission**. |
 | `metadata` | mapping | — | Optional structured metadata; see below. |
 
 Note the hyphens: the frontmatter keys are `user-invocable` and
 `disable-model-invocation`. Anything after the closing `---` is the skill body —
 the instructions, read verbatim.
+
+#### Compatibility fields
+
+Skills written for other agents rarely carry Kerkov's own metadata, but many
+declare `compatibility`, `license` and `allowed-tools`. `/skill` and `skill_lookup`
+show them when they list, find or load a skill:
+
+```text
+- pdf: Fill in PDF forms (requirements not declared) (source: external)
+  Compatibility: Requires Python 3.10 and pdfplumber
+  License: Apache-2.0
+  Tools Kerkov does not have: Bash
+```
+
+`allowed-tools` may be a YAML list or one string separated by spaces or commas.
+Argument filters such as the one in `Bash(git add *)` are dropped, and names are
+compared with the tools registered in the session, or with an agent's own tools when
+an agent looks the skill up, ignoring case. `*` matches any
+text, as in `mcp__docs__*`. A reported tool is missing by name only: Kerkov has no
+`Bash`, but `exec` runs commands.
+
+Kerkov treats a skill's text as plain text. It puts `description` (up to 1,024
+characters) and the fields above on one line each, without control characters.
 
 ### `metadata.kerkov`
 
@@ -97,6 +123,11 @@ Declares what a skill needs to run. It drives the eligibility check that `list` 
 | `elevated` | boolean | When `true`, the process must be running as root (POSIX) or Administrator (Windows), or `load` fails with `needs_elevation`. |
 | `credentials` | list of strings | Environment/credential variables the skill needs. On `load`, a missing one is requested with masked input, or the load fails naming the `/auth set <VAR>` command that supplies it. |
 
+A skill is shown as `ready` only when it has a `requires` block and everything in
+it is met. Without one, or with only keys Kerkov does not know, there is nothing to
+check, so it is listed as `requirements not declared` and loads with that caution.
+Write `requires: {}` for a skill that needs nothing.
+
 Eligibility is checked at list and load time: `bins` are resolved with `which`,
 elevation against the live process. See [`skill_lookup`](tools/skill.md#preconditions-on-load)
 for exactly how each precondition surfaces.
@@ -120,14 +151,16 @@ A malformed skill never stops the others from loading; it just does not appear.
 ## Supported subset
 
 Kerkov implements the fields above, not the whole
-[Agent Skills specification](https://agentskills.io/specification). Fields other
-agents define are parsed as unknown keys and have **no effect**:
+[Agent Skills specification](https://agentskills.io/specification). These fields are
+shown but change nothing:
 
 | Field | Status |
 |---|---|
-| `allowed-tools` | Ignored. Tool access comes from your mode and approval rules; a skill cannot widen it. |
-| `compatibility` | Ignored. Kerkov does not gate on it; `metadata.kerkov.requires` is the mechanism that does. |
-| `license` | Ignored. |
+| `allowed-tools` | Reported when Kerkov lacks a named tool. Tool access comes from your approval mode and rules; a skill cannot widen it. |
+| `compatibility` | Shown. Kerkov does not gate on it; `metadata.kerkov.requires` is the mechanism that does. |
+| `license` | Shown. |
+
+Any other field another agent defines is ignored.
 
 A skill that depends on another agent's tool names, hooks, or injected context may
 therefore need editing before it works here.

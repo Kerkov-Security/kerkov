@@ -88,6 +88,15 @@ class SkillEntry(BaseModel):
     content: str
     source: str = "skills"
     source_root: str = ""
+    compatibility: Optional[str] = None
+    license: Optional[str] = None
+    # Reported when Kerkov lacks a tool; never grants permission to use one.
+    allowed_tools: list[str] = []
+
+    @property
+    def requirements_declared(self) -> bool:
+        """Whether the skill names what Kerkov can check, even if that is nothing."""
+        return self.kerkov is not None and self.kerkov.requires is not None
 
 
 class EligibilityResult(BaseModel):

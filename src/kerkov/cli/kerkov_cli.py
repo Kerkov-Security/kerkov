@@ -221,6 +221,7 @@ class KerkovCLI(ProviderSetupExtension):
                 self.skill_manager,
                 credentials=self.credentials,
                 credential_prompt=self.prompt_for_credential,
+                tool_names=lambda: {tool.name for tool in self.tools},
             )
         )
         self.engagement_store = self.state.engagement_store

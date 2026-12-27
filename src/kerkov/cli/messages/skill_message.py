@@ -7,7 +7,19 @@ from rich.table import Table
 from rich.text import Text
 
 from kerkov.cli.messages.user_message import UserMessage
+from kerkov.context.skills.compatibility import (
+    UNDECLARED_REQUIREMENTS,
+    compatibility_notes,
+    ineligibility_text,
+    join_names,
+    load_notes,
+)
+from kerkov.context.skills.models import IneligibilityReason
 from kerkov.context.skills.skill_manager import PRIMARY_ROOT_LABEL
+
+
+def _tool_names(cli) -> set[str]:
+    return {tool.name for tool in cli.tools}
 
 
 class SkillListMessage(UserMessage):
@@ -41,17 +53,24 @@ class SkillListMessage(UserMessage):
                 difficulty = entry.kerkov.difficulty or ""
                 category = entry.kerkov.category or ""
 
-            eligibility = cli.skill_manager.check_eligibility(entry)
-            if eligibility.eligible:
-                status = Text("ready", style="green")
+            unmet = ineligibility_text(cli.skill_manager.check_eligibility(entry))
+            if not entry.requirements_declared:
+                status = Text(UNDECLARED_REQUIREMENTS, style="dim")
+            elif unmet:
+                status = Text(unmet, style="yellow")
             else:
-                missing = ", ".join(eligibility.missing_bins)
-                status = Text(f"missing: {missing}", style="yellow")
+                status = Text("ready", style="green")
 
             # Frontmatter values are the skill author's text, not Rich markup.
             row = [
                 entry.name,
-                Text(entry.description),
+                Text.assemble(
+                    entry.description,
+                    *(
+                        (f"\n{note}", "dim")
+                        for note in compatibility_notes(entry, _tool_names(cli))
+                    ),
+                ),
                 Text(difficulty),
                 Text(category),
                 status,
@@ -125,11 +144,16 @@ class SkillLoadMessage(UserMessage):
                     console.print(f"[yellow]{save_result.warning}[/yellow]")
 
         eligibility = cli.skill_manager.check_eligibility(entry)
-        if not eligibility.eligible:
-            missing = ", ".join(eligibility.missing_bins)
+        if eligibility.missing_bins:
+            missing = join_names(eligibility.missing_bins)
             console.print(
                 Text(f"Warning: Missing required binaries: {missing}", style="yellow")
             )
+        if IneligibilityReason.NEEDS_ELEVATION in eligibility.reasons:
+            console.print(Text("Warning: needs elevated privileges", style="yellow"))
+        notes = load_notes(entry, _tool_names(cli))
+        for note in notes:
+            console.print(Text(note, style="dim"))
 
         loaded_msg = f"[dim]Loaded skill: {entry.name}"
         if self.skill_args:
@@ -140,7 +164,9 @@ class SkillLoadMessage(UserMessage):
         prompt = (
             f"I've loaded the skill '{entry.name}': {entry.description}\n\n"
             f"Skill directory: `{entry.skill_dir}`\n\n"
-            f"Skill instructions:\n\n{cli.skill_manager.load_skill(entry.name)}"
+            + "".join(f"- {note}\n" for note in notes)
+            + ("\n" if notes else "")
+            + f"Skill instructions:\n\n{cli.skill_manager.load_skill(entry.name)}"
         )
         if self.skill_args:
             prompt += (
@@ -173,7 +199,13 @@ class SkillSearchMessage(UserMessage):
                 difficulty = f" [{entry.kerkov.difficulty}]"
             console.print(
                 Text.assemble(
-                    "  ", (entry.name, "cyan"), f": {entry.description}{difficulty}"
+                    "  ",
+                    (entry.name, "cyan"),
+                    f": {entry.description}{difficulty}",
+                    *(
+                        (f"\n    {note}", "dim")
+                        for note in compatibility_notes(entry, _tool_names(cli))
+                    ),
                 )
             )
 

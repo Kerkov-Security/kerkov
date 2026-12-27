@@ -2,10 +2,18 @@
 SkillTool — LLM-invocable tool for listing, loading, and searching skills.
 """
 
-from typing import Any, Dict, Optional
+import copy
+from typing import Any, Callable, Collection, Dict, Optional
 
 from pydantic import Field
 
+from kerkov.context.skills.compatibility import (
+    UNDECLARED_REQUIREMENTS,
+    compatibility_notes,
+    ineligibility_text,
+    join_names,
+    load_notes,
+)
 from kerkov.context.skills.models import IneligibilityReason, SkillEntry
 from kerkov.context.skills.skill_manager import PRIMARY_ROOT_LABEL, SkillManager
 from kerkov.core.approval_scope import ApprovalScope
@@ -59,6 +67,7 @@ class SkillTool(BaseTool):
         *,
         credentials: Optional[CredentialManager] = None,
         credential_prompt: Optional[CredentialPrompt] = None,
+        tool_names: Optional[Callable[[], Collection[str]]] = None,
     ):
         super().__init__(
             name="skill_lookup",
@@ -71,6 +80,32 @@ class SkillTool(BaseTool):
         self._skill_manager = skill_manager
         self._credentials = credentials
         self._credential_prompt = credential_prompt
+        self._tool_names = tool_names
+
+    def with_tool_names(self, tool_names: Callable[[], Collection[str]]) -> "SkillTool":
+        """This tool for a caller that holds other tools than its owner."""
+        tool = copy.copy(self)
+        tool._tool_names = tool_names
+        return tool
+
+    def _registered_tools(self) -> Optional[Collection[str]]:
+        return self._tool_names() if self._tool_names is not None else None
+
+    def _describe(self, entry: SkillEntry) -> str:
+        """One listing entry: what the skill is and what is known about running it."""
+        difficulty = ""
+        if entry.kerkov and entry.kerkov.difficulty:
+            difficulty = f" [{entry.kerkov.difficulty}]"
+        status = ineligibility_text(self._skill_manager.check_eligibility(entry))
+        if not entry.requirements_declared:
+            status = UNDECLARED_REQUIREMENTS
+        line = (
+            f"- {entry.name}: {entry.description}{difficulty}"
+            f"{f' ({status})' if status else ''}{_source_tag(entry)}"
+        )
+        return "\n  ".join(
+            [line, *compatibility_notes(entry, self._registered_tools())]
+        )
 
     def get_params_class(self):
         return SkillToolParams
@@ -109,24 +144,7 @@ class SkillTool(BaseTool):
         if not skills:
             return ToolResult(success=True, output="No skills available.")
 
-        lines = []
-        for entry in skills:
-            eligibility = self._skill_manager.check_eligibility(entry)
-            difficulty = ""
-            if entry.kerkov and entry.kerkov.difficulty:
-                difficulty = f" [{entry.kerkov.difficulty}]"
-            ineligible = ""
-            if not eligibility.eligible:
-                parts = []
-                if IneligibilityReason.MISSING_BINS in eligibility.reasons:
-                    parts.append(f"missing: {', '.join(eligibility.missing_bins)}")
-                if IneligibilityReason.NEEDS_ELEVATION in eligibility.reasons:
-                    parts.append("needs elevated privileges")
-                ineligible = f" ({'; '.join(parts)})"
-            lines.append(
-                f"- {entry.name}: {entry.description}{difficulty}{ineligible}"
-                f"{_source_tag(entry)}"
-            )
+        lines = [self._describe(entry) for entry in skills]
 
         # The web console has no `/skill`; this listing is where its operator
         # learns that an installed skill is not the one in use.
@@ -223,10 +241,18 @@ class SkillTool(BaseTool):
         if eligibility.missing_bins:
             header += (
                 f"**Warning:** Missing required binaries: "
-                f"{', '.join(eligibility.missing_bins)}\n\n"
+                f"{join_names(eligibility.missing_bins)}\n\n"
             )
+        notes = load_notes(entry, self._registered_tools())
+        if notes:
+            header += "\n".join(f"- {note}" for note in notes) + "\n\n"
 
-        metadata = {"skill_id": entry.name, "eligible": eligibility.eligible}
+        metadata: Dict[str, Any] = {
+            "skill_id": entry.name,
+            "eligible": eligibility.eligible,
+        }
+        if not entry.requirements_declared:
+            metadata["requirements_declared"] = False
         if required_credentials:
             metadata["credentials"] = {
                 env_var: "configured" for env_var in required_credentials
@@ -272,17 +298,8 @@ class SkillTool(BaseTool):
                 success=True, output="No skills matched the search criteria."
             )
 
-        lines = []
-        for entry in results:
-            difficulty = ""
-            if entry.kerkov and entry.kerkov.difficulty:
-                difficulty = f" [{entry.kerkov.difficulty}]"
-            lines.append(
-                f"- {entry.name}: {entry.description}{difficulty}{_source_tag(entry)}"
-            )
-
         return ToolResult(
             success=True,
-            output="\n".join(lines),
+            output="\n".join(self._describe(entry) for entry in results),
             metadata={"count": len(results)},
         )
