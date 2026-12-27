@@ -15,6 +15,13 @@ not truncated — filter it with [`exec`](exec-process.md) instead.
 |---|---|---|---|
 | `file_path` | string | **required** | Path to read. Relative paths resolve inside the engagement workspace; absolute paths are honoured as explicit operator paths. |
 | `max_size` | integer | `10485760` (10 MB) | Size ceiling in bytes, checked before reading. Must be positive. It *replaces* the 10 MB default rather than capping it, so a larger value raises the limit as well as lowers it. |
+| `offset` | integer | unset | Read the file in parts, starting at this character. Use `0` for the first part, then an offset the previous part gave. |
+
+Without `offset`, a long file is trimmed to its start and end before the model
+sees it, under [`TOOL_OUTPUT_MAX_CHARS`](../configuration.md#context-window-and-compaction).
+With it, each part is small enough to arrive whole. A part ends with the `offset`
+of the next one. For a Markdown file it also lists the later `##` sections with
+their offsets, so the model can jump to the one it needs.
 
 ### Approval
 
@@ -27,13 +34,15 @@ workspace. Kerkov's own secrets at their default locations are denied before it:
 `CODEX_STATE_PATH`, add a matching deny to `~/.kerkov/approvals.yaml`. If you remove that rule, an approval saved from a `read` prompt widens
 to **the directory containing the file** — `read` of one file in `/etc` offers
 `/etc/*`, not all of `read`. A bare filename with no directory component has no
-parent to widen to, so it saves as that call only. `max_size` never reaches a
-saved rule.
+parent to widen to, so it saves as that call only. `max_size` and `offset` never
+reach a saved rule.
 
 ### Returns
 
 The file's text as output. Metadata carries `file_path` (fully resolved),
-`file_size`, and `encoding`.
+`file_size`, and `encoding`. With `offset`, it also carries `total_chars` and
+`next_offset`, which is `null` for the last part. An `offset` past the end of the
+file is an error.
 
 A file that will not decode as UTF-8 still succeeds, with `encoding: "binary"`:
 the output is a `[Binary file - N bytes]` line followed by the first 500 bytes as
@@ -47,6 +56,10 @@ hex, so the model can identify the format without the bytes flooding context.
 
 ```json
 { "file_path": "artifacts/sast/opengrep-toolu_01abc-9d2f4x.json", "max_size": 262144 }
+```
+
+```json
+{ "file_path": "notes/long-report.md", "offset": 0 }
 ```
 
 The second path is relative, so it resolves under the engagement workspace —

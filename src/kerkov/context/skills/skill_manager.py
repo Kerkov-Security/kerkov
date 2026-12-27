@@ -25,7 +25,11 @@ from kerkov.context.skills.models import (
 from kerkov.context.skills.skill_retriever import SkillRetriever
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.process.shell_wrap import default_shell
-from kerkov.core.project_paths import find_project_root, resolve_project_dir
+from kerkov.core.project_paths import (
+    bundled_asset_path,
+    find_project_root,
+    resolve_project_dir,
+)
 from kerkov.utils.privileges import is_process_elevated
 
 logger = get_logger("SkillManager")
@@ -365,7 +369,11 @@ class SkillManager:
             python = "& '" + sys.executable.replace("'", "''") + "'"
         else:
             python = subprocess.list2cmdline([sys.executable])
-        return entry.content.replace("<kerkov_python>", python)
+        # The package's own docs match the running version; ~/.kerkov has none.
+        docs = bundled_asset_path("docs").as_posix()
+        return entry.content.replace("<kerkov_python>", python).replace(
+            "<kerkov_docs>", docs
+        )
 
     def get_skill(self, skill_id: str) -> Optional[SkillEntry]:
         """Return a SkillEntry by name, or None if not found."""
@@ -423,10 +431,11 @@ class SkillManager:
 
         lines = [
             "SKILLS CATALOG:",
-            'You have access to security skill files via the "skill_lookup" tool.',
+            'You have access to skill files via the "skill_lookup" tool: security '
+            "techniques and help with Kerkov itself.",
             'This is a thin catalog; use skill_lookup action "search" to find the '
             'right skill and action "load" to pull its full instructions before '
-            "applying a technique.",
+            "applying a technique or answering a question about Kerkov.",
             "",
             "Available skills:",
         ]

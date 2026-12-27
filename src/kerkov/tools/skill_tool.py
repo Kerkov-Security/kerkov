@@ -53,7 +53,8 @@ class SkillTool(BaseTool):
         super().__init__(
             name="skill_lookup",
             description=(
-                "Look up security skill files. Actions: "
+                "Look up skill files: security techniques and help with Kerkov "
+                "itself. Actions: "
                 "'list' returns all available skills, "
                 "'load' returns the full instructions for a skill (requires skill_id), "
                 "'search' finds skills matching a query/tags/category."

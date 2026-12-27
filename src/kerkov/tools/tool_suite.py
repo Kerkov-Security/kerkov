@@ -93,7 +93,7 @@ class ToolSuite:
         """Built-in tools, without the ones configuration switches off."""
         config = config or get_config()
         tools: list[BaseTool] = [
-            ReadTool(),
+            ReadTool(config=config),
             ReadUrlTool(config=config),
             WriteTool(write_tool_enabled=config.write_tool_enabled),
             HTTPTool(

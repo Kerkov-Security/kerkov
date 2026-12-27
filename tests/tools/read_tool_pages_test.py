@@ -1,0 +1,116 @@
+"""`read` with an offset: every part of a long file reaches the model whole."""
+
+import asyncio
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from kerkov.core.config_manager import ConfigManager
+from kerkov.core.conversation_engine import (
+    KB_CLIP_EXEMPT_TOOLS,
+    ConversationEngine,
+    LoopSession,
+)
+from kerkov.models.basic_models import ToolCall
+from kerkov.tools.base_tool import ToolResult
+from kerkov.tools.read_tool import ReadTool, ReadToolParams
+from kerkov.tools.text_pages import MIN_PAGE_CHARS, markdown_sections
+
+LONG_PAGE = Path(__file__).parents[2] / "docs/reference/configuration.md"
+
+
+def _read(path: Path, offset: int, config: ConfigManager | None = None) -> ToolResult:
+    tool = ReadTool(config=config or ConfigManager())
+    return asyncio.run(tool.run(ReadToolParams(file_path=str(path), offset=offset)))
+
+
+def _create_mock_session(with_kb: bool) -> LoopSession:
+    knowledge_base = None
+    if with_kb:
+        knowledge_base = MagicMock(root_engagement_id="root")
+        knowledge_base.add_artifact = AsyncMock(return_value=7)
+    return LoopSession(
+        provider=MagicMock(),
+        history=[],
+        tools=[],
+        approval=MagicMock(),
+        output=MagicMock(),
+        max_iterations=1,
+        knowledge_base=knowledge_base,
+        kb_clip_threshold_bytes=8000,
+    )
+
+
+@pytest.mark.parametrize("with_kb", [True, False])
+def test_every_part_of_a_long_page_stays_whole_in_history(with_kb: bool) -> None:
+    assert "read" not in KB_CLIP_EXEMPT_TOOLS
+    text = LONG_PAGE.read_text(encoding="utf-8")
+    session = _create_mock_session(with_kb)
+    call = ToolCall(call_id="c1", tool_name="read", parameters={})
+    offset, seen = 0, ""
+    while offset is not None:
+        result = _read(LONG_PAGE, offset)
+        kept, _ = asyncio.run(
+            ConversationEngine()._ingest_and_clip(session, call, result)
+        )
+        assert kept.output == result.output
+        assert kept.metadata == result.metadata
+        following = result.metadata["next_offset"]
+        part = text[offset:following]
+        assert kept.output.startswith(part)
+        seen += part
+        offset = following
+    assert seen == text
+
+
+def test_a_part_points_to_later_sections() -> None:
+    text = LONG_PAGE.read_text(encoding="utf-8")
+    first = _read(LONG_PAGE, 0)
+    following = first.metadata["next_offset"]
+    assert f"Continue with offset={following}." in first.output
+    offset = text.index("## Tool execution")
+    assert f"offset={offset}: Tool execution" in first.output
+    assert _read(LONG_PAGE, offset).output.startswith("## Tool execution\n")
+    assert (
+        "Tool execution"
+        not in _read(LONG_PAGE, offset).output.split("Later sections:")[-1]
+    )
+
+
+def test_headings_in_code_fences_are_not_sections() -> None:
+    text = "## One\n````md\n## No\n```\n## No\n````\n### Deep\n## Two\n"
+    assert markdown_sections(text) == [(0, "One"), (text.index("## Two"), "Two")]
+
+
+def test_parts_count_bytes_and_respect_configured_limits(tmp_path: Path) -> None:
+    path = tmp_path / "wide.txt"
+    path.write_text("漢字かな" * 3000, encoding="utf-8")
+    config = ConfigManager(TOOL_OUTPUT_MAX_CHARS=3000, KB_CLIP_THRESHOLD_BYTES=2500)
+    result = _read(path, 0, config)
+    assert len(result.output.encode()) + len(repr(result.metadata).encode()) <= 2500
+    assert "Later sections" not in result.output
+
+    tiny = ConfigManager(TOOL_OUTPUT_MAX_CHARS=1, KB_CLIP_THRESHOLD_BYTES=1)
+    assert 0 < _read(path, 0, tiny).metadata["next_offset"] <= MIN_PAGE_CHARS
+
+
+def test_short_and_empty_files_and_bad_offsets(tmp_path: Path) -> None:
+    short, empty = tmp_path / "short.md", tmp_path / "empty.md"
+    short.write_text("hello\n", encoding="utf-8")
+    empty.touch()
+    assert _read(short, 0).output == "hello\n"
+    assert _read(short, 0).metadata["next_offset"] is None
+    assert _read(empty, 0).success
+    past = _read(short, 6)
+    assert not past.success and "past the end" in (past.error or "")
+    problem = ReadTool().validate_params(ReadToolParams(file_path="a", offset=-1))
+    assert problem == "Offset must be 0 or greater"
+
+
+def test_reading_without_an_offset_is_unchanged(tmp_path: Path) -> None:
+    path = tmp_path / "long.md"
+    path.write_text("## A\n" * 5000, encoding="utf-8")
+    result = asyncio.run(ReadTool().run(ReadToolParams(file_path=str(path))))
+    assert result.output == "## A\n" * 5000
+    assert set(result.metadata) == {"file_path", "file_size", "encoding"}
