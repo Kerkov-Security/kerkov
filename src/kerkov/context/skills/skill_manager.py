@@ -13,6 +13,15 @@ from typing import Optional
 
 import yaml
 
+from kerkov.context.skills.compatibility import (
+    MAX_COMPATIBILITY_CHARS,
+    MAX_DESCRIPTION_CHARS,
+    MAX_LABEL_CHARS,
+    ineligibility_text,
+    optional_text,
+    parse_allowed_tools,
+    plain_text,
+)
 from kerkov.context.skills.models import (
     EligibilityResult,
     IneligibilityReason,
@@ -40,9 +49,6 @@ MAX_SKILL_NAME_CHARS = 64
 # Narrow enough that a name stays usable as a `/skill <name>` argument and in
 # prompt text, wide enough for the Agent Skills naming convention.
 SKILL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-
-# Fields other agents define that Kerkov parses but does not act on.
-UNSUPPORTED_FRONTMATTER_KEYS = ("allowed-tools", "compatibility", "license")
 
 # The skills CLI's `universal` target inside a Kerkov checkout.
 AGENTS_SKILLS_SUBDIR = Path(".agents") / "skills"
@@ -276,7 +282,7 @@ class SkillManager:
                 return None
 
             name = name.strip()
-            description = description.strip()
+            description = plain_text(description, MAX_DESCRIPTION_CHARS)
             if len(name) > MAX_SKILL_NAME_CHARS or not SKILL_NAME_PATTERN.match(name):
                 logger.warning(
                     f"Skipping {path}: invalid skill name {name!r} (expected at "
@@ -285,13 +291,6 @@ class SkillManager:
                 )
                 return None
 
-            unsupported = [k for k in UNSUPPORTED_FRONTMATTER_KEYS if k in meta]
-            if unsupported:
-                logger.debug(
-                    f"Ignoring unsupported frontmatter field(s) in {path}: "
-                    f"{', '.join(unsupported)}"
-                )
-
             kerkov_meta = None
             raw_metadata = meta.get("metadata", {})
             if isinstance(raw_metadata, dict):
@@ -299,13 +298,22 @@ class SkillManager:
                 if isinstance(raw_kerkov, dict):
                     requires = None
                     raw_requires = raw_kerkov.get("requires")
-                    if isinstance(raw_requires, dict):
+                    # Keys Kerkov cannot check declare nothing; `{}` says the
+                    # skill needs nothing.
+                    if isinstance(raw_requires, dict) and (
+                        not raw_requires
+                        or raw_requires.keys() & RequiresSpec.model_fields.keys()
+                    ):
                         requires = RequiresSpec(**raw_requires)
                     kerkov_meta = KerkovMetadata(
-                        category=raw_kerkov.get("category"),
+                        category=optional_text(
+                            raw_kerkov.get("category"), MAX_LABEL_CHARS
+                        ),
                         tactic=raw_kerkov.get("tactic"),
                         mitre=raw_kerkov.get("mitre"),
-                        difficulty=raw_kerkov.get("difficulty"),
+                        difficulty=optional_text(
+                            raw_kerkov.get("difficulty"), MAX_LABEL_CHARS
+                        ),
                         platforms=raw_kerkov.get("platforms"),
                         tags=raw_kerkov.get("tags"),
                         products=raw_kerkov.get("products"),
@@ -328,6 +336,11 @@ class SkillManager:
                 content=content,
                 source=root.label,
                 source_root=root.path,
+                compatibility=optional_text(
+                    meta.get("compatibility"), MAX_COMPATIBILITY_CHARS
+                ),
+                license=optional_text(meta.get("license"), MAX_LABEL_CHARS),
+                allowed_tools=parse_allowed_tools(meta.get("allowed-tools")),
             )
 
         except yaml.YAMLError as e:
@@ -461,14 +474,5 @@ class SkillManager:
         if entry.kerkov and entry.kerkov.difficulty:
             difficulty_tag = f" [{entry.kerkov.difficulty}]"
 
-        eligibility = self.check_eligibility(entry)
-        ineligible_tag = ""
-        if not eligibility.eligible:
-            parts = []
-            if IneligibilityReason.MISSING_BINS in eligibility.reasons:
-                parts.append(f"missing: {', '.join(eligibility.missing_bins)}")
-            if IneligibilityReason.NEEDS_ELEVATION in eligibility.reasons:
-                parts.append("needs elevated privileges")
-            ineligible_tag = f" ({'; '.join(parts)})"
-
-        return f"{difficulty_tag}{ineligible_tag}"
+        unmet = ineligibility_text(self.check_eligibility(entry))
+        return f"{difficulty_tag} ({unmet})" if unmet else difficulty_tag

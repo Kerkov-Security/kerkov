@@ -26,7 +26,10 @@ none of them is rejected rather than silently returning everything.
 
 Every available skill, one line each: name, description, declared difficulty, and
 an eligibility note where the skill cannot currently run — `(missing: nmap)` or
-`(needs elevated privileges)`. A skill loaded from outside the main skills
+`(needs elevated privileges)`. A skill that does not say what it needs is marked
+`(requirements not declared)`: Kerkov had nothing to check. Any `compatibility`,
+`license` and unavailable `allowed-tools` follow on their own lines; see
+[compatibility fields](../skill-format.md#compatibility-fields). A skill loaded from outside the main skills
 directory also carries its source: `project-agents`, `external` or
 `global-agents`, as in `(source: external)`; see
 [external skills](../../guides/skills.md#installing-external-skills). A
@@ -53,7 +56,11 @@ That header is load-bearing. Skills ship helper scripts alongside their
 instructions, and without the location the model would resolve `scripts/foo.py`
 against the engagement workspace, where it does not exist.
 
-Metadata carries `skill_id` and `eligible`, plus a `credentials` map when the skill
+The same compatibility lines follow the header, with a caution when the skill does
+not declare its requirements.
+
+Metadata carries `skill_id` and `eligible`, `requirements_declared: false` when
+nothing could be checked, plus a `credentials` map when the skill
 declares required credentials.
 
 ## Preconditions on `load`
