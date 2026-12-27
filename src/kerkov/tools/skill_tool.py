@@ -60,7 +60,7 @@ def use_catalog(tools: list[BaseTool], skill_manager: SkillManager) -> None:
 
 
 class SkillTool(BaseTool):
-    """Look up security skill files: list available skills, load a skill's full instructions, or search by keyword."""
+    """Look up skill files: list available skills, load a skill's full instructions, or search by keyword."""
 
     def __init__(
         self,
@@ -73,9 +73,9 @@ class SkillTool(BaseTool):
         super().__init__(
             name="skill_lookup",
             description=(
-                "Find and read security skill files, which hold step-by-step "
-                "instructions. load returns a skill's instructions, list every "
-                "skill, search those matching a query, tags or category."
+                "Find and read skill files: step-by-step security instructions and "
+                "help with Kerkov itself. load returns a skill's instructions, list "
+                "every skill, search those matching a query, tags or category."
             ),
         )
         self._skill_manager = skill_manager

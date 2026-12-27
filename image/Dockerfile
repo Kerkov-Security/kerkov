@@ -50,6 +50,7 @@ COPY src ./src
 COPY agents ./agents
 COPY config ./config
 COPY skills ./skills
+COPY docs ./docs
 
 # Kerkov resolves top-level agents, config, and skills relative to its source
 # tree. Keep that immutable source tree as the installed package target.

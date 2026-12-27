@@ -15,6 +15,13 @@ class BuildWithAssets(build_py):
             "skills": ("**/*.md", "**/*.py"),
             "agents": ("**/*.md",),
             "config": ("http_profiles.yaml",),
+            # The pages the kerkov-help skill reads.
+            "docs": (
+                "get-started/*.md",
+                "guides/*.md",
+                "reference/**/*.md",
+                "security/*.md",
+            ),
         }.items():
             for pattern in patterns:
                 for source in (root / directory).glob(pattern):

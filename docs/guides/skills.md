@@ -31,6 +31,7 @@ when a task matches one — you don't have to invoke `/skill` by hand.
 
 | Skill | What it does |
 |---|---|
+| `kerkov-help` | Answer questions about Kerkov itself from the documentation that ships with your version. |
 | `localhost-scan` | Enumerate services, ports, and attack surface on the current machine. |
 | `vulhub-cve-lab` | Stand up a Vulhub lab from a CVE, verify the service is reachable, and prepare target details. |
 | `vulhub-exploit-validator` | Prove a vulnerability safely on a booted Vulhub target, then run the matching test path and collect evidence. |
@@ -38,6 +39,12 @@ when a task matches one — you don't have to invoke `/skill` by hand.
 | `r2-analyze` | Reverse-engineer a binary with radare2 — disassembly, decompilation, strings, xrefs. |
 | `htb-machine-setup` | Set up a HackTheBox machine: connect VPN, spawn the box, verify reachability, report target details. |
 | `htb-machine-solve` | Solve an HTB machine end to end: enumerate, foothold, capture `user.txt`, escalate, capture `root.txt`. |
+
+Ask about Kerkov in plain words, such as "how do I stop approval prompts for
+nmap?", and the assistant can load `kerkov-help`, open the matching page and name
+it in the answer. `/skill kerkov-help <question>` does it directly in the CLI. This
+works offline apart from the model itself. The skill explains commands and settings
+but does not run or change them.
 
 ## Writing your own
 

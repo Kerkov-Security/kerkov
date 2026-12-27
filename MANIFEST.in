@@ -2,3 +2,7 @@ include install.sh
 recursive-include skills *.md *.py
 recursive-include agents *.md
 include config/http_profiles.yaml
+recursive-include docs/get-started *.md
+recursive-include docs/guides *.md
+recursive-include docs/reference *.md
+recursive-include docs/security *.md

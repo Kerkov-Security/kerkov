@@ -75,6 +75,11 @@ assert "bundled" in str(resolve_project_dir("skills"))
 assert "localhost-scan" in {skill.name for skill in SkillManager().list_skills()}
 assert (resolve_project_dir("skills") / "htb-machine-solve/scripts/htb_service.py").is_file()
 assert (resolve_project_dir("agents") / "example-recon/AGENT.md").is_file()
+help_text = SkillManager().load_skill("kerkov-help")
+docs = bundled_asset_path("docs")
+assert docs.as_posix() in help_text
+pages = re.findall(r"`((?:get-started|guides|reference|security)/[^`]+[.]md)`", help_text)
+assert pages and not [page for page in pages if not (docs / page).is_file()]
 AgentManager()
 assert "htb:" in Path(ConfigManager().http_profiles_path).read_text()
 engine = ApprovalRulesEngine.from_files(default_approvals_source())

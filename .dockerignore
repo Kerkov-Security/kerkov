@@ -13,6 +13,16 @@
 # Never let a developer's ignored local provider configuration enter an image
 # build context.
 config/codex.json
+# The kerkov-help skill reads these pages.
+!docs/
+!docs/get-started/
+!docs/get-started/**
+!docs/guides/
+!docs/guides/**
+!docs/reference/
+!docs/reference/**
+!docs/security/
+!docs/security/**
 !image/
 !image/**
 !skills/
