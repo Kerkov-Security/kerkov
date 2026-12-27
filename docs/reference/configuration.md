@@ -219,9 +219,10 @@ model with a larger context window.
 
 Kerkov always scans the resolved skills directory (a checkout's `skills/`, else
 `~/.kerkov/skills`, else the bundled copy) and, when running from a checkout,
-that checkout's `.agents/skills/`. It scans your global skill directories last,
-unless `GLOBAL_SKILLS_ENABLED` is `false`; `$XDG_CONFIG_HOME` replaces
-`~/.config` when it is an absolute path. Everything else must be named
+that checkout's `.agents/skills/`. After any `SKILLS_EXTRA_DIRS` come
+`~/.kerkov/installed-skills/`, where `/skill install` puts skills, and last your
+global skill directories, unless `GLOBAL_SKILLS_ENABLED` is `false`.
+`$XDG_CONFIG_HOME` replaces `~/.config` when it is an absolute path. Everything else must be named
 explicitly: skills are never discovered in a target's directory during an
 engagement. On a duplicate name the earlier root wins and the shadowed file is
 listed by `/skill`. See [external skills](../guides/skills.md#installing-external-skills).

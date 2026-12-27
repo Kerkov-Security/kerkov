@@ -7,6 +7,8 @@ from typing import Optional
 
 from pydantic import BaseModel, field_validator
 
+from kerkov.context.skills.install_record import InstallRecord
+
 
 class IneligibilityReason(str, Enum):
     """Reasons a skill cannot currently be loaded/run."""
@@ -121,6 +123,8 @@ class SkillEntry(BaseModel):
     content: str
     source: str = "skills"
     source_root: str = ""
+    # Set only for a skill Kerkov installed.
+    origin: Optional[InstallRecord] = None
     compatibility: Optional[str] = None
     license: Optional[str] = None
     # Reported when Kerkov lacks a tool; never grants permission to use one.

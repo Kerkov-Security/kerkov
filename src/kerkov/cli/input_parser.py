@@ -24,6 +24,7 @@ from kerkov.cli.messages.quit_message import QuitMessage
 from kerkov.cli.messages.resource_message import ResourceMessage
 from kerkov.cli.messages.resume_message import ResumeMessage
 from kerkov.cli.messages.searxng_message import SearxngMessage
+from kerkov.cli.messages.skill_install_message import SkillInstallMessage
 from kerkov.cli.messages.skill_message import (
     SkillListMessage,
     SkillLoadMessage,
@@ -158,6 +159,8 @@ def _build_usage(parts: List[str], raw_input: str) -> UserMessage:
 def _build_skill(parts: List[str], raw_input: str) -> UserMessage:
     if len(parts) == 1:
         return SkillListMessage()
+    if SkillInstallMessage.handles(parts):
+        return SkillInstallMessage(parts[1].lower(), parts[2:])
     if parts[1].lower() == "reload" and len(parts) == 2:
         return SkillReloadMessage()
     if parts[1].lower() == "search" and len(parts) > 2:

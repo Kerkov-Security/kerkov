@@ -17,7 +17,6 @@ from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, TypeVar
-from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
 import yaml
@@ -43,6 +42,7 @@ from kerkov.core.compliance.profile_sources import (
     cache_generation_lock,
 )
 from kerkov.core.compliance.reports import new_directory
+from kerkov.core.github_repositories import GitHubRepositories
 from kerkov.core.private_files import prepare_private_parent
 
 logger = logging.getLogger(__name__)
@@ -58,11 +58,9 @@ async def _disk(function: Callable[..., T], *args: Any) -> T:
         raise
 
 
-class GitHubNotFound(ValueError):
-    pass
+class GitHubProfiles(GitHubRepositories):
+    not_found = "Public repository, ref or root inspec.yml was not found"
 
-
-class GitHubProfiles:
     def __init__(self, client_factory: Callable[[], httpx.AsyncClient] | None = None):
         self.client_factory = client_factory or (
             lambda: httpx.AsyncClient(
@@ -72,40 +70,6 @@ class GitHubProfiles:
                 headers={"User-Agent": "Kerkov-compliance"},
             )
         )
-
-    async def _read(
-        self, client: httpx.AsyncClient, url: str, limit: int
-    ) -> tuple[httpx.Response, bytes]:
-        async with client.stream("GET", url) as response:
-            if response.is_redirect:
-                return response, b""
-            if response.status_code != 200:
-                if response.status_code == 404:
-                    raise GitHubNotFound(
-                        "Public repository, ref or root inspec.yml was not found"
-                    )
-                if response.status_code in {403, 429}:
-                    raise ValueError(
-                        "GitHub refused the request or its public API rate limit was reached; retry later"
-                    )
-                raise ValueError(f"GitHub returned HTTP {response.status_code}")
-            body = bytearray()
-            async for chunk in response.aiter_bytes():
-                if len(body) + len(chunk) > limit:
-                    raise ValueError(
-                        "Upstream response exceeds the project download limit"
-                    )
-                body.extend(chunk)
-            return response, bytes(body)
-
-    async def _json(self, client: httpx.AsyncClient, url: str) -> dict[str, Any]:
-        response, raw = await self._read(client, url, 4 * 1024 * 1024)
-        if response.is_redirect:
-            raise ValueError("Use the repository's current canonical GitHub URL")
-        value = json.loads(raw)
-        if not isinstance(value, dict):
-            raise ValueError("Invalid GitHub repository response")
-        return value
 
     async def _metadata(
         self, client: httpx.AsyncClient, source: ProfileSource, commit: str
@@ -170,37 +134,6 @@ class GitHubProfiles:
 
         return await visit(_dependency_sources(metadata), (commit,))
 
-    async def _ref_commit(
-        self, client: httpx.AsyncClient, source: ProfileSource, ref: str
-    ) -> str:
-        commits = source.api + "/commits/"
-        # A bare name also accepts fork-network commit SHAs, so resolve a named ref.
-        try:
-            revision = await self._json(
-                client, commits + quote(f"refs/heads/{ref}", safe="")
-            )
-        except GitHubNotFound:
-            if source.ref is None:
-                raise
-            revision = await self._json(
-                client, commits + quote(f"refs/tags/{ref}", safe="")
-            )
-        commit = revision.get("sha")
-        if not isinstance(commit, str) or not COMMIT_PATTERN.fullmatch(commit):
-            raise ValueError("Repository has no usable revision")
-        return commit
-
-    async def _reachable(
-        self, client: httpx.AsyncClient, source: ProfileSource, tip: str, commit: str
-    ) -> bool:
-        try:
-            comparison = await self._json(
-                client, f"{source.api}/compare/{tip}...{commit}?per_page=1&page=2"
-            )
-        except GitHubNotFound:
-            return False
-        return comparison.get("status") in ("identical", "behind")
-
     async def validate(
         self, url: str, *, expected_commit: str | None = None
     ) -> dict[str, Any]:
@@ -242,26 +175,11 @@ class GitHubProfiles:
             raise ValueError("Repository inspec.yml is not valid profile YAML") from exc
 
     async def download(self, validated: dict[str, Any]) -> bytes:
-        source = ProfileSource.parse(validated["url"])
-        url = source.api + "/tarball/" + validated["commit"]
-        try:
-            async with self.client_factory() as client:
-                for _ in range(4):
-                    parsed = urlsplit(url)
-                    if parsed.scheme != "https" or parsed.netloc.lower() not in {
-                        "api.github.com",
-                        "codeload.github.com",
-                    }:
-                        raise ValueError("Unexpected GitHub archive redirect")
-                    response, raw = await self._read(client, url, MAX_PROFILE_BYTES)
-                    if not response.is_redirect:
-                        return raw
-                    url = urljoin(url, response.headers.get("location", ""))
-            raise ValueError("Too many GitHub archive redirects")
-        except httpx.HTTPError as exc:
-            raise ValueError(
-                "Project download failed; check connectivity and retry"
-            ) from exc
+        return await self.download_commit(
+            ProfileSource.parse(validated["url"]),
+            validated["commit"],
+            MAX_PROFILE_BYTES,
+        )
 
 
 def _dependency_sources(metadata: dict[str, Any]) -> list[dict[str, str]]:

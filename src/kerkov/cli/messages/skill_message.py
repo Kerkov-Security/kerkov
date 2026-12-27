@@ -14,6 +14,7 @@ from kerkov.context.skills.compatibility import (
     join_names,
     load_notes,
 )
+from kerkov.context.skills.listing import source_label
 from kerkov.context.skills.models import IneligibilityReason
 from kerkov.context.skills.skill_manager import PRIMARY_ROOT_LABEL
 
@@ -76,7 +77,7 @@ class SkillListMessage(UserMessage):
                 status,
             ]
             if show_source:
-                row.append(entry.source)
+                row.append(source_label(entry))
             table.add_row(*row)
 
         console.print()

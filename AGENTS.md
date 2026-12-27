@@ -89,8 +89,7 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   hints in Args/Returns.
 - Use Black (88 columns), isort (Black profile), and Flake8's PEP 8 blank lines:
   two between top-level definitions, one between methods.
-- The filename `src/kerkov/providers/anthrophic_provider.py` is an existing typo;
-  do not rename it as incidental cleanup.
+- Keep the misspelled filename `src/kerkov/providers/anthrophic_provider.py`.
 
 ## Tool and provider wiring
 
@@ -106,10 +105,12 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   Search returns discovery snippets only — stage 2 is `ReadUrlTool` (`read_url`)
   for readable page text, or `HTTPTool` for raw responses and API requests.
   `/searxng setup` (`core/websearch/searxng_runtime.py`) provisions keyless
-  SearXNG, including the `search.formats: json` entry a stock instance omits
-  (without it every request gets 403). Search setup and `/skill reload` update
+  SearXNG, including the `search.formats: json` entry a stock instance omits.
+  Search setup and `/skill reload` update
   the session and future agents; running agents keep theirs. A reload that finds
   no catalog change must leave the system prompt unchanged.
+- `context/skills/skill_installer.py` writes only `~/.kerkov/installed-skills`.
+  Installs stay operator-only: review a pinned commit, then publish by rename.
 - CLI and web add `SkillTool`, `SpawnAgentTool` (`delegate`) and `AgentWaitTool`
   (`agent_wait`). With `KB_ENABLED`, both register `RecallTool` and `LedgerTool`
   outside `ToolSuite` to bind the live engagement through late-bound getters.

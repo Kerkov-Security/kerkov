@@ -91,6 +91,19 @@ async def test_reload_updates_every_view_and_keeps_the_conversation(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("verb", ["install example/skills", "update pdf", "remove pdf"])
+async def test_changing_installed_skills_stays_in_the_cli(
+    tmp_path: Path, verb: str
+) -> None:
+    session = _create_session(tmp_path)
+    with patch("httpx.AsyncClient") as client:
+        payload = await _run(session, f"/skill {verb}")
+    client.assert_not_called()
+    assert payload["failed"] is True
+    assert "then `/skill reload` here" in payload["detail"]
+
+
+@pytest.mark.asyncio
 async def test_loading_by_name_points_to_a_message(tmp_path: Path) -> None:
     session = _create_session(tmp_path)
     payload = await _run(session, "/skill localhost-scan")

@@ -14,6 +14,10 @@ own directory, which is also where its helper scripts and data go — when the m
 loads a skill, the load header names this directory so relative paths like
 `scripts/foo.py` resolve against it.
 
+[`/skill install`](../guides/skills.md#installing-skills-from-github) puts skills
+in a directory of its own, and a skill named `install`, `list`, `reload`, `remove`,
+`search` or `update` cannot be installed: `/skill` uses those words.
+
 Additional roots can be merged in, which is how skills installed from
 [skills.sh](https://skills.sh/) are loaded; see
 [external skills](../guides/skills.md#installing-external-skills) for the roots,
