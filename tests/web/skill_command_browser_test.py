@@ -13,7 +13,7 @@ from .stop_controls_browser_test import submit
 
 def test_a_skill_reply_is_shown_as_plain_text(dashboard: Page) -> None:
     page = dashboard
-    message_id = submit(page, "/skill reload")
+    message_id = submit(page, "/skill reload", stoppable=False)
     detail = "Added: pdf\nProblem: <b>broken</b>"
     emit(
         page,
