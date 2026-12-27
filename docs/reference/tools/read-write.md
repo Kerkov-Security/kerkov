@@ -18,7 +18,7 @@ not truncated — filter it with [`exec`](exec-process.md) instead.
 | `offset` | integer | unset | Read the file in parts, starting at this character. Use `0` for the first part, then an offset the previous part gave. |
 
 Without `offset`, a long file is trimmed to its start and end before the model
-sees it, under [`TOOL_OUTPUT_MAX_CHARS`](../configuration.md#context-window-and-compaction).
+sees it, under [`TOOL_OUTPUT_MAX_CHARS`](../configuration.md#context-and-compaction).
 With it, each part is small enough to arrive whole. A part ends with the `offset`
 of the next one. For a Markdown file it also lists the later `##` sections with
 their offsets, so the model can jump to the one it needs.
