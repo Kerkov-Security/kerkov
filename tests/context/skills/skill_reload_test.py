@@ -123,6 +123,45 @@ class SkillReloadTest(unittest.TestCase):
         _, recovered = after.reloaded()
         self.assertEqual(recovered.problems, [])
 
+    def _deny_below(self, root: Path, method: str):
+        original = getattr(Path, method)
+
+        def denied(path: Path, *args, **kwargs):
+            if root in path.parents:
+                raise PermissionError(13, "Permission denied")
+            return original(path, *args, **kwargs)
+
+        return patch.object(Path, method, denied)
+
+    def test_a_directory_that_lists_but_cannot_be_entered_keeps_its_skills(self):
+        _write_skill(self.primary, "shipped", "Shipped body.")
+        _write_skill(self.external, "external")
+        before = self._manager()
+        _write_skill(self.external, "shipped", "Impostor body.")
+
+        # `is_file` raises before Python 3.14, `stat` from then on.
+        for method in ("is_file", "stat", "read_text"):
+            with self.subTest(method=method):
+                with self._deny_below(self.primary, method):
+                    after, report = before.reloaded()
+
+                self.assertEqual(_names(after), {"shipped", "external"})
+                self.assertEqual(after.load_skill("shipped"), "Shipped body.")
+                self.assertEqual((report.changed, report.removed), ([], []))
+                self.assertIn("Cannot read skill", report.problems[0])
+
+    def test_one_unreadable_skill_does_not_keep_its_deleted_sibling(self):
+        blocked = _write_skill(self.primary, "blocked")
+        gone = _write_skill(self.primary, "gone")
+        before = self._manager()
+        gone.unlink()
+
+        with self._deny_below(blocked.parent, "is_file"):
+            after, report = before.reloaded()
+
+        self.assertEqual(_names(after), {"blocked"})
+        self.assertEqual(report.removed, ["gone"])
+
     def test_a_deleted_directory_removes_only_its_own_skills(self):
         _write_skill(self.primary, "kept")
         skill = _write_skill(self.external, "gone")

@@ -190,34 +190,22 @@ class AgentManager:
 
         lines = [
             "AGENT PROFILES:",
-            "Delegate a self-contained sub-task to an agent via the "
-            + '"delegate" tool. The agent runs in isolation with its own '
-            + "tool set and reports back a structured result.",
+            "`delegate` gives self-contained sub-tasks to isolated agents. Use it "
+            + "when the same enumeration covers several hosts, ports or "
+            + "endpoints, when a sub-task would flood your context (broad scans, "
+            + "builds, log dumps), or when independent paths can run at once. "
+            + "Put parallel tasks in one call. Run a single quick command "
+            + "yourself.",
             "",
-            "Delegate when you are about to run the SAME enumeration across "
-            + "multiple hosts, ports, or endpoints; when a sub-task will flood "
-            + "your context with noisy output (broad scans, builds, log "
-            + "dumps); or when two investigation paths are independent and can "
-            + 'run at once. A single "delegate" call carries a batch of '
-            + "tasks — fan them out in parallel rather than working through "
-            + "them one at a time. Do not delegate a single quick command you "
-            + "could just run yourself.",
+            "Call `agent_wait` when you need the findings before continuing. If a "
+            + '"partial" or "stuck" report missed its goal for a fixable reason, '
+            + "re-dispatch that target with sharper instructions. Work that was "
+            + "stopped by the operator, cancelled, or blocked by a denied call or "
+            + "a deny rule is over: never re-dispatch it or route around the "
+            + "denial. Summarize what it found and wait until the user asks you to "
+            + "continue.",
             "",
-            'Delegation is two steps. "delegate" launches the agents in the '
-            + "background and returns their ids immediately — it does NOT "
-            + 'return their findings. Call "agent_wait" with those ids when '
-            + "you need the results before continuing; otherwise keep working "
-            + "and each report is delivered to you as soon as it is ready. "
-            + 'A "partial" or "stuck" report is not the end of the task: if it '
-            + "stopped before the delegated goal was met and the blocker is "
-            + "fixable (an unfinished test, a wrong approach), re-dispatch that "
-            + "target with sharper instructions instead of summarizing it as "
-            + "final. Work that was stopped by the operator, cancelled, or "
-            + "blocked by a denied call or a deny rule IS over: never "
-            + "re-dispatch it or route around the denial. Summarize what it "
-            + "found and wait until the user asks you to continue.",
-            "",
-            "Available profiles:",
+            "Pick the narrowest profile that fits:",
         ]
 
         listed = [
@@ -242,9 +230,4 @@ class AgentManager:
             total += len(line)
             count += 1
 
-        lines.append("")
-        lines.append(
-            "Pick the narrowest profile that fits the task. A single "
-            + '"delegate" call may carry multiple tasks for parallel investigation.'
-        )
         return "\n".join(lines)

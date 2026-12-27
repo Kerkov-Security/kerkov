@@ -107,7 +107,7 @@ async def test_mcp_tools_are_registered_before_session_ready(tmp_path: Path) -> 
         # Future agents and nested delegates draw from the same pool, which a
         # profile must still name a tool from before an agent receives it.
         assert "mcp__demo__add" in [t.name for t in _spawn_tool(session)._master_tools]
-        assert isinstance(session.tools[-1], AgentWaitTool)
+        assert isinstance(session.tools[-2], AgentWaitTool)
 
         result = await next(
             t for t in session.tools if t.name == "mcp__demo__add"
@@ -137,7 +137,7 @@ async def test_engagement_switches_keep_connections_and_cancel_calls(
         names = [tool.name for tool in session.tools]
         assert names.count("mcp__demo__add") == 1
         # The rebuilt delegate keeps the order the first engagement advertised.
-        assert names[-2:] == ["delegate", "agent_wait"]
+        assert names[-3:] == ["delegate", "agent_wait", "load_tools"]
         assert "mcp__demo__add" in [t.name for t in _spawn_tool(session)._master_tools]
     finally:
         await session.aclose()
@@ -377,7 +377,12 @@ async def test_mcp_commands_reregister_tools_without_a_model_turn(
         assert result["view"] == "message"
         assert result["detail"].splitlines()[0] == "Connected demo"
         names = [tool.name for tool in session.tools]
-        assert names[-3:] == ["mcp__demo__add", "delegate", "agent_wait"]
+        assert names[-4:] == [
+            "mcp__demo__add",
+            "delegate",
+            "agent_wait",
+            "load_tools",
+        ]
 
         await session.handle_user_message("/mcp list")
         [result] = _results(session)

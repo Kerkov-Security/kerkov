@@ -14,6 +14,7 @@ from kerkov.core.credentials import (
     CredentialInput,
     CredentialManager,
     MemorySecretStore,
+    refuse_credential_prompts,
 )
 from kerkov.core.websearch.search_backend import SearchBackend, SearchResult
 from kerkov.core.websearch.searxng_backend import SearxngBackend
@@ -173,6 +174,16 @@ class BackendFactoryTest(unittest.TestCase):
 
 
 class RuntimeCredentialPromptTest(unittest.TestCase):
+    def test_search_log_omits_query_and_site(self) -> None:
+        tool = _build_tool(backend=_RecordingBackend())
+        with patch("kerkov.tools.web_search_tool.logger") as logger:
+            result = _run(
+                tool.execute({"query": "private-value", "site": "client.test"})
+            )
+        self.assertTrue(result.success)
+        self.assertNotIn("private-value", str(logger.mock_calls))
+        self.assertNotIn("client.test", str(logger.mock_calls))
+
     def test_config_key_remains_fallback_with_empty_credential_manager(self) -> None:
         manager = CredentialManager(
             environment={},
@@ -223,6 +234,33 @@ class RuntimeCredentialPromptTest(unittest.TestCase):
         )
         self.assertNotIn("runtime-tavily-secret", result.output)
         self.assertEqual(result.metadata["credential_storage"], "keyring")
+
+    def test_unattended_task_fails_instead_of_prompting_for_a_key(self) -> None:
+        manager = CredentialManager(
+            environment={}, persistent_store=MemorySecretStore()
+        )
+        prompt = AsyncMock(return_value=None)
+        tool = WebSearchTool(
+            config=_make_config(api_key=None),
+            credentials=manager,
+            credential_prompt=prompt,
+        )
+
+        async def agent() -> Any:
+            refuse_credential_prompts()
+            return await tool.execute({"query": "latest cve"})
+
+        async def scenario() -> Any:
+            refused = await asyncio.create_task(agent())
+            prompt.assert_not_awaited()
+            await tool.execute({"query": "latest cve"})
+            return refused
+
+        result = _run(scenario())
+
+        self.assertFalse(result.success)
+        self.assertIn("/auth set tavily", result.error)
+        prompt.assert_awaited_once()
 
     def test_rejected_prompted_key_is_discarded(self) -> None:
         manager = CredentialManager(

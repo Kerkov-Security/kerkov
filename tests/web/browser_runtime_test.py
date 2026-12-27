@@ -260,18 +260,21 @@ async def test_tool_actions_are_serialized_across_agents() -> None:
 @pytest.mark.parametrize("decision", ["approve_once", "deny"])
 async def test_browser_tool_uses_web_approval_flow(tmp_path: Path, decision) -> None:
     bus = WebEventBus()
+    calls = [
+        ("load_tools", {"names": ["browser"]}),
+        ("browser", {"action": "list"}),
+    ]
     provider = _FakeProvider(
         [
-            LLMResponse(
-                content="",
-                model="fake-model",
-                tool_calls=[
-                    ToolCall(
-                        tool_name="browser",
-                        parameters={"action": "list"},
-                        call_id="browser-1",
-                    )
-                ],
+            *(
+                LLMResponse(
+                    content="",
+                    model="fake-model",
+                    tool_calls=[
+                        ToolCall(tool_name=name, parameters=given, call_id=f"{name}-1")
+                    ],
+                )
+                for name, given in calls
             ),
             LLMResponse(content="Done", model="fake-model"),
         ]

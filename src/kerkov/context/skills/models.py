@@ -121,6 +121,8 @@ class SkillEntry(BaseModel):
     content: str
     source: str = "skills"
     source_root: str = ""
+    # Where the scan found it, before links are resolved.
+    listed_path: str = ""
     compatibility: Optional[str] = None
     license: Optional[str] = None
     # Reported when Kerkov lacks a tool; never grants permission to use one.

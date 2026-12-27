@@ -133,7 +133,8 @@ a structure. This is convenient and it is also why a large JSON response counts
 twice toward the
 [clipping threshold](../configuration.md#knowledge-base-and-findings-ledger):
 the footprint measured is output *plus* metadata, so both copies are considered
-before an `artifact#N` reference is added.
+before an `artifact#N` reference is added. Once the body is stored, the conversation
+keeps it without the `parsed` copy.
 
 `success` follows the status code: `2xx` succeeds, everything else fails with
 `error` set to `HTTP <code>: <reason>` and the body and metadata still attached.

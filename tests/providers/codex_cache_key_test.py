@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional
+from typing import Any, Optional
 from unittest.mock import MagicMock, patch
 
 from kerkov.core.config_manager import ConfigManager
@@ -15,6 +15,9 @@ from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.models.basic_models import Message
 from kerkov.providers import create_provider_from_name
 from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.tools.load_tools_tool import LoadToolsTool
+from kerkov.tools.tool_groups import visible_tools
+from kerkov.tools.tool_suite import ToolSuite
 
 
 class _FakeStreamResponse:
@@ -64,7 +67,10 @@ class CodexCacheKeyTest(unittest.TestCase):
         self.directory = directory.name
 
     def _request(
-        self, provider: BaseLLMProvider, store: Optional[EngagementStore]
+        self,
+        provider: BaseLLMProvider,
+        store: Optional[EngagementStore],
+        **complete: Any,
     ) -> tuple[Optional[str], Optional[str]]:
         """The (body key, header) one engine completion sends."""
         client = _create_mock_client()
@@ -76,9 +82,11 @@ class CodexCacheKeyTest(unittest.TestCase):
                 ConversationEngine()._measured_complete(
                     session,  # type: ignore[arg-type]
                     messages=[Message(role="user", content="hi")],
+                    **complete,
                 )
             )
         sent = client.stream.call_args.kwargs
+        self.sent_tools = sent["json"].get("tools")
         return sent["json"].get("prompt_cache_key"), sent["headers"].get("session_id")
 
     def test_key_is_the_conversation_id_across_provider_switches_and_resume(
@@ -96,6 +104,28 @@ class CodexCacheKeyTest(unittest.TestCase):
         resumed = _store(self.directory)
         self.assertIsNotNone(resumed.load_engagement(engagement_id))
         self.assertEqual(self._request(_codex(self.directory), resumed), expected)
+
+    def test_loading_tools_keeps_the_key_and_extends_the_same_tool_list(self) -> None:
+        store = _store(self.directory)
+        engagement_id = _start(store)
+        tools = ToolSuite.get_tools(
+            {}, config=ConfigManager(EXECUTION_ENABLED=True), credentials=MagicMock()
+        )
+        tools.append(LoadToolsTool(lambda: tools, lambda: store))
+        provider = _codex(self.directory)
+        sent = []
+        for loaded in ((), ("compliance",), ("compliance",)):
+            key, _ = self._request(provider, store, tools=visible_tools(tools, loaded))
+            self.assertEqual(key, engagement_id)
+            sent.append(self.sent_tools)
+
+        core, first, again = sent
+        self.assertEqual(json.dumps(first[: len(core)]), json.dumps(core))
+        self.assertEqual(json.dumps(first), json.dumps(again))
+        self.assertEqual(
+            {tool["name"] for tool in first[len(core) :]},
+            {"compliance_scan", "compliance_profile", "compliance_report", "ansible"},
+        )
 
     def test_resuming_by_path_or_renamed_file_keeps_the_recorded_id(self) -> None:
         store = _store(self.directory)

@@ -139,8 +139,8 @@ skip.
   stays as it was.
 - Agents that are already running keep the skills they started with. New agents
   get the reloaded ones.
-- If a directory cannot be read, its skills stay as they were and the problem is
-  reported. A directory that no longer exists loses its skills.
+- If a directory or a skill in it cannot be read, those skills stay as they were
+  and the problem is reported. A directory that no longer exists loses its skills.
 - A resumed conversation keeps the catalog it was saved with until you reload.
 - Companion files such as `scripts/` are read when they are used, so editing one
   needs no reload.
