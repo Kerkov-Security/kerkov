@@ -57,6 +57,7 @@ from kerkov.tools.base_tool import (
     ToolParams,
     ToolResult,
 )
+from kerkov.tools.skill_tool import SkillTool
 from kerkov.tools.tool_suite import SEARCH_TOOLS
 
 ProviderGetter = Callable[[], Optional[BaseLLMProvider]]
@@ -526,6 +527,15 @@ class SpawnAgentTool(BaseTool):
         effort = session.reasoning_effort
         granted = self._pool_tools(profile.effective_tools(task.allowed_tools))
         agent_tools = self._granted_tools(profile, task)
+        # A skill may need a tool the main assistant has and this agent lacks.
+        agent_tools[:] = [
+            (
+                tool.with_tool_names(lambda: {t.name for t in agent_tools})
+                if isinstance(tool, SkillTool)
+                else tool
+            )
+            for tool in agent_tools
+        ]
         withheld = sorted(t.name for t in granted if t.prompts_every_call)
         if withheld:
             logger.warning(
