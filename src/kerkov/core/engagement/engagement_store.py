@@ -17,9 +17,9 @@ from contextlib import closing, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Generator, List, Optional
+from typing import Any, Callable, Generator, List, Optional, Sequence
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, field_validator
 
 from kerkov.core.knowledge_base.engagement_kb import (
     EngagementKnowledgeBase,
@@ -40,9 +40,16 @@ logger = get_logger("EngagementStore")
 DEFAULT_STORE_DIR = Path.home() / ".kerkov" / "engagements"
 
 METADATA_UPDATE = "metadata_update"
-MUTABLE_METADATA_FIELDS = ("summary", "mode", "verbosity", "approval_mode", "workflow")
+MUTABLE_METADATA_FIELDS = (
+    "summary",
+    "mode",
+    "verbosity",
+    "approval_mode",
+    "workflow",
+    "loaded_tools",
+)
 # Bump when the cache format or folding rules change, even for unchanged files.
-LISTING_CACHE_VERSION = 6
+LISTING_CACHE_VERSION = 7
 _UNKNOWN_TIMESTAMP = datetime.min.replace(tzinfo=timezone.utc)
 
 
@@ -248,6 +255,17 @@ class EngagementMetadata(BaseModel):
     # The engagement-scoped workflow (e.g. "ctf") whose overlay rides every
     # main turn; None for a plain conversation.
     workflow: Optional[str] = None
+    # Specialist tools the conversation loaded, in load order. Names only: a
+    # resume shows the ones the running session still registers.
+    loaded_tools: List[str] = []
+
+    @field_validator("loaded_tools", mode="before")
+    @classmethod
+    def _readable_names(cls, value: Any) -> List[str]:
+        """Drop what cannot be a tool name; a bad entry must not block a resume."""
+        if not isinstance(value, list):
+            return []
+        return [name for name in value if isinstance(name, str)]
 
 
 def _parse_metadata(record: Any) -> EngagementMetadata:
@@ -407,6 +425,7 @@ class EngagementStore:
         self._routing_tier: Optional[str] = None
         self._usage_gap: bool = False
         self._workflow: Optional[str] = None
+        self._loaded_tools: tuple[str, ...] = ()
         self._summary: str = ""
 
     @property
@@ -432,6 +451,11 @@ class EngagementStore:
         """The selected engagement's active workflow name, if any."""
         return self._workflow
 
+    @property
+    def loaded_tools(self) -> tuple[str, ...]:
+        """The tool groups the selected engagement loaded, in load order."""
+        return self._loaded_tools
+
     def detach(self) -> None:
         """Stop appending to the selected conversation without deleting it."""
         self._engagement_id = None
@@ -439,6 +463,7 @@ class EngagementStore:
         self._turn_id = None
         self._message_count = 0
         self._workflow = None
+        self._loaded_tools = ()
         self._summary = ""
 
     def _ensure_dir(self) -> None:
@@ -514,6 +539,7 @@ class EngagementStore:
         self._turn_id = None
         self._routing_tier = routing_tier
         self._workflow = None
+        self._loaded_tools = ()
         self._summary = ""
         self._append_usage_event(
             {"type": "measurement_start", "complete_history": True}
@@ -802,6 +828,13 @@ class EngagementStore:
         self._append_metadata_update(workflow=workflow)
         self._workflow = workflow
 
+    def update_loaded_tools(self, names: Sequence[str]) -> None:
+        """Record the conversation's loaded tools; a failed write raises."""
+        if not self._engagement_id:
+            raise ValueError("No engagement is selected.")
+        self._append_metadata_update(loaded_tools=list(names))
+        self._loaded_tools = tuple(names)
+
     def load_engagement(self, engagement_id: str) -> Engangement | None:
         """Load and select a saved engagement."""
         snapshot = self.read_snapshot(engagement_id)
@@ -855,6 +888,7 @@ class EngagementStore:
         self._turn_id = None
         self._routing_tier = metadata.routing_tier
         self._workflow = metadata.workflow
+        self._loaded_tools = tuple(metadata.loaded_tools)
         self._summary = metadata.summary
         self._usage_gap = False
         self._message_count = snapshot.message_count

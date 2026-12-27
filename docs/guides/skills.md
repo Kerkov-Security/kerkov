@@ -12,6 +12,7 @@ List, search, and load skills with
 ```text
 kerkov › /skill                       # list available skills
 kerkov › /skill search sqli           # search by keyword
+kerkov › /skill reload                # pick up added, edited and removed skills
 kerkov › /skill localhost-scan        # load one
 kerkov › /skill vulhub-cve-lab CVE-2021-44228   # load with input
 ```
@@ -19,6 +20,9 @@ kerkov › /skill vulhub-cve-lab CVE-2021-44228   # load with input
 Loading a skill feeds its instructions into the conversation; anything after the
 skill name is passed as its input. The model then follows the playbook, still
 subject to your current mode and approval policy.
+
+In the web console, `/skill`, `/skill search` and `/skill reload` work the same
+way. To use a skill there, ask for it by name in a message.
 
 The model can also pull skills in on its own through the `skill_lookup` tool
 when a task matches one — you don't have to invoke `/skill` by hand.
@@ -72,6 +76,52 @@ versions, and summarize the attack surface. Do not exploit anything.
 
 Save it as `skills/my-recon/SKILL.md` and it appears in `/skill`.
 
+## Installing skills from GitHub
+
+In the CLI or the terminal UI, `/skill install` fetches a skill from a public GitHub
+repository. It needs neither Node.js nor Git:
+
+```text
+kerkov › /skill install anthropics/skills pdf
+kerkov › /skill install https://github.com/anthropics/skills/tree/main/skills/pdf
+kerkov › /skill install myorg/skills triage --ref v1.2.0
+```
+
+Name the skill when a repository holds several; leave it out to see the list. `--ref`
+takes a branch, a tag or a full commit on the default branch. Without it, Kerkov uses
+the default branch.
+
+Kerkov downloads one exact commit, then shows its source, commit, description,
+license and files, with scripts marked, and a link to read them on GitHub. Nothing
+is installed until you confirm. Installing never runs a skill's scripts or installs
+its dependencies. The model cannot run these commands, and a one-shot `--message` run
+refuses them.
+
+```text
+kerkov › /skill update pdf            # review and apply the newest commit of its ref
+kerkov › /skill update pdf --ref v2   # move to another branch, tag or commit
+kerkov › /skill remove pdf
+```
+
+`/skill update` shows a diff first and warns if you edited the installed copy. A
+skill installed from a commit stays there until you give another `--ref`. Esc (Ctrl+C
+in the CLI on Windows) stops a download. If an install or update fails or is
+cancelled, the version you had stays in place.
+
+Installed skills live in `~/.kerkov/installed-skills/`, separate from the
+`~/.agents/skills/` directory that other agents and the `skills` CLI manage. Each has
+a `.kerkov-source.json` file recording its source, commit and file hashes. `/skill`
+shows the revision, such as `installed, anthropics/skills@719bc4d77075`, and adds
+`edited locally` when the files differ. Update and remove refuse any skill without
+that record.
+
+Skills that contain symbolic links, more than 500 files or more than 10 MiB are
+refused, as is a name that a skill from an earlier directory already uses. GitHub
+limits anonymous requests, so many installs in an hour can be refused for a while.
+
+In the web console, `/skill` lists installed skills and `/skill reload` picks up
+changes, but installing, updating and removing them needs the CLI or terminal UI.
+
 ## Installing external skills
 
 Kerkov loads any skill that follows the `SKILL.md` layout, including those
@@ -121,29 +171,51 @@ Roots are scanned in this order, and the **first** one to define a name wins:
    `~/.kerkov/skills`, else the bundled copy;
 2. `<checkout>/.agents/skills/`, when running from a source checkout;
 3. each path in `SKILLS_EXTRA_DIRS`, in the order listed;
-4. `~/.agents/skills/`, then `~/.config/agents/skills/`, unless
+4. `~/.kerkov/installed-skills/`, where `/skill install` puts skills;
+5. `~/.agents/skills/`, then `~/.config/agents/skills/`, unless
    `GLOBAL_SKILLS_ENABLED` is `false`.
 
 So an installed skill can never silently replace a shipped playbook. `/skill`
 names the source of any skill that came from outside the main directory and
-lists every shadowed file. The web console has no `/skill`; there, ask for the
-list of skills, and the `skill_lookup` result shows the same sources and shadowed
-files. A missing or malformed root is logged and skipped — the other skills still
-load.
+lists every shadowed file. A missing or malformed root is logged and skipped —
+the other skills still load.
 
-New and removed skills are picked up when a **session starts**: restart the
-CLI after installing one, or reload the web console page, which opens a new
-session. A changed `SKILLS_EXTRA_DIRS` or `GLOBAL_SKILLS_ENABLED` value still
-needs a restart.
+### Reloading skills
+
+Kerkov reads the skill directories when a session starts, and again after
+`/skill install`, `/skill update` and `/skill remove`. After changing a skill any
+other way, run `/skill reload` in the CLI, the terminal UI or
+the web console. It rescans the same directories, keeps the conversation, and
+reports what was added, changed, removed or newly shadowed, and anything it had to
+skip.
+
+- The skill catalog is part of the system prompt. When it changes, the next
+  request rebuilds the provider's prompt cache; when nothing changed, the prompt
+  stays as it was.
+- Agents that are already running keep the skills they started with. New agents
+  get the reloaded ones.
+- If a directory or a skill in it cannot be read, those skills stay as they were
+  and the problem is reported. A directory that no longer exists loses its skills.
+- A resumed conversation keeps the catalog it was saved with until you reload.
+- Companion files such as `scripts/` are read when they are used, so editing one
+  needs no reload.
+
+A changed `SKILLS_EXTRA_DIRS` or `GLOBAL_SKILLS_ENABLED` value still needs a
+restart.
+
+Skills written for another agent may need tools or programs you don't have.
+`/skill` shows the `compatibility` and `license` a skill declares, the tools it
+names that Kerkov lacks, and `requirements not declared` when it does not say
+what it needs. Only a skill whose declared requirements are met is `ready`; see
+[compatibility fields](../reference/skill-format.md#compatibility-fields).
 
 !!! warning "Review what you install"
     A skill is instructions for the model, and its `scripts/` are code you are
     inviting it to run. Read both before installing. Loading a skill never
     executes its scripts or installs its dependencies, and imported
     instructions earn no extra privileges: every tool call still goes through
-    your mode and approval policy, and an `allowed-tools` field in the
-    frontmatter is ignored rather than honored. A skill written for another
-    agent may also name tools or hooks Kerkov does not have.
+    your approval mode and rules, and an `allowed-tools` field in the
+    frontmatter grants nothing.
 
 !!! note "Skill format reference"
     [Skill format](../reference/skill-format.md) documents the full `SKILL.md`

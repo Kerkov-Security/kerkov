@@ -71,7 +71,7 @@ reply then stays in view as you resize the window or type a longer draft.
 
 Slash commands typed in the composer (`/help`, `/clear`, `/mode`,
 `/continuation`, `/verbosity`, `/approval`, `/autonomy`, `/effort`, `/daybreak`,
-`/mcp` and `/browser`) never reach the model, except
+`/mcp`, `/skill` and `/browser`) never reach the model, except
 `/mcp prompt`, which sends the server's prompt as your message. Each of the
 others answers with a reply card under the command. The card has a coloured edge,
 red with ✗ when the command failed, so it is not mistaken for the model's

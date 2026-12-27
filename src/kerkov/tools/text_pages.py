@@ -62,16 +62,25 @@ def page_text(
         return TextPage(rest, None)
     later = [section for section in sections if section[0] > offset]
     total = len(text)
-    # The final footer lists no more than this one, so the page cannot overflow.
     reserved = _footer(offset, total, total, later)
     chars = max(max_chars - len(reserved), MIN_PAGE_CHARS)
     size = max(max_bytes - len(reserved.encode("utf-8")), MIN_PAGE_CHARS)
-    page = rest[:chars].encode("utf-8")[:size].decode("utf-8", errors="ignore")
-    if len(page) == len(rest):
-        return TextPage(rest, None)
-    line_end = page.rfind("\n") + 1
-    if line_end > len(page) // 2:
-        page = page[:line_end]
-    end = offset + len(page)
-    footer = _footer(offset, end, total, [s for s in later if s[0] >= end])
-    return TextPage(page + footer, end)
+    while True:
+        page = rest[:chars].encode("utf-8")[:size].decode("utf-8", errors="ignore")
+        if len(page) == len(rest):
+            return TextPage(rest, None)
+        line_end = page.rfind("\n") + 1
+        if line_end > len(page) // 2:
+            page = page[:line_end]
+        end = offset + len(page)
+        output = page + _footer(offset, end, total, [s for s in later if s[0] >= end])
+        # Passing a long heading can let more of the later ones into this footer
+        # than into the reserved one, so measure the page as it will be sent.
+        extra_chars = max(len(output) - max_chars, 0)
+        extra_bytes = max(len(output.encode("utf-8")) - max_bytes, 0)
+        if (not extra_chars or chars == MIN_PAGE_CHARS) and (
+            not extra_bytes or size == MIN_PAGE_CHARS
+        ):
+            return TextPage(output, end)
+        chars = max(chars - extra_chars, MIN_PAGE_CHARS)
+        size = max(size - extra_bytes, MIN_PAGE_CHARS)

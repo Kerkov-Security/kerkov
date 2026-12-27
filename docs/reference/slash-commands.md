@@ -47,7 +47,7 @@ open pickers when you omit the name. Use `/help <command>` for details.
 
 | Command | Syntax | What it does |
 |---|---|---|
-| `/skill` | `/skill [search <query> \| <name> [args]]` | List skills, search them, or load one with optional input. |
+| `/skill` | `/skill [search <query> \| reload \| install <owner/repo \| URL> [skill] [--ref <ref>] \| update <name> [--ref <ref>] \| remove <name> \| <name> [args]]` | List, search or [reload](../guides/skills.md#reloading-skills) skills, [install, update or remove](../guides/skills.md#installing-skills-from-github) them after a review, or load one with optional input. The web console lists, searches and reloads. |
 
 ## Agents
 

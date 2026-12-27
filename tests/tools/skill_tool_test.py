@@ -4,8 +4,10 @@ import asyncio
 import os
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, patch
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from kerkov.context.skills.models import EligibilityResult
 from kerkov.context.skills.skill_manager import SkillManager
 from kerkov.core.credentials import (
     CredentialInput,
@@ -13,7 +15,20 @@ from kerkov.core.credentials import (
     MemorySecretStore,
     credential_spec_for_env_var,
 )
-from kerkov.tools.skill_tool import SkillTool, SkillToolParams
+from kerkov.tools.skill_tool import SKILL_PAGE_CHARS, SkillTool, SkillToolParams
+
+LONG_SKILL_MD = (
+    """\
+---
+name: long-skill
+description: "Longer than one page"
+metadata: {kerkov: {requires: {}}}
+---
+
+"""
+    + "".join(f"{n}. Étape {n} — vérifier 🔍 le résultat.\n" for n in range(1, 1200))
+    + "Final step: confirm."
+)
 
 VALID_SKILL_MD = """\
 ---
@@ -46,6 +61,18 @@ disable-model-invocation: true
 ---
 
 Hidden content.
+"""
+
+EXTERNAL_SKILL_MD = """\
+---
+name: external-skill
+description: "Fill in PDF forms"
+license: Apache-2.0
+compatibility: Requires Python 3.10 and pdfplumber
+allowed-tools: Read, Bash(python *)
+---
+
+External instructions.
 """
 
 SECOND_SKILL_MD = """\
@@ -286,6 +313,99 @@ class SkillToolLoadTest(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# Long skills
+# ---------------------------------------------------------------------------
+def _read_all_pages(tool: SkillTool) -> tuple[str, list]:
+    """Follow every continuation the way a model does; return the rejoined body."""
+    offset, body, pages = 0, "", []
+    while offset is not None:
+        result = asyncio.run(
+            tool.execute({"action": "load", "skill_id": "long-skill", "offset": offset})
+        )
+        assert result.success, result.error
+        pages.append(result)
+        text = result.output.split("against this directory.\n\n", 1)[1]
+        if offset:
+            text = text.split(f"Continued from offset {offset}.\n\n", 1)[1]
+        body += text.split("\n\n[Skill incomplete:", 1)[0]
+        offset = (result.metadata or {}).get("next_offset")
+    return body, pages
+
+
+class SkillToolPagingTest(unittest.TestCase):
+
+    def setUp(self):
+        self.tool = _build_tool_with_skills(("long", LONG_SKILL_MD))
+        self.body = self.tool._skill_manager.load_skill("long-skill")
+
+    def test_the_pages_join_into_the_whole_skill(self):
+        body, pages = _read_all_pages(self.tool)
+
+        self.assertGreater(len(pages), 2)
+        self.assertEqual(body, self.body)
+        self.assertTrue(all("# Skill: long-skill" in p.output for p in pages))
+        self.assertTrue(all(len(p.output) < SKILL_PAGE_CHARS + 1_000 for p in pages))
+
+    def test_an_unfinished_page_says_so_and_how_to_continue(self):
+        _, pages = _read_all_pages(self.tool)
+
+        for page in pages[:-1]:
+            next_offset = page.metadata["next_offset"]
+            self.assertIn(f"offset={next_offset})", page.output)
+            self.assertEqual(self.body[next_offset - 1], "\n")
+        self.assertNotIn("Skill incomplete", pages[-1].output)
+
+    def test_offsets_are_stable_after_an_interrupted_load(self):
+        _, pages = _read_all_pages(self.tool)
+        fresh = SkillTool(self.tool._skill_manager)
+        params = {
+            "action": "load",
+            "skill_id": "long-skill",
+            "offset": pages[0].metadata["next_offset"],
+        }
+
+        self.assertEqual(asyncio.run(fresh.execute(params)).output, pages[1].output)
+
+    def test_a_single_long_line_still_advances(self):
+        text = (
+            "---\nname: long-skill\ndescription: d\n"
+            "metadata: {kerkov: {requires: {}}}\n---\n" + "é" * 40_000
+        )
+        body, pages = _read_all_pages(_build_tool_with_skills(("long", text)))
+
+        self.assertEqual(body, "é" * 40_000)
+        self.assertEqual(len(pages), 3)
+
+    def test_offsets_outside_the_skill_are_refused(self):
+        for offset in (-1, len(self.body), 10**9):
+            with self.subTest(offset=offset):
+                result = asyncio.run(
+                    self.tool.execute(
+                        {"action": "load", "skill_id": "long-skill", "offset": offset}
+                    )
+                )
+                self.assertFalse(result.success)
+                self.assertIn("offset", result.error)
+
+    def test_every_bundled_skill_loads_in_one_page(self):
+        root = Path(__file__).resolve().parents[2] / "skills"
+        manager = SkillManager(skills_dir=str(root))
+        manager.check_eligibility = lambda entry: EligibilityResult(eligible=True)
+        manager.load_skill = lambda name: manager.get_skill(name).content
+        credentials = MagicMock()
+        credentials.ensure_environment_credentials = AsyncMock(
+            return_value=MagicMock(ready=True)
+        )
+        tool = SkillTool(manager, credentials=credentials)
+
+        self.assertTrue(manager.list_skills())
+        for entry in manager.list_skills():
+            with self.subTest(skill=entry.name):
+                result = asyncio.run(tool._handle_load(entry.name))
+                self.assertTrue(result.output.endswith(entry.content))
+
+
+# ---------------------------------------------------------------------------
 # Search action
 # ---------------------------------------------------------------------------
 class SkillToolSearchTest(unittest.TestCase):
@@ -349,6 +469,36 @@ class SkillToolSearchTest(unittest.TestCase):
             assert collision.shadowed_path in shadowed[0]
             assert collision.selected_path in shadowed[0]
             assert result.metadata["count"] == 1
+
+    def test_declared_compatibility_is_shown_by_every_action(self):
+        built = _build_tool_with_skills(("external", EXTERNAL_SKILL_MD))
+        tool = SkillTool(built._skill_manager, tool_names=lambda: {"read", "exec"})
+        for params in (
+            SkillToolParams(action="list"),
+            SkillToolParams(action="search", query="pdf"),
+            SkillToolParams(action="load", skill_id="external-skill"),
+        ):
+            with self.subTest(action=params.action):
+                output = asyncio.run(tool.run(params)).output
+                self.assertIn(
+                    "Compatibility: Requires Python 3.10 and pdfplumber", output
+                )
+                self.assertIn("License: Apache-2.0", output)
+                self.assertIn("Tools Kerkov does not have: Bash\n", output + "\n")
+                self.assertIn("not declared", output)
+
+    @patch(
+        "kerkov.context.skills.skill_manager.shutil.which", return_value="/usr/bin/nmap"
+    )
+    def test_a_checked_skill_carries_no_caution(self, mock_which):
+        tool = _build_tool_with_skills(("test-skill", VALID_SKILL_MD))
+        listed = asyncio.run(tool.run(SkillToolParams(action="list")))
+        loaded = asyncio.run(
+            tool.run(SkillToolParams(action="load", skill_id="test-skill"))
+        )
+        self.assertEqual(listed.output, "- test-skill: A test skill [beginner]")
+        self.assertNotIn("not declared", loaded.output)
+        self.assertEqual(loaded.metadata, {"skill_id": "test-skill", "eligible": True})
 
     def test_search_by_extended_metadata_via_query(self):
         tool = _build_tool_with_skills(("test-skill", VALID_SKILL_MD))

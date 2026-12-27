@@ -56,6 +56,7 @@ rules:
   - allow: "zap({'action': 'active_scan_status'})"
   - allow: "zap({'action': 'alerts'})"
   - allow: "skill_lookup({})"
+  - allow: "load_tools({})"
   - allow: "report({})"
   - allow: "recall({})"
   - allow: "ledger({})"

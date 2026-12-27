@@ -7,6 +7,8 @@ from typing import Optional
 
 from pydantic import BaseModel, field_validator
 
+from kerkov.context.skills.install_record import InstallRecord
+
 
 class IneligibilityReason(str, Enum):
     """Reasons a skill cannot currently be loaded/run."""
@@ -75,6 +77,39 @@ class SkillCollision(BaseModel):
         )
 
 
+class SkillReload(BaseModel):
+    """What changed between two scans of the same skill directories."""
+
+    added: list[str] = []
+    changed: list[str] = []
+    removed: list[str] = []
+    shadowed: list[SkillCollision] = []
+    problems: list[str] = []
+    prompt_updated: bool = False
+
+    def lines(self) -> list[str]:
+        """The report as plain text, one fact per line."""
+        lines = [
+            f"{label}: {', '.join(names)}"
+            for label, names in (
+                ("Added", self.added),
+                ("Changed", self.changed),
+                ("Removed", self.removed),
+            )
+            if names
+        ]
+        lines += [f"Shadowed: {collision.describe()}" for collision in self.shadowed]
+        if not lines:
+            lines.append("No skills changed.")
+        lines += [f"Problem: {problem}" for problem in self.problems]
+        if self.prompt_updated:
+            lines.append(
+                "The skill catalog in the system prompt changed; the next request "
+                "rebuilds the provider's prompt cache."
+            )
+        return lines
+
+
 class SkillEntry(BaseModel):
     """A parsed skill from a SKILL.md file."""
 
@@ -88,6 +123,19 @@ class SkillEntry(BaseModel):
     content: str
     source: str = "skills"
     source_root: str = ""
+    # Where the scan found it, before links are resolved.
+    listed_path: str = ""
+    # Set only for a skill Kerkov installed.
+    origin: Optional[InstallRecord] = None
+    compatibility: Optional[str] = None
+    license: Optional[str] = None
+    # Reported when Kerkov lacks a tool; never grants permission to use one.
+    allowed_tools: list[str] = []
+
+    @property
+    def requirements_declared(self) -> bool:
+        """Whether the skill names what Kerkov can check, even if that is nothing."""
+        return self.kerkov is not None and self.kerkov.requires is not None
 
 
 class EligibilityResult(BaseModel):

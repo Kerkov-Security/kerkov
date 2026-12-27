@@ -53,6 +53,9 @@ tool**: every call is a snippet-level search, so there is nothing below it worth
 distinguishing, and `allow: "web_search({})"` is a reasonable line to add to
 `~/.kerkov/approvals.yaml` if you would rather not be asked.
 
+[Delegated agents](../agent-profiles.md#web-access) whose profile lists `web_search`
+call it without a prompt, though deny rules still apply.
+
 ### Returns
 
 A numbered list of results, three lines each (title, URL, snippet). Metadata
@@ -127,6 +130,10 @@ reason: `origin + "*"` would also match `https://host.attacker.example`.
 
 `max_chars` and `offset` never reach a saved rule. A rule pinned to one offset
 would never match the next page of the same document.
+
+Each redirect must also pass the current approval policy without a prompt.
+If a destination needs separate approval or a deny rule blocks it, the read
+stops before contacting that destination. This applies to delegated agents too.
 
 ### Returns
 

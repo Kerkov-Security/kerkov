@@ -37,8 +37,9 @@ from kerkov.core.training.review import (
 from kerkov.models.basic_models import Message
 from kerkov.providers.replay import is_missing_tool_result, replay_tool_calls
 from kerkov.routing.measurement import load_token_snapshot
+from kerkov.tools import tool_groups as groups
 from kerkov.tools.browser.local_browser_tool import without_local_browser_tools
-from kerkov.tools.tool_suite import disabled_tools
+from kerkov.tools.tool_suite import unoffered_tools
 from kerkov.web.runtime.compliance import compliance_readiness
 from kerkov.web.runtime.markdown_html import render_markdown
 from kerkov.web.runtime.provider_history import HISTORY_TOO_LARGE
@@ -351,7 +352,7 @@ class WebEngagements:
                 session.mode_manager.get_mode(mode),
                 {tool.name for tool in session.tools},
                 session.skill_manager.get_catalog_summary(),
-                session.agent_manager.get_index_summary(disabled_tools(session.tools)),
+                session.agent_manager.get_index_summary(unoffered_tools(session.tools)),
                 verbosity,
             )
             try:
@@ -450,7 +451,10 @@ class WebEngagements:
                 return
             fits = await saved_history_fits(
                 engagement,
-                tools=without_local_browser_tools(session.tools),
+                tools=groups.visible_tools(
+                    without_local_browser_tools(session.tools),
+                    engagement.metadata.loaded_tools,
+                ),
                 config=session.config,
                 store_dir=session.engagement_store.store_dir,
                 max_context=max_context,

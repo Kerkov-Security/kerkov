@@ -95,6 +95,30 @@ def test_parts_count_bytes_and_respect_configured_limits(tmp_path: Path) -> None
     assert 0 < _read(path, 0, tiny).metadata["next_offset"] <= MIN_PAGE_CHARS
 
 
+@pytest.mark.parametrize("letter", ["x", "漢"])
+@pytest.mark.parametrize("long_title", [900, 1200, 3000])
+def test_a_long_early_heading_does_not_overflow_the_part(
+    tmp_path: Path, letter: str, long_title: int
+) -> None:
+    path = tmp_path / "headings.md"
+    later = "".join(f"## {letter * 20} {n}\n{'body ' * 12}\n" for n in range(300))
+    text = f"Intro\n## {letter * long_title}\n{later}"
+    path.write_text(text, encoding="utf-8")
+    config = ConfigManager()
+    offset, seen = 0, ""
+    while offset is not None:
+        result = _read(path, offset, config)
+        header = repr(result.metadata)
+        assert len(result.output) + len(header) <= config.tool_output_max_chars
+        used = len(result.output.encode()) + len(header.encode())
+        assert used <= config.kb_clip_threshold_bytes
+        following = result.metadata["next_offset"]
+        seen += text[offset:following]
+        assert result.output.startswith(text[offset:following])
+        offset = following
+    assert seen == text
+
+
 def test_short_and_empty_files_and_bad_offsets(tmp_path: Path) -> None:
     short, empty = tmp_path / "short.md", tmp_path / "empty.md"
     short.write_text("hello\n", encoding="utf-8")

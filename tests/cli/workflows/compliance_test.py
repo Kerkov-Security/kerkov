@@ -311,6 +311,7 @@ def test_start_run_sends_the_plan_under_the_overlay_and_records_the_outcome(
     call = cli.run_workflow_turn.await_args
     assert "Assessment arguments:" in call.args[0]
     assert call.kwargs["overlay"] == COMPLIANCE_WORKFLOW.overlay
+    assert call.kwargs["tool_groups"] == ("compliance",)
     approval = call.kwargs["approval"]
     assert call.kwargs["output"] is approval.output
     assert approval.record["status"] == "incomplete"

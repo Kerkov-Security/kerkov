@@ -48,7 +48,7 @@ def test_the_catalog_offers_it_for_questions_about_kerkov() -> None:
     assert entry is not None and len(entry.description) <= MAX_CATALOG_DESC_CHARS
     summary = manager.get_catalog_summary()
     assert f"- kerkov-help: {entry.description}\n" in summary
-    assert "help with Kerkov itself" in summary
+    assert "a question about Kerkov itself" in summary
     assert str(ROOT) not in summary and ROOT.as_posix() not in summary
     for query in ("kerkov settings", "how do approvals work", "kerkov commands"):
         assert manager.search(query)[0].name == "kerkov-help"

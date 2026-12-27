@@ -214,14 +214,15 @@ model with a larger context window.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `SKILLS_EXTRA_DIRS` | _(computed)_ | Comma-separated extra `SKILL.md` roots, merged after the resolved `skills/` directory in the order given. `~` is expanded. Read at startup only. |
+| `SKILLS_EXTRA_DIRS` | _(computed)_ | Comma-separated extra `SKILL.md` roots, merged after the resolved `skills/` directory in the order given. `~` is expanded. The setting is read at startup only. |
 | `GLOBAL_SKILLS_ENABLED` | `true` | Also load skills from `~/.agents/skills/` and `~/.config/agents/skills/`, after every other root. Read at startup only. |
 
 Kerkov always scans the resolved skills directory (a checkout's `skills/`, else
 `~/.kerkov/skills`, else the bundled copy) and, when running from a checkout,
-that checkout's `.agents/skills/`. It scans your global skill directories last,
-unless `GLOBAL_SKILLS_ENABLED` is `false`; `$XDG_CONFIG_HOME` replaces
-`~/.config` when it is an absolute path. Everything else must be named
+that checkout's `.agents/skills/`. After any `SKILLS_EXTRA_DIRS` come
+`~/.kerkov/installed-skills/`, where `/skill install` puts skills, and last your
+global skill directories, unless `GLOBAL_SKILLS_ENABLED` is `false`.
+`$XDG_CONFIG_HOME` replaces `~/.config` when it is an absolute path. Everything else must be named
 explicitly: skills are never discovered in a target's directory during an
 engagement. On a duplicate name the earlier root wins and the shadowed file is
 listed by `/skill`. See [external skills](../guides/skills.md#installing-external-skills).
@@ -384,6 +385,7 @@ See [MCP servers](tools/mcp.md) for the file format and lookup order.
 |---|---|---|
 | `MCP_ENABLED` | `true` | Connect the servers in `mcp.json` at CLI startup and for each web console connection, and enable `/mcp`. |
 | `MCP_CONFIG_PATH` | _(unset)_ | Path to `mcp.json`. Unset: `config/mcp.json` in a source checkout, else `~/.kerkov/mcp.json`. A relative value resolves against the Kerkov checkout and then `~/.kerkov`, never the working directory, and the setting is ignored when it comes from a `.env` outside the Kerkov checkout. |
+| `MCP_DEFER_SCHEMA_BYTES` | `16000` | A server whose tool definitions together exceed this many bytes is listed by name, and its tools are [loaded on demand](tools/mcp.md#large-servers). `0` always sends every definition. |
 
 ## Storage and logging
 

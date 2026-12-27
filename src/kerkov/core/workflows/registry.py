@@ -57,6 +57,8 @@ class WorkflowDefinition:
     # True: once started, the overlay applies to every main turn of the
     # engagement (persisted in its metadata) rather than to one run.
     engagement_scoped: bool = False
+    # Loaded before the run's first model call, so it never has to find them.
+    tool_groups: tuple[str, ...] = ()
 
     @property
     def mode_label(self) -> str:
@@ -73,6 +75,7 @@ COMPLIANCE_WORKFLOW = WorkflowDefinition(
     modes=(ModeType.BLUE, ModeType.PURPLE),
     overlay=COMPLIANCE_OVERLAY,
     actions=["assess", "preview", "apply"],
+    tool_groups=("compliance",),
 )
 
 CTF_WORKFLOW = WorkflowDefinition(

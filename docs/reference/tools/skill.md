@@ -16,6 +16,7 @@ For what skills are and how to write one, see the
 | `query` | string | — | Keyword search, for `search`. |
 | `tags` | array[string] | — | Filter by tags, for `search`. |
 | `category` | string | — | Filter by category, for `search`. |
+| `offset` | integer | `0` | For `load`: where to continue a long skill. |
 
 `search` requires at least one of `query`, `tags`, or `category`; a search with
 none of them is rejected rather than silently returning everything.
@@ -26,9 +27,12 @@ none of them is rejected rather than silently returning everything.
 
 Every available skill, one line each: name, description, declared difficulty, and
 an eligibility note where the skill cannot currently run — `(missing: nmap)` or
-`(needs elevated privileges)`. A skill loaded from outside the main skills
-directory also carries its source: `project-agents`, `external` or
-`global-agents`, as in `(source: external)`; see
+`(needs elevated privileges)`. A skill that does not say what it needs is marked
+`(requirements not declared)`: Kerkov had nothing to check. Any `compatibility`,
+`license` and unavailable `allowed-tools` follow on their own lines; see
+[compatibility fields](../skill-format.md#compatibility-fields). A skill loaded from outside the main skills
+directory also carries its source: `project-agents`, `external`, `installed` (with
+its repository and commit) or `global-agents`, as in `(source: external)`; see
 [external skills](../../guides/skills.md#installing-external-skills). A
 `Shadowed:` line follows for each skill hidden by one of the same name in an
 earlier root, giving both paths. Metadata carries `count`, which leaves those out.
@@ -53,7 +57,17 @@ That header is load-bearing. Skills ship helper scripts alongside their
 instructions, and without the location the model would resolve `scripts/foo.py`
 against the engagement workspace, where it does not exist.
 
-Metadata carries `skill_id` and `eligible`, plus a `credentials` map when the skill
+The same compatibility lines follow the header, with a caution when the skill does
+not declare its requirements.
+
+A skill longer than 16,000 characters is returned in pages that break between lines.
+An incomplete page ends with `[Skill incomplete: …]` and the `offset` that continues
+it, also in metadata as `next_offset`. Pages are kept whole in the conversation
+rather than clipped to an [artifact preview](index.md#output-size-and-artifacts), so
+no step is hidden in the middle.
+
+Metadata carries `skill_id` and `eligible`, `requirements_declared: false` when
+nothing could be checked, plus a `credentials` map when the skill
 declares required credentials.
 
 ## Preconditions on `load`
@@ -72,6 +86,12 @@ A missing *binary* is not a failure. The skill loads with a
 `**Warning:** Missing required binaries:` line in the header, because the missing
 tool may not be needed for the path this engagement takes — and if it is, the model
 can install it or adapt.
+
+## Reloading
+
+[`/skill reload`](../../guides/skills.md#reloading-skills) replaces the catalog for
+the main assistant and for agents started afterwards. A running agent's
+`skill_lookup` keeps listing, finding and loading the skills it started with.
 
 ## Approval
 
