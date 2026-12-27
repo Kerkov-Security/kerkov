@@ -317,6 +317,137 @@ def test_status_tabs_follow_the_model_listing_them(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_status_tabs_leave_out_other_lines(tmp_path: Path) -> None:
+    client = _FakeClient(
+        f"{_OPEN_TAB}\n### Events\n"
+        "- New console entries: .playwright-mcp\\console-x.log#L1-L11"
+    )
+    browser = _browser(tmp_path, client)
+
+    async def scenario() -> None:
+        status = await browser.connect()
+        assert status.tabs == ("0: (current) [Library](https://ctf.example/)",)
+        await browser.disconnect()
+
+    asyncio.run(scenario())
+
+
+_CONSOLE_LOG = "console-2026-12-27T02-25-18-393Z.log"
+
+
+def _output_files(tmp_path: Path) -> List[str]:
+    output = tmp_path / "local-browser" / ".playwright-mcp"
+    return sorted(entry.name for entry in output.iterdir())
+
+
+def _write_output(tmp_path: Path) -> None:
+    output = tmp_path / "local-browser" / ".playwright-mcp"
+    output.mkdir(parents=True, exist_ok=True)
+    for name in (_CONSOLE_LOG, "challenge.zip", "console-output.log"):
+        (output / name).write_text("x", encoding="utf-8")
+
+
+@pytest.mark.parametrize("close_fails", [False, True])
+def test_disconnecting_deletes_console_logs_and_keeps_downloads(
+    tmp_path: Path, close_fails: bool
+) -> None:
+    client = _FakeClient()
+    browser = _browser(tmp_path, client)
+
+    async def scenario() -> None:
+        await browser.connect()
+        _write_output(tmp_path)
+        connection = browser._connection
+        assert connection is not None
+        close = connection.close
+
+        async def closing() -> None:
+            await close()
+            # A running server would write its log again.
+            assert _CONSOLE_LOG in _output_files(tmp_path)
+            if close_fails:
+                raise OSError("stuck")
+
+        connection.close = closing  # type: ignore[method-assign]
+        if close_fails:
+            with pytest.raises(OSError, match="stuck"):
+                await browser.disconnect()
+        else:
+            assert await browser.disconnect()
+
+    asyncio.run(scenario())
+    assert _output_files(tmp_path) == ["challenge.zip", "console-output.log"]
+
+
+def test_connecting_deletes_console_logs_a_crash_left_behind(tmp_path: Path) -> None:
+    client = _FakeClient()
+    browser = _browser(tmp_path, client)
+    _write_output(tmp_path)
+
+    async def scenario() -> None:
+        await browser.connect()
+        assert _output_files(tmp_path) == ["challenge.zip", "console-output.log"]
+        await browser.disconnect()
+
+    asyncio.run(scenario())
+
+
+def test_a_console_log_that_cannot_be_deleted_does_not_block_disconnecting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _FakeClient()
+    browser = _browser(tmp_path, client)
+
+    def refuse(_path: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("in use")
+
+    async def scenario() -> None:
+        await browser.connect()
+        _write_output(tmp_path)
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "unlink", refuse)
+            assert await browser.disconnect()
+        assert not client.open and not browser.connected
+
+    asyncio.run(scenario())
+
+
+def test_approval_is_announced_only_once_the_server_is_up(tmp_path: Path) -> None:
+    client = _FakeClient()
+    browser = _browser(tmp_path, client)
+    announced: List[tuple[bool, int]] = []
+
+    async def scenario() -> None:
+        await browser.connect(
+            on_approval_needed=lambda: announced.append(
+                (client.open, len(client.calls))
+            )
+        )
+        await browser.disconnect()
+
+    asyncio.run(scenario())
+    assert announced == [(True, 0)]
+
+
+def test_a_server_that_does_not_start_never_asks_for_approval(tmp_path: Path) -> None:
+    browser = _browser(tmp_path, _FakeClient())
+    announced: List[str] = []
+
+    @asynccontextmanager
+    async def failing():
+        raise OSError("npm is unreachable")
+        yield
+
+    browser._client_factory = failing
+
+    async def scenario() -> None:
+        with pytest.raises(LocalBrowserError, match="did not start"):
+            await browser.connect(on_approval_needed=lambda: announced.append("asked"))
+
+    asyncio.run(scenario())
+    assert announced == []
+
+
 def test_a_lost_server_is_reported_as_disconnected(tmp_path: Path) -> None:
     client = _FakeClient()
     browser = _browser(tmp_path, client)
@@ -373,6 +504,8 @@ def test_the_server_is_pinned_and_never_gets_the_approval_bypass_token(
     assert SERVER_PACKAGE in server.args and "latest" not in SERVER_PACKAGE
     assert server.args[server.args.index("--profile-dir-name") + 1] == "Profile 2"
     assert "--no-webmcp" in server.args
+    # The folder whose console logs are deleted, relative to `cwd`.
+    assert server.args[server.args.index("--output-dir") + 1] == ".playwright-mcp"
     assert "--close-tabs-on-disconnect" not in server.args
     assert server.env["DISPLAY"] == ":1"
     assert not any("TOKEN" in name for name in server.env)

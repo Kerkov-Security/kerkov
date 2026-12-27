@@ -9,10 +9,11 @@ from rich.markup import escape
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.core.browser.local_browser import LocalBrowserError
 from kerkov.core.browser.local_browser_command import (
+    BROWSER_APPROVE,
     BROWSER_CACHE_NOTE,
-    BROWSER_CONNECTING,
     BROWSER_NEEDS_MCP,
     BROWSER_NOT_CONNECTED,
+    BROWSER_STARTING,
     BROWSER_USAGE,
     BrowserCommand,
     browser_status_lines,
@@ -60,10 +61,16 @@ class BrowserMessage(UserMessage):
                 "[yellow]The local browser needs an interactive session.[/yellow]"
             )
             return
-        cli.console.print(f"[dim]{escape(BROWSER_CONNECTING)}[/dim]")
+        cli.console.print(f"[dim]{escape(BROWSER_STARTING)}[/dim]")
         try:
             status = await run_interruptible(
-                cli.local_browser.connect(self.command.browser, self.command.profile),
+                cli.local_browser.connect(
+                    self.command.browser,
+                    self.command.profile,
+                    on_approval_needed=lambda: cli.console.print(
+                        escape(BROWSER_APPROVE)
+                    ),
+                ),
                 cli.input_manager,
             )
             if cli.input_manager.interrupt_requested.is_set():

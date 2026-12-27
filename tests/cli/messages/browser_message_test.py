@@ -93,7 +93,10 @@ def test_connecting_gives_the_tools_to_the_main_assistant_only(tmp_path: Path) -
 
     asyncio.run(scenario())
     output = cli.console.export_text()
-    assert "click Allow within 3 minutes" in output and "read cookies" in output
+    assert "read cookies" in output
+    assert output.index("Nothing to approve yet") < output.index(
+        "click Allow within 3 minutes"
+    )
     assert "[Library](https://ctf.example/)" in output
     assert "Your tabs stay open" in output
 

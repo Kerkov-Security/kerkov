@@ -6,11 +6,12 @@ from typing import Any, Sequence
 
 from kerkov.core.browser.local_browser import LocalBrowserError, LocalBrowserStatus
 from kerkov.core.browser.local_browser_command import (
+    BROWSER_APPROVE,
     BROWSER_CACHE_NOTE,
-    BROWSER_CONNECTING,
     BROWSER_DISCONNECTED,
     BROWSER_NEEDS_MCP,
     BROWSER_NOT_CONNECTED,
+    BROWSER_STARTING,
     BROWSER_USAGE,
     BrowserCommand,
     browser_status_lines,
@@ -64,9 +65,9 @@ async def _connect(
     if not session.config.mcp_enabled:
         _reply(bus, title, [BROWSER_NEEDS_MCP], failed=True)
         return
-    _reply(bus, "Connecting your browser", [BROWSER_CONNECTING])
+    _reply(bus, "Connecting your browser", [BROWSER_STARTING])
     try:
-        status = await _attempt_connection(session, command, interrupt)
+        status = await _attempt_connection(session, command, bus, interrupt)
     except InterruptedByUser:
         _reply(bus, title, ["Stopped before the connection was ready."], failed=True)
         return
@@ -79,12 +80,18 @@ async def _connect(
 
 
 async def _attempt_connection(
-    session: Any, command: BrowserCommand, interrupt: EventInterrupt
+    session: Any, command: BrowserCommand, bus: WebEventBus, interrupt: EventInterrupt
 ) -> LocalBrowserStatus:
     """Connect unless Stop wins; the offered tools match the outcome either way."""
     try:
         status = await run_cancellable(
-            session.local_browser.connect(command.browser, command.profile),
+            session.local_browser.connect(
+                command.browser,
+                command.profile,
+                on_approval_needed=lambda: _reply(
+                    bus, "Approve in your browser", [BROWSER_APPROVE]
+                ),
+            ),
             interrupt.interrupt_requested,
         )
         if interrupt.interrupt_requested.is_set():

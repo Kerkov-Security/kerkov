@@ -151,6 +151,42 @@ def test_a_silent_success_tells_the_model_to_look() -> None:
     assert result.success and "look before" in result.output
 
 
+_NOTICE = "- New console entries: .playwright-mcp\\console-x.log#L1-L11"
+_DOWNLOAD = '- Downloaded file a.zip to ".playwright-mcp\\a.zip"'
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (f"### Result\nok\n### Events\n{_NOTICE}", "### Result\nok"),
+        (
+            f"### Events\n{_NOTICE}\n{_DOWNLOAD}",
+            f"### Events\n{_DOWNLOAD}",
+        ),
+        (
+            f"### Events\n- Current tab was closed: https://a/\n{_NOTICE}",
+            "### Events\n- Current tab was closed: https://a/",
+        ),
+        (f"### Events\n{_NOTICE}\n### Paused\n- x", "### Paused\n- x"),
+        ("### Events\n### Result\nok\n", "### Events\n### Result\nok\n"),
+    ],
+)
+def test_the_model_is_not_pointed_to_a_deleted_console_log(
+    answer: str, expected: str
+) -> None:
+    result = asyncio.run(_tools(answer=answer)["find"].execute({"text": "a"}))
+
+    assert result.success and result.output == expected
+
+
+def test_a_console_notice_alone_counts_as_a_silent_success() -> None:
+    click = _tools(answer=f"### Events\n{_NOTICE}")["click"]
+
+    result = asyncio.run(click.execute({"element": "Launch", "target": "e1"}))
+
+    assert result.success and "look before" in result.output
+
+
 @pytest.mark.parametrize("name", sorted(_tools()))
 def test_every_action_prompts_until_a_rule_is_saved(name: str) -> None:
     engine = ApprovalRulesEngine()

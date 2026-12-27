@@ -89,10 +89,12 @@ async def test_only_the_main_assistant_gets_the_tools(tmp_path: Path) -> None:
         replies = _replies(session)
         assert [reply["title"] for reply in replies] == [
             "Connecting your browser",
+            "Approve in your browser",
             "Local browser connected",
         ]
         assert {reply["reply_to"] for reply in replies} == {"m1"}
-        assert "read cookies" in replies[0]["detail"]
+        assert "Nothing to approve yet" in replies[0]["detail"]
+        assert "read cookies" in replies[1]["detail"]
         assert len(_local(session.tools)) == 8
         assert _local(session._master_tools_snapshot) == []
         delegate = next(t for t in session.tools if isinstance(t, SpawnAgentTool))
@@ -407,6 +409,7 @@ async def test_stop_wins_over_an_approval_that_lands_with_it(tmp_path: Path) -> 
         replies = _replies(session)
         assert [reply["title"] for reply in replies] == [
             "Connecting your browser",
+            "Approve in your browser",
             "Local browser not connected",
         ]
         assert not session.local_browser.status().connected

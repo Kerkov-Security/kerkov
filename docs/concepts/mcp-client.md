@@ -394,7 +394,8 @@ drop or change it.
 
 - **Connecting.** The server starts without a browser and opens the extension's
   approval page on its first tool call. `connect()` therefore lists the tabs and
-  reports success only once that call returns. A refusal, a timeout or a
+  reports success only once that call returns. It calls `on_approval_needed` just
+  before, so the operator is asked to approve only when the page is about to open. A refusal, a timeout or a
   cancelled wait stops the server. Only one attempt runs at a time, and
   `disconnect()` ends one that is still waiting.
 - **Process.** `npx` obeys an `.npmrc` and a `node_modules` in its working
@@ -419,7 +420,10 @@ drop or change it.
   because a site can put secrets in an arbitrary path or field.
 - **Page content.** `--no-webmcp` stops a page registering tools of its own, and
   `--snapshot-mode none` stops the server writing a snapshot file after each
-  action.
+  action. It always writes page console logs, so Kerkov deletes them after the
+  server stops and before the next one starts, and removes the notice naming the
+  file from tool results. Downloads share that folder, so only files with the
+  server's exact console log name are deleted.
 - **Scope.** The tools join the main assistant's list only, never the pool
   agents draw from. While connected, a short guidance prompt is sent as a
   transient message, so it stays out of the transcript and the cached prefix.

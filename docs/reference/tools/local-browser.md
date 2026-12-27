@@ -35,8 +35,9 @@ You need, on the same computer as Kerkov:
 ```
 
 `/browser local` starts Microsoft's Playwright MCP server, pinned to one version
-and downloaded from npm the first time, and opens the extension's page in your
-browser. Tick the tabs to share, or none to give Kerkov a new blank tab, and
+and downloaded from npm the first time. This usually takes a few seconds, but can
+take up to two minutes. Kerkov then tells you to approve and opens the extension's
+page in your browser. Tick the tabs to share, or none to give Kerkov a new blank tab, and
 click **Allow** within three minutes. Closing the page declines. To stop waiting,
 press Esc in the terminal (Ctrl+C in the CLI on Windows) or **Stop** in the web
 console.
@@ -84,6 +85,15 @@ web console may be open in the same browser, and Kerkov must not be able to
 approve its own requests there. For the same reason, do not share the console's
 tab.
 
+## Files it leaves
+
+The Playwright server saves files in `~/.kerkov/local-browser/.playwright-mcp`:
+
+- **Console logs** of the pages Kerkov uses, which can hold private data. Kerkov
+  deletes them when it disconnects. If it crashes, it deletes them the next time
+  you connect.
+- **Downloads** from shared tabs. Kerkov keeps these, so delete them yourself.
+
 ## Approvals
 
 In `normal` mode, Kerkov asks before each action unless a rule covers it.
@@ -111,7 +121,7 @@ complying with the rules is up to you.
 | Node.js was not found, or is too old | Install Node.js 20 or later and restart Kerkov. |
 | The connection was declined | The Playwright page was closed. Run `/browser local` again. |
 | Nobody approved the connection | Click **Allow** within three minutes. If no page opened, check that the extension is enabled. |
-| The Playwright server did not start | Check your connection to npm. The message names the log file. |
+| The Playwright server did not start | It had two minutes. Check your connection to npm, and try again if the computer was busy. The message names the log file. |
 
 If a tab stops responding, another extension may be adding its own frame to the
 page, which Chrome does not let the Playwright Extension control. Turn that

@@ -8,6 +8,7 @@ from typing import List, Optional
 from kerkov.core.browser.local_browser import (
     APPROVAL_TIMEOUT_SECONDS,
     SERVER_PACKAGE,
+    START_TIMEOUT_SECONDS,
     LocalBrowserStatus,
 )
 from kerkov.core.browser.local_browser_profiles import CHROME, EDGE
@@ -16,11 +17,16 @@ BROWSER_USAGE = (
     "Use `/browser local [chrome|edge] [profile]`, `/browser status` or `/browser off`."
 )
 BROWSER_NEEDS_MCP = "The local browser needs MCP. Set MCP_ENABLED=true and restart."
-BROWSER_CONNECTING = (
+BROWSER_STARTING = (
+    "Starting the Playwright server. This usually takes a few seconds, but can take up "
+    f"to {START_TIMEOUT_SECONDS / 60:g} minutes. The first run also downloads it. "
+    "Nothing to approve yet."
+)
+BROWSER_APPROVE = (
     "Opening the Playwright page in your browser. Choose the tabs to share and click "
     f"Allow within {APPROVAL_TIMEOUT_SECONDS / 60:g} minutes. Kerkov acts only in those "
     "tabs and ones it opens, but a connected client can read cookies for every site in "
-    "the profile. The first run also downloads the Playwright server."
+    "the profile."
 )
 BROWSER_LOST = (
     "The local browser's server stopped, so its tools were withdrawn. "
