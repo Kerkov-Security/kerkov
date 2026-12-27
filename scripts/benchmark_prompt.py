@@ -76,10 +76,11 @@ class _Fixture(NamedTuple):
     tools: list[BaseTool]
     system: str
     sections: dict[str, str]
+    deferred: list[str]
 
 
 def _measure(count: Counter, fixture: _Fixture) -> dict[str, Any]:
-    provider, tools, system, sections = fixture
+    provider, tools, system, sections, deferred = fixture
     rows = [provider._convert_tool(tool) for tool in tools]
     system_tokens = count(system)
     tools_tokens = count(_json(rows))
@@ -90,6 +91,7 @@ def _measure(count: Counter, fixture: _Fixture) -> dict[str, Any]:
         "without_descriptions_tokens": count(_json(_without_descriptions(rows))),
         "sections": {name: count(text) for name, text in sections.items()},
         "tools": {row["name"]: count(_json(row)) for row in rows},
+        "deferred": deferred,
     }
 
 
@@ -117,6 +119,7 @@ def _fixture(
     from kerkov.models.basic_models import Message
     from kerkov.providers.codex.provider import CodexProvider
     from kerkov.tools.ledger_tool import LedgerTool
+    from kerkov.tools.load_tools_tool import LoadToolsTool
     from kerkov.tools.recall_tool import RecallTool
     from kerkov.tools.skill_tool import SkillTool
     from kerkov.tools.tool_suite import ToolSuite, disabled_tools
@@ -154,6 +157,7 @@ def _fixture(
         sections = {"profile": prompt}
     else:
         tools.extend([spawn, AgentWaitTool(supervisor)])
+        tools.append(LoadToolsTool(lambda: tools, lambda: Mock(loaded_tools=())))
         names = {tool.name for tool in tools}
         catalog = skills.get_catalog_summary()
         index = agents.get_index_summary(disabled_tools(tools))
@@ -178,7 +182,9 @@ def _fixture(
     messages = ConversationEngine()._messages_for_provider(session)
     system = provider._extract_instructions(messages)
     sections["connections"] = messages[0].content.removeprefix(prompt).strip()
-    return _Fixture(provider, tools, system, sections)
+    visible = session.visible_tools
+    deferred = sorted({t.name for t in tools} - {t.name for t in visible})
+    return _Fixture(provider, visible, system, sections, deferred)
 
 
 def _cases() -> dict[str, tuple[ConfigManager, Mode | None]]:
@@ -238,7 +244,7 @@ def _environment() -> Iterator[tuple[SkillManager, AgentManager]]:
 
 
 def fixed_fixture(name: str) -> tuple[list[BaseTool], str]:
-    """Return schema-only tool instances and assembled instructions for offline replay."""
+    """Return the visible schema-only tools and assembled instructions for replay."""
     with _environment() as (skills, agents):
         fixture = _fixture(skills, agents, *_cases()[name])
         return fixture.tools, fixture.system
@@ -251,12 +257,9 @@ def benchmark(count: Counter) -> dict[str, Any]:
             name: _measure(count, _fixture(skills, agents, config, mode))
             for name, (config, mode) in _cases().items()
         }
-    universe = set(fixtures["purple"]["tools"])
+    universe = {*fixtures["purple"]["tools"], *fixtures["purple"]["deferred"]}
     for row in fixtures.values():
-        row["unavailable"] = sorted(universe.difference(row["tools"]))
-        # All registered tools are eager today. When #590 adds discovery, count
-        # registered but hidden tools here and exclude them from unavailable.
-        row["deferred"] = []
+        row["unavailable"] = sorted(universe.difference(row["tools"], row["deferred"]))
     return {
         "provider": "codex",
         "host": "Windows, cmd, unelevated",

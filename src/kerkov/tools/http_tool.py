@@ -86,58 +86,51 @@ with warnings.catch_warnings():
         profile: Optional[str] = Field(
             default=None,
             description=(
-                "Named credential profile (e.g. 'htb'). Pair with `path`. The "
-                "profile supplies base URL, default headers, and timeout."
+                "Credential profile (e.g. 'htb') that supplies the base URL, "
+                "headers and timeout. Use with `path`."
             ),
         )
         url: Optional[str] = Field(
             default=None,
-            description=(
-                "Full URL for ad-hoc requests. Mutually exclusive with `profile`."
-            ),
+            description="Full URL. Use either `url` or `profile`.",
         )
         path: Optional[str] = Field(
             default=None,
-            description="Path to join with the profile's base_url. Required with `profile`.",
+            description="Path under the profile's base URL. Required with `profile`.",
         )
         headers: Optional[Dict[str, str]] = Field(
             default=None,
-            description="Additional headers (merged on top of profile headers).",
+            description="Extra headers, overriding the profile's.",
         )
         params: Optional[Dict[str, Any]] = Field(
             default=None,
-            description="Query string parameters as key/value pairs.",
+            description="Query string parameters.",
         )
         json: Optional[Any] = Field(
             default=None,
-            description=(
-                "JSON body. Sets Content-Type: application/json automatically. "
-                "Mutually exclusive with `data`."
-            ),
+            description="JSON body; sets Content-Type. Use either `json` or `data`.",
         )
         data: Optional[str] = Field(
             default=None,
-            description="Raw text body. Mutually exclusive with `json`.",
+            description="Raw text body.",
         )
         timeout: Optional[float] = Field(
             default=None,
-            description="Per-request timeout in seconds. Falls back to profile or config default.",
+            description="Seconds. Defaults to the profile's or configured timeout.",
         )
         session: Optional[str] = Field(
             default=None,
             description=(
-                "Name of a cookie session (letters, digits, '_', '.', '-'). Requests "
-                "sharing a name share one cookie jar, so a login persists across "
-                "calls. Omit for stateless requests."
+                "Cookie jar name (letters, digits, '_', '.', '-'). Calls that share "
+                "it stay logged in. Omit for a stateless request."
             ),
         )
         follow_redirects: bool = Field(
             default=False,
             description=(
-                "Follow same-origin redirects (up to 10), carrying session cookies. "
-                "A redirect to another origin, or one that needs its own approval, "
-                "is not followed; the redirect response is returned so its Location "
-                "can be requested in a separate call."
+                "Follow up to 10 same-origin redirects. One that leaves the origin "
+                "or needs its own approval is returned instead; request its "
+                "Location in a separate call."
             ),
         )
 
@@ -159,14 +152,8 @@ class HTTPTool(BaseTool):
         super().__init__(
             name="http",
             description=(
-                "Send HTTP/HTTPS requests. Supports GET, POST, PUT, PATCH, DELETE. "
-                "Use `profile` + `path` for authenticated APIs (the profile supplies "
-                "base URL, headers, and timeout); use `url` for ad-hoc requests. "
-                "Set `json` for a JSON body (Content-Type set automatically) or `data` "
-                "for a raw text body. Maximum response size is 10MB. "
-                "Use `read_url` for readable HTML pages because `http` returns raw markup. "
-                "Set `session` to a name to keep cookies across calls (form logins, "
-                "CSRF tokens) and `follow_redirects` to follow same-origin redirects."
+                "Send an HTTP(S) request and return the raw response, up to 10MB. "
+                "For readable text from an HTML page use `read_url`."
             ),
         )
         self.profiles: Dict[str, ResolvedProfile] = profiles or {}

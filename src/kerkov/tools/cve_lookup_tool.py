@@ -55,17 +55,14 @@ class _CacheRead(NamedTuple):
 class CveLookupToolParams(ToolParams):
     action: Literal["get"] = Field(
         default="get",
-        description="Lookup action. Only 'get' (one CVE by id) is supported.",
+        description="Only 'get' is supported.",
     )
     cve_id: str = Field(
-        description="CVE identifier to look up, e.g. 'CVE-2021-44228'.",
+        description="For example 'CVE-2021-44228'.",
     )
     refresh: Optional[bool] = Field(
         default=False,
-        description=(
-            "Re-fetch from every source, ignoring cached records. Only worth "
-            "setting for a CVE published or revised within the cache TTL."
-        ),
+        description="Ignore cached records. Only for a CVE revised very recently.",
     )
 
 
@@ -76,14 +73,10 @@ class CveLookupTool(BaseTool):
         super().__init__(
             name="cve_lookup",
             description=(
-                "Look up authoritative data for a CVE from canonical feeds: "
-                "NVD (CVSS score, severity, vector, CWE, references), "
-                "CISA-KEV (is it exploited in the wild?), and EPSS (how likely "
-                "is exploitation?). Use it before rating or reporting any CVE — "
-                "recalled CVSS scores go stale and affected-version detail is "
-                "easily misremembered. Treat KEV listing and a high EPSS score "
-                "as outranking a high CVSS alone when prioritizing findings. "
-                "Results are cached, so repeat lookups cost nothing."
+                "Get a CVE's facts from NVD (CVSS, severity, CWE, references), "
+                "CISA KEV (exploited in the wild) and EPSS (likelihood of "
+                "exploitation). Use it before rating or reporting any CVE; "
+                "recalled scores go stale."
             ),
         )
         self.config = get_config()

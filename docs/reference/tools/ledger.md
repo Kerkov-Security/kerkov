@@ -355,7 +355,9 @@ flags, findings, next steps, assets and targets, connections, hosts, services, s
 retained, and one oversized high-priority entry can be skipped while smaller
 lower-priority entries after it are kept.
 
-Nothing is deleted by trimming. `op=list` still reads everything.
+Nothing is deleted by trimming. `op=list` still reads everything. An entry whose long
+fields are left out of the injected copy ends with a pointer that names them, such as
+`[description, remediation: ledger op=list]`.
 
 ## Approval
 

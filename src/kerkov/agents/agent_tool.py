@@ -75,10 +75,9 @@ _SHARED_DESCRIPTION = (
 )
 
 _DETACHED_DESCRIPTION = (
-    "Delegate a batch of self-contained sub-tasks to isolated agents. The "
-    "agents run in the background and this call returns immediately with "
-    "their ids — collect their reports with `agent_wait`, or keep working "
-    "and they will be delivered to you when they finish. " + _SHARED_DESCRIPTION
+    "Start a batch of self-contained sub-tasks on isolated background agents. "
+    "Returns their ids at once, not their findings: collect reports with "
+    "`agent_wait`, or keep working and each is delivered when it is ready."
 )
 
 _BLOCKING_DESCRIPTION = (
@@ -112,34 +111,33 @@ class AgentTaskSpec(BaseModel):
     """One delegated task in a `delegate` batch."""
 
     agent_type: str = Field(
-        description="Profile name: built-in (recon, analysis, exploit, general) "
-        "or a user-defined AGENT.md."
+        description="Profile name: recon, analysis, exploit, general, "
+        "container-operator or a user-defined one."
     )
-    instruction: str = Field(description="Clear, self-contained task for the agent.")
+    instruction: str = Field(
+        description="The complete task; the agent sees nothing else you know."
+    )
     name: str = Field(
         default="",
-        description="Short kebab-case name for this task, 2-4 words, describing "
-        "what the agent is doing (e.g. 'google-pinger', 'tomcat-enum'). This is "
-        "what the user sees while it runs, so make it recognisable.",
+        description="Kebab-case label the user sees, 2-4 words, such as "
+        "'tomcat-enum'.",
     )
     success_criteria: str = Field(
         default="",
-        description="How the agent knows it is done. Optional but recommended.",
+        description="How the agent knows it is done. Recommended.",
     )
     allowed_tools: Optional[List[str]] = Field(
         default=None,
-        description="Optional subset of the profile's tools; can only narrow, "
-        "never widen, the profile's whitelist. Every agent can always call "
-        "`report`, so there is no need to list it.",
+        description="Limit the agent to these of its profile's tools. Cannot add "
+        "tools; `report` is always included.",
     )
     task_kind: Literal["general", "extract", "format", "analyze"] = Field(
         default="general",
-        description="Routing hint. Use extract or format only for routine extraction "
-        "or reformatting of supplied facts (small tier), or analyze for bounded "
-        "routine analysis (medium tier). In auto mode only the built-in analysis "
-        "profile with tools restricted to read/recall and bounded, nonempty success criteria may "
-        "use small or medium models; these agents cannot delegate. Leave general "
-        "for complex, sensitive, or uncertain work (large tier).",
+        description="Model routing hint: extract or format for routine work on "
+        "supplied facts, analyze for bounded routine analysis, general for "
+        "anything complex, sensitive or uncertain. Only the built-in analysis "
+        "profile, limited to read/recall and given success criteria, can use a "
+        "smaller model; such agents cannot delegate.",
     )
 
 
@@ -147,9 +145,7 @@ class SpawnAgentParams(ToolParams):
     """Batch payload for `delegate`."""
 
     tasks: List[AgentTaskSpec] = Field(
-        description="One or more tasks to delegate. All are launched "
-        "concurrently and run in the background; this call returns as soon "
-        "as they start.",
+        description="The tasks, all run concurrently.",
         min_length=1,
     )
 

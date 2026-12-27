@@ -71,21 +71,18 @@ def _make_backend(
 
 
 class WebSearchToolParams(ToolParams):
-    query: str = Field(description="Search query. Required, non-empty.")
+    query: str = Field(description="Search query.")
     num_results: Optional[int] = Field(
         default=5,
-        description="Number of results to return (clamped to the configured maximum).",
+        description="Number of results, up to the configured maximum.",
     )
     recency: Optional[str] = Field(
         default=None,
-        description=(
-            "Optional freshness filter — one of 'day', 'week', 'month', 'year'. "
-            "Useful for 'latest' queries; passed through where the backend supports it."
-        ),
+        description="Freshness: day, week, month or year, where supported.",
     )
     site: Optional[str] = Field(
         default=None,
-        description="Optional domain restriction (e.g. 'github.com').",
+        description="Limit to one domain, e.g. 'github.com'.",
     )
 
 
@@ -102,13 +99,9 @@ class WebSearchTool(BaseTool):
         super().__init__(
             name="web_search",
             description=(
-                "Search the live web and return a ranked list of results "
-                "(title, url, snippet). Use it for volatile or specific facts "
-                "that may be stale in training data — CVEs, version details, "
-                "current tool flags, whether a public PoC exists — not for "
-                "stable methodology you already know. Snippet-only: pick the "
-                "most promising URLs and deep-read them with `read_url` for "
-                "clean, size-bounded page text."
+                "Search the live web for facts that go stale, such as versions, "
+                "tool flags and public PoCs. Returns titles, URLs and snippets "
+                "only; read the promising pages with `read_url`."
             ),
         )
         self.config = config or get_config()

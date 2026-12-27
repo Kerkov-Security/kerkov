@@ -12,24 +12,34 @@ from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.credentials import CredentialManager, CredentialPrompt
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 
+# Every bundled skill fits one page. The conversation engine keeps a page whole, so
+# this is also the most one load can add to history.
+SKILL_PAGE_CHARS = 16_000
+
+
+def _page(content: str, offset: int) -> tuple[str, Optional[int]]:
+    """One page of a skill and where the next starts, broken between lines."""
+    end = offset + SKILL_PAGE_CHARS
+    if end >= len(content):
+        return content[offset:], None
+    line_end = content.rfind("\n", offset, end) + 1
+    end = line_end or end
+    return content[offset:end], end
+
 
 class SkillToolParams(ToolParams):
-    action: str = Field(description="Action to perform: 'list', 'load', or 'search'")
-    skill_id: Optional[str] = Field(
-        default=None,
-        description="Skill name to load (required for 'load' action)",
+    action: str = Field(description="list, load or search")
+    skill_id: Optional[str] = Field(default=None, description="load: the skill's name.")
+    offset: int = Field(
+        default=0,
+        description="load: where to continue a long skill, from the previous page.",
     )
-    query: Optional[str] = Field(
-        default=None,
-        description="Search query string (for 'search' action)",
-    )
+    query: Optional[str] = Field(default=None, description="search: keywords.")
     tags: Optional[list[str]] = Field(
-        default=None,
-        description="Filter by tags (for 'search' action)",
+        default=None, description="search: only skills with these tags."
     )
     category: Optional[str] = Field(
-        default=None,
-        description="Filter by category (for 'search' action)",
+        default=None, description="search: only this category."
     )
 
 
@@ -53,10 +63,9 @@ class SkillTool(BaseTool):
         super().__init__(
             name="skill_lookup",
             description=(
-                "Look up security skill files. Actions: "
-                "'list' returns all available skills, "
-                "'load' returns the full instructions for a skill (requires skill_id), "
-                "'search' finds skills matching a query/tags/category."
+                "Find and read security skill files, which hold step-by-step "
+                "instructions. load returns a skill's instructions, list every "
+                "skill, search those matching a query, tags or category."
             ),
         )
         self._skill_manager = skill_manager
@@ -67,7 +76,7 @@ class SkillTool(BaseTool):
         return SkillToolParams
 
     def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
-        """Widen to the whole tool: reads packaged skill definitions."""
+        """Widen to the whole tool: every call and page reads skill definitions."""
         return ApprovalScope.whole_tool()
 
     def validate_params(self, toolParams: SkillToolParams) -> Optional[str]:
@@ -75,6 +84,8 @@ class SkillTool(BaseTool):
             return f"Invalid action: '{toolParams.action}'. Must be 'list', 'load', or 'search'."
         if toolParams.action == "load" and not toolParams.skill_id:
             return "skill_id is required for 'load' action."
+        if toolParams.offset < 0:
+            return "offset must be greater than or equal to 0."
         if toolParams.action == "search" and not any(
             [toolParams.query, toolParams.tags, toolParams.category]
         ):
@@ -85,7 +96,7 @@ class SkillTool(BaseTool):
         if toolParams.action == "list":
             return self._handle_list()
         elif toolParams.action == "load":
-            return await self._handle_load(toolParams.skill_id)
+            return await self._handle_load(toolParams.skill_id, toolParams.offset)
         elif toolParams.action == "search":
             return self._handle_search(
                 toolParams.query, toolParams.tags, toolParams.category
@@ -130,7 +141,7 @@ class SkillTool(BaseTool):
             metadata={"count": len(skills)},
         )
 
-    async def _handle_load(self, skill_id: str) -> ToolResult:
+    async def _handle_load(self, skill_id: str, offset: int = 0) -> ToolResult:
         entry = self._skill_manager.get_skill(skill_id)
         if not entry:
             return ToolResult(
@@ -228,11 +239,26 @@ class SkillTool(BaseTool):
                 output="",
                 error=f"Skill '{skill_id}' is no longer available. Reload the skill catalog and retry.",
             )
-        return ToolResult(
-            success=True,
-            output=header + content,
-            metadata=metadata,
-        )
+        if offset and offset >= len(content):
+            return ToolResult(
+                success=False,
+                output="",
+                error=(
+                    f"offset {offset} is past the end of skill '{entry.name}' "
+                    f"({len(content)} characters)."
+                ),
+            )
+        page, next_offset = _page(content, offset)
+        if offset:
+            header += f"Continued from offset {offset}.\n\n"
+        if next_offset is not None:
+            metadata["next_offset"] = next_offset
+            page += (
+                f"\n\n[Skill incomplete: {next_offset} of {len(content)} characters "
+                f"so far. Before following it, read the rest with skill_lookup("
+                f"action='load', skill_id='{entry.name}', offset={next_offset}).]"
+            )
+        return ToolResult(success=True, output=header + page, metadata=metadata)
 
     def _handle_search(
         self,
