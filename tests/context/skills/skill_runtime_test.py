@@ -43,7 +43,10 @@ def test_loaded_helper_uses_quoted_runtime_with_no_python_on_path(
         text = result.output
     else:
         cli = SimpleNamespace(
-            skill_manager=manager, console=Mock(), get_response=AsyncMock()
+            skill_manager=manager,
+            tools=[],
+            console=Mock(),
+            get_response=AsyncMock(),
         )
         asyncio.run(SkillLoadMessage("runtime-test").execute(cli))
         text = cli.get_response.call_args.args[0]
