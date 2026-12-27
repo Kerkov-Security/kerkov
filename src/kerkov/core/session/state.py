@@ -94,6 +94,7 @@ def build_session_state(
         skill_manager=SkillManager(
             extra_dirs=config.skills_extra_dirs,
             include_global=config.global_skills_enabled,
+            include_installed=True,
         ),
         agent_manager=AgentManager(),
         agent_registry=AgentRegistry(

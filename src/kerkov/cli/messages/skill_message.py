@@ -3,6 +3,8 @@ Skill slash command message types:
 /skill, /skill <id>, /skill <id> <args>, /skill search <query>
 """
 
+import asyncio
+
 from rich.table import Table
 from rich.text import Text
 
@@ -14,6 +16,7 @@ from kerkov.context.skills.compatibility import (
     join_names,
     load_notes,
 )
+from kerkov.context.skills.listing import source_label
 from kerkov.context.skills.models import IneligibilityReason
 from kerkov.context.skills.skill_manager import PRIMARY_ROOT_LABEL
 
@@ -76,7 +79,7 @@ class SkillListMessage(UserMessage):
                 status,
             ]
             if show_source:
-                row.append(entry.source)
+                row.append(await asyncio.to_thread(source_label, entry))
             table.add_row(*row)
 
         console.print()

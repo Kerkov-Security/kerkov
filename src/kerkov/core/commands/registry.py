@@ -350,23 +350,30 @@ COMMAND_SPECS: List[CommandSpec] = [
         intent=Intent.SKILL,
         help=HelpEntry(
             category="Skills",
-            summary="List, search or reload skills, or load one with optional input.",
+            summary="List, search, install or reload skills, or load one with input.",
             syntax=[
                 "/skill",
                 "/skill search <query>",
                 "/skill reload",
+                "/skill install <owner/repo | URL> [skill] [--ref <ref>]",
+                "/skill update <name> [--ref <ref>]",
+                "/skill remove <name>",
                 "/skill <name> [args]",
             ],
             details=(
                 "With no argument, lists available skills. 'search <query>' filters "
                 "by keyword. 'reload' picks up added, edited and removed skills "
-                "without a restart. '<name> [args]' loads a skill, optionally passing input "
+                "without a restart. 'install' downloads a skill from a public GitHub "
+                "repository and shows its source, commit and files before you "
+                "decide; 'update' shows what would change. 'update' and 'remove' "
+                "only touch skills installed this way. '<name> [args]' loads a skill, optionally passing input "
                 "to it."
             ),
             examples=[
                 "/skill",
                 "/skill search sqli",
                 "/skill reload",
+                "/skill install vercel-labs/skills find-skills",
                 "/skill localhost-scan 10.0.0.1",
             ],
         ),

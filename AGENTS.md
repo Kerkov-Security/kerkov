@@ -87,7 +87,6 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   never restate the next line.
 - Docstrings are one line unless correct use requires more. Never repeat type
   hints in Args/Returns.
-- Use Black (88 columns), isort (Black profile) and Flake8's PEP 8 blank lines.
 - Keep the misspelled filename `src/kerkov/providers/anthrophic_provider.py`.
 
 ## Tool and provider wiring
@@ -110,6 +109,8 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   `search.formats: json`, or every request gets 403. Search setup and
   `/skill reload` update the session and future agents; running agents keep theirs.
   A reload that finds no catalog change must leave the system prompt unchanged.
+- `context/skills/skill_installer.py` writes only `~/.kerkov/installed-skills`, for
+  the operator only: review a pinned commit, then publish by rename.
 - CLI and web add `SkillTool`, `SpawnAgentTool` (`delegate`), `AgentWaitTool`
   (`agent_wait`) and, last, `LoadToolsTool` (`load_tools`). With `KB_ENABLED`, both
   add `RecallTool` and `LedgerTool`, bound to the live engagement by late getters.
@@ -318,8 +319,8 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   helper and `web/runtime/approval.py`.
 - `core/commands/registry.py:COMMAND_SPECS` is the single command registry
   shared by the CLI and the web console; `cli/input_parser.py` pairs each spec
-  with its CLI builder and handlers live in `cli/messages/`. Add or change
-  commands in those places and avoid a second command list.
+  with its CLI builder and handlers live in `cli/messages/`. Change
+  commands there; keep one list.
 - Web main runs have a per-turn `EventInterrupt` and support
   `user.message.stop`. A racing completion is discarded with its usage recorded
   as side spend, except one carrying a stop-exempt `report`, whose findings still

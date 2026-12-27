@@ -24,6 +24,7 @@ from kerkov.context.skills.compatibility import (
     parse_allowed_tools,
     plain_text,
 )
+from kerkov.context.skills.install_record import installed_skills_dir, read_record
 from kerkov.context.skills.models import (
     EligibilityResult,
     IneligibilityReason,
@@ -62,6 +63,7 @@ AGENTS_SKILLS_SUBDIR = Path(".agents") / "skills"
 PRIMARY_ROOT_LABEL = "skills"
 PROJECT_ROOT_LABEL = "project-agents"
 EXTERNAL_ROOT_LABEL = "external"
+INSTALLED_ROOT_LABEL = "installed"
 GLOBAL_ROOT_LABEL = "global-agents"
 
 
@@ -86,8 +88,11 @@ class SkillManager:
         skills_dir: Optional[str] = None,
         extra_dirs: Optional[list[str]] = None,
         include_global: bool = False,
+        include_installed: bool = False,
     ):
-        self._roots = self._resolve_roots(skills_dir, extra_dirs, include_global)
+        self._roots = self._resolve_roots(
+            skills_dir, extra_dirs, include_global, include_installed
+        )
         self._load({})
 
     def _load(self, previous: dict[str, SkillEntry]) -> None:
@@ -135,8 +140,9 @@ class SkillManager:
         skills_dir: Optional[str],
         extra_dirs: Optional[list[str]],
         include_global: bool,
+        include_installed: bool,
     ) -> list[SkillRoot]:
-        """Order the roots to scan: shipped, then configured, then global.
+        """Order the roots to scan: shipped, configured, installed, then global.
 
         Precedence is first-wins, so an external skill can never replace a
         shipped playbook of the same name. No root depends on the launch
@@ -179,6 +185,9 @@ class SkillManager:
             text = str(raw).strip()
             if text:
                 add(EXTERNAL_ROOT_LABEL, text)
+
+        if include_installed:
+            add(INSTALLED_ROOT_LABEL, installed_skills_dir(), optional=True)
 
         if include_global:
             for path in global_skill_dirs():
@@ -388,6 +397,9 @@ class SkillManager:
                     )
 
             resolved = path.resolve()
+            origin = None
+            if root.label == INSTALLED_ROOT_LABEL:
+                origin = read_record(resolved.parent)
             return SkillEntry(
                 name=name,
                 description=description,
@@ -400,6 +412,7 @@ class SkillManager:
                 content=content,
                 source=root.label,
                 source_root=root.path,
+                origin=origin,
                 compatibility=optional_text(
                     meta.get("compatibility"), MAX_COMPATIBILITY_CHARS
                 ),

@@ -2,6 +2,7 @@
 SkillTool — LLM-invocable tool for listing, loading, and searching skills.
 """
 
+import asyncio
 import copy
 from typing import Any, Callable, Collection, Dict, Optional
 
@@ -119,12 +120,16 @@ class SkillTool(BaseTool):
 
     async def run(self, toolParams: SkillToolParams) -> ToolResult:
         if toolParams.action == "list":
-            return self._handle_list()
+            # Listings hash installed skills to say which were edited.
+            return await asyncio.to_thread(self._handle_list)
         elif toolParams.action == "load":
             return await self._handle_load(toolParams.skill_id, toolParams.offset)
         elif toolParams.action == "search":
-            return self._handle_search(
-                toolParams.query, toolParams.tags, toolParams.category
+            return await asyncio.to_thread(
+                self._handle_search,
+                toolParams.query,
+                toolParams.tags,
+                toolParams.category,
             )
         # Should not reach here due to validate_params
         return ToolResult(success=False, output="", error="Unknown action")
@@ -213,9 +218,10 @@ class SkillTool(BaseTool):
                     ),
                 )
 
+        source = await asyncio.to_thread(source_tag, entry)
         header = (
             f"# Skill: {entry.name}\n"
-            f"**Location:** `{entry.skill_dir}`{source_tag(entry)}\n"
+            f"**Location:** `{entry.skill_dir}`{source}\n"
             f"Resolve any relative paths in this skill "
             f"(e.g. `scripts/foo.py`) against this directory.\n\n"
         )

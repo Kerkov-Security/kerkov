@@ -26,13 +26,18 @@ _BIDI_CONTROLS = frozenset("\u200e\u200f\u202a\u202b\u202c\u202d\u202e") | froze
 )
 
 
-def plain_text(value: str, limit: int) -> str:
-    """Put a skill author's text on one line, without control characters."""
-    visible = "".join(
+def visible_text(value: str) -> str:
+    """Drop characters that would act on a terminal instead of showing."""
+    return "".join(
         char
-        for char in " ".join(value.split())
+        for char in value
         if unicodedata.category(char) not in ("Cc", "Cs") and char not in _BIDI_CONTROLS
     )
+
+
+def plain_text(value: str, limit: int) -> str:
+    """Put a skill author's text on one line, without control characters."""
+    visible = visible_text(" ".join(value.split()))
     if len(visible) <= limit:
         return visible
     return visible[: limit - 1].rstrip() + "…"
