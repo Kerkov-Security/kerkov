@@ -10,7 +10,12 @@ from unittest.mock import patch
 import httpx
 from trafilatura.settings import Document
 
+from kerkov.agents.agent_approval import AgentDenyRules, SupervisedAgentApproval
+from kerkov.agents.agent_session import AgentSession
+from kerkov.core.approval_types import authorizing_followups
 from kerkov.core.config_manager import ConfigManager
+from kerkov.core.session.approval_mode_manager import ApprovalMode, ApprovalModeManager
+from kerkov.core.session.approval_rules import ApprovalRulesEngine, parse_rules
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.read_url_tool import ReadUrlTool
 
@@ -204,6 +209,49 @@ class ReadUrlExtractionTest(unittest.TestCase):
         self.assertNotIn("giantScript", result.output)
         self.assertFalse(result.metadata["truncated"])
 
+    def test_agent_checks_each_redirect_before_contacting_the_destination(self) -> None:
+        tool = ReadUrlTool(config=_create_mock_config())
+        rules = parse_rules(
+            [{"deny": "read_url({'url': 'https://private.example/*'})"}]
+        )
+        approval = SupervisedAgentApproval(
+            AgentSession(id="a1", agent_run_id="r", profile="research", task="t"),
+            deny_rules=AgentDenyRules(
+                ApprovalRulesEngine(rules), ApprovalModeManager(ApprovalMode.NORMAL)
+            ),
+        )
+        requests = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(str(request.url))
+            target = "/latest" if len(requests) == 1 else "https://private.example/doc"
+            return httpx.Response(302, headers={"location": target})
+
+        with (
+            authorizing_followups(
+                lambda params: approval.permits_unprompted(tool, params)
+            ),
+            patch("httpx.AsyncClient", side_effect=_create_mock_async_client(handler)),
+        ):
+            result = asyncio.run(tool.execute({"url": _URL}))
+        self.assertFalse(result.success)
+        self.assertIn("Redirect stopped", result.error or "")
+        self.assertEqual(requests, [_URL, "https://example.com/latest"])
+
+    def test_unapproved_redirect_stops_after_the_initial_read(self) -> None:
+        requests = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(str(request.url))
+            return httpx.Response(302, headers={"location": "/latest"})
+
+        with patch("httpx.AsyncClient", side_effect=_create_mock_async_client(handler)):
+            result = asyncio.run(
+                ReadUrlTool(config=_create_mock_config()).execute({"url": _URL})
+            )
+        self.assertFalse(result.success)
+        self.assertEqual(requests, [_URL])
+
     def test_redirects_to_xhtml_page_are_followed(self) -> None:
         requests: List[str] = []
 
@@ -217,7 +265,12 @@ class ReadUrlExtractionTest(unittest.TestCase):
                 headers={"content-type": "Application/XHTML+XML; charset=UTF-8"},
             )
 
-        with patch("httpx.AsyncClient", side_effect=_create_mock_async_client(handler)):
+        with (
+            authorizing_followups(
+                lambda params: params["url"] == "https://example.com/latest"
+            ),
+            patch("httpx.AsyncClient", side_effect=_create_mock_async_client(handler)),
+        ):
             result = asyncio.run(
                 ReadUrlTool(config=_create_mock_config()).execute({"url": _URL})
             )
@@ -266,7 +319,10 @@ class ReadUrlExtractionTest(unittest.TestCase):
             self.assertEqual(str(request.url), resolved_url)
             return httpx.Response(200, text=html, headers={"content-type": "text/html"})
 
-        with patch("httpx.AsyncClient", side_effect=_create_mock_async_client(handler)):
+        with (
+            authorizing_followups(lambda params: params["url"] == resolved_url),
+            patch("httpx.AsyncClient", side_effect=_create_mock_async_client(handler)),
+        ):
             result = asyncio.run(
                 ReadUrlTool(config=_create_mock_config()).execute({"url": _URL})
             )
@@ -326,7 +382,10 @@ class ReadUrlExtractionTest(unittest.TestCase):
                 )
             return _create_mock_html_response(request)
 
-        with patch("httpx.AsyncClient", side_effect=_create_mock_async_client(handler)):
+        with (
+            authorizing_followups(lambda params: True),
+            patch("httpx.AsyncClient", side_effect=_create_mock_async_client(handler)),
+        ):
             result = asyncio.run(
                 ReadUrlTool(config=_create_mock_config()).execute({"url": _URL})
             )
@@ -521,6 +580,7 @@ class ReadUrlErrorTest(unittest.TestCase):
             return httpx.Response(302, headers={"location": "/release"})
 
         with (
+            authorizing_followups(lambda params: True),
             patch("httpx.AsyncClient", side_effect=_create_mock_async_client(handler)),
             patch("kerkov.tools.read_url_tool._extract_content") as extract,
         ):

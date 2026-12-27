@@ -131,6 +131,10 @@ reason: `origin + "*"` would also match `https://host.attacker.example`.
 `max_chars` and `offset` never reach a saved rule. A rule pinned to one offset
 would never match the next page of the same document.
 
+Each redirect must also pass the current approval policy without a prompt.
+If a destination needs separate approval or a deny rule blocks it, the read
+stops before contacting that destination. This applies to delegated agents too.
+
 ### Returns
 
 The extracted text as output. Metadata carries `url`, `resolved_url` (the final
