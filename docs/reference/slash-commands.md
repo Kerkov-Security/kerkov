@@ -11,8 +11,8 @@ that only work in the terminal. A bare `/` or a path with multiple segments
 such as `/etc/hosts` starts an ordinary chat message.
 
 `<angle brackets>` mark required arguments, `[square brackets]` optional ones,
-and `a|b` a choice. In an interactive terminal, `/provider` and `/model`
-open pickers when you omit the name. Use `/help <command>` for details.
+and `a|b` a choice. In an interactive terminal, `/provider`, `/model` and
+`/effort` open pickers when you omit the argument. Use `/help <command>` for details.
 
 ## Session
 
@@ -40,7 +40,7 @@ open pickers when you omit the name. Use `/help <command>` for details.
 |---|---|---|---|
 | `/provider` | `/providers` | `/provider [<name>]` | Open the provider picker, or switch directly by name. Selecting Codex starts browser sign-in when needed; `custom` asks for an OpenAI-compatible endpoint. |
 | `/model` | `/models` | `/model [<name>]` | Open the model picker for the current provider, or switch directly by name. |
-| `/effort` | — | `/effort [low\|medium\|high\|xhigh\|max]` | Show or set [reasoning effort](../guides/providers.md#reasoning-effort). With no argument, shows the level, what the current model is sent and the level new agents use. The choice is saved for future sessions. |
+| `/effort` | — | `/effort [low\|medium\|high\|xhigh\|max]` | Open the [reasoning effort](../guides/providers.md#reasoning-effort) picker, or set a level directly. Cancelling the picker shows the level, what the current model is sent and the level new agents use; the web console and `--message` show that without a picker. The choice is saved for future sessions. |
 | `/daybreak` | — | `/daybreak [on\|off\|auto]` | Show or set [OpenAI Daybreak](../guides/providers.md#openai-daybreak) access for the Codex provider. The choice is saved for future sessions. |
 
 ## Skills

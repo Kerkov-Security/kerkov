@@ -4,7 +4,7 @@ import asyncio
 import io
 import json
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from rich.console import Console
@@ -159,10 +159,44 @@ def test_cli_parses_the_command(typed, argument):
     [("high", "Reasoning effort: high"), ("[bold]", "Unknown reasoning effort")],
 )
 def test_cli_prints_the_reply(argument, expected):
-    output = io.StringIO()
-    cli = MagicMock()
-    cli.console = Console(file=output, width=200)
+    cli = _create_mock_cli()
+    asyncio.run(EffortMessage(argument).execute(cli))
+    assert expected in cli.console.file.getvalue()
+    cli.input_manager.choose.assert_not_awaited()
+
+
+def _create_mock_cli(chosen=None, non_interactive=False):
+    cli = MagicMock(_non_interactive=non_interactive)
+    cli.console = Console(file=io.StringIO(), width=200)
     cli.provder_manager.provider = _Provider(tuple(ReasoningEffort))
     cli.reasoning_effort_manager = ReasoningEffortManager()
-    asyncio.run(EffortMessage(argument).execute(cli))
-    assert expected in output.getvalue()
+    cli.input_manager.choose = AsyncMock(return_value=chosen)
+    return cli
+
+
+def test_no_argument_picks_from_every_level(settings_path):
+    cli = _create_mock_cli(chosen="xhigh")
+    asyncio.run(EffortMessage().execute(cli))
+    call = cli.input_manager.choose.await_args
+    assert [value for value, _ in call.args[1]] == [e.value for e in ReasoningEffort]
+    assert call.kwargs["default"] == "medium"
+    assert cli.reasoning_effort_manager.current is ReasoningEffort.XHIGH
+    assert json.loads(settings_path.read_text()) == {"REASONING_EFFORT": "xhigh"}
+    assert "✓ Reasoning effort: xhigh" in cli.console.file.getvalue()
+
+
+def test_cancelling_the_picker_reports_the_level_without_saving(settings_path):
+    cli = _create_mock_cli(chosen=None)
+    asyncio.run(EffortMessage().execute(cli))
+    cli.input_manager.choose.assert_awaited_once()
+    output = cli.console.file.getvalue()
+    assert "Reasoning effort: medium" in output
+    assert "✓" not in output
+    assert not settings_path.exists()
+
+
+def test_a_one_shot_run_reports_instead_of_asking():
+    cli = _create_mock_cli(chosen="max", non_interactive=True)
+    asyncio.run(EffortMessage().execute(cli))
+    cli.input_manager.choose.assert_not_awaited()
+    assert "Reasoning effort: medium" in cli.console.file.getvalue()

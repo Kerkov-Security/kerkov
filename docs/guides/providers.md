@@ -80,11 +80,13 @@ that model for the rest of the session.
 | `nvidia` | `reasoning_effort` for gpt-oss models only. |
 | `custom` | `reasoning_effort` if you set `CUSTOM_ACCEPTS_REASONING_EFFORT=true`. |
 
-Use `/effort` to see the level and what the current model is sent, or
-`/effort high` to change it from the next turn. The terminal UI also has a
-picker on `ctrl+x e`, and the web console has a selector beside the model. The
-choice is saved for future sessions; `REASONING_EFFORT` in the environment or a
-`.env` file overrides it at startup, and `/effort` tells you when it does.
+Use `/effort` in the CLI or terminal UI to pick a level, or `/effort high` to set
+one directly. The change applies from the next turn. Press `esc` in the picker to
+keep the level and see what the current model is sent. The terminal UI also opens
+a picker on `ctrl+x e`. The web console has a selector beside the model, and
+`/effort` there shows the level. The choice is saved for future sessions;
+`REASONING_EFFORT` in the environment or a `.env` file overrides it at startup,
+and `/effort` tells you when it does.
 
 Agents start at the main conversation's level, or at `AGENT_REASONING_EFFORT` if
 you set it, and keep that level until they finish. With `/model auto`, small
