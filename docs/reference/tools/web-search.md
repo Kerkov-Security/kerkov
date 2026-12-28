@@ -92,7 +92,7 @@ Every call re-fetches the page. There is no cache.
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `url` | string | **required** | The page to read. |
-| `max_chars` | integer | [`READ_MAX_CHARS`](../configuration.md#web-page-reads-read_url) (20000) | Output budget, truncation marker included. Can only request *less* than the configured maximum. |
+| `max_chars` | integer | [`READ_MAX_CHARS`](../configuration.md#file-and-web-page-reads) (20000) | Output budget, truncation marker included. Can only request *less* than the configured maximum. |
 | `offset` | integer | `0` | Character offset into the extracted text, for continuing a long page. |
 
 A 10 MB download guard applies before extraction, so an unexpectedly large

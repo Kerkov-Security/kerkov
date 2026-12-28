@@ -53,6 +53,7 @@ rules:
 
   # auto-approve low-risk, read-only calls
   - allow: "read({})"
+  - allow: "search_files({})"
   - allow: "http({'method': 'GET'})"
   - allow: "exec({'command': 'nmap *'})"
 ```

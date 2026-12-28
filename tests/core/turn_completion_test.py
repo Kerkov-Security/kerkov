@@ -161,6 +161,7 @@ def test_a_permitted_batch_does_not_clear_an_earlier_denial(by_rule):
     approval = SimpleNamespace(
         approve=AsyncMock(side_effect=[denied, permitted]),
         permits_unprompted=lambda tool, params: False,
+        denied_by_rule=lambda tool_name, params: False,
     )
     session = _run([_echo("a"), _echo("b"), _say(STOPPED)], approval=approval)
     assert _calls(session) == 3

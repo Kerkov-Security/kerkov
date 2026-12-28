@@ -45,6 +45,7 @@ DENYLISTED_SYMBOLS = (
 # conditional ones included, must appear here; the check reports any that do not.
 TOOL_PAGES = {
     "read": "reference/tools/read-write.md",
+    "search_files": "reference/tools/read-write.md",
     "write": "reference/tools/read-write.md",
     "read_url": "reference/tools/web-search.md",
     "web_search": "reference/tools/web-search.md",

@@ -518,6 +518,16 @@ def permitted_without_prompt(
     return verdict == "allow" or (verdict is None and mode == ApprovalMode.PERMISSIVE)
 
 
+def denied_by_rules(
+    engine: ApprovalRulesEngine,
+    mode: ApprovalMode,
+    tool_name: str,
+    params: Dict[str, Any],
+) -> bool:
+    """Whether the rules deny a call to the named tool; yolo ignores them."""
+    return mode != ApprovalMode.YOLO and engine.evaluate(tool_name, params) == "deny"
+
+
 def _approval_source_exists(source: Any) -> bool:
     if hasattr(source, "exists"):
         return bool(source.exists())

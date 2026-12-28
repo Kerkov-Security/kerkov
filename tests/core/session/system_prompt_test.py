@@ -51,6 +51,18 @@ class SystemPromptTest(unittest.TestCase):
                 with self.subTest(mode=mode, rule=rule):
                     self.assertIn(rule, prompt)
 
+    def test_source_review_does_not_depend_on_scanners_or_execution(self) -> None:
+        for mode in ModeType:
+            for tools in (ALL_TOOLS, ALL_TOOLS - {"exec", "process", "write"}):
+                prompt = _build(mode, tools)
+                for rule in (
+                    "when scanners fail, keep reading",
+                    "call the rest not assessed, never clean",
+                    "rules out scanners, not opening or searching files",
+                ):
+                    with self.subTest(mode=mode, rule=rule, tools=len(tools)):
+                        self.assertIn(rule, prompt)
+
     def test_boundaries_of_each_role_survive(self) -> None:
         for mode, rule in (
             (ModeType.RED, "Skip remediation advice unless asked"),

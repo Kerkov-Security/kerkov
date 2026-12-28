@@ -25,6 +25,7 @@ from kerkov.tools.read_tool import ReadTool
 from kerkov.tools.read_url_tool import ReadUrlTool
 from kerkov.tools.sast_tool import SastScanTool
 from kerkov.tools.sbom_tool import SbomGenerateTool
+from kerkov.tools.search_files_tool import SearchFilesTool
 from kerkov.tools.vulnerability_scan_tool import VulnerabilityScanTool
 from kerkov.tools.web_search_tool import WebSearchTool
 from kerkov.tools.write_tool import WriteTool
@@ -104,6 +105,7 @@ class ToolSuite:
         config = config or get_config()
         tools: list[BaseTool] = [
             ReadTool(config=config),
+            SearchFilesTool(config=config),
             ReadUrlTool(config=config),
             WriteTool(write_tool_enabled=config.write_tool_enabled),
             HTTPTool(

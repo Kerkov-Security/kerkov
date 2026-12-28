@@ -48,6 +48,8 @@ rules:
   # `read` covers any host path the process can open, not only the workspace,
   # apart from the secrets denied above.
   - allow: "read({})"
+  # Confined to the engagement workspace, unlike `read`.
+  - allow: "search_files({})"
   - allow: "process({'action': 'list'})"
   - allow: "process({'action': 'poll'})"
   - allow: "process({'action': 'log'})"

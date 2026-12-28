@@ -13,10 +13,10 @@ For how agents run, see [`delegate` and `agent_wait`](tools/delegate.md) and the
 
 | Profile | For | Tools |
 |---|---|---|
-| `recon` | Enumeration, OSINT, and scanning — no exploitation, no write. | `read`, `http`, `web_search`, `read_url`, `cve_lookup`, `exec`, `process`, `sbom_generate`, `vulnerability_scan`, `skill_lookup`, `recall`, `ledger` |
-| `analysis` | Read-only review of logs, code, or artifacts. | `read`, `skill_lookup`, `recall`, `ledger` |
-| `exploit` | Exploitation and payload work on authorized targets. | `read`, `write`, `http`, `web_search`, `read_url`, `cve_lookup`, `exec`, `process`, `skill_lookup`, `recall`, `ledger`, `zap` |
-| `general` | Default ad-hoc delegation. | `read`, `http`, `web_search`, `read_url`, `cve_lookup`, `exec`, `process`, `skill_lookup`, `recall`, `ledger` |
+| `recon` | Enumeration, OSINT, and scanning — no exploitation, no write. | `read`, `search_files`, `http`, `web_search`, `read_url`, `cve_lookup`, `exec`, `process`, `sbom_generate`, `vulnerability_scan`, `skill_lookup`, `recall`, `ledger` |
+| `analysis` | Read-only review of logs, code, or artifacts. | `read`, `search_files`, `skill_lookup`, `recall`, `ledger` |
+| `exploit` | Exploitation and payload work on authorized targets. | `read`, `search_files`, `write`, `http`, `web_search`, `read_url`, `cve_lookup`, `exec`, `process`, `skill_lookup`, `recall`, `ledger`, `zap` |
+| `general` | Default ad-hoc delegation. | `read`, `search_files`, `http`, `web_search`, `read_url`, `cve_lookup`, `exec`, `process`, `skill_lookup`, `recall`, `ledger` |
 | `research` | Public advisory and documentation research without commands or access to engagement memory. | `web_search`, `read_url`, `cve_lookup`, `skill_lookup` |
 | `container-operator` | Low-token Docker Compose startup, readiness, status, and shutdown. | `read`, `exec`, `container_lifecycle`, `skill_lookup`, `recall`, `ledger` |
 

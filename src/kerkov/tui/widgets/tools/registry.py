@@ -167,6 +167,7 @@ def default_tool_renderers() -> ToolRendererRegistry:
             (
                 "recall",
                 "read",
+                "search_files",
                 "ledger",
                 "skill",
                 "load_tools",

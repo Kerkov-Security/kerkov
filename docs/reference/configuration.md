@@ -336,12 +336,12 @@ local instance and sets `SEARCH_PROVIDER`/`SEARCH_BASE_URL` for you.
 | `SEARXNG_CONFIG_DIR` | `~/.kerkov/searxng` | Where the generated `settings.yml` is written. |
 | `SEARXNG_STARTUP_TIMEOUT_SECONDS` | `120` | How long to wait for the instance to answer. |
 
-## Web page reads (`read_url`)
+## File and web page reads
 
 | Variable | Default | Effect |
 |---|---|---|
-| `READ_MAX_CHARS` | `20000` | Output budget for a page read, truncation markers included. |
-| `READ_TIMEOUT_SECONDS` | `15` | Per-fetch timeout. |
+| `READ_MAX_CHARS` | `20000` | Output budget for one part of a file (`read`), one page of results (`search_files`) or one web page (`read_url`), markers included. `read` counts UTF-8 bytes. A larger value means fewer calls but more context per call. |
+| `READ_TIMEOUT_SECONDS` | `15` | Per-fetch timeout for `read_url`. |
 
 ## CVE intelligence (`cve_lookup`)
 

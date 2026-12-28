@@ -17,6 +17,7 @@ from kerkov.core.session.approval_rules import (
     ApprovalRulesEngine,
     allow_rule_choices,
     append_rule_to_file,
+    denied_by_rules,
     permitted_without_prompt,
     render_call_string,
 )
@@ -182,6 +183,11 @@ class WebApprovalStrategy(ApprovalStrategy):
     def permits_unprompted(self, tool: BaseTool, params: dict) -> bool:
         return permitted_without_prompt(
             self._rules_engine, self._mode_manager.current, tool, params
+        )
+
+    def denied_by_rule(self, tool_name: str, params: dict[str, Any]) -> bool:
+        return denied_by_rules(
+            self._rules_engine, self._mode_manager.current, tool_name, params
         )
 
     def _emit_auto(
