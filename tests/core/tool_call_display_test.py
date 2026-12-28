@@ -4,6 +4,12 @@ import unittest
 from kerkov.core.tool_call_display import (
     MAX_VALUE_CHARS,
     PREVIEW_MAX_LINES,
+    FinishedCall,
+    call_folds,
+    call_label,
+    format_elapsed,
+    group_label,
+    result_note,
     summarize_call,
     summarize_output,
 )
@@ -103,6 +109,117 @@ class SummarizeOutputTest(unittest.TestCase):
     def test_json_too_deep_to_parse_falls_back_to_text(self):
         output = "[" * 100_000
         self.assertEqual(summarize_output(output, 20), [output[:19] + "…"])
+
+
+class CallLabelTest(unittest.TestCase):
+    def test_labels_name_what_each_call_acts_on(self):
+        for name, params, label in (
+            ("exec", {"command": "nmap  -sV\n10.0.0.5"}, "nmap -sV 10.0.0.5"),
+            ("process", {"action": "poll", "session_id": "s1"}, "poll s1"),
+            ("http", {"url": "http://x/a"}, "GET http://x/a"),
+            ("http", {"method": "post", "profile": "login"}, "POST login"),
+            ("write", {"file_path": "a.py", "content": "x"}, "a.py (py, 1 line)"),
+            ("sast_scan", {"target": "/srv/app"}, "/srv/app"),
+            ("compliance_scan", {"host": "web01", "profile": "p"}, "web01"),
+            ("recall", {"query": "nmap"}, "query='nmap'"),
+            ("mcp__srv__tool", {"q": 1}, "q=1"),
+            ("exec", {}, ""),
+        ):
+            with self.subTest(name=name, params=params):
+                self.assertEqual(call_label(name, params), label)
+
+    def test_labels_are_bounded_and_escape_display_controls(self):
+        label = call_label("http", {"url": "http://x/\u202e" + "a" * 500}, 80)
+        self.assertEqual(len(label), 80)
+        self.assertIn("\\u202e", label)
+
+    def test_notes_report_exits_statuses_and_findings(self):
+        for name, metadata, note in (
+            ("exec", {"exit_code": 0}, None),
+            ("exec", {"exit_code": 1}, "exit 1"),
+            ("http", {"status": 404, "content_type": "text/html"}, "→ 404 · text/html"),
+            ("vulnerability_scan", {"match_count": 1}, "1 finding"),
+            (
+                "compliance_report",
+                {"counts": {"failed": 2, "passed": 9, "error": 0}},
+                "9 passed · 2 failed",
+            ),
+            ("read", {"exit_code": 1}, None),
+        ):
+            with self.subTest(name=name, metadata=metadata):
+                self.assertEqual(result_note(name, metadata), note)
+
+
+class GroupLabelTest(unittest.TestCase):
+    def test_kinds_are_counted_in_the_order_they_first_appeared(self):
+        calls = [
+            FinishedCall("exec"),
+            FinishedCall("read", {"file_path": "a.py"}),
+            FinishedCall("exec"),
+        ]
+        self.assertEqual(group_label(calls), "Ran 2 commands, read 1 file")
+
+    def test_every_kind_has_a_singular_and_a_plural(self):
+        for name, one, two in (
+            ("exec", "Ran 1 command", "Ran 2 commands"),
+            ("read", "Read 1 file", "Read 2 files"),
+            ("write", "Wrote 1 file", "Wrote 2 files"),
+            ("search_files", "Searched files 1 time", "Searched files 2 times"),
+            ("http", "Sent 1 request", "Sent 2 requests"),
+            ("web_search", "Ran 1 web search", "Ran 2 web searches"),
+            ("read_url", "Read 1 page", "Read 2 pages"),
+            ("cve_lookup", "Made 1 CVE lookup", "Made 2 CVE lookups"),
+            ("mcp__srv__exec", "Made 1 other call", "Made 2 other calls"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(group_label([FinishedCall(name)]), one)
+                self.assertEqual(group_label([FinishedCall(name)] * 2), two)
+
+    def test_files_are_counted_by_distinct_path(self):
+        reads = [
+            FinishedCall("read", {"file_path": path})
+            for path in ("a.py", "./a.py", "b.py")
+        ]
+        self.assertEqual(group_label(reads), "Read 2 files")
+
+    def test_unlike_other_tools_are_counted_together(self):
+        calls = [FinishedCall("recall"), FinishedCall("mcp__a__b")]
+        self.assertEqual(group_label(calls), "Made 2 other calls")
+
+    def test_nonzero_exits_and_notices_are_reported(self):
+        failed = FinishedCall("exec", metadata={"exit_code": 1})
+        self.assertEqual(
+            group_label([failed, FinishedCall("exec"), FinishedCall("exec")]),
+            "Ran 3 commands · 1 nonzero exit",
+        )
+        self.assertEqual(
+            group_label([failed, failed], notices=1),
+            "Ran 2 commands · 2 nonzero exits · 1 notice",
+        )
+
+    def test_time_is_the_total_and_only_when_every_call_has_one(self):
+        timed = FinishedCall("exec", seconds=6.5)
+        self.assertEqual(group_label([timed, timed]), "Ran 2 commands · 13s")
+        self.assertEqual(group_label([timed, FinishedCall("exec")]), "Ran 2 commands")
+        self.assertEqual(
+            [format_elapsed(s) for s in (0.04, 9.94, 9.96, 59.4, 59.6, 125)],
+            ["0.0s", "9.9s", "10s", "59s", "1m 0s", "2m 5s"],
+        )
+
+    def test_findings_host_changes_and_agents_never_fold(self):
+        for name in (
+            "vulnerability_scan",
+            "sast_scan",
+            "compliance_scan",
+            "compliance_report",
+            "ansible",
+            "delegate",
+        ):
+            with self.subTest(name=name):
+                self.assertFalse(call_folds(name))
+        for name in ("exec", "agent_wait", "mcp__srv__compliance_scan"):
+            with self.subTest(name=name):
+                self.assertTrue(call_folds(name))
 
 
 if __name__ == "__main__":
