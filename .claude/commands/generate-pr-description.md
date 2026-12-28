@@ -32,6 +32,8 @@ Pay attention to:
 
 Write the generated markdown to a file called `temp_pr_desc.md` in the project root. Do not use emojis anywhere. After writing, tell the user the file is ready.
 
+Check the PR title against "Pull request titles" in `docs/contributing/development.md`. If the format is wrong or the type does not match the diff, suggest a corrected title in the same message. Do not put the title in the file.
+
 Use exactly this format:
 
 ---

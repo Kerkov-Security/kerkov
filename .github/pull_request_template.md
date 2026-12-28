@@ -1,3 +1,6 @@
+<!-- Title this PR `type(scope): Summary`, for example `fix(web): Keep effort levels on one line in the picker`.
+Types: feat, fix, improve, refactor, docs, test, chore. The scope is optional; see docs/contributing/development.md. -->
+
 ## Why did you make these changes?
 
 <!-- You can delete the following comments if you'd like -->

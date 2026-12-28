@@ -50,6 +50,42 @@ The `Unit Tests` workflow runs these checks on pull requests and pushes to
 Changes to `docs/`, `src/`, `mkdocs.yml`, `scripts/docs_lint.py` or the docs
 workflow also run the checks in [Working on the docs](docs.md).
 
+The `PR Title` workflow checks the [pull request title](#pull-request-titles).
+
+## Pull request titles
+
+Title every pull request `type(scope): Summary`. The title says what kind of
+change it is; commit messages and branch names do not need the prefix.
+
+```text
+fix(web): Keep effort levels on one line in the picker
+```
+
+Choose the type by what changes for the user.
+
+| Type | Use it when |
+|---|---|
+| `feat` | Users can do something they could not do before |
+| `fix` | Something behaved incorrectly and now behaves as intended |
+| `improve` | Something already worked and is now faster, clearer or cheaper |
+| `refactor` | The code changes and its behavior does not |
+| `docs` | Only documentation changes |
+| `test` | Only tests change, including repairs to a failing test |
+| `chore` | Maintenance such as dependencies, CI, builds and releases |
+
+If a pull request fits several types, use the one that describes its main
+purpose. A feature that includes tests and docs is still `feat`.
+
+The scope is optional. Leave it out when a change spans several areas or none
+of these fits: `cli`, `tui`, `web`, `agents`, `providers`, `tools`, `skills`,
+`mcp`, `compliance`, `lab`, `kb`, `engagements`, `install`, `ci`, `deps`.
+
+Add `!` before the colon for a change that breaks existing commands, settings
+or saved data, for example `feat(cli)!: Replace the recon mode with red`.
+
+Editing the title reruns the check. Dependabot pull requests are exempt. To add
+a type or scope, change this page and `.github/workflows/pr-title.yml` together.
+
 ## Local checks
 
 `pyproject.toml` configures these local checks. Limit formatting to the files
