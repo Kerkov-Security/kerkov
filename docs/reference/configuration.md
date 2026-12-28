@@ -201,8 +201,9 @@ fall back to the CLI when you select `tui`.
 | `TOOL_OUTPUT_HEAD_CHARS` | `1500` | Characters kept from the start of over-long tool output. |
 | `TOOL_OUTPUT_TAIL_CHARS` | `500` | Characters kept from the end of over-long tool output. |
 
-For summaries, Kerkov asks Ollama to [disable optional reasoning](https://docs.ollama.com/capabilities/thinking)
-with `think: false`. Models that require reasoning can still spend part of the
+For compaction and compliance report summaries, Kerkov asks Ollama to
+[disable optional reasoning](https://docs.ollama.com/capabilities/thinking) with
+`think: false`. Models that require reasoning can still spend part of the
 summary budget on it. Regular chat keeps the model's default thinking behavior.
 
 If the history is too long for a new model in the web console, the current

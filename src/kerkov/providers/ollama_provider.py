@@ -33,6 +33,9 @@ from kerkov.providers.usage import parse_token_usage
 if TYPE_CHECKING:
     from kerkov.tools.base_tool import BaseTool
 
+# Reasoning shares `num_predict` with the summary text these requests are for.
+_NO_THINKING_PURPOSES = frozenset({"compaction", "compliance_summary"})
+
 
 def _thinking_values(metadata: Dict[str, Any]) -> Tuple[Any, ...]:
     """What `think` may be set to: level names, booleans, or nothing.
@@ -129,8 +132,7 @@ class OllamaProvider(BaseLLMProvider):
             "truncate": False,
             "options": options,
         }
-        if current_completion_purpose() == "compaction":
-            # Reasoning shares num_predict with the summary text.
+        if current_completion_purpose() in _NO_THINKING_PURPOSES:
             payload["think"] = False
         else:
             effort = await self.resolve_reasoning_effort(reasoning_effort)
@@ -239,8 +241,8 @@ class OllamaProvider(BaseLLMProvider):
             or "think" not in response.text.lower()
         ):
             return False
-        # Compaction forces false even on models that only accept named levels.
-        if current_completion_purpose() != "compaction":
+        # Summaries force false even on models that only accept named levels.
+        if current_completion_purpose() not in _NO_THINKING_PURPOSES:
             self._remember_effort_rejection()
         del payload["think"]
         return True
