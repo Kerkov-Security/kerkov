@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any, Iterator
@@ -175,6 +176,27 @@ def test_a_directory_that_cannot_be_opened_makes_the_search_incomplete(
         result = _search(pattern="class Auth")
     assert "INCOMPLETE: 1 directories could not be opened" in result.output
     assert result.metadata["complete"] is False
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_empty_directory_walk_stops_without_yielding_a_file(
+    workspace: Path, cancel: bool
+) -> None:
+    search = search_files_tool._Search(float("inf"), threading.Event())
+
+    def directories() -> Iterator[tuple[str, list[str], list[str]]]:
+        yield str(workspace), ["empty"], []
+        if cancel:
+            search.cancelled.set()
+        else:
+            search.deadline = 0
+        yield str(workspace / "empty"), [], []
+        pytest.fail("walk continued after cancellation or timeout")
+
+    with patch("os.walk", return_value=directories()):
+        assert list(search_files_tool._walk(workspace, search)) == []
+    assert search.gap is not None
+    assert ("cancelled" if cancel else "seconds") in search.gap
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
