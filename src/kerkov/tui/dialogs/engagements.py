@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from textual.widgets import OptionList, Static
+from typing import Optional, Sequence
+
+from textual.widgets import Input, OptionList, Static
 
 from kerkov.tui.dialogs.select import SelectDialog, SelectOption
 
@@ -44,6 +46,24 @@ class EngagementDialog(SelectDialog):
     }
     """
 
+    def __init__(
+        self,
+        title: str,
+        options: Optional[Sequence[SelectOption]],
+        *,
+        placeholder: str = "Type to filter",
+    ) -> None:
+        """With `options=None` the dialog opens as loading, until `load`."""
+        super().__init__(title, options or (), placeholder=placeholder)
+        self._loading_listing = options is None
+
+    def load(self, options: Sequence[SelectOption]) -> None:
+        """Show a listing that arrived after opening, under the filter typed so far."""
+        self._options = list(options)
+        self._loading_listing = False
+        if (field := self.query_one_optional(Input)) is not None:
+            self._refill(field.value.strip())
+
     def on_mount(self) -> None:
         # Clicking a page control should leave typing in the filter.
         self.query_one(OptionList).can_focus = False
@@ -61,7 +81,8 @@ class EngagementDialog(SelectDialog):
             page.insert(0, _PREVIOUS)
         if end < total:
             page.append(_NEXT)
-        count = f"{start + 1}–{end} of {total}" if total else "No matches"
+        empty = "Loading…" if self._loading_listing else "No matches"
+        count = f"{start + 1}–{end} of {total}" if total else empty
         self.query_one(".dialog-title", Static).update(f"{self._title}  ·  {count}")
         self._show_options(page, highlighted=1 if start else 0)
 

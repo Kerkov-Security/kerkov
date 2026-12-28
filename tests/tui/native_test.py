@@ -1,6 +1,7 @@
 """TUI-native pickers and output dialogs for the shared slash commands."""
 
 import asyncio
+import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,7 +14,8 @@ from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.models.basic_models import LLMResponse, Message
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 from kerkov.tui.app import KerkovTui
-from kerkov.tui.dialogs import SelectDialog, TextPromptDialog
+from kerkov.tui.dialogs import SelectDialog, SelectOption, TextPromptDialog
+from kerkov.tui.dialogs.engagements import EngagementDialog
 from kerkov.tui.dialogs.help import HelpDialog
 from kerkov.tui.dialogs.info import InfoDialog, WaitDialog
 from kerkov.tui.runtime.console import TuiConsole
@@ -28,6 +30,16 @@ async def _wait_for_screen(app: KerkovTui, pilot: Any, kind: type) -> None:
         if isinstance(app.screen, kind):
             return
     raise AssertionError(f"{kind.__name__} did not open")
+
+
+async def _wait_for_title(app: KerkovTui, pilot: Any, expected: str) -> None:
+    title = ""
+    for _ in range(100):
+        await pilot.pause(0.05)
+        title = str(app.screen.query_one(".dialog-title").render())
+        if expected in title:
+            return
+    raise AssertionError(f"{expected!r} never appeared in {title!r}")
 
 
 def _record_engagement(tmp: Path) -> str:
@@ -141,6 +153,7 @@ class PickerTest(unittest.TestCase):
         app.active_prompt.text = command
         await pilot.press("enter")
         await _wait_for_screen(app, pilot, SelectDialog)
+        await _wait_for_title(app, pilot, " of ")
         await pilot.press(*query)
         options = app.screen.query_one(OptionList)
         self.assertEqual(options.option_count, 1)
@@ -164,6 +177,84 @@ class PickerTest(unittest.TestCase):
             self.assertEqual(host.engagement_store.engagement_id, second)
 
         _run(body)
+
+    def _open_before_listed(self, listing: Any, body: Any) -> None:
+        """Run `body(app, host, pilot, finish)` with the picker open but unlisted."""
+        ready = threading.Event()
+
+        def listed(store: EngagementStore, agents: bool) -> list[SelectOption]:
+            ready.wait(10)
+            if isinstance(listing, Exception):
+                raise listing
+            return listing
+
+        async def scenario(app, host, pilot, engagement_id) -> None:
+            try:
+                self.assertTrue(app.resume_engagement(None))
+                await _wait_for_screen(app, pilot, EngagementDialog)
+                await _wait_for_title(app, pilot, "Loading…")
+                await body(app, host, pilot, ready.set)
+            finally:
+                ready.set()
+
+        with patch("kerkov.tui.runtime.native._engagement_options", listed):
+            _run(scenario)
+
+    def test_a_slow_listing_fills_the_open_picker_under_the_typed_filter(self) -> None:
+        async def body(app, host, pilot, finish) -> None:
+            await pilot.press(*"beta", "enter")
+            self.assertIsInstance(app.screen, EngagementDialog)
+            finish()
+            await _wait_for_title(app, pilot, "1–1 of 1")
+            options = app.screen.query_one(OptionList)
+            self.assertIn("beta", str(options.get_option_at_index(0).prompt))
+            await pilot.press(*["backspace"] * 4)
+            await _wait_for_title(app, pilot, "1–2 of 2")
+            await pilot.press("escape")
+            await _wait_idle(app, pilot)
+
+        listing = [SelectOption("a", "alpha"), SelectOption("b", "beta")]
+        self._open_before_listed(listing, body)
+
+    def test_a_slow_empty_listing_closes_the_picker_with_the_usual_notice(self) -> None:
+        for covered in (False, True):
+
+            async def body(app, host, pilot, finish) -> None:
+                if covered:
+                    await pilot.press("f1")
+                    await _wait_for_screen(app, pilot, HelpDialog)
+                finish()
+                if covered:
+                    await pilot.pause(0.2)
+                    self.assertIsInstance(app.screen, HelpDialog)
+                    await pilot.press("escape")
+                await _wait_idle(app, pilot)
+                self.assertEqual(len(app.screen_stack), 1)
+                messages = [notice.message for notice in app._notifications]
+                self.assertIn("No saved engagements.", messages)
+
+            with self.subTest(covered=covered):
+                self._open_before_listed([], body)
+
+    def test_a_listing_that_fails_after_opening_is_reported(self) -> None:
+        async def body(app, host, pilot, finish) -> None:
+            finish()
+            await _wait_idle(app, pilot)
+            self.assertEqual(len(app.screen_stack), 1)
+            self.assertIn("Command failed (OSError)", " ".join(_notice_texts(app)))
+
+        self._open_before_listed(OSError("disk"), body)
+
+    def test_closing_the_picker_does_not_wait_for_the_listing(self) -> None:
+        async def body(app, host, pilot, finish) -> None:
+            await pilot.press("escape")
+            await _wait_idle(app, pilot)
+            self.assertEqual(len(app.screen_stack), 1)
+            finish()
+            await pilot.pause(0.1)
+            self.assertEqual(_notice_texts(app), [])
+
+        self._open_before_listed(OSError("disk"), body)
 
     def test_agent_search_opens_an_older_run_read_only_and_keeps_the_parent(self):
         async def body(app, host, pilot, engagement_id):
