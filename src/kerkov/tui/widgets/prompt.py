@@ -211,7 +211,7 @@ class PromptBox(Vertical):
 
     def _show_status(self, status: StatusState) -> None:
         line = meta_line(status)
-        if status.busy and self.text.strip():
+        if status.busy and status.can_queue and self.text.strip():
             line = queue_line(status, key_hint(self.app, "queue.send_now"))
         self.query_one(".prompt-meta", Static).update(line)
 

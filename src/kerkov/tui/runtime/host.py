@@ -136,6 +136,9 @@ class TuiHost(KerkovCLI):
         # conversation, and whether it has.
         self._unsent_before: frozenset[str] = frozenset()
         self._conversation_opened = False
+        # A `/clear` or `/resume` the operator ran directly has not settled, so
+        # which conversation new input belongs to is not known yet.
+        self.switch_pending = False
         self._workspace_path: Optional[tuple[str, Path]] = None
         # Notice rows printed while starting, until the first message drops them.
         self._startup_notices: set[int] = set()
@@ -397,6 +400,11 @@ class TuiHost(KerkovCLI):
     def is_command(self, text: str) -> bool:
         return not isinstance(InputParser.parse_for_message_type(text), GeneralMessage)
 
+    def is_conversation_switch(self, text: str) -> bool:
+        return isinstance(
+            InputParser.parse_for_message_type(text), _CONVERSATION_SWITCHES
+        )
+
     def enqueue(self, text: str) -> QueuedMessage:
         return self.queue.add(text.strip(), is_command=self.is_command(text))
 
@@ -483,6 +491,7 @@ class TuiHost(KerkovCLI):
         self.running = True
         self._running_message = message
         self._conversation_opened = False
+        self.switch_pending = not queued and isinstance(message, _CONVERSATION_SWITCHES)
         # What follows a queued command was queued for where the command leads.
         self._unsent_before = (
             frozenset()
@@ -510,6 +519,7 @@ class TuiHost(KerkovCLI):
                 # What follows was written for a conversation that did not open.
                 self.queue.hold()
             self.running = False
+            self.switch_pending = False
             self._running_message = None
             self._message_start = None
             self.input_manager.reset_interrupt()
@@ -563,6 +573,11 @@ class TuiHost(KerkovCLI):
         """Deliver a finished agent's report now if the master is idle."""
         if self.app is None or self.running or self._closed:
             return
+        if self.queue.ready:
+            # Its turn delivers the report, unless it is a command that leaves
+            # this conversation; then no turn may start here first.
+            self.start_next()
+            return
         self.app.run_host_message(AgentReportWakeMessage())
 
     def request_interrupt(self) -> None:
@@ -576,7 +591,7 @@ class TuiHost(KerkovCLI):
 
     def send_now_label(self) -> str:
         """What send now would do, naming what it stops; empty if unavailable."""
-        if self.running_workflow:
+        if self.running_workflow or self.switch_pending:
             return ""
         if not self.running:
             return "send now"
@@ -614,6 +629,7 @@ class TuiHost(KerkovCLI):
             engagement_id=self.engagement_store.engagement_id,
             workspace=str(workspace) if workspace else None,
             busy=self.running or self.store.busy,
+            can_queue=not self.switch_pending,
             send_now=self.send_now_label(),
             context_tokens=usage.context_tokens or 0,
             session_tokens=usage.session_tokens,

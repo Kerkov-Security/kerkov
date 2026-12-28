@@ -211,6 +211,45 @@ class DeliveryTest(unittest.TestCase):
 
         _run([], body)
 
+    def test_a_finished_agent_does_not_start_a_turn_ahead_of_a_queued_clear(self):
+        async def body(app, host, pilot):
+            model = _Model(host, "wait", "First.", "Fresh.", "Unwanted.")
+            session = _create_mock_session(host)
+            await _start(pilot, "one", model.waiting)
+            await pilot.press(*"/clear", "enter", *"fresh", "enter")
+            start_next = host.start_next
+
+            def report_first():
+                if session.report is None:
+                    session.report = _report()
+                    session.set_state(AgentState.DONE)
+                start_next()
+
+            with patch.object(host, "start_next", report_first):
+                model.release.set()
+                await _wait_drained(app, host, pilot)
+
+            self.assertEqual(len(model.requests), 2)
+            self.assertEqual(model.asked(1), ["fresh"])
+            self.assertEqual(_said(host), ["fresh"])
+
+        _run([], body)
+
+    def test_a_reply_cut_off_by_the_output_limit_holds_the_queue(self):
+        async def body(app, host, pilot):
+            cut_off = LLMResponse(content="Half", model="m", output_limit_reached=True)
+            model = _Model(host, "wait", cut_off, "Unwanted.")
+            await _start(pilot, "go", model.waiting)
+            await pilot.press(*"held", "enter")
+            model.release.set()
+            await _wait_drained(app, host, pilot)
+            self.assertEqual(len(model.requests), 1)
+            self.assertEqual(_queued(host), ["held"])
+            self.assertIn("on hold", _head(app))
+            self.assertEqual(_said(host), ["go"])
+
+        _run([], body)
+
 
 class EntryActionTest(unittest.TestCase):
     def test_entries_are_moved_edited_and_removed_from_the_list(self):
@@ -290,6 +329,27 @@ class EntryActionTest(unittest.TestCase):
             self.assertEqual(_queued(host), ["waiting"])
             self.assertEqual(app.active_prompt.text, "")
             self.assertFalse(host.queue.send_now_requested.is_set())
+            host.discard_queue()
+            model.release.set()
+            await _wait_drained(app, host, pilot)
+
+        _run([], body)
+
+    def test_an_entry_delivered_after_it_was_chosen_does_not_edit_the_next(self):
+        async def body(app, host, pilot):
+            model = _Model(host, "wait", "First.")
+            await _start(pilot, "go", model.waiting)
+            await pilot.press(*"alpha", "enter", *"/clear", "enter", *"draft")
+            await pilot.press("up", "up")
+            with patch.object(app, "notify") as notify:
+                # Delivered before Textual dispatches the selection.
+                app.session_view.queue_panel.list.action_select()
+                self.assertEqual(host.queue.take_message().text, "alpha")
+                await pilot.pause()
+                notify.assert_called_once()
+                self.assertIn("already sent", notify.call_args.args[0])
+            self.assertEqual(_queued(host), ["/clear"])
+            self.assertEqual(app.active_prompt.text, "draft")
             host.discard_queue()
             model.release.set()
             await _wait_drained(app, host, pilot)
@@ -430,6 +490,41 @@ class SendNowTest(unittest.TestCase):
 
         _run([], body)
 
+    def test_a_draft_sent_from_home_leaves_both_prompts_empty(self):
+        for keys in (("ctrl+x", "s"), ("ctrl+enter",), ("enter",)):
+            with self.subTest(keys=keys):
+
+                async def body(app, host, pilot):
+                    model = _Model(host, "Answered.", "Unwanted.")
+                    self.assertEqual(app.current_view, "home")
+                    await pilot.press(*"draft", *keys)
+                    await _wait_drained(app, host, pilot)
+                    self.assertEqual(app.current_view, "session")
+                    self.assertEqual(app.active_prompt.text, "")
+                    await pilot.press("enter")
+                    await _wait_drained(app, host, pilot)
+                    self.assertEqual(len(model.requests), 1)
+                    self.assertEqual(_said(host), ["draft"])
+
+                _run([], body)
+
+    def test_enter_on_home_behind_a_held_queue_leaves_no_draft(self):
+        async def body(app, host, pilot):
+            model = _Model(host, "wait", "Answered.", "Unwanted.")
+            await _start(pilot, "go", model.waiting)
+            await pilot.press(*"held", "enter", "ctrl+c")
+            await _wait_drained(app, host, pilot)
+            app.show_view("home")
+            await pilot.pause()
+            await pilot.press(*"more", "enter")
+            await _wait_drained(app, host, pilot)
+            self.assertEqual(app.current_view, "session")
+            self.assertEqual(app.active_prompt.text, "")
+            self.assertEqual(_said(host), ["go", "held", "more"])
+            self.assertEqual(len(model.requests), 2)
+
+        _run([], body)
+
 
 class InterruptTest(unittest.TestCase):
     def test_double_escape_sends_the_next_entry(self):
@@ -562,6 +657,60 @@ class CommandTest(unittest.TestCase):
             self.assertEqual(_queued(host), ["for the other"])
             self.assertTrue(host.queue.held)
             self.assertEqual(_said(host), ["go"])
+
+        _run([], body)
+
+    def test_a_direct_switch_leaves_new_input_in_the_prompt(self):
+        cases = (
+            ("/resume missing", "restore_engagement", ["go"]),
+            ("/clear", "settle_agents_for_conversation_switch", []),
+        )
+        for command, step, said in cases:
+            for key in ("enter", "ctrl+enter"):
+                with self.subTest(command=command, key=key):
+
+                    async def body(app, host, pilot):
+                        model = _Model(host, "First.", "Unwanted.")
+                        await pilot.press(*"go", "enter")
+                        await _wait_drained(app, host, pilot)
+                        started, release = asyncio.Event(), asyncio.Event()
+
+                        async def blocked(*args, **kwargs):
+                            started.set()
+                            await release.wait()
+
+                        with patch.object(host, step, blocked):
+                            await _start(pilot, command, started)
+                            await pilot.press(*"for other")
+                            self.assertNotIn("queue", _meta(app))
+                            await pilot.press(key)
+                            await pilot.pause()
+                            self.assertEqual(_queued(host), [])
+                            self.assertEqual(app.active_prompt.text, "for other")
+                            release.set()
+                            await _wait_drained(app, host, pilot)
+
+                        self.assertEqual(len(model.requests), 1)
+                        self.assertEqual(_said(host), said)
+                        self.assertEqual(app.active_prompt.text, "for other")
+                        # The conversation is settled, so the draft can go now.
+                        await pilot.press("enter")
+                        await _wait_drained(app, host, pilot)
+                        self.assertEqual(_said(host), [*said, "for other"])
+
+                    _run([], body)
+
+    def test_input_right_behind_a_direct_switch_is_not_queued(self):
+        async def body(app, host, pilot):
+            model = _Model(host, "First.")
+            await pilot.press(*"go", "enter")
+            await _wait_drained(app, host, pilot)
+            # Both arrive before the worker for the first has begun to run.
+            self.assertTrue(app.submit_text("/clear"))
+            self.assertFalse(app.submit_text("for other"))
+            await _wait_drained(app, host, pilot)
+            self.assertEqual(_said(host), [])
+            self.assertEqual(len(model.requests), 1)
 
         _run([], body)
 

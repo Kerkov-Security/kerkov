@@ -142,7 +142,7 @@ class QueuePanel(Vertical):
         had_focus = options.has_focus
         self._ids = [entry.id for entry in entries]
         options.clear_options()
-        options.add_options([Option(entry_label(entry)) for entry in entries])
+        options.add_options([Option(entry_label(e), id=e.id) for e in entries])
         if selected in self._ids:
             options.highlighted = self._ids.index(selected)
         elif entries:
@@ -203,11 +203,12 @@ class QueuePanel(Vertical):
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         event.stop()
-        self.edit_entry()
+        # The highlight may have moved to another entry since the keypress.
+        self.edit_entry(event.option_id)
 
-    def edit_entry(self) -> None:
+    def edit_entry(self, entry_id: Optional[str]) -> None:
         """Take the entry back into the prompt, ahead of any draft."""
-        entry = self._take_back()
+        entry = self._take_back(entry_id)
         if entry is None:
             return
         prompt = self._tui.active_prompt
@@ -216,17 +217,17 @@ class QueuePanel(Vertical):
         self.leave()
 
     def remove_entry(self) -> None:
-        self._take_back()
+        self._take_back(self._selected_id())
 
     def move_to_top(self) -> None:
-        self._act(lambda queue, entry_id: queue.move_to_top(entry_id))
+        self._act(self._selected_id(), MessageQueue.move_to_top)
 
     def send_now(self) -> None:
         entry_id = self._selected_id()
         if entry_id is not None:
             self._tui.send_queued_now(entry_id)
 
-    def _take_back(self) -> Optional[QueuedMessage]:
+    def _take_back(self, entry_id: Optional[str]) -> Optional[QueuedMessage]:
         taken: list[QueuedMessage] = []
 
         def take(queue: MessageQueue, entry_id: str) -> bool:
@@ -235,11 +236,13 @@ class QueuePanel(Vertical):
                 taken.append(entry)
             return entry is not None
 
-        self._act(take)
+        self._act(entry_id, take)
         return taken[0] if taken else None
 
-    def _act(self, action: Callable[[MessageQueue, str], bool]) -> None:
-        queue, entry_id = self._queue, self._selected_id()
+    def _act(
+        self, entry_id: Optional[str], action: Callable[[MessageQueue, str], bool]
+    ) -> None:
+        queue = self._queue
         if queue is None or entry_id is None:
             return
         if not action(queue, entry_id):

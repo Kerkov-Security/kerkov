@@ -188,14 +188,16 @@ Press `↑` on the first line of the prompt to select a queued message:
   after a command wait for it unless you move them to the top.
 - **`esc` `esc`** interrupts the turn, and the next queued message is sent.
 - **`ctrl+c`** interrupts the turn and puts the queue on hold until you send
-  something. A failed turn does the same. While the queue is on hold and nothing
+  something. A failed turn, or a reply that is empty or cut off by the output
+  limit, does the same. While the queue is on hold and nothing
   is running, commands run immediately, so you can switch provider before you
   send the rest.
 - **Compliance runs** finish before queued messages are sent. Send now is
   unavailable during a run.
 - **Changing conversations** drops what is still queued. The exception is
   what you queued behind `/clear` or `/resume`: it goes to the conversation that
-  opens, or stays on hold if none does.
+  opens, or stays on hold if none does. While a `/clear` or `/resume` you ran
+  directly is still finishing, `enter` leaves your draft in the prompt.
 
 Queued messages are saved to the conversation only when they are sent. Quitting
 discards the rest.

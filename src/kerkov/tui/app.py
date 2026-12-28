@@ -487,18 +487,29 @@ class KerkovTui(App[int]):
         # A queued Enter must never clear a newer draft or submit it twice.
         if event.prompt.text != event.text:
             return
-        if self.submit_text(event.text, show_session=False):
-            event.prompt.clear()
-            self.show_view("session")
+        self.submit_text(event.text, prompt=event.prompt)
 
     def submit_text(
-        self, text: str, *, show_session: bool = True, can_queue: bool = True
+        self,
+        text: str,
+        *,
+        prompt: Optional[PromptBox] = None,
+        show_session: bool = True,
+        can_queue: bool = True,
     ) -> bool:
-        """Run operator input, or queue it while a turn runs; False if refused."""
+        """Run operator input, or queue it while a turn runs; False if refused.
+
+        Accepted text is cleared from `prompt` before the view can change, which
+        copies the draft to the next view's prompt.
+        """
         host = self.host
-        if self.busy and (self.starting or host is None or not can_queue):
+        if self.busy and (
+            self.starting or host is None or host.switch_pending or not can_queue
+        ):
             if self.starting:
                 message = "Kerkov is still starting. Send this once it is ready."
+            elif host is not None and host.switch_pending:
+                message = "Send this once the conversation change finishes."
             else:
                 message = "A turn is running."
                 if key := key_hint(self, "turn.interrupt"):
@@ -508,10 +519,15 @@ class KerkovTui(App[int]):
         if self._submit_handler is None:
             self.notify("No conversation host is attached.", severity="warning")
             return False
+        if prompt is not None:
+            prompt.clear()
         if host is not None and (self.busy or host.waits_behind_queue(text)):
             host.enqueue(text)
             host.start_next()
         else:
+            if host is not None:
+                # The worker has not run yet when the next keypress is handled.
+                host.switch_pending = host.is_conversation_switch(text)
             self.run_worker(
                 self._submit_handler(text), group="turn", exit_on_error=False
             )
@@ -547,14 +563,12 @@ class KerkovTui(App[int]):
             else:
                 self.notify("Type a message to send.", timeout=3)
             return
-        if self.starting or (not self.busy and host.is_command(text)):
-            sent = self.submit_text(text)
-        else:
-            sent = not self._send_now_blocked()
-            if sent:
-                self.send_queued_now(host.enqueue(text).id)
-        if sent:
+        waits = self.starting or (self.busy and host.switch_pending)
+        if waits or (not self.busy and host.is_command(text)):
+            self.submit_text(text, prompt=prompt)
+        elif not self._send_now_blocked():
             prompt.clear()
+            self.send_queued_now(host.enqueue(text).id)
             self.show_view("session")
 
     def send_queued_now(self, entry_id: str) -> None:
@@ -623,6 +637,7 @@ class KerkovTui(App[int]):
             return False
         from kerkov.cli.messages.resume_message import ResumeMessage
 
+        self.host.switch_pending = True
         self.run_worker(
             self.host.run_message(ResumeMessage(engagement_id)),
             group="turn",
@@ -638,6 +653,7 @@ class KerkovTui(App[int]):
             return
         from kerkov.cli.messages.clear_message import ClearMessage
 
+        self.host.switch_pending = True
         self.run_worker(
             self.host.run_message(ClearMessage()), group="turn", exit_on_error=False
         )
