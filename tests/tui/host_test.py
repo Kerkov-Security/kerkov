@@ -183,6 +183,15 @@ async def _wait_for_approval(app: KerkovTui, pilot: Any) -> None:
     raise AssertionError("no approval was requested")
 
 
+async def _wait_for_tool(app: KerkovTui, pilot: Any, state: ToolState) -> None:
+    for _ in range(100):
+        await pilot.pause(0.05)
+        tool = app.store.current_tool()
+        if tool is not None and tool.state is state:
+            return
+    raise AssertionError(f"no tool reached {state.value}")
+
+
 async def _wait_for_confirm(app: KerkovTui, pilot: Any) -> None:
     for _ in range(100):
         await pilot.pause(0.05)
@@ -465,6 +474,76 @@ class ConversationTurnTest(unittest.TestCase):
             await _wait_idle(app, pilot)
             self.assertFalse(app.status.busy)
             self.assertFalse(host.input_manager.interrupt_requested.is_set())
+
+        _run([], body)
+
+    def test_interrupting_a_tool_ends_the_turn(self) -> None:
+        async def hang(*args: Any, **kwargs: Any) -> ToolResult:
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await _wait_idle(app, pilot)
+            host.approval_mode_manager.set(ApprovalMode.YOLO)
+            provider = host.provder_manager.provider
+            await pilot.press(*"go", "enter")
+            await _wait_for_tool(app, pilot, ToolState.RUNNING)
+            await pilot.press(*keys)
+            await _wait_idle(app, pilot)
+            self.assertEqual(len(provider.requests), 1)
+            rows = [r for r in app.store.rows if isinstance(r, ToolRow)]
+            self.assertEqual([r.state for r in rows], [ToolState.INTERRUPTED])
+            self.assertEqual(
+                [m.call_id for m in host.conversation_history if m.role == "tool"],
+                ["c1", "c2"],
+            )
+            await pilot.press(*"next", "enter")
+            await _wait_idle(app, pilot)
+            self.assertEqual(host.conversation_history[-1].content, "Done.")
+
+        batch = LLMResponse(
+            content="",
+            model="m",
+            tool_calls=[
+                ToolCall(tool_name="echo", parameters={}, call_id=call_id)
+                for call_id in ("c1", "c2")
+            ],
+        )
+        for keys in (("escape", "escape"), ("ctrl+c",)):
+            with self.subTest(keys=keys), patch.object(_EchoTool, "run", hang):
+                _run([batch, LLMResponse(content="Done.", model="m")], body)
+
+    def test_ctrl_c_during_an_approval_ends_the_turn_without_running_it(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await _wait_idle(app, pilot)
+            await pilot.press(*"go", "enter")
+            await _wait_for_approval(app, pilot)
+            await pilot.press("ctrl+c")
+            await _wait_idle(app, pilot)
+            self.assertIsNone(app.store.pending_approval)
+            self.assertEqual(len(host.provder_manager.provider.requests), 1)
+            run.assert_not_awaited()
+
+        with patch.object(_EchoTool, "run", AsyncMock()) as run:
+            _run(_echo_turn(), body)
+
+    def test_each_first_escape_gets_the_whole_window(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await _wait_idle(app, pilot)
+            timers = [MagicMock(), MagicMock()]
+            with (
+                patch.object(host, "running", True),
+                patch.object(host, "request_interrupt") as interrupt,
+                patch.object(app, "set_timer", side_effect=timers),
+            ):
+                host.refresh_status()
+                await pilot.press("escape", "escape")
+                interrupt.assert_called_once()
+                timers[0].stop.assert_not_called()
+                await pilot.press("escape")
+                timers[0].stop.assert_called_once()
+                timers[1].stop.assert_not_called()
+                self.assertTrue(app.status.interrupt_armed)
 
         _run([], body)
 

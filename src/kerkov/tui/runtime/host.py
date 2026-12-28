@@ -98,12 +98,15 @@ class TuiHost(KerkovCLI):
     input_manager: TuiInputManager  # type: ignore[assignment]
 
     AGENTS_VIEW_HINT = "/agents to view"
+    INTERRUPT_ENDS_TURN = True
 
     def __init__(self, mode: Optional[ModeType] = None) -> None:
         self.store = TranscriptStore()
         super().__init__(mode=mode)
         self.app: Optional["KerkovTui"] = None
         self.running = False
+        # Whether the operator interrupted the current or latest message.
+        self.interrupted = False
         # False until `start()` has connected the provider and registered MCP
         # tools; a turn sent earlier would run without them.
         self.ready = False
@@ -413,6 +416,7 @@ class TuiHost(KerkovCLI):
 
     async def run_message(self, message: UserMessage) -> None:
         self.running = True
+        self.interrupted = False
         self._message_start = len(self.store.rows)
         # Each message runs in its own worker task, and the workspace is a
         # context variable: what an earlier message activated is not visible
@@ -474,6 +478,15 @@ class TuiHost(KerkovCLI):
         ):
             self._wake_for_reports()
 
+    def announce_held_reports(self) -> None:
+        """Say where finished agents' reports went when an interrupt left them unread."""
+        if self.agent_supervisor.has_undelivered_reports():
+            self.store.add_notice(
+                "[dim]Agent reports are waiting. "
+                "Your next message delivers them.[/dim]",
+                level="info",
+            )
+
     def _wake_for_reports(self) -> None:
         """Deliver a finished agent's report now if the master is idle."""
         if self.app is None or self.running or self._closed:
@@ -481,6 +494,7 @@ class TuiHost(KerkovCLI):
         self.app.run_host_message(AgentReportWakeMessage())
 
     def request_interrupt(self) -> None:
+        self.interrupted = True
         self.input_manager.request_interrupt()
 
     # Status ---------------------------------------------------------------

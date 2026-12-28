@@ -15,7 +15,7 @@ from kerkov.models.basic_models import LLMResponse
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.runtime.agents import send_to_agent
 from kerkov.tui.runtime.history import report_header, rows_from_history
-from kerkov.tui.runtime.store import ReportRow, TranscriptStore
+from kerkov.tui.runtime.store import NoticeRow, ReportRow, TranscriptStore
 from kerkov.tui.views.agent import agent_header
 from kerkov.tui.widgets.drawer import agent_option
 from tests.tui.host_test import _create_mock_host, _isolated, _wait_idle
@@ -382,6 +382,37 @@ class ReportTest(unittest.TestCase):
             [LLMResponse(content=text, model="m") for text in ("Hi", "Received")],
             body,
         )
+
+    def test_an_interrupt_leaves_waiting_reports_for_the_next_message(self) -> None:
+        async def body(app: KerkovTui, host: Any, pilot: Any) -> None:
+            await _wait_idle(app, pilot)
+            session = _create_mock_session(host)
+            provider = host.provder_manager.provider
+            complete = provider.complete
+
+            async def finish_agent_then_hang(**kwargs: Any) -> LLMResponse:
+                session.report = _report()
+                session.set_state(AgentState.DONE)
+                await asyncio.Event().wait()
+                raise AssertionError("unreachable")
+
+            provider.complete = finish_agent_then_hang
+            await pilot.press(*"go", "enter")
+            await pilot.pause(0.2)
+            provider.complete = complete
+            await pilot.press("escape", "escape")
+            await _wait_idle(app, pilot)
+            self.assertFalse(session.report_delivered)
+            self.assertEqual(provider.requests, [])
+            notices = [str(r.body) for r in app.store.rows if isinstance(r, NoticeRow)]
+            self.assertIn("Agent reports are waiting", " ".join(notices))
+
+            await pilot.press(*"next", "enter")
+            await _wait_idle(app, pilot)
+            self.assertTrue(session.report_delivered)
+            self.assertEqual(len(provider.requests), 1)
+
+        _run([LLMResponse(content="Received", model="m")], body)
 
     def test_simultaneous_reports_reserve_one_turn_and_keep_the_draft(self):
         async def body(app, host, pilot):

@@ -960,8 +960,8 @@ class LoopSession:
     compactor: Optional[ContextCompactor] = None
     token_tracker: Optional[TokenTracker] = None
     interrupt: Optional[InterruptHandle] = None
-    # Agents and the web Stop control end the turn on an interrupt. The CLI's
-    # Escape means "stop this tool", so it keeps the default behavior.
+    # Agents, the TUI and the web Stop control end the turn on an interrupt. The
+    # classic CLI's Escape means "stop this tool", so it keeps the default.
     interrupt_ends_turn: bool = False
     # Operator text queued for this run, drained at the top of each iteration.
     inbox: Optional["asyncio.Queue[str]"] = None

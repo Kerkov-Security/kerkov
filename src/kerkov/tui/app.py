@@ -11,6 +11,7 @@ from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import BindingsMap
 from textual.reactive import reactive
 from textual.screen import Screen
+from textual.timer import Timer
 from textual.widgets import ContentSwitcher, Input, TextArea
 from textual.worker import Worker, WorkerState
 
@@ -161,6 +162,7 @@ class KerkovTui(App[int]):
         self._splash = splash
         # Set by the ctrl+c that interrupts a turn; another one then quits.
         self._ctrl_c_interrupted = False
+        self._disarm_timer: Optional[Timer] = None
 
     # Layout ---------------------------------------------------------------
 
@@ -479,7 +481,11 @@ class KerkovTui(App[int]):
             and event.worker.group == "turn"
             and event.state is WorkerState.SUCCESS
         ):
-            self.host.deliver_waiting_reports()
+            if self.host.interrupted:
+                # Delivering now would start a new turn right after the stop.
+                self.host.announce_held_reports()
+            else:
+                self.host.deliver_waiting_reports()
 
     def on_prompt_box_submitted(self, event: PromptBox.Submitted) -> None:
         # A queued Enter must never clear a newer draft or submit it twice.
@@ -529,8 +535,13 @@ class KerkovTui(App[int]):
             self.host.request_interrupt()
             self.status = self.status.with_changes(interrupt_armed=False)
             return
+        if self._disarm_timer is not None:
+            # Left from an earlier press, it would cut this one's window short.
+            self._disarm_timer.stop()
         self.status = self.status.with_changes(interrupt_armed=True)
-        self.set_timer(INTERRUPT_ARM_SECONDS, self._disarm_interrupt)
+        self._disarm_timer = self.set_timer(
+            INTERRUPT_ARM_SECONDS, self._disarm_interrupt
+        )
 
     def _disarm_interrupt(self) -> None:
         if self.status.interrupt_armed:
