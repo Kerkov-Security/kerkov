@@ -20,8 +20,9 @@ not truncated — filter it with [`exec`](exec-process.md) instead.
 
 A file larger than [`READ_MAX_CHARS`](../configuration.md#file-and-web-page-reads)
 (20,000 bytes) comes in parts, and each part reaches the model whole. A part ends
-with the `offset` of the next one. For a Markdown file it also lists the later `##` sections with
-their offsets, so the model can jump to the one it needs.
+with the `offset` of the next one. Markdown section hints appear when space allows.
+If the limit cannot fit a character and the continuation marker, `read` returns an
+error asking for a larger `READ_MAX_CHARS`.
 
 ### Approval
 

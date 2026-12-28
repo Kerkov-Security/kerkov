@@ -15,7 +15,7 @@ from kerkov.core.conversation_engine import (
 from kerkov.models.basic_models import ToolCall
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.read_tool import ReadTool, ReadToolParams
-from kerkov.tools.text_pages import MIN_PAGE_CHARS, markdown_sections
+from kerkov.tools.text_pages import markdown_sections
 
 LONG_PAGE = Path(__file__).parents[2] / "docs/reference/configuration.md"
 
@@ -93,8 +93,26 @@ def test_parts_count_bytes_and_respect_configured_limits(tmp_path: Path) -> None
     assert len(result.output.encode()) <= 2500
     assert "Later sections" not in result.output
 
-    tiny = ConfigManager(READ_MAX_CHARS=1)
-    assert 0 < _read(path, 0, tiny).metadata["next_offset"] <= MIN_PAGE_CHARS
+    tiny = _read(path, 0, ConfigManager(READ_MAX_CHARS=1))
+    assert not tiny.success and "READ_MAX_CHARS" in tiny.error
+    assert tiny.output == ""
+
+
+def test_small_pages_keep_the_marker_and_make_progress(tmp_path: Path) -> None:
+    path = tmp_path / "small.md"
+    text = "漢" * 80 + "\n## Later\n" + "x" * 100
+    path.write_bytes(text.encode())
+    config = ConfigManager(READ_MAX_CHARS=100)
+    offset = 0
+    while offset is not None:
+        result = _read(path, offset, config)
+        assert result.success and len(result.output.encode()) <= 100
+        following = result.metadata["next_offset"]
+        assert result.output.startswith(text[offset:following])
+        if following is not None:
+            assert offset < following < len(text)
+            assert f"Continue with offset={following}." in result.output
+        offset = following
 
 
 @pytest.mark.parametrize("letter", ["x", "漢"])
