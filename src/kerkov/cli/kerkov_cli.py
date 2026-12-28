@@ -93,6 +93,7 @@ from kerkov.core.session.approval_rules import (
     default_approvals_source,
 )
 from kerkov.core.session.continuation import Continuation
+from kerkov.core.session.message_queue import MessageQueue
 from kerkov.core.session.modes import Mode, ModeType
 from kerkov.core.session.system_prompt import (
     build_system_prompt,
@@ -169,6 +170,8 @@ class KerkovCLI(ProviderSetupExtension):
     _one_shot_status: int = 0
     # How the operator opens the agent list; front ends name their own key.
     AGENTS_VIEW_HINT = "Ctrl-O to view"
+    # Set by front ends that accept input while a turn runs.
+    message_queue: Optional[MessageQueue] = None
 
     def __init__(self, mode: Optional[ModeType] = None):
         """
@@ -893,6 +896,7 @@ class KerkovCLI(ProviderSetupExtension):
             await user_message.execute(self)
         except Exception as exc:
             self._record_one_shot_failure()
+            self._hold_queued_messages()
             error_type = type(exc).__name__
             logger.error(
                 "Unhandled CLI message failure (type=%s, message_type=%s)",
@@ -908,6 +912,11 @@ class KerkovCLI(ProviderSetupExtension):
                 "`/provider <name>` if setup is incomplete.[/dim]"
             )
             self.console.print()
+
+    def _hold_queued_messages(self) -> None:
+        """Keep queued input from being spent on a conversation that just failed."""
+        if self.message_queue is not None:
+            self.message_queue.hold()
 
     def _effective_continuation(self, one_shot: bool = False) -> Continuation:
         """What turns will use; `one_shot` is for before such a run has begun."""
@@ -1193,6 +1202,7 @@ Type `/help` for commands · `/q` to exit
         if self.provder_manager.provider:
             return True
         self._record_one_shot_failure()
+        self._hold_queued_messages()
         self.console.print(
             "[bold yellow]No provider is currently initialized.[/bold yellow]",
         )
@@ -1274,6 +1284,7 @@ Type `/help` for commands · `/q` to exit
             ),
             compaction_warning_shown=self._compaction_warning_shown,
             context_only=context_only,
+            message_queue=self.message_queue,
         )
 
         self._start_switcher_watch()
@@ -1296,6 +1307,7 @@ Type `/help` for commands · `/q` to exit
 
     def _report_turn_error(self, error: Exception) -> None:
         """Show why a turn failed, keeping the traceback in the session log."""
+        self._hold_queued_messages()
         expected = isinstance(error, _PROVIDER_FAILURES)
         if expected:
             logger.warning(f"Provider failure in KerkovCLI turn: {error}")

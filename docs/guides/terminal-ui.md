@@ -137,6 +137,7 @@ its dialog.
 | `ctrl+x q` | Quit |
 | `enter` / `ctrl+j` | Send the prompt / start a new line in it |
 | `esc` `esc` | Interrupt the running turn (the first press arms it) |
+| `ctrl+x s` | [Send now](#sending-while-a-turn-runs): interrupt the turn for the draft or the first queued message |
 | `ctrl+c` | Copy selected text, else clear the prompt, else interrupt the running turn, else quit |
 | `shift+tab` | Cycle approval mode: strict → normal → permissive |
 | `ctrl+x n` / `ctrl+x r` | New conversation / resume picker |
@@ -156,8 +157,48 @@ new line. For multiline pastes in the classic console, see [Windows](#windows).
 Press `ctrl+z` to undo a slash completion or restore the
 draft you had before clearing it with `ctrl+c` or filling in a command from
 the palette. Each of these actions takes one undo step. While a turn runs,
-the first `ctrl+c` on an empty prompt interrupts it and a second one quits.
+the first `ctrl+c` on an empty prompt interrupts it and holds the queue, and a
+second one quits.
 Quitting mid-turn still saves the reply streamed so far.
+
+### Sending while a turn runs
+
+Press `enter` to queue a message. Queued messages are listed above the prompt.
+The assistant reads them as soon as its current tool calls finish, in the same
+turn. If the turn ends first, they start the next one. Queuing a message leaves
+a pending approval open.
+
+`ctrl+x s` sends the draft now, or the first queued message if the prompt is
+empty. This stops the reply or tool that is running, or withdraws a pending
+approval without running the call. The line under the prompt or above the queue
+names what will stop. `ctrl+enter` does the same in terminals that report it
+separately from `enter`.
+
+Press `↑` on the first line of the prompt to select a queued message:
+
+| Key | Action |
+| --- | --- |
+| `e` or `enter` | Edit: move the message back to the prompt, before any draft |
+| `t` | Move to the top without interrupting |
+| `s` | Send now |
+| `x` | Remove |
+| `esc`, or `↓` past the last message | Return to the prompt |
+
+- **Commands** wait for the turn to end and run one at a time. Messages queued
+  after a command wait for it unless you move them to the top.
+- **`esc` `esc`** interrupts the turn, and the next queued message is sent.
+- **`ctrl+c`** interrupts the turn and puts the queue on hold until you send
+  something. A failed turn does the same. While the queue is on hold and nothing
+  is running, commands run immediately, so you can switch provider before you
+  send the rest.
+- **Compliance runs** finish before queued messages are sent. Send now is
+  unavailable during a run.
+- **Changing conversations** drops what is still queued. The exception is
+  what you queued behind `/clear` or `/resume`: it goes to the conversation that
+  opens, or stays on hold if none does.
+
+Queued messages are saved to the conversation only when they are sent. Quitting
+discards the rest.
 
 On a focused tool row, `enter` expands it, `o` opens its full output and `c`
 copies it. Typing `/` in the prompt opens command completion. Use `tab` to

@@ -16,6 +16,7 @@ from textual.worker import Worker, WorkerState
 
 from kerkov.core.config_manager import save_user_setting
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.session.message_queue import QueuedMessage
 from kerkov.models.reasoning_effort import REASONING_EFFORT_DESCRIPTIONS
 from kerkov.tui.clipboard import copy_text
 from kerkov.tui.dialogs import SelectDialog, SelectOption
@@ -52,6 +53,7 @@ from kerkov.tui.views.agent import AgentView
 from kerkov.tui.views.home import HomeView
 from kerkov.tui.views.session import SessionView
 from kerkov.tui.widgets.prompt import PromptBox
+from kerkov.tui.widgets.queue import ALREADY_SENT
 from kerkov.tui.widgets.sidebar import sidebar_visible
 from kerkov.tui.widgets.tools.registry import ToolWidget
 
@@ -474,12 +476,12 @@ class KerkovTui(App[int]):
         )
 
     def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
-        if (
-            self.host is not None
-            and event.worker.group == "turn"
-            and event.state is WorkerState.SUCCESS
-        ):
-            self.host.deliver_waiting_reports()
+        if self.host is None or event.worker.group != "turn":
+            return
+        if event.state is WorkerState.SUCCESS:
+            self.host.start_next()
+        elif event.state is WorkerState.ERROR:
+            self.host.queue.hold()
 
     def on_prompt_box_submitted(self, event: PromptBox.Submitted) -> None:
         # A queued Enter must never clear a newer draft or submit it twice.
@@ -489,9 +491,12 @@ class KerkovTui(App[int]):
             event.prompt.clear()
             self.show_view("session")
 
-    def submit_text(self, text: str, *, show_session: bool = True) -> bool:
-        """Run operator input as a turn; False if it was refused."""
-        if self.busy:
+    def submit_text(
+        self, text: str, *, show_session: bool = True, can_queue: bool = True
+    ) -> bool:
+        """Run operator input, or queue it while a turn runs; False if refused."""
+        host = self.host
+        if self.busy and (self.starting or host is None or not can_queue):
             if self.starting:
                 message = "Kerkov is still starting. Send this once it is ready."
             else:
@@ -503,10 +508,73 @@ class KerkovTui(App[int]):
         if self._submit_handler is None:
             self.notify("No conversation host is attached.", severity="warning")
             return False
-        self.run_worker(self._submit_handler(text), group="turn", exit_on_error=False)
+        if host is not None and (self.busy or host.waits_behind_queue(text)):
+            host.enqueue(text)
+            host.start_next()
+        else:
+            self.run_worker(
+                self._submit_handler(text), group="turn", exit_on_error=False
+            )
         if show_session:
             # Leaving an agent view can itself wake the master.
             self.show_view("session")
+        return True
+
+    def run_queued(self, entry: QueuedMessage) -> None:
+        """Run an entry the host has just taken from the queue."""
+        if self.host is None:
+            return
+        self.run_worker(
+            self.host.submit(entry.text, queued=True), group="turn", exit_on_error=False
+        )
+        if self.current_view == "home":
+            self.show_view("session")
+
+    def queue_changed(self) -> None:
+        if session := self.default_screen.query_one_optional(SessionView):
+            session.queue_panel.refresh_entries()
+
+    def action_send_now(self) -> None:
+        """Send the draft, or the first queued entry, ahead of the running turn."""
+        host = self.host
+        if host is None or len(self.screen_stack) > 1 or self.current_view == "agent":
+            return
+        prompt = self.active_prompt
+        text = prompt.text
+        if not text.strip():
+            if host.queue.entries:
+                self.send_queued_now(host.queue.entries[0].id)
+            else:
+                self.notify("Type a message to send.", timeout=3)
+            return
+        if self.starting or (not self.busy and host.is_command(text)):
+            sent = self.submit_text(text)
+        else:
+            sent = not self._send_now_blocked()
+            if sent:
+                self.send_queued_now(host.enqueue(text).id)
+        if sent:
+            prompt.clear()
+            self.show_view("session")
+
+    def send_queued_now(self, entry_id: str) -> None:
+        host = self.host
+        if host is None or self._send_now_blocked():
+            return
+        if not host.queue.send_now(entry_id):
+            self.notify(ALREADY_SENT, timeout=3)
+            return
+        host.start_next()
+
+    def _send_now_blocked(self) -> bool:
+        if self.host is None or not self.host.running_workflow:
+            return False
+        self.notify(
+            "Send now is unavailable during a compliance run. "
+            "Queued messages go out when it ends.",
+            severity="warning",
+            timeout=4,
+        )
         return True
 
     def run_host_message(self, message: "UserMessage") -> None:
@@ -688,7 +756,10 @@ class KerkovTui(App[int]):
             # The reflex to stop a turn must not end the session.
             self._ctrl_c_interrupted = True
             host.request_interrupt()
+            host.queue.hold()
             message = "Interrupting the turn."
+            if host.queue.held:
+                message += " Queued messages are on hold."
             if key := key_hint(self, "prompt.clear_or_quit"):
                 message += f" Press {key} again to quit."
             self.notify(message, timeout=4, markup=False)
@@ -737,6 +808,7 @@ class KerkovTui(App[int]):
         host = self.host
         if host is None:
             return
+        host.discard_queue()
         if host.running:
             host.request_interrupt()
             loop = asyncio.get_running_loop()

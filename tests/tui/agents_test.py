@@ -369,7 +369,6 @@ class ReportTest(unittest.TestCase):
 
             provider.complete = finish_agent
             self.assertTrue(app.submit_text("hello"))
-            self.assertFalse(app.submit_text("overlap"))
             await _wait_idle(app, pilot)
 
             self.assertTrue(session.report_delivered)
@@ -406,17 +405,18 @@ class ReportTest(unittest.TestCase):
                     session.set_state(AgentState.DONE)
                 self.assertTrue(app.busy)
                 await asyncio.wait_for(entered.wait(), 5)
-                await pilot.press(*"next", "enter")
+                await pilot.press(*"next", "enter", *"draft")
                 await pilot.pause()
                 self.assertTrue(app.busy)
-                self.assertEqual(app.active_prompt.text, "next")
+                self.assertEqual([e.text for e in host.queue.entries], ["next"])
                 self.assertEqual(len(provider.requests), 2)
             finally:
                 release.set()
 
+            while len(provider.requests) < 3:
+                await pilot.pause(0.05)
             await _wait_idle(app, pilot)
-            await pilot.press("enter")
-            await _wait_idle(app, pilot)
+            self.assertEqual(app.active_prompt.text, "draft")
             self.assertEqual(len(provider.requests), 3)
             reports = [r for r in app.store.rows if isinstance(r, ReportRow)]
             self.assertEqual(len(reports), 2)

@@ -385,32 +385,6 @@ class ConversationTurnTest(unittest.TestCase):
 
         _run([], body)
 
-    def test_submitting_during_a_turn_keeps_the_text(self):
-        gate = asyncio.Event()
-
-        async def body(app, host, pilot):
-            async def slow_complete(*args, **kwargs):
-                await gate.wait()
-                return LLMResponse(content="late", model="m")
-
-            host.provder_manager.provider.complete = slow_complete
-            await pilot.press(*"first", "enter")
-            await pilot.pause(0.1)
-            self.assertTrue(app.busy)
-            await pilot.press(*"second", "shift+left", "shift+left")
-            field = app.active_prompt.input
-            selection = field.selection
-            await pilot.press("enter")
-            await pilot.pause()
-            self.assertEqual(app.active_prompt.text, "second")
-            self.assertEqual(field.selection, selection)
-            await pilot.press("ctrl+z")
-            self.assertEqual(app.active_prompt.text, "")
-            gate.set()
-            await _wait_idle(app, pilot)
-
-        _run([], body)
-
     def test_submitting_before_startup_finishes_keeps_the_text(self):
         gate = asyncio.Event()
 
@@ -1374,7 +1348,7 @@ class TurnContextTest(unittest.TestCase):
                 patch.object(host, "request_interrupt") as interrupt,
                 patch.object(app, "notify") as notify,
             ):
-                self.assertFalse(app.submit_text("wait"))
+                self.assertFalse(app.submit_text("/back", can_queue=False))
                 self.assertIn("Press f8 twice", notify.call_args.args[0])
                 await pilot.press("f7")
                 interrupt.assert_called_once()
