@@ -49,6 +49,14 @@ def _lines(result: ToolResult) -> list[str]:
     return list(lines)
 
 
+def _body(result: ToolResult) -> str:
+    """The text a result holds, without line numbers and notices."""
+    assert result.metadata is not None
+    count = result.metadata["last_line"] - result.metadata["first_line"] + 1
+    numbered = result.output.split("\n")[-count:]
+    return "\n".join(line.split("\t", 1)[1] for line in numbered)
+
+
 def _create_mock_session(with_kb: bool) -> LoopSession:
     knowledge_base = None
     if with_kb:
@@ -140,13 +148,33 @@ def test_a_line_longer_than_a_part_continues_by_character(
     assert "from inside line 2" in result.output
 
 
-def test_many_long_headings_do_not_overflow_the_part(tmp_path: Path) -> None:
+@pytest.mark.parametrize("max_bytes", [500, 6000])
+@pytest.mark.parametrize("letter", ["x", "漢"])
+@pytest.mark.parametrize("length", [20, 200, 3000])
+def test_long_headings_do_not_overflow_a_part(
+    tmp_path: Path, letter: str, length: int, max_bytes: int
+) -> None:
     path = tmp_path / "headings.md"
-    sections = "".join(f"## {'漢' * 200} {n}\n{'body ' * 12}\n" for n in range(300))
-    path.write_text(f"Intro\n{sections}", encoding="utf-8")
-    result = _read(path)
-    assert "more sections" in result.output
-    assert len(result.output.encode()) <= 6000
+    lines = ["Intro"]
+    for number in range(40):
+        lines += [f"## {letter * length} {number}", "body " * 12]
+    text = "\n".join(lines) + "\n"
+    path.write_text(text, encoding="utf-8")
+    result, seen = _read(path, _config(max_bytes)), ""
+    while True:
+        assert len(result.output.encode()) <= max_bytes
+        seen += _body(result)
+        notice = result.output.split("]\n", 1)[0]
+        if "char_offset=" in notice:
+            offset = int(notice.split("char_offset=")[1].rstrip("."))
+            result = _read(path, _config(max_bytes), char_offset=offset)
+        elif "start_line=" in notice:
+            seen += "\n"
+            line = int(notice.split("start_line=")[1].rstrip("."))
+            result = _read(path, _config(max_bytes), start_line=line)
+        else:
+            break
+    assert seen + "\n" == text
 
 
 def test_only_a_newline_ends_a_line(tmp_path: Path) -> None:

@@ -5,16 +5,27 @@ import os
 import time
 from pathlib import Path
 from typing import Any, Iterator
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from kerkov.agents.agent_approval import AgentDenyRules, SupervisedAgentApproval
+from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
 from kerkov.core.config_manager import ConfigManager
+from kerkov.core.conversation_engine import (
+    ConversationEngine,
+    InteractiveApproval,
+    QuietSink,
+)
 from kerkov.core.run_workspace import reset_current_workspace, set_current_workspace
+from kerkov.core.session.approval_mode_manager import ApprovalMode, ApprovalModeManager
+from kerkov.core.session.approval_rules import ApprovalRulesEngine, parse_rules
+from kerkov.models.basic_models import ToolCall
 from kerkov.tools import search_files_tool
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.read_tool import ReadTool, ReadToolParams
 from kerkov.tools.search_files_tool import SearchFilesParams, SearchFilesTool
+from kerkov.web.runtime.approval import WebApprovalStrategy
 
 
 @pytest.fixture
@@ -99,6 +110,7 @@ def test_pages_cover_every_match_once(workspace: Path) -> None:
     while skip is not None:
         result = _search(config, pattern=r"^hit", path="many.txt", skip=skip)
         seen += [line for line in result.output.splitlines() if ": hit " in line]
+        assert len(result.output.encode()) <= 500
         skip = result.metadata["next_skip"]
         assert skip is None or f"continue with skip={skip}" in result.output
     assert [line.split(": ")[1] for line in seen] == [f"hit {n}" for n in range(200)]
@@ -123,6 +135,41 @@ def test_text_that_is_not_utf8_is_searched_without_an_offset(workspace: Path) ->
     (workspace / "old.php").write_bytes(line.encode("latin-1"))
     output = _search(pattern="eval", path="old.php").output
     assert "  1: $café = eval($x);" in output
+
+
+def test_an_empty_match_after_the_last_newline_is_not_a_line(workspace: Path) -> None:
+    path = workspace / "blank.txt"
+    path.write_bytes(b"ok\n")
+    assert _search(pattern="^$", path="blank.txt").metadata["results"] == 0
+    path.write_bytes(b"ok\n\n")
+    result = _search(pattern="^$", path="blank.txt")
+    assert result.metadata["results"] == 1
+    assert result.output.splitlines()[1].startswith("  2")
+
+
+def test_a_directory_that_cannot_be_opened_makes_the_search_incomplete(
+    workspace: Path,
+) -> None:
+    scandir = os.scandir
+
+    def denied(path: Any) -> Any:
+        if Path(path).name == "api":
+            raise PermissionError("denied")
+        return scandir(path)
+
+    with patch("os.scandir", denied):
+        result = _search(pattern="class Auth")
+    assert "INCOMPLETE: 1 directories could not be opened" in result.output
+    assert result.metadata["complete"] is False
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_named_pipe_does_not_block_the_search(workspace: Path) -> None:
+    os.mkfifo(workspace / "repo/pipe")
+    started = time.monotonic()
+    assert _search(pattern="Login").metadata["results"] == 3
+    assert "repo/pipe" not in _search().output
+    assert time.monotonic() - started < 10
 
 
 def test_a_long_line_is_trimmed_around_the_match(workspace: Path) -> None:
@@ -218,3 +265,76 @@ def test_a_workspace_is_required() -> None:
     finally:
         reset_current_workspace(token)
     assert not result.success and "workspace" in (result.error or "")
+
+
+def _create_mock_approval(front_end: str, mode: ApprovalMode, *rules: str) -> Any:
+    engine = ApprovalRulesEngine(parse_rules([{"deny": rule} for rule in rules]))
+    modes = ApprovalModeManager(initial=mode)
+    if front_end == "cli":
+        helper = ToolApprovalCliHelper(MagicMock(), rules_engine=engine)
+        return InteractiveApproval(helper, modes)
+    if front_end == "web":
+        return WebApprovalStrategy(
+            bus=MagicMock(),
+            controller=MagicMock(),
+            rules_engine=engine,
+            mode_manager=modes,
+        )
+    return SupervisedAgentApproval(
+        MagicMock(), deny_rules=AgentDenyRules(engine, modes)
+    )
+
+
+def _run_through_engine(approval: Any, **params: Any) -> ToolResult:
+    """Run the tool as the engine does, past its own approval."""
+    call = ToolCall(tool_name="search_files", parameters=params, call_id="c1")
+    with patch.object(
+        type(approval), "approve", AsyncMock(return_value=MagicMock(approved=True))
+    ):
+        _, result = asyncio.run(
+            ConversationEngine().execute_tool_call(
+                SearchFilesTool(config=ConfigManager()),
+                call,
+                approval=approval,
+                output=QuietSink(),
+                interrupt=None,
+                stop_sensitive=False,
+            )
+        )
+    assert result is not None and result.success
+    return result
+
+
+@pytest.mark.parametrize("front_end", ["cli", "web", "agent"])
+@pytest.mark.parametrize(
+    "rule",
+    [
+        'read({"file_path": "repo/src/*"})',
+        'read({"file_path": "re:/src/"})',
+        'read({"file_path": "*/workspace/repo/src/*"})',
+    ],
+)
+def test_files_that_read_denies_are_left_out(
+    workspace: Path, front_end: str, rule: str
+) -> None:
+    approval = _create_mock_approval(front_end, ApprovalMode.NORMAL, rule)
+    found = _run_through_engine(approval, pattern="Login")
+    assert found.output.splitlines()[0] == "repo/readme.md"
+    assert "src" not in found.output
+    assert "2 withheld by deny rules for read" in found.output
+    listed = _run_through_engine(approval)
+    assert listed.output.splitlines()[:-1] == ["repo/readme.md"]
+    direct = _run_through_engine(approval, pattern="Login", path="repo/src/app.tsx")
+    assert direct.metadata["results"] == 0
+
+
+@pytest.mark.parametrize("front_end", ["cli", "web", "agent"])
+def test_yolo_and_other_rules_withhold_nothing(workspace: Path, front_end: str) -> None:
+    rule = 'read({"file_path": "repo/*"})'
+    yolo = _create_mock_approval(front_end, ApprovalMode.YOLO, rule)
+    other = _create_mock_approval(
+        front_end, ApprovalMode.NORMAL, 'write({"file_path": "repo/*"})'
+    )
+    for approval in (yolo, other):
+        output = _run_through_engine(approval).output
+        assert output.splitlines()[-1] == "[3 files]"

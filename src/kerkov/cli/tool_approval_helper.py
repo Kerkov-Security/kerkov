@@ -18,6 +18,7 @@ from kerkov.core.session.approval_rules import (
     ApprovalRulesEngine,
     allow_rule_choices,
     append_rule_to_file,
+    denied_by_rules,
     permitted_without_prompt,
     render_call_string,
 )
@@ -131,6 +132,14 @@ class ToolApprovalCliHelper:
         """Whether `get_tool_usage_approval` would approve without a prompt."""
         return self.non_interactive_auto_approve or permitted_without_prompt(
             self._rules_engine, approval_mode, tool, parameters
+        )
+
+    def denied_by_rule(
+        self, tool_name: str, parameters: Dict[str, Any], approval_mode: ApprovalMode
+    ) -> bool:
+        """Whether `get_tool_usage_approval` would refuse the call by rule."""
+        return not self.non_interactive_auto_approve and denied_by_rules(
+            self._rules_engine, approval_mode, tool_name, parameters
         )
 
     def _show_rule_denial(self, requester: Optional[str]) -> None:
