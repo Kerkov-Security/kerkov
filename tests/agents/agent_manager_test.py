@@ -50,6 +50,13 @@ class BuiltinsTest(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, profile.allowed_tools)
 
+    def test_profiles_that_read_files_can_also_search_them(self):
+        for name in ("recon", "analysis", "exploit", "general"):
+            with self.subTest(profile=name):
+                allowed = BUILTIN_PROFILES[name].allowed_tools
+                self.assertLessEqual({"read", "search_files"}, set(allowed))
+        self.assertNotIn("search_files", BUILTIN_PROFILES["research"].allowed_tools)
+
     def test_recon_profile_can_delegate_supply_chain_scans(self):
         with tempfile.TemporaryDirectory() as d:
             mgr = AgentManager(agents_dir=d)

@@ -1,8 +1,9 @@
-# `read` and `write`
+# `read`, `search_files` and `write`
 
-File access. `read` returns a file's contents as text; `write` creates,
-overwrites, or appends to a file. Both resolve paths the same way, and neither
-knows anything about the engagement beyond that.
+File access. `read` returns a file's contents as text, `search_files` finds files
+and text in the workspace, and `write` creates, overwrites, or appends to a file.
+`read` and `write` resolve paths the same way, and neither knows anything about
+the engagement beyond that.
 
 ## `read`
 
@@ -15,12 +16,11 @@ not truncated — filter it with [`exec`](exec-process.md) instead.
 |---|---|---|---|
 | `file_path` | string | **required** | Path to read. Relative paths resolve inside the engagement workspace; absolute paths are honoured as explicit operator paths. |
 | `max_size` | integer | `10485760` (10 MB) | Size ceiling in bytes, checked before reading. Must be positive. It *replaces* the 10 MB default rather than capping it, so a larger value raises the limit as well as lowers it. |
-| `offset` | integer | unset | Read the file in parts, starting at this character. Use `0` for the first part, then an offset the previous part gave. |
+| `offset` | integer | unset | Start at this character: an offset the previous part or a `search_files` match gave. |
 
-Without `offset`, a long file is trimmed to its start and end before the model
-sees it, under [`TOOL_OUTPUT_MAX_CHARS`](../configuration.md#context-and-compaction).
-With it, each part is small enough to arrive whole. A part ends with the `offset`
-of the next one. For a Markdown file it also lists the later `##` sections with
+A file larger than [`READ_MAX_CHARS`](../configuration.md#file-and-web-page-reads)
+(20,000 bytes) comes in parts, and each part reaches the model whole. A part ends
+with the `offset` of the next one. For a Markdown file it also lists the later `##` sections with
 their offsets, so the model can jump to the one it needs.
 
 ### Approval
@@ -40,7 +40,7 @@ reach a saved rule.
 ### Returns
 
 The file's text as output. Metadata carries `file_path` (fully resolved),
-`file_size`, and `encoding`. With `offset`, it also carries `total_chars` and
+`file_size`, and `encoding`. For a file read in parts, it also carries `total_chars` and
 `next_offset`, which is `null` for the last part. An `offset` past the end of the
 file is an error.
 
@@ -65,6 +65,48 @@ hex, so the model can identify the format without the bytes flooding context.
 The second path is relative, so it resolves under the engagement workspace —
 which is where [`sast_scan`](sast.md) put that report, and where its
 `metadata.report_artifact` said it was.
+
+## `search_files`
+
+Lists files in the engagement workspace, or finds a regular expression in them.
+It runs no command, so it works with `EXECUTION_ENABLED=false` and for agents that
+cannot use `exec`.
+
+### Parameters
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `pattern` | string | unset | Regular expression to find. `^` and `$` match at each line. Omit it to list files. |
+| `path` | string | `.` | Workspace directory or file to search. |
+| `glob` | string | unset | Only matching files. Without a `/` it is compared with the file name (`*.{ts,tsx}`), otherwise with the path below `path` (`src/**/*.cs`). |
+| `ignore_case` | boolean | `false` | Ignore case in `pattern`. |
+| `skip` | integer | `0` | Results to skip. Use the value the previous page gave. |
+
+### Returns
+
+Matches grouped by file, one per line of text, with the line number and an
+`@offset` that `read` accepts:
+
+```text
+repo/src/Api/Service/OtpService.cs
+  245 @12737: public async Task<OtpResult> VerifyOtpAsync(
+[1 matching line; 1 files searched]
+```
+
+The last line says what the search covered. It names skipped directories (`.git`,
+`.hg`, `.svn`, `node_modules`), counts files that are binary, unreadable or over
+10 MB, and says `INCOMPLETE` with the reason if the search stopped early: after 30
+seconds, at 5,000 results, or on a pattern that was too slow. To search a skipped
+directory, pass it as `path`. Metadata carries `results`, `next_skip` and
+`complete`. A file that is not UTF-8 is searched, but its matches have no offset.
+
+### Approval
+
+Auto-approved by the packaged rules (`allow: "search_files({})"`), in every mode
+except `strict`. Unlike `read`, it cannot leave the workspace: absolute paths
+outside it are refused, and symlinks and Windows junctions are not followed. That
+keeps deny rules for `read` on host paths from being bypassed by a wide search.
+A deny rule for a file *inside* the workspace does not apply to `search_files`.
 
 ## `write`
 

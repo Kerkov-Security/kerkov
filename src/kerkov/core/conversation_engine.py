@@ -120,7 +120,7 @@ OUTPUT_LIMIT_NOTICE = (
     "The provider reached its output token limit. The reply is incomplete."
 )
 KB_INGEST_SKIP_TOOLS = frozenset({"recall"})
-KB_CLIP_EXEMPT_TOOLS = frozenset({"read_url"})
+KB_CLIP_EXEMPT_TOOLS = frozenset({"read", "read_url", "search_files"})
 CONNECTION_OBSERVATION_TOOLS = frozenset(
     {"exec", "process", "http", "browser", "container_lifecycle"}
 )
@@ -134,6 +134,7 @@ _TITLE_PARAM_KEYS = (
     "command",
     "url",
     "file_path",
+    "pattern",
     "path",
     "query",
     "uri",
@@ -1644,8 +1645,8 @@ class ConversationEngine:
         below that threshold. The original result remains available to sinks
         and termination callbacks. Recall itself is exempt: clipping an explicit
         full-artifact expansion would make the omitted middle inaccessible.
-        Read URL, skill and ledger graph/profile pages keep their own budgets and
-        boundaries.
+        File, search, read URL, skill and ledger graph/profile pages keep their own
+        budgets and boundaries.
         """
         if tool_call.tool_name in KB_INGEST_SKIP_TOOLS:
             return tool_result, _recalled_artifact_ref(tool_result)

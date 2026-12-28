@@ -7,7 +7,7 @@ execute, and so on. The plan §4 ("the one security rule") forbids
 widening these sets at spawn time.
 
 Tool names match the values registered in `src/kerkov/tools/*.py`:
-- `read`, `write`, `http`, `web_search`, `read_url`, `cve_lookup`, `exec`,
+- `read`, `search_files`, `write`, `http`, `web_search`, `read_url`, `cve_lookup`, `exec`,
   `process`, `container_lifecycle`, `sast_scan`, `skill_lookup`, `recall`,
   `ledger`, `zap`.
 """
@@ -45,9 +45,13 @@ _ANALYSIS_PROMPT = (
     """You are a focused analysis agent.
 
 Your task is to review logs, code, or artifacts the master gives you. You
-have READ-ONLY access to target data: use `read`, but do not execute commands
-or mutate target files. Stay on-task and produce a concise, evidence-backed
-finding.
+have READ-ONLY access to target data: use `search_files` and `read`, but do
+not execute commands or mutate target files. Stay on-task and produce a
+concise, evidence-backed finding.
+
+For source code, search to find where to look, then read the code itself and
+follow input through it. Give file and line for each finding, and name the
+files you read only partly or did not open.
 """
     + _SCOPE_RULE
     + """
@@ -159,6 +163,7 @@ BUILTIN_PROFILES: Dict[str, AgentProfile] = {
         system_prompt=_RECON_PROMPT,
         allowed_tools=[
             "read",
+            "search_files",
             "http",
             "web_search",
             "read_url",
@@ -176,7 +181,7 @@ BUILTIN_PROFILES: Dict[str, AgentProfile] = {
         name="analysis",
         description="Read-only review of logs, code, or artifacts.",
         system_prompt=_ANALYSIS_PROMPT,
-        allowed_tools=["read", "skill_lookup", "recall", "ledger"],
+        allowed_tools=["read", "search_files", "skill_lookup", "recall", "ledger"],
     ),
     "exploit": AgentProfile(
         name="exploit",
@@ -184,6 +189,7 @@ BUILTIN_PROFILES: Dict[str, AgentProfile] = {
         system_prompt=_EXPLOIT_PROMPT,
         allowed_tools=[
             "read",
+            "search_files",
             "write",
             "http",
             "web_search",
@@ -203,6 +209,7 @@ BUILTIN_PROFILES: Dict[str, AgentProfile] = {
         system_prompt=_GENERAL_PROMPT,
         allowed_tools=[
             "read",
+            "search_files",
             "http",
             "web_search",
             "read_url",

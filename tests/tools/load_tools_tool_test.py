@@ -220,7 +220,16 @@ class RegisteredToolsTest(unittest.TestCase):
         }
 
         self.assertLessEqual(
-            {"exec", "process", "read", "write", "http", "read_url", "cve_lookup"},
+            {
+                "exec",
+                "process",
+                "read",
+                "search_files",
+                "write",
+                "http",
+                "read_url",
+                "cve_lookup",
+            },
             ungrouped,
         )
 

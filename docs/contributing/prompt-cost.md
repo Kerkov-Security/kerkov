@@ -106,7 +106,7 @@ Three runs per task cannot separate small differences from chance. What the runs
 | Proxy (`zap`) | 485 | Deferred. Checked with a scripted model, not a live one |
 | Containers | 376 | Deferred. Live runs delegated Compose work to `container-operator`, which always has the tool |
 
-`exec`, `process`, `read`, `write`, `http`, `web_search`, `read_url`, `cve_lookup`,
+`exec`, `process`, `read`, `search_files`, `write`, `http`, `web_search`, `read_url`, `cve_lookup`,
 `ledger`, `recall`, `skill_lookup`, `delegate` and `agent_wait` stay visible. Ordinary
 tasks use them or the system prompt refers to them, so deferring them would trade a
 small saving for an extra call in most conversations.

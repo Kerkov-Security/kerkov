@@ -15,13 +15,13 @@ class ReadToolParams(ToolParams):
     file_path: str = Field(description="Path to the file to read")
     max_size: Optional[int] = Field(
         default=None,
-        description="Maximum file size to read in bytes (optional, default: 10MB)",
+        description="Maximum file size in bytes (default: 10MB)",
     )
     offset: Optional[int] = Field(
         default=None,
         description=(
-            "Read a long text file in parts, from this character. Start at 0, then "
-            "use an offset the previous part gave"
+            "Start at this character: an offset the previous part or "
+            "`search_files` gave"
         ),
     )
 
@@ -37,10 +37,9 @@ class ReadTool(BaseTool):
         super().__init__(
             name="read",
             description=(
-                "Read content from a file. Relative paths are resolved from the "
-                "active engagement workspace when one exists; absolute paths are "
-                "honored as explicit user paths. Returns the file contents as "
-                "text. Has a maximum file size limit of 10MB for safety."
+                "Read a text file. Relative paths resolve in the engagement "
+                "workspace; absolute paths are used as given. A long file comes in "
+                "parts, each ending with the `offset` of the next. Limit: 10MB."
             ),
         )
 
@@ -120,8 +119,11 @@ class ReadTool(BaseTool):
                 "file_size": file_size,
                 "encoding": "utf-8",
             }
-            if toolParams.offset is not None:
-                return self._page(path, content, toolParams.offset, metadata)
+            budget = (self._config or get_config()).read_max_chars
+            if toolParams.offset is not None or len(content.encode("utf-8")) > budget:
+                return self._page(
+                    path, content, toolParams.offset or 0, metadata, budget
+                )
             return ToolResult(
                 success=True, output=content, error=None, metadata=metadata
             )
@@ -170,10 +172,11 @@ class ReadTool(BaseTool):
                 metadata={"file_path": toolParams.file_path},
             )
 
+    @staticmethod
     def _page(
-        self, path: Path, content: str, offset: int, metadata: Dict[str, Any]
+        path: Path, content: str, offset: int, metadata: Dict[str, Any], budget: int
     ) -> ToolResult:
-        """One part of a file, small enough that history keeps all of it."""
+        """One part of a file; history keeps all of it."""
         total = len(content)
         metadata = {**metadata, "total_chars": total, "next_offset": total}
         if offset and offset >= total:
@@ -183,13 +186,11 @@ class ReadTool(BaseTool):
                 error=f"Offset {offset} is past the end of the file ({total} characters)",
                 metadata={**metadata, "next_offset": None},
             )
-        config = self._config or get_config()
-        header = repr(metadata)
         page = page_text(
             content,
             offset,
-            max_chars=config.tool_output_max_chars - len(header),
-            max_bytes=config.kb_clip_threshold_bytes - len(header.encode("utf-8")),
+            max_chars=budget,
+            max_bytes=budget,
             sections=markdown_sections(content) if path.suffix == ".md" else [],
         )
         return ToolResult(

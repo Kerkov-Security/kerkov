@@ -29,7 +29,7 @@ def test_measures_assembled_instructions_and_codex_tools_once() -> None:
     assert (report["skills"], report["profiles"]) == (7, 7)
     fixtures = report["fixtures"]
     full = fixtures["purple"]
-    assert len(full["tools"]) == 14 and "load_tools" in full["tools"]
+    assert len(full["tools"]) == 15 and "load_tools" in full["tools"]
     assert set(full["deferred"]) == SPECIALIST_TOOLS
     assert not full["unavailable"]
     assert full["fixed_tokens"] == full["system_tokens"] + full["tools_tokens"]

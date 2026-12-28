@@ -377,8 +377,8 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   every runtime. Sinks always receive originals. JSONL stores normalized
   results even with the KB off or ingestion failures, losing omitted data.
   When output plus metadata exceeds `KB_CLIP_THRESHOLD_BYTES`, include an
-  `artifact#N` reference and elide oversized metadata. Exempt `recall`, `read_url`
-  (`KB_CLIP_EXEMPT_TOOLS`), loaded skill pages and ledger graph/profile answers.
+  `artifact#N` reference and elide oversized metadata. Exempt `recall`,
+  `KB_CLIP_EXEMPT_TOOLS`, loaded skill pages and ledger graph/profile answers.
   `deduplicate_history_metadata` drops only metadata an intact output repeats.
 - Both front ends pass `ledger=` to `LoopSession` under `KB_ENABLED`.
   `FindingsLedger` shares the KB and survives compaction. Reinject it every

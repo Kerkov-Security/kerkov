@@ -110,7 +110,7 @@ nav:
       - Configuration: reference/configuration.md
       - Tools:
           - Overview: reference/tools/index.md
-          - Read and write: reference/tools/read-write.md
+          - Read, search and write: reference/tools/read-write.md
           - Exec and process: reference/tools/exec-process.md
           - HTTP: reference/tools/http.md
           - Web search and page reads: reference/tools/web-search.md

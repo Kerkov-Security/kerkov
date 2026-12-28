@@ -11,14 +11,15 @@ worked examples, and the configuration and tools related to it.
 
 ## The suite
 
-`ToolSuite.get_tools()` (`src/kerkov/tools/tool_suite.py`) always builds fifteen
+`ToolSuite.get_tools()` (`src/kerkov/tools/tool_suite.py`) always builds seventeen
 tools. Two more are conditional, and the CLI adds six on top once the session
 exists. The main assistant also has `end_turn`.
 
 | Tool | Page | Registered |
 |---|---|---|
-| `read` | [Read and write](read-write.md) | Always |
-| `write` | [Read and write](read-write.md) | Always |
+| `read` | [Read, search and write](read-write.md) | Always |
+| `search_files` | [Read, search and write](read-write.md#search_files) | Always |
+| `write` | [Read, search and write](read-write.md) | Always |
 | `exec` | [Exec and process](exec-process.md) | Always |
 | `process` | [Exec and process](exec-process.md) | Always |
 | `http` | [HTTP](http.md) | Always |
@@ -116,6 +117,7 @@ working directory for commands. Path resolution and confinement depend on the to
 | [`read`, `write`](read-write.md), [`sast_scan`](sast.md) | Relative paths resolve inside the active workspace and cannot escape it, including through `..` or symlinks. Absolute paths are accepted outside it. |
 | [`compliance_report`](compliance.md) | Relative JSON and XML report paths stay inside the workspace, including through symlinks. Absolute local report paths are accepted; saved evidence copies stay inside the workspace. |
 | [`compliance_scan`](compliance.md) | Relative profile and SSH/input file paths stay workspace-confined. Absolute local inputs are accepted. A private profile snapshot and all assessment output stay in the workspace. |
+| [`search_files`](read-write.md#search_files) | All paths, including absolute ones, must stay inside the workspace. Links that lead out of it are not followed. |
 | [`sbom_generate`, `vulnerability_scan`](sbom-vulnerability-scan.md) | All local targets, including absolute paths, must stay inside the workspace. Image references are not local paths. |
 | [`container_lifecycle`](container.md) | Relative `compose_dir` paths resolve from the CLI's launch directory. Compose projects are not confined to the workspace. |
 | [`exec`](exec-process.md) | Uses the workspace when `workdir` is omitted. An explicit `workdir` is passed to the process launcher; commands and their file access are not workspace-confined. |
@@ -132,7 +134,9 @@ Tool output is normalized before it enters the conversation so one large scan
 cannot consume the context window. Output at or below
 [`TOOL_OUTPUT_MAX_CHARS`](../configuration.md#context-and-compaction)
 (6000) passes through untouched. Larger output collapses repeated lines, then
-falls back to a head-and-tail preview.
+falls back to a head-and-tail preview. `read`, `search_files` and `read_url` are exempt:
+they return pages of up to [`READ_MAX_CHARS`](../configuration.md#file-and-web-page-reads)
+and say how to get the next one.
 
 When the knowledge base is on, the full original output is stored first and the
 conversation keeps an `artifact#N` handle to it, so the detail is one
@@ -153,7 +157,7 @@ directory, an action, the whole tool, or nothing at all.
 
 | Breadth | Tools |
 |---|---|
-| Whole tool | `cve_lookup`, `web_search`, `skill_lookup`, `recall`, `ledger`, `agent_wait`, `load_tools` |
+| Whole tool | `search_files`, `cve_lookup`, `web_search`, `skill_lookup`, `recall`, `ledger`, `agent_wait`, `load_tools` |
 | The action | `process`, `zap`, `browser`, `container_lifecycle` |
 | The origin | `http`, `read_url` |
 | The containing directory | `read`, `write` |

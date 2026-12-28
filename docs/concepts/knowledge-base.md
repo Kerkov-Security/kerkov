@@ -163,8 +163,9 @@ unchanged.
   tokens shorter than three characters and additional handles are ignored; without
   meaningful keywords recall uses the normal body expansion. The shared tool-output
   normalizer must not clip either form again.
-- **`read_url`** is in `KB_CLIP_EXEMPT_TOOLS`: its pages are indexed and stamped with
-  a handle, but kept inline under their own `READ_MAX_CHARS` budget. A second round
+- **`read`**, **`search_files`** and **`read_url`** are in `KB_CLIP_EXEMPT_TOOLS`: their
+  pages are indexed and stamped with a handle, but kept inline under their own
+  `READ_MAX_CHARS` budget. A second round
   of clipping would hide part of the requested head before `next_offset`, so
   continuing from the paging marker would skip text nobody ever saw. The pages are
   still evictable later and recoverable through `recall`.

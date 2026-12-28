@@ -1516,6 +1516,7 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "pywinpty", marker = "sys_platform == 'win32'" },
     { name = "pyyaml" },
+    { name = "regex" },
     { name = "requests" },
     { name = "rich" },
     { name = "soupsieve" },
@@ -1542,6 +1543,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
     { name = "types-pyyaml" },
+    { name = "types-regex" },
     { name = "virtualenv" },
 ]
 docs = [
@@ -1622,6 +1624,7 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.0.0" },
     { name = "pywinpty", marker = "sys_platform == 'win32'", specifier = ">=2.0.0" },
     { name = "pyyaml", specifier = ">=6.0.1" },
+    { name = "regex", specifier = ">=2024.11.6" },
     { name = "requests", specifier = ">=2.31.0" },
     { name = "rich", specifier = ">=14.2.0" },
     { name = "scapy", marker = "extra == 'security'", specifier = ">=2.5.0" },
@@ -1630,6 +1633,7 @@ requires-dist = [
     { name = "textual", specifier = ">=8.2,<9" },
     { name = "trafilatura", specifier = ">=2.0.0,<3" },
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6.0.12" },
+    { name = "types-regex", marker = "extra == 'dev'", specifier = ">=2024.11.6" },
     { name = "urllib3", specifier = ">=2.8.0" },
     { name = "virtualenv", marker = "extra == 'dev'", specifier = ">=21.14.9" },
 ]
@@ -3465,6 +3469,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/a8/15/2448ba21f33c8a1b1eef7fdc2626dee3064bf46c0d285def28b110db4b8e/types_pyyaml-6.0.12.20261220.tar.gz", hash = "sha256:3b04312cb013424b07765f8ab386cd26b5e2b7f22026afe2ea74e3992726067e", size = 19436, upload-time = "2026-12-20T07:17:30.204Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/36/78/3c3a46c49bddee9391e86f327088e5a052f188d47f92b5e1b91a7f82ab3f/types_pyyaml-6.0.12.20261220-py3-none-any.whl", hash = "sha256:d64bf06d1c034cfbf3c9abebefdb3df3432511e21703a2225322b1d7f973feee", size = 21498, upload-time = "2026-12-20T07:17:29.359Z" },
+]
+
+[[package]]
+name = "types-regex"
+version = "2026.12.28.20261227"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/80/1c/68352f6c9d52a239964bf1a683e0c3da4e7b9a6b0d16165f503e6f6835a7/types_regex-2026.12.28.20261227.tar.gz", hash = "sha256:3262bfc25470c0a33247b3a27b7f42605e6fd0a4181bcceaf174034a66becf45", size = 15228, upload-time = "2026-12-27T07:55:49.41Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/af/21/c92601fa107194f0bb5c8b1a728f066ea878388e38b8e90161bf381e4054/types_regex-2026.12.28.20261227-py3-none-any.whl", hash = "sha256:dccafadac9448796f5685b07fc277468728fb5359b5c6447789c263e8992cead", size = 11268, upload-time = "2026-12-27T07:55:48.619Z" },
 ]
 
 [[package]]
