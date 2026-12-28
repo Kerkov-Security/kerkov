@@ -19,7 +19,7 @@ import json
 import sqlite3
 import threading
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Sequence, Set, Tuple
@@ -38,6 +38,7 @@ from kerkov.core.knowledge_base.embeddings import (
     pack_vector,
     unpack_vector,
 )
+from kerkov.core.knowledge_base.file_reads import FileRead
 from kerkov.core.knowledge_base.ledger_identity import (
     HOST_KEYED_SECTIONS,
     HostClaims,
@@ -66,7 +67,7 @@ from kerkov.core.vulnhub import PROGRESS
 
 logger = get_logger("EngagementKB")
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 _LAB_PROVIDERS = {"vulhub": "docker", "vulnhub": "virtualbox"}
 
 # Keeps IPs, ports, paths, hashes and CVE ids intact as phrase queries; other
@@ -155,6 +156,22 @@ _SCHEMA = (
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_ledger_dedup "
     "ON ledger_entries(section, dedup_key)",
     "CREATE INDEX IF NOT EXISTS idx_ledger_engagement ON ledger_entries(engagement_id)",
+    """
+    CREATE TABLE IF NOT EXISTS file_reads (
+        id            INTEGER PRIMARY KEY,
+        engagement_id TEXT NOT NULL,
+        path          TEXT NOT NULL,
+        start_char    INTEGER NOT NULL,
+        end_char      INTEGER NOT NULL,
+        total_chars   INTEGER NOT NULL,
+        first_line    INTEGER NOT NULL,
+        last_line     INTEGER NOT NULL,
+        total_lines   INTEGER NOT NULL,
+        size_bytes    INTEGER NOT NULL,
+        mtime_ns      INTEGER NOT NULL,
+        UNIQUE (engagement_id, path, start_char, end_char, size_bytes, mtime_ns)
+    )
+    """,
     # Operator-selected machine IDs must stay out of model-visible ledger entries.
     """
     CREATE TABLE IF NOT EXISTS lab_bindings (
@@ -931,10 +948,52 @@ class EngagementKnowledgeBase:
                     """,
                     (engagement_id,),
                 )
+                conn.execute(
+                    "DELETE FROM file_reads WHERE engagement_id = ?", (engagement_id,)
+                )
                 cursor = conn.execute(
                     "DELETE FROM artifacts WHERE engagement_id = ?", (engagement_id,)
                 )
             return int(cursor.rowcount or 0)
+
+    # ------------------------------------------------------------------
+    # File reads — what a source review has covered
+    # ------------------------------------------------------------------
+
+    async def add_file_reads(
+        self, engagement_id: str, reads: Sequence[FileRead]
+    ) -> None:
+        """Remember spans `read` returned; repeating one adds nothing."""
+
+        def _insert() -> None:
+            with self._lock:
+                conn = self._connect()
+                with conn:
+                    conn.executemany(
+                        """
+                        INSERT OR IGNORE INTO file_reads
+                            (engagement_id, path, start_char, end_char, total_chars,
+                             first_line, last_line, total_lines, size_bytes, mtime_ns)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        [(engagement_id, *astuple(entry)) for entry in reads],
+                    )
+
+        await asyncio.to_thread(_insert)
+
+    async def list_file_reads(self) -> List[FileRead]:
+        """Every span read anywhere in this engagement's tree, oldest first."""
+
+        def _list() -> List[FileRead]:
+            with self._lock:
+                rows = self._connect().execute("""
+                    SELECT path, start_char, end_char, total_chars, first_line,
+                           last_line, total_lines, size_bytes, mtime_ns
+                    FROM file_reads ORDER BY id
+                    """).fetchall()
+            return [FileRead(*row) for row in rows]
+
+        return await asyncio.to_thread(_list)
 
     # ------------------------------------------------------------------
     # Findings ledger — structured working memory sharing this file

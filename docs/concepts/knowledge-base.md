@@ -173,6 +173,14 @@ unchanged.
 - **Agent reports** from `delegate` and `agent_wait` stay whole when they are too large
   for the limits and no artifact exists. Compaction never evicts them.
 
+## Which files were read
+
+The database also has a `file_reads` table with every span `read` returned: the path, the
+characters and lines, and the file's size and modification time. `search_files` uses it to
+[mark files as read](../reference/tools/read-write.md#which-files-were-read) and ignores rows
+for an older version of a file. Nothing in it reaches the model unless it lists files, and
+deleting an agent's engagement removes its rows.
+
 ## Search
 
 FTS5 gives ranked full-text search across `title`, `source`, and `body`, kept in

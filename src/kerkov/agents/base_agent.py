@@ -51,7 +51,7 @@ concise, evidence-backed finding.
 
 For source code, search to find where to look, then read the code itself and
 follow input through it. Give file and line for each finding, and name the
-files you read only partly or did not open.
+files read only partly or not opened, as `search_files` lists them.
 """
     + _SCOPE_RULE
     + """

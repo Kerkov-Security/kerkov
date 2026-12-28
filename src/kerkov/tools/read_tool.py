@@ -1,4 +1,5 @@
 import asyncio
+import os
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -6,7 +7,9 @@ from pydantic import Field
 
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager, get_config
+from kerkov.core.knowledge_base.file_reads import FileRead
 from kerkov.core.run_workspace import resolve_file_path
+from kerkov.core.tool_call_context import current_tool_call
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tools.text_pages import (
     file_read_budget,
@@ -109,7 +112,8 @@ class ReadTool(BaseTool):
                     metadata={"file_path": str(path)},
                 )
 
-            file_size = path.stat().st_size
+            stat = path.stat()
+            file_size = stat.st_size
 
             size_limit = (
                 toolParams.max_size
@@ -132,7 +136,7 @@ class ReadTool(BaseTool):
                 "file_size": file_size,
                 "encoding": "utf-8",
             }
-            return self._page(path, content, toolParams, metadata)
+            return self._page(path, content, toolParams, metadata, stat)
 
         except UnicodeDecodeError:
             try:
@@ -184,6 +188,7 @@ class ReadTool(BaseTool):
         content: str,
         params: ReadToolParams,
         metadata: Dict[str, Any],
+        stat: os.stat_result,
     ) -> ToolResult:
         """The lines asked for, numbered; history keeps all of them."""
         start, total = params.start_line or 1, len(split_lines(content))
@@ -202,8 +207,6 @@ class ReadTool(BaseTool):
                 error=problem,
                 metadata={**metadata, "total_lines": total},
             )
-        if not content:
-            return ToolResult(success=True, output="", metadata=metadata)
         page = page_text(
             content,
             max_bytes=file_read_budget(self._config or get_config()),
@@ -212,6 +215,21 @@ class ReadTool(BaseTool):
             char_offset=params.char_offset,
             sections=markdown_sections(content) if path.suffix == ".md" else [],
         )
+        current_tool_call().file_reads.append(
+            FileRead(
+                path=str(path),
+                start=page.start,
+                end=page.end,
+                total=len(content),
+                first_line=page.first_line,
+                last_line=page.last_line,
+                total_lines=page.total_lines,
+                size_bytes=stat.st_size,
+                mtime_ns=stat.st_mtime_ns,
+            )
+        )
+        if not content:
+            return ToolResult(success=True, output="", metadata=metadata)
         return ToolResult(
             success=True,
             output=page.output,

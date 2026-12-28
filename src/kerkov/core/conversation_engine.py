@@ -59,6 +59,7 @@ from kerkov.core.cancellable_task import (
 )
 from kerkov.core.engagement.engagement_store import EngagementStore, message_title
 from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
+from kerkov.core.knowledge_base.file_reads import FileRead
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
 from kerkov.core.knowledge_base.models import ArtifactKind
 from kerkov.core.logging.logger_factory import get_logger
@@ -1492,6 +1493,17 @@ class ConversationEngine:
                 )
                 continue
 
+            context = ToolCallContext(
+                context_window=(
+                    session.compactor.max_tokens if session.compactor else None
+                ),
+                free_context=free_context,
+                load_file_reads=(
+                    session.knowledge_base.list_file_reads
+                    if session.knowledge_base
+                    else None
+                ),
+            )
             try:
                 approval_result, tool_result = await self.execute_tool_call(
                     tool,
@@ -1503,12 +1515,7 @@ class ConversationEngine:
                         session.interrupt_ends_turn
                         and tool_call.tool_name not in session.stop_exempt_tools
                     ),
-                    context=ToolCallContext(
-                        context_window=(
-                            session.compactor.max_tokens if session.compactor else None
-                        ),
-                        free_context=free_context,
-                    ),
+                    context=context,
                 )
                 if tool_result is None:
                     if approval_result.denied_by_rule:
@@ -1558,6 +1565,7 @@ class ConversationEngine:
             history_result, artifact_id = await self._ingest_and_clip(
                 session, tool_call, tool_result
             )
+            await self._save_file_reads(session, context.file_reads)
             if free_context is not None:
                 free_context -= len(history_result.output.encode("utf-8"))
             self._append(
@@ -1606,7 +1614,7 @@ class ConversationEngine:
         output: OutputSink,
         interrupt: Optional[InterruptHandle],
         stop_sensitive: bool,
-        context: ToolCallContext = ToolCallContext(),
+        context: Optional[ToolCallContext] = None,
     ) -> Tuple[ToolApprovalResult, Optional[ToolResult]]:
         """Approve and execute one tool call, returning no result on denial."""
         params = tool_call.parameters
@@ -1627,7 +1635,10 @@ class ConversationEngine:
                     lambda followup: approval.permits_unprompted(tool, followup)
                 ),
                 running_tool_call(
-                    replace(context, denied_by_rule=approval.denied_by_rule)
+                    replace(
+                        context or ToolCallContext(),
+                        denied_by_rule=approval.denied_by_rule,
+                    )
                 ),
             ):
                 return await tool.execute(params, call_id=tool_call.call_id)
@@ -1753,6 +1764,26 @@ class ConversationEngine:
             artifact_id,
         )
 
+    @staticmethod
+    def _recording_engagement_id(
+        session: LoopSession, knowledge_base: EngagementKnowledgeBase
+    ) -> str:
+        store = session.engagement_store
+        return (store and store.engagement_id) or knowledge_base.root_engagement_id
+
+    async def _save_file_reads(
+        self, session: LoopSession, reads: List[FileRead]
+    ) -> None:
+        """Remember what `read` showed; a failure only leaves files unmarked."""
+        if session.knowledge_base is None or not reads:
+            return
+        try:
+            await session.knowledge_base.add_file_reads(
+                self._recording_engagement_id(session, session.knowledge_base), reads
+            )
+        except Exception as e:
+            logger.warning(f"Could not record which files were read: {e}")
+
     async def _ingest_tool_output(
         self,
         session: LoopSession,
@@ -1763,14 +1794,11 @@ class ConversationEngine:
         if session.knowledge_base is None or not tool_result.output:
             return None
 
-        engagement_id = None
-        if session.engagement_store is not None:
-            engagement_id = session.engagement_store.engagement_id
-        engagement_id = engagement_id or session.knowledge_base.root_engagement_id
-
         try:
             return await session.knowledge_base.add_artifact(
-                engagement_id=engagement_id,
+                engagement_id=self._recording_engagement_id(
+                    session, session.knowledge_base
+                ),
                 body=tool_result.output,
                 kind=artifact_kind_for_tool(tool_call.tool_name),
                 source=tool_call.tool_name,
