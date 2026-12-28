@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from functools import partial
-from typing import TYPE_CHECKING, Awaitable, Callable, Iterable, Optional
+from typing import TYPE_CHECKING, Awaitable, Callable, Iterable, Optional, Sequence
 
 from textual import events
 from textual.app import App, ComposeResult, SystemCommand
@@ -15,6 +15,7 @@ from textual.widgets import ContentSwitcher, Input, TextArea
 from textual.worker import Worker, WorkerState
 
 from kerkov.core.config_manager import save_user_setting
+from kerkov.core.knowledge_base.models import LedgerEntry
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.models.reasoning_effort import REASONING_EFFORT_DESCRIPTIONS
 from kerkov.tui.clipboard import copy_text
@@ -176,6 +177,7 @@ class KerkovTui(App[int]):
             self.run_worker(self.host.start(), group="host", exit_on_error=False)
             # Agents and processes change outside any turn; poll their counts.
             self.set_interval(STATUS_POLL_SECONDS, self.host.refresh_status)
+            self.set_interval(STATUS_POLL_SECONDS, self._poll_ledger)
             self.store.subscribe(self._on_store_event)
             if self.status.approval_mode == "yolo":
                 self.notify(YOLO_NOTICE, severity="error", timeout=10)
@@ -338,6 +340,20 @@ class KerkovTui(App[int]):
             return
         self.show_view("session")
         self.session_view.panel.show_ledger(entries)
+        # A write during the read above may already count as shown.
+        host.show_ledger_again()
+
+    def _poll_ledger(self) -> None:
+        if self.host is not None:
+            self.run_worker(
+                self.host.refresh_ledger(), group="ledger", exit_on_error=False
+            )
+
+    def show_ledger_entries(self, entries: Sequence[LedgerEntry]) -> None:
+        """Update the sidebar's counts, and the ledger browser if it is open."""
+        summary = self.status.summary.with_ledger(entries)
+        self.status = self.status.with_changes(summary=summary)
+        self.session_view.panel.update_ledger(entries)
 
     def close_panel(self) -> None:
         """Close and empty the right-hand panel; drop ledger reads in flight."""

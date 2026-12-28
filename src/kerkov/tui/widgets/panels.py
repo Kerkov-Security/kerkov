@@ -54,6 +54,10 @@ def entry_detail(entry: LedgerEntry) -> str:
     return escape_display_controls("\n".join(lines)) + "\n\n" + body
 
 
+def _ledger_title(entries: Sequence[LedgerEntry]) -> str:
+    return f"Ledger · {len(entries)} {'entry' if len(entries) == 1 else 'entries'}"
+
+
 class LedgerBrowser(Vertical):
     DEFAULT_CSS = """
     LedgerBrowser {
@@ -87,7 +91,19 @@ class LedgerBrowser(Vertical):
         self.query_one("#ledger-filter", Input).value = ""
         self._fill("")
 
-    def _fill(self, query: str) -> None:
+    def update_entries(self, entries: Sequence[LedgerEntry]) -> None:
+        """Show a newer read of the ledger, keeping the filter, selection and scroll."""
+        if list(entries) == self._entries:
+            return
+        options = self.query_one("#ledger-entries", OptionList)
+        index, offset = options.highlighted, options.scroll_y
+        selected = self._visible[index].id if index is not None else None
+        self._entries = list(entries)
+        self._fill(self.query_one("#ledger-filter", Input).value.strip(), selected)
+        # Highlighting scrolls to the selection, which may be out of view.
+        options.call_after_refresh(options.scroll_to, y=offset, animate=False)
+
+    def _fill(self, query: str, selected: Optional[int] = None) -> None:
         matcher = Matcher(query) if query else None
         self._visible = [
             entry
@@ -107,9 +123,10 @@ class LedgerBrowser(Vertical):
                 for entry in self._visible
             ]
         )
+        index = next((i for i, e in enumerate(self._visible) if e.id == selected), 0)
         if self._visible:
-            options.highlighted = 0
-        self._show_detail(0 if self._visible else None)
+            options.highlighted = index
+        self._show_detail(index if self._visible else None)
 
     def on_input_changed(self, event: Input.Changed) -> None:
         event.stop()
@@ -207,8 +224,15 @@ class RightPanel(Vertical):
     def show_ledger(self, entries: Sequence[LedgerEntry]) -> None:
         browser = self.query_one(LedgerBrowser)
         browser.load(entries)
-        self._open("panel-ledger", f"Ledger · {len(entries)} entries")
+        self._open("panel-ledger", _ledger_title(entries))
         browser.focus_list()
+
+    def update_ledger(self, entries: Sequence[LedgerEntry]) -> None:
+        """Bring the ledger browser up to date if it is open."""
+        if self.current != "panel-ledger":
+            return
+        self.query_one(LedgerBrowser).update_entries(entries)
+        self.query_one(".panel-title", Static).update(_ledger_title(entries))
 
     def show_output(self, row: ToolRow) -> None:
         viewer = self.query_one(OutputViewer)

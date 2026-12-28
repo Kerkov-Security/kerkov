@@ -112,6 +112,9 @@ class TuiHost(KerkovCLI):
         # Bumped by every summary read and every engagement switch, so a read
         # that finishes late cannot replace a newer engagement's summary.
         self._summary_generation = 0
+        # The ledger read last shown, as its store and revision.
+        self._shown_ledger: Optional[tuple[object, str]] = None
+        self._reading_ledger = False
         self._closed = False
         self._exit_notices_from: Optional[int] = None
         self._message_start: Optional[int] = None
@@ -541,6 +544,40 @@ class TuiHost(KerkovCLI):
         if self.app is not None:
             self.app.status = self.app.status.with_changes(summary=summary)
             self.refresh_status()
+            # The cost can take longer to read than a ledger write.
+            self.show_ledger_again()
+
+    def show_ledger_again(self) -> None:
+        """Have the next `refresh_ledger` read the ledger even if it is unchanged."""
+        self._shown_ledger = None
+
+    async def refresh_ledger(self) -> None:
+        """Show ledger writes as they land, in the sidebar and the open browser.
+
+        The main model, agents and operator commands all write to the ledger, so
+        this compares its stored revision instead of following any one of them.
+        """
+        store, ledger = self._knowledge_base, self._findings_ledger
+        if store is None or ledger is None or self._reading_ledger or self._closed:
+            return
+        self._reading_ledger = True
+        try:
+            shown = (store, await store.ledger_revision())
+            if shown == self._shown_ledger:
+                return
+            entries = await ledger.list()
+        except Exception as exc:
+            logger.debug(f"Could not check the ledger for changes: {exc}")
+            return
+        finally:
+            self._reading_ledger = False
+            if store is not self._knowledge_base:
+                # Closed during the read, which may have reopened its file.
+                store.close()
+        if self.app is None or store is not self._knowledge_base:
+            return
+        self._shown_ledger = shown
+        self.app.show_ledger_entries(entries)
 
     def _on_store_event(self, event: StoreEvent) -> None:
         # Deltas change nothing the status shows; skip the per-token work.

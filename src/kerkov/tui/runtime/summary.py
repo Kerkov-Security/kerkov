@@ -1,18 +1,19 @@
 """The engagement summary behind the sidebar: ledger counts, cost, services.
 
-Computed off the event loop at turn boundaries rather than on every redraw:
-reading the ledger and the usage sidecars touches SQLite and the disk.
+Computed off the event loop rather than on every redraw: reading the ledger and
+the usage sidecars touches SQLite and the disk. Everything is read at turn
+boundaries; the ledger is also read again whenever its stored revision changes.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, Sequence
 
-from kerkov.core.knowledge_base.models import LedgerSection
+from kerkov.core.knowledge_base.models import LedgerEntry, LedgerSection
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.routing.measurement import load_prices, summarize_engagement
 
@@ -39,6 +40,15 @@ class EngagementSummary:
     def count(self, section: LedgerSection) -> int:
         return dict(self.ledger_counts).get(section.value, 0)
 
+    def with_ledger(self, entries: Sequence[LedgerEntry]) -> "EngagementSummary":
+        counts, severities = count_entries(entries)
+        return replace(
+            self,
+            ledger_available=True,
+            ledger_counts=counts,
+            finding_severities=severities,
+        )
+
 
 async def ledger_counts(
     ledger: Optional["FindingsLedger"],
@@ -50,6 +60,13 @@ async def ledger_counts(
     except Exception as exc:
         logger.warning(f"Sidebar could not read the ledger: {exc}")
         return False, (), ()
+    return True, *count_entries(entries)
+
+
+def count_entries(
+    entries: Sequence[LedgerEntry],
+) -> tuple[tuple[tuple[str, int], ...], tuple[tuple[str, int], ...]]:
+    """Entries per section, and findings per severity from worst to least."""
     sections = Counter(entry.section.value for entry in entries)
     severities = Counter(
         str(entry.entry.get("severity") or "info").lower()
@@ -64,7 +81,7 @@ async def ledger_counts(
             else len(SEVERITY_ORDER)
         ),
     )
-    return True, tuple(sections.items()), tuple(ordered)
+    return tuple(sections.items()), tuple(ordered)
 
 
 def format_cost(totals: dict) -> str:
