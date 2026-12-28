@@ -78,6 +78,20 @@ red with ✗ when the command failed, so it is not mistaken for the model's
 answer. Approval picker changes appear in the activity feed with tool calls,
 warnings and other background events.
 
+Each tool call has one row, which shows what it does and updates as it runs.
+Select it to see the parameters, how it was approved and the output. The row says
+**awaiting approval** only when Kerkov is waiting for you. Once a call succeeds, it
+folds into a collapsed group with the calls around it, such as **Ran 3 commands,
+read 1 file · 14s**. Text from the model starts a new group. Calls that failed, were
+denied or were interrupted stay visible, as do warnings, scans, compliance tools,
+`ansible` and `delegate`. A command that ran but exited nonzero folds, and the group
+counts it: **Ran 3 commands · 1 nonzero exit**. A row you have open does not
+fold until you close it.
+
+The page keeps the latest 200 calls of a live conversation. Past that, a line
+says how many earlier calls are hidden. Reload the page and resume the
+engagement to see them.
+
 Command names ignore case. For example, `/Help` opens the command list in
 the browser. Pressing Enter on a complete name with a trailing space runs
 the command without an argument unless you select one. A complete setting
@@ -432,8 +446,8 @@ notice for that call so the provider can continue reading the conversation.
 Its execution outcome stays unknown: the tool may already have made changes.
 Resume does not rerun it or rewrite the original transcript; inspect saved
 evidence and target state before retrying remediation. In the resumed
-conversation such a call is shown as **Tool outcome unknown**, with its activity
-group expanded. Streamed provider failures
+conversation such a call is marked **result unknown** and stays outside the
+collapsed groups. Streamed provider failures
 appear as errors instead of silently finishing a turn with no answer. A provider
 error names the HTTP status and, where you can act on it, a next step such as
 checking the API key; when OpenAI refuses a Codex request under its access
@@ -449,11 +463,11 @@ opened when you resumed the conversation. The button is unavailable while
 the console is busy, disconnected or already loading a page.
 If you switch tabs while earlier messages load, the console adds them
 when you return to Conversation and keeps your place in the transcript.
-Saved tool results appear as collapsed
-activity entries (**Tool finished**, **Tool failed** or **Tool not completed**),
-as they did during the live turn; expand one to read the saved result. Long individual messages have explicitly
-clipped previews, while full messages and provider replay data remain in the
-saved engagement and model history. Conversations above 20 MiB must be opened
+Saved tool calls appear in the same rows and groups as during the live turn,
+without their run times. Expand one to read its parameters and saved result. Long
+messages, parameters and results have explicitly clipped previews, while full
+messages and provider replay data remain in the saved engagement and model
+history. Conversations above 20 MiB must be opened
 in the CLI. Existing compaction summaries are preserved; resume cannot recover
 messages previously replaced by compaction.
 

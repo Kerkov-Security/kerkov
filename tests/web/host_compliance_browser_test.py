@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
+from kerkov.web.runtime.tool_calls import call_display
 from tests.web.resource_profile_browser_test import emit as emit_socket
 from tests.web.resource_profile_browser_test import (
     last_request,
@@ -1203,16 +1204,26 @@ def test_assessment_progress_approvals_and_result_link_in_conversation(
         )
 
     update("running", "assessment", "Readiness checks complete.")
-    emit(page, "tool.start", {"name": "compliance_scan", "params": {}})
+    emit(
+        page,
+        "tool.start",
+        {
+            "name": "compliance_scan",
+            "params": {"host": "example.com"},
+            "display": call_display("compliance_scan", {"host": "example.com"}),
+        },
+    )
     expect(card).to_contain_text("Assessing baseline…")
     activity = page.locator("#message-stream")
-    expect(activity).to_contain_text("Tool requested: compliance_scan")
+    call = activity.locator(".tool-call .activity-title")
+    expect(call).to_have_text("compliance_scan example.com · running")
     emit(
         page,
         "tool.result",
         {"name": "compliance_scan", "success": True, "output": "Scan evidence saved."},
     )
-    expect(activity).to_contain_text("Tool finished: compliance_scan")
+    expect(call).to_have_text("compliance_scan example.com")
+    expect(call).to_be_visible()
     emit(page, "log.warning", {"message": "Review skipped checks."})
     expect(activity).to_contain_text("Review skipped checks.")
 

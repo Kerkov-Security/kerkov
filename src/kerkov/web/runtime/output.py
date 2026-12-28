@@ -14,6 +14,7 @@ from kerkov.models.basic_models import TokenUsage
 from kerkov.tools.base_tool import ToolResult
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.markdown_html import render_markdown
+from kerkov.web.runtime.tool_calls import call_display, error_line, result_display
 
 _RICH_TAG_RE = re.compile(r"\[/?[^\]]+\]")
 _OUTPUT_LIMIT_NOTE = (
@@ -60,6 +61,8 @@ class WebOutputSink(OutputSink):
     def __init__(self, bus: WebEventBus, *, stream: bool = True) -> None:
         self._bus = bus
         self._turn_started_at = 0.0
+        # When the open call began to run, once approved.
+        self._call_started_at: Optional[float] = None
         self._stream = stream
         self._stream_id: Optional[str] = None
         self._stream_open = False
@@ -101,6 +104,9 @@ class WebOutputSink(OutputSink):
         self._bus.emit("turn.end", {"elapsed_seconds": round(elapsed, 2)})
 
     def status(self, label: str) -> ContextManager[Any]:
+        # The engine enters a call's status only after its approval, so the
+        # wait for the operator is not counted.
+        self._call_started_at = time.monotonic()
         return _StatusContext(self._bus, label)
 
     def info(self, msg: str) -> None:
@@ -146,45 +152,43 @@ class WebOutputSink(OutputSink):
         )
 
     def tool_start(self, tool_name: str, params: dict) -> None:
+        self._call_started_at = None
         self._bus.emit(
             "tool.start",
             {
                 "name": tool_name,
                 "params": params,
-            },
-        )
-
-    def tool_pending_approval(self, tool_name: str, params: dict) -> None:
-        self._bus.emit(
-            "tool.pending_approval",
-            {
-                "name": tool_name,
-                "params": params,
+                "display": call_display(tool_name, params),
             },
         )
 
     def tool_succeeded(self, tool_name: str, result: ToolResult) -> None:
-        self._bus.emit(
-            "tool.result",
-            {
-                "name": tool_name,
-                "success": True,
-                "output": _preview(result.output or ""),
-                "metadata": result.metadata or {},
-            },
-        )
+        self._tool_result(tool_name, result, {"success": True})
 
     def tool_failed(self, tool_name: str, result: ToolResult) -> None:
-        self._bus.emit(
-            "tool.result",
-            {
-                "name": tool_name,
-                "success": False,
-                "error": result.error or "Tool failed.",
-                "output": _preview(result.output or ""),
-                "metadata": result.metadata or {},
-            },
-        )
+        error = result.error or "Tool failed."
+        outcome = {
+            "success": False,
+            "error": error,
+            "error_line": error_line(error, result.output or ""),
+        }
+        self._tool_result(tool_name, result, outcome)
+
+    def _tool_result(
+        self, tool_name: str, result: ToolResult, outcome: dict[str, Any]
+    ) -> None:
+        metadata = result.metadata or {}
+        payload = {
+            "name": tool_name,
+            **outcome,
+            "output": _preview(result.output or ""),
+            "metadata": metadata,
+            **result_display(tool_name, metadata),
+        }
+        if self._call_started_at is not None:
+            elapsed = time.monotonic() - self._call_started_at
+            payload["elapsed_seconds"] = round(elapsed, 2)
+        self._bus.emit("tool.result", payload)
 
     def token_usage(
         self, usage: Optional[TokenUsage], snapshot: Optional[TokenSnapshot] = None

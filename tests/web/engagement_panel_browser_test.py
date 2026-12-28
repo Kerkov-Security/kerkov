@@ -5,7 +5,11 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
+from kerkov.core.conversation_engine import format_tool_result
+from kerkov.providers.replay import ReplayToolCall
+from kerkov.tools.base_tool import ToolResult
 from kerkov.web.runtime.markdown_html import render_markdown
+from kerkov.web.runtime.tool_calls import saved_call_row
 from tests.web.inventory_panel_browser_test import emit, last_request, sent
 
 
@@ -827,6 +831,24 @@ def test_start_hint_shows_after_resuming_an_empty_history(dashboard):
     expect(page.locator("#composer-start-hint")).to_be_visible()
 
 
+def saved_call(content, call=None, **fields):
+    return {
+        "role": "tool",
+        "content": content,
+        "truncated": False,
+        **saved_call_row(content, call),
+        **fields,
+    }
+
+
+def exec_call(command, **metadata):
+    result = ToolResult(success=True, output=f"ran {command}", metadata=metadata)
+    return saved_call(
+        format_tool_result("exec", result),
+        ReplayToolCall("c1", "exec", {"command": command}),
+    )
+
+
 def test_resumed_tool_results_render_as_collapsed_text_activity(dashboard):
     page = dashboard
     select(page)
@@ -836,47 +858,85 @@ def test_resumed_tool_results_render_as_collapsed_text_activity(dashboard):
         page,
         messages=[
             {"role": "user", "content": "who am I?"},
-            {
-                "role": "tool",
-                "tool_name": "exec",
-                "status": "succeeded",
-                "content": f"Tool 'exec' execution result:\nOutput:\n{hostile}",
-                "truncated": True,
-            },
-            {"role": "tool", "tool_name": "http", "status": "failed", "content": "x"},
+            {**exec_call(hostile, exit_code=1), "truncated": True},
+            exec_call("whoami"),
+            saved_call(
+                format_tool_result(
+                    "http", ToolResult(success=False, output="", error="refused")
+                ),
+                ReplayToolCall("c2", "http", {"url": "http://10.0.0.5"}),
+            ),
+            saved_call("Skipped due to prior tool denial."),
             {"role": "assistant", "content": "You are root."},
-            {
-                "role": "tool",
-                "tool_name": "ansible",
-                "status": "unknown",
-                "content": "Tool 'ansible' has no recorded result.",
-            },
+            saved_call(
+                "Tool 'ansible' has no recorded result.",
+                ReplayToolCall("c3", "ansible", {}),
+                status="unknown",
+            ),
         ],
     )
     stream = page.locator("#message-stream")
     expect(stream.locator(".message")).to_have_count(2)
-    finished, unknown = stream.locator(".saved-activity").all()
+    finished = stream.locator(":scope > .activity-group.saved-activity")
     expect(finished.locator(":scope > summary")).to_have_text(
-        "Activity · 2 events · 1 failed"
+        "Ran 2 commands · 1 nonzero exit"
     )
     assert finished.evaluate("group => group.open") is False
     expect(finished.locator(".activity-title")).to_have_text(
-        ["Tool finished: exec", "Tool failed: http"]
+        [f"exec {hostile} · exit 1", "exec whoami"]
     )
-    expect(finished.locator(".activity-detail").first).to_have_text(
-        f"Tool 'exec' execution result:\nOutput:\n{hostile}\n"
+    expect(finished.locator(".activity-detail").first).to_contain_text(
+        '"command": "<img src=x'
+    )
+    expect(finished.locator(".activity-detail").nth(1)).to_contain_text(
+        f"Output:\nran {hostile}\n"
         "[Preview clipped. The full result remains in the saved engagement.]"
     )
     assert page.locator("#message-stream img").count() == 0
     assert page.evaluate("window.hacked") is None
 
-    assert unknown.evaluate("group => group.open") is True
-    expect(unknown.locator(".activity-title")).to_have_text(
-        "Tool outcome unknown: ansible"
+    visible = stream.locator(":scope > .tool-call")
+    expect(visible.locator(".activity-title")).to_have_text(
+        [
+            "http GET http://10.0.0.5 · failed",
+            "tool · skipped",
+            "ansible · result unknown",
+        ]
     )
-    expect(unknown.locator(".activity-detail")).to_be_visible()
+    expect(visible.first.locator(".tool-error")).to_have_text("refused")
 
-    for index in range(45):
-        emit(page, "log.info", {"message": f"live {index}"})
-    expect(stream.locator(".saved-activity .activity-item")).to_have_count(3)
-    expect(stream.locator(".activity-group:not(.saved-activity)")).to_have_count(1)
+    for index in range(201):
+        name = f"live-{index}"
+        emit(page, "tool.start", {"name": name, "params": {}})
+        emit(page, "tool.result", {"name": name, "success": True})
+    expect(stream.locator(".tool-call.saved-activity")).to_have_count(5)
+    expect(stream.locator(".tool-call:not(.saved-activity)")).to_have_count(200)
+
+
+def test_a_group_cut_by_a_page_of_history_is_joined_again(dashboard):
+    page = dashboard
+    select(page)
+    page.get_by_role("button", name="Resume engagement", exact=True).click()
+    resumed(page, before=9, messages=[exec_call("three"), exec_call("four")])
+    groups = page.locator("#message-stream > .activity-group.saved-activity")
+    expect(groups.locator(":scope > summary")).to_have_text("Ran 2 commands")
+    page.get_by_role("button", name="Load earlier messages").click()
+    request = last_request(page, "engagement.history")
+    emit(
+        page,
+        "engagement.history",
+        {
+            "request_id": request["request_id"],
+            "context_id": "context-new",
+            "messages": [
+                {"role": "assistant", "content": "Checking."},
+                exec_call("one"),
+                exec_call("two"),
+            ],
+            "before": None,
+        },
+    )
+    expect(groups.locator(":scope > summary")).to_have_text("Ran 4 commands")
+    expect(groups.locator(".activity-title")).to_have_text(
+        ["exec one", "exec two", "exec three", "exec four"]
+    )

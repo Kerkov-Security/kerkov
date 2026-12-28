@@ -603,7 +603,7 @@ async def test_blank_history_filter_preserves_text_and_status_rows(session):
     user, answer, activity, partial = page["messages"]
     assert user["content"] == " question "
     assert answer["content"] == "    indented\n"
-    assert activity["status"] == "not_completed"
+    assert activity["status"] == "failed"
     assert partial["partial"]
     assert page["before"] is None
     assert [m.content for m in session.conversation_history[1:]] == [
@@ -716,8 +716,8 @@ async def test_history_tool_rows_carry_name_and_status_without_html(session):
         ("user", None, None),
         ("tool", "exec", "succeeded"),
         ("tool", "http", "failed"),
-        ("tool", "write", "not_completed"),
-        ("tool", None, "not_completed"),
+        ("tool", "write", "denied"),
+        ("tool", None, "failed"),
         ("assistant", None, None),
         ("tool", "ansible", "unknown"),
     ]
@@ -725,6 +725,43 @@ async def test_history_tool_rows_carry_name_and_status_without_html(session):
     assert all("html" not in m for m in tools)
     assert tools[0]["content"].endswith("Output:\n<b>id</b>")
     assert "Execution outcome is unknown" in tools[-1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_saved_calls_show_their_command_and_large_ones_still_page(session):
+    count = 20
+    messages = [Message(role="system", content="context")]
+    for index in range(count):
+        call = {
+            "type": "function_call",
+            "call_id": f"c{index}",
+            "name": "exec",
+            "arguments": json.dumps({"command": f"step-{index} " + "x" * 90_000}),
+        }
+        result = ToolResult(success=True, output="y" * 90_000)
+        messages += [
+            Message(role="assistant", content="", raw_blocks=[call]),
+            Message(
+                role="tool",
+                content=format_tool_result("exec", result),
+                call_id=f"c{index}",
+            ),
+        ]
+    _, ident = saved(session, messages=messages)
+    page = await request(session, "resume", engagement_id=ident)
+    seen = []
+    while True:
+        rows = page["messages"]
+        assert rows
+        assert sum(len(row["content"]) + len(row["params"]) for row in rows) <= (
+            engagement_runtime.HISTORY_PAGE_CHARS
+        )
+        assert all(row["params_truncated"] and row["truncated"] for row in rows)
+        seen = [row["display"]["label"].split()[0] for row in rows] + seen
+        if page["before"] is None:
+            break
+        page = await request(session, "history", before=page["before"])
+    assert seen == [f"step-{index}" for index in range(count)]
 
 
 @pytest.mark.asyncio

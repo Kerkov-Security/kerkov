@@ -97,7 +97,11 @@ Initial event families:
 - `status.start`, `status.end`
 - `assistant.message`
 - `assistant.stream.start`, `assistant.stream.delta`, `assistant.stream.end`
-- `tool.start`, `tool.pending_approval`, `tool.result`
+- `tool.start` carries `display`: the call's `label`, the `kind` a group counts it
+  as with `singular` and `plural` wording, a hashed `item` when distinct files are
+  counted, and `folds`
+- `tool.result` adds `note` (such as `exit 1`), `nonzero_exit`, `error_line` and,
+  when measured, `elapsed_seconds`, which excludes the wait for approval
 - `agent.updated`, `agents.reset`
 - `agent.output`, `agent.message_sent`, `agent.stopped`, `agent.control_error`
 - `inventory.snapshot`, `inventory.saved`, `inventory.evidence`, `inventory.profile`, `inventory.profile_evidence`, `inventory.error`
@@ -198,10 +202,20 @@ swaps it in when the message completes. Resumed history rows for assistant
 messages carry the same field, and its length counts toward the history page
 budget; a row whose rendering would not fit even an empty page is sent as
 plain text instead, so pagination always advances. Resumed tool rows carry
-`status` (`succeeded`, `failed`, `not_completed`, or `unknown` for resume's
-missing-result notice) and, when the calling assistant turn names it,
-`tool_name`; the browser renders them as saved activity groups that live
-activity trimming skips. Model text is partly
+`status` (`succeeded`, `failed`, `denied`, `denied_by_rule`, `interrupted`,
+`skipped`, or `unknown` for resume's missing-result notice), `tool_name` when it is
+known, and the `display`, `note`, `nonzero_exit` and `error_line` fields of live
+calls. When the calling assistant turn was saved, they also carry `params` as JSON
+text, cut at 4,000 characters with `params_truncated` set. These fields count
+toward the page budget. Run times are not saved, so resumed rows omit them.
+
+`activity.js` keeps one row per call. It creates the row on `tool.start` and settles it
+on the result, a denial, an engine log line for an interrupted or unknown tool,
+`turn.end` or a lost connection. Consecutive successful calls fold into one group;
+`core/tool_call_display.py` owns the wording and which tools fold, so the browser
+only counts. Trimming removes the oldest live calls past 200 and shows how many
+are hidden. It skips saved rows, which belong to the restored transcript. Model
+text is partly
 attacker-influenced through prompt injection, and the page also hosts the
 approval tray, so the renderer escapes raw HTML, links only URLs that pass
 `markdown-it`'s scheme check (no `javascript:`, `vbscript:`, `file:` or
