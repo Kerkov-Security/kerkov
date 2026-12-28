@@ -136,6 +136,7 @@ its dialog.
 | `enter` / `ctrl+j` | Send the prompt / start a new line in it |
 | `esc` `esc` | Interrupt the running turn (the first press arms it) |
 | `ctrl+c` | Copy selected text, else clear the prompt, else interrupt the running turn, else quit |
+| `ctrl+v` / right-click | Paste into the prompt or the focused field |
 | `shift+tab` | Cycle approval mode: strict → normal → permissive |
 | `ctrl+x n` / `ctrl+x r` | New conversation / resume picker |
 | `ctrl+x a` | Activity drawer: agents and processes |
@@ -220,9 +221,18 @@ terminal's own selection and right-click menu instead, hold `Shift` while
 dragging (Windows Terminal and most others), or set `TUI_MOUSE=false`.
 
 Copying uses the terminal clipboard (OSC 52) and, on Windows, the system
-clipboard as well, so it also works in the classic console window. When
-the prompt receives `ctrl+v` as a keypress on Windows, Kerkov reads the
-system clipboard and inserts the text as one edit.
+clipboard as well, so it also works in the classic console window.
+
+Paste with `ctrl+v` or a right-click. The text goes to the focused field, or
+to the prompt when the transcript has focus. A right-click on another text
+field pastes there. While an approval waits for an answer, a paste goes
+nowhere unless you are typing the denial message. Single-line fields take the
+first line only.
+
+On Windows, both read the system clipboard and insert the text as one edit.
+Elsewhere, Kerkov can read only text copied inside it, so use your terminal's
+own paste shortcut for anything else. In the VS Code terminal, right-click
+follows VS Code's `terminal.integrated.rightClickBehavior` setting.
 
 ## Windows
 
@@ -230,12 +240,13 @@ The TUI targets PowerShell 5.1 and 7 in both Windows Terminal and the
 classic console window. Checking both hosts is part of leaving experimental
 status; report anything that renders or responds wrongly in either.
 
-When the classic console handles a paste itself (for example, on right-click)
-without bracketed paste, it can send each line break as an `enter` keypress
-and submit the first line early. If `ctrl+v` reaches Kerkov directly, the
-prompt inserts all lines together. If you're unsure which handles the paste,
-use [`/prompt`](#composing-long-messages) to paste into an editor or send a
-saved file. When typing directly in the prompt, use `ctrl+j` between lines.
+When the classic console handles a paste itself (for example, on right-click
+with `TUI_MOUSE=false`) without bracketed paste, it can send each line break
+as an `enter` keypress and submit the first line early. If `ctrl+v` or the
+right-click reaches Kerkov directly, the prompt inserts all lines together.
+If you're unsure which handles the paste, use
+[`/prompt`](#composing-long-messages) to paste into an editor or send a saved
+file. When typing directly in the prompt, use `ctrl+j` between lines.
 
 ## Composing long messages
 
