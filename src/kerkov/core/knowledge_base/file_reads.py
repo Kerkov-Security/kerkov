@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Tuple
 
+MAX_LISTED_RANGES = 8
+
 
 @dataclass(frozen=True)
 class FileRead:
@@ -38,8 +40,12 @@ class FileCoverage:
             return "read"
         spans = ", ".join(
             str(first) if first == last else f"{first}-{last}"
-            for first, last in self.lines
+            for first, last in self.lines[:MAX_LISTED_RANGES]
         )
+        omitted = len(self.lines) - MAX_LISTED_RANGES
+        if omitted > 0:
+            noun = "range" if omitted == 1 else "ranges"
+            spans += f" and {omitted} more {noun}"
         return f"partly read: lines {spans} of {self.total_lines}"
 
 

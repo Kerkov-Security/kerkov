@@ -134,6 +134,8 @@ repo/src/Api/Startup.cs
 With `opened`, the list holds only those files, including any that were read outside the
 workspace. A file counts as read when its parts together cover all of it. If it changes
 afterwards, the list says so and it no longer counts.
+For a partly read file, the listing shows up to eight line ranges and counts any
+others. All ranges still count toward the file's read status.
 
 The record covers the main assistant and its agents, and survives compaction and `/resume`.
 It is stored in the [knowledge base](../../concepts/knowledge-base.md), so it needs

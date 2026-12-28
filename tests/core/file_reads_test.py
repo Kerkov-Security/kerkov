@@ -17,6 +17,7 @@ from kerkov.core.conversation_engine import (
     WhitelistAutoApproval,
 )
 from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
+from kerkov.core.knowledge_base.file_reads import FileRead
 from kerkov.core.run_workspace import reset_current_workspace, set_current_workspace
 from kerkov.core.tool_call_context import current_tool_call
 from kerkov.models.basic_models import LLMResponse, Message, ToolCall
@@ -104,6 +105,36 @@ def test_a_listing_marks_what_was_read(
 
     opened = _listing(knowledge_base, opened=True)
     assert "unread.cs" not in opened and "2 files" in opened
+
+
+def test_many_separate_reads_fit_in_one_listing(
+    workspace: Path, knowledge_base: EngagementKnowledgeBase
+) -> None:
+    path = workspace / "long.cs"
+    path.write_bytes(b"x\n" * 4000)
+    stat = path.stat()
+    reads = [
+        FileRead(
+            str(path),
+            2 * i,
+            2 * i + 2,
+            8000,
+            i + 1,
+            i + 1,
+            4000,
+            stat.st_size,
+            stat.st_mtime_ns,
+        )
+        for i in range(0, 4000, 2)
+    ]
+    asyncio.run(knowledge_base.add_file_reads("root", reads))
+    for opened in (False, True):
+        listed = _listing(knowledge_base, opened=opened)
+        assert len(listed.encode("utf-8")) <= 6000
+        assert "long.cs [partly read: lines 1, 3, 5" in listed
+        assert "1992 more ranges of 4000]" in listed
+        assert "0 read in full; 1 in part" in listed
+    assert len(asyncio.run(knowledge_base.list_file_reads())) == 2000
 
 
 def test_parts_that_cover_the_file_count_as_read(
