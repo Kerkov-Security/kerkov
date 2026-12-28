@@ -428,6 +428,30 @@ class OpenGrepInstallerTest(unittest.TestCase):
             ["libzstd-1.dll", "opengrep.exe"],
         )
 
+    def test_a_failed_move_leaves_the_previous_install_as_it_was(self) -> None:
+        old = {"opengrep.exe": b"old", "libzstd-1.dll": b"old", "libold.dll": b"old"}
+        binary = self._install_windows_archive(old)
+        before = {path.name: path.read_bytes() for path in binary.parent.iterdir()}
+        replace = os.replace
+
+        def locked(source: Any, destination: Any) -> None:
+            if Path(destination) == binary:
+                raise PermissionError("in use")
+            replace(source, destination)
+
+        def probe(path: Path, *_: object) -> bool:
+            return path != binary
+
+        new = {"opengrep.exe": b"new", "libzstd-1.dll": b"new", "libnew.dll": b"new"}
+        with (
+            patch("kerkov.core.opengrep_runtime.os.replace", locked),
+            self.assertRaises((OSError, OpenGrepRuntimeError)),
+        ):
+            self._install_windows_archive(new, probe)
+
+        after = {path.name: path.read_bytes() for path in binary.parent.iterdir()}
+        self.assertEqual(after, before)
+
     def test_unsafe_or_incomplete_archives_install_nothing(self) -> None:
         for files, message in (
             ({"opengrep.exe": b"x", "../evil.dll": b"x"}, "unexpected file"),

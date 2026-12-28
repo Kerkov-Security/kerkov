@@ -17,15 +17,18 @@ import tempfile
 import threading
 import time
 import zipfile
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Mapping, Optional, Sequence
+from typing import Callable, Iterator, List, Mapping, Optional, Sequence
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from kerkov.core.credentials import sanitized_subprocess_environment
+from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.process.kill_tree import kill_process_tree
+
+logger = get_logger("OpenGrepRuntime")
 
 LATEST_RELEASE_API = "https://api.github.com/repos/opengrep/opengrep/releases/latest"
 DEFAULT_RUNTIME_TIMEOUT_SECONDS = 600.0
@@ -460,6 +463,31 @@ def _probe_binary(
         raise
 
 
+@contextmanager
+def _restoring_on_failure(libraries: Sequence[Path], directory: Path) -> Iterator[None]:
+    """Undo replaced or added libraries if a later move fails, e.g. on a locked file."""
+    saved: dict[Path, Optional[Path]] = {}
+    for library in libraries:
+        installed = directory / library.name
+        saved[installed] = None
+        if installed.exists():
+            copy = library.with_name(f"{library.name}.previous")
+            shutil.copy2(installed, copy)
+            saved[installed] = copy
+    try:
+        yield
+    except BaseException:
+        for installed, previous in saved.items():
+            try:
+                if previous is None:
+                    installed.unlink(missing_ok=True)
+                else:
+                    os.replace(previous, installed)
+            except OSError as exc:
+                logger.warning(f"Could not restore {installed}: {exc}")
+        raise
+
+
 class OpenGrepInstaller:
     """Use a working OpenGrep or install the latest stable release once."""
 
@@ -657,6 +685,7 @@ class OpenGrepInstaller:
                 "the verified OpenGrep binary could not run on this system"
             )
         _remaining_seconds(deadline, cancel_event)
-        for library in libraries:
-            os.replace(library, binary.parent / library.name)
-        os.replace(staged, binary)
+        with _restoring_on_failure(libraries, binary.parent):
+            for library in libraries:
+                os.replace(library, binary.parent / library.name)
+            os.replace(staged, binary)
