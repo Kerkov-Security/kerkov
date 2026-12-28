@@ -37,11 +37,14 @@ from kerkov.tui.widgets.tools.registry import (
     default_tool_renderers,
 )
 
-WINDOW_ROWS = 300
+# Every layout measures all mounted rows, on screen or not, and blocks the event
+# loop meanwhile: at 300 rows each streamed update held up input and dialogs.
+WINDOW_ROWS = 100
 # A rebuild (resume) mounts only this many newest rows: mounting a whole
-# window of Markdown takes seconds. Scrolling up loads the rest in batches.
+# window of Markdown takes seconds. Scrolling up loads the rest in batches,
+# each large enough to cover a page and small enough not to stall the scroll.
 REBUILD_ROWS = 40
-LOAD_BATCH = 100
+LOAD_BATCH = 30
 SPINNER_INTERVAL = 0.1
 TOP_THRESHOLD = 1
 

@@ -8,6 +8,7 @@ from rich.cells import cell_len
 from textual import events
 from textual.app import App, ComposeResult
 from textual.pilot import Pilot
+from textual.widgets import Static
 
 from kerkov.core.conversation_engine import INTERRUPTED_NOTICE
 from kerkov.tools.base_tool import ToolResult
@@ -119,6 +120,31 @@ class WindowTest(unittest.TestCase):
             await pilot.pause()
             self.assertIn("state-succeeded", widget.classes)
             self.assertIn("uid=0", str(widget.query_one(".tool-body").render()))
+
+        _run(_TranscriptApp(store), body)
+
+    def test_a_spinner_frame_repaints_without_a_layout(self):
+        store = TranscriptStore()
+        running = [
+            store.add_tool(name, {"command": "id"}, ToolState.RUNNING)
+            for name in ("exec", "recall")
+        ]
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            layouts = []
+            app.screen.screen_layout_refresh_signal.subscribe(
+                app.screen, layouts.append
+            )
+            for row in running:
+                widget = transcript.widget_for_row(row.id)
+                head = widget.query_one(".tool-head", Static)
+                before = str(head.render())
+                widget.tick()
+                self.assertNotEqual(str(head.render()), before)
+                self.assertIn(row.name, str(head.render()))
+            await pilot.pause(0.3)
+            self.assertEqual(layouts, [])
 
         _run(_TranscriptApp(store), body)
 

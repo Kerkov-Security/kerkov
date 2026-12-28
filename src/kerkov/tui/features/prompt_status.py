@@ -109,6 +109,7 @@ class PromptStatusLine(Horizontal):
     }
     PromptStatusLine .status-left {
         width: 1fr;
+        height: 1;
     }
     PromptStatusLine .status-right {
         width: auto;
@@ -121,6 +122,7 @@ class PromptStatusLine(Horizontal):
     def __init__(self) -> None:
         super().__init__()
         self._frame = 0
+        self._counts: Optional[str] = None
 
     def compose(self) -> ComposeResult:
         yield Static("", classes="status-left", markup=False)
@@ -158,14 +160,18 @@ class PromptStatusLine(Horizontal):
             palette_key=key_hint(self.app, "palette.open"),
             width=width - reserve - STATUS_GAP if width is not None else None,
         )
-        counts = self.query_one(".status-right", Static)
-        counts.display = bool(right)
-        counts.update(right)
+        if right != self._counts:
+            self._counts = right
+            counts = self.query_one(".status-right", Static)
+            counts.display = bool(right)
+            counts.update(right)
         if not status.busy and width is not None:
             available = width - (cell_len(right) + STATUS_GAP if right else 0)
             left = fit_start(left, available)
+        # Every spinner frame lands here, and a layout measures the whole mounted
+        # transcript. The stylesheet fixes this line's size, so repaint only.
         self.query_one(".status-left", Static).update(
-            Text(left, no_wrap=True, overflow="ellipsis")
+            Text(left, no_wrap=True, overflow="ellipsis"), layout=False
         )
 
 

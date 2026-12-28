@@ -112,7 +112,7 @@ class AgentView(Vertical):
 
     def on_mount(self) -> None:
         self._unsubscribe_store = self._store.subscribe(self._on_store_event)
-        self.set_interval(1.0, self._refresh_header)
+        self.set_interval(1.0, self._tick)
 
     def on_unmount(self) -> None:
         self._unsubscribe_store()
@@ -172,11 +172,17 @@ class AgentView(Vertical):
             log.write(Text(line))
 
     def _on_agent_event(self, session: AgentSession, event: str) -> None:
-        if session.id != self.agent_id:
+        # A hidden widget's update still lays out the visible view. `show`
+        # replays the output and header when the operator comes back.
+        if session.id != self.agent_id or not self.display:
             return
         if event == "output":
             self._drain()
         self._refresh_header()
+
+    def _tick(self) -> None:
+        if self.display:
+            self._refresh_header()
 
     def _refresh_header(self) -> None:
         session = self.session

@@ -120,6 +120,30 @@ class AgentViewTest(unittest.TestCase):
 
         _run([], body)
 
+    def test_a_hidden_view_stays_idle_and_catches_up_when_shown_again(self):
+        async def body(app, host, pilot):
+            session = _create_mock_session(host)
+            app.show_agent_view("a1")
+            await pilot.pause()
+            header = app.agent_view.query_one(".agent-header")
+            await pilot.press("escape")
+            await pilot.pause()
+            layouts = []
+            app.screen.screen_layout_refresh_signal.subscribe(
+                app.screen, layouts.append
+            )
+            session.iteration = 7
+            session.events.info("found 8080")
+            await pilot.pause()
+            self.assertEqual(layouts, [])
+            self.assertNotIn("iter 7", str(header.render()))
+            app.show_agent_view("a1")
+            await pilot.pause()
+            self.assertIn("iter 7", str(header.render()))
+            self.assertIn("found 8080", _log_text(app.agent_view.log_widget))
+
+        _run([], body)
+
     def test_a_finished_agent_offers_no_message_input(self):
         async def body(app, host, pilot):
             session = _create_mock_session(host)
