@@ -326,14 +326,27 @@ class SearchFilesTool(BaseTool):
             return self._failure(f"skip {params.skip} is past the last of {total}")
         summary = self._summary(params, search, total, total)
         budget = min(file_read_budget(self._config or get_config()), MAX_PAGE_BYTES)
-        budget -= len(summary.encode("utf-8")) + 1
+        budget -= len(summary.encode("utf-8"))
         lines: List[str] = []
         used, shown_to, heading = 0, params.skip, None
         for name, entry in search.results[params.skip :]:
             added = [entry] if entry and name == heading else [name, entry]
             added = [line for line in added if line]
             size = sum(len(line.encode("utf-8")) + 1 for line in added)
-            if lines and used + size > budget:
+            if used + size > budget:
+                if lines:
+                    break
+                # Keep the path and location usable even when one excerpt is too wide.
+                location, _, excerpt = entry.partition(": ")
+                prefix = f"{location}: "
+                room = budget - len(f"{name}\n{prefix}…\n".encode("utf-8"))
+                if not entry or room < 0:
+                    return self._failure(
+                        "The page limit is too small for this file path"
+                    )
+                text = excerpt.encode("utf-8")[:room].decode("utf-8", errors="ignore")
+                lines.extend([name, f"{prefix}{text}…"])
+                shown_to += 1
                 break
             lines.extend(added)
             used += size

@@ -118,6 +118,18 @@ def test_pages_cover_every_match_once(workspace: Path) -> None:
     assert not past.success
 
 
+def test_one_wide_match_fits_with_its_offset_and_summary(workspace: Path) -> None:
+    path = workspace / "wide.txt"
+    path.write_text(("hit " + "漢" * 200 + "\n") * 2, encoding="utf-8")
+    config = ConfigManager(FILE_READ_MAX_BYTES=500)
+    for skip, following in [(0, 1), (1, None)]:
+        page = _search(config, pattern="hit", path=path.name, skip=skip)
+        assert page.success and len(page.output.encode()) <= 500
+        assert page.metadata["next_skip"] == following
+        assert f"  {skip + 1} @{205 * skip}: hit " in page.output
+        assert "…" in page.output
+
+
 def test_what_was_not_searched_is_reported(workspace: Path) -> None:
     for name in (".git", "node_modules"):
         (workspace / "repo" / name).mkdir()
@@ -144,7 +156,9 @@ def test_an_empty_match_after_the_last_newline_is_not_a_line(workspace: Path) ->
     path.write_bytes(b"ok\n\n")
     result = _search(pattern="^$", path="blank.txt")
     assert result.metadata["results"] == 1
-    assert result.output.splitlines()[1].startswith("  2")
+    assert result.output.splitlines()[1].startswith("  2:")
+    read = _read(file_path=path.name, start_line=2)
+    assert read.success and read.output.endswith("\n2\t")
 
 
 def test_a_directory_that_cannot_be_opened_makes_the_search_incomplete(
