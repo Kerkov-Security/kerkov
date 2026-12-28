@@ -13,6 +13,12 @@ from pydantic import Field
 
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager, get_config
+from kerkov.core.knowledge_base.file_reads import (
+    FileCoverage,
+    FileRead,
+    file_coverage,
+    path_key,
+)
 from kerkov.core.run_workspace import get_current_workspace, resolve_file_path
 from kerkov.core.tool_call_context import current_tool_call
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
@@ -30,13 +36,14 @@ _BINARY_PROBE_BYTES = 8192
 class SearchFilesParams(ToolParams):
     pattern: Optional[str] = Field(
         default=None,
-        description="Regular expression to find. Omit it to list files",
+        description="Regular expression; omit it to list files",
     )
     path: str = Field(default=".", description="Workspace directory or file")
     glob: Optional[str] = Field(
-        default=None, description="Only these files, e.g. *.{ts,tsx} or src/**/*.cs"
+        default=None, description="e.g. *.{ts,tsx} or src/**/*.cs"
     )
     ignore_case: bool = Field(default=False)
+    opened: bool = Field(default=False, description="List only files `read` opened")
     skip: int = Field(default=0, description="Results to skip")
 
 
@@ -52,6 +59,19 @@ class _Search:
     withheld: int = 0
     skipped_directories: set[str] = field(default_factory=set)
     stopped: Optional[str] = None
+    # What `read` returned of each file; None when nothing records it.
+    coverage: Optional[Dict[str, FileCoverage]] = None
+    read_fully: int = 0
+    read_partly: int = 0
+
+    def add_file(self, path: Path, shown: str) -> None:
+        """List a file, marked with what has been read of it."""
+        covered = (self.coverage or {}).get(path_key(path))
+        if covered is not None:
+            shown += f" [{covered.describe()}]"
+            self.read_fully += covered.complete
+            self.read_partly += not covered.complete and not covered.changed
+        self.results.append((shown, ""))
 
     def should_stop(self) -> bool:
         if self.stopped is None:
@@ -124,6 +144,16 @@ def _walk(target: Path, search: _Search) -> Iterator[Path]:
                 yield path
 
 
+def _opened(target: Path, root: Path, search: _Search) -> Iterator[Path]:
+    """Files `read` opened below `target`, and any outside for the whole workspace."""
+    for key in sorted(search.coverage or {}):
+        path = (search.coverage or {})[key].path
+        if path.is_relative_to(target) or (
+            target == root and not path.is_relative_to(root)
+        ):
+            yield path
+
+
 def _load_text(path: Path) -> Optional[Tuple[str, bool]]:
     """A file's text and whether `read` can open it, or None if it is not text."""
     try:
@@ -187,9 +217,8 @@ class SearchFilesTool(BaseTool):
         super().__init__(
             name="search_files",
             description=(
-                "List workspace files, or find a regular expression in them. `@N` "
-                "after a line number is a `char_offset` for `read`. Skips .git, "
-                "node_modules and binary files."
+                "List or search workspace files. `@N` after a line number is a "
+                "`char_offset` for `read`."
             ),
         )
 
@@ -214,6 +243,8 @@ class SearchFilesTool(BaseTool):
                 regex.compile(toolParams.pattern)
             except regex.error as exc:
                 return f"pattern is not a valid regular expression: {exc}"
+            if toolParams.opened:
+                return "opened lists files; omit pattern"
         if toolParams.glob is not None:
             if not toolParams.glob.strip():
                 return "glob must not be empty"
@@ -227,13 +258,22 @@ class SearchFilesTool(BaseTool):
         if not isinstance(toolParams, SearchFilesParams):
             raise TypeError("expected SearchFilesParams")
         cancelled = threading.Event()
+        load = current_tool_call().load_file_reads
+        if toolParams.opened and load is None:
+            return self._failure("Files read are recorded only with KB_ENABLED=true")
+        reads = await load() if load and toolParams.pattern is None else None
         try:
-            return await asyncio.to_thread(self._run, toolParams, cancelled)
+            return await asyncio.to_thread(self._run, toolParams, cancelled, reads)
         except asyncio.CancelledError:
             cancelled.set()
             raise
 
-    def _run(self, params: SearchFilesParams, cancelled: threading.Event) -> ToolResult:
+    def _run(
+        self,
+        params: SearchFilesParams,
+        cancelled: threading.Event,
+        reads: Optional[List[FileRead]],
+    ) -> ToolResult:
         workspace = get_current_workspace()
         if workspace is None:
             return self._failure("There is no active engagement workspace to search")
@@ -250,6 +290,8 @@ class SearchFilesTool(BaseTool):
         if not target.exists():
             return self._failure(f"Path not found: {params.path}")
         search = _Search(time.monotonic() + SEARCH_TIMEOUT_SECONDS, cancelled)
+        if reads is not None:
+            search.coverage = file_coverage(reads)
         self._collect(params, root, target, search)
         return self._page(params, search)
 
@@ -267,19 +309,26 @@ class SearchFilesTool(BaseTool):
         whole_path = params.glob is not None and "/" in params.glob
         base = target if target.is_dir() else target.parent
         denied = current_tool_call().denied_by_rule
-        for path in _walk(target, search):
+        for path in (
+            _opened(target, root, search) if params.opened else _walk(target, search)
+        ):
             if search.should_stop():
                 return
-            subject = path.relative_to(base).as_posix() if whole_path else path.name
+            inside = path.is_relative_to(base)
+            subject = (
+                path.relative_to(base).as_posix()
+                if whole_path and inside
+                else path.name
+            )
             if wanted is not None and not wanted.fullmatch(subject):
                 continue
             if denied("read", {"file_path": str(path)}):
                 search.withheld += 1
                 continue
-            shown = path.relative_to(root).as_posix()
+            shown = (path.relative_to(root) if inside else path).as_posix()
             if expression is None:
                 search.searched += 1
-                search.results.append((shown, ""))
+                search.add_file(path, shown)
                 continue
             loaded = _load_text(path)
             if loaded is None:
@@ -342,6 +391,9 @@ class SearchFilesTool(BaseTool):
             notes.append(f"continue with skip={following}")
         if params.pattern:
             notes.append(f"{search.searched} files searched")
+        elif search.coverage is not None:
+            notes.append(f"{search.read_fully} read in full")
+            notes.append(f"{search.read_partly} in part")
         if search.unread:
             notes.append(f"{search.unread} binary, unreadable or over 10 MB")
         if search.withheld:

@@ -92,6 +92,7 @@ cannot use `exec`.
 | `path` | string | `.` | Workspace directory or file to search. |
 | `glob` | string | unset | Only matching files. Without a `/` it is compared with the file name (`*.{ts,tsx}`), otherwise with the path below `path` (`src/**/*.cs`). |
 | `ignore_case` | boolean | `false` | Ignore case in `pattern`. |
+| `opened` | boolean | `false` | List only the files `read` has opened. Cannot be combined with `pattern`. |
 | `skip` | integer | `0` | Results to skip. Use the value the previous page gave. |
 
 ### Returns
@@ -115,6 +116,27 @@ seconds, at 5,000 results, or on a pattern that was too slow. To search a skippe
 directory, pass it as `path`. Metadata carries `results`, `next_skip` and
 `complete`. A file that is not UTF-8 is searched, but `read` cannot open it as text, so its
 trimmed lines have no `@N`.
+
+### Which files were read
+
+Kerkov records every part of a file that `read` returns, so a source review can report what
+it covered without relying on the model's memory. A list of files marks the ones that were
+opened:
+
+```text
+repo/src/Api/Controllers/AuthController.cs [partly read: lines 1-727 of 1258]
+repo/src/Api/Program.cs [read]
+repo/src/Api/Startup.cs
+[3 files; 1 read in full; 1 in part]
+```
+
+With `opened`, the list holds only those files, including any that were read outside the
+workspace. A file counts as read when its parts together cover all of it. If it changes
+afterwards, the list says so and it no longer counts.
+
+The record covers the main assistant and its agents, and survives compaction and `/resume`.
+It is stored in the [knowledge base](../../concepts/knowledge-base.md), so it needs
+`KB_ENABLED`. Only `read` counts: a file printed with `exec`, or matched by a search, does not.
 
 ### Approval
 

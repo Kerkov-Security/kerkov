@@ -2,8 +2,10 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterator, Optional
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional
+
+from kerkov.core.knowledge_base.file_reads import FileRead
 
 # Whether the operator's rules deny a call, given its tool name and params.
 DenialCheck = Callable[[str, Dict[str, Any]], bool]
@@ -22,15 +24,20 @@ class ToolCallContext:
     free_context: Optional[int] = None
     # Lets a tool leave out what another tool's deny rules cover.
     denied_by_rule: DenialCheck = _nothing_denied
+    # Filled by `read`; the engine saves it once the result is in history.
+    file_reads: List[FileRead] = field(default_factory=list)
+    # Everything read so far in this engagement; None without a knowledge base.
+    load_file_reads: Optional[Callable[[], Awaitable[List[FileRead]]]] = None
 
 
-_current: ContextVar[ToolCallContext] = ContextVar(
-    "tool_call_context", default=ToolCallContext()
+_current: ContextVar[Optional[ToolCallContext]] = ContextVar(
+    "tool_call_context", default=None
 )
 
 
 def current_tool_call() -> ToolCallContext:
-    return _current.get()
+    """The running call's context, or an empty one outside the engine."""
+    return _current.get() or ToolCallContext()
 
 
 @contextmanager
