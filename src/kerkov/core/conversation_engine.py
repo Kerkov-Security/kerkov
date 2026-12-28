@@ -1168,6 +1168,7 @@ class ConversationEngine:
                                 "Could not save the conversation title."
                             )
                     if response.output_limit_reached:
+                        self._hold_queued_messages(session)
                         session.output.partial_response(response.content)
                     else:
                         session.output.final(response.content)
@@ -1192,6 +1193,7 @@ class ConversationEngine:
                     report_usage(response.usage)
                     continue
                 else:
+                    self._hold_queued_messages(session)
                     session.output.warning(
                         OUTPUT_LIMIT_NOTICE
                         if response.output_limit_reached
@@ -1903,12 +1905,22 @@ class ConversationEngine:
         while (entry := queue.take_message()) is not None:
             session.output.operator_message(entry)
             self._append(session, Message(role="user", content=entry.text))
-        # New instructions get the completion checks a new turn would, but may
-        # have been written before the operator refused a call.
+        # New instructions reset what the turn has shown so far, except the checks
+        # it has used up and a refusal, which may be newer than the message.
         session.completion = TurnCompletion(
-            operator_intervened=session.completion.operator_intervened
+            checks=session.completion.checks,
+            operator_intervened=session.completion.operator_intervened,
         )
         return True
+
+    def _hold_queued_messages(self, session: LoopSession) -> None:
+        """Keep queued input out of the next turn after a reply that failed.
+
+        A message being sent now still goes: the operator asked for it by name.
+        """
+        queue = session.message_queue
+        if queue is not None and not queue.send_now_requested.is_set():
+            queue.hold()
 
     async def _refresh_ledger_block(self, session: LoopSession) -> None:
         """Re-serialize the ledger for this iteration (cheap — memoized on revision).
