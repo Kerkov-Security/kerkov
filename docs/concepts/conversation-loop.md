@@ -108,9 +108,9 @@ The check never runs with `/continuation step`, in a Compliance turn, after a
 denied or interrupted call, or while background agents are running, since their
 reports start the next turn. Nor does it run when a queued message is waiting,
 because that message starts the next turn. It runs once between tool calls and at most
-`MAX_COMPLETION_CHECKS` times per turn, and counts toward `max_iterations` and
-the turn's reported token usage. A checked reply took more than one request, so it
-offers no feedback controls.
+`MAX_COMPLETION_CHECKS` times per turn, even when a queued message arrives partway
+through. It counts toward `max_iterations` and the turn's reported token usage. A
+checked reply took more than one request, so it offers no feedback controls.
 
 Agents end with `report` instead. An agent that stops in prose gets one reminder
 unless a call was denied or interrupted, the output limit was reached or the agent
@@ -141,7 +141,9 @@ decides what happens next.
   `interrupt_ends_turn` is `False`, and every remaining call gets a skip result.
   The front end then starts the next turn on the entry.
 - **Holding** the queue keeps entries where they are until the operator sends
-  again. Front ends hold it after Stop and after a failed turn.
+  again. Front ends hold it after Stop and after a failed turn. The engine holds
+  it when the provider's reply is empty or cut off by the output limit, unless an
+  entry is being sent now.
 
 Send now has its own event so that it cannot leave the interrupt handle set.
 Taking an entry clears the event, so it never cancels the request that answers the
