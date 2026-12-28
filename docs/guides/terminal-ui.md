@@ -90,6 +90,8 @@ Use `↑` and `↓` to move, or `pageup` and `pagedown` to move faster. Select
 **Next page** or **Previous page** with `enter` to browse more results.
 Changing the search takes you back to the first page. Press `enter` on a
 conversation to resume it or `esc` to leave your current conversation unchanged.
+The picker opens right away. If it shows **Loading…** while Kerkov reads a
+long history, you can already type a search.
 
 Starting a new conversation or resuming a different one resets the prompt's
 undo and redo history. Any visible draft stays in the prompt for you to
