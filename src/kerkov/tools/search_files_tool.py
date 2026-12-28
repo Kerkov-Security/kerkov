@@ -131,14 +131,20 @@ def _walk(target: Path, search: _Search) -> Iterator[Path]:
         yield target
         return
     for directory, names, files in os.walk(target, onerror=search.note_unlisted):
+        if search.should_stop():
+            return
         kept = []
         for name in sorted(names):
+            if search.should_stop():
+                return
             if name in SKIPPED_DIRECTORIES:
                 search.skipped_directories.add(name)
             elif not _leads_elsewhere(os.path.join(directory, name)):
                 kept.append(name)
         names[:] = kept
         for name in sorted(files):
+            if search.should_stop():
+                return
             path = Path(directory, name)
             if _is_regular_file(path):
                 yield path
