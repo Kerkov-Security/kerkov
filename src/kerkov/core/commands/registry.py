@@ -307,14 +307,16 @@ COMMAND_SPECS: List[CommandSpec] = [
         intent=Intent.EFFORT,
         help=HelpEntry(
             category="Providers & Models",
-            summary="Show or set how much the model reasons before it answers.",
+            summary="Pick or set how much the model reasons before it answers.",
             syntax=["/effort", "/effort [low|medium|high|xhigh|max]"],
             details=(
                 "Higher levels reason longer and cost more. Each model is sent "
-                "the nearest level it accepts. With no argument, shows the level "
-                "and what the current model is sent. A change applies from the "
-                "next turn, which may rewrite the prompt cache on providers that "
-                "keep one. The choice is saved for future sessions. "
+                "the nearest level it accepts. With no argument, opens a picker "
+                "in an interactive terminal; cancel it to see the level and what "
+                "the current model is sent. The web console and --message show "
+                "that directly. A change applies from the next turn, which may "
+                "rewrite the prompt cache on providers that keep one. The choice "
+                "is saved for future sessions. "
                 "REASONING_EFFORT in the environment or .env overrides it at "
                 "startup."
             ),

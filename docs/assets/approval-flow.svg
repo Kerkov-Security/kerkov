@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="774" viewBox="0 0 1000 774"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Kerkov interactive approvals</title>
+  <desc id="desc">For a main interactive call, YOLO skips the rules. Otherwise a deny
+    blocks the call. Strict mode or a per-call prompt requires an operator decision.
+    Remaining calls are approved if allowed by rule or in permissive mode.
+    An unmatched call in normal mode goes to the operator.</desc>
+  <defs>
+    <style>
+      text { font-family: Arial, sans-serif; font-size: 19px; fill: #40526a; text-anchor: middle }
+      .heading { font-size: 28px; font-weight: bold; text-anchor: start; fill: #142338 }
+      .code { font-family: Consolas, "Liberation Mono", monospace; font-size: 21px; font-weight: bold; fill: #142338 }
+      .call { fill: none; stroke: #475d77; stroke-width: 2.5; marker-end: url(#arrow) }
+      .check { fill: #f2f5f9; stroke: #a5b6c9; stroke-width: 1.5 }
+      .allow { fill: #e6f8f3; stroke: #63b8a8; stroke-width: 1.5 }
+      .ask { fill: #fff4e6; stroke: #e2a257; stroke-width: 1.5 }
+      .branch { font-weight: bold; fill: #344c69 }
+      .label { font-weight: bold; font-size: 21px; fill: #142338 }
+    </style>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12"
+            refX="11" refY="6" orient="auto">
+      <path d="M0 0 12 6 0 12Z" fill="#475d77"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="774" rx="16" fill="#fff"/>
+  <g stroke-width="4" fill="none">
+    <path d="M28 36h14l9-9h13" stroke="#e0442e"/>
+    <path d="M28 46h17l9-9h10" stroke="#6d43c5"/>
+    <path d="M28 56h20l9-9h7" stroke="#1273cc"/>
+  </g>
+  <text x="80" y="51" class="heading">Kerkov interactive approvals</text>
+  <text x="851" y="49">Main conversation only</text>
+
+  <rect x="24" y="88" width="536" height="74" rx="10" fill="#142338"/>
+  <text x="292" y="133" class="code" style="fill:#fff">ApprovalStrategy.approve()</text>
+  <path class="call" d="M292 162v34"/>
+
+  <!-- Follow each No downward. A Yes ends the automatic decision. -->
+  <rect x="24" y="198" width="536" height="86" rx="10" class="check"/>
+  <text x="292" y="249" class="label">Is the approval mode YOLO?</text>
+  <path class="call" d="M560 241h100"/>
+  <text x="611" y="230" class="branch">Yes</text>
+  <rect x="662" y="198" width="314" height="86" rx="10" class="allow"/>
+  <text x="819" y="233" class="label">Approve</text>
+  <text x="819" y="262">Skip rules and prompts</text>
+  <path class="call" d="M292 285v44"/>
+  <text x="322" y="313" class="branch">No</text>
+
+  <rect x="24" y="331" width="536" height="86" rx="10" class="check"/>
+  <text x="292" y="366" class="code">ApprovalRulesEngine</text>
+  <text x="292" y="395">Does the effective rule deny this call?</text>
+  <path class="call" d="M560 374h100"/>
+  <text x="611" y="363" class="branch">Yes</text>
+  <rect x="662" y="331" width="314" height="86" rx="10" fill="#fff0ee" stroke="#dc847c" stroke-width="1.5"/>
+  <text x="819" y="366" class="label">Deny</text>
+  <text x="819" y="395">Skip execution</text>
+  <path class="call" d="M292 418v44"/>
+  <text x="322" y="446" class="branch">No</text>
+
+  <rect x="24" y="464" width="536" height="86" rx="10" class="check"/>
+  <text x="292" y="499" class="label">Is the mode strict, or does the tool</text>
+  <text x="292" y="528" class="label">require a prompt on every call?</text>
+  <path class="call" d="M560 507h100"/>
+  <text x="611" y="496" class="branch">Yes</text>
+  <rect x="662" y="464" width="314" height="86" rx="10" class="ask"/>
+  <text x="819" y="499" class="label">Ask the operator</text>
+  <text x="819" y="528">Even with an allow rule</text>
+  <path class="call" d="M292 551v44"/>
+  <text x="322" y="579" class="branch">No</text>
+
+  <rect x="24" y="597" width="536" height="86" rx="10" class="check"/>
+  <text x="292" y="632" class="label">Did a rule allow the call, or is</text>
+  <text x="292" y="661" class="label">the mode permissive?</text>
+  <path class="call" d="M560 640h100"/>
+  <text x="611" y="629" class="branch">Yes</text>
+  <rect x="662" y="597" width="314" height="86" rx="10" class="allow"/>
+  <text x="819" y="632" class="label">Approve</text>
+  <text x="819" y="661">Proceed to tool validation</text>
+  <path class="call" d="M292 684v43H660"/>
+  <text x="476" y="716" class="branch">No</text>
+  <rect x="662" y="701" width="314" height="52" rx="10" class="ask"/>
+  <text x="819" y="735" class="label">Ask the operator</text>
+</svg>

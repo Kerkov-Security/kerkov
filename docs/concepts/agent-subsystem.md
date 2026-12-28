@@ -52,6 +52,9 @@ the master's conversation, attributed to an agent the master never spawned.
 
 ## How a delegation flows
 
+The [agent orchestration diagram](architecture-diagrams.md#agent-orchestration)
+shows two agents running in parallel and the two ways their reports return.
+
 1. Master LLM emits a `delegate` tool call with a list of `AgentTaskSpec`s.
 2. The master's approval strategy checks the `delegate` batch against the current
    mode and rules. With the packaged CLI rules, `strict` and `normal` prompt;

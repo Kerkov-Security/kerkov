@@ -6,6 +6,7 @@ choices: the resume and engagement pickers, and output dialogs for `/usage`,
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from typing import TYPE_CHECKING, Optional
 
 from kerkov.agents.agent_session import truncate_task
@@ -23,6 +24,10 @@ from kerkov.tui.dialogs.info import InfoDialog
 
 if TYPE_CHECKING:
     from kerkov.tui.runtime.host import TuiHost
+
+# Reading many or recently changed transcripts can take over a second. Past this
+# wait the picker opens as loading instead of leaving the keypress unanswered.
+LISTING_GRACE_SECONDS = 0.1
 
 
 def conversation_option(info: EngagementInfo) -> SelectOption:
@@ -50,19 +55,29 @@ def _engagement_options(store: EngagementStore, agents: bool) -> list[SelectOpti
     return [build(info) for info in store.list_engagements(limit=None, kind=kind)]
 
 
+def _fill_picker(
+    dialog: EngagementDialog, listing: "asyncio.Task[list[SelectOption]]"
+) -> None:
+    if listing.cancelled() or listing.exception() is not None or not listing.result():
+        # Nothing to pick. Queued, since the dialog may still be mounting.
+        dialog.call_after_refresh(dialog.finish)
+    else:
+        dialog.load(listing.result())
+
+
 async def pick_engagement(host: "TuiHost", *, agents: bool = False) -> Optional[str]:
     """Choose a saved conversation (or agent sub-run); None when cancelled."""
     app = host.app
     if app is None:
         return None
-    options = await asyncio.to_thread(
-        _engagement_options, host.engagement_store, agents
+    listing = asyncio.create_task(
+        asyncio.to_thread(_engagement_options, host.engagement_store, agents)
     )
-    if not options:
-        app.notify(
-            "No agent sub-runs saved." if agents else "No saved engagements.",
-            timeout=4,
-        )
+    await asyncio.wait({listing}, timeout=LISTING_GRACE_SECONDS)
+    options = listing.result() if listing.done() else None
+    nothing_saved = "No agent sub-runs saved." if agents else "No saved engagements."
+    if options is not None and not options:
+        app.notify(nothing_saved, timeout=4)
         return None
     title = "Agent sub-runs (opens read-only)" if agents else "Resume a conversation"
     placeholder = (
@@ -70,9 +85,14 @@ async def pick_engagement(host: "TuiHost", *, agents: bool = False) -> Optional[
         if agents
         else "Search by ID, summary, mode or model"
     )
-    return await app.dialogs.open(
-        EngagementDialog(title, options, placeholder=placeholder)
-    )
+    dialog = EngagementDialog(title, options, placeholder=placeholder)
+    if options is None:
+        listing.add_done_callback(partial(_fill_picker, dialog))
+    chosen = await app.dialogs.open(dialog)
+    # A failed listing raises here, where it is reported like any command's.
+    if listing.done() and not listing.result():
+        app.notify(nothing_saved, timeout=4)
+    return chosen
 
 
 async def _show_output(host: "TuiHost", title: str, message: UserMessage) -> None:

@@ -55,11 +55,24 @@ class Dialog(ModalScreen[Optional[T]], Generic[T]):
     }
     """
 
+    _finished = False
+
     def cancel_value(self) -> Optional[T]:
         return None
 
     def action_cancel(self) -> None:
         self.dismiss(self.cancel_value())
+
+    def finish(self) -> None:
+        """Cancel from outside: now if on top, else once whatever covers it closes."""
+        self._finished = True
+        # Not `is_current`: that also holds while a modal above leaves it visible.
+        if self.app.screen is self:
+            self.action_cancel()
+
+    def on_screen_resume(self) -> None:
+        if self._finished:
+            self.action_cancel()
 
 
 class FormDialog(Dialog[T]):

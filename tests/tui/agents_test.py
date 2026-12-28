@@ -7,6 +7,8 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import MagicMock
 
+from textual import events
+
 from kerkov.agents.agent_session import AgentSession, AgentState
 from kerkov.agents.models import AgentRunReport
 from kerkov.cli.input_parser import InputParser
@@ -90,6 +92,25 @@ class AgentViewTest(unittest.TestCase):
 
         _run([], body)
 
+    def test_a_paste_goes_to_the_attached_agent_until_it_finishes(self) -> None:
+        async def body(app: KerkovTui, host: Any, pilot: Any) -> None:
+            session = _create_mock_session(host)
+            app.show_agent_view("a1")
+            await pilot.pause()
+            view = app.agent_view
+            for finished, expected in ((False, "scan 8080"), (True, "")):
+                with self.subTest(finished=finished):
+                    if finished:
+                        session.state = AgentState.DONE
+                    view.input.value = ""
+                    app.screen.set_focus(view.log_widget)
+                    app.post_message(events.Paste("scan 8080"))
+                    await pilot.pause()
+                    self.assertEqual(view.input.value, expected)
+                    self.assertEqual(app.session_view.prompt.text, "")
+
+        _run([], body)
+
     def test_header_and_drawer_show_the_agents_own_session_total(self):
         session = AgentSession(id="a1", agent_run_id="r", profile="p", task="t")
         session.token_tracker = TokenTracker()
@@ -118,6 +139,30 @@ class AgentViewTest(unittest.TestCase):
             await pilot.pause()
             self.assertEqual(app.current_view, "session")
             self.assertTrue(host.agent_focus.is_master)
+
+        _run([], body)
+
+    def test_a_hidden_view_stays_idle_and_catches_up_when_shown_again(self):
+        async def body(app, host, pilot):
+            session = _create_mock_session(host)
+            app.show_agent_view("a1")
+            await pilot.pause()
+            header = app.agent_view.query_one(".agent-header")
+            await pilot.press("escape")
+            await pilot.pause()
+            layouts = []
+            app.screen.screen_layout_refresh_signal.subscribe(
+                app.screen, layouts.append
+            )
+            session.iteration = 7
+            session.events.info("found 8080")
+            await pilot.pause()
+            self.assertEqual(layouts, [])
+            self.assertNotIn("iter 7", str(header.render()))
+            app.show_agent_view("a1")
+            await pilot.pause()
+            self.assertIn("iter 7", str(header.render()))
+            self.assertIn("found 8080", _log_text(app.agent_view.log_widget))
 
         _run([], body)
 
