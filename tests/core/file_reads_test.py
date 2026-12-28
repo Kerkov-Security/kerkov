@@ -2,9 +2,10 @@
 
 import asyncio
 import os
+import sqlite3
 from pathlib import Path
 from typing import Any, Iterator
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -187,6 +188,23 @@ def test_a_failed_save_does_not_fail_the_read(workspace: Path) -> None:
     broken.add_artifact = AsyncMock(return_value=1)
     broken.add_file_reads = AsyncMock(side_effect=OSError("disk full"))
     assert "1\tline 1" in _run(broken, ("read", {"file_path": "short.cs"}))[0]
+
+
+def test_a_record_that_does_not_load_leaves_listings_working(
+    workspace: Path, knowledge_base: EngagementKnowledgeBase
+) -> None:
+    failure = AsyncMock(side_effect=sqlite3.OperationalError("disk I/O error"))
+    with patch.object(knowledge_base, "list_file_reads", failure):
+        listing, opened, search = _run(
+            knowledge_base,
+            ("search_files", {}),
+            ("search_files", {"opened": True}),
+            ("search_files", {"pattern": "line 3", "glob": "short.cs"}),
+        )
+    assert "unread.cs\n" in listing
+    assert "which files were read is unknown" in listing
+    assert "could not be loaded" in opened
+    assert "1 matching line" in search
 
 
 def test_repeats_are_stored_once_and_leave_with_their_engagement(

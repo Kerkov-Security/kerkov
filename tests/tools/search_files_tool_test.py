@@ -110,6 +110,7 @@ def test_pages_cover_every_match_once(workspace: Path) -> None:
     while skip is not None:
         result = _search(config, pattern=r"^hit", path="many.txt", skip=skip)
         seen += [line for line in result.output.splitlines() if ": hit " in line]
+        assert len(result.output.encode()) <= 500
         skip = result.metadata["next_skip"]
         assert skip is None or f"continue with skip={skip}" in result.output
     assert [line.split(": ")[1] for line in seen] == [f"hit {n}" for n in range(200)]
@@ -134,6 +135,41 @@ def test_text_that_is_not_utf8_is_searched_without_an_offset(workspace: Path) ->
     (workspace / "old.php").write_bytes(line.encode("latin-1"))
     output = _search(pattern="eval", path="old.php").output
     assert "  1: $café = eval($x);" in output
+
+
+def test_an_empty_match_after_the_last_newline_is_not_a_line(workspace: Path) -> None:
+    path = workspace / "blank.txt"
+    path.write_bytes(b"ok\n")
+    assert _search(pattern="^$", path="blank.txt").metadata["results"] == 0
+    path.write_bytes(b"ok\n\n")
+    result = _search(pattern="^$", path="blank.txt")
+    assert result.metadata["results"] == 1
+    assert result.output.splitlines()[1].startswith("  2")
+
+
+def test_a_directory_that_cannot_be_opened_makes_the_search_incomplete(
+    workspace: Path,
+) -> None:
+    scandir = os.scandir
+
+    def denied(path: Any) -> Any:
+        if Path(path).name == "api":
+            raise PermissionError("denied")
+        return scandir(path)
+
+    with patch("os.scandir", denied):
+        result = _search(pattern="class Auth")
+    assert "INCOMPLETE: 1 directories could not be opened" in result.output
+    assert result.metadata["complete"] is False
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_named_pipe_does_not_block_the_search(workspace: Path) -> None:
+    os.mkfifo(workspace / "repo/pipe")
+    started = time.monotonic()
+    assert _search(pattern="Login").metadata["results"] == 3
+    assert "repo/pipe" not in _search().output
+    assert time.monotonic() - started < 10
 
 
 def test_a_long_line_is_trimmed_around_the_match(workspace: Path) -> None:

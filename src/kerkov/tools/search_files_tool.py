@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import stat
 import threading
 import time
 from dataclasses import dataclass, field
@@ -19,10 +20,13 @@ from kerkov.core.knowledge_base.file_reads import (
     file_coverage,
     path_key,
 )
+from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.run_workspace import get_current_workspace, resolve_file_path
 from kerkov.core.tool_call_context import current_tool_call
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tools.text_pages import file_read_budget
+
+logger = get_logger("SearchFilesTool")
 
 SKIPPED_DIRECTORIES = frozenset({".git", ".hg", ".svn", "node_modules"})
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -58,9 +62,11 @@ class _Search:
     unread: int = 0
     withheld: int = 0
     skipped_directories: set[str] = field(default_factory=set)
+    unlisted_directories: int = 0
     stopped: Optional[str] = None
     # What `read` returned of each file; None when nothing records it.
     coverage: Optional[Dict[str, FileCoverage]] = None
+    reads_unavailable: bool = False
     read_fully: int = 0
     read_partly: int = 0
 
@@ -72,6 +78,18 @@ class _Search:
             self.read_fully += covered.complete
             self.read_partly += not covered.complete and not covered.changed
         self.results.append((shown, ""))
+
+    def note_unlisted(self, _error: OSError) -> None:
+        self.unlisted_directories += 1
+
+    @property
+    def gap(self) -> Optional[str]:
+        """Why the search covered less than it was asked to, if it did."""
+        if self.stopped:
+            return f"{self.stopped}; narrow path, glob or pattern"
+        if self.unlisted_directories:
+            return f"{self.unlisted_directories} directories could not be opened"
+        return None
 
     def should_stop(self) -> bool:
         if self.stopped is None:
@@ -125,12 +143,20 @@ def _leads_elsewhere(path: str) -> bool:
     ) != os.path.normcase(path)
 
 
+def _is_regular_file(path: Path) -> bool:
+    """False for links, and for pipes and devices, where a read could block."""
+    try:
+        return stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        return False
+
+
 def _walk(target: Path, search: _Search) -> Iterator[Path]:
     """Yield regular files in a stable order, never leaving `target`."""
     if target.is_file():
         yield target
         return
-    for directory, names, files in os.walk(target):
+    for directory, names, files in os.walk(target, onerror=search.note_unlisted):
         kept = []
         for name in sorted(names):
             if name in SKIPPED_DIRECTORIES:
@@ -140,7 +166,7 @@ def _walk(target: Path, search: _Search) -> Iterator[Path]:
         names[:] = kept
         for name in sorted(files):
             path = Path(directory, name)
-            if not path.is_symlink():
+            if _is_regular_file(path):
                 yield path
 
 
@@ -194,6 +220,8 @@ def _matching_lines(
     # `concurrent` releases the GIL, so a slow pattern cannot stall the event loop.
     for match in expression.finditer(text, timeout=remaining, concurrent=True):
         position = match.start()
+        if position == len(text) and text.endswith("\n"):
+            return  # An empty match after the last newline is on no line.
         line_number += text.count("\n", counted_to, position)
         counted_to = position
         if line_number == last_line:
@@ -261,9 +289,20 @@ class SearchFilesTool(BaseTool):
         load = current_tool_call().load_file_reads
         if toolParams.opened and load is None:
             return self._failure("Files read are recorded only with KB_ENABLED=true")
-        reads = await load() if load and toolParams.pattern is None else None
+        reads: Optional[List[FileRead]] = None
+        reads_unavailable = False
+        if load and toolParams.pattern is None:
+            try:
+                reads = await load()
+            except Exception as exc:
+                logger.warning(f"Could not load which files were read: {exc}")
+                if toolParams.opened:
+                    return self._failure("The record of files read could not be loaded")
+                reads_unavailable = True
         try:
-            return await asyncio.to_thread(self._run, toolParams, cancelled, reads)
+            return await asyncio.to_thread(
+                self._run, toolParams, cancelled, reads, reads_unavailable
+            )
         except asyncio.CancelledError:
             cancelled.set()
             raise
@@ -273,6 +312,7 @@ class SearchFilesTool(BaseTool):
         params: SearchFilesParams,
         cancelled: threading.Event,
         reads: Optional[List[FileRead]],
+        reads_unavailable: bool,
     ) -> ToolResult:
         workspace = get_current_workspace()
         if workspace is None:
@@ -292,6 +332,7 @@ class SearchFilesTool(BaseTool):
         search = _Search(time.monotonic() + SEARCH_TIMEOUT_SECONDS, cancelled)
         if reads is not None:
             search.coverage = file_coverage(reads)
+        search.reads_unavailable = reads_unavailable
         self._collect(params, root, target, search)
         return self._page(params, search)
 
@@ -349,7 +390,9 @@ class SearchFilesTool(BaseTool):
         total = len(search.results)
         if params.skip and params.skip >= total:
             return self._failure(f"skip {params.skip} is past the last of {total}")
+        summary = self._summary(params, search, total, total)
         budget = min(file_read_budget(self._config or get_config()), MAX_PAGE_BYTES)
+        budget -= len(summary.encode("utf-8")) + 1
         lines: List[str] = []
         used, shown_to, heading = 0, params.skip, None
         for name, entry in search.results[params.skip :]:
@@ -370,7 +413,7 @@ class SearchFilesTool(BaseTool):
             metadata={
                 "results": total,
                 "next_skip": following,
-                "complete": search.stopped is None,
+                "complete": search.gap is None,
             },
         )
 
@@ -394,12 +437,14 @@ class SearchFilesTool(BaseTool):
         elif search.coverage is not None:
             notes.append(f"{search.read_fully} read in full")
             notes.append(f"{search.read_partly} in part")
+        elif search.reads_unavailable:
+            notes.append("which files were read is unknown: the record did not load")
         if search.unread:
             notes.append(f"{search.unread} binary, unreadable or over 10 MB")
         if search.withheld:
             notes.append(f"{search.withheld} withheld by deny rules for read")
         if search.skipped_directories:
             notes.append("skipped " + ", ".join(sorted(search.skipped_directories)))
-        if search.stopped:
-            notes.append(f"INCOMPLETE: {search.stopped}; narrow path, glob or pattern")
+        if search.gap:
+            notes.append(f"INCOMPLETE: {search.gap}")
         return f"[{'; '.join(notes)}]"

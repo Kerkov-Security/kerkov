@@ -111,9 +111,10 @@ when `read` would return less.
 
 The last line says what the search covered. It names skipped directories (`.git`,
 `.hg`, `.svn`, `node_modules`), counts files that are binary, unreadable or over
-10 MB, counts files withheld by deny rules, and says `INCOMPLETE` with the reason if the search stopped early: after 30
-seconds, at 5,000 results, or on a pattern that was too slow. To search a skipped
-directory, pass it as `path`. Metadata carries `results`, `next_skip` and
+10 MB, and counts files withheld by deny rules. It says `INCOMPLETE` with the reason if a
+directory could not be opened or the search stopped early: after 30 seconds, at 5,000
+results, or on a pattern that was too slow. To search a skipped directory, pass it as
+`path`. Metadata carries `results`, `next_skip` and
 `complete`. A file that is not UTF-8 is searched, but `read` cannot open it as text, so its
 trimmed lines have no `@N`.
 

@@ -8,9 +8,10 @@ from kerkov.core.tool_call_context import current_tool_call
 
 MIN_READ_BYTES = 6000
 MAX_READ_BYTES = 60000
-MIN_PART_BYTES = 200
+MIN_PART_BYTES = 100
 MAX_SECTIONS_BYTES = 1000
-_NOTICE_BYTES = 200
+_NOTICE_BYTES = 130
+_LIST_FRAME_BYTES = 50
 
 
 def file_read_budget(config: ConfigManager) -> int:
@@ -98,14 +99,14 @@ def _fill(
     return _Part("".join(entries).removesuffix("\n"), number - 1, end, False)
 
 
-def _section_list(sections: Sequence[tuple[int, str]]) -> str:
+def _section_list(sections: Sequence[tuple[int, str]], limit: int) -> str:
     """Where the later sections start, while they fit."""
     listed = ["Later sections:"]
     used = 0
     for count, (number, title) in enumerate(sections):
         entry = f"start_line={number}: {title}"
         used += len(entry.encode("utf-8")) + 1
-        if used > MAX_SECTIONS_BYTES:
+        if used > limit:
             listed.append(f"… and {len(sections) - count} more sections")
             break
         listed.append(entry)
@@ -159,11 +160,13 @@ def page_text(
         if whole.last_line == total and not whole.cut:
             return page(whole)
     later = [section for section in sections if section[0] > first]
-    reserved = _NOTICE_BYTES + (MAX_SECTIONS_BYTES + 100 if later else 0)
+    # The list of sections is a convenience; the part must fit with it.
+    limit = min(MAX_SECTIONS_BYTES, max_bytes // 4)
+    reserved = _NOTICE_BYTES + (limit + _LIST_FRAME_BYTES if later else 0)
     budget = max(max_bytes - reserved, MIN_PART_BYTES)
     part = _fill(lines, first, final, column, start, budget)
     notice = _notice(part, first, final, total, column)
     later = [section for section in later if section[0] > part.last_line]
     if later and part.last_line < final:
-        notice += _section_list(later)
+        notice += _section_list(later, limit)
     return page(part, notice)
