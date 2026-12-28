@@ -116,15 +116,15 @@ def test_a_message_accepted_after_an_agent_turn_is_shown_and_stoppable(
     message_id = sent["message_id"]
     emit(page, "agent.turn", {"message_id": "server-1", "agents": ["recon-web"]})
     emit(page, "user.message.complete", {"message_id": "server-1", "stopped": False})
-    # Still unanswered, so the same text cannot be sent twice.
+    # Still unanswered, so the next draft has to wait.
+    composer.fill("And the signup form")
     expect(page.locator("#send-button")).to_be_disabled()
     composer.press("Enter")
     assert len(requests(page, "user.message")) == 1
-    expect(composer).to_have_value("Check the login form")
     expect(stop).to_be_hidden()
     emit(page, "user.message.accepted", {"message_id": message_id, "stoppable": True})
     expect(page.locator(".message.user")).to_have_text("YouCheck the login form")
-    expect(composer).to_have_value("")
+    expect(composer).to_have_value("And the signup form")
     stop.click()
     assert requests(page, "user.message.stop") == [
         {"type": "user.message.stop", "message_id": message_id}

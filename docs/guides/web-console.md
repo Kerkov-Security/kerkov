@@ -392,7 +392,9 @@ queue holds up to 20 messages.
   queued behind `/clear`, which goes to the new conversation.
 
 Queued messages are saved to the conversation only when they are sent. Closing
-or reloading the page, or losing the connection, discards the rest.
+or reloading the page, or losing the connection, discards the rest. A message
+that is refused, or not yet accepted when the connection drops, returns to the
+composer.
 
 ## Stopping a run
 

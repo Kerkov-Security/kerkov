@@ -45,8 +45,7 @@ const queuePanel = new QueuePanel({
   send: sendSocketEvent,
   input,
   edit: (message) => {
-    input.value = input.value ? `${message}\n${input.value}` : message;
-    resizeInput();
+    prependDraft(message);
     input.focus();
     input.setSelectionRange(message.length, message.length);
   },
@@ -1105,11 +1104,28 @@ function setActiveTool(name) {
   syncQueuePanel();
 }
 
-// Keeps what was typed after sending, while the server was answering.
-function clearSentDraft(submission) {
-  if (submission.preserveDraft || !input.value.startsWith(submission.draft)) return;
-  input.value = input.value.slice(submission.draft.length);
+// Puts text ahead of whatever is in the composer, leaving the cursor where it was.
+function prependDraft(text) {
+  const { value, selectionStart, selectionEnd } = input;
+  const added = value ? `${text}\n` : text;
+  input.value = added + value;
+  input.setSelectionRange(added.length + selectionStart, added.length + selectionEnd);
   resizeInput();
+}
+
+// Moves sent text out of the composer, so the next draft is never mistaken for it.
+function takeDraft(submission) {
+  if (submission.preserveDraft || input.value !== submission.draft) {
+    submission.draft = "";
+    return;
+  }
+  input.value = "";
+  resizeInput();
+}
+
+// Returns the text of a submission the server refused or never answered.
+function restoreDraft(submission) {
+  if (submission?.draft && !submission.answered) prependDraft(submission.draft);
 }
 
 function beginServerTurn(turn) {
@@ -1214,6 +1230,7 @@ function submitUserMessage(message, {
     finishSubmission(messageId);
     return false;
   }
+  takeDraft(submission);
   return true;
 }
 
@@ -1386,15 +1403,12 @@ function handleSocketEvent(data) {
       if (pendingSubmission.showInConversation) {
         appendMessage("user", "You", pendingSubmission.message);
         scrollToLatest();
-        clearSentDraft(pendingSubmission);
       }
     }
     return;
   }
 
   if (data.type === "user.message.queued") {
-    const queued = [unansweredSubmission, pendingSubmission].find((submission) => submission?.id === payload.message_id);
-    if (queued) clearSentDraft(queued);
     finishSubmission(payload.message_id);
     return;
   }
@@ -1424,8 +1438,7 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "agent.turn") {
-    // A message sent at the same moment is answered under its own id, and its
-    // text stays in the composer until then.
+    // A message sent at the same moment is answered under its own id.
     beginServerTurn({ id: payload.message_id, showInConversation: false, canStop: true });
     const agents = payload.agents || [];
     appendActivity(agents.length === 1 ? "Agent finished" : "Agents finished", false, `Continuing with the report from ${agents.join(", ")}.`);
@@ -1436,6 +1449,7 @@ function handleSocketEvent(data) {
   if (data.type === "user.message.rejected") {
     const rejected = unansweredSubmission?.id === payload.message_id ? unansweredSubmission : pendingSubmission;
     if (!workflowUsesCompliancePanel(rejected)) appendActivity("Message rejected", true, payload.detail || "Unknown message error");
+    if (rejected?.id === payload.message_id) restoreDraft(rejected);
     finishSubmission(payload.message_id);
     return;
   }
@@ -1676,6 +1690,7 @@ function connectSocket() {
     inventoryPanel.compliance.disconnected();
     elicitationPanel.expire();
     expireApprovals();
+    restoreDraft(unansweredSubmission || pendingSubmission);
     pendingSubmission = null;
     unansweredSubmission = null;
     activeTool = null;

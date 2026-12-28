@@ -114,6 +114,10 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             await read_compliance_details(self.session, pending, self._review_evidence)
 
     async def disconnect(self, close_code: int) -> None:
+        if self.session is not None:
+            # Before the first await, during which a running turn could read what
+            # is queued, or end and start the next turn on it.
+            self.session.discard_queue()
         project_tasks = tuple(self._project_tasks)
         for task in project_tasks:
             task.cancel()

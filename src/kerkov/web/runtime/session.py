@@ -428,7 +428,7 @@ class WebKerkovSession:
             },
         )
 
-    def _discard_queue(self) -> None:
+    def discard_queue(self) -> None:
         self.message_queue.discard({entry.id for entry in self.message_queue.entries})
 
     def claim_agent_reports(self) -> list[str]:
@@ -960,7 +960,7 @@ class WebKerkovSession:
         """
         warning = None
         if unsent is None:
-            self._discard_queue()
+            self.discard_queue()
         else:
             self.message_queue.discard(unsent)
         old_kb = self.knowledge_base
@@ -1001,7 +1001,7 @@ class WebKerkovSession:
 
     def close(self) -> None:
         self._closed = True
-        self._discard_queue()
+        self.discard_queue()
         if self._update_check is not None:
             self._update_check.cancel()
         self.lab_controls.cancel()

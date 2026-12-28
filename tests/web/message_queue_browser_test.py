@@ -238,6 +238,69 @@ def test_editing_returns_the_message_before_the_draft(dashboard: Page) -> None:
     expect(_composer(page)).to_be_focused()
 
 
+def _send_unanswered(page: Page, message: str) -> str:
+    _composer(page).fill(message)
+    _composer(page).press("Enter")
+    request = last_request(page, "user.message")
+    assert request["message"] == message
+    return request["message_id"]
+
+
+def test_a_late_acknowledgement_leaves_the_next_draft_alone(dashboard: Page) -> None:
+    page = dashboard
+    _start(page)
+    message_id = _send_unanswered(page, "one")
+    _composer(page).press("ControlOrMeta+a")
+    _composer(page).press_sequentially("one more thing")
+    emit(page, "queue.updated", _entries("one"))
+    emit(page, "user.message.queued", {"message_id": message_id, "entry_id": "id-one"})
+    expect(_composer(page)).to_have_value("one more thing")
+
+
+def test_an_edit_answered_first_does_not_bring_back_the_sent_text(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    _start(page)
+    emit(page, "queue.updated", _entries("old"))
+    _action(page, "Edit", "old").click()
+    message_id = _send_unanswered(page, "new")
+    emit(page, "queue.updated", _entries())
+    emit(page, "queue.edited", {"entry_id": "id-old", "message": "old"})
+    emit(page, "queue.updated", _entries("new"))
+    emit(page, "user.message.queued", {"message_id": message_id, "entry_id": "id-new"})
+    expect(_composer(page)).to_have_value("old")
+
+
+@pytest.mark.parametrize("busy", [True, False])
+@pytest.mark.parametrize("draft", ["", "next"])
+def test_a_refused_message_returns_ahead_of_the_next_draft(
+    dashboard: Page, busy: bool, draft: str
+) -> None:
+    page = dashboard
+    if busy:
+        _start(page)
+    message_id = _send_unanswered(page, "refused")
+    expect(_composer(page)).to_have_value("")
+    _composer(page).press_sequentially(draft)
+    emit(
+        page,
+        "user.message.rejected",
+        {"message_id": message_id, "detail": "The queue is full."},
+    )
+    expect(_composer(page)).to_have_value(f"refused\n{draft}" if draft else "refused")
+    _composer(page).press_sequentially("!")
+    expect(_composer(page)).to_have_value(f"refused\n{draft}!" if draft else "refused!")
+
+
+def test_a_disconnect_returns_only_the_unanswered_message(dashboard: Page) -> None:
+    page = dashboard
+    _start(page, "answered")
+    _send_unanswered(page, "unanswered")
+    page.evaluate("window.testSocket.close()")
+    expect(_composer(page)).to_have_value("unanswered")
+
+
 def test_an_action_on_a_sent_message_is_reported(dashboard: Page) -> None:
     page = dashboard
     _start(page)

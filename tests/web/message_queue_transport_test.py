@@ -18,6 +18,7 @@ from kerkov.models.basic_models import LLMResponse, ToolCall
 from kerkov.providers.base_provider import ProviderAPIError
 from kerkov.tools.base_tool import ToolResult
 from kerkov.web.console.consumers import MAX_QUEUED_MESSAGES
+from kerkov.web.runtime.lab_catalogs import LabCatalogs
 from tests.web.agent_panel_test import _report, _spawn
 from tests.web.inventory_transport_test import _communicator, _until, runtime
 from tests.web.stop_transport_test import _consumer
@@ -553,3 +554,39 @@ async def test_disconnecting_discards_the_queue(runtime):
     assert console.queued == []
     assert console.said == ["go"]
     assert len(model.requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ends_with", ["reply", "tool call"])
+async def test_a_slow_disconnect_sends_nothing_that_was_queued(
+    runtime, monkeypatch, ends_with
+):
+    cleaning, cleaned = asyncio.Event(), asyncio.Event()
+
+    async def close(_catalogs) -> None:
+        cleaning.set()
+        await cleaned.wait()
+
+    monkeypatch.setattr(LabCatalogs, "close", close)
+    monkeypatch.setattr(LabCatalogs, "request", lambda _catalogs, _content: None)
+    model = _Model("wait", "First.", "Unwanted.")
+    if ends_with == "tool call":
+        model = _Model(_calls(), "First.", "Unwanted.")
+    console = await _connect(runtime, model)
+    tool = _add_tool(console.web)
+    await console.communicator.send_json_to({"type": "vulnhub.search"})
+    await console.send("go")
+    await _wait(model.waiting if ends_with == "reply" else tool.started)
+    await console.queue("never")
+
+    disconnect = asyncio.create_task(console.communicator.disconnect())
+    await _wait(cleaning)
+    # The turn finishes while cleanup is still waiting.
+    model.release.set()
+    tool.release.set()
+    await console.settle()
+    cleaned.set()
+    await disconnect
+
+    assert console.said == ["go"]
+    assert len(model.requests) == (1 if ends_with == "reply" else 2)

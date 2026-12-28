@@ -356,6 +356,9 @@ class _FakeConsumerSession:
     ) -> bool:
         return False
 
+    def discard_queue(self) -> None:
+        self.message_queue.discard({e.id for e in self.message_queue.entries})
+
     def close(self) -> None:
         pass
 
