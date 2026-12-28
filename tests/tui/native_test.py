@@ -10,8 +10,10 @@ from unittest.mock import MagicMock, patch
 
 from textual.widgets import OptionList
 
+from kerkov.core.config_manager import USER_SETTINGS_FILE_ENV_VAR
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.models.basic_models import LLMResponse, Message
+from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers.openai_compatible import OpenAICompatibleProvider
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.dialogs import SelectDialog, SelectOption, TextPromptDialog
@@ -146,6 +148,36 @@ class PickerTest(unittest.TestCase):
             self.assertEqual(app.active_prompt.text, "")
 
         _run(body)
+
+    def test_effort_opens_a_picker_on_the_current_level(self) -> None:
+        async def body(
+            app: KerkovTui, host: TuiHost, pilot: Any, engagement_id: None
+        ) -> None:
+            await _wait_idle(app, pilot)
+            efforts = host.reasoning_effort_manager
+            efforts.set(ReasoningEffort.MEDIUM)
+            for keys, level in (
+                (("down", "enter"), ReasoningEffort.HIGH),
+                (("up", "up", "escape"), ReasoningEffort.HIGH),
+                (("up", "up", "enter"), ReasoningEffort.LOW),
+            ):
+                app.active_prompt.text = "/effort"
+                await pilot.press("enter")
+                await _wait_for_screen(app, pilot, SelectDialog)
+                options = app.screen.query_one(OptionList)
+                self.assertEqual(options.option_count, len(ReasoningEffort))
+                await pilot.press(*keys)
+                await _wait_idle(app, pilot)
+                self.assertIs(efforts.current, level)
+                self.assertEqual(app.status.reasoning_effort, level.value)
+                titles = [t for t in _notice_texts(app) if "Reasoning effort:" in t]
+                self.assertTrue(titles[-1].endswith(f"Reasoning effort: {level.value}"))
+
+        with TemporaryDirectory() as tmp:
+            settings = Path(tmp) / "settings.json"
+            with patch.dict("os.environ", {USER_SETTINGS_FILE_ENV_VAR: str(settings)}):
+                _run(body)
+            self.assertIn('"low"', settings.read_text(encoding="utf-8"))
 
     async def _pick_only_match(
         self, app: KerkovTui, pilot: Any, command: str, query: str
