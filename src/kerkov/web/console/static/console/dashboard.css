@@ -913,6 +913,74 @@ p.command-reply-body {
   color: var(--muted);
 }
 
+.message-queue {
+  flex-shrink: 0;
+  width: min(100%, 944px);
+  margin-inline: auto;
+  padding: 0 var(--gutter) 10px;
+}
+
+.message-queue-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 0 3px 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.message-queue[data-held="true"] #message-queue-status { color: var(--warning); }
+
+#message-queue-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  max-height: 156px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+#message-queue-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 5px 6px 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-soft);
+}
+
+.message-queue-text {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-queue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.message-queue-actions button {
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.message-queue-actions button:hover:not(:disabled) { background: var(--panel); }
+.message-queue-actions button:disabled { opacity: .5; }
+
 .composer {
   flex-shrink: 0;
   width: min(100%, 944px);
@@ -1737,6 +1805,8 @@ p.command-reply-body {
   .shortcut-arrow, .composer-footer > span:first-child { display: none; }
   .message-stream { padding: 20px 12px; }
   .composer { padding: 0 14px 16px; }
+  .message-queue { padding-inline: 14px; }
+  .message-queue-actions button { min-height: 40px; }
   .approval-tray { padding-inline: 14px; }
 }
 

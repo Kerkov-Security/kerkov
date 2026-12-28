@@ -24,6 +24,7 @@ from django.conf import settings
 from django.contrib.staticfiles import finders
 from django.test import Client
 
+from kerkov.core.session.message_queue import MessageQueue
 from kerkov.web import manage
 from kerkov.web.project.asgi import application
 
@@ -331,6 +332,7 @@ class _FakeConsumerSession:
     def __init__(self, bus: Any) -> None:
         self.bus = bus
         self.providers = SimpleNamespace(switching=False)
+        self.message_queue = MessageQueue()
         type(self).constructor_thread_id = threading.get_ident()
 
     async def initialize(self) -> None:

@@ -42,7 +42,8 @@
     <link rel="stylesheet" href="{% static 'console/mcp.css' %}?v=2">
     <script src="{% static 'console/mcp.js' %}?v=4" defer></script>
     <script src="{% static 'console/elicitation.js' %}?v=1" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=52" defer></script>
+    <script src="{% static 'console/queue.js' %}?v=1" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=53" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -497,6 +498,10 @@
                     <div class="approval-list" id="approval-list"></div>
                   </section>
                 </div>
+                <section class="message-queue" id="message-queue" aria-label="Queued messages" hidden>
+                  <p class="message-queue-heading"><span id="message-queue-status" role="status"></span> <span id="message-queue-effect"></span></p>
+                  <ol id="message-queue-list"></ol>
+                </section>
                 <form class="composer" id="composer">
                   <div class="composer-field">
                     <label class="sr-only" for="message-input">Message</label>
@@ -520,7 +525,7 @@
                       </button>
                     </div>
                   </div>
-                  <div class="composer-footer" id="composer-hint"><span id="composer-start-hint">Give your target and scope to get started.</span><span><kbd>Enter</kbd> to send <i>·</i> <kbd>Shift + Enter</kbd> for a new line</span></div>
+                  <div class="composer-footer" id="composer-hint"><span id="composer-start-hint">Give your target and scope to get started.</span><span><kbd>Enter</kbd> to <span id="composer-send-verb">send</span> <i>·</i> <kbd>Shift + Enter</kbd> for a new line</span></div>
                 </form>
               </section>
 

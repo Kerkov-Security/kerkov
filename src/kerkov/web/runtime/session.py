@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Callable, Collection, Optional, Sequence
 
 from pydantic import ValidationError
 
@@ -61,6 +61,7 @@ from kerkov.core.session.autonomy_presets import (
     preset_for,
 )
 from kerkov.core.session.continuation_command import run_continuation_command
+from kerkov.core.session.message_queue import MessageQueue
 from kerkov.core.session.modes import Mode, ModeType
 from kerkov.core.session.system_prompt import (
     build_system_prompt,
@@ -139,6 +140,7 @@ logger = get_logger("WebSession")
 
 # Waits minutes for the operator, so Stop must be able to end it.
 STOPPABLE_COMMAND = "browser_connect"
+QUEUE_PREVIEW_CHARS = 300
 
 
 def web_command(message: str) -> str | None:
@@ -208,6 +210,7 @@ class WebKerkovSession:
         # Set by the transport, which owns turn admission.
         self.on_agent_report: Optional[Callable[[], None]] = None
         self._woken_agents: set[str] = set()
+        self.message_queue = MessageQueue(self._on_queue_changed)
 
         # Shared manager assembly — identical to the CLI's (see
         # core.session.build_session_state). Keep the existing attribute names.
@@ -409,6 +412,25 @@ class WebKerkovSession:
         self._agent_snapshots[agent.id] = snapshot
         self.bus.emit("agent.updated", {"agent": snapshot})
 
+    def _on_queue_changed(self) -> None:
+        self.bus.emit(
+            "queue.updated",
+            {
+                "held": self.message_queue.held,
+                "entries": [
+                    {
+                        "id": entry.id,
+                        "preview": entry.text[:QUEUE_PREVIEW_CHARS],
+                        "command": entry.is_command,
+                    }
+                    for entry in self.message_queue.entries
+                ],
+            },
+        )
+
+    def _discard_queue(self) -> None:
+        self.message_queue.discard({entry.id for entry in self.message_queue.entries})
+
     def claim_agent_reports(self) -> list[str]:
         """Names of finished agents worth starting a turn for, each only once.
 
@@ -434,16 +456,18 @@ class WebKerkovSession:
                 if self.agent_supervisor.undelivered(include_stopped=False):
                     await self._run_engine_turn(None, interrupt)
             except InterruptedByUser:
-                self.bus.emit("log.info", {"message": "Run stopped by user"})
+                self._report_stop(self.bus, interrupt)
             except (
                 ContextOverflowError,
                 IncompleteStreamError,
                 ProviderAPIError,
             ) as exc:
+                self.message_queue.hold()
                 logger.warning(f"Provider failure in agent report turn: {exc}")
                 detail = describe_provider_failure(exc, quote_provider=False)
                 self.bus.emit("provider.error", {"detail": detail})
             except Exception as exc:
+                self.message_queue.hold()
                 logger.exception(f"Agent report turn failed: {exc}")
                 self.bus.emit(
                     "error",
@@ -452,6 +476,12 @@ class WebKerkovSession:
                         "Check the server logs for details."
                     },
                 )
+
+    @staticmethod
+    def _report_stop(bus: WebEventBus, interrupt: EventInterrupt) -> None:
+        """Send now ends a turn the same way, but the operator did not stop it."""
+        if interrupt.interrupt_requested.is_set():
+            bus.emit("log.info", {"message": "Run stopped by user"})
 
     async def _reset_agents(self) -> None:
         """Settle the old engagement before exposing a fresh agent list."""
@@ -615,8 +645,14 @@ class WebKerkovSession:
         workflow_id: Optional[str] = None,
         workflow_request: Optional[dict[str, Any]] = None,
         message_id: Optional[str] = None,
+        queued: bool = False,
+        leaves_behind: Collection[str] = (),
     ) -> None:
-        """Handle one browser-submitted message."""
+        """Handle one browser-submitted message.
+
+        `queued` marks one taken off the queue, which must not be refused.
+        `leaves_behind` names the queued entries a direct `/clear` drops.
+        """
 
         message = raw_message.strip()
         event_bus: WebEventBus = self.bus
@@ -628,7 +664,7 @@ class WebKerkovSession:
             self.bus.emit("error", {"detail": "Message cannot be empty."})
             return
 
-        if self._lock.locked():
+        if self._lock.locked() and not queued:
             self.bus.emit(
                 "error",
                 {"detail": "Kerkov is already working on a message."},
@@ -645,12 +681,13 @@ class WebKerkovSession:
                     expanded = await run_cancellable(
                         expand_prompt_command(self, message),
                         active_interrupt.interrupt_requested,
+                        self.message_queue.send_now_requested,
                     )
                     if expanded is None:
                         return
                     message = expanded
                 elif workflow_id is None and await self._handle_web_command(
-                    message, event_bus, active_interrupt
+                    message, event_bus, active_interrupt, leaves_behind
                 ):
                     return
                 overlay: list[str] = []
@@ -690,12 +727,13 @@ class WebKerkovSession:
                     tool_groups=COMPLIANCE_WORKFLOW.tool_groups if run else (),
                 )
             except InterruptedByUser:
-                event_bus.emit("log.info", {"message": "Run stopped by user"})
+                self._report_stop(event_bus, active_interrupt)
             except (
                 ContextOverflowError,
                 IncompleteStreamError,
                 ProviderAPIError,
             ) as exc:
+                self.message_queue.hold()
                 logger.warning(f"Provider failure in web turn: {exc}")
                 # The provider's own text can echo request content, so the
                 # browser gets Kerkov's description and the log keeps the rest.
@@ -705,6 +743,7 @@ class WebKerkovSession:
                     run.record["detail"] = detail
                 event_bus.emit("provider.error", {"detail": detail})
             except Exception as exc:
+                self.message_queue.hold()
                 if run is not None:
                     run.failed = True
                     run.record["detail"] = (
@@ -911,12 +950,19 @@ class WebKerkovSession:
     async def handle_agent_message(self, content: dict[str, Any]) -> None:
         await self.agents.handle(content)
 
-    async def _retire_engagement(self) -> Optional[str]:
+    async def _retire_engagement(
+        self, unsent: Optional[Collection[str]] = None
+    ) -> Optional[str]:
         """Hide the old inventory immediately, then settle its users and close it.
 
-        Returns a warning to show once the caller has finished its reset.
+        Drops the `unsent` queued messages, or all of them if not given. Returns
+        a warning to show once the caller has finished its reset.
         """
         warning = None
+        if unsent is None:
+            self._discard_queue()
+        else:
+            self.message_queue.discard(unsent)
         old_kb = self.knowledge_base
         self.knowledge_base = None
         self.findings_ledger = None
@@ -955,6 +1001,7 @@ class WebKerkovSession:
 
     def close(self) -> None:
         self._closed = True
+        self._discard_queue()
         if self._update_check is not None:
             self._update_check.cancel()
         self.lab_controls.cancel()
@@ -992,10 +1039,11 @@ class WebKerkovSession:
         message: str,
         bus: WebEventBus,
         interrupt: Optional[EventInterrupt] = None,
+        leaves_behind: Optional[Collection[str]] = None,
     ) -> bool:
         command = web_command(message)
         if command == "clear":
-            warning = await self._retire_engagement()
+            warning = await self._retire_engagement(leaves_behind)
             self.approval_strategy.clear_session_rules()
             self.conversation_history = []
             self.token_tracker.reset()
@@ -1117,6 +1165,9 @@ class WebKerkovSession:
             return True
 
         if command == "unsupported":
+            if parse(message).intent is Intent.RESUME:
+                # What follows was written for a conversation that did not open.
+                self.message_queue.hold()
             detail = unsupported_command_detail(message, self.mode_manager)
             bus.emit("command.unsupported", {"detail": detail})
             return True
@@ -1276,7 +1327,10 @@ class WebKerkovSession:
         transient_prompts: Sequence[str] = (),
         tool_groups: Sequence[str] = (),
     ) -> None:
+        # A workflow runs to its end before anything queued is read.
+        queue = self.message_queue if workflow_bus is None else None
         if not self.provider:
+            self.message_queue.hold()
             (workflow_bus or self.bus).emit(
                 "provider.error",
                 {
@@ -1307,7 +1361,9 @@ class WebKerkovSession:
         if interrupt.interrupt_requested.is_set():
             return
         await run_cancellable(
-            self._ensure_compactor(interrupt), interrupt.interrupt_requested
+            self._ensure_compactor(interrupt),
+            interrupt.interrupt_requested,
+            *([queue.send_now_requested] if queue is not None else []),
         )
 
         token = (
@@ -1340,6 +1396,7 @@ class WebKerkovSession:
                 ],
                 compaction_warning_shown=self.compaction_warning_shown,
                 context_only=workflow_bus is not None,
+                message_queue=queue,
             )
             self.output.feedback_turn_id = prompt.turn_id if prompt else None
             with answered_by(self.elicitations):

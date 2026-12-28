@@ -41,6 +41,17 @@ const commandSuggestions = new CommandSuggestions({
   input,
   anchor: document.querySelector(".composer-field"),
 });
+const queuePanel = new QueuePanel({
+  send: sendSocketEvent,
+  input,
+  edit: (message) => {
+    input.value = input.value ? `${message}\n${input.value}` : message;
+    resizeInput();
+    input.focus();
+    input.setSelectionRange(message.length, message.length);
+  },
+  notice: (title, detail) => appendActivity(title, true, detail),
+});
 const effortSelect = document.querySelector("#effort-select");
 const composerStartHint = document.querySelector("#composer-start-hint");
 // A resumed conversation may render no user message: history is paged and
@@ -64,9 +75,11 @@ let reasoningEffort = effortSelect.value;
 // reverting a pending change still reaches the server.
 let requestedApprovalMode = null;
 let pendingSubmission = null;
-// Sent just before the server started its own turn. The server may still accept
-// it if that turn ends first, so it waits here for its answer.
+// Sent while a turn runs. The server queues it, or accepts it if that turn ends
+// first, so it waits here for its answer.
 let unansweredSubmission = null;
+// The tool call the running turn is on, which send now would stop.
+let activeTool = null;
 let assistantStream = null;
 // The engagement's active engagement-scoped workflow ("ctf" or null).
 let activeWorkflow = null;
@@ -383,6 +396,13 @@ function appendMessage(kind, label, text, html) {
   article.append(heading, messageBody(text, html));
   stream.append(article);
   return article;
+}
+
+function appendQueuedMessage(message) {
+  // Read before the row is added; the reader may have scrolled up meanwhile.
+  const follow = isFollowingLatest();
+  appendMessage("user", "You", message);
+  if (follow) scrollToLatest();
 }
 
 // The answer to a typed command: in the conversation, but not the model's voice
@@ -707,6 +727,7 @@ function workflowUsesCompliancePanel(submission = pendingSubmission) {
 }
 
 function syncApprovalTray() {
+  syncQueuePanel();
   const workflow = workflowUsesCompliancePanel();
   const host = document.querySelector(workflow ? "#compliance-approval-host" : "#conversation-approval-host");
   if (approvalTray.parentElement !== host) host.append(approvalTray);
@@ -859,9 +880,14 @@ function syncControls() {
   networkMap.setState({ connected, canWrite: inventoryPanel.canWrite() });
   scriptsPanel.setState({ connected });
   browserPanel.setState({ connected });
-  const canInteract = connected && !engagementPanel.switching && !busy && !inventoryPanel.saving && !providerPanel.switching && !providerPanel.saving;
-  input.disabled = !canInteract;
-  sendButton.disabled = !canInteract;
+  const canCompose = connected && !engagementPanel.switching && !inventoryPanel.saving && !providerPanel.switching && !providerPanel.saving;
+  const canInteract = canCompose && !busy;
+  input.disabled = !canCompose;
+  sendButton.disabled = !canCompose || awaitingAnswer();
+  const sendLabel = busy ? "Queue message" : "Send message";
+  sendButton.title = sendLabel;
+  sendButton.setAttribute("aria-label", sendLabel);
+  document.querySelector("#composer-send-verb").textContent = busy ? "queue" : "send";
   const canStop = connected && busy && pendingSubmission && pendingSubmission.canStop;
   const stopping = Boolean(pendingSubmission && pendingSubmission.stopping);
   stopButton.hidden = !canStop;
@@ -1053,9 +1079,49 @@ function restoreSubmissionFocus(target) {
   });
 }
 
+// Whether the server has yet to say what it did with the last submission.
+function awaitingAnswer() {
+  return Boolean(unansweredSubmission || (pendingSubmission && !pendingSubmission.answered));
+}
+
+function syncQueuePanel() {
+  queuePanel.setState({
+    connected: socketIsOpen() && sessionReady,
+    canSendNow: !pendingSubmission?.workflow,
+    effect: sendNowEffect(),
+  });
+}
+
+function sendNowEffect() {
+  if (!busy || pendingSubmission?.stopping) return "";
+  if (pendingSubmission?.workflow) return "Sent when the compliance run ends.";
+  if (pendingSubmission?.typedCommand) return "Send now waits for the command to end.";
+  if (!activeTool) return "Send now stops the reply.";
+  return `Send now ${approvalList.querySelector("[data-approval-id]") ? "withdraws" : "stops"} ${activeTool}.`;
+}
+
+function setActiveTool(name) {
+  activeTool = name;
+  syncQueuePanel();
+}
+
+// Keeps what was typed after sending, while the server was answering.
+function clearSentDraft(submission) {
+  if (submission.preserveDraft || !input.value.startsWith(submission.draft)) return;
+  input.value = input.value.slice(submission.draft.length);
+  resizeInput();
+}
+
+function beginServerTurn(turn) {
+  if (pendingSubmission) unansweredSubmission = pendingSubmission;
+  pendingSubmission = { answered: true, stopping: false, focusTarget: document.activeElement, ...turn };
+  busy = true;
+}
+
 function finishSubmission(messageId) {
   if (unansweredSubmission?.id === messageId) {
     unansweredSubmission = null;
+    syncControls();
     return false;
   }
   if (pendingSubmission && pendingSubmission.id !== messageId) {
@@ -1098,9 +1164,10 @@ function renderCommandHelp() {
 function submitUserMessage(message, {
   showInConversation = true, preserveDraft = false, preserveWelcome = false,
   workflow = false, workflowRequest = null, projectRequest = null, conversationWorkflow = false,
+  canQueue = false,
 } = {}) {
   const normalized = message.trim();
-  if (!normalized || busy || engagementPanel.switching || inventoryPanel.saving || providerPanel.switching || providerPanel.saving || !sessionReady || !socketIsOpen()) {
+  if (!normalized || (busy && !canQueue) || awaitingAnswer() || engagementPanel.switching || inventoryPanel.saving || providerPanel.switching || providerPanel.saving || !sessionReady || !socketIsOpen()) {
     return false;
   }
 
@@ -1112,9 +1179,11 @@ function submitUserMessage(message, {
   }
 
   const messageId = createMessageId();
-  pendingSubmission = {
+  const submission = {
     id: messageId,
     message: normalized,
+    draft: message,
+    answered: false,
     showInConversation,
     preserveDraft,
     preserveWelcome,
@@ -1124,6 +1193,11 @@ function submitUserMessage(message, {
     stopping: false,
     focusTarget: document.activeElement,
   };
+  if (busy) {
+    unansweredSubmission = submission;
+  } else {
+    pendingSubmission = submission;
+  }
   busy = true;
   syncControls();
   commandSuggestions.close();
@@ -1303,6 +1377,7 @@ function handleSocketEvent(data) {
 
   if (data.type === "user.message.accepted") {
     if (pendingSubmission && pendingSubmission.id === payload.message_id) {
+      pendingSubmission.answered = true;
       pendingSubmission.canStop = payload.stoppable === true;
       // Every unstoppable message is a local command; `/browser local` is one that
       // Stop can end. A workflow is never one.
@@ -1311,27 +1386,47 @@ function handleSocketEvent(data) {
       if (pendingSubmission.showInConversation) {
         appendMessage("user", "You", pendingSubmission.message);
         scrollToLatest();
-        if (!pendingSubmission.preserveDraft) {
-          input.value = "";
-          resizeInput();
-        }
+        clearSentDraft(pendingSubmission);
       }
     }
     return;
   }
 
-  if (data.type === "agent.turn") {
-    // The server started this turn. A message sent at the same moment is answered
-    // under its own id, and its text stays in the composer until then.
-    unansweredSubmission = pendingSubmission;
-    pendingSubmission = {
+  if (data.type === "user.message.queued") {
+    const queued = [unansweredSubmission, pendingSubmission].find((submission) => submission?.id === payload.message_id);
+    if (queued) clearSentDraft(queued);
+    finishSubmission(payload.message_id);
+    return;
+  }
+
+  if (data.type.startsWith("queue.") && data.type !== "queue.turn") {
+    queuePanel.handleEvent(data.type, payload);
+    return;
+  }
+
+  if (data.type === "queue.turn") {
+    beginServerTurn({
       id: payload.message_id,
-      showInConversation: false,
-      canStop: true,
-      stopping: false,
-      focusTarget: document.activeElement,
-    };
-    busy = true;
+      message: payload.message,
+      showInConversation: true,
+      canStop: payload.stoppable === true,
+      typedCommand: payload.typed_command === true,
+    });
+    appendQueuedMessage(payload.message);
+    syncControls();
+    return;
+  }
+
+  if (data.type === "user.message.delivered") {
+    finishAssistantStream();
+    appendQueuedMessage(payload.message);
+    return;
+  }
+
+  if (data.type === "agent.turn") {
+    // A message sent at the same moment is answered under its own id, and its
+    // text stays in the composer until then.
+    beginServerTurn({ id: payload.message_id, showInConversation: false, canStop: true });
     const agents = payload.agents || [];
     appendActivity(agents.length === 1 ? "Agent finished" : "Agents finished", false, `Continuing with the report from ${agents.join(", ")}.`);
     syncControls();
@@ -1388,11 +1483,14 @@ function handleSocketEvent(data) {
 
   if (data.type === "turn.end") {
     finishAssistantStream();
+    setActiveTool(null);
     engineState.textContent = pendingSubmission && pendingSubmission.stopping ? "Stopping…" : idleEngineState;
     return;
   }
 
   if (data.type === "status.start") {
+    // A denied call has no result event; the next request starts instead.
+    if (activeTool && !(payload.label || "").startsWith(`Running ${activeTool}`)) setActiveTool(null);
     engineState.textContent = pendingSubmission && pendingSubmission.stopping ? "Stopping…" : payload.label || "Working";
     return;
   }
@@ -1408,6 +1506,7 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "tool.pending_approval") {
+    setActiveTool(payload.name);
     appendActivity(`Tool awaiting approval: ${payload.name}`, false);
     return;
   }
@@ -1444,6 +1543,7 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "tool.result") {
+    setActiveTool(null);
     appendToolActivity(data.type, payload);
     inventoryPanel.refresh();
     return;
@@ -1578,6 +1678,8 @@ function connectSocket() {
     expireApprovals();
     pendingSubmission = null;
     unansweredSubmission = null;
+    activeTool = null;
+    queuePanel.disconnected();
     requestedApprovalMode = null;
     setSocketState("Offline", "offline");
     appendActivity("WebSocket disconnected", true);
@@ -1602,7 +1704,7 @@ function connectSocket() {
 
 composer.addEventListener("submit", (event) => {
   event.preventDefault();
-  submitUserMessage(input.value);
+  submitUserMessage(input.value, { canQueue: true });
 });
 
 stopButton.addEventListener("click", stopSubmission);

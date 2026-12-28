@@ -10,6 +10,7 @@ from typing import Any, ContextManager, Optional
 
 from kerkov.context.token_tracker import TokenSnapshot
 from kerkov.core.conversation_engine import OutputSink, cache_miss_message
+from kerkov.core.session.message_queue import QueuedMessage
 from kerkov.models.basic_models import TokenUsage
 from kerkov.tools.base_tool import ToolResult
 from kerkov.web.runtime.events import WebEventBus
@@ -89,6 +90,13 @@ class WebOutputSink(OutputSink):
     def iteration_start(self, n: int) -> None:
         if n > 1:
             self.feedback_turn_id = None
+
+    def operator_message(self, entry: QueuedMessage) -> None:
+        # The reply now answers more than the message a rating would name.
+        self.feedback_turn_id = None
+        self._bus.emit(
+            "user.message.delivered", {"entry_id": entry.id, "message": entry.text}
+        )
 
     def start_turn(self) -> None:
         self._turn_started_at = time.monotonic()

@@ -26,7 +26,11 @@ from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.htb import handle_htb_message
 from kerkov.web.runtime.lab_catalogs import LAB_CATALOG_REQUESTS, LabCatalogs
 from kerkov.web.runtime.lab_controls import LAB_REQUESTS
-from kerkov.web.runtime.mcp import MCP_REQUESTS, handle_mcp_message
+from kerkov.web.runtime.mcp import (
+    MCP_REQUESTS,
+    handle_mcp_message,
+    is_prompt_command,
+)
 from kerkov.web.runtime.projects import read_projects
 from kerkov.web.runtime.providers import REQUEST_ID_PATTERN, ProviderSelectionError
 from kerkov.web.runtime.session import (
@@ -40,6 +44,7 @@ MAX_USER_NOTE_CHARS = 2_000
 MAX_MESSAGE_ID_CHARS = 128
 MAX_PROVIDER_REQUESTS = 4
 MAX_AGENT_REQUESTS = 8
+MAX_QUEUED_MESSAGES = 20
 PROVIDER_MUTATIONS = {
     "provider.switch",
     "provider.configure",
@@ -52,6 +57,7 @@ PROVIDER_REQUESTS = PROVIDER_MUTATIONS | {
     "provider.settings",
     "provider.test",
 }
+QUEUE_ACTIONS = {"top", "send_now", "edit", "remove"}
 APPROVAL_DECISIONS = {
     "approve",
     "approve_once",
@@ -71,6 +77,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         self._message_task: Optional[asyncio.Task[None]] = None
         self._active_message_id: Optional[str] = None
         self._message_interrupt: Optional[EventInterrupt] = None
+        self._workflow_running = False
         # After Stop, finished agents wait for the operator's next message.
         self._reports_paused = False
         self._provider_tasks: set[asyncio.Task[None]] = set()
@@ -94,7 +101,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         ensure_subprocess_support(asyncio.get_running_loop())
         self.bus = WebEventBus()
         self.session = await asyncio.to_thread(WebKerkovSession, self.bus)
-        self.session.on_agent_report = self._continue_with_agent_reports
+        self.session.on_agent_report = self._start_next_turn
         self._drain_task = asyncio.create_task(self._drain_events())
         await self.session.initialize()
 
@@ -225,6 +232,10 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             self._stop_message(content)
             return
 
+        if event_type == "queue.action":
+            self._change_queue(content)
+            return
+
         if event_type in ("browser.preview", "browser.action"):
             if self._engagement_mutation_pending():
                 self.session.browser.reject(content, "Wait for the engagement to open.")
@@ -265,7 +276,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             task.add_done_callback(self._engagement_tasks.discard)
             if event_type in {"engagement.resume", "engagement.new"}:
                 self._engagement_mutation_task = task
-                task.add_done_callback(self._continue_with_agent_reports)
+                task.add_done_callback(self._start_next_turn)
             return
 
         if isinstance(event_type, str) and event_type in AGENT_REQUESTS:
@@ -320,7 +331,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             task.add_done_callback(self._provider_tasks.discard)
             if event_type in PROVIDER_MUTATIONS:
                 self._provider_mutation_task = task
-                task.add_done_callback(self._continue_with_agent_reports)
+                task.add_done_callback(self._start_next_turn)
             return
 
         if event_type in (
@@ -546,59 +557,155 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                 "This engagement changed. Refresh and retry.", message_id
             )
             return
-        if self._message_task is not None and not self._message_task.done():
+        running = self._turn_running()
+        if running and workflow:
             self._reject_message("Kerkov is already working on a message.", message_id)
             return
-        if self._engagement_mutation_pending():
+        if not running and self._engagement_mutation_pending():
             self._reject_message("Wait for the engagement to open.", message_id)
             return
-        if self._provider_mutation_pending():
+        if not running and self._provider_mutation_pending():
             self._reject_message("Wait for provider changes to finish.", message_id)
             return
 
+        if workflow:
+            self._begin_message(
+                message,
+                message_id,
+                workflow=True,
+                project_preparation=project_preparation,
+                project_request=content.get("project_request"),
+                workflow_request=content.get("workflow_request"),
+            )
+            return
+        queue = self.session.message_queue
+        is_command = web_command(message) is not None or is_prompt_command(message)
+        # A command runs past a held queue: the operator may need it before
+        # sending the rest.
+        if running or queue.ready or (len(queue) and not is_command):
+            self._queue_message(message, message_id, is_command)
+        else:
+            self._begin_message(message, message_id)
+
+    def _begin_message(
+        self,
+        message: str,
+        message_id: str,
+        *,
+        queued: bool = False,
+        workflow: bool = False,
+        **request: Any,
+    ) -> None:
+        assert self.bus is not None and self.session is not None
         # Reserve the interrupt before scheduling work: a Stop arriving before
         # the message coroutine starts must still belong to this exact turn.
         interrupt = EventInterrupt()
         self._active_message_id = message_id
         self._reports_paused = False
+        self._workflow_running = workflow
         command = None if workflow else web_command(message)
         stoppable = command in (None, STOPPABLE_COMMAND)
         self._message_interrupt = interrupt if stoppable else None
-        self.bus.emit(
-            "user.message.accepted",
-            {
-                "message_id": message_id,
-                "stoppable": stoppable,
-                "typed_command": command is not None,
-            },
-        )
+        details = {
+            "message_id": message_id,
+            "stoppable": stoppable,
+            "typed_command": command is not None,
+        }
+        if queued:
+            request["queued"] = True
+            self.bus.emit("queue.turn", {**details, "message": message})
+        else:
+            if command == "clear" and len(self.session.message_queue):
+                entries = self.session.message_queue.entries
+                request["leaves_behind"] = frozenset(entry.id for entry in entries)
+            self.bus.emit("user.message.accepted", details)
         self._message_task = asyncio.create_task(
             self._handle_user_message(
-                message,
-                message_id,
-                interrupt,
-                workflow=workflow,
-                project_preparation=project_preparation,
-                project_request=content.get("project_request"),
-                workflow_request=content.get("workflow_request") if workflow else None,
+                message, message_id, interrupt, workflow=workflow, **request
             )
         )
-        self._message_task.add_done_callback(self._continue_with_agent_reports)
+        self._message_task.add_done_callback(self._start_next_turn)
 
-    def _continue_with_agent_reports(self, _task: Any = None) -> None:
-        """Start a turn for finished agents if nothing else is running.
+    def _queue_message(self, message: str, message_id: str, is_command: bool) -> None:
+        assert self.bus is not None and self.session is not None
+        queue = self.session.message_queue
+        if len(queue) >= MAX_QUEUED_MESSAGES:
+            self._reject_message(
+                f"The queue is full ({MAX_QUEUED_MESSAGES} messages). "
+                "Remove one, or wait for the next to be sent.",
+                message_id,
+            )
+            return
+        entry = queue.add(message, is_command=is_command)
+        self.bus.emit(
+            "user.message.queued", {"message_id": message_id, "entry_id": entry.id}
+        )
+        self._start_next_turn()
 
-        Called when an agent finishes and again when the work that kept the
-        conversation busy ends, so a report landing mid-turn is not missed.
+    def _change_queue(self, content: dict[str, Any]) -> None:
+        if self.bus is None or self.session is None:
+            return
+        queue = self.session.message_queue
+        action = content.get("action")
+        entry_id = content.get("entry_id")
+        detail = "That message was already sent."
+        if (
+            not isinstance(entry_id, str)
+            or not isinstance(action, str)
+            or action not in QUEUE_ACTIONS
+        ):
+            done, detail = False, "Invalid queue action."
+        elif action == "send_now" and self._turn_running() and self._workflow_running:
+            done = False
+            detail = (
+                "Send now is unavailable during a compliance run. "
+                "Queued messages go out when it ends."
+            )
+        elif action == "send_now":
+            done = queue.send_now(entry_id)
+        elif action == "top":
+            done = queue.move_to_top(entry_id)
+        else:
+            entry = queue.remove(entry_id)
+            done = entry is not None
+            if entry is not None and action == "edit":
+                self.bus.emit(
+                    "queue.edited", {"entry_id": entry.id, "message": entry.text}
+                )
+        if not done:
+            self.bus.emit(
+                "queue.rejected",
+                {
+                    "entry_id": entry_id if isinstance(entry_id, str) else "",
+                    "detail": detail,
+                },
+            )
+        elif action == "send_now":
+            self._start_next_turn()
+
+    def _turn_running(self) -> bool:
+        return self._message_task is not None and not self._message_task.done()
+
+    def _start_next_turn(self, _task: Any = None) -> None:
+        """Start on a queued message, else on finished agents, if nothing runs.
+
+        Called when either arrives and again when the work that kept the
+        conversation busy ends. A turn on a queued message delivers the reports
+        too, so the two never start one each.
         """
         if (
             self.bus is None
             or self.session is None
-            or self._reports_paused
-            or (self._message_task is not None and not self._message_task.done())
+            or self._turn_running()
             or self._engagement_mutation_pending()
             or self._provider_mutation_pending()
         ):
+            return
+        entry = self.session.message_queue.take_next()
+        if entry is not None:
+            self._begin_message(entry.text, entry.id, queued=True)
+            return
+        if self._reports_paused:
             return
         agents = self.session.claim_agent_reports()
         if not agents:
@@ -607,11 +714,12 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         interrupt = EventInterrupt()
         self._active_message_id = message_id
         self._message_interrupt = interrupt
+        self._workflow_running = False
         self.bus.emit("agent.turn", {"message_id": message_id, "agents": agents})
         self._message_task = asyncio.create_task(
             self._handle_agent_reports(message_id, interrupt)
         )
-        self._message_task.add_done_callback(self._continue_with_agent_reports)
+        self._message_task.add_done_callback(self._start_next_turn)
 
     async def _handle_agent_reports(
         self, message_id: str, interrupt: EventInterrupt
@@ -645,6 +753,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         else:
             if not interrupt.interrupt_requested.is_set():
                 interrupt.interrupt_requested.set()
+                self.session.message_queue.hold()
                 self.session.approvals.cancel_all(
                     reason="Run stopped by user before approval."
                 )
@@ -727,6 +836,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         project_preparation: bool = False,
         project_request: Any = None,
         workflow_request: Optional[dict[str, Any]] = None,
+        **options: Any,
     ) -> None:
         session = self.session
         bus = self.bus
@@ -738,17 +848,14 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                     project_request, message_id, interrupt
                 )
             elif workflow:
-                options = (
-                    {"workflow_request": workflow_request}
-                    if workflow_request is not None
-                    else {}
-                )
+                if workflow_request is not None:
+                    options["workflow_request"] = workflow_request
                 await session.handle_user_message(
                     message, interrupt=interrupt, workflow_id=message_id, **options
                 )
             else:
                 await session.handle_user_message(
-                    message, interrupt=interrupt, message_id=message_id
+                    message, interrupt=interrupt, message_id=message_id, **options
                 )
         finally:
             self._finish_turn(message_id, interrupt)
