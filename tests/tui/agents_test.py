@@ -7,6 +7,8 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import MagicMock
 
+from textual import events
+
 from kerkov.agents.agent_session import AgentSession, AgentState
 from kerkov.agents.models import AgentRunReport
 from kerkov.cli.input_parser import InputParser
@@ -86,6 +88,25 @@ class AgentViewTest(unittest.TestCase):
             self.assertEqual(prompt.input.selection, selection)
             await pilot.press("ctrl+z")
             self.assertEqual(prompt.text, "draft\n")
+
+        _run([], body)
+
+    def test_a_paste_goes_to_the_attached_agent_until_it_finishes(self) -> None:
+        async def body(app: KerkovTui, host: Any, pilot: Any) -> None:
+            session = _create_mock_session(host)
+            app.show_agent_view("a1")
+            await pilot.pause()
+            view = app.agent_view
+            for finished, expected in ((False, "scan 8080"), (True, "")):
+                with self.subTest(finished=finished):
+                    if finished:
+                        session.state = AgentState.DONE
+                    view.input.value = ""
+                    app.screen.set_focus(view.log_widget)
+                    app.post_message(events.Paste("scan 8080"))
+                    await pilot.pause()
+                    self.assertEqual(view.input.value, expected)
+                    self.assertEqual(app.session_view.prompt.text, "")
 
         _run([], body)
 
