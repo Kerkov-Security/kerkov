@@ -297,6 +297,9 @@ class TranscriptStore:
 
     def set_tool_state(self, row: ToolRow, state: ToolState, **changes: Any) -> None:
         row.state = state
+        if state is ToolState.RUNNING:
+            # Waiting for the operator's approval is not run time.
+            row.started_at = self._clock()
         for name, value in changes.items():
             setattr(row, name, value)
         if state.finished and row.finished_at is None:

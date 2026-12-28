@@ -3,16 +3,22 @@
 Textual has no virtualised list of mixed widgets, so the transcript mounts the
 newest `WINDOW_ROWS` rows, mounts older ones in batches when the reader
 scrolls to the top, and drops the oldest while it is following the bottom.
+
+Finished tool calls fold into groups here (see `runtime/grouping.py`). A group
+counts as one row of the window and is never cut by it.
 """
 
 from __future__ import annotations
 
-from typing import Callable, Optional
+from dataclasses import dataclass
+from itertools import accumulate
+from typing import AbstractSet, Callable, Optional, Sequence
 
 from textual import events
 from textual.containers import VerticalScroll
 from textual.widget import Widget
 
+from kerkov.tui.runtime.grouping import Block, is_blank_reply, plan_blocks
 from kerkov.tui.runtime.store import (
     AssistantRow,
     NoticeRow,
@@ -31,6 +37,7 @@ from kerkov.tui.widgets.rows import (
     TurnFooterWidget,
     UserMessageRow,
 )
+from kerkov.tui.widgets.tools.group import ToolGroup, arrange_children
 from kerkov.tui.widgets.tools.registry import (
     ToolRendererRegistry,
     ToolWidget,
@@ -62,6 +69,14 @@ def build_row_widget(row: Row, renderers: ToolRendererRegistry) -> Widget:
     raise TypeError(f"No widget for transcript row {type(row).__name__}")
 
 
+@dataclass(frozen=True)
+class _Section:
+    """One mounted widget and the rows it stands for."""
+
+    rows: tuple[Row, ...]
+    widget: Widget
+
+
 class Transcript(VerticalScroll):
     DEFAULT_CSS = """
     Transcript {
@@ -82,7 +97,10 @@ class Transcript(VerticalScroll):
         self.store = store
         self.renderers = renderers or default_tool_renderers()
         self.window = window
+        self._sections: list[_Section] = []
+        # The rows with a widget of their own, outside any group.
         self._widgets: dict[int, Widget] = {}
+        self._blank_replies: set[int] = set()
         self._first_index = 0
         self._pending_restore: Optional[tuple[Widget, float]] = None
         self._unsubscribe: Optional[Callable[[], None]] = None
@@ -102,29 +120,149 @@ class Transcript(VerticalScroll):
     def _rebuild(self) -> None:
         self._pending_restore = None
         self.remove_children()
+        self._sections = []
         self._widgets.clear()
-        rows = self.store.rows
-        self._first_index = max(0, len(rows) - min(self.window, REBUILD_ROWS))
-        widgets = [self._widget_for(row) for row in rows[self._first_index :]]
-        if widgets:
-            self.mount_all(widgets)
+        self._blank_replies.clear()
+        self._first_index = self._index_of_last(
+            min(self.window, REBUILD_ROWS), before=len(self.store.rows)
+        )
+        self._sync()
         self.anchor()
 
-    def _widget_for(self, row: Row) -> Widget:
-        widget = build_row_widget(row, self.renderers)
-        self._widgets[row.id] = widget
-        return widget
+    def _build_widget(self, row: Row) -> Widget:
+        return build_row_widget(row, self.renderers)
+
+    # Folding --------------------------------------------------------------
+
+    def on_show(self) -> None:
+        # Nothing folds while hidden, so a reader's place can be measured.
+        self.call_after_refresh(self._sync)
+
+    def _plan(self, rows: Sequence[Row]) -> list[Block]:
+        folded = {
+            row.id
+            for section in self._sections
+            if isinstance(section.widget, ToolGroup)
+            for row in section.rows
+        }
+        return plan_blocks(
+            rows, live=self.store.busy, held=self._held_calls(), folded=folded
+        )
+
+    def _held_calls(self) -> AbstractSet[int]:
+        """Calls that stay open: the operator's, or all of them while hidden."""
+        focused = self.screen.focused
+        return {
+            row_id
+            for row_id, widget in self._widgets.items()
+            if isinstance(widget, ToolWidget)
+            and (widget.expanded or widget is focused or not self.size)
+        }
+
+    def _index_of_last(self, count: int, *, before: int) -> int:
+        """The row where the last `count` blocks starting before `before` begin."""
+        lengths = (len(block.rows) for block in self._plan(self.store.rows))
+        starts = [start for start in accumulate(lengths, initial=0) if start < before]
+        return starts[-count] if len(starts) > count else 0
+
+    def _sync(self) -> None:
+        """Fold and mount until the widgets match the rows in the window."""
+        previous = self._sections
+        owners = {row.id: section for section in previous for row in section.rows}
+        taken: set[Widget] = set()
+        sections = []
+        for block in self._plan(self.store.rows[self._first_index :]):
+            section = (
+                self._group_section(block, owners, taken)
+                if block.folded
+                else self._row_section(block, owners)
+            )
+            taken.add(section.widget)
+            sections.append(section)
+        staying = [section for section in previous if section.widget in taken]
+        if len(staying) < len(previous) and not self.is_following:
+            self._keep_place(staying)
+        self._sections = sections
+        self._widgets = {
+            section.rows[0].id: section.widget
+            for section in sections
+            if not isinstance(section.widget, ToolGroup)
+        }
+        arrange_children(
+            self,
+            [section.widget for section in sections],
+            [section.widget for section in previous],
+        )
+        if self._pending_restore is not None:
+            # Scheduled last, so the new layout is in place when it runs.
+            self.call_after_refresh(self._restore_position)
+
+    def _row_section(self, block: Block, owners: dict[int, _Section]) -> _Section:
+        (row,) = block.rows
+        owner = owners.get(row.id)
+        if owner is not None and not isinstance(owner.widget, ToolGroup):
+            return owner
+        return _Section(block.rows, self._build_widget(row))
+
+    def _group_section(
+        self, block: Block, owners: dict[int, _Section], taken: set[Widget]
+    ) -> _Section:
+        """The group for `block`, reusing the first of any it now covers."""
+        groups: list[ToolGroup] = []
+        for row in block.rows:
+            owner = owners.get(row.id)
+            widget = owner.widget if owner is not None else None
+            if (
+                isinstance(widget, ToolGroup)
+                and widget not in taken
+                and widget not in groups
+            ):
+                groups.append(widget)
+        if not groups:
+            return _Section(block.rows, ToolGroup(block.rows, self._build_widget))
+        kept, *merged = groups
+        if kept.rows != block.rows:
+            if any(group.has_focus_within for group in merged):
+                kept.header.focus(scroll_visible=False)
+            expanded = any(group.expanded for group in groups)
+            kept.set_rows(block.rows, expanded=expanded)
+        return _Section(block.rows, kept)
+
+    def _keep_place(self, staying: Sequence[_Section]) -> None:
+        """Pin a reader who scrolled up to a row that outlives the fold."""
+        top = self.scroll_y
+        if self._pending_restore is not None:
+            pinned, offset = self._pending_restore
+            if any(section.widget is pinned for section in staying):
+                return
+            top = pinned.virtual_region.y - offset
+        for section in staying:
+            region = section.widget.virtual_region
+            if region.height and region.bottom > top:
+                self._pending_restore = (section.widget, region.y - top)
+                return
 
     @property
     def mounted_rows(self) -> int:
-        return len(self._widgets)
+        """Rows in the window, counting each one a group stands for."""
+        return sum(len(section.rows) for section in self._sections)
 
     @property
     def first_index(self) -> int:
         return self._first_index
 
     def widget_for_row(self, row_id: int) -> Optional[Widget]:
-        return self._widgets.get(row_id)
+        """The row's own widget; None while it is folded away or not mounted."""
+        group = self.group_for_row(row_id)
+        return group.widget_for_row(row_id) if group else self._widgets.get(row_id)
+
+    def group_for_row(self, row_id: int) -> Optional[ToolGroup]:
+        for section in self._sections:
+            if isinstance(section.widget, ToolGroup) and any(
+                row.id == row_id for row in section.rows
+            ):
+                return section.widget
+        return None
 
     # Store events ---------------------------------------------------------
 
@@ -135,6 +273,9 @@ class Transcript(VerticalScroll):
         if event.name == "transcript.cleared":
             self._rebuild()
             return
+        if event.name == "turn.end":
+            self._sync()
+            return
         row = event.row
         if row is None:
             return
@@ -142,33 +283,36 @@ class Transcript(VerticalScroll):
             self._append(row)
             return
         widget = self._widgets.get(row.id)
-        if widget is None:
-            return
-        if event.name == "assistant.stream.delta" and isinstance(
-            widget, AssistantMessageRow
-        ):
-            widget.append_delta(event.text)
-        elif event.name == "assistant.stream.end" and isinstance(
-            widget, AssistantMessageRow
-        ):
-            widget.end_stream()
+        if event.name == "assistant.stream.delta":
+            if isinstance(widget, AssistantMessageRow):
+                widget.append_delta(event.text)
+            if row.id in self._blank_replies and not is_blank_reply(row):
+                # Its first words are narration, which the calls above fold under.
+                self._blank_replies.discard(row.id)
+                self._sync()
+        elif event.name == "assistant.stream.end":
+            if isinstance(widget, AssistantMessageRow):
+                widget.end_stream()
         elif event.name == "row.updated":
             update = getattr(widget, "update_row", None)
             if update is not None:
                 update(row)
+            if not isinstance(row, ToolRow) or row.state.finished:
+                self._sync()
 
     def _append(self, row: Row) -> None:
-        self.mount(self._widget_for(row))
-        if self.is_following and len(self._widgets) > self.window:
-            self._drop_oldest(len(self._widgets) - self.window)
+        if is_blank_reply(row):
+            self._blank_replies.add(row.id)
+        self._sync()
+        if self.is_following and len(self._sections) > self.window:
+            self._drop_oldest(len(self._sections) - self.window)
 
     def _drop_oldest(self, count: int) -> None:
-        rows = self.store.rows
-        for row in rows[self._first_index : self._first_index + count]:
-            widget = self._widgets.pop(row.id, None)
-            if widget is not None:
-                widget.remove()
-        self._first_index += count
+        dropped, self._sections = self._sections[:count], self._sections[count:]
+        for section in dropped:
+            self._widgets.pop(section.rows[0].id, None)
+            self._first_index += len(section.rows)
+        self.remove_children([section.widget for section in dropped])
 
     # Scrolling ------------------------------------------------------------
 
@@ -242,21 +386,16 @@ class Transcript(VerticalScroll):
         """Mount the batch of rows before the first mounted one."""
         if self._adjust_pending_scroll(scroll_up) or self._first_index == 0:
             return 0
-        start = max(0, self._first_index - LOAD_BATCH)
-        rows = self.store.rows[start : self._first_index]
-        first = self.children[0] if self.children else None
-        widgets = [self._widget_for(row) for row in rows]
-        if first is not None:
+        loaded_from = self._first_index
+        self._first_index = self._index_of_last(LOAD_BATCH, before=loaded_from)
+        if self._sections:
             # Rows have variable heights. Measure the old first row after layout
             # so prepending a batch doesn't scroll the reader by the whole batch.
+            first = self._sections[0].widget
             offset = first.virtual_region.y - self.scroll_y + scroll_up
             self._pending_restore = (first, offset)
-            self.mount_all(widgets, before=first)
-            self.call_after_refresh(self._restore_position)
-        else:
-            self.mount_all(widgets)
-        self._first_index = start
-        return len(widgets)
+        self._sync()
+        return loaded_from - self._first_index
 
     def _restore_position(self) -> None:
         if self._pending_restore is None:
@@ -267,6 +406,9 @@ class Transcript(VerticalScroll):
             self.scroll_to(
                 y=first.virtual_region.y - offset, animate=False, immediate=True
             )
+        if self.is_following:
+            # A fold can bring the end into view without moving `scroll_y`.
+            self.anchor()
 
     def jump_to_latest(self) -> None:
         self._pending_restore = None

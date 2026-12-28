@@ -53,6 +53,7 @@ from kerkov.tui.views.home import HomeView
 from kerkov.tui.views.session import SessionView
 from kerkov.tui.widgets.prompt import PromptBox
 from kerkov.tui.widgets.sidebar import sidebar_visible
+from kerkov.tui.widgets.tools.group import ToolGroupHeader
 from kerkov.tui.widgets.tools.registry import ToolWidget
 
 if TYPE_CHECKING:
@@ -351,7 +352,7 @@ class KerkovTui(App[int]):
 
     def _focused_or_latest_tool(self) -> Optional[ToolRow]:
         focused = self.focused
-        if isinstance(focused, ToolWidget):
+        if isinstance(focused, (ToolWidget, ToolGroupHeader)):
             return focused.row
         for row in reversed(self.store.rows):
             if isinstance(row, ToolRow) and (row.output or row.error):

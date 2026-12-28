@@ -8,6 +8,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.widgets import Static
 
+from kerkov.core.tool_call_display import call_label, result_note
 from kerkov.core.tool_output import format_bytes
 from kerkov.tui.runtime.store import ToolState
 from kerkov.tui.widgets.tools.registry import ToolWidget, safe
@@ -24,7 +25,7 @@ def tail_lines(text: str, limit: int) -> tuple[list[str], int]:
 
 
 class ToolCard(ToolWidget):
-    """Subclasses supply the header's main argument and the body text."""
+    """The call's label in the header, its output below. Subclasses may differ."""
 
     DEFAULT_CSS = """
     ToolCard {
@@ -53,14 +54,14 @@ class ToolCard(ToolWidget):
         yield Static(classes="tool-error", markup=False)
 
     def main_argument(self) -> str:
-        return ""
+        return call_label(self.row.name, self.row.params)
 
     def body_text(self) -> str:
         return self.row.output
 
     def footer_note(self) -> Optional[str]:
         """A short note after the body, such as an exit code."""
-        return None
+        return result_note(self.row.name, self.row.metadata)
 
     def render_row(self) -> None:
         if not self.children:

@@ -30,13 +30,12 @@ from kerkov.tui.runtime.summary import (
 )
 from kerkov.tui.slots import SIDEBAR_SECTIONS, Slot
 from kerkov.tui.status import StatusState
+from kerkov.tui.widgets.tools.card import ToolCard
 from kerkov.tui.widgets.tools.kerkov import (
-    ComplianceToolCard,
     DelegateLine,
-    HttpToolCard,
+    FindingsToolCard,
     LedgerLine,
     RecallLine,
-    ScannerToolCard,
 )
 from kerkov.tui.widgets.tools.registry import default_tool_renderers
 
@@ -208,10 +207,10 @@ class KerkovRendererTest(unittest.TestCase):
     def test_registry_routes_kerkov_tools(self):
         registry = default_tool_renderers()
         cases = {
-            "http": HttpToolCard,
-            "sast_scan": ScannerToolCard,
-            "vulnerability_scan": ScannerToolCard,
-            "compliance_report": ComplianceToolCard,
+            "http": ToolCard,
+            "sast_scan": FindingsToolCard,
+            "vulnerability_scan": FindingsToolCard,
+            "compliance_report": FindingsToolCard,
             "recall": RecallLine,
             "ledger": LedgerLine,
             "delegate": DelegateLine,
@@ -227,7 +226,7 @@ class KerkovRendererTest(unittest.TestCase):
             params={"method": "post", "url": "http://x/login"},
             metadata={"status": 302, "content_type": "text/html"},
         )
-        card = HttpToolCard(row)
+        card = ToolCard(row)
         self.assertEqual(card.main_argument(), "POST http://x/login")
         self.assertEqual(card.footer_note(), "→ 302 · text/html")
 
@@ -242,7 +241,7 @@ class KerkovRendererTest(unittest.TestCase):
                 "artifacts": {"report": "/ws/grype.json"},
             },
         )
-        card = ScannerToolCard(row)
+        card = FindingsToolCard(row)
         self.assertEqual(card.main_argument(), "/srv/app")
         self.assertEqual(
             card.footer_note(),
@@ -256,7 +255,7 @@ class KerkovRendererTest(unittest.TestCase):
             params={"host": "web01"},
             metadata={"counts": {"failed": 2, "passed": 40, "skipped": 1}},
         )
-        card = ComplianceToolCard(row)
+        card = FindingsToolCard(row)
         self.assertEqual(card.main_argument(), "web01")
         self.assertEqual(card.footer_note(), "40 passed · 2 failed · 1 skipped")
 

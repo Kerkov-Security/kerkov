@@ -82,6 +82,29 @@ class RowsFromHistoryTest(unittest.TestCase):
             (tools[1].state, tools[1].error), (ToolState.FAILED, "timeout")
         )
 
+    def test_saved_metadata_restores_notes_but_never_an_old_agents_id(self):
+        rows = _rows(
+            [
+                _assistant("", ("c1", "exec", "{}"), ("c2", "delegate", "{}")),
+                _result(
+                    "c1",
+                    "exec",
+                    ToolResult(success=True, output="", metadata={"exit_code": 3}),
+                ),
+                _result(
+                    "c2",
+                    "delegate",
+                    ToolResult(
+                        success=True, output="", metadata={"agents": [{"id": "a1"}]}
+                    ),
+                ),
+            ]
+        )
+        command, delegate = [r for r in rows if isinstance(r, ToolRow)]
+        self.assertEqual(command.metadata, {"exit_code": 3})
+        self.assertEqual(delegate.metadata, {})
+        self.assertIsNone(command.elapsed)
+
     def test_a_call_with_no_saved_result_is_unknown_never_failed(self):
         messages = restore_missing_tool_results(
             [_assistant("", ("c1", "exec", '{"command": "rm x"}'))]
