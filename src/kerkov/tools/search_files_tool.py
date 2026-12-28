@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import stat
 import threading
 import time
 from dataclasses import dataclass, field
@@ -14,6 +15,7 @@ from pydantic import Field
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager, get_config
 from kerkov.core.run_workspace import get_current_workspace, resolve_file_path
+from kerkov.core.tool_call_context import current_tool_call
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 
 SKIPPED_DIRECTORIES = frozenset({".git", ".hg", ".svn", "node_modules"})
@@ -46,8 +48,22 @@ class _Search:
     results: List[Tuple[str, str]] = field(default_factory=list)
     searched: int = 0
     unread: int = 0
+    withheld: int = 0
     skipped_directories: set[str] = field(default_factory=set)
+    unlisted_directories: int = 0
     stopped: Optional[str] = None
+
+    def note_unlisted(self, _error: OSError) -> None:
+        self.unlisted_directories += 1
+
+    @property
+    def gap(self) -> Optional[str]:
+        """Why the search covered less than it was asked to, if it did."""
+        if self.stopped:
+            return f"{self.stopped}; narrow path, glob or pattern"
+        if self.unlisted_directories:
+            return f"{self.unlisted_directories} directories could not be opened"
+        return None
 
     def should_stop(self) -> bool:
         if self.stopped is None:
@@ -101,12 +117,20 @@ def _leads_elsewhere(path: str) -> bool:
     ) != os.path.normcase(path)
 
 
+def _is_regular_file(path: Path) -> bool:
+    """False for links, and for pipes and devices, where a read could block."""
+    try:
+        return stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        return False
+
+
 def _walk(target: Path, search: _Search) -> Iterator[Path]:
     """Yield regular files in a stable order, never leaving `target`."""
     if target.is_file():
         yield target
         return
-    for directory, names, files in os.walk(target):
+    for directory, names, files in os.walk(target, onerror=search.note_unlisted):
         kept = []
         for name in sorted(names):
             if name in SKIPPED_DIRECTORIES:
@@ -116,7 +140,7 @@ def _walk(target: Path, search: _Search) -> Iterator[Path]:
         names[:] = kept
         for name in sorted(files):
             path = Path(directory, name)
-            if not path.is_symlink():
+            if _is_regular_file(path):
                 yield path
 
 
@@ -159,6 +183,8 @@ def _matching_lines(
     # `concurrent` releases the GIL, so a slow pattern cannot stall the event loop.
     for match in expression.finditer(text, timeout=remaining, concurrent=True):
         position = match.start()
+        if position == len(text) and text.endswith("\n"):
+            return  # An empty match after the last newline is on no line.
         line_number += text.count("\n", counted_to, position)
         counted_to = position
         if line_number == last_line:
@@ -258,11 +284,15 @@ class SearchFilesTool(BaseTool):
         wanted = regex.compile(glob_expression(params.glob)) if params.glob else None
         whole_path = params.glob is not None and "/" in params.glob
         base = target if target.is_dir() else target.parent
+        denied = current_tool_call().denied_by_rule
         for path in _walk(target, search):
             if search.should_stop():
                 return
             subject = path.relative_to(base).as_posix() if whole_path else path.name
             if wanted is not None and not wanted.fullmatch(subject):
+                continue
+            if denied("read", {"file_path": str(path)}):
+                search.withheld += 1
                 continue
             shown = path.relative_to(root).as_posix()
             if expression is None:
@@ -288,13 +318,15 @@ class SearchFilesTool(BaseTool):
         total = len(search.results)
         if params.skip and params.skip >= total:
             return self._failure(f"skip {params.skip} is past the last of {total}")
+        summary = self._summary(params, search, total, total)
         budget = (self._config or get_config()).read_max_chars
+        budget -= len(summary.encode("utf-8")) + 1
         lines: List[str] = []
         used, shown_to, heading = 0, params.skip, None
         for name, entry in search.results[params.skip :]:
             added = [entry] if entry and name == heading else [name, entry]
             added = [line for line in added if line]
-            size = sum(len(line) + 1 for line in added)
+            size = sum(len(line.encode("utf-8")) + 1 for line in added)
             if lines and used + size > budget:
                 break
             lines.extend(added)
@@ -309,7 +341,7 @@ class SearchFilesTool(BaseTool):
             metadata={
                 "results": total,
                 "next_skip": following,
-                "complete": search.stopped is None,
+                "complete": search.gap is None,
             },
         )
 
@@ -332,8 +364,10 @@ class SearchFilesTool(BaseTool):
             notes.append(f"{search.searched} files searched")
         if search.unread:
             notes.append(f"{search.unread} binary, unreadable or over 10 MB")
+        if search.withheld:
+            notes.append(f"{search.withheld} withheld by deny rules for read")
         if search.skipped_directories:
             notes.append("skipped " + ", ".join(sorted(search.skipped_directories)))
-        if search.stopped:
-            notes.append(f"INCOMPLETE: {search.stopped}; narrow path, glob or pattern")
+        if search.gap:
+            notes.append(f"INCOMPLETE: {search.gap}")
         return f"[{'; '.join(notes)}]"

@@ -99,14 +99,15 @@ def test_parts_count_bytes_and_respect_configured_limits(tmp_path: Path) -> None
 
 @pytest.mark.parametrize("letter", ["x", "漢"])
 @pytest.mark.parametrize("long_title", [900, 1200, 3000])
+@pytest.mark.parametrize("max_bytes", [500, 6000])
 def test_a_long_early_heading_does_not_overflow_the_part(
-    tmp_path: Path, letter: str, long_title: int
+    tmp_path: Path, letter: str, long_title: int, max_bytes: int
 ) -> None:
     path = tmp_path / "headings.md"
     later = "".join(f"## {letter * 20} {n}\n{'body ' * 12}\n" for n in range(300))
     text = f"Intro\n## {letter * long_title}\n{later}"
     path.write_text(text, encoding="utf-8")
-    config = ConfigManager(READ_MAX_CHARS=6000)
+    config = ConfigManager(READ_MAX_CHARS=max_bytes)
     offset, seen = 0, ""
     while offset is not None:
         result = _read(path, offset, config)

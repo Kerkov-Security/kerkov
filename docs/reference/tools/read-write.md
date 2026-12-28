@@ -95,8 +95,9 @@ repo/src/Api/Service/OtpService.cs
 
 The last line says what the search covered. It names skipped directories (`.git`,
 `.hg`, `.svn`, `node_modules`), counts files that are binary, unreadable or over
-10 MB, and says `INCOMPLETE` with the reason if the search stopped early: after 30
-seconds, at 5,000 results, or on a pattern that was too slow. To search a skipped
+10 MB, and counts files withheld by deny rules. It says `INCOMPLETE` with the reason if a
+directory could not be opened or the search stopped early: after 30 seconds, at 5,000
+results, or on a pattern that was too slow. To search a skipped
 directory, pass it as `path`. Metadata carries `results`, `next_skip` and
 `complete`. A file that is not UTF-8 is searched, but its matches have no offset.
 
@@ -104,9 +105,11 @@ directory, pass it as `path`. Metadata carries `results`, `next_skip` and
 
 Auto-approved by the packaged rules (`allow: "search_files({})"`), in every mode
 except `strict`. Unlike `read`, it cannot leave the workspace: absolute paths
-outside it are refused, and symlinks and Windows junctions are not followed. That
-keeps deny rules for `read` on host paths from being bypassed by a wide search.
-A deny rule for a file *inside* the workspace does not apply to `search_files`.
+outside it are refused, and symlinks and Windows junctions are not followed.
+
+Deny rules for `read` apply to it file by file, for the main assistant and for agents.
+A denied file is neither listed nor searched, and the last line says how many were
+withheld without naming them. As with every rule, `yolo` turns this off.
 
 ## `write`
 

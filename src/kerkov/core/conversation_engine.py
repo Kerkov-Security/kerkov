@@ -68,6 +68,7 @@ from kerkov.core.session.approval_rules import (
     split_write_content_lines,
 )
 from kerkov.core.session.continuation import CONTINUATION_PROMPTS, Continuation
+from kerkov.core.tool_call_context import ToolCallContext, running_tool_call
 from kerkov.core.tool_call_display import summarize_call, summarize_output
 from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
     AGENT_REPORT_TOOLS,
@@ -883,6 +884,14 @@ class ApprovalStrategy(ABC):
         """
         return False
 
+    def denied_by_rule(self, tool_name: str, params: Dict[str, Any]) -> bool:
+        """Whether a deny rule in force covers a call to the named tool.
+
+        A tool that reaches the same targets another way, as `search_files` reaches
+        files, checks each one here. A strategy without rules denies nothing.
+        """
+        return False
+
 
 class InteractiveApproval(ApprovalStrategy):
     """Master strategy: defer to the CLI approval helper + current mode."""
@@ -902,6 +911,11 @@ class InteractiveApproval(ApprovalStrategy):
 
     def permits_unprompted(self, tool: BaseTool, params: dict) -> bool:
         return self._helper.permits_unprompted(tool, params, self._mode_manager.current)
+
+    def denied_by_rule(self, tool_name: str, params: Dict[str, Any]) -> bool:
+        return self._helper.denied_by_rule(
+            tool_name, params, self._mode_manager.current
+        )
 
 
 class WhitelistAutoApproval(ApprovalStrategy):
@@ -1590,8 +1604,13 @@ class ConversationEngine:
         async def execute() -> ToolResult:
             # Stop can arrive before the scheduled execution gets its first turn.
             check_stop()
-            with authorizing_followups(
-                lambda followup: approval.permits_unprompted(tool, followup)
+            with (
+                authorizing_followups(
+                    lambda followup: approval.permits_unprompted(tool, followup)
+                ),
+                running_tool_call(
+                    ToolCallContext(denied_by_rule=approval.denied_by_rule)
+                ),
             ):
                 return await tool.execute(params, call_id=tool_call.call_id)
 
