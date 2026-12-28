@@ -257,3 +257,35 @@ def test_typed_effort_command_updates_the_selector(console: Page) -> None:
         {"setting": "effort", "title": "t", "reasoning_effort": "xhigh"},
     )
     expect(page.get_by_label("Reasoning effort")).to_have_value("xhigh")
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_effort_levels_stay_on_one_line_whichever_is_selected(
+    console: Page, width: int
+) -> None:
+    page = console
+    page.set_viewport_size({"width": width, "height": 900})
+    effort = page.get_by_label("Reasoning effort")
+    if not effort.evaluate("s => getComputedStyle(s).appearance === 'base-select'"):
+        pytest.skip("Only the customizable picker exposes option geometry")
+    levels = effort.locator("option").evaluate_all("all => all.map(o => o.value)")
+    widths = set()
+    for level in levels:
+        emit(
+            page,
+            "settings.changed",
+            {"setting": "effort", "title": "t", "reasoning_effort": level},
+        )
+        expect(effort).to_have_value(level)
+        effort.click()
+        expect(effort.locator("option").first).to_be_visible()
+        wrapped = effort.locator("option").evaluate_all("""all => all.filter(option => {
+          const text = document.createRange();
+          text.selectNodeContents(option);
+          return text.getClientRects().length > 1;
+        }).map(option => option.value)""")
+        assert wrapped == [], f"levels wrap while {level} is selected"
+        widths.add(effort.evaluate("s => s.getBoundingClientRect().width"))
+        page.keyboard.press("Escape")
+        expect(effort.locator("option").first).to_be_hidden()
+    assert len(widths) == 1, "the selector changes width with the level"
