@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
@@ -46,6 +47,15 @@ def build_host(options: TuiLaunchOptions) -> "TuiHost":
     return host
 
 
+def _exempt_startup_objects_from_gc() -> None:
+    """Shorten full collections, which freeze the interface while they run.
+
+    Imported modules live until exit, so scanning them again never frees anything.
+    """
+    gc.collect()
+    gc.freeze()
+
+
 def run_tui(options: TuiLaunchOptions, console: Optional[Console] = None) -> int:
     """Run the app until it exits; returns the process exit code."""
     from kerkov.core.process.supervisor import get_process_supervisor
@@ -66,6 +76,7 @@ def run_tui(options: TuiLaunchOptions, console: Optional[Console] = None) -> int
         splash=True,
         host=host,
     )
+    _exempt_startup_objects_from_gc()
     try:
         result = app.run(mouse=config.tui_mouse)
     finally:

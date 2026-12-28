@@ -29,6 +29,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#features">Features</a> ·
   <a href="#providers-and-modes">Providers & modes</a> ·
+  <a href="#how-it-works">How it works</a> ·
   <a href="#documentation">Documentation</a>
 </p>
 
@@ -168,6 +169,19 @@ calls ask first. Strict prompts for every non-denied call; permissive approves
 every non-denied call. YOLO bypasses prompts and rules; enable it with `--yolo`,
 `/yolo`, or the web console approval picker. See [approvals](https://kerkov-security.github.io/kerkov/guides/approvals/)
 and [modes](https://kerkov-security.github.io/kerkov/guides/modes-and-autonomy/).
+
+## How it works
+
+The CLI, terminal UI, web console, and delegated agents all use
+`ConversationEngine`. It sends the conversation to the model, checks approval
+for each requested tool, and adds the result or denial to the conversation.
+The next model call can then use that information.
+
+[![Kerkov component map showing the shared conversation engine, provider, approval strategy, tools, output, and memory.](docs/assets/component-map.svg)](docs/assets/component-map.svg)
+
+Explore the [architecture diagrams](docs/concepts/architecture-diagrams.md)
+to follow a file read, see how agents report back, and trace how Kerkov
+stores results and decides when to ask for approval.
 
 ## Documentation
 

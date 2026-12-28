@@ -56,6 +56,9 @@ Run workspaces under `~/.kerkov/workspaces/` are not removed.
 
 ## Ingestion happens in the shared engine
 
+Follow one large result from the tool to the transcript and archive in the
+[engagement memory diagram](architecture-diagrams.md#engagement-memory).
+
 Every tool result is ingested by `_ingest_and_clip` in the
 [conversation loop](conversation-loop.md), so CLI sessions, web sessions, and agents
 all get it. The sequence for one result:

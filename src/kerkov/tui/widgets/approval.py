@@ -148,6 +148,11 @@ class ApprovalPrompt(Vertical):
         return self.query_one(ApprovalOptions)
 
     @property
+    def message_input(self) -> Optional[Input]:
+        """The denial message field while it is open."""
+        return self.query_one(Input) if self.has_class("with-message") else None
+
+    @property
     def call_details(self) -> VerticalScroll:
         return self.query_one(".approval-call-details", VerticalScroll)
 

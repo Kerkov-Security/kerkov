@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="888" viewBox="0 0 1000 888"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Kerkov turn with one file read</title>
+  <desc id="desc">Time runs down the page. KerkovCLI starts the conversation loop.
+    The first provider call requests a read. The engine checks approval, executes
+    ReadTool, and adds the tool result to history. The second provider call
+    returns the answer. The loop returns the last response to the CLI.</desc>
+  <defs>
+    <style>
+      text { font-family: Arial, sans-serif; font-size: 19px; fill: #40526a; text-anchor: middle }
+      .heading { font-size: 28px; font-weight: bold; text-anchor: start; fill: #142338 }
+      .code, .message { font-family: Consolas, "Liberation Mono", monospace; fill: #142338 }
+      .code { font-weight: bold }
+      .message { font-size: 18px }
+      .call, .return { fill: none; stroke: #475d77; stroke-width: 2.5; marker-end: url(#arrow) }
+      .return { stroke-dasharray: 7 5 }
+      .lifeline { stroke: #9cacc2; stroke-width: 2; stroke-dasharray: 5 6 }
+      .crossing { stroke: #f4f7fb; stroke-width: 6; paint-order: stroke }
+      .note { text-anchor: start }
+      .label { font-weight: bold; fill: #142338; text-anchor: start }
+    </style>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12"
+            refX="11" refY="6" orient="auto">
+      <path d="M0 0 12 6 0 12Z" fill="#475d77"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="888" rx="16" fill="#fff"/>
+  <g stroke-width="4" fill="none">
+    <path d="M28 36h14l9-9h13" stroke="#e0442e"/>
+    <path d="M28 46h17l9-9h10" stroke="#6d43c5"/>
+    <path d="M28 56h20l9-9h7" stroke="#1273cc"/>
+  </g>
+  <text x="80" y="51" class="heading">Kerkov turn with one file read</text>
+  <path class="call" d="M738 42h46"/>
+  <text x="814" y="49">Call</text>
+  <path class="return" d="M854 42h40"/>
+  <text x="938" y="49">Return</text>
+
+  <!-- Participants and their lifelines. -->
+  <g stroke-width="1.5">
+    <rect x="18" y="86" width="134" height="64" rx="9" fill="#edf5ff" stroke="#8ab6e6"/>
+    <rect x="164" y="86" width="238" height="64" rx="9" fill="#142338"/>
+    <rect x="414" y="86" width="204" height="64" rx="9" fill="#f3efff" stroke="#b39ae6"/>
+    <rect x="630" y="86" width="216" height="64" rx="9" fill="#fff4e6" stroke="#e2a257"/>
+    <rect x="858" y="86" width="124" height="64" rx="9" fill="#e6f8f3" stroke="#63b8a8"/>
+  </g>
+  <text x="85" y="124" class="code">KerkovCLI</text>
+  <text x="283" y="124" class="code" style="fill:#fff">ConversationEngine</text>
+  <text x="516" y="124" class="code">BaseLLMProvider</text>
+  <text x="738" y="124" class="code">ApprovalStrategy</text>
+  <text x="920" y="124" class="code">ReadTool</text>
+  <rect x="18" y="356" width="964" height="302" rx="10" fill="#f4f7fb"/>
+  <path class="lifeline" d="M85 151V860M283 151V860M516 151V860M738 151V860M920 151V860"/>
+  <rect x="276" y="211" width="14" height="621" rx="3" fill="#142338"/>
+
+  <!-- First completion. -->
+  <text x="184" y="199" class="message">run_loop(session)</text>
+  <path class="call" d="M85 211H274"/>
+  <rect x="509" y="265" width="14" height="55" rx="3" fill="#6d43bf"/>
+  <text x="400" y="253" class="message">complete(…)</text>
+  <path class="call" d="M290 265H507"/>
+  <text x="400" y="308">Request to read</text>
+  <path class="return" d="M509 320H292"/>
+  <g transform="translate(600 244)">
+    <rect width="365" height="92" rx="8" fill="#f3efff"/>
+    <text x="20" y="35" class="label">First model call</text>
+    <text x="20" y="66" class="note">The model asks for notes.txt.</text>
+  </g>
+
+  <!-- Approval, execution and the history update. -->
+  <rect x="731" y="407" width="14" height="55" rx="3" fill="#c2761a"/>
+  <text x="510" y="395" class="message crossing">approve(tool, params)</text>
+  <path class="call" d="M290 407H729"/>
+  <text x="510" y="450" class="crossing">Approved</text>
+  <path class="return" d="M731 462H292"/>
+  <rect x="913" y="517" width="14" height="55" rx="3" fill="#14806e"/>
+  <text x="601" y="505" class="message crossing">execute(params, call_id=…)</text>
+  <path class="call" d="M290 517H911"/>
+  <text x="601" y="560" class="message">ToolResult</text>
+  <path class="return" d="M913 572H292"/>
+  <path class="call" d="M290 603h48v32h-46"/>
+  <text x="356" y="625" class="note crossing">Add the tool result to history</text>
+
+  <!-- Second completion and return to the caller. -->
+  <rect x="509" y="711" width="14" height="55" rx="3" fill="#6d43bf"/>
+  <text x="400" y="699" class="message">complete(…)</text>
+  <path class="call" d="M290 711H507"/>
+  <text x="400" y="754">Final answer</text>
+  <path class="return" d="M509 766H292"/>
+  <g transform="translate(600 690)">
+    <rect width="365" height="92" rx="8" fill="#f3efff"/>
+    <text x="20" y="35" class="label">Second model call</text>
+    <text x="20" y="66" class="note">The model sees the updated history.</text>
+  </g>
+  <text x="184" y="820" class="message">LLMResponse</text>
+  <path class="return" d="M276 832H87"/>
+</svg>
