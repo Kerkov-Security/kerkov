@@ -133,6 +133,7 @@ nav:
       - Skill format: reference/skill-format.md
   - Concepts:
       - Architecture: concepts/architecture.md
+      - Architecture diagrams: concepts/architecture-diagrams.md
       - The conversation loop: concepts/conversation-loop.md
       - Context and compaction: concepts/context-and-compaction.md
       - Knowledge base: concepts/knowledge-base.md

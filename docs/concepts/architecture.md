@@ -13,28 +13,14 @@ pages describe.
 
 ## The shape of a session
 
-```
-  You ─── prompt ───▶  KerkovCLI
-                          │
-                          ▼
-                   ConversationEngine.run_loop
-                     │           ▲
-          provider   │           │  tool results
-          completion ▼           │
-                   Provider    Tools ──▶ approval ──▶ execute
-                (Anthropic,   (read, exec, http,
-                 Gemini, …)    zap, delegate, …)
-                          │
-                          ▼
-                  knowledge base · findings ledger · compaction
-```
+[![The CLI, TUI, web console and agents share ConversationEngine, which coordinates model calls, approval, tools, output and memory.](../assets/component-map.svg)](architecture-diagrams.md)
 
-One turn: your prompt goes into the history, the engine asks the provider for a
-completion, and if the response contains tool calls the engine approves and runs
-each one, appends the results, and asks the provider again — looping until the
-model answers with prose instead of a tool call, or a cap is hit. That loop is the
-subject of [the conversation loop](conversation-loop.md); the pieces around it are
-below.
+The engine sends the conversation history to the provider. If the model requests
+a tool, the engine checks approval, runs the tool if allowed and adds the result
+or denial to history. The next model call sees that history.
+
+Follow [one file read in the sequence diagram](architecture-diagrams.md#one-turn-over-time)
+or explore [the conversation loop](conversation-loop.md) in detail.
 
 ## Providers
 

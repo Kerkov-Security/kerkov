@@ -30,11 +30,19 @@ oversight.
 
 ## How a call is evaluated
 
-1. Rules are checked **in order; the first match wins.**
-2. A `deny` match rejects the call without prompting.
-3. An `allow` match auto-approves it (ignored in `strict`).
-4. No match falls back to the mode default: **prompt** (strict/normal) or
-   **auto-approve** (permissive).
+The [approval flow diagram](../concepts/architecture-diagrams.md#interactive-approvals)
+shows the checks for an interactive main conversation. In `yolo` mode Kerkov
+skips rules and prompts. In the other modes, it follows these steps.
+
+1. Find the first matching file rule, checking user rules before project
+   defaults. A file denial blocks the call even if you saved an approval
+   at a prompt.
+2. Check workspace rules, then session rules. The first match takes precedence
+   over a file allowance. If neither matches, keep the file verdict.
+3. Reject a denial without prompting. Otherwise, ask the operator in `strict`
+   mode or when the tool requires a prompt on every call.
+4. Approve an allowed call. For an unmatched call, ask in `normal` mode and
+   approve in `permissive` mode.
 
 Deny rules are listed first in the packaged defaults so dangerous patterns are
 caught before any allow rule can match them.
