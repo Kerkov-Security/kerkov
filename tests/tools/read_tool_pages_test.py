@@ -2,6 +2,7 @@
 
 import asyncio
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -12,19 +13,40 @@ from kerkov.core.conversation_engine import (
     ConversationEngine,
     LoopSession,
 )
+from kerkov.core.tool_call_context import ToolCallContext, running_tool_call
 from kerkov.models.basic_models import ToolCall
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.read_tool import ReadTool, ReadToolParams
-from kerkov.tools.text_pages import MIN_PAGE_CHARS, markdown_sections
+from kerkov.tools.text_pages import (
+    MAX_READ_BYTES,
+    MIN_READ_BYTES,
+    file_read_budget,
+    markdown_sections,
+)
 
 LONG_PAGE = Path(__file__).parents[2] / "docs/reference/configuration.md"
 
 
-def _read(
-    path: Path, offset: int | None, config: ConfigManager | None = None
-) -> ToolResult:
-    tool = ReadTool(config=config or ConfigManager())
-    return asyncio.run(tool.run(ReadToolParams(file_path=str(path), offset=offset)))
+def _config(max_bytes: int = 6000) -> ConfigManager:
+    return ConfigManager(FILE_READ_MAX_BYTES=max_bytes)
+
+
+def _read(path: Path, config: ConfigManager | None = None, **params: Any) -> ToolResult:
+    tool = ReadTool(config=config or _config())
+    parsed = ReadToolParams(file_path=str(path), **params)
+    problem = tool.validate_params(parsed)
+    assert problem is None, problem
+    return asyncio.run(tool.run(parsed))
+
+
+def _lines(result: ToolResult) -> list[str]:
+    """The file's own lines in a result, checked against their numbers."""
+    assert result.metadata is not None
+    first, last = result.metadata["first_line"], result.metadata["last_line"]
+    body = result.output.split("\n")[-(last - first + 1) :]
+    numbers, lines = zip(*(line.split("\t", 1) for line in body))
+    assert [int(number) for number in numbers] == list(range(first, last + 1))
+    return list(lines)
 
 
 def _create_mock_session(with_kb: bool) -> LoopSession:
@@ -47,99 +69,133 @@ def _create_mock_session(with_kb: bool) -> LoopSession:
 @pytest.mark.parametrize("with_kb", [True, False])
 def test_every_part_of_a_long_page_stays_whole_in_history(with_kb: bool) -> None:
     assert "read" in KB_CLIP_EXEMPT_TOOLS
-    text = LONG_PAGE.read_text(encoding="utf-8")
     session = _create_mock_session(with_kb)
     call = ToolCall(call_id="c1", tool_name="read", parameters={})
-    offset, seen = 0, ""
-    while offset is not None:
-        result = _read(LONG_PAGE, offset)
+    start, seen, total = 1, [], None
+    while total is None or start <= total:
+        result = _read(LONG_PAGE, _config(20000), start_line=start)
         kept, _ = asyncio.run(
             ConversationEngine()._ingest_and_clip(session, call, result)
         )
         assert kept.output == result.output
         assert kept.metadata == result.metadata
-        following = result.metadata["next_offset"]
-        part = text[offset:following]
-        assert kept.output.startswith(part)
-        seen += part
-        offset = following
-    assert seen == text
+        assert len(result.output.encode()) <= 20000
+        seen += _lines(result)
+        total = result.metadata["total_lines"]
+        start = result.metadata["last_line"] + 1
+        notice = result.output.split("\n", 1)[0]
+        assert notice.startswith("[PARTIAL: lines ")
+        assert (f"Continue with start_line={start}." in notice) is (start <= total)
+    assert seen == LONG_PAGE.read_text(encoding="utf-8").splitlines()
 
 
 def test_a_part_points_to_later_sections() -> None:
-    text = LONG_PAGE.read_text(encoding="utf-8")
-    config = ConfigManager(READ_MAX_CHARS=6000)
-    first = _read(LONG_PAGE, 0, config)
-    following = first.metadata["next_offset"]
-    assert f"Continue with offset={following}." in first.output
-    offset = text.index("## Tool execution")
-    assert f"offset={offset}: Tool execution" in first.output
-    assert _read(LONG_PAGE, offset, config).output.startswith("## Tool execution\n")
-    assert (
-        "Tool execution"
-        not in _read(LONG_PAGE, offset, config).output.split("Later sections:")[-1]
+    lines = LONG_PAGE.read_text(encoding="utf-8").splitlines()
+    first = _read(LONG_PAGE)
+    number = lines.index("## Tool execution") + 1
+    assert f"start_line={number}: Tool execution" in first.output
+    section = _read(LONG_PAGE, start_line=number)
+    assert _lines(section)[0] == "## Tool execution"
+    assert f"start_line={number}:" not in section.output
+
+
+def test_a_range_returns_only_its_lines(tmp_path: Path) -> None:
+    path = tmp_path / "code.cs"
+    path.write_text("".join(f"line {n}\n" for n in range(1, 101)), encoding="utf-8")
+    result = _read(path, start_line=40, end_line=42)
+    assert result.output == (
+        "[PARTIAL: lines 40-42 of 100.]\n40\tline 40\n41\tline 41\n42\tline 42"
     )
+    assert _lines(_read(path, start_line=99, end_line=500)) == ["line 99", "line 100"]
+    assert _read(path, end_line=100).output.startswith("1\tline 1\n")
 
 
 def test_headings_in_code_fences_are_not_sections() -> None:
     text = "## One\n````md\n## No\n```\n## No\n````\n### Deep\n## Two\n"
-    assert markdown_sections(text) == [(0, "One"), (text.index("## Two"), "Two")]
-
-
-def test_parts_count_bytes_and_respect_configured_limits(tmp_path: Path) -> None:
-    path = tmp_path / "wide.txt"
-    path.write_text("漢字かな" * 3000, encoding="utf-8")
-    result = _read(path, 0, ConfigManager(READ_MAX_CHARS=2500))
-    assert len(result.output.encode()) <= 2500
-    assert "Later sections" not in result.output
-
-    tiny = ConfigManager(READ_MAX_CHARS=1)
-    assert 0 < _read(path, 0, tiny).metadata["next_offset"] <= MIN_PAGE_CHARS
+    assert markdown_sections(text) == [(1, "One"), (8, "Two")]
 
 
 @pytest.mark.parametrize("letter", ["x", "漢"])
-@pytest.mark.parametrize("long_title", [900, 1200, 3000])
-def test_a_long_early_heading_does_not_overflow_the_part(
-    tmp_path: Path, letter: str, long_title: int
+def test_a_line_longer_than_a_part_continues_by_character(
+    tmp_path: Path, letter: str
 ) -> None:
-    path = tmp_path / "headings.md"
-    later = "".join(f"## {letter * 20} {n}\n{'body ' * 12}\n" for n in range(300))
-    text = f"Intro\n## {letter * long_title}\n{later}"
+    path = tmp_path / "bundle.min.js"
+    text = "short\n" + letter * 9000 + "\nlast\n"
     path.write_text(text, encoding="utf-8")
-    config = ConfigManager(READ_MAX_CHARS=6000)
-    offset, seen = 0, ""
-    while offset is not None:
-        result = _read(path, offset, config)
-        assert len(result.output.encode()) <= config.read_max_chars
-        following = result.metadata["next_offset"]
-        seen += text[offset:following]
-        assert result.output.startswith(text[offset:following])
-        offset = following
-    assert seen == text
+    config = _config(2500)
+    assert _lines(_read(path, config)) == ["short"]
+
+    result = _read(path, config, start_line=2)
+    seen = ""
+    while "char_offset=" in result.output:
+        assert result.output.startswith("[PARTIAL: part of line 2 of 3.")
+        assert len(result.output.encode()) <= 2500
+        seen += result.output.split("\t", 1)[1]
+        offset = int(result.output.split("char_offset=")[1].split(".")[0])
+        assert text[offset - len(seen) : offset] == seen
+        result = _read(path, config, char_offset=offset)
+    rest = _lines(result)
+    assert seen + rest[0] == letter * 9000
+    assert rest[1:] == ["last"]
+    assert "from inside line 2" in result.output
 
 
-def test_short_and_empty_files_and_bad_offsets(tmp_path: Path) -> None:
+def test_many_long_headings_do_not_overflow_the_part(tmp_path: Path) -> None:
+    path = tmp_path / "headings.md"
+    sections = "".join(f"## {'漢' * 200} {n}\n{'body ' * 12}\n" for n in range(300))
+    path.write_text(f"Intro\n{sections}", encoding="utf-8")
+    result = _read(path)
+    assert "more sections" in result.output
+    assert len(result.output.encode()) <= 6000
+
+
+def test_only_a_newline_ends_a_line(tmp_path: Path) -> None:
+    path = tmp_path / "odd.txt"
+    path.write_bytes("a\x0cb\u2028c\r\nd\r\n".encode())
+    assert _read(path).output == "1\ta\x0cb\u2028c\n2\td"
+
+
+def test_short_and_empty_files_and_bad_positions(tmp_path: Path) -> None:
     short, empty = tmp_path / "short.md", tmp_path / "empty.md"
     short.write_text("hello\n", encoding="utf-8")
     empty.touch()
-    assert _read(short, 0).output == "hello\n"
-    assert _read(short, 0).metadata["next_offset"] is None
-    assert _read(empty, 0).success
-    past = _read(short, 6)
-    assert not past.success and "past the end" in (past.error or "")
-    problem = ReadTool().validate_params(ReadToolParams(file_path="a", offset=-1))
-    assert problem == "Offset must be 0 or greater"
+    assert _read(short).output == "1\thello"
+    assert _read(empty).success and _read(empty).output == ""
+    past = _read(short, start_line=2)
+    assert not past.success and "past the end of the file (1 lines)" in past.error
+    past = _read(short, char_offset=6)
+    assert not past.success and "past the end of the file (6 char" in past.error
 
 
-def test_without_an_offset_only_a_long_file_is_split(tmp_path: Path) -> None:
-    short, long = tmp_path / "short.cs", tmp_path / "long.cs"
-    config = ConfigManager()
-    short.write_text("x" * config.read_max_chars, encoding="utf-8")
-    result = _read(short, None, config)
-    assert result.output == "x" * config.read_max_chars
-    assert set(result.metadata) == {"file_path", "file_size", "encoding"}
+@pytest.mark.parametrize(
+    "params, problem",
+    [
+        ({"start_line": 0}, "start_line must be 1 or greater"),
+        ({"start_line": 5, "end_line": 4}, "end_line must not come before"),
+        ({"end_line": 0}, "end_line must not come before"),
+        ({"char_offset": -1}, "char_offset must be 0 or greater"),
+        ({"char_offset": 5, "start_line": 1}, "not both"),
+    ],
+)
+def test_bad_ranges_are_refused(params: dict[str, int], problem: str) -> None:
+    found = ReadTool().validate_params(ReadToolParams(file_path="a", **params))
+    assert found is not None and problem in found
 
-    long.write_text("line of code\n" * 5000, encoding="utf-8")
-    result = _read(long, None, config)
-    assert result.output == _read(long, 0, config).output
-    assert f"Continue with offset={result.metadata['next_offset']}." in result.output
+
+@pytest.mark.parametrize(
+    "window, free, expected",
+    [
+        (200_000, None, MAX_READ_BYTES),
+        (1_000_000, 900_000, MAX_READ_BYTES),
+        (100_000, 90_000, 30_000),
+        (8_000, None, MIN_READ_BYTES),
+        (200_000, 25_000, 25_000),
+        (200_000, 0, MIN_READ_BYTES),
+    ],
+)
+def test_a_part_fits_the_window_of_the_model_that_reads(
+    window: int, free: int | None, expected: int
+) -> None:
+    with running_tool_call(ToolCallContext(window, free)):
+        assert file_read_budget(ConfigManager()) == expected
+        assert file_read_budget(_config(1234)) == 1234

@@ -187,6 +187,15 @@ class PreserveBoundaryTest(unittest.TestCase):
 
         self.assertEqual(compactor.preserve_boundary(history), len(history) - 1)
 
+    def test_a_larger_window_keeps_more_recent_bytes(self):
+        kept = {1000: 65_536, 200_000: 200_000, 2_000_000: 262_144}
+        compactor = _make_compactor(_tracker_at(0))
+        for window, expected in kept.items():
+            compactor.update_limits(window)
+            self.assertEqual(compactor.recent_bytes, expected)
+            built = _make_compactor(_tracker_at(0), max_tokens=window)
+            self.assertEqual(built.recent_bytes, expected)
+
     def test_oversized_message_is_evictable_one_turn_later(self):
         compactor = _make_compactor(_tracker_at(0))
         history = _create_history(12)

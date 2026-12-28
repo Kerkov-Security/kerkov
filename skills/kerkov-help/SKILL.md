@@ -17,10 +17,10 @@ Answer questions about using Kerkov from its own documentation. These pages ship
 with the running version, so prefer them to memory and web search.
 
 1. Pick the page that covers the question. Read a second one only if needed.
-2. Read it with `read`, passing `offset: 0`:
+2. Read it with `read`:
    `<kerkov_docs>/<page>`, for example `<kerkov_docs>/guides/approvals.md`.
-   A long page comes in parts. Each part ends with the next `offset` and the
-   offsets of later sections: jump to the section you need.
+   A long page comes in parts. Each part starts with the next `start_line` and
+   those of later sections: jump to the section you need.
 3. Answer from what you read and name the page. If it does not answer the question,
    say so instead of guessing.
 

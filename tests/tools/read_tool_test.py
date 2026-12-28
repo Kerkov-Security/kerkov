@@ -30,7 +30,7 @@ class ReadToolWorkspaceTest(unittest.TestCase):
             result = asyncio.run(tool.run(ReadToolParams(file_path="notes/out.txt")))
 
             self.assertTrue(result.success)
-            self.assertEqual(result.output, "hello")
+            self.assertEqual(result.output, "1\thello")
             self.assertEqual(result.metadata["file_path"], str(path))
 
     def test_relative_path_cannot_escape_workspace(self):
@@ -55,7 +55,7 @@ class ReadToolWorkspaceTest(unittest.TestCase):
             result = asyncio.run(tool.run(ReadToolParams(file_path=str(absolute))))
 
             self.assertTrue(result.success)
-            self.assertEqual(result.output, "hello")
+            self.assertEqual(result.output, "1\thello")
             self.assertEqual(result.metadata["file_path"], str(absolute.resolve()))
 
 
@@ -155,7 +155,7 @@ class ReadToolExecuteValidationTest(unittest.TestCase):
             )
 
             self.assertTrue(result.success)
-            self.assertEqual(result.output, "hello")
+            self.assertEqual(result.output, "1\thello")
 
 
 if __name__ == "__main__":

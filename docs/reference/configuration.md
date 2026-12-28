@@ -340,7 +340,8 @@ local instance and sets `SEARCH_PROVIDER`/`SEARCH_BASE_URL` for you.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `READ_MAX_CHARS` | `20000` | Output budget for one part of a file (`read`), one page of results (`search_files`) or one web page (`read_url`), markers included. `read` counts UTF-8 bytes. A larger value means fewer calls but more context per call. |
+| `FILE_READ_MAX_BYTES` | _(unset)_ | Size of one part of a file (`read`). A page of `search_files` results uses it too, up to 20,000 bytes. When unset, it depends on the model's context window: see [`read`](tools/read-write.md#read). A larger value means fewer calls but more context per call. |
+| `READ_MAX_CHARS` | `20000` | Output budget for one web page (`read_url`), markers included. |
 | `READ_TIMEOUT_SECONDS` | `15` | Per-fetch timeout for `read_url`. |
 
 ## CVE intelligence (`cve_lookup`)

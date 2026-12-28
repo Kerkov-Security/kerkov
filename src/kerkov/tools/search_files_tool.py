@@ -15,11 +15,13 @@ from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager, get_config
 from kerkov.core.run_workspace import get_current_workspace, resolve_file_path
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
+from kerkov.tools.text_pages import file_read_budget
 
 SKIPPED_DIRECTORIES = frozenset({".git", ".hg", ".svn", "node_modules"})
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_RESULTS = 5000
 MAX_LINE_CHARS = 200
+MAX_PAGE_BYTES = 20000
 SEARCH_TIMEOUT_SECONDS = 30.0
 _BINARY_PROBE_BYTES = 8192
 
@@ -34,7 +36,7 @@ class SearchFilesParams(ToolParams):
         default=None, description="Only these files, e.g. *.{ts,tsx} or src/**/*.cs"
     )
     ignore_case: bool = Field(default=False)
-    skip: int = Field(default=0, description="Results to skip, to get the next page")
+    skip: int = Field(default=0, description="Results to skip")
 
 
 @dataclass
@@ -121,7 +123,7 @@ def _walk(target: Path, search: _Search) -> Iterator[Path]:
 
 
 def _load_text(path: Path) -> Optional[Tuple[str, bool]]:
-    """A file's text and whether `read` offsets apply, or None if it is not text."""
+    """A file's text and whether `read` can open it, or None if it is not text."""
     try:
         if path.stat().st_size > MAX_FILE_BYTES:
             return None
@@ -138,16 +140,17 @@ def _load_text(path: Path) -> Optional[Tuple[str, bool]]:
     return text.replace("\r\n", "\n").replace("\r", "\n"), exact
 
 
-def _shorten(line: str, column: int) -> str:
-    """Trim a long line to the part around the match."""
+def _shorten(line: str, column: int) -> Tuple[str, Optional[int]]:
+    """The line, or the part around the match and the column where it starts."""
     stripped = line.strip()
     if len(stripped) <= MAX_LINE_CHARS:
-        return stripped
+        return stripped, None
     start = max(column - MAX_LINE_CHARS // 4, 0)
     end = start + MAX_LINE_CHARS
-    return (
+    excerpt = (
         ("…" if start else "") + line[start:end] + ("…" if end < len(line) else "")
-    ).strip()
+    )
+    return excerpt.strip(), start
 
 
 def _matching_lines(
@@ -167,8 +170,11 @@ def _matching_lines(
         start = text.rfind("\n", 0, position) + 1
         end = text.find("\n", position)
         line = text[start : end if end >= 0 else len(text)]
-        where = f"{line_number} @{start}" if exact else str(line_number)
-        yield f"  {where}: {_shorten(line, position - start)}"
+        excerpt, column = _shorten(line, position - start)
+        where = str(line_number)
+        if exact and column is not None:
+            where += f" @{start + column}"
+        yield f"  {where}: {excerpt}"
 
 
 class SearchFilesTool(BaseTool):
@@ -179,9 +185,9 @@ class SearchFilesTool(BaseTool):
         super().__init__(
             name="search_files",
             description=(
-                "List workspace files, or find a regular expression in them. Matches "
-                "show the line number and an `@offset` to pass to `read`. Skips "
-                ".git, node_modules and binary files."
+                "List workspace files, or find a regular expression in them. `@N` "
+                "after a line number is a `char_offset` for `read`. Skips .git, "
+                "node_modules and binary files."
             ),
         )
 
@@ -288,13 +294,13 @@ class SearchFilesTool(BaseTool):
         total = len(search.results)
         if params.skip and params.skip >= total:
             return self._failure(f"skip {params.skip} is past the last of {total}")
-        budget = (self._config or get_config()).read_max_chars
+        budget = min(file_read_budget(self._config or get_config()), MAX_PAGE_BYTES)
         lines: List[str] = []
         used, shown_to, heading = 0, params.skip, None
         for name, entry in search.results[params.skip :]:
             added = [entry] if entry and name == heading else [name, entry]
             added = [line for line in added if line]
-            size = sum(len(line) + 1 for line in added)
+            size = sum(len(line.encode("utf-8")) + 1 for line in added)
             if lines and used + size > budget:
                 break
             lines.extend(added)
