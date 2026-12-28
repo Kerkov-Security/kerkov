@@ -14,6 +14,7 @@ from pydantic import Field
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager, get_config
 from kerkov.core.run_workspace import get_current_workspace, resolve_file_path
+from kerkov.core.tool_call_context import current_tool_call
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tools.text_pages import file_read_budget
 
@@ -48,6 +49,7 @@ class _Search:
     results: List[Tuple[str, str]] = field(default_factory=list)
     searched: int = 0
     unread: int = 0
+    withheld: int = 0
     skipped_directories: set[str] = field(default_factory=set)
     stopped: Optional[str] = None
 
@@ -264,11 +266,15 @@ class SearchFilesTool(BaseTool):
         wanted = regex.compile(glob_expression(params.glob)) if params.glob else None
         whole_path = params.glob is not None and "/" in params.glob
         base = target if target.is_dir() else target.parent
+        denied = current_tool_call().denied_by_rule
         for path in _walk(target, search):
             if search.should_stop():
                 return
             subject = path.relative_to(base).as_posix() if whole_path else path.name
             if wanted is not None and not wanted.fullmatch(subject):
+                continue
+            if denied("read", {"file_path": str(path)}):
+                search.withheld += 1
                 continue
             shown = path.relative_to(root).as_posix()
             if expression is None:
@@ -338,6 +344,8 @@ class SearchFilesTool(BaseTool):
             notes.append(f"{search.searched} files searched")
         if search.unread:
             notes.append(f"{search.unread} binary, unreadable or over 10 MB")
+        if search.withheld:
+            notes.append(f"{search.withheld} withheld by deny rules for read")
         if search.skipped_directories:
             notes.append("skipped " + ", ".join(sorted(search.skipped_directories)))
         if search.stopped:

@@ -3,7 +3,14 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Iterator, Optional
+from typing import Any, Callable, Dict, Iterator, Optional
+
+# Whether the operator's rules deny a call, given its tool name and params.
+DenialCheck = Callable[[str, Dict[str, Any]], bool]
+
+
+def _nothing_denied(tool_name: str, params: Dict[str, Any]) -> bool:
+    return False
 
 
 @dataclass(frozen=True)
@@ -13,6 +20,8 @@ class ToolCallContext:
     context_window: Optional[int] = None
     # Tokens left before the window is full, less what this batch already returned.
     free_context: Optional[int] = None
+    # Lets a tool leave out what another tool's deny rules cover.
+    denied_by_rule: DenialCheck = _nothing_denied
 
 
 _current: ContextVar[ToolCallContext] = ContextVar(

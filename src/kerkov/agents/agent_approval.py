@@ -26,7 +26,7 @@ from kerkov.core.session.approval_mode_manager import (
     ApprovalMode,
     ApprovalModeManager,
 )
-from kerkov.core.session.approval_rules import ApprovalRulesEngine
+from kerkov.core.session.approval_rules import ApprovalRulesEngine, denied_by_rules
 from kerkov.tools.base_tool import BaseTool
 
 logger = get_logger("AgentApproval")
@@ -66,6 +66,12 @@ class AgentDenyRules:
             return False
         return self._rules_engine.evaluate_call(tool, params) == "deny"
 
+    def denies_target(self, tool_name: str, params: Dict[str, Any]) -> bool:
+        """The same check by name, for a target another tool reached."""
+        return denied_by_rules(
+            self._rules_engine, self._mode_manager.current, tool_name, params
+        )
+
 
 class SupervisedAgentApproval(ApprovalStrategy):
     """Deny rules first, then whitelist auto-approval or the operator's review."""
@@ -103,3 +109,8 @@ class SupervisedAgentApproval(ApprovalStrategy):
         if self._deny_rules is not None and self._deny_rules.denies(tool, params):
             return False
         return self._gate is None or not self._gate.should_review(self._session)
+
+    def denied_by_rule(self, tool_name: str, params: Dict[str, Any]) -> bool:
+        return self._deny_rules is not None and self._deny_rules.denies_target(
+            tool_name, params
+        )

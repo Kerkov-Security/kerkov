@@ -5,16 +5,27 @@ import os
 import time
 from pathlib import Path
 from typing import Any, Iterator
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from kerkov.agents.agent_approval import AgentDenyRules, SupervisedAgentApproval
+from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
 from kerkov.core.config_manager import ConfigManager
+from kerkov.core.conversation_engine import (
+    ConversationEngine,
+    InteractiveApproval,
+    QuietSink,
+)
 from kerkov.core.run_workspace import reset_current_workspace, set_current_workspace
+from kerkov.core.session.approval_mode_manager import ApprovalMode, ApprovalModeManager
+from kerkov.core.session.approval_rules import ApprovalRulesEngine, parse_rules
+from kerkov.models.basic_models import ToolCall
 from kerkov.tools import search_files_tool
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.read_tool import ReadTool, ReadToolParams
 from kerkov.tools.search_files_tool import SearchFilesParams, SearchFilesTool
+from kerkov.web.runtime.approval import WebApprovalStrategy
 
 
 @pytest.fixture
@@ -218,3 +229,76 @@ def test_a_workspace_is_required() -> None:
     finally:
         reset_current_workspace(token)
     assert not result.success and "workspace" in (result.error or "")
+
+
+def _create_mock_approval(front_end: str, mode: ApprovalMode, *rules: str) -> Any:
+    engine = ApprovalRulesEngine(parse_rules([{"deny": rule} for rule in rules]))
+    modes = ApprovalModeManager(initial=mode)
+    if front_end == "cli":
+        helper = ToolApprovalCliHelper(MagicMock(), rules_engine=engine)
+        return InteractiveApproval(helper, modes)
+    if front_end == "web":
+        return WebApprovalStrategy(
+            bus=MagicMock(),
+            controller=MagicMock(),
+            rules_engine=engine,
+            mode_manager=modes,
+        )
+    return SupervisedAgentApproval(
+        MagicMock(), deny_rules=AgentDenyRules(engine, modes)
+    )
+
+
+def _run_through_engine(approval: Any, **params: Any) -> ToolResult:
+    """Run the tool as the engine does, past its own approval."""
+    call = ToolCall(tool_name="search_files", parameters=params, call_id="c1")
+    with patch.object(
+        type(approval), "approve", AsyncMock(return_value=MagicMock(approved=True))
+    ):
+        _, result = asyncio.run(
+            ConversationEngine().execute_tool_call(
+                SearchFilesTool(config=ConfigManager()),
+                call,
+                approval=approval,
+                output=QuietSink(),
+                interrupt=None,
+                stop_sensitive=False,
+            )
+        )
+    assert result is not None and result.success
+    return result
+
+
+@pytest.mark.parametrize("front_end", ["cli", "web", "agent"])
+@pytest.mark.parametrize(
+    "rule",
+    [
+        'read({"file_path": "repo/src/*"})',
+        'read({"file_path": "re:/src/"})',
+        'read({"file_path": "*/workspace/repo/src/*"})',
+    ],
+)
+def test_files_that_read_denies_are_left_out(
+    workspace: Path, front_end: str, rule: str
+) -> None:
+    approval = _create_mock_approval(front_end, ApprovalMode.NORMAL, rule)
+    found = _run_through_engine(approval, pattern="Login")
+    assert found.output.splitlines()[0] == "repo/readme.md"
+    assert "src" not in found.output
+    assert "2 withheld by deny rules for read" in found.output
+    listed = _run_through_engine(approval)
+    assert listed.output.splitlines()[:-1] == ["repo/readme.md"]
+    direct = _run_through_engine(approval, pattern="Login", path="repo/src/app.tsx")
+    assert direct.metadata["results"] == 0
+
+
+@pytest.mark.parametrize("front_end", ["cli", "web", "agent"])
+def test_yolo_and_other_rules_withhold_nothing(workspace: Path, front_end: str) -> None:
+    rule = 'read({"file_path": "repo/*"})'
+    yolo = _create_mock_approval(front_end, ApprovalMode.YOLO, rule)
+    other = _create_mock_approval(
+        front_end, ApprovalMode.NORMAL, 'write({"file_path": "repo/*"})'
+    )
+    for approval in (yolo, other):
+        output = _run_through_engine(approval).output
+        assert output.splitlines()[-1] == "[3 files]"
