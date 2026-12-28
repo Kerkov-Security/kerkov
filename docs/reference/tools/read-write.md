@@ -16,13 +16,26 @@ not truncated — filter it with [`exec`](exec-process.md) instead.
 |---|---|---|---|
 | `file_path` | string | **required** | Path to read. Relative paths resolve inside the engagement workspace; absolute paths are honoured as explicit operator paths. |
 | `max_size` | integer | `10485760` (10 MB) | Size ceiling in bytes, checked before reading. Must be positive. It *replaces* the 10 MB default rather than capping it, so a larger value raises the limit as well as lowers it. |
-| `offset` | integer | unset | Start at this character: an offset the previous part or a `search_files` match gave. |
+| `start_line` | integer | `1` | First line to return. |
+| `end_line` | integer | last line | Last line to return. |
+| `char_offset` | integer | unset | Start at this character. It is only for a line too long for one part, such as minified code, and cannot be combined with a line range. |
 
-A file larger than [`READ_MAX_CHARS`](../configuration.md#file-and-web-page-reads)
-(20,000 bytes) comes in parts, and each part reaches the model whole. A part ends
-with the `offset` of the next one. Markdown section hints appear when space allows.
-If the limit cannot fit a character and the continuation marker, `read` returns an
-error asking for a larger `READ_MAX_CHARS`.
+Every line starts with its number and a tab. A long file comes in parts, and each part
+reaches the model whole. Anything less than the complete file starts with a notice:
+
+```text
+[PARTIAL: lines 1-410 of 1203. Continue with start_line=411.]
+```
+
+For a Markdown file, the notice lists later `##` sections and their line numbers when
+space allows. If the limit cannot fit a numbered character and the required notice,
+`read` returns an error asking for a larger `FILE_READ_MAX_BYTES`.
+
+The size of a part depends on the context window of the model that is reading: 30% of the
+window's token count, taken as bytes, between 6,000 and 60,000. A model with a 128,000-token
+window gets about 38 KB. Reads requested together share what is left of the window: they return
+no more bytes than it has free tokens, except that each may return 6,000 bytes. Set
+[`FILE_READ_MAX_BYTES`](../configuration.md#file-and-web-page-reads) to use a fixed size instead.
 
 ### Approval
 
@@ -35,15 +48,14 @@ workspace. Kerkov's own secrets at their default locations are denied before it:
 `CODEX_STATE_PATH`, add a matching deny to `~/.kerkov/approvals.yaml`. If you remove that rule, an approval saved from a `read` prompt widens
 to **the directory containing the file** — `read` of one file in `/etc` offers
 `/etc/*`, not all of `read`. A bare filename with no directory component has no
-parent to widen to, so it saves as that call only. `max_size` and `offset` never
-reach a saved rule.
+parent to widen to, so it saves as that call only. `max_size`, the line range and
+`char_offset` never reach a saved rule.
 
 ### Returns
 
-The file's text as output. Metadata carries `file_path` (fully resolved),
-`file_size`, and `encoding`. For a file read in parts, it also carries `total_chars` and
-`next_offset`, which is `null` for the last part. An `offset` past the end of the
-file is an error.
+The numbered lines as output. Metadata carries `file_path` (fully resolved),
+`file_size`, `encoding`, `first_line`, `last_line` and `total_lines`. A start past the
+end of the file is an error.
 
 A file that will not decode as UTF-8 still succeeds, with `encoding: "binary"`:
 the output is a `[Binary file - N bytes]` line followed by the first 500 bytes as
@@ -60,7 +72,7 @@ hex, so the model can identify the format without the bytes flooding context.
 ```
 
 ```json
-{ "file_path": "notes/long-report.md", "offset": 0 }
+{ "file_path": "repo/src/Api/Service/OtpService.cs", "start_line": 230, "end_line": 290 }
 ```
 
 The second path is relative, so it resolves under the engagement workspace —
@@ -85,22 +97,26 @@ cannot use `exec`.
 
 ### Returns
 
-Matches grouped by file, one per line of text, with the line number and an
-`@offset` that `read` accepts:
+Matches grouped by file, one per line of text, with the line number:
 
 ```text
 repo/src/Api/Service/OtpService.cs
-  245 @12737: public async Task<OtpResult> VerifyOtpAsync(
+  245: public async Task<OtpResult> VerifyOtpAsync(
 [1 matching line; 1 files searched]
 ```
+
+A line over 200 characters is trimmed around the match. It then shows `@N` after the line
+number, the `char_offset` where the excerpt starts. A page holds up to 20,000 bytes, or less
+when `read` would return less.
 
 The last line says what the search covered. It names skipped directories (`.git`,
 `.hg`, `.svn`, `node_modules`), counts files that are binary, unreadable or over
 10 MB, and counts files withheld by deny rules. It says `INCOMPLETE` with the reason if a
 directory could not be opened or the search stopped early: after 30 seconds, at 5,000
-results, or on a pattern that was too slow. To search a skipped
-directory, pass it as `path`. Metadata carries `results`, `next_skip` and
-`complete`. A file that is not UTF-8 is searched, but its matches have no offset.
+results, or on a pattern that was too slow. To search a skipped directory, pass it as
+`path`. Metadata carries `results`, `next_skip` and
+`complete`. A file that is not UTF-8 is searched, but `read` cannot open it as text, so its
+trimmed lines have no `@N`.
 
 ### Approval
 

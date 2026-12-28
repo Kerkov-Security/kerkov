@@ -15,20 +15,22 @@ def _nothing_denied(tool_name: str, params: Dict[str, Any]) -> bool:
 
 @dataclass(frozen=True)
 class ToolCallContext:
-    """Facts the engine passes to one tool call."""
+    """Facts the engine passes to one tool call; None means unknown."""
 
+    context_window: Optional[int] = None
+    # Tokens left before the window is full, less what this batch already returned.
+    free_context: Optional[int] = None
     # Lets a tool leave out what another tool's deny rules cover.
     denied_by_rule: DenialCheck = _nothing_denied
 
 
-_current: ContextVar[Optional[ToolCallContext]] = ContextVar(
-    "tool_call_context", default=None
+_current: ContextVar[ToolCallContext] = ContextVar(
+    "tool_call_context", default=ToolCallContext()
 )
 
 
 def current_tool_call() -> ToolCallContext:
-    """The running call's context, or an empty one outside the engine."""
-    return _current.get() or ToolCallContext()
+    return _current.get()
 
 
 @contextmanager

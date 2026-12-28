@@ -81,7 +81,7 @@ def test_file_io_yields_to_the_event_loop(tmp_path: Path, operation: str) -> Non
                 assert result.output == (
                     "[Binary file - 1 bytes]\nff..."
                     if operation == "binary"
-                    else "notes"
+                    else "1\tnotes"
                 )
             else:
                 assert target.read_bytes() == (b"notesmore" if appending else b"more")

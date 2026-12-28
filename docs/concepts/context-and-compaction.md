@@ -62,7 +62,9 @@ protects three regions:
 ### The recent window is bounded by bytes, not just count
 
 `preserve_boundary` keeps `PRESERVE_RECENT_TURNS` (6) messages — but *subject to*
-`PRESERVE_RECENT_BYTES` (65536). Count alone was the original rule, and it had a
+a byte budget: 65,536 (`PRESERVE_RECENT_BYTES`), or one byte per token of the context
+window if that is more, up to 262,144. The larger budget leaves room for the larger parts
+`read` returns on such models. Count alone was the original rule, and it had a
 failure mode: one oversized message (a `recall(full=true)` expansion, deliberately
 not clipped on the way in) would pin the whole six-message window, with eviction
 structurally forbidden from touching it, and the engine would sit over threshold

@@ -8,21 +8,24 @@ from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager, get_config
 from kerkov.core.run_workspace import resolve_file_path
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
-from kerkov.tools.text_pages import markdown_sections, page_text
+from kerkov.tools.text_pages import (
+    file_read_budget,
+    markdown_sections,
+    page_text,
+    split_lines,
+)
 
 
 class ReadToolParams(ToolParams):
-    file_path: str = Field(description="Path to the file to read")
+    file_path: str = Field(description="File to read")
     max_size: Optional[int] = Field(
-        default=None,
-        description="Maximum file size in bytes (default: 10MB)",
+        default=None, description="File size limit in bytes (default: 10MB)"
     )
-    offset: Optional[int] = Field(
+    start_line: Optional[int] = Field(default=None)
+    end_line: Optional[int] = Field(default=None)
+    char_offset: Optional[int] = Field(
         default=None,
-        description=(
-            "Start at this character: an offset the previous part or "
-            "`search_files` gave"
-        ),
+        description="Continue inside a very long line, as the last part said",
     )
 
 
@@ -37,9 +40,9 @@ class ReadTool(BaseTool):
         super().__init__(
             name="read",
             description=(
-                "Read a text file. Relative paths resolve in the engagement "
-                "workspace; absolute paths are used as given. A long file comes in "
-                "parts, each ending with the `offset` of the next. Limit: 10MB."
+                "Read a text file with line numbers. Relative paths resolve in the "
+                "engagement workspace; absolute paths are used as given. A long file "
+                "comes in parts marked PARTIAL."
             ),
         )
 
@@ -49,7 +52,9 @@ class ReadTool(BaseTool):
     def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
         """Widen to the directory holding the file."""
         return ApprovalScope.parent_directory(
-            params, "file_path", volatile=("max_size", "offset")
+            params,
+            "file_path",
+            volatile=("max_size", "start_line", "end_line", "char_offset"),
         )
 
     def validate_params(self, toolParams: ReadToolParams) -> Optional[str]:
@@ -68,8 +73,16 @@ class ReadTool(BaseTool):
         if toolParams.max_size is not None and toolParams.max_size <= 0:
             return "Max file size must be greater than 0"
 
-        if toolParams.offset is not None and toolParams.offset < 0:
-            return "Offset must be 0 or greater"
+        start, end = toolParams.start_line, toolParams.end_line
+        if start is not None and start < 1:
+            return "start_line must be 1 or greater"
+        if end is not None and end < (start or 1):
+            return "end_line must not come before start_line"
+        if toolParams.char_offset is not None:
+            if toolParams.char_offset < 0:
+                return "char_offset must be 0 or greater"
+            if start is not None or end is not None:
+                return "Use char_offset or start_line and end_line, not both"
 
         return None
 
@@ -119,14 +132,7 @@ class ReadTool(BaseTool):
                 "file_size": file_size,
                 "encoding": "utf-8",
             }
-            budget = (self._config or get_config()).read_max_chars
-            if toolParams.offset is not None or len(content.encode("utf-8")) > budget:
-                return self._page(
-                    path, content, toolParams.offset or 0, metadata, budget
-                )
-            return ToolResult(
-                success=True, output=content, error=None, metadata=metadata
-            )
+            return self._page(path, content, toolParams, metadata)
 
         except UnicodeDecodeError:
             try:
@@ -172,32 +178,49 @@ class ReadTool(BaseTool):
                 metadata={"file_path": toolParams.file_path},
             )
 
-    @staticmethod
     def _page(
-        path: Path, content: str, offset: int, metadata: Dict[str, Any], budget: int
+        self,
+        path: Path,
+        content: str,
+        params: ReadToolParams,
+        metadata: Dict[str, Any],
     ) -> ToolResult:
-        """One part of a file; history keeps all of it."""
-        total = len(content)
-        metadata = {**metadata, "total_chars": total, "next_offset": total}
-        if offset and offset >= total:
+        """The lines asked for, numbered; history keeps all of them."""
+        start, total = params.start_line or 1, len(split_lines(content))
+        problem = None
+        if start > total:
+            problem = f"start_line {start} is past the end of the file ({total} lines)"
+        elif params.char_offset and params.char_offset >= len(content):
+            problem = (
+                f"char_offset {params.char_offset} is past the end of the file "
+                f"({len(content)} characters)"
+            )
+        if problem is not None:
             return ToolResult(
                 success=False,
                 output="",
-                error=f"Offset {offset} is past the end of the file ({total} characters)",
-                metadata={**metadata, "next_offset": None},
+                error=problem,
+                metadata={**metadata, "total_lines": total},
             )
+        if not content:
+            return ToolResult(success=True, output="", metadata=metadata)
         page = page_text(
             content,
-            offset,
-            max_chars=budget,
-            max_bytes=budget,
+            max_bytes=file_read_budget(self._config or get_config()),
+            start_line=start,
+            end_line=params.end_line,
+            char_offset=params.char_offset,
             sections=markdown_sections(content) if path.suffix == ".md" else [],
         )
         return ToolResult(
             success=True,
             output=page.output,
-            error=None,
-            metadata={**metadata, "next_offset": page.next_offset},
+            metadata={
+                **metadata,
+                "first_line": page.first_line,
+                "last_line": page.last_line,
+                "total_lines": page.total_lines,
+            },
         )
 
     def _resolve_read_path(self, file_path: str) -> Path:

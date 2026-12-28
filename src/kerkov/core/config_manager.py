@@ -153,6 +153,7 @@ UNTRUSTED_DOTENV_SETTINGS = frozenset(
         "SEARCH_PROVIDER",
         "SEARCH_MAX_RESULTS",
         "SEARCH_TIMEOUT_SECONDS",
+        "FILE_READ_MAX_BYTES",
         "READ_MAX_CHARS",
         "READ_TIMEOUT_SECONDS",
         "SEARXNG_STARTUP_TIMEOUT_SECONDS",
@@ -348,6 +349,8 @@ class ConfigManager(BaseModel):
     search_timeout_seconds: int = Field(15, alias="SEARCH_TIMEOUT_SECONDS", gt=0)
 
     read_max_chars: int = Field(20000, alias="READ_MAX_CHARS", gt=0)
+    # None sizes each part to the context window of the model that is reading.
+    file_read_max_bytes: Optional[int] = Field(None, alias="FILE_READ_MAX_BYTES", gt=0)
     read_timeout_seconds: int = Field(15, alias="READ_TIMEOUT_SECONDS", gt=0)
 
     # Managed SearXNG (`/searxng`). The container is published on loopback only
@@ -540,6 +543,12 @@ class ConfigManager(BaseModel):
         if tokens <= 0:
             raise ValueError(f"MAX_RESPONSE_TOKENS must be positive, got {tokens}")
         return tokens
+
+    @field_validator("file_read_max_bytes", mode="before")
+    @classmethod
+    def validate_file_read_max_bytes(cls, v):
+        """Empty means 'size reads to the model's context window'."""
+        return None if isinstance(v, str) and not v.strip() else v
 
     @field_validator("skills_extra_dirs", mode="before")
     @classmethod
@@ -736,6 +745,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "SEARCH_BASE_URL",
             "SEARCH_MAX_RESULTS",
             "SEARCH_TIMEOUT_SECONDS",
+            "FILE_READ_MAX_BYTES",
             "READ_MAX_CHARS",
             "READ_TIMEOUT_SECONDS",
             "SEARXNG_DOCKER_IMAGE",

@@ -64,9 +64,7 @@ async def prepare_history(
     # A recent window suitable for the old model may alone exceed the new one.
     fixed_size = fit.footprint(history[: compactor.first_compactable_index(history)])
     recent_budget = max(1, int((budget / fit.tokens_per_byte - fixed_size) / 2))
-    compactor.PRESERVE_RECENT_BYTES = min(
-        compactor.PRESERVE_RECENT_BYTES, recent_budget
-    )
+    compactor.recent_bytes = min(compactor.recent_bytes, recent_budget)
     loop = session.kernel.build_loop_session(
         history=history,
         tools=session.tools,

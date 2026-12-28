@@ -17,7 +17,7 @@ import asyncio
 import contextlib
 import time
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import (
     Any,
@@ -1439,6 +1439,7 @@ class ConversationEngine:
         stopped = False
         terminated = False
         should_terminate = False
+        free_context = self._free_context(session)
         for tool_call in response.tool_calls:
             if not stopped and self._stop_requested(session):
                 # A stop that lands between calls must not start the next one:
@@ -1502,6 +1503,12 @@ class ConversationEngine:
                         session.interrupt_ends_turn
                         and tool_call.tool_name not in session.stop_exempt_tools
                     ),
+                    context=ToolCallContext(
+                        context_window=(
+                            session.compactor.max_tokens if session.compactor else None
+                        ),
+                        free_context=free_context,
+                    ),
                 )
                 if tool_result is None:
                     if approval_result.denied_by_rule:
@@ -1551,6 +1558,8 @@ class ConversationEngine:
             history_result, artifact_id = await self._ingest_and_clip(
                 session, tool_call, tool_result
             )
+            if free_context is not None:
+                free_context -= len(history_result.output.encode("utf-8"))
             self._append(
                 session,
                 Message(
@@ -1580,6 +1589,14 @@ class ConversationEngine:
 
         return should_terminate or self._stop_requested(session)
 
+    @staticmethod
+    def _free_context(session: LoopSession) -> Optional[int]:
+        """Tokens the window has left, going by the usage the provider reported."""
+        if session.compactor is None or session.token_tracker is None:
+            return None
+        used = session.token_tracker.total_tokens
+        return max(session.compactor.max_tokens - used, 0)
+
     async def execute_tool_call(
         self,
         tool: BaseTool,
@@ -1589,6 +1606,7 @@ class ConversationEngine:
         output: OutputSink,
         interrupt: Optional[InterruptHandle],
         stop_sensitive: bool,
+        context: ToolCallContext = ToolCallContext(),
     ) -> Tuple[ToolApprovalResult, Optional[ToolResult]]:
         """Approve and execute one tool call, returning no result on denial."""
         params = tool_call.parameters
@@ -1609,7 +1627,7 @@ class ConversationEngine:
                     lambda followup: approval.permits_unprompted(tool, followup)
                 ),
                 running_tool_call(
-                    ToolCallContext(denied_by_rule=approval.denied_by_rule)
+                    replace(context, denied_by_rule=approval.denied_by_rule)
                 ),
             ):
                 return await tool.execute(params, call_id=tool_call.call_id)

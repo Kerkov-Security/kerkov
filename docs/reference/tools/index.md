@@ -135,7 +135,7 @@ cannot consume the context window. Output at or below
 [`TOOL_OUTPUT_MAX_CHARS`](../configuration.md#context-and-compaction)
 (6000) passes through untouched. Larger output collapses repeated lines, then
 falls back to a head-and-tail preview. `read`, `search_files` and `read_url` are exempt:
-they return pages of up to [`READ_MAX_CHARS`](../configuration.md#file-and-web-page-reads)
+they return pages with [their own size limits](../configuration.md#file-and-web-page-reads)
 and say how to get the next one.
 
 When the knowledge base is on, the full original output is stored first and the

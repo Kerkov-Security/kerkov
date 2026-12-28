@@ -36,10 +36,8 @@ def test_the_skill_loads_whole_and_its_paths_can_be_read() -> None:
     assert "<kerkov_docs>" not in result.output
     match = re.search(r"example `([^`]+/guides/approvals\.md)`", result.output)
     assert match is not None
-    read = asyncio.run(
-        ReadTool().run(ReadToolParams(file_path=match.group(1), offset=0))
-    )
-    assert read.success and read.output.startswith("# ")
+    read = asyncio.run(ReadTool().run(ReadToolParams(file_path=match.group(1))))
+    assert read.success and "1\t# " in read.output
 
 
 def test_the_catalog_offers_it_for_questions_about_kerkov() -> None:

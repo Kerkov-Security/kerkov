@@ -434,7 +434,7 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   A workflow must neither hide visible chat nor leak into its visible summary.
 - Selection fails **loudly**: a `None` return logs and warns once rather than
   passing for a no-op success. The recent window is bounded by both
-  `PRESERVE_RECENT_TURNS` and `PRESERVE_RECENT_BYTES`, so one oversized recent
+  `PRESERVE_RECENT_TURNS` and `recent_bytes`, so one oversized recent
   result cannot pin it beyond eviction's reach. A `tool_use`/`tool_result` group
   is never split.
 - Eviction replaces **only the output body**, cutting at `TOOL_OUTPUT_MARKER`

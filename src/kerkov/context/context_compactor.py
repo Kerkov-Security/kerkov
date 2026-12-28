@@ -73,8 +73,10 @@ class ContextCompactor:
     # expansion, which is deliberately not clipped on the way into history —
     # would pin the context for six messages with eviction forbidden to touch
     # it. A whole window of normalized tool results fits well inside this, so
-    # the budget only binds when something abnormally large is in it.
+    # the budget only binds when something abnormally large is in it. A larger
+    # window raises it, up to the maximum, because `read` returns larger parts there.
     PRESERVE_RECENT_BYTES: int = 65536
+    MAX_PRESERVE_RECENT_BYTES: int = 262144
 
     # A tool result smaller than this costs more in reference boilerplate than
     # evicting it reclaims, so it goes to the summarizer intact.
@@ -114,9 +116,8 @@ class ContextCompactor:
         ledger_active: bool = False,
     ):
         self.tracker = token_tracker
-        self.max_tokens = max_context_tokens
         self._threshold_pct = threshold_pct
-        self.threshold = int(max_context_tokens * threshold_pct)
+        self.update_limits(max_context_tokens)
         self.summary_reserve = summary_reserve_tokens
         # When the findings ledger is on, confirmed facts are preserved outside
         # this summary, so the prompt can lean on narrative rather than
@@ -124,9 +125,13 @@ class ContextCompactor:
         self.ledger_active = ledger_active
 
     def update_limits(self, max_context_tokens: int) -> None:
-        """Update the context window size and recompute the compaction threshold."""
+        """Set the context window size and the limits that depend on it."""
         self.max_tokens = max_context_tokens
         self.threshold = int(max_context_tokens * self._threshold_pct)
+        self.recent_bytes = min(
+            max(self.PRESERVE_RECENT_BYTES, max_context_tokens),
+            self.MAX_PRESERVE_RECENT_BYTES,
+        )
 
     def usage_pct(self) -> float:
         """Return current token usage as a fraction of the context window."""
@@ -169,7 +174,7 @@ class ContextCompactor:
         if (
             end < boundary
             and sum(self._message_size_bytes(message) for message in history[end:])
-            > self.PRESERVE_RECENT_BYTES
+            > self.recent_bytes
         ):
             forward = self._forward_group_boundary(history, boundary)
             if forward is not None:
@@ -187,7 +192,7 @@ class ContextCompactor:
         """Index of the oldest message the recent window keeps.
 
         Preserves up to PRESERVE_RECENT_TURNS messages, but stops early once
-        PRESERVE_RECENT_BYTES is spent on content and raw replay blocks, so an
+        `recent_bytes` is spent on content and raw replay blocks, so an
         oversized message ages out of the window after one turn rather than six.
         Selection adjusts this boundary to keep tool exchanges intact. The
         newest message is kept whatever it costs: compaction runs directly after
@@ -198,7 +203,7 @@ class ContextCompactor:
             return 0
 
         index = len(history) - 1
-        budget = self.PRESERVE_RECENT_BYTES - self._message_size_bytes(history[index])
+        budget = self.recent_bytes - self._message_size_bytes(history[index])
 
         while index > 0 and len(history) - index < self.PRESERVE_RECENT_TURNS:
             size = self._message_size_bytes(history[index - 1])

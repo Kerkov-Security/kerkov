@@ -164,11 +164,10 @@ unchanged.
   meaningful keywords recall uses the normal body expansion. The shared tool-output
   normalizer must not clip either form again.
 - **`read`**, **`search_files`** and **`read_url`** are in `KB_CLIP_EXEMPT_TOOLS`: their
-  pages are indexed and stamped with a handle, but kept inline under their own
-  `READ_MAX_CHARS` budget. A second round
-  of clipping would hide part of the requested head before `next_offset`, so
-  continuing from the paging marker would skip text nobody ever saw. The pages are
-  still evictable later and recoverable through `recall`.
+  pages are indexed and stamped with a handle, but kept inline under their own size
+  limits. A second round of clipping would hide text before the position where the page
+  says to continue, so the model would skip text nobody ever saw. The pages are still
+  evictable later and recoverable through `recall`.
 - **`skill_lookup`** pages and the ledger's `graph` and `profile` answers page or bound
   their own output, so a successful one is not clipped either.
 - **Agent reports** from `delegate` and `agent_wait` stay whole when they are too large

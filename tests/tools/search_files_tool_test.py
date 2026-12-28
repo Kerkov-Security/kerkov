@@ -51,20 +51,31 @@ def _search(config: ConfigManager | None = None, **params: Any) -> ToolResult:
     return asyncio.run(tool.run(parsed))
 
 
-def test_a_match_gives_the_line_and_an_offset_that_read_accepts(
+def _read(**params: Any) -> ToolResult:
+    tool = ReadTool(config=ConfigManager())
+    return asyncio.run(tool.run(ReadToolParams(**params)))
+
+
+def test_a_match_gives_the_line_that_read_shows(workspace: Path) -> None:
+    result = _search(pattern=r"Login\(", glob="*.cs")
+    assert result.output.splitlines()[:2] == [
+        "repo/src/api/auth.cs",
+        "  3: Login();",
+    ]
+    read = _read(file_path="repo/src/api/auth.cs", start_line=3, end_line=3)
+    assert read.output.endswith("\n3\t  Login();")
+
+
+def test_a_trimmed_line_gives_a_character_offset_that_read_accepts(
     workspace: Path,
 ) -> None:
-    result = _search(pattern=r"Login\(", glob="*.cs")
-    assert result.output.splitlines()[0] == "repo/src/api/auth.cs"
-    where = result.output.splitlines()[1]
-    assert where.startswith("  3 @") and where.endswith(": Login();")
-    offset = int(where.split("@")[1].split(":")[0])
-    read = asyncio.run(
-        ReadTool(config=ConfigManager()).run(
-            ReadToolParams(file_path="repo/src/api/auth.cs", offset=offset)
-        )
-    )
-    assert read.output.startswith("  Login();")
+    line = "é" * 700 + "Login()" + "y" * 700
+    (workspace / "bundle.js").write_bytes(f"// é\r\n{line}\r\n".encode())
+    entry = _search(pattern="Login", glob="*.js").output.splitlines()[1]
+    where, excerpt = entry.strip().split(": ")
+    assert where.startswith("2 @")
+    read = _read(file_path="bundle.js", char_offset=int(where.split("@")[1]))
+    assert read.output.splitlines()[1].startswith("2\t" + excerpt.strip("…"))
 
 
 @pytest.mark.parametrize(
@@ -95,7 +106,7 @@ def test_pages_cover_every_match_once(workspace: Path) -> None:
     (workspace / "many.txt").write_text(
         "".join(f"hit {n}\n" for n in range(200)), encoding="utf-8"
     )
-    config = ConfigManager(READ_MAX_CHARS=500)
+    config = ConfigManager(FILE_READ_MAX_BYTES=500)
     skip, seen = 0, []
     while skip is not None:
         result = _search(config, pattern=r"^hit", path="many.txt", skip=skip)
@@ -111,7 +122,7 @@ def test_pages_cover_every_match_once(workspace: Path) -> None:
 def test_one_wide_match_fits_with_its_offset_and_summary(workspace: Path) -> None:
     path = workspace / "wide.txt"
     path.write_text(("hit " + "漢" * 200 + "\n") * 2, encoding="utf-8")
-    config = ConfigManager(READ_MAX_CHARS=500)
+    config = ConfigManager(FILE_READ_MAX_BYTES=500)
     for skip, following in [(0, 1), (1, None)]:
         page = _search(config, pattern="hit", path=path.name, skip=skip)
         assert page.success and len(page.output.encode()) <= 500
@@ -133,7 +144,8 @@ def test_what_was_not_searched_is_reported(workspace: Path) -> None:
 
 
 def test_text_that_is_not_utf8_is_searched_without_an_offset(workspace: Path) -> None:
-    (workspace / "old.php").write_bytes("$café = eval($x);\n".encode("latin-1"))
+    line = "$café = eval($x);" + " " * 10 + "y" * 300
+    (workspace / "old.php").write_bytes(line.encode("latin-1"))
     output = _search(pattern="eval", path="old.php").output
     assert "  1: $café = eval($x);" in output
 
@@ -145,15 +157,9 @@ def test_an_empty_match_after_the_last_newline_is_not_a_line(workspace: Path) ->
     path.write_bytes(b"ok\n\n")
     result = _search(pattern="^$", path="blank.txt")
     assert result.metadata["results"] == 1
-    where = result.output.splitlines()[1]
-    assert where.startswith("  2 @")
-    offset = int(where.split("@")[1].split(":")[0])
-    read = asyncio.run(
-        ReadTool(config=ConfigManager()).run(
-            ReadToolParams(file_path=path.name, offset=offset)
-        )
-    )
-    assert read.success and read.output == "\n"
+    assert result.output.splitlines()[1].startswith("  2:")
+    read = _read(file_path=path.name, start_line=2)
+    assert read.success and read.output.endswith("\n2\t")
 
 
 def test_a_directory_that_cannot_be_opened_makes_the_search_incomplete(
