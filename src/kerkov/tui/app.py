@@ -481,11 +481,7 @@ class KerkovTui(App[int]):
             and event.worker.group == "turn"
             and event.state is WorkerState.SUCCESS
         ):
-            if self.host.interrupted:
-                # Delivering now would start a new turn right after the stop.
-                self.host.announce_held_reports()
-            else:
-                self.host.deliver_waiting_reports()
+            self.host.deliver_waiting_reports()
 
     def on_prompt_box_submitted(self, event: PromptBox.Submitted) -> None:
         # A queued Enter must never clear a newer draft or submit it twice.

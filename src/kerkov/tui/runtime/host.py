@@ -107,6 +107,10 @@ class TuiHost(KerkovCLI):
         self.running = False
         # Whether the operator interrupted the current or latest message.
         self.interrupted = False
+        # Set when an interrupted turn leaves reports waiting: only the next
+        # message or a later completion may deliver them, not a local command
+        # or a return from an agent view.
+        self.reports_held = False
         # False until `start()` has connected the provider and registered MCP
         # tools; a turn sent earlier would run without them.
         self.ready = False
@@ -434,6 +438,14 @@ class TuiHost(KerkovCLI):
             self._message_start = None
             self.input_manager.reset_interrupt()
             self.refresh_status()
+        if self.interrupted and self.agent_supervisor.has_undelivered_reports():
+            # Delivering now would start a new turn right after the stop.
+            self.reports_held = True
+            self.store.add_notice(
+                "[dim]Agent reports are waiting. "
+                "Your next message delivers them.[/dim]",
+                level="info",
+            )
         # Sidebar reads can outlast a turn and must not block the next one.
         if self.app is not None:
             self.app.run_worker(
@@ -473,19 +485,17 @@ class TuiHost(KerkovCLI):
     def deliver_waiting_reports(self) -> None:
         """Wake the idle master if a finished agent's report is still undelivered."""
         if (
-            self.agent_focus.is_master
+            not self.reports_held
+            and self.agent_focus.is_master
             and self.agent_supervisor.has_undelivered_reports()
         ):
             self._wake_for_reports()
 
-    def announce_held_reports(self) -> None:
-        """Say where finished agents' reports went when an interrupt left them unread."""
-        if self.agent_supervisor.has_undelivered_reports():
-            self.store.add_notice(
-                "[dim]Agent reports are waiting. "
-                "Your next message delivers them.[/dim]",
-                level="info",
-            )
+    def _wake_on_finished_report(self, session: AgentSession, event: str) -> None:
+        if event == "state" and session in self.agent_supervisor.undelivered():
+            # Released even while attached, so the return delivers this report.
+            self.reports_held = False
+        super()._wake_on_finished_report(session, event)
 
     def _wake_for_reports(self) -> None:
         """Deliver a finished agent's report now if the master is idle."""
