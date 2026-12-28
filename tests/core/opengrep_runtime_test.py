@@ -1,13 +1,16 @@
 """Tests for Kerkov's latest-stable OpenGrep installer."""
 
 import asyncio
+import dataclasses
 import hashlib
+import io
 import json
 import os
 import tempfile
 import threading
 import time
 import unittest
+import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, List
@@ -123,6 +126,25 @@ class LatestReleaseMetadataTest(unittest.TestCase):
         self.assertEqual(request.get_header("Accept"), "application/vnd.github+json")
         self.assertGreater(timeout, 0)
         self.assertLessEqual(timeout, 5)
+
+    def test_finds_the_asset_names_used_since_2_0(self) -> None:
+        for platform_key, name in (
+            ("linux-x86_64-glibc", "opengrep_linux_x86"),
+            ("linux-x86_64-musl", "opengrep_linux_x86"),
+            ("linux-aarch64-musl", "opengrep_linux_aarch64"),
+            ("darwin-arm64", "opengrep_osx_arm64"),
+            ("windows-x86_64", "opengrep_windows_x86.zip"),
+        ):
+            # Sizes are close to those of 2.2.0.
+            release = self._release(name=name, size=168 * 1024 * 1024)
+            with self.subTest(platform=platform_key), _patched_release(release):
+                self.assertEqual(_load_latest(platform_key).filename, name)
+
+    def test_prefers_the_current_name_over_the_older_one(self) -> None:
+        release = self._release()
+        release["assets"].append({**release["assets"][0], "name": "opengrep_linux_x86"})
+        with _patched_release(release):
+            self.assertEqual(_load_latest().filename, "opengrep_linux_x86")
 
     def test_rejects_prerelease_metadata(self) -> None:
         release = self._release()
@@ -372,6 +394,61 @@ class OpenGrepInstallerTest(unittest.TestCase):
 
         self.assertFalse((self.root / "install" / "opengrep").exists())
         self.assertEqual(list((self.root / "install").glob(".opengrep-download-*")), [])
+
+    def _install_windows_archive(
+        self, files: dict[str, bytes], probe: Any = None
+    ) -> Path:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as bundle:
+            for name, body in files.items():
+                bundle.writestr(name, body)
+        data = buffer.getvalue()
+        asset = dataclasses.replace(_asset(data), filename="opengrep_windows_x86.zip")
+        installer = self._installer(
+            data,
+            platform_key="windows-x86_64",
+            downloader=lambda _asset, path, *_: path.write_bytes(data),
+            release_loader=lambda *_: asset,
+            probe=probe or (lambda *_: True),
+        )
+        return Path(asyncio.run(installer.setup()).binary)
+
+    def test_windows_archive_is_installed_with_its_libraries(self) -> None:
+        def probe(path: Path, *_: object) -> bool:
+            # The real executable cannot start without the libraries beside it.
+            return (path.parent / "libzstd-1.dll").is_file()
+
+        binary = self._install_windows_archive(
+            {"opengrep.exe": b"program", "libzstd-1.dll": b"library"}, probe
+        )
+
+        self.assertEqual(binary.read_bytes(), b"program")
+        self.assertEqual(
+            sorted(path.name for path in binary.parent.iterdir()),
+            ["libzstd-1.dll", "opengrep.exe"],
+        )
+
+    def test_unsafe_or_incomplete_archives_install_nothing(self) -> None:
+        for files, message in (
+            ({"opengrep.exe": b"x", "../evil.dll": b"x"}, "unexpected file"),
+            ({"opengrep.exe": b"x", "sub/evil.dll": b"x"}, "unexpected file"),
+            ({"opengrep.exe": b"x", "run.bat": b"x"}, "unexpected file"),
+            ({"libzstd-1.dll": b"x"}, "did not contain opengrep.exe"),
+        ):
+            with (
+                self.subTest(files=list(files)),
+                self.assertRaisesRegex(OpenGrepRuntimeError, message),
+            ):
+                self._install_windows_archive(files)
+            self.assertEqual(list((self.root / "install").iterdir()), [])
+
+    def test_an_archive_is_limited_by_its_unpacked_size(self) -> None:
+        with (
+            patch("kerkov.core.opengrep_runtime.MAX_UNPACKED_BYTES", 10),
+            self.assertRaisesRegex(OpenGrepRuntimeError, "safety limit"),
+        ):
+            self._install_windows_archive({"opengrep.exe": b"x" * 11})
+        self.assertEqual(list((self.root / "install").iterdir()), [])
 
     def test_unsupported_platform_is_actionable(self) -> None:
         installer = self._installer(

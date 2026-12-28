@@ -16,10 +16,11 @@ import subprocess  # nosec B404
 import tempfile
 import threading
 import time
+import zipfile
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Mapping, Optional
+from typing import Callable, List, Mapping, Optional, Sequence
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
@@ -27,24 +28,26 @@ from kerkov.core.credentials import sanitized_subprocess_environment
 from kerkov.core.process.kill_tree import kill_process_tree
 
 LATEST_RELEASE_API = "https://api.github.com/repos/opengrep/opengrep/releases/latest"
-DEFAULT_RUNTIME_TIMEOUT_SECONDS = 180.0
+DEFAULT_RUNTIME_TIMEOUT_SECONDS = 600.0
 DOWNLOAD_CHUNK_BYTES = 1024 * 1024
 MAX_RELEASE_METADATA_BYTES = 2 * 1024 * 1024
-MAX_BINARY_BYTES = 100 * 1024 * 1024
+MAX_BINARY_BYTES = 256 * 1024 * 1024
+MAX_UNPACKED_BYTES = 512 * 1024 * 1024
 MAX_BLOCKING_IO_SECONDS = 5.0
 PROBE_POLL_SECONDS = 0.05
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_ARCHIVE_MEMBER_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*\.(?:exe|dll)")
 _VERSION_RE = re.compile(r"^v?\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$")
 
-# Official self-contained binary names for each supported release platform.
-OPENGREP_ASSET_NAMES: Mapping[str, str] = {
-    "linux-x86_64-glibc": "opengrep_manylinux_x86",
-    "linux-aarch64-glibc": "opengrep_manylinux_aarch64",
-    "linux-x86_64-musl": "opengrep_musllinux_x86",
-    "linux-aarch64-musl": "opengrep_musllinux_aarch64",
-    "darwin-x86_64": "opengrep_osx_x86",
-    "darwin-arm64": "opengrep_osx_arm64",
-    "windows-x86_64": "opengrep_windows_x86.exe",
+# Official release assets for each platform: the name since 2.0.0, then the 1.x one.
+OPENGREP_ASSET_NAMES: Mapping[str, tuple[str, ...]] = {
+    "linux-x86_64-glibc": ("opengrep_linux_x86", "opengrep_manylinux_x86"),
+    "linux-aarch64-glibc": ("opengrep_linux_aarch64", "opengrep_manylinux_aarch64"),
+    "linux-x86_64-musl": ("opengrep_linux_x86", "opengrep_musllinux_x86"),
+    "linux-aarch64-musl": ("opengrep_linux_aarch64", "opengrep_musllinux_aarch64"),
+    "darwin-x86_64": ("opengrep_osx_x86",),
+    "darwin-arm64": ("opengrep_osx_arm64",),
+    "windows-x86_64": ("opengrep_windows_x86.zip", "opengrep_windows_x86.exe"),
 }
 
 
@@ -236,8 +239,8 @@ def _latest_release_asset(
     deadline: float,
     cancel_event: threading.Event,
 ) -> OpenGrepReleaseAsset:
-    expected_name = OPENGREP_ASSET_NAMES.get(platform_key)
-    if expected_name is None:
+    expected_names = OPENGREP_ASSET_NAMES.get(platform_key)
+    if expected_names is None:
         supported = ", ".join(sorted(OPENGREP_ASSET_NAMES))
         raise OpenGrepRuntimeError(
             f"automatic OpenGrep installation does not support {platform_key!r}; "
@@ -283,6 +286,7 @@ def _latest_release_asset(
     raw_asset = next(
         (
             item
+            for expected_name in expected_names
             for item in assets
             if isinstance(item, dict) and item.get("name") == expected_name
         ),
@@ -308,7 +312,7 @@ def _latest_release_asset(
         raise OpenGrepRuntimeError("the OpenGrep release SHA-256 digest was invalid")
     return OpenGrepReleaseAsset(
         version=version.strip(),
-        filename=expected_name,
+        filename=raw_asset["name"],
         url=url,
         size=size,
         sha256=digest,
@@ -382,6 +386,40 @@ def _download_asset(
         raise OpenGrepRuntimeError(
             "the OpenGrep download size did not match the published release"
         )
+
+
+def _unpack_archive(
+    archive: Path,
+    destination: Path,
+    deadline: float,
+    cancel_event: threading.Event,
+) -> List[Path]:
+    """Extract a flat archive of one executable and the libraries beside it."""
+    unpacked: List[Path] = []
+    written = 0
+    try:
+        with zipfile.ZipFile(archive) as bundle:
+            for member in bundle.infolist():
+                if not _ARCHIVE_MEMBER_RE.fullmatch(member.filename):
+                    raise OpenGrepRuntimeError(
+                        "the OpenGrep archive contained an unexpected file"
+                    )
+                path = destination / member.filename
+                with bundle.open(member) as source, path.open("xb") as output:
+                    while chunk := source.read(DOWNLOAD_CHUNK_BYTES):
+                        _remaining_seconds(deadline, cancel_event)
+                        written += len(chunk)
+                        if written > MAX_UNPACKED_BYTES:
+                            raise OpenGrepRuntimeError(
+                                "the OpenGrep archive exceeded its safety limit"
+                            )
+                        output.write(chunk)
+                unpacked.append(path)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as exc:
+        if isinstance(exc, (OpenGrepRuntimeError, _OpenGrepInstallCancelled)):
+            raise
+        raise OpenGrepRuntimeError("the OpenGrep archive could not be read") from exc
+    return unpacked
 
 
 def _stop_probe(process: subprocess.Popen[bytes]) -> None:
@@ -567,14 +605,10 @@ class OpenGrepInstaller:
                 raise OpenGrepRuntimeError(
                     "the OpenGrep download failed SHA-256 verification"
                 )
-            if os.name != "nt":
-                temporary.chmod(0o755)
-            if not self._probe(temporary, deadline, cancel_event):
-                raise OpenGrepRuntimeError(
-                    "the verified OpenGrep binary could not run on this system"
-                )
-            _remaining_seconds(deadline, cancel_event)
-            os.replace(temporary, binary)
+            if asset.filename.endswith(".zip"):
+                self._install_archive(temporary, binary, deadline, cancel_event)
+            else:
+                self._publish(temporary, binary, [], deadline, cancel_event)
         except (_OpenGrepInstallCancelled, OpenGrepRuntimeError):
             raise
         except (OSError, ValueError) as exc:
@@ -584,3 +618,45 @@ class OpenGrepInstaller:
                 temporary.unlink(missing_ok=True)
             except OSError:
                 pass
+
+    def _install_archive(
+        self,
+        archive: Path,
+        binary: Path,
+        deadline: float,
+        cancel_event: threading.Event,
+    ) -> None:
+        """Install the executable with the libraries it loads from its own folder."""
+        with tempfile.TemporaryDirectory(
+            prefix=".opengrep-unpack-",
+            dir=self.install_root,
+            ignore_cleanup_errors=True,
+        ) as staging:
+            files = _unpack_archive(archive, Path(staging), deadline, cancel_event)
+            staged = Path(staging) / binary.name
+            if staged not in files:
+                raise OpenGrepRuntimeError(
+                    f"the OpenGrep archive did not contain {binary.name}"
+                )
+            libraries = [path for path in files if path != staged]
+            self._publish(staged, binary, libraries, deadline, cancel_event)
+
+    def _publish(
+        self,
+        staged: Path,
+        binary: Path,
+        libraries: Sequence[Path],
+        deadline: float,
+        cancel_event: threading.Event,
+    ) -> None:
+        """Move a working executable into place, after anything it depends on."""
+        if os.name != "nt":
+            staged.chmod(0o755)
+        if not self._probe(staged, deadline, cancel_event):
+            raise OpenGrepRuntimeError(
+                "the verified OpenGrep binary could not run on this system"
+            )
+        _remaining_seconds(deadline, cancel_event)
+        for library in libraries:
+            os.replace(library, binary.parent / library.name)
+        os.replace(staged, binary)
