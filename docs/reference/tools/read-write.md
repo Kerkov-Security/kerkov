@@ -138,6 +138,8 @@ afterwards, the list says so and it no longer counts.
 The record covers the main assistant and its agents, and survives compaction and `/resume`.
 It is stored in the [knowledge base](../../concepts/knowledge-base.md), so it needs
 `KB_ENABLED`. Only `read` counts: a file printed with `exec`, or matched by a search, does not.
+If Kerkov cannot load the read history, ordinary listings show the files without
+annotations and explain the gap. Setting `opened=true` returns an error in that case.
 
 ### Approval
 

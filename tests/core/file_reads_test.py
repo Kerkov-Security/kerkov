@@ -78,7 +78,8 @@ def _run(
         engagement_store=store,
         knowledge_base=knowledge_base,
     )
-    asyncio.run(ConversationEngine().run_loop(session))
+    response = asyncio.run(ConversationEngine().run_loop(session))
+    assert response is not None and response.content == "done"
     return [message.content for message in history if message.role == "tool"]
 
 
@@ -190,10 +191,13 @@ def test_a_failed_save_does_not_fail_the_read(workspace: Path) -> None:
     assert "1\tline 1" in _run(broken, ("read", {"file_path": "short.cs"}))[0]
 
 
+@pytest.mark.parametrize(
+    "error", [sqlite3.OperationalError("locked"), OSError("disk I/O error")]
+)
 def test_a_record_that_does_not_load_leaves_listings_working(
-    workspace: Path, knowledge_base: EngagementKnowledgeBase
+    workspace: Path, knowledge_base: EngagementKnowledgeBase, error: Exception
 ) -> None:
-    failure = AsyncMock(side_effect=sqlite3.OperationalError("disk I/O error"))
+    failure = AsyncMock(side_effect=error)
     with patch.object(knowledge_base, "list_file_reads", failure):
         listing, opened, search = _run(
             knowledge_base,
@@ -201,9 +205,11 @@ def test_a_record_that_does_not_load_leaves_listings_working(
             ("search_files", {"opened": True}),
             ("search_files", {"pattern": "line 3", "glob": "short.cs"}),
         )
-    assert "unread.cs\n" in listing
+    assert failure.await_count == 2
+    assert "long.cs\nshort.cs\nunread.cs\n" in listing
     assert "which files were read is unknown" in listing
     assert "could not be loaded" in opened
+    assert "short.cs" not in opened
     assert "1 matching line" in search
 
 

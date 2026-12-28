@@ -20,13 +20,10 @@ from kerkov.core.knowledge_base.file_reads import (
     file_coverage,
     path_key,
 )
-from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.run_workspace import get_current_workspace, resolve_file_path
 from kerkov.core.tool_call_context import current_tool_call
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tools.text_pages import file_read_budget
-
-logger = get_logger("SearchFilesTool")
 
 SKIPPED_DIRECTORIES = frozenset({".git", ".hg", ".svn", "node_modules"})
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -295,7 +292,9 @@ class SearchFilesTool(BaseTool):
             try:
                 reads = await load()
             except Exception as exc:
-                logger.warning(f"Could not load which files were read: {exc}")
+                self.logger.warning(
+                    f"Could not load file read history: {type(exc).__name__}"
+                )
                 if toolParams.opened:
                     return self._failure("The record of files read could not be loaded")
                 reads_unavailable = True
