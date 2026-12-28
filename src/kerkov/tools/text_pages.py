@@ -8,7 +8,6 @@ from kerkov.core.tool_call_context import current_tool_call
 
 MIN_READ_BYTES = 6000
 MAX_READ_BYTES = 60000
-MIN_PART_BYTES = 100
 MAX_SECTIONS_BYTES = 1000
 _NOTICE_BYTES = 130
 _LIST_FRAME_BYTES = 50
@@ -85,18 +84,24 @@ def _fill(
     while number <= final:
         content = lines[number - 1][column if number == first else 0 :]
         prefix = f"{number}\t"
-        entry = f"{prefix}{content}\n"
-        size = len(entry.encode("utf-8"))
+        entry = f"{prefix}{content}"
+        size = len(entry.encode("utf-8")) + (1 if entries else 0)
         if used + size > budget:
             if entries:
                 break
-            kept = entry.encode("utf-8")[:budget].decode("utf-8", errors="ignore")
+            kept = entry.encode("utf-8")[: max(0, budget)].decode(
+                "utf-8", errors="ignore"
+            )
+            if len(kept) <= len(prefix):
+                raise ValueError(
+                    "FILE_READ_MAX_BYTES is too small for a numbered character and notice"
+                )
             return _Part(kept, number, start + len(kept) - len(prefix), True)
         entries.append(entry)
         used += size
         end += len(content) + 1
         number += 1
-    return _Part("".join(entries).removesuffix("\n"), number - 1, end, False)
+    return _Part("\n".join(entries), number - 1, end, False)
 
 
 def _section_list(sections: Sequence[tuple[int, str]], limit: int) -> str:
@@ -142,6 +147,8 @@ def page_text(
     """The requested lines, or as many as fit, under a notice if any are missing."""
     lines = split_lines(text)
     total = len(lines)
+    if not text:
+        return TextPage("", 1, 1, 1, 0, 0)
     final = min(end_line or total, total)
     if char_offset is None:
         first, column = start_line, 0
@@ -163,10 +170,18 @@ def page_text(
     # The list of sections is a convenience; the part must fit with it.
     limit = min(MAX_SECTIONS_BYTES, max_bytes // 4)
     reserved = _NOTICE_BYTES + (limit + _LIST_FRAME_BYTES if later else 0)
-    budget = max(max_bytes - reserved, MIN_PART_BYTES)
-    part = _fill(lines, first, final, column, start, budget)
-    notice = _notice(part, first, final, total, column)
+    # Small pages may fit the actual notice even when the normal reserve is too big.
+    budget = max_bytes - reserved if reserved <= max_bytes // 2 else max_bytes
+    while True:
+        part = _fill(lines, first, final, column, start, budget)
+        notice = _notice(part, first, final, total, column)
+        room = max_bytes - len(notice.encode("utf-8")) - len(part.body.encode("utf-8"))
+        if room >= 0:
+            break
+        budget += room
     later = [section for section in later if section[0] > part.last_line]
     if later and part.last_line < final:
-        notice += _section_list(later, limit)
+        hints = _section_list(later, limit)
+        if len(hints.encode("utf-8")) <= room:
+            notice += hints
     return page(part, notice)

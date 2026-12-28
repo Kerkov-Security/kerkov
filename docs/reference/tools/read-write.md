@@ -27,8 +27,9 @@ reaches the model whole. Anything less than the complete file starts with a noti
 [PARTIAL: lines 1-410 of 1203. Continue with start_line=411.]
 ```
 
-For a Markdown file, the notice also lists the later `##` sections and their lines, so the
-model can jump to the one it needs.
+For a Markdown file, the notice lists later `##` sections and their line numbers when
+space allows. If the limit cannot fit a numbered character and the required notice,
+`read` returns an error asking for a larger `FILE_READ_MAX_BYTES`.
 
 The size of a part depends on the context window of the model that is reading: 30% of the
 window's token count, taken as bytes, between 6,000 and 60,000. A model with a 128,000-token
