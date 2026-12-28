@@ -91,6 +91,10 @@ QUIT_SETTLE_SECONDS = 3.0
 QUIT_SETTLE_POLL_SECONDS = 0.05
 STATUS_POLL_SECONDS = 1.0
 HIDE_CURSOR = "\x1b[?25l"
+# Textual keeps 64 parsed style sources and re-reads them all in order whenever a
+# new widget class appears. Kerkov has more than that, so every lookup missed and
+# each dialog's first opening parsed the whole stylesheet again.
+CSS_PARSE_CACHE_SIZE = 512
 YOLO_NOTICE = "YOLO mode: tool approvals are bypassed for this run."
 RIGHT_BUTTON = 3
 
@@ -144,6 +148,7 @@ class KerkovTui(App[int]):
         if commands is None and slots is None:
             register_builtin_features(self.slots, self.commands)
         super().__init__()
+        self.stylesheet._parse_cache.maxsize = CSS_PARSE_CACHE_SIZE
         # Registry commands are added per instance so features can contribute
         # commands; Textual's keymap then applies user overrides by binding id.
         bindings = self.commands.bindings()
