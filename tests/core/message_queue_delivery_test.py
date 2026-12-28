@@ -13,6 +13,7 @@ from kerkov.core.cancellable_task import EventInterrupt
 from kerkov.core.conversation_engine import ApprovalStrategy, ConversationEngine
 from kerkov.core.session.continuation import Continuation
 from kerkov.core.session.message_queue import MessageQueue
+from kerkov.core.turn_completion import COMPLETION_CHECK_PROMPT, MAX_COMPLETION_CHECKS
 from kerkov.models.basic_models import LLMResponse, Message, ToolCall
 from kerkov.tools.base_tool import ToolResult
 from tests.core.conversation_engine_test import (
@@ -378,3 +379,86 @@ def test_a_denial_still_rules_out_completion_checks_after_a_queued_message():
 
     assert session.output.delivered == ["also check port 80"]
     assert provider.complete.await_count == 2
+
+
+UNUSABLE_REPLY = pytest.mark.parametrize(
+    "reply",
+    [
+        pytest.param(LLMResponse(content="", model="test"), id="empty"),
+        pytest.param(
+            LLMResponse(content="", model="test", output_limit_reached=True),
+            id="empty-at-limit",
+        ),
+        pytest.param(
+            LLMResponse(content="Half of", model="test", output_limit_reached=True),
+            id="partial",
+        ),
+    ],
+)
+
+
+@UNUSABLE_REPLY
+@ENDS_TURN
+def test_an_unusable_reply_holds_what_is_queued(ends_turn, reply):
+    queue = MessageQueue()
+    provider = _make_provider([])
+
+    async def complete(**kwargs):
+        queue.add("follow-up")
+        return reply
+
+    provider.complete.side_effect = complete
+    session = _queue_session(provider, queue, ends_turn=ends_turn)
+
+    _run_loop(session)
+
+    assert provider.complete.await_count == 1
+    assert session.outcome == "stuck"
+    assert queue.held and not queue.ready
+    assert [entry.text for entry in queue.entries] == ["follow-up"]
+    assert ("user", "follow-up") not in _outline(session)
+
+
+@UNUSABLE_REPLY
+def test_send_now_still_goes_after_an_unusable_reply(reply):
+    queue = MessageQueue()
+    provider = _make_provider([])
+
+    async def complete(**kwargs):
+        queue.send_now(queue.add("urgent").id)
+        return reply
+
+    provider.complete.side_effect = complete
+    session = _queue_session(provider, queue)
+
+    _run_loop(session)
+
+    assert session.outcome == "cancelled"
+    assert queue.ready and queue.take_next().text == "urgent"
+
+
+def test_a_message_during_the_turn_does_not_renew_its_completion_checks():
+    queue = MessageQueue()
+    checks = []
+
+    async def complete(**kwargs):
+        if kwargs["messages"][-1].content == COMPLETION_CHECK_PROMPT:
+            checks.append(True)
+            return _call(f"c{len(checks)}")
+        return _say("Next I'll scan the other host.")
+
+    def queue_during_the_last_checked_call():
+        if tool.runs == MAX_COMPLETION_CHECKS:
+            queue.add("also port 80")
+
+    provider = _make_provider([])
+    provider.complete.side_effect = complete
+    tool = _HookTool(queue_during_the_last_checked_call)
+    session = _queue_session(provider, queue, tools=[tool], max_iterations=40)
+    session.continuation = Continuation.AUTO
+    session.check_completion = True
+
+    _run_loop(session)
+
+    assert session.output.delivered == ["also port 80"]
+    assert len(checks) == MAX_COMPLETION_CHECKS
