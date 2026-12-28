@@ -92,16 +92,28 @@ class LedgerBrowser(Vertical):
         self._fill("")
 
     def update_entries(self, entries: Sequence[LedgerEntry]) -> None:
-        """Show a newer read of the ledger, keeping the filter, selection and scroll."""
+        """Show a newer read of the ledger, keeping the filter, selection and scroll.
+
+        An update can move the selected entry; the list follows it only if it
+        was in view.
+        """
         if list(entries) == self._entries:
             return
         options = self.query_one("#ledger-entries", OptionList)
         index, offset = options.highlighted, options.scroll_y
         selected = self._visible[index].id if index is not None else None
+        # Scrolls only when the selection is out of view; the refill resets it.
+        options.scroll_to_highlight()
+        follow = options.scroll_y == offset
         self._entries = list(entries)
         self._fill(self.query_one("#ledger-filter", Input).value.strip(), selected)
-        # Highlighting scrolls to the selection, which may be out of view.
-        options.call_after_refresh(options.scroll_to, y=offset, animate=False)
+        options.call_after_refresh(self._restore_scroll, offset, follow)
+
+    def _restore_scroll(self, offset: float, follow: bool) -> None:
+        options = self.query_one("#ledger-entries", OptionList)
+        options.scroll_to(y=offset, animate=False, immediate=True)
+        if follow:
+            options.scroll_to_highlight()
 
     def _fill(self, query: str, selected: Optional[int] = None) -> None:
         matcher = Matcher(query) if query else None

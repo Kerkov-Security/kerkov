@@ -198,6 +198,45 @@ class PanelTest(unittest.TestCase):
 
         _run_host(_echo_turn(), body)
 
+    def test_the_ledger_follows_a_visible_selection_that_an_update_moves(self) -> None:
+        async def body(app: KerkovTui, host: Any, pilot: Any) -> None:
+            await pilot.press(*"echo it", "enter")
+            await _wait_idle(app, pilot)
+            ledger = host._findings_ledger
+            for n in range(1, 61):
+                await ledger.add(
+                    LedgerSection.HOSTS, {"ip": f"10.0.0.{n}"}, engagement_id="e"
+                )
+            await app._open_ledger()
+            await pilot.pause()
+            browser = app.session_view.panel.query_one(LedgerBrowser)
+            options = browser.query_one("#ledger-entries", OptionList)
+            options.highlighted = 2
+            await pilot.pause()
+            self.assertEqual(options.scroll_y, 0)
+            selected = browser._visible[2].id
+
+            await ledger.add(
+                LedgerSection.HOSTS,
+                {"ip": "10.0.0.3", "notes": "Jenkins on 8080"},
+                engagement_id="e",
+            )
+            for _ in range(100):
+                await pilot.pause(0.05)
+                if browser._visible[-1].id == selected:
+                    break
+            await pilot.pause()
+            self.assertEqual(len(browser._visible), 60)
+            self.assertEqual(options.highlighted, 59)
+            self.assertEqual(browser._visible[59].id, selected)
+            height = options.scrollable_content_region.height
+            self.assertLess(height, 60)
+            self.assertIn(
+                59, range(int(options.scroll_y), int(options.scroll_y) + height)
+            )
+
+        _run_host(_echo_turn(), body)
+
     async def _submit(self, app, pilot, text):
         app.active_prompt.focus_input()
         app.active_prompt.text = text
