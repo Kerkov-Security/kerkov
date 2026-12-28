@@ -130,8 +130,28 @@ def test_a_call_waits_for_approval_only_once_the_operator_is_asked(
     turn.finish("exec")
     _groups(page).locator(":scope > summary").click()
     row = _open(page.locator(".tool-call"))
-    expect(row).to_contain_text("Approved by the operator and saved as a rule")
+    expect(row.locator(".activity-detail").nth(1)).to_have_text(
+        "Approved by the operator"
+    )
     expect(page.locator(".activity-item")).to_have_count(1)
+
+
+def test_a_rule_that_could_not_be_saved_is_never_shown_as_saved(turn: _Turn) -> None:
+    page = turn.page
+    turn.start("exec", approved=False, command="id")
+    _request_approval(page, "exec")
+    # The order the server sends them in: the save is tried after the approval.
+    emit(page, "approval.resolved", {"approval_id": "a1", "decision": "approve_save"})
+    emit(page, "log.warning", {"message": "The allow rule could not be saved."})
+    turn.finish("exec")
+    emit(page, "turn.end", {})
+    for title in page.locator("#message-stream summary").all():
+        title.click()
+    expect(page.locator(".tool-call")).to_contain_text("Approved by the operator")
+    expect(page.locator(".tool-call")).not_to_contain_text("saved")
+    expect(page.locator("#message-stream > .activity-item")).to_contain_text(
+        "The allow rule could not be saved."
+    )
 
 
 @pytest.mark.parametrize(

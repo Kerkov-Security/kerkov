@@ -729,8 +729,8 @@ function resolveApproval(payload, accepted) {
   if (accepted) {
     const label = payload.decision === "deny" ? "Denied" : "Approved";
     title.textContent = `${label}: approval response accepted`;
-    const saved = String(payload.decision).startsWith("approve_save") ? " and saved as a rule" : "";
-    const detail = `${label} by the operator${saved}`;
+    // The server saves an approve-and-save rule after this event, and that can fail.
+    const detail = `${label} by the operator`;
     const shown = changeActivity(() => payload.decision === "deny"
       ? activityFeed.settle("denied", { approval: detail })
       : activityFeed.approve(detail));
