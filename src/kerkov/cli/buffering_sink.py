@@ -11,6 +11,7 @@ from typing import Any, ContextManager, List, Optional, Tuple
 
 from kerkov.context.token_tracker import TokenSnapshot
 from kerkov.core.conversation_engine import ConsoleSink, OutputSink
+from kerkov.core.session.message_queue import QueuedMessage
 from kerkov.models.basic_models import TokenUsage
 from kerkov.tools.base_tool import ToolResult
 
@@ -140,6 +141,12 @@ class BufferingSink(OutputSink):
             self._record("error", msg)
             return
         self._inner.error(msg)
+
+    def operator_message(self, entry: QueuedMessage) -> None:
+        if self._buffering:
+            self._record("operator_message", entry)
+            return
+        self._inner.operator_message(entry)
 
     def assistant_text(self, content: str) -> None:
         if self._buffering:
