@@ -136,6 +136,10 @@ class AgentView(Vertical):
         return self.query_one("#agent-input", Input)
 
     @property
+    def approval(self) -> ApprovalPrompt:
+        return self.query_one(ApprovalPrompt)
+
+    @property
     def log_widget(self) -> RichLog:
         return self.query_one(RichLog)
 
@@ -207,7 +211,7 @@ class AgentView(Vertical):
 
     def _sync_approval(self) -> None:
         request = self._store.pending_approval
-        approval = self.query_one(ApprovalPrompt)
+        approval = self.approval
         if request is not None:
             approval.show(request)
             self.input.display = False
@@ -220,7 +224,7 @@ class AgentView(Vertical):
 
     def focus_input_area(self) -> None:
         if self._store.pending_approval is not None:
-            self.query_one(ApprovalPrompt).options.focus()
+            self.approval.options.focus()
         elif self.accepts_messages:
             self.input.focus()
         else:

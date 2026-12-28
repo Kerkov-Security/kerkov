@@ -4,14 +4,25 @@ from __future__ import annotations
 
 import asyncio
 from functools import partial
-from typing import TYPE_CHECKING, Awaitable, Callable, Iterable, Optional, Union
+from typing import (
+    TYPE_CHECKING,
+    Awaitable,
+    Callable,
+    Iterable,
+    Mapping,
+    Optional,
+    Union,
+)
 
 from textual import events
+from textual.actions import ActionParseResult
 from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import BindingsMap
+from textual.dom import DOMNode
 from textual.errors import NoWidget
 from textual.reactive import reactive
 from textual.screen import Screen
+from textual.widget import Widget
 from textual.widgets import ContentSwitcher, Input, TextArea
 from textual.worker import Worker, WorkerState
 
@@ -605,9 +616,22 @@ class KerkovTui(App[int]):
         if isinstance(event, events.Paste) and not event.is_forwarded:
             # Textual sends a paste to the focused widget, which drops it when
             # the operator last clicked the transcript.
-            if (field := self._paste_target()) is not None:
-                self.screen.set_focus(field)
+            if (field := self._paste_target()) is None:
+                return
+            self.screen.set_focus(field)
         await super().on_event(event)
+
+    async def run_action(
+        self,
+        action: Union[str, ActionParseResult],
+        default_namespace: Optional[DOMNode] = None,
+        namespaces: Optional[Mapping[str, DOMNode]] = None,
+    ) -> bool:
+        if action == "paste" and isinstance(default_namespace, (Input, TextArea)):
+            # The fields bind ctrl+v themselves, which would outlive a rebound
+            # `prompt.paste` and skip the rules in `_paste_target`.
+            return False
+        return await super().run_action(action, default_namespace, namespaces)
 
     def _end_in_editor(self) -> bool:
         focused = self.focused
@@ -630,9 +654,7 @@ class KerkovTui(App[int]):
             clicked, _ = self.get_widget_at(event.screen_x, event.screen_y)
         except NoWidget:
             clicked = None
-        self._paste_into(
-            clicked if isinstance(clicked, (Input, TextArea)) else self._paste_target()
-        )
+        self._paste_into(self._paste_target(clicked))
 
     def _paste_into(self, field: Optional[TextField]) -> None:
         if field is None:
@@ -641,15 +663,22 @@ class KerkovTui(App[int]):
             self.screen.set_focus(field)
             field.post_message(events.Paste(text))
 
-    def _paste_target(self) -> Optional[TextField]:
-        """The focused text field, else the visible one that takes input here."""
-        focused = self.focused
-        if isinstance(focused, (Input, TextArea)):
-            return focused
-        if len(self.screen_stack) > 1:
+    def _paste_target(self, clicked: Optional[Widget] = None) -> Optional[TextField]:
+        """The clicked or focused text field, else the one that takes input here.
+
+        While an approval waits, only its open denial message takes a paste.
+        """
+        in_dialog = len(self.screen_stack) > 1
+        if self.store.pending_approval is not None and not in_dialog:
+            view = (
+                self.agent_view if self.current_view == "agent" else self.session_view
+            )
+            return view.approval.message_input
+        for field in (clicked, self.focused):
+            if isinstance(field, (Input, TextArea)):
+                return field
+        if in_dialog:
             return next((f for f in self.screen.query(Input) if f.focusable), None)
-        if self.store.pending_approval is not None:
-            return None
         if self.current_view == "agent":
             agent = self.agent_view
             return agent.input if agent.accepts_messages else None

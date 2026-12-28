@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
-
 from rich.text import Text
 from textual import events
 from textual.actions import SkipAction
@@ -16,9 +14,6 @@ from textual.widgets.option_list import Option
 
 from kerkov.tui.runtime.commands import SlashCommand, find_command, suggest
 from kerkov.tui.status import StatusState
-
-if TYPE_CHECKING:
-    from kerkov.tui.app import KerkovTui
 
 PROMPT_PLACEHOLDER = "ask, or / for commands"
 # Terminals differ in which of these reach the app; ctrl+j is the portable one.
@@ -71,9 +66,6 @@ class PromptInput(TextArea):
         event.stop()
         event.prevent_default()
         self._insert_pasted(event.text)
-
-    def action_paste(self) -> None:
-        cast("KerkovTui", self.app).action_paste()
 
     def _insert_pasted(self, text: str) -> None:
         self._replace_selection(text.replace("\r\n", "\n").replace("\r", "\n"))

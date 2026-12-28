@@ -2,7 +2,7 @@
 
 import asyncio
 import unittest
-from typing import Any, Callable, Coroutine
+from typing import Any, AsyncIterator, Callable, Coroutine
 from unittest.mock import MagicMock, patch
 
 from textual import events
@@ -11,6 +11,7 @@ from textual.widgets import Input
 
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.dialogs.text_prompt import TextPromptDialog
+from kerkov.tui.runtime.approval import DENY_WITH_MESSAGE
 from kerkov.tui.runtime.store import ApprovalOption, ApprovalRequest
 from kerkov.tui.status import StatusState
 from kerkov.tui.widgets.prompt import PromptBox
@@ -243,6 +244,77 @@ class PasteTargetTest(unittest.TestCase):
             self.assertEqual(app.session_view.prompt.text, "")
 
         _run(_create_mock_app(), body)
+
+    def test_only_the_denial_message_takes_a_paste_during_an_approval(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.show_view("session")
+            app.session_view.panel.show_ledger([])
+            await pilot.pause()
+            ledger_filter = app.session_view.panel.query_one("#ledger-filter", Input)
+            app.store.request_approval(
+                ApprovalRequest(
+                    tool_name="exec",
+                    call="exec(command='id')",
+                    options=[ApprovalOption(DENY_WITH_MESSAGE, "Deny with a message")],
+                    future=MagicMock(done=MagicMock(return_value=False)),
+                    params={"command": "id"},
+                )
+            )
+            await pilot.pause()
+            approval = app.session_view.approval
+
+            async def paste_each_way() -> AsyncIterator[str]:
+                for way in ("right-click", "ctrl+v", "bracketed"):
+                    app.screen.set_focus(ledger_filter)
+                    if way == "right-click":
+                        await _right_click(app, pilot, ledger_filter)
+                    elif way == "ctrl+v":
+                        await pilot.press("ctrl+v")
+                    else:
+                        app.post_message(events.Paste("one\ntwo"))
+                    await pilot.pause()
+                    yield way
+
+            async for way in paste_each_way():
+                with self.subTest(way=way, denial_message="closed"):
+                    self.assertEqual(ledger_filter.value, "")
+                    self.assertIs(app.focused, ledger_filter)
+
+            approval.options.focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            message = approval.query_one(Input)
+            async for way in paste_each_way():
+                with self.subTest(way=way, denial_message="open"):
+                    self.assertEqual(ledger_filter.value, "")
+                    self.assertEqual(message.value, "one")
+                    self.assertIs(app.focused, message)
+                message.value = ""
+
+        _run(_create_mock_app(), body)
+
+    def test_a_rebound_paste_key_replaces_ctrl_v_in_every_field(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.copy_to_clipboard("one\ntwo")
+            prompt = app.active_prompt
+            await pilot.press("ctrl+v")
+            await pilot.pause()
+            self.assertEqual(prompt.text, "")
+            await pilot.press("f2")
+            await pilot.pause()
+            self.assertEqual(prompt.text, "one\ntwo")
+
+            await app.push_screen(TextPromptDialog("API key", password=True))
+            await pilot.pause()
+            field = app.screen.query_one(Input)
+            await pilot.press("ctrl+v")
+            await pilot.pause()
+            self.assertEqual(field.value, "")
+            await pilot.press("f2")
+            await pilot.pause()
+            self.assertEqual(field.value, "one")
+
+        _run(_create_mock_app(key_overrides='{"prompt.paste": "f2"}'), body)
 
     def test_vs_code_right_click_is_left_to_its_own_paste(self) -> None:
         async def body(app: KerkovTui, pilot: Any) -> None:
