@@ -81,7 +81,8 @@ kerkov setup opengrep
 
 Downloads the latest stable official release, checks it against the SHA-256 digest
 in GitHub's release metadata, and installs it under `~/.kerkov/tools/opengrep/`.
-User-local, no `sudo`, invoked by absolute path — no shell restart or `PATH` edit.
+On Windows the release is a zip, and the libraries it holds are installed beside the
+executable. User-local, no `sudo`, invoked by absolute path — no shell restart or `PATH` edit.
 An existing working installation is reused and not auto-updated.
 
 The digest detects transfer corruption or mismatch. It does not independently

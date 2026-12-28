@@ -78,9 +78,9 @@ Examples:
     setup_parser.add_argument(
         "--timeout",
         type=float,
-        default=180.0,
+        default=600.0,
         metavar="SECONDS",
-        help="Maximum setup time in seconds (default: 180)",
+        help="Maximum setup time in seconds (default: 600)",
     )
     subparsers.add_parser(
         "update",

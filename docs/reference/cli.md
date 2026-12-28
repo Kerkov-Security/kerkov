@@ -102,7 +102,7 @@ silently; this is the explicit path.
 | Argument | Values | Effect |
 |---|---|---|
 | `component` | `opengrep`, `ansible` | The OpenGrep setup can install the tool. The Ansible check only reports whether `ansible-playbook` is available. |
-| `--timeout` | seconds (default `180`) | Time limit for OpenGrep setup. |
+| `--timeout` | seconds (default `600`) | Time limit for OpenGrep setup. |
 
 ```bash
 kerkov setup opengrep
