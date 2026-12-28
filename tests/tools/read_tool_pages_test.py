@@ -148,9 +148,39 @@ def test_a_line_longer_than_a_part_continues_by_character(
     assert "from inside line 2" in result.output
 
 
-@pytest.mark.parametrize("max_bytes", [500, 6000])
+@pytest.mark.parametrize("length", [11735, 11736, 11737])
+@pytest.mark.parametrize("ending", ["", "\n"])
+def test_continuation_stops_at_the_last_character(
+    tmp_path: Path, length: int, ending: str
+) -> None:
+    path = tmp_path / "exact.txt"
+    text = "x" * length
+    path.write_bytes((text + ending).encode())
+    result = _read(path)
+    seen = _body(result)
+    while "char_offset=" in result.output:
+        offset = int(result.output.split("char_offset=")[1].split(".")[0])
+        assert offset == len(seen) < length
+        result = _read(path, char_offset=offset)
+        assert result.success and len(result.output.encode()) <= 6000
+        seen += _body(result)
+    assert seen == text
+
+
+def test_too_small_for_a_numbered_character(tmp_path: Path) -> None:
+    path = tmp_path / "small.txt"
+    path.write_bytes(b"x" * 1000)
+    result = _read(path, _config(1))
+    assert not result.success and "FILE_READ_MAX_BYTES" in result.error
+    assert result.output == ""
+
+
+@pytest.mark.parametrize(
+    "max_bytes,length",
+    [(100, 20)]
+    + [(size, length) for size in (500, 6000) for length in (20, 200, 3000)],
+)
 @pytest.mark.parametrize("letter", ["x", "漢"])
-@pytest.mark.parametrize("length", [20, 200, 3000])
 def test_long_headings_do_not_overflow_a_part(
     tmp_path: Path, letter: str, length: int, max_bytes: int
 ) -> None:
@@ -162,6 +192,7 @@ def test_long_headings_do_not_overflow_a_part(
     path.write_text(text, encoding="utf-8")
     result, seen = _read(path, _config(max_bytes)), ""
     while True:
+        assert result.success, result.error
         assert len(result.output.encode()) <= max_bytes
         seen += _body(result)
         notice = result.output.split("]\n", 1)[0]
