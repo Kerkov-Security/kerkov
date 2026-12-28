@@ -14,6 +14,9 @@ tool-execution loop with operator approval.
   Update relevant tests and user-facing docs when behavior changes.
 - No agent/AI attribution in commits, PRs, issues or review comments: no agent
   `Co-Authored-By`, "Generated with …" footers or signatures, including tool defaults.
+- Title PRs `type(scope): Summary` (CI-enforced): `feat`, `fix`, `improve`,
+  `refactor`, `docs`, `test` or `chore`. Definitions and optional scopes:
+  `docs/contributing/development.md`.
 - Codex truncates this file at `project_doc_max_bytes` (32 KiB on disk by default;
   allow for CRLF). Keep rules and invariants here; mechanism and history in `docs/`.
 
@@ -21,7 +24,7 @@ tool-execution loop with operator approval.
 
 Review the full diff. For each new bug, cite the changed line, explain the trigger
 and impact, and suggest a regression test. Recheck prior findings without
-repeating comments.
+repeating comments. Flag a PR title type that misdescribes the diff.
 
 ### Shared behavior
 
@@ -460,23 +463,20 @@ uv run python -m flake8 --select=E301,E302,E303,E305,E306 src tests
 uv run python -m pytest tests -n auto
 ```
 
-- Full tests require the `web` extra; CLI installs can omit it. Update `uv.lock`
-  for intentional dependency changes.
-- Pytest runs unittest cases and pytest functions. Use files `*_test.py` (never
-  `test_*.py`), functions `test_*`, classes `*Test`; follow nearby style.
-- For async tests outside `tests/web/`, use an explicit `asyncio.run()` wrapper.
-  Pytest manages the loop for native async web tests (`@pytest.mark.asyncio`).
-  Do not assume `asyncio.get_event_loop()` will create a loop.
+- Full tests need the `web` extra. Update `uv.lock` only for intentional
+  dependency changes.
+- Name test files `*_test.py` (never `test_*.py`), functions `test_*` and classes
+  `*Test`. Unittest and pytest styles both run; follow nearby style.
+- Wrap async tests in `asyncio.run()`, except in `tests/web/`, where pytest manages
+  the loop (`@pytest.mark.asyncio`). `asyncio.get_event_loop()` may not create one.
 - Use `unittest.mock`/`AsyncMock` or pytest fixtures for external services, and
-  define `_create_mock_*()` factories at module level. Isolate filesystem and
-  configuration state with temporary paths and in-memory credential stores
-  rather than the developer's real `~/.kerkov` or keyring.
+  define `_create_mock_*()` factories at module level. Use temporary paths and
+  in-memory credential stores, never the real `~/.kerkov` or keyring.
 - Format edited Python with `uv run black <paths>` and `uv run isort <paths>`.
   Flake8 and full pytest are CI gates; `uv run mypy src/` and
   `uv run bandit -r src/` are optional.
-- Container build CI is disabled, so nothing builds `image/Dockerfile` or runs
-  `.github/scripts/compose-smoke-test.sh` automatically. Preserve the default stack's internal ZAP API, persistent state
-  and workspace mounts.
+- No CI builds `image/Dockerfile` or runs `.github/scripts/compose-smoke-test.sh`.
+  Preserve the default stack's internal ZAP API, persistent state and workspace mounts.
 - Run focused tests while iterating, then the blank-line check and the full suite
-  for code changes. For documentation-only edits, verify referenced paths,
-  commands and behavior and run `git diff --check`; skip application tests.
+  for code changes. For docs-only edits, verify referenced paths, commands and
+  behavior, run `git diff --check` and skip application tests.

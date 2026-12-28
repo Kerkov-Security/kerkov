@@ -1,0 +1,45 @@
+name: PR Title
+
+on:
+  pull_request:
+    # "edited" reruns the check when the title is corrected.
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: PR title
+    # A skipped job satisfies a required check, so Dependabot is not blocked.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      # Keep the types and scopes in step with docs/contributing/development.md.
+      - name: Check the title format
+        env:
+          # Titles are untrusted input: read this variable, never interpolate it.
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          types='feat|fix|improve|refactor|docs|test|chore'
+          scopes='cli|tui|web|agents|providers|tools|skills|mcp|compliance|lab|kb|engagements|install|ci|deps'
+          pattern="^($types)(\(($scopes)\))?!?: [^[:space:]]"
+
+          if [[ "$PR_TITLE" =~ $pattern ]]; then
+            echo "The title format is valid."
+            exit 0
+          fi
+
+          echo "::error title=Invalid PR title::Use 'type(scope): Summary', for example 'fix(web): Keep effort levels on one line in the picker'."
+          echo "Types: ${types//|/, }"
+          echo "Scopes (optional): ${scopes//|/, }"
+          echo "Add ! before the colon for a breaking change."
+          echo "Fix it with: gh pr edit $PR_NUMBER --title 'type(scope): Summary'"
+          echo "Definitions: docs/contributing/development.md#pull-request-titles"
+          exit 1
