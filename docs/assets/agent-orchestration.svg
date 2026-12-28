@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="746" viewBox="0 0 1000 746"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Kerkov agent orchestration</title>
+  <desc id="desc">The main conversation delegates two tasks. AgentSupervisor starts
+    both runners and returns their IDs through SpawnAgentTool. The agents use
+    separate histories and share one workspace. Each report reaches the main
+    conversation through agent_wait or at the next turn boundary.</desc>
+  <defs>
+    <style>
+      text { font-family: Arial, sans-serif; font-size: 19px; fill: #40526a; text-anchor: middle }
+      .heading { font-size: 28px; font-weight: bold; text-anchor: start; fill: #142338 }
+      .code { font-family: Consolas, "Liberation Mono", monospace; font-size: 21px; font-weight: bold; fill: #142338 }
+      .call, .return { fill: none; stroke: #475d77; stroke-width: 2.5; marker-end: url(#arrow) }
+      .return { stroke-dasharray: 7 5 }
+      .agent { fill: #fff; stroke: #8ab6e6; stroke-width: 1.5 }
+      .label { font-weight: bold; fill: #26578b }
+      .light { fill: #fff }
+      .muted { fill: #c7e5ff }
+    </style>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12"
+            refX="11" refY="6" orient="auto">
+      <path d="M0 0 12 6 0 12Z" fill="#475d77"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="746" rx="16" fill="#fff"/>
+  <g stroke-width="4" fill="none">
+    <path d="M28 36h14l9-9h13" stroke="#e0442e"/>
+    <path d="M28 46h17l9-9h10" stroke="#6d43c5"/>
+    <path d="M28 56h20l9-9h7" stroke="#1273cc"/>
+  </g>
+  <text x="80" y="51" class="heading">Kerkov agent orchestration</text>
+  <path class="call" d="M709 42h40"/>
+  <text x="790" y="49">Start</text>
+  <path class="return" d="M846 42h40"/>
+  <text x="935" y="49">Return</text>
+
+  <!-- The main conversation gets session IDs while the runners work. -->
+  <rect x="24" y="88" width="276" height="106" rx="10" fill="#142338"/>
+  <text x="162" y="133" class="code light">ConversationEngine</text>
+  <text x="162" y="165" class="muted">Main conversation</text>
+  <rect x="380" y="88" width="240" height="106" rx="10" fill="#e6f8f3" stroke="#63b8a8" stroke-width="1.5"/>
+  <text x="500" y="133" class="code">SpawnAgentTool</text>
+  <text x="500" y="165">Approved delegation</text>
+  <rect x="700" y="88" width="276" height="106" rx="10" fill="#edf5ff" stroke="#8ab6e6" stroke-width="1.5"/>
+  <text x="838" y="133" class="code">AgentSupervisor</text>
+  <text x="838" y="165">Checks limits, starts tasks</text>
+  <path class="call" d="M300 118h78"/>
+  <path class="call" d="M620 118h78"/>
+  <path class="return" d="M700 169h-78"/>
+  <path class="return" d="M380 169h-78"/>
+  <text x="340" y="159">IDs</text>
+  <text x="660" y="159">IDs</text>
+
+  <!-- One branch per supervised session. -->
+  <path d="M838 194v34H270" stroke="#475d77" stroke-width="2.5" fill="none"/>
+  <rect x="24" y="257" width="952" height="194" rx="14" fill="#edf5ff"/>
+  <path class="call" d="M270 228v50"/>
+  <path class="call" d="M730 228v50"/>
+  <rect class="agent" x="56" y="280" width="428" height="114" rx="10"/>
+  <rect class="agent" x="516" y="280" width="428" height="114" rx="10"/>
+  <text x="270" y="326" class="code">AgentRunner (a1)</text>
+  <text x="270" y="361">Own history and restricted tools</text>
+  <text x="730" y="326" class="code">AgentRunner (a2)</text>
+  <text x="730" y="361">Own history and restricted tools</text>
+  <text x="500" y="432" class="label">Shared workspace</text>
+  <path class="return" d="M270 395v89"/>
+  <path class="return" d="M730 395v89"/>
+
+  <rect x="108" y="486" width="784" height="95" rx="10" fill="#f3efff" stroke="#b39ae6" stroke-width="1.5"/>
+  <text x="500" y="525" class="code">AgentRunReport</text>
+  <text x="500" y="555">The supervisor holds each report until the main conversation collects it.</text>
+  <path class="return" d="M270 582v48"/>
+  <path class="return" d="M730 582v48"/>
+  <text x="500" y="613" class="label">Two delivery paths</text>
+  <rect x="24" y="632" width="460" height="90" rx="10" fill="#142338"/>
+  <rect x="516" y="632" width="460" height="90" rx="10" fill="#142338"/>
+  <text x="254" y="670" class="code light">AgentWaitTool</text>
+  <text x="254" y="700" class="muted">The main loop asks for reports.</text>
+  <text x="746" y="670" class="code light">drain_finished_reports()</text>
+  <text x="746" y="700" class="muted">The next turn picks up pending reports.</text>
+</svg>

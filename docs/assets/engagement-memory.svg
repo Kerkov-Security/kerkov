@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="696" viewBox="0 0 1000 696"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Kerkov engagement memory</title>
+  <desc id="desc">With the knowledge base enabled, the engine archives an eligible tool
+    result before putting a bounded copy in history. RecallTool can recover the
+    original. ContextCompactor shortens history when needed. Separate ledger
+    writes supply facts to later model calls without adding the snapshot to history.</desc>
+  <defs>
+    <style>
+      text { font-family: Arial, sans-serif; font-size: 19px; fill: #40526a; text-anchor: middle }
+      .heading { font-size: 28px; font-weight: bold; text-anchor: start; fill: #142338 }
+      .code { font-family: Consolas, "Liberation Mono", monospace; font-size: 21px; font-weight: bold; fill: #142338 }
+      .call { fill: none; stroke: #475d77; stroke-width: 2.5; marker-end: url(#arrow) }
+      .light { fill: #fff }
+      .muted { fill: #c7e5ff }
+      .archive { fill: #f3efff; stroke: #b39ae6; stroke-width: 1.5 }
+      .history { fill: #edf5ff; stroke: #8ab6e6; stroke-width: 1.5 }
+      .ledger { fill: #e6f8f3; stroke: #63b8a8; stroke-width: 1.5 }
+      .label { font-weight: bold; fill: #293d56 }
+    </style>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12"
+            refX="11" refY="6" orient="auto">
+      <path d="M0 0 12 6 0 12Z" fill="#475d77"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="696" rx="16" fill="#fff"/>
+  <g stroke-width="4" fill="none">
+    <path d="M28 36h14l9-9h13" stroke="#e0442e"/>
+    <path d="M28 46h17l9-9h10" stroke="#6d43c5"/>
+    <path d="M28 56h20l9-9h7" stroke="#1273cc"/>
+  </g>
+  <text x="80" y="51" class="heading">Kerkov engagement memory</text>
+  <text x="871" y="49" class="code">KB_ENABLED=true</text>
+
+  <!-- A ledger entry comes from a separate write. -->
+  <rect x="24" y="88" width="638" height="96" rx="10" fill="#142338"/>
+  <text x="343" y="128" class="code light">ConversationEngine</text>
+  <text x="343" y="159" class="muted">Receives a large tool result</text>
+  <rect x="682" y="88" width="294" height="96" rx="10" fill="#142338"/>
+  <text x="829" y="128" class="code light">LedgerTool</text>
+  <text x="829" y="159" class="muted">Records a fact</text>
+  <text x="189" y="226" class="label">1. Archive the original</text>
+  <text x="518" y="226" class="label">2. Keep a preview</text>
+  <text x="829" y="226" class="label">Separate write</text>
+  <path class="call" d="M189 184v16m0 40v25"/>
+  <path class="call" d="M518 184v16m0 40v25"/>
+  <path class="call" d="M829 184v16m0 40v25"/>
+
+  <!-- The archive and ledger share a SQLite database. -->
+  <rect x="24" y="267" width="330" height="122" rx="10" class="archive"/>
+  <text x="189" y="307" class="code">EngagementKnowledgeBase</text>
+  <text x="189" y="339">Full output in SQLite</text>
+  <text x="189" y="367">Shared across the agent tree</text>
+  <rect x="374" y="267" width="288" height="122" rx="10" class="history"/>
+  <text x="518" y="307" class="code">EngagementStore</text>
+  <text x="518" y="339">JSONL transcript</text>
+  <text x="518" y="367">Preview and artifact#42</text>
+  <rect x="682" y="267" width="294" height="122" rx="10" class="ledger"/>
+  <text x="829" y="307" class="code">FindingsLedger</text>
+  <text x="829" y="339">Structured facts in SQLite</text>
+  <text x="829" y="367">Shared across the agent tree</text>
+
+  <path class="call" d="M189 390v56"/>
+  <path class="call" d="M518 390v56"/>
+  <path class="call" d="M829 390v56"/>
+  <rect x="24" y="448" width="330" height="118" rx="10" class="archive"/>
+  <text x="189" y="487" class="code">RecallTool</text>
+  <text x="189" y="518">Looks up artifact#42</text>
+  <text x="189" y="545">on request</text>
+  <rect x="374" y="448" width="288" height="118" rx="10" class="history"/>
+  <text x="518" y="487" class="code">ContextCompactor</text>
+  <text x="518" y="518">Shortens older history</text>
+  <text x="518" y="545">when needed</text>
+  <rect x="682" y="448" width="294" height="118" rx="10" class="ledger"/>
+  <text x="829" y="487" class="code">serialize()</text>
+  <text x="829" y="518">Prepares a snapshot</text>
+  <text x="829" y="545">outside history</text>
+
+  <path class="call" d="M189 567v42"/>
+  <path class="call" d="M518 567v42"/>
+  <path class="call" d="M829 567v42"/>
+  <rect x="24" y="611" width="952" height="61" rx="10" fill="#142338"/>
+  <text x="500" y="649" class="light">The model receives current history, any recalled output in it and the ledger snapshot.</text>
+</svg>

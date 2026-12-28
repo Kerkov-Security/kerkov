@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="700" viewBox="0 0 1000 700"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Kerkov component map</title>
+  <desc id="desc">KerkovCLI, TuiHost, WebKerkovSession and AgentRunner each pass a
+    LoopSession to ConversationEngine. The engine asks a provider for a response,
+    checks approval before executing a tool, and sends output to a sink.
+    EngagementStore records messages. The optional knowledge base archives tool
+    output and the findings ledger supplies facts for later requests.</desc>
+  <defs>
+    <style>
+      text { font-family: Arial, sans-serif; font-size: 19px; fill: #40526a; text-anchor: middle }
+      .heading { font-size: 28px; font-weight: bold; text-anchor: start; fill: #142338 }
+      .code { font-family: Consolas, "Liberation Mono", monospace; font-size: 21px; font-weight: bold; fill: #142338 }
+      .call, .return { fill: none; stroke: #475d77; stroke-width: 2.5; marker-end: url(#arrow) }
+      .return { stroke-dasharray: 7 5 }
+      .client { fill: #edf5ff; stroke: #8ab6e6; stroke-width: 1.5 }
+      .store { fill: #f2f5f9; stroke: #a5b6c9; stroke-width: 1.5 }
+    </style>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12"
+            refX="11" refY="6" orient="auto">
+      <path d="M0 0 12 6 0 12Z" fill="#475d77"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="700" rx="16" fill="#fff"/>
+  <g stroke-width="4" fill="none">
+    <path d="M28 36h14l9-9h13" stroke="#e0442e"/>
+    <path d="M28 46h17l9-9h10" stroke="#6d43c5"/>
+    <path d="M28 56h20l9-9h7" stroke="#1273cc"/>
+  </g>
+  <text x="80" y="51" class="heading">Kerkov component map</text>
+  <path class="call" d="M738 42h46"/>
+  <text x="814" y="49">Call</text>
+  <path class="return" d="M854 42h40"/>
+  <text x="938" y="49">Return</text>
+
+  <!-- Each caller passes its own session to the same loop. -->
+  <g class="client">
+    <rect x="24" y="86" width="226" height="90" rx="10"/>
+    <rect x="266" y="86" width="206" height="90" rx="10"/>
+    <rect x="488" y="86" width="262" height="90" rx="10"/>
+    <rect x="766" y="86" width="210" height="90" rx="10"/>
+  </g>
+  <text x="137" y="124" class="code">KerkovCLI</text>
+  <text x="137" y="153">Command line</text>
+  <text x="369" y="124" class="code">TuiHost</text>
+  <text x="369" y="153">Terminal UI</text>
+  <text x="619" y="124" class="code">WebKerkovSession</text>
+  <text x="619" y="153">Web console</text>
+  <text x="871" y="124" class="code">AgentRunner</text>
+  <text x="871" y="153">Delegated agent</text>
+  <path d="M137 177v25h734v-25M369 177v25M619 177v25" stroke="#475d77" stroke-width="2.5" fill="none"/>
+  <path class="call" d="M500 202v61"/>
+  <text x="585" y="239" class="code">LoopSession</text>
+
+  <!-- The engine calls both the approval strategy and the tool. -->
+  <rect x="341" y="264" width="318" height="220" rx="14" fill="#142338"/>
+  <g fill="none" stroke="#94d5ff" stroke-linejoin="round" stroke-linecap="round" stroke-width="4">
+    <path d="M477 321a24 24 0 0 1 44-10m0-13v14h-14"/>
+    <path d="M523 329a24 24 0 0 1-44 10m0 13v-14h14"/>
+  </g>
+  <text x="500" y="393" class="code" style="font-size:25px;fill:#fff">ConversationEngine</text>
+  <text x="500" y="431" class="code" style="font-weight:normal;fill:#b5dfff">run_loop(session)</text>
+
+  <rect x="24" y="264" width="244" height="96" rx="10" fill="#f3efff" stroke="#b39ae6" stroke-width="1.5"/>
+  <text x="146" y="305" class="code">BaseLLMProvider</text>
+  <text x="146" y="335">Text or tool requests</text>
+  <path class="call" d="M341 300H270"/>
+  <path class="return" d="M269 324h70"/>
+
+  <rect class="client" x="24" y="388" width="244" height="96" rx="10"/>
+  <text x="146" y="429" class="code">OutputSink</text>
+  <text x="146" y="459">Progress and replies</text>
+  <path class="call" d="M341 436H270"/>
+
+  <rect x="732" y="264" width="244" height="96" rx="10" fill="#fff4e6" stroke="#e2a257" stroke-width="1.5"/>
+  <text x="854" y="305" class="code">ApprovalStrategy</text>
+  <text x="854" y="335">Allow or deny</text>
+  <path class="call" d="M659 300h71"/>
+  <path class="return" d="M731 324h-70"/>
+
+  <rect x="732" y="388" width="244" height="96" rx="10" fill="#e6f8f3" stroke="#63b8a8" stroke-width="1.5"/>
+  <text x="854" y="429" class="code">ReadTool</text>
+  <text x="854" y="459">Read a file if allowed</text>
+  <path class="call" d="M659 424h71"/>
+  <path class="return" d="M731 448h-70"/>
+
+  <!-- Transcript and optional memory services. -->
+  <path d="M500 484v62M158 546h684" stroke="#475d77" stroke-width="2.5" fill="none"/>
+  <text x="620" y="522">Engagement memory</text>
+  <path class="call" d="M158 546v32"/>
+  <path class="call" d="M500 546v32"/>
+  <path class="call" d="M842 546v32"/>
+  <g class="store">
+    <rect x="24" y="580" width="268" height="96" rx="10"/>
+    <rect x="308" y="580" width="384" height="96" rx="10"/>
+    <rect x="708" y="580" width="268" height="96" rx="10"/>
+  </g>
+  <text x="158" y="621" class="code">EngagementStore</text>
+  <text x="158" y="651">Conversation transcript</text>
+  <text x="500" y="621" class="code">EngagementKnowledgeBase</text>
+  <text x="500" y="651">Searchable tool output</text>
+  <text x="842" y="621" class="code">FindingsLedger</text>
+  <text x="842" y="651">Facts for the model</text>
+</svg>
