@@ -24,6 +24,7 @@ from kerkov.tui.status import StatusState
 from kerkov.tui.themes import mode_accent
 from kerkov.tui.widgets.portrait import PORTRAIT_HEIGHT, PORTRAIT_WIDTH, Portrait
 from kerkov.tui.widgets.prompt import APPROVAL_CHIP_STYLES, PromptBox
+from kerkov.tui.workers import deferred
 
 if TYPE_CHECKING:
     from kerkov.core.engagement.engagement_store import EngagementInfo
@@ -469,7 +470,9 @@ class HomeView(Vertical):
         host = getattr(self.app, "host", None)
         if host is None:
             return
-        self.run_worker(self._load_recent(host), group="home-recent", exclusive=True)
+        self.run_worker(
+            deferred(self._load_recent, host), group="home-recent", exclusive=True
+        )
 
     async def _load_recent(self, host: object) -> None:
         store = getattr(host, "engagement_store", None)

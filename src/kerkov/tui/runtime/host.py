@@ -76,6 +76,7 @@ from kerkov.tui.runtime.summary import (
     service_states,
 )
 from kerkov.tui.status import StatusState
+from kerkov.tui.workers import deferred
 
 if TYPE_CHECKING:
     from kerkov.tui.app import KerkovTui
@@ -547,7 +548,7 @@ class TuiHost(KerkovCLI):
         # Sidebar reads can outlast a turn and must not block the next one.
         if self.app is not None:
             self.app.run_worker(
-                self.refresh_summary(), group="summary", exit_on_error=False
+                deferred(self.refresh_summary), group="summary", exit_on_error=False
             )
 
     async def _run_native_safely(self, message: UserMessage) -> bool:
