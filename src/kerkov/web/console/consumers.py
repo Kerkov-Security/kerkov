@@ -405,6 +405,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
 
         if event_type in (
             "compliance.ansible.check",
+            "compliance.docker.check",
             "compliance.control",
             "compliance.controls",
             "compliance.datastream.inspect",
