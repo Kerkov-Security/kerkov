@@ -7,7 +7,7 @@
     <title>Kerkov Web Console</title>
     <link rel="icon" type="image/png" href="{% static 'console/brand/favicon.png' %}">
     <script src="{% static 'console/theme.js' %}?v=2"></script>
-    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=19">
+    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=20">
     <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=6">
@@ -43,7 +43,8 @@
     <script src="{% static 'console/mcp.js' %}?v=4" defer></script>
     <script src="{% static 'console/elicitation.js' %}?v=1" defer></script>
     <script src="{% static 'console/activity.js' %}?v=1" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=57" defer></script>
+    <script src="{% static 'console/queue.js' %}?v=1" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=58" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -507,6 +508,10 @@
                     <div class="approval-list" id="approval-list"></div>
                   </section>
                 </div>
+                <section class="message-queue" id="message-queue" aria-label="Queued messages" hidden>
+                  <p class="message-queue-heading"><span id="message-queue-status" role="status"></span> <span id="message-queue-effect"></span></p>
+                  <ol id="message-queue-list"></ol>
+                </section>
                 <form class="composer" id="composer">
                   <div class="composer-field">
                     <label class="sr-only" for="message-input">Message</label>
@@ -525,13 +530,13 @@
                         </div>
                         <span id="provider-picker-status" role="status" aria-live="polite"></span>
                       </div>
-                      <button id="stop-button" type="button" aria-label="Stop main run" title="Stop main run" disabled hidden><span>Stop</span></button>
                       <button id="send-button" type="submit" disabled aria-label="Send message" title="Send message">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
                       </button>
+                      <button id="stop-button" type="button" aria-label="Stop main run" title="Stop main run" disabled hidden><span>Stop</span></button>
                     </div>
                   </div>
-                  <div class="composer-footer" id="composer-hint"><span id="composer-start-hint">Give your target and scope to get started.</span><span><kbd>Enter</kbd> to send <i>·</i> <kbd>Shift + Enter</kbd> for a new line</span></div>
+                  <div class="composer-footer" id="composer-hint"><span id="composer-start-hint">Give your target and scope to get started.</span><span><kbd>Enter</kbd> to <span id="composer-send-verb">send</span> <i>·</i> <kbd>Shift + Enter</kbd> for a new line</span></div>
                 </form>
               </section>
 

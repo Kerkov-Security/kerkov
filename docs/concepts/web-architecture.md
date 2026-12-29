@@ -48,7 +48,8 @@ received reports available for inspection.
     detached agent's findings reach the conversation even when nothing called
     `agent_wait`. Like the CLI it registers `load_tools` last and sends only the
     visible tools. When the conversation is idle, `ConsoleConsumer` starts a turn
-    for finished reports (`agent.turn`) under its own message ID, so **Stop** works.
+    for a queued message (`queue.turn`) or finished reports (`agent.turn`) under
+    its own message ID, so **Stop** works.
     Its `McpManager` connects the operator's MCP servers for this
     connection only; see [MCP client](mcp-client.md#cleanup-paths).
   - `WebInventory` reads and edits assets and targets in that same ledger and
@@ -236,10 +237,36 @@ agents, and previously started background processes available. Provider metadata
 lookups and context compaction also honor Stop; disconnect retains its separate
 session-wide teardown behavior.
 
+A `user.message` that arrives during a turn joins the session's `MessageQueue`
+and is acknowledged with `user.message.queued`. `queue.updated` carries the
+whole list after each change, with previews instead of full text. `queue.action`
+names an entry and `top`, `send_now`, `edit` or `remove`. `edit` returns the full
+text in `queue.edited`. An action on an entry that has left the queue gets
+`queue.rejected` and changes nothing. The engine reports a message it reads
+mid-turn as `user.message.delivered`. See
+[Queued messages](conversation-loop.md#queued-messages) for the delivery rules.
+
+`ConsoleConsumer._start_next_turn` is the only place that starts a turn the
+browser did not ask for. It takes a queued message before it claims agent
+reports, and a turn on a message delivers the reports too, so the two cannot
+start a turn each. A queued turn waits for the session lock instead of being
+refused, because its message has already left the queue. Stop and failed turns
+hold the queue. `_retire_engagement()` drops every entry unless the caller names
+the ones to drop: a direct `/clear` names those queued before it, and a queued
+`/clear` names none.
+
 `compliance.run` uses the same admission, interrupt, approval and engine lifecycle
 as a conversation turn. `web/runtime/compliance.py` binds the session to the
-front-end-neutral `ComplianceRun` described in [workflows](workflows.md), and the
-workflow's objective overlay rides along as a transient prompt. The server wraps
+front-end-neutral `ComplianceRun` described in [workflows](workflows.md).
+For cache-verified community assessments and pinned role operations, the web
+runtime submits the selected arguments through `ConversationEngine.execute_tool_call`
+with `ComplianceRun` as the approval strategy. Each browser request authorizes
+only its selected stage. The scan, check-mode run, apply and verification keep
+their individual approvals. An attempted apply can make partial changes, so a
+failed playbook still gets one verification attempt unless blocked or stopped.
+As with project preparation, these operations use the workflow record and
+artifacts directly without generating a model turn, transcript or KB entry.
+Other model-driven runs include the objective as a transient prompt. The server wraps
 its output in `compliance.event`. Assessment, preview and apply use Conversation
 for live output and approvals. Preview and remediation cards use the saved
 Ansible recap for task names and counts, with links to evidence in Compliance.

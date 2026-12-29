@@ -957,9 +957,19 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             self.record["stage"] = (
                 "preview" if self.request.action == "preview" else "remediation"
             )
+            self.record["detail"] = (
+                "Running Ansible in check mode. Large roles can take several minutes."
+                if self.request.action == "preview"
+                else "Applying changes with Ansible. Verification follows this step."
+            )
         elif tool.name == "compliance_scan":
             self.record["stage"] = (
                 "verification" if self.remediation_attempted else "assessment"
+            )
+            self.record["detail"] = (
+                "Verifying the host after remediation."
+                if self.remediation_attempted
+                else "Running the assessment. Large profiles can take several minutes."
             )
         self.pending = tool.name if result.approved and execution else None
         self.publish()
@@ -969,6 +979,17 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             self.remediation_attempted = attempted_before_call
             return ToolApprovalResult(approved=False, user_message=PERSISTENCE_FAILURE)
         return result
+
+    def verification_scan(self) -> dict[str, Any]:
+        """Reuse the exact profile snapshot from the fresh pre-apply assessment."""
+        if self.request.scan.openscap:
+            return dict(self.scan)
+        directory = (self.record["before"] or {}).get("artifact_directory")
+        if not isinstance(directory, str) or not directory:
+            raise ValueError(
+                "The fresh assessment did not identify a verification snapshot."
+            )
+        return {**self.scan, "profile": directory + "/profile"}
 
     def _check_call(self, tool: BaseTool, params: dict) -> str | None:
         if self.saved_evidence_preview:
@@ -995,11 +1016,9 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             if self.remediation_attempted and self.request.action != "apply":
                 return "This preview does not include a verification stage"
             actual = ComplianceScanParams.model_validate(params).model_dump()
-            expected = dict(self.scan)
-            if self.assessment_count and not self.request.scan.openscap:
-                expected["profile"] = (
-                    self.record["before"]["artifact_directory"] + "/profile"
-                )
+            expected = (
+                self.verification_scan() if self.assessment_count else dict(self.scan)
+            )
             actual.pop("timeout_seconds", None)
             expected.pop("timeout_seconds", None)
             # Verification compares control IDs from the returned rows, so a
@@ -1189,6 +1208,8 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 self.assessment_count += 1
             except (ValueError, TypeError, KeyError):
                 self.failed = True
+                if metadata.get("failure_code"):
+                    self.record["scan_failure"] = metadata["failure_code"]
                 self.record["detail"] = (
                     result.error
                     or "Assessment evidence could not be verified; review scanner artifacts"

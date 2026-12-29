@@ -492,14 +492,14 @@ password authentication are not exposed by this first version.
 Host-key verification is explicitly enabled. Unknown or mismatched keys fail;
 Kerkov never adds trust-on-first-use entries. Host SSH configuration is not
 inherited, so proxies/jump hosts and custom SSH aliases must not be assumed.
-For a local Unix-socket Docker daemon, loopback targets keep their controller
-meaning: macOS routes `127.0.0.1` / `localhost` through `host.docker.internal`,
-while Linux uses host networking. macOS uses only a generated SSH configuration,
-with `HostKeyAlias` preserving the original approved host and port. Existing
-trusted or hashed known-host entries therefore still apply; trust files are not
-rewritten or extended. The manifest records both the selected target and its
-transport route. Other macOS loopback addresses and remote Docker endpoints are
-rejected with guidance instead of silently scanning the scanner itself.
+With a local Unix-socket daemon, native Linux Docker uses host networking for
+loopback targets. Docker Desktop, including its WSL integration, routes
+`127.0.0.1` and `localhost` through `host.docker.internal`. The generated SSH
+configuration sets `HostKeyAlias` to preserve the approved host and port.
+Existing trusted or hashed entries still apply. The scanner leaves trust files
+unchanged and records both the target and the transport route in the manifest.
+Other Docker Desktop loopback addresses and remote Docker endpoints for
+loopback scans are rejected before container creation.
 
 Other addresses must be reachable directly from the scanner. An explicitly
 selected `host.docker.internal` is a separate SSH identity and needs a matching
@@ -569,6 +569,10 @@ The manifest records the explicit SSH target, sudo request, profile snapshot has
 image reference/ID, container name, execution outcome, and evidence references.
 Image and cleanup diagnostics remain in the result and manifest when execution
 fails or is cancelled. Timeouts name the phase that exhausted the deadline.
+When Cinc exits unsuccessfully, Kerkov checks the last 32 KiB of `scanner.log`
+for common connection, host-key, authentication and sudo errors. It reports
+a short explanation and a `failure_code` without copying the log into chat.
+For an unrecognized failure, inspect the saved log on the controller.
 It does not infer or update ledger asset bindings. Record confirmed findings
 through [`ledger`](ledger.md) with appropriate evidence links.
 

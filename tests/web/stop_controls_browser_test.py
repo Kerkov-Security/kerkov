@@ -67,7 +67,6 @@ def test_stop_waits_for_cleanup_then_allows_another_message(dashboard: Page) -> 
     emit(page, "status.start", {"label": "Thinking"})
     emit(page, "assistant.message", {"message": "Checking authentication."})
     expect(stop).to_be_enabled()
-    expect(page.locator("#send-button")).to_be_disabled()
     stop.focus()
     stop.press("Enter")
     assert requests(page, "user.message.stop") == [
@@ -76,13 +75,12 @@ def test_stop_waits_for_cleanup_then_allows_another_message(dashboard: Page) -> 
     expect(page.locator("#stop-button")).to_have_text("Stopping…")
     expect(page.locator("#stop-button")).to_be_disabled()
     expect(page.locator("#send-button")).to_be_hidden()
-    expect(page.locator("#message-input")).to_be_disabled()
+    expect(page.locator("#message-input")).to_be_enabled()
     emit(page, "user.message.stopping", {"message_id": message_id})
     emit(page, "status.end", {})
     emit(page, "turn.end", {})
     emit(page, "status.start", {"label": "Finishing tool cleanup"})
     expect(page.locator("#engine-state")).to_have_text("Stopping…")
-    expect(page.locator("#message-input")).to_be_disabled()
     page.locator("#stop-button").evaluate("button => button.click()")
     assert len(requests(page, "user.message.stop")) == 1
     page.locator("#message-input").evaluate("field => field.value = 'Keep this draft'")
@@ -105,7 +103,7 @@ def test_a_turn_started_by_an_agent_report_can_be_stopped(dashboard: Page) -> No
     composer = page.get_by_label("Message", exact=True)
     composer.fill("Half-written")
     emit(page, "agent.turn", {"message_id": "server-1", "agents": ["recon-web"]})
-    expect(composer).to_be_disabled()
+    expect(composer).to_be_enabled()
     expect(page.locator("#message-stream")).to_contain_text("recon-web")
     expect(page.locator(".message.user")).to_have_count(0)
     page.get_by_role("button", name="Stop main run", exact=True).click()
@@ -127,11 +125,10 @@ def test_a_message_that_loses_to_an_agent_turn_keeps_its_text(dashboard: Page) -
     emit(
         page,
         "user.message.rejected",
-        {"message_id": sent["message_id"], "detail": "Kerkov is already working."},
+        {"message_id": sent["message_id"], "detail": "The queue is full."},
     )
-    expect(composer).to_be_disabled()
+    expect(page.locator("#send-button")).to_be_enabled()
     emit(page, "user.message.complete", {"message_id": "server-1", "stopped": False})
-    expect(composer).to_be_enabled()
     expect(composer).to_have_value("Check the login form")
 
 
@@ -147,13 +144,15 @@ def test_a_message_accepted_after_an_agent_turn_is_shown_and_stoppable(
     message_id = sent["message_id"]
     emit(page, "agent.turn", {"message_id": "server-1", "agents": ["recon-web"]})
     emit(page, "user.message.complete", {"message_id": "server-1", "stopped": False})
-    # Still unanswered, so the same text cannot be sent twice.
-    expect(composer).to_be_disabled()
-    expect(composer).to_have_value("Check the login form")
+    # Still unanswered, so the next draft has to wait.
+    composer.fill("And the signup form")
+    expect(page.locator("#send-button")).to_be_disabled()
+    composer.press("Enter")
+    assert len(requests(page, "user.message")) == 1
     expect(stop).to_be_hidden()
     emit(page, "user.message.accepted", {"message_id": message_id, "stoppable": True})
     expect(page.locator(".message.user")).to_have_text("YouCheck the login form")
-    expect(composer).to_have_value("")
+    expect(composer).to_have_value("And the signup form")
     stop.click()
     assert requests(page, "user.message.stop") == [
         {"type": "user.message.stop", "message_id": message_id}
@@ -196,7 +195,6 @@ def test_stale_stop_events_cannot_change_a_new_turn(dashboard: Page) -> None:
     )
     emit(page, "user.message.complete", {"message_id": old_id, "stopped": True})
     expect(page.locator("#stop-button")).to_have_text("Stopping…")
-    expect(page.locator("#message-input")).to_be_disabled()
     expect(page.locator("#message-stream")).not_to_contain_text("Old error")
     expect(page.locator("#message-stream")).not_to_contain_text("Run stopped")
     emit(page, "user.message.complete", {"message_id": current_id, "stopped": False})
@@ -205,7 +203,7 @@ def test_stale_stop_events_cannot_change_a_new_turn(dashboard: Page) -> None:
     expect(page.locator("#message-input")).to_be_enabled()
 
 
-def test_stop_rejection_can_be_retried_without_unlocking_composer(
+def test_stop_rejection_can_be_retried(
     dashboard: Page,
 ) -> None:
     page = dashboard
@@ -219,7 +217,6 @@ def test_stop_rejection_can_be_retried_without_unlocking_composer(
         {"message_id": message_id, "detail": hostile},
     )
     expect(stop).to_be_enabled()
-    expect(page.locator("#message-input")).to_be_disabled()
     expect(page.locator("#message-stream")).to_contain_text(hostile)
     expect(page.locator(".activity-detail img")).to_have_count(0)
     assert page.evaluate("window.stopInjected === undefined")
@@ -255,7 +252,6 @@ def test_stop_removes_only_cancelled_approvals_and_preserves_agents(
     expect(page.locator('[data-approval-id="main-approval"]')).to_have_count(0)
     expect(page.locator('[data-approval-id="other-approval"]')).to_be_visible()
     expect(page.locator("#approval-state")).to_have_text("Awaiting decision")
-    expect(page.locator("#message-input")).to_be_disabled()
     emit(page, "approval.cancelled", {"approval_id": "other-approval"})
     expect(page.locator("#approval-tray")).to_be_hidden()
     expect(page.locator("#conversation-approval-indicator")).to_be_hidden()
@@ -283,7 +279,6 @@ def test_failed_stop_send_recovers_and_disconnect_preserves_content(
     stop = page.get_by_role("button", name="Stop main run", exact=True)
     stop.click()
     expect(stop).to_be_enabled()
-    expect(page.locator("#message-input")).to_be_disabled()
     expect(page.locator("#message-stream")).to_contain_text(
         "Unable to send WebSocket message"
     )
@@ -309,8 +304,7 @@ def test_session_commands_do_not_offer_stop(dashboard: Page) -> None:
     message_id = submit(page, "/clear", stoppable=False)
     expect(page.locator("#stop-button")).to_be_hidden()
     expect(page.locator("#send-button")).to_be_visible()
-    expect(page.locator("#send-button")).to_be_disabled()
-    expect(page.locator("#message-input")).to_be_disabled()
+    expect(page.locator("#message-input")).to_be_enabled()
     emit(page, "user.message.complete", {"message_id": message_id})
     change_role(page, "blue")
     expect(page.locator("#stop-button")).to_be_hidden()

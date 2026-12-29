@@ -242,9 +242,9 @@ async def test_queued_stop_prevents_startup_provider_metadata_request(
     interrupt = EventInterrupt()
     run_cancellable = session_module.run_cancellable
 
-    async def queue_stop_before_metadata(coroutine, event):
+    async def queue_stop_before_metadata(coroutine, event, *others):
         asyncio.get_running_loop().call_soon(event.set)
-        return await run_cancellable(coroutine, event)
+        return await run_cancellable(coroutine, event, *others)
 
     monkeypatch.setattr(session_module, "run_cancellable", queue_stop_before_metadata)
     try:
