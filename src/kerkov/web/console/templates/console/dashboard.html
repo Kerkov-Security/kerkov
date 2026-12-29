@@ -15,11 +15,11 @@
     <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=7">
     <script src="{% static 'console/agents.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/resource-profile.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=20">
-    <script src="{% static 'console/compliance-projects.js' %}?v=6" defer></script>
+    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=21">
+    <script src="{% static 'console/compliance-projects.js' %}?v=7" defer></script>
     <script src="{% static 'console/compliance-builder.js' %}?v=1" defer></script>
     <script src="{% static 'console/compliance-fixes.js' %}?v=1" defer></script>
-    <script src="{% static 'console/host-compliance.js' %}?v=32" defer></script>
+    <script src="{% static 'console/host-compliance.js' %}?v=33" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
     <script src="{% static 'console/inventory.js' %}?v=20" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=5" defer></script>
@@ -227,7 +227,7 @@
               </section>
               <form id="compliance-form" class="compliance-assessment-form" autocomplete="off" novalidate>
               <section class="compliance-step compliance-launch" aria-labelledby="compliance-launch-heading">
-                <h3 id="compliance-launch-heading">Assessment</h3>
+                <h3 id="compliance-launch-heading" tabindex="-1">Assessment</h3>
                 <div id="compliance-preconditions" class="compliance-preconditions" role="status" aria-live="polite" hidden>
                   <strong>Before you run</strong>
                   <ul id="compliance-precondition-list"></ul>
@@ -245,13 +245,15 @@
                   <div class="compliance-actions compliance-main-actions">
                     <button type="button" id="compliance-scap-recheck" class="inventory-button" hidden>Recheck Ansible</button>
                     <button id="compliance-customize" type="button" class="inventory-button" aria-expanded="false" aria-controls="compliance-advanced">Customize</button>
+                    <button id="compliance-project-retry" type="button" class="inventory-button" hidden>Check profile again</button>
+                    <button id="compliance-project-prepare" type="button" class="inventory-button inventory-primary" aria-describedby="compliance-project-status" hidden disabled>Download &amp; prepare</button>
                     <button type="button" class="inventory-button inventory-primary" data-compliance-action="assess">Scan host</button>
                     <button type="button" class="inventory-button" data-compliance-action="preview" aria-describedby="compliance-preview-warning" hidden>Preview fixes</button>
                   </div>
                   <p id="compliance-preview-warning" class="compliance-caption" hidden>Preview fixes uses Ansible check mode, which can still make changes. Tool approvals still apply.</p>
                 <div id="compliance-project-summary" class="compliance-project-summary" hidden>
                   <p id="compliance-project-status" class="compliance-caption" role="status" aria-live="polite"></p>
-                  <details>
+                  <details id="compliance-project-source">
                     <summary>Profile source and dependencies</summary>
                     <p id="compliance-project-detail" class="compliance-caption compliance-project-detail"></p>
                   </details>
@@ -317,7 +319,6 @@
                   <input id="compliance-project-url" type="url" maxlength="2048" placeholder="https://github.com/owner/project" autocomplete="off">
                   <div class="compliance-actions">
                     <button id="compliance-project-validate" type="button" class="inventory-button">Validate URL</button>
-                    <button id="compliance-project-prepare" type="button" class="inventory-button" disabled>Download &amp; prepare</button>
                   </div>
                   <div class="compliance-actions">
                     <button id="compliance-project-refresh" type="button" class="inventory-button" hidden>Check for updates</button>
@@ -382,8 +383,17 @@
               </div>
               <section id="compliance-result" class="compliance-result" aria-label="Latest workflow result" hidden>
                 <div class="compliance-result-heading">
-                  <div><h3 id="compliance-result-title"></h3><p id="compliance-result-detail"></p></div>
-                  <div class="compliance-actions"><button id="compliance-reassess" type="button" class="inventory-button">Scan host</button><button id="compliance-result-preview" type="button" class="inventory-button inventory-primary" hidden>Review fixes</button><button id="compliance-review-apply" type="button" class="inventory-button inventory-primary" hidden>Review fixes</button><button id="compliance-export-html" type="button" class="inventory-button">Download report</button></div>
+                  <div>
+                    <p id="compliance-result-source" class="eyebrow" hidden></p>
+                    <h3 id="compliance-result-title"></h3>
+                    <p id="compliance-result-detail"></p>
+                  </div>
+                  <div class="compliance-actions">
+                    <button id="compliance-reassess" type="button" class="inventory-button">Rescan saved profile</button>
+                    <button id="compliance-export-html" type="button" class="inventory-button">Download HTML report</button>
+                    <button id="compliance-result-preview" type="button" class="inventory-button inventory-primary" hidden>View fix guidance</button>
+                    <button id="compliance-review-apply" type="button" class="inventory-button inventory-primary" hidden>Open saved preview</button>
+                  </div>
                 </div>
                 <p id="compliance-result-preview-warning" class="compliance-caption" hidden>Preview fixes uses Ansible check mode, which can still make changes. Tool approvals still apply.</p>
                 <p id="compliance-outcome-notice" class="compliance-caption" hidden></p>

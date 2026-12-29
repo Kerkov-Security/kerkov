@@ -57,13 +57,23 @@ def _open(page, cached=False, configure=True):
     page.locator('[data-compliance-project="devsec-linux"]').click()
 
 
-def _prepare_from_scan(page):
-    page.get_by_role("button", name="Scan host", exact=True).click()
+def _review_and_prepare(page: Page, url: str = URL):
+    scan = page.get_by_role("button", name="Scan host", exact=True)
+    prepare = page.get_by_role("button", name="Download & prepare", exact=True)
+    expect(scan).to_be_hidden()
+    expect(page.get_by_role("button", name="Checking profile…")).to_be_disabled()
+    assert last_request(page, "compliance.project.validate")["url"] == url
     assert sent(page, "compliance.project.prepare") == []
-    _reply(page, "compliance.project.validate", validated=_ready(ref="main"))
-    expect(page.locator("#compliance-project-detail")).to_contain_text(COMMIT)
+    _reply(page, "compliance.project.validate", validated=_ready(url=url, ref="main"))
+    expect(page.locator("#compliance-advanced")).to_be_hidden()
+    detail = page.locator("#compliance-project-detail")
+    expect(detail).to_be_visible()
+    expect(detail).to_contain_text(url)
+    expect(detail).to_contain_text(COMMIT)
+    expect(scan).to_be_hidden()
     assert sent(page, "compliance.project.prepare") == []
-    page.locator("#compliance-project-prepare").click()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    prepare.click()
     return last_request(page, "compliance.project.prepare")
 
 
@@ -102,7 +112,7 @@ def test_catalog_first_use_requires_explicit_preparation_before_assessment(
     expect(page.locator("#compliance-customize")).to_have_attribute(
         "aria-expanded", "false"
     )
-    request = _prepare_from_scan(page)
+    request = _review_and_prepare(page)
     expect(page.locator("#compliance-project-status")).to_contain_text(
         "Downloading and preparing the project"
     )
@@ -141,8 +151,10 @@ def test_catalog_first_use_requires_explicit_preparation_before_assessment(
     )
     _preparation_result(page, request)
     assert sent(page, "compliance.run") == []
+    expect(page.get_by_role("button", name="Scan host", exact=True)).to_be_hidden()
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
     expect(page.locator("#compliance-project-status")).to_contain_text("reused until")
+    expect(page.locator("#compliance-project-prepare")).to_be_hidden()
     expect(page.locator('[data-compliance-action="preview"]')).to_be_disabled()
     expect(page.get_by_role("button", name="Apply fixes", exact=True)).to_be_hidden()
     expect(page.locator("#compliance-local-profile")).to_be_hidden()
@@ -157,17 +169,16 @@ def test_catalog_first_use_requires_explicit_preparation_before_assessment(
     assert workflow["bootstrap_python"] is False
 
 
+@pytest.mark.parametrize("width", [390, 1440])
 @pytest.mark.parametrize(
-    "width, query, title, url",
+    "query, title, url",
     [
         (
-            390,
             "24.04 ubuntu",
             "Ubuntu 24.04 STIG",
             "https://github.com/mitre/canonical-ubuntu-24.04-lts-stig-baseline",
         ),
         (
-            1440,
             "red hat 9 stig",
             "RHEL 9 STIG",
             "https://github.com/mitre/redhat-enterprise-linux-9-stig-baseline",
@@ -180,6 +191,9 @@ def test_search_finds_the_platform_and_prepares_the_selected_benchmark(
     page = dashboard
     page.set_viewport_size({"width": width, "height": 1000})
     open_compliance(page)
+    for baseline in ("linux-accounts", "ssh-essentials"):
+        button = page.locator(f'[data-compliance-baseline="{baseline}"]')
+        expect(button.get_by_text("Debian / Ubuntu")).to_be_visible()
     emit_access(page, [_create_mock_access()])
     _reply(page, "compliance.projects", projects=[])
     page.get_by_role("searchbox", name="Search profiles").fill(query)
@@ -189,13 +203,9 @@ def test_search_finds_the_platform_and_prepares_the_selected_benchmark(
     match.click()
     expect(page.locator("#compliance-profile-name")).to_have_text(title)
     expect(page.locator("#compliance-advanced")).to_be_hidden()
-    page.get_by_role("button", name="Scan host", exact=True).click()
-    assert last_request(page, "compliance.project.validate")["url"] == url
+    request = _review_and_prepare(page, url)
     assert sent(page, "compliance.run") == []
-    _reply(page, "compliance.project.validate", validated=_ready(url=url, ref="main"))
-    assert not sent(page, "compliance.project.prepare")
-    page.locator("#compliance-project-prepare").click()
-    assert last_request(page, "compliance.project.prepare")["project_request"] == {
+    assert request["project_request"] == {
         "url": url,
         "commit": COMMIT,
         "refresh": False,
@@ -291,7 +301,8 @@ def test_auto_recommends_a_verified_platform_and_waits_for_review(dashboard: Pag
     _reply(page, "compliance.projects", projects=[])
     page.get_by_role("button", name="Auto assessment", exact=True).click()
     page.get_by_label("Assessment goal").select_option("stig")
-    page.get_by_role("button", name="Scan host", exact=True).click()
+    expect(page.get_by_role("button", name="Scan host", exact=True)).to_be_hidden()
+    page.get_by_role("button", name="Find matching profile", exact=True).click()
     detection = last_request(page, "compliance.run")
     assert detection["workflow_request"]["action"] == "recommend"
     assert detection["workflow_request"]["goal"] == "stig"
@@ -319,15 +330,10 @@ def test_auto_recommends_a_verified_platform_and_waits_for_review(dashboard: Pag
     )
     expect(settings_status).not_to_contain_text("Reading the host Linux release")
     assert not sent(page, "compliance.project.validate")
-    recommendation.get_by_role("button", name="Scan with recommended profile").click()
+    recommendation.get_by_role("button", name="Review recommended profile").click()
+    expect(page.locator("#compliance-view")).to_be_visible()
     target = "https://github.com/mitre/canonical-ubuntu-24.04-lts-stig-baseline"
-    assert last_request(page, "compliance.project.validate")["url"] == target
-    _reply(
-        page, "compliance.project.validate", validated=_ready(url=target, ref="main")
-    )
-    assert not sent(page, "compliance.project.prepare")
-    page.locator("#compliance-project-prepare").click()
-    prepare = last_request(page, "compliance.project.prepare")
+    prepare = _review_and_prepare(page, target)
     _preparation_result(page, prepare)
     _reply(page, "compliance.project.cached", url=target, project=_ready(url=target))
     assert len(sent(page, "compliance.run")) == 1
@@ -422,7 +428,7 @@ def test_failed_community_scan_opens_evidence_review_directly(dashboard: Page, r
     emit_socket(
         page, "compliance.snapshot", {"context_id": "context-1", "runs": [record]}
     )
-    page.get_by_role("button", name="Review fixes", exact=True).click()
+    page.get_by_role("button", name="View fix guidance", exact=True).click()
     card = page.get_by_role("article", name="Compliance fix review")
     expect(card).to_contain_text("example.com:2222")
     expect(page.locator("#conversation-view")).to_be_visible()
@@ -589,7 +595,7 @@ def test_community_scan_stops_when_approved_preparation_cannot_be_used(
 ):
     page = dashboard
     _open(page, configure=False)
-    request = _prepare_from_scan(page)
+    request = _review_and_prepare(page)
     _preparation_result(
         page,
         request,
@@ -607,33 +613,58 @@ def test_community_scan_stops_when_approved_preparation_cannot_be_used(
     expect(page.locator("#compliance-project-status")).to_contain_text(
         expected[outcome]
     )
+    expect(page.get_by_role("button", name="Scan host", exact=True)).to_be_hidden()
+    expect(page.get_by_role("button", name="Check profile again")).to_be_enabled()
     assert not page.locator('#compliance-form [name="profile"]').input_value()
 
 
-def test_community_scan_lookup_and_preparation_continue_in_order(dashboard):
+def test_validation_error_can_be_retried_before_preparing(dashboard: Page):
+    page = dashboard
+    _open(page, configure=False)
+    _reply(page, "compliance.project.validate", detail="Repository unavailable.")
+    expect(page.locator("#compliance-project-status")).to_contain_text(
+        "Repository unavailable."
+    )
+    expect(page.locator("#compliance-project-prepare")).to_be_hidden()
+    expect(page.get_by_role("button", name="Scan host", exact=True)).to_be_hidden()
+    page.get_by_role("button", name="Check profile again").click()
+    assert len(sent(page, "compliance.project.validate")) == 2
+    request = _review_and_prepare(page)
+    assert request["project_request"]["commit"] == COMMIT
+    assert not sent(page, "compliance.run")
+
+
+def test_missing_cached_copy_offers_source_check_before_download(dashboard: Page):
+    page = dashboard
+    _open(page, cached=True, configure=False)
+    _reply(page, "compliance.project.cached", url=URL, project=None)
+    expect(page.locator("#compliance-project-status")).to_contain_text(
+        "Check profile again"
+    )
+    expect(page.locator("#compliance-project-prepare")).to_be_hidden()
+    expect(page.get_by_role("button", name="Scan host", exact=True)).to_be_hidden()
+    page.get_by_role("button", name="Check profile again").click()
+    _review_and_prepare(page)
+    assert not sent(page, "compliance.run")
+
+
+def test_community_scan_looks_up_missing_access_only_after_preparation(dashboard: Page):
     page = dashboard
     open_compliance(page)
     _reply(page, "compliance.projects", projects=[])
     page.locator('[data-compliance-project="devsec-linux"]').click()
-    old_access = last_request(page, "inventory.ssh_access")
-    page.get_by_role("button", name="Scan host", exact=True).click()
-    emit_access(page, [], request=old_access)
-    discovery = last_request(page, "compliance.run")
-    assert "workflow_request" not in discovery
-    _reply(page, "compliance.project.validate", validated=_ready(ref="main"))
-    assert not sent(page, "compliance.project.prepare")
-    emit(page, "user.message.complete", {"message_id": discovery["message_id"]})
-    emit_access(page, [_create_mock_access()])
-    assert not sent(page, "compliance.project.prepare")
-    expect(page.locator("#compliance-settings-status")).to_contain_text(
-        "Review the profile revision and choose Download & prepare before scanning."
-    )
-    page.locator("#compliance-project-prepare").click()
-    preparation = last_request(page, "compliance.project.prepare")
+    emit_access(page, [])
+    preparation = _review_and_prepare(page)
+    assert not sent(page, "compliance.run")
     _preparation_result(page, preparation)
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
-    assert len(sent(page, "compliance.run")) == 1
+    assert not sent(page, "compliance.run")
     page.get_by_role("button", name="Scan host", exact=True).click()
+    discovery = last_request(page, "compliance.run")
+    assert "workflow_request" not in discovery
+    emit(page, "user.message.complete", {"message_id": discovery["message_id"]})
+    emit_access(page, [_create_mock_access()])
+    assert sent(page, "compliance.project.prepare") == [preparation]
     runs = sent(page, "compliance.run")
     assert len(runs) == 2
     scan = runs[-1]["workflow_request"]["scan"]
@@ -644,9 +675,13 @@ def test_community_scan_lookup_and_preparation_continue_in_order(dashboard):
 def test_community_scan_uses_verified_cache_without_repreparing(dashboard):
     page = dashboard
     _open(page, cached=True, configure=False)
-    page.get_by_role("button", name="Scan host", exact=True).click()
+    scan_button = page.get_by_role("button", name="Scan host", exact=True)
+    expect(scan_button).to_be_hidden()
+    expect(page.get_by_role("button", name="Checking profile…")).to_be_disabled()
     assert sent(page, "compliance.run") == []
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
+    assert sent(page, "compliance.run") == []
+    scan_button.click()
     scan = last_request(page, "compliance.run")["workflow_request"]["scan"]
     assert scan["profile"] == _ready()["profile"]
     assert not sent(page, "compliance.project.validate")
@@ -678,6 +713,7 @@ def test_cached_catalog_selection_checks_local_copy_without_url_validation(
     assert sent(page, "compliance.project.validate") == []
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
     expect(page.locator("#compliance-project-refresh")).to_be_enabled()
+    expect(page.locator("#compliance-project-prepare")).to_be_hidden()
     expect(page.locator("#compliance-project-prepare")).to_be_disabled()
     assert sent(page, "compliance.project.prepare") == []
     page.locator("#compliance-project-refresh").click()
@@ -704,6 +740,7 @@ def test_invalid_custom_url_and_stale_validation_cannot_enable_preparation(
             "validated": {"url": URL, "name": "stale", "version": "1"},
         },
     )
+    expect(page.locator("#compliance-project-prepare")).to_be_hidden()
     expect(page.locator("#compliance-project-prepare")).to_be_disabled()
     page.locator("#compliance-project-validate").click()
     _reply(
@@ -712,6 +749,7 @@ def test_invalid_custom_url_and_stale_validation_cannot_enable_preparation(
         detail="Use an https://github.com repository URL",
     )
     expect(page.locator("#compliance-project-status")).to_contain_text("github.com")
+    expect(page.locator("#compliance-project-prepare")).to_be_hidden()
     expect(page.locator("#compliance-project-prepare")).to_be_disabled()
     assert sent(page, "compliance.project.prepare") == []
 
