@@ -4,6 +4,13 @@ import unittest
 
 from kerkov.core.process.screen_renderer import TerminalScreen
 
+CLEAR_SEQUENCES = {
+    "clear with scrollback": "\x1b[H\x1b[2J\x1b[3J",
+    "clear": "\x1b[H\x1b[2J",
+    "erase from home": "\x1b[H\x1b[J",
+    "terminal reset": "\x1bc",
+}
+
 
 class TerminalScreenTest(unittest.TestCase):
     def test_plain_lines_render(self):
@@ -86,6 +93,47 @@ class TerminalScreenTest(unittest.TestCase):
         self.assertEqual(
             screen.render_new().splitlines(), [f"new{i}" for i in range(22)]
         )
+
+    def test_render_new_reports_lines_dropped_after_the_screen_is_cleared(self):
+        for name, clear in CLEAR_SEQUENCES.items():
+            with self.subTest(name):
+                screen = TerminalScreen(cols=80, rows=5, history=20)
+                screen.feed("".join(f"old{i}\r\n" for i in range(4)))
+                screen.render_new()
+                screen.feed(clear)
+                screen.feed("".join(f"new{i}\r\n" for i in range(26)))
+                note, *lines = screen.render_new().splitlines()
+                self.assertIn("[2 earlier lines", note)
+                self.assertEqual(lines, [f"new{i}" for i in range(2, 26)])
+                self.assertEqual(screen.render_new(), "")
+
+    def test_render_new_returns_output_repeated_after_a_clear(self):
+        for name, clear in CLEAR_SEQUENCES.items():
+            with self.subTest(name):
+                screen = TerminalScreen(cols=80, rows=5, history=20)
+                screen.feed("heading\r\nfirst\r\n")
+                screen.render_new()
+                screen.feed(f"{clear}heading\r\nsecond\r\n")
+                self.assertEqual(screen.render_new(), "heading\nsecond")
+                self.assertEqual(screen.render_new(), "")
+
+    def test_a_clear_does_not_repeat_returned_lines_that_had_scrolled_off(self):
+        screen = TerminalScreen(cols=80, rows=5, history=20)
+        screen.feed("".join(f"seen{i}\r\n" for i in range(4)))
+        screen.render_new()
+        screen.feed("".join(f"new{i}\r\n" for i in range(8)))
+        screen.feed("\x1b[H\x1b[2Jlast\r\n")
+        # The clear erased new4 to new7, which were still on the screen.
+        self.assertEqual(
+            screen.render_new().splitlines(), ["new0", "new1", "new2", "new3", "last"]
+        )
+
+    def test_erasing_below_a_prompt_is_not_a_clear(self):
+        screen = TerminalScreen(cols=80, rows=5, history=20)
+        screen.feed("shown\r\n$ ")
+        screen.render_new()
+        screen.feed("\r\x1b[J$ id\r\n")
+        self.assertEqual(screen.render_new(), "$ id")
 
     def test_render_full_includes_scrollback_and_screen(self):
         screen = TerminalScreen(cols=80, rows=4, history=100)

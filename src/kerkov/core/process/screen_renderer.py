@@ -21,6 +21,8 @@ same absolute line as the screen shown by the previous poll, so dropping their
 longest common prefix yields exactly the new content (correct for both the
 scroll and in-place-redraw cases). The scrollback counts its own unread lines,
 because its length stops growing once full and restarts when a program clears it.
+Erasing the display breaks the invariant for the lines still on it, so those no
+longer count as part of the previous screen.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import deque
-from typing import Any
+from typing import Any, Callable
 
 import pyte  # type: ignore
 
@@ -56,7 +58,7 @@ class _Scrollback(deque):
 
     def clear(self) -> None:
         super().clear()
-        self.unread = 0
+        self.unread = self.unread_dropped = 0
 
     def take_unread(self) -> tuple[list[Any], int]:
         """Return the unread lines and how many more were dropped, marking all read."""
@@ -64,6 +66,22 @@ class _Scrollback(deque):
         dropped = self.unread_dropped
         self.unread = self.unread_dropped = 0
         return lines, dropped
+
+
+class _Screen(pyte.HistoryScreen):
+    """Calls `on_clear` once a program has erased the whole display."""
+
+    on_clear: Callable[[], None] = staticmethod(lambda: None)
+
+    def erase_in_display(self, how: int = 0, *args: Any, **kwargs: Any) -> None:
+        from_home = (self.cursor.y, self.cursor.x) == (0, 0)
+        super().erase_in_display(how, *args, **kwargs)
+        if how in (2, 3) or (how == 0 and from_home):
+            self.on_clear()
+
+    def reset(self) -> None:
+        super().reset()
+        self.on_clear()
 
 
 class TerminalScreen:
@@ -76,9 +94,10 @@ class TerminalScreen:
         history: int = DEFAULT_HISTORY,
     ):
         self._cols = cols
-        self._screen = pyte.HistoryScreen(cols, rows, history=history, ratio=0.5)
+        self._screen = _Screen(cols, rows, history=history, ratio=0.5)
         self._scrollback = _Scrollback(history)
         self._screen.history = self._screen.history._replace(top=self._scrollback)
+        self._screen.on_clear = self._forget_erased_lines
         self._stream = pyte.Stream(self._screen)
         self._lock = threading.Lock()
 
@@ -123,6 +142,11 @@ class TerminalScreen:
         if missed > 0:
             emitted.insert(0, f"[{missed} earlier lines exceeded the scrollback]")
         return "\n".join(_trim_trailing_blank(emitted))
+
+    def _forget_erased_lines(self) -> None:
+        """Keep only the returned lines that scrolled off before the display cleared."""
+        scrolled = self._scrollback.unread + self._scrollback.unread_dropped
+        self._last_screen = self._last_screen[:scrolled]
 
     def _history_lines(self) -> list[str]:
         return [_render_row(row, self._cols) for row in self._scrollback]

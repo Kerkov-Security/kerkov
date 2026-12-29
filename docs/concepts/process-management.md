@@ -882,6 +882,9 @@ position: it stops growing at 5000 lines and returns to zero when a program
 clears it, as `clear` does on Linux. When more than 5000 lines arrive between two
 polls, the oldest are gone and the output starts with a note saying how many.
 
+Erasing the display drops the lines still on it from the comparison, so text
+printed again after a `clear` is returned again.
+
 ### One consequence worth knowing
 
 When a session exits, `mark_exited()` replaces `session.aggregated` with
