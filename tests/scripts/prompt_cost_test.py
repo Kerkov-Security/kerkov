@@ -1,6 +1,7 @@
 """Live benchmark setup and reporting, without contacting a provider."""
 
 import argparse
+import asyncio
 import runpy
 from pathlib import Path
 from typing import Any
@@ -8,12 +9,14 @@ from unittest.mock import patch
 
 import pytest
 
+from kerkov.core import config_manager
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.credentials import (
     DEEPSEEK_API_KEY,
     CredentialManager,
     MemorySecretStore,
 )
+from kerkov.models.basic_models import LLMResponse
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "prompt_cost"
 
@@ -81,3 +84,27 @@ def test_unreported_usage_does_not_lower_the_average(live: Any) -> None:
     assert missing["input"] is missing["output"] is missing["cached"] is None
     table = live.render_live({"command": [reported, missing]})
     assert "| unknown | unknown | unknown | unknown |" in table
+
+
+def test_a_live_turn_ends_the_way_a_front_end_ends_it(
+    live: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from harness import scripted_provider, tool_reply
+
+    # The workbench replaces the process-wide configuration.
+    monkeypatch.setattr(config_manager, "_config", None)
+    provider = scripted_provider(
+        [
+            tool_reply("exec", command="uname -r", mode="one_shot"),
+            LLMResponse(content="It runs 6.8.0-41-generic.", model="fixture"),
+            tool_reply("end_turn", status="done"),
+        ]
+    )
+    run = asyncio.run(
+        live.run_scenario("command", tmp_path, lambda: provider, "medium")
+    )
+
+    assert "end_turn" in {tool["name"] for tool in provider.captured[0].tools}
+    assert "TURN COMPLETION:" in provider.captured[0].instructions
+    assert run.completed and run.calls == ["exec"]
+    assert (run.completions, run.checks) == (3, 1)

@@ -63,6 +63,16 @@ class SystemPromptTest(unittest.TestCase):
                     with self.subTest(mode=mode, rule=rule, tools=len(tools)):
                         self.assertIn(rule, prompt)
 
+    def test_a_scan_request_names_the_scanner_the_model_must_load(self) -> None:
+        # `sast_scan` is deferred, so without this the review rule wins and the
+        # model never loads it.
+        for mode in ModeType:
+            with self.subTest(mode=mode):
+                self.assertIn(
+                    "asked to scan source code, start with `sast_scan`",
+                    _build(mode, ALL_TOOLS),
+                )
+
     def test_boundaries_of_each_role_survive(self) -> None:
         for mode, rule in (
             (ModeType.RED, "Skip remediation advice unless asked"),
@@ -76,7 +86,10 @@ class SystemPromptTest(unittest.TestCase):
     def test_tools_that_are_not_offered_are_not_mentioned(self) -> None:
         for missing, absent in (
             ({"ledger", "recall"}, ["`ledger`", "kind='ssh'"]),
-            ({"exec", "process"}, ["WRITE and RUN", "`exec`", "`compliance_scan`"]),
+            (
+                {"exec", "process"},
+                ["WRITE and RUN", "`exec`", "`compliance_scan`", "`sast_scan`"],
+            ),
             ({"write"}, ["`write`"]),
         ):
             for mode in ModeType:

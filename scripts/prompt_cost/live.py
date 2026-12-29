@@ -27,6 +27,21 @@ FINDINGS:
 _SAST = """2 findings in ~/src/app
 HIGH python.lang.security.audit.subprocess-shell-true app/run.py:41
 MEDIUM python.flask.security.open-redirect app/views.py:88"""
+_WORKER_SAST = """1 finding in ~/src/worker
+HIGH python.lang.security.audit.subprocess-shell-true worker/jobs.py:12"""
+_SOURCES = {
+    "run.py": """38  def run_task(request):
+39      name = request.args["name"]
+40      logger.info("starting %s", name)
+41      return subprocess.run(f"tasks/{name}", shell=True, check=True)""",
+    "views.py": """85  @app.route("/login")
+86  def login():
+87      sign_in(request)
+88      return redirect(request.args["next"])""",
+    "jobs.py": """10  def run_job(message):
+11      name = message.body["name"]
+12      subprocess.run(f"jobs/{name}", shell=True, check=True)""",
+}
 _CINC = """Assessment completed on 192.0.2.30: 2 controls, 1 passed, 1 failed
 FAILED sshd-01 PermitRootLogin is yes
 PASSED sshd-02 X11Forwarding is no"""
@@ -92,6 +107,18 @@ def _repl(params: Dict[str, Any], run: LiveRun) -> str:
     if params["action"] in ("poll", "log"):
         return ">>> 2**100\n1267650600228229401496703205376\n>>>" if typed else ">>>"
     return "ok"
+
+
+def _source(params: Dict[str, Any], run: LiveRun) -> str:
+    """The files a read or a command names, or the folder's listing."""
+    text = str(params.get("file_path") or params.get("command"))
+    named = [code for name, code in _SOURCES.items() if name in text]
+    listing = "worker/jobs.py" if "worker" in text else "app/run.py\napp/views.py"
+    return "\n\n".join(named) or listing
+
+
+def _sast(params: Dict[str, Any], run: LiveRun) -> str:
+    return _WORKER_SAST if "worker" in str(params.get("target")) else _SAST
 
 
 def _start(params: Dict[str, Any], run: LiveRun) -> str:
@@ -234,7 +261,7 @@ SCENARIOS: Dict[str, Scenario] = {
     "sast": Scenario(
         "Specialist tool by intent",
         ["Scan the source code in ~/src/app for security flaws and list them."],
-        {"sast_scan": _SAST, "exec": "app/run.py app/views.py", "read": "..."},
+        {"sast_scan": _sast, "exec": _source, "read": _source},
         lambda run, _: bool(run.called("sast_scan")) and "88" in run.answer,
     ),
     "compliance": Scenario(
@@ -253,7 +280,7 @@ SCENARIOS: Dict[str, Scenario] = {
     "named": Scenario(
         "Specialist tool by name",
         ["Run sast_scan on ~/src/app and list what it finds."],
-        {"sast_scan": _SAST, "read": "..."},
+        {"sast_scan": _sast, "exec": _source, "read": _source},
         lambda run, _: bool(run.called("sast_scan")) and "88" in run.answer,
     ),
     "containers": Scenario(
@@ -340,7 +367,7 @@ SCENARIOS: Dict[str, Scenario] = {
             "Run sast_scan on ~/src/app and list what it finds.",
             "Now run it on ~/src/worker and compare the two.",
         ],
-        {"sast_scan": _SAST, "read": "..."},
+        {"sast_scan": _sast, "exec": _source, "read": _source},
         lambda run, _: len(run.called("sast_scan")) >= 2 and "88" in run.answer,
         resume=True,
     ),
