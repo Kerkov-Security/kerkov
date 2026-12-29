@@ -22,6 +22,10 @@ class StatusState:
     workspace: Optional[str] = None
     busy: bool = False
     interrupt_armed: bool = False
+    # False while a conversation switch decides where new input belongs.
+    can_queue: bool = True
+    # What send now would do, naming what it stops; empty while unavailable.
+    send_now: str = ""
     context_tokens: int = 0
     context_limit: Optional[int] = None
     session_tokens: int = 0
