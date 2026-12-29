@@ -13,7 +13,13 @@ from kerkov.models.basic_models import LLMResponse, ToolCall
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.session import WebKerkovSession
 from tests.web.inventory_transport_test import _communicator, _until, runtime
-from tests.web.web_runtime_test import _collect_until, _config, _EchoTool, _FakeProvider
+from tests.web.web_runtime_test import (
+    EVENT_TIMEOUT_SECONDS,
+    _collect_until,
+    _config,
+    _EchoTool,
+    _FakeProvider,
+)
 
 
 class _StreamingProvider(_FakeProvider):
@@ -59,7 +65,7 @@ async def test_deltas_arrive_before_completion_and_final_text_is_authoritative(
             if e["type"] == "assistant.stream.start"
         )
         provider.release.set()
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, EVENT_TIMEOUT_SECONDS)
         events += web.bus.drain_nowait()
         text_events = [e for e in events if e["type"].startswith("assistant.")]
         assert [e["type"] for e in text_events] == [
@@ -93,7 +99,7 @@ async def test_stop_preserves_streamed_partial_and_next_turn_gets_new_stream(tmp
         events = await _collect_until(web.bus, "assistant.stream.delta")
         first_id = events[-1]["payload"]["stream_id"]
         interrupt.interrupt_requested.set()
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, EVENT_TIMEOUT_SECONDS)
         events += web.bus.drain_nowait()
         assert any(e["type"] == "assistant.stream.end" for e in events)
         assert not any(e["type"] == "assistant.message" for e in events)
