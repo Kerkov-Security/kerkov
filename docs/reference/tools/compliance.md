@@ -122,10 +122,14 @@ and downloads, but are not added to model summaries or conversation history.
 Both views show at most 20 assertions per control per phase and 2,000 characters
 per text field, with visible truncation notices. Full assertions remain in the
 saved source JSON. Exports are limited to 16 MiB and fail explicitly above that
-limit. Original evidence must remain under this engagement's compliance artifact
-directory and match its saved SHA-256; unavailable, altered or ambiguous evidence
-cannot produce an export. An interrupted run exports an incomplete final outcome;
-remediation success never fills an unassessed verification column.
+limit. Large reports travel in ordered parts over the existing connection.
+The browser starts the download only after all parts arrive for the same
+request, run and engagement. Switching runs or disconnecting discards an
+unfinished transfer. Original evidence must remain under this engagement's
+compliance artifact directory and match its saved SHA-256. Unavailable, altered
+or ambiguous evidence cannot produce an export. An interrupted run exports an
+incomplete final outcome. Remediation success never fills an unassessed
+verification column.
 
 The server records runs atomically under
 `automation/compliance-runs/` in the engagement workspace, independently of chat

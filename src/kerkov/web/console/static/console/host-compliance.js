@@ -1,5 +1,8 @@
 /* Compliance actions use the shared conversation, execution and approval loop. */
 const COMPLIANCE_SSH_FIELDS = ["user", "port", "private_key_file", "known_hosts_file"];
+const COMPLIANCE_EXPORT_MAX_BYTES = 16 * 1024 * 1024;
+// The server slices every 64 Ki code points. ASCII produces the most parts.
+const COMPLIANCE_EXPORT_MAX_PARTS = COMPLIANCE_EXPORT_MAX_BYTES / (64 * 1024);
 class HostCompliance {
   constructor(inventory) {
     this.inventory = inventory;
@@ -1757,7 +1760,7 @@ class HostCompliance {
       this.setState();
       return;
     }
-    if (type === "compliance.control" || type === "compliance.export") {
+    if (type === "compliance.control" || type === "compliance.export" || type === "compliance.export.chunk") {
       if (payload.context_id !== this.inventory.contextId || payload.run_id !== this.savedRun?.id) return;
       if (type === "compliance.control" && payload.request_id === this.controlRequest) {
         this.controlRequest = null;
@@ -1765,20 +1768,7 @@ class HostCompliance {
         if (payload.control) this.showControlDetail(payload.control);
         else this.text("compliance-control-status", payload.detail || "Control evidence is unavailable.");
       }
-      if (type === "compliance.export" && payload.request_id === this.exportRequest) {
-        this.exportRequest = null;
-        clearTimeout(this.exportTimer);
-        this.text("compliance-export-status", payload.detail || "Report downloaded. Assertion messages may contain sensitive target configuration.");
-        if (typeof payload.body === "string" && ["text/html", "application/json"].includes(payload.mime)) {
-          const url = URL.createObjectURL(new Blob([payload.body], { type: `${payload.mime};charset=utf-8` }));
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = payload.filename;
-          link.click();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-        }
-        this.setState();
-      }
+      if (type !== "compliance.control") this.receiveExport(type, payload);
       return;
     }
     if (["session.ready", "mode.changed", "engagement.resumed"].includes(type) && payload.compliance) {
@@ -2236,16 +2226,60 @@ class HostCompliance {
   exportReport(format) {
     if (!this.inventory.connected || !this.savedRun || this.savedRun.status === "running" || this.exportRequest) return;
     const requestId = crypto.randomUUID();
-    this.exportRequest = requestId;
+    this.exportRequest = { id: requestId, mime: format === "html" ? "text/html" : "application/json", chunks: [], size: 0 };
+    const status = this.el("compliance-export-status");
+    if (format === "json") this.el("compliance-export-json").parentElement.after(status);
+    else this.el("compliance-result").append(status);
     this.text("compliance-export-status", "Preparing report from complete saved evidence…");
     this.setState();
-    this.inventory.send({ type: "compliance.export", context_id: this.inventory.contextId, run_id: this.savedRun.id, request_id: requestId, format });
+    const sent = this.inventory.send({ type: "compliance.export", context_id: this.inventory.contextId,
+      run_id: this.savedRun.id, request_id: requestId, format, chunked: true });
+    if (!sent) {
+      this.finishExport("Could not request the report. Reconnect and retry the download.");
+      return;
+    }
     this.exportTimer = setTimeout(() => {
-      if (this.exportRequest !== requestId) return;
-      this.exportRequest = null;
-      this.text("compliance-export-status", "Report did not respond. Retry the download.");
-      this.setState();
+      if (this.exportRequest?.id === requestId) this.finishExport("Report did not respond. Retry the download.");
     }, 30000);
+  }
+
+  receiveExport(type, payload) {
+    const request = this.exportRequest;
+    if (!request || payload.request_id !== request.id) return;
+    if (payload.detail) return this.finishExport(payload.detail);
+    const incomplete = "The report transfer was incomplete. Retry the download.";
+    if (type === "compliance.export.chunk") {
+      if (payload.index !== request.chunks.length || typeof payload.body !== "string" || !payload.body ||
+          request.chunks.length >= COMPLIANCE_EXPORT_MAX_PARTS) return this.finishExport(incomplete);
+      const part = new Blob([payload.body]);
+      request.size += part.size;
+      if (request.size > COMPLIANCE_EXPORT_MAX_BYTES) return this.finishExport(incomplete);
+      request.chunks.push(part);
+      return;
+    }
+    if (payload.mime !== request.mime || typeof payload.filename !== "string" || !payload.filename) return this.finishExport(incomplete);
+    if (request.chunks.length) {
+      if (payload.chunk_count !== request.chunks.length || payload.body !== undefined) return this.finishExport(incomplete);
+    } else {
+      if (payload.chunk_count !== undefined || typeof payload.body !== "string" || !payload.body) return this.finishExport(incomplete);
+      request.chunks.push(payload.body);
+    }
+    const report = new Blob(request.chunks, { type: `${request.mime};charset=utf-8` });
+    if (report.size > COMPLIANCE_EXPORT_MAX_BYTES) return this.finishExport(incomplete);
+    const url = URL.createObjectURL(report);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = payload.filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    this.finishExport("Report downloaded. Assertion messages may contain sensitive target configuration.");
+  }
+
+  finishExport(detail) {
+    this.exportRequest = null;
+    clearTimeout(this.exportTimer);
+    this.text("compliance-export-status", detail);
+    this.setState();
   }
 
   savedAssetMatches(record) {

@@ -1004,10 +1004,12 @@ missing from it appear as **Unassessed**. **Unresolved** includes failed, errore
 skipped, waived, empty, and unassessed checks. Select **Outside profile** to see
 OpenSCAP rules the assessment did not select. If the evidence is unavailable,
 the table can show the bounded saved summary. **Download HTML report** and
-**Download JSON report** include every
-control from the saved evidence regardless of table filters. HTML reports are
-self-contained and printable. Assertion messages can contain sensitive target
-configuration; these local details and downloads are not sent to the model.
+**Download JSON report** include every control from the saved evidence
+regardless of table filters. HTML reports are self-contained and printable.
+The download status appears beside the selected format. If a large transfer
+is interrupted, reopen the saved result and retry the download. There is no
+need to rescan the host. Assertion messages can contain sensitive target
+configuration. These local details and downloads stay out of model requests.
 See the [review and export limits](../reference/tools/compliance.md#web-workflow).
 
 **Baseline verified** requires a matching successful
