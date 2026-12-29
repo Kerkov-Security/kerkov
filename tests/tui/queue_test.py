@@ -398,6 +398,11 @@ class SendNowTest(unittest.TestCase):
         _run([], body)
 
     def test_a_pending_approval_is_withdrawn_and_the_call_does_not_run(self):
+        for keys in (("ctrl+x", "s"), ("ctrl+enter",)):
+            with self.subTest(keys=keys):
+                self._assert_withdraws_the_approval(keys)
+
+    def _assert_withdraws_the_approval(self, keys):
         ran = []
 
         async def body(app, host, pilot):
@@ -415,7 +420,7 @@ class SendNowTest(unittest.TestCase):
             await _wait_for_approval(app, pilot)
             self.assertEqual(_queued(host), ["urgent"])
             self.assertIn("ctrl+x s send now (withdraws echo)", _head(app))
-            await pilot.press("ctrl+x", "s")
+            await pilot.press(*keys)
             await _wait_drained(app, host, pilot)
 
             self.assertIsNone(app.store.pending_approval)
@@ -426,6 +431,11 @@ class SendNowTest(unittest.TestCase):
         self.assertEqual(ran, [])
 
     def test_a_draft_hidden_by_an_approval_shows_what_sending_it_withdraws(self):
+        for keys in (("ctrl+x", "s"), ("ctrl+enter",)):
+            with self.subTest(keys=keys):
+                self._assert_sends_the_hidden_draft(keys)
+
+    def _assert_sends_the_hidden_draft(self, keys):
         async def body(app, host, pilot):
             model = _Model(host, "wait", _calls("echo"), "Answered.")
             await _start(pilot, "go", model.waiting)
@@ -434,7 +444,7 @@ class SendNowTest(unittest.TestCase):
             await _wait_for_approval(app, pilot)
             self.assertTrue(app.session_view.queue_panel.display)
             self.assertEqual(_head(app), "draft: ctrl+x s send now (withdraws echo)")
-            await pilot.press("ctrl+x", "s")
+            await pilot.press(*keys)
             await _wait_drained(app, host, pilot)
             self.assertFalse(app.session_view.queue_panel.display)
             self._assert_answered_once(host, model, "urgent")

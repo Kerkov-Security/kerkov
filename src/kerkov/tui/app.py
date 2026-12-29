@@ -18,7 +18,7 @@ from typing import (
 from textual import events
 from textual.actions import ActionParseResult
 from textual.app import App, ComposeResult, SystemCommand
-from textual.binding import BindingsMap
+from textual.binding import Binding, BindingsMap
 from textual.dom import DOMNode
 from textual.errors import NoWidget
 from textual.reactive import reactive
@@ -102,6 +102,7 @@ HIDE_CURSOR = "\x1b[?25l"
 CSS_PARSE_CACHE_SIZE = 512
 YOLO_NOTICE = "YOLO mode: tool approvals are bypassed for this run."
 RIGHT_BUTTON = 3
+SEND_NOW_ALIAS = "ctrl+enter"
 
 SubmitHandler = Callable[[str], Awaitable[None]]
 SettingSaver = Callable[[str, str], object]
@@ -157,7 +158,12 @@ class KerkovTui(App[int]):
         # Registry commands are added per instance so features can contribute
         # commands; Textual's keymap then applies user overrides by binding id.
         bindings = self.commands.bindings()
-        self._bindings = BindingsMap.merge([self._bindings, BindingsMap(bindings)])
+        # Not the command's own key: hints would name it, and many terminals
+        # send plain enter for it.
+        alias = Binding(SEND_NOW_ALIAS, "send_now", show=False)
+        self._bindings = BindingsMap.merge(
+            [self._bindings, BindingsMap([alias, *bindings])]
+        )
         overrides = parse_key_overrides(key_overrides, self.commands)
         if overrides.direct:
             self.set_keymap(overrides.direct)

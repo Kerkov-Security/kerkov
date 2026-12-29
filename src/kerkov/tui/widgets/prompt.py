@@ -19,8 +19,6 @@ from kerkov.tui.status import StatusState
 PROMPT_PLACEHOLDER = "ask, or / for commands"
 # Terminals differ in which of these reach the app; ctrl+j is the portable one.
 NEWLINE_KEYS = frozenset({"ctrl+j", "shift+enter", "alt+enter"})
-# An alias for the send-now shortcut where the terminal reports it separately.
-SEND_NOW_KEY = "ctrl+enter"
 
 
 class PromptInput(TextArea):
@@ -60,10 +58,6 @@ class PromptInput(TextArea):
             event.stop()
             event.prevent_default()
             self.post_message(self.Submitted(self.text))
-        elif event.key == SEND_NOW_KEY:
-            event.stop()
-            event.prevent_default()
-            await self.app.run_action("send_now")
         elif event.key in NEWLINE_KEYS:
             event.stop()
             event.prevent_default()
