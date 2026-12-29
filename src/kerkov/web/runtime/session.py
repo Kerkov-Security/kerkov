@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Collection, Optional, Sequence
@@ -174,6 +175,8 @@ def web_command(message: str) -> str | None:
         return "daybreak"
     if parsed.intent is Intent.WORKFLOW:
         return "workflow"
+    if parsed.intent is Intent.ASSESS:
+        return "assess"
     if parsed.intent is Intent.MCP:
         # A prompt becomes an ordinary, stoppable turn.
         return None if is_prompt_command(stripped) else "mcp"
@@ -1170,6 +1173,30 @@ class WebKerkovSession:
 
         if command == "workflow":
             run_workflow_command(self, message, bus)
+            return True
+
+        if command == "assess":
+            args = parse(message).parts[1:]
+            if args and (
+                args[0].lower() != "restart"
+                or len(args) > 2
+                or (len(args) == 2 and not re.fullmatch(r"[0-9a-fA-F]{6,32}", args[1]))
+            ):
+                bus.emit(
+                    "command.unsupported",
+                    {
+                        "detail": "Use /assess or /assess restart [run-id]. Include at least six characters of the run ID."
+                    },
+                )
+                return True
+            bus.emit(
+                "compliance.guide",
+                {
+                    "context_id": self.inventory.context_id,
+                    "action": "restart" if args else "assess",
+                    "run_prefix": args[1].lower() if len(args) == 2 else None,
+                },
+            )
             return True
 
         if command is not None and command.split("_")[0] in {

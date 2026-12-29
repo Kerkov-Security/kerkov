@@ -150,6 +150,12 @@ def _workflow_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
     )
 
 
+def _assess_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
+    return (
+        WebCommandArg("restart", "Choose a saved assessment to repeat without fixes."),
+    )
+
+
 # The intents the console exposes in the menu, in display order. Keep every
 # SERVER entry dispatchable by `web_command()` (enforced by
 # tests/web/command_catalog_test.py).
@@ -190,6 +196,7 @@ _WEB_COMMANDS: Tuple[_WebCommandSpec, ...] = (
         args=_skill_args,
     ),
     _WebCommandSpec(name="/browser", scope=WebCommandScope.SERVER, args=_browser_args),
+    _WebCommandSpec(name="/assess", scope=WebCommandScope.SERVER, args=_assess_args),
     _WebCommandSpec(
         name="/workflow",
         scope=WebCommandScope.SERVER,

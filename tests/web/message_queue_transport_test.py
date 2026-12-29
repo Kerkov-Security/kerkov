@@ -416,6 +416,72 @@ async def test_commands_run_in_order_after_the_turn(runtime):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "action", "prefix"),
+    [
+        ("Can you start a compliance assessment?", "assess", None),
+        ("/assess", "assess", None),
+        ("Run compliance again", "restart", None),
+        ("/assess RESTART AABB99", "restart", "aabb99"),
+    ],
+)
+async def test_assessment_prompt_opens_a_guide_without_a_model_or_a_scan(
+    runtime, line, action, prefix
+):
+    model = _Model()
+    console = await _connect(runtime, model)
+    try:
+        message_id = await console.send(line)
+        accepted = await console.until("user.message.accepted")
+        assert accepted["typed_command"] and not accepted["stoppable"]
+        assert await console.until("compliance.guide") == {
+            "context_id": console.web.inventory.context_id,
+            "reply_to": message_id,
+            "action": action,
+            "run_prefix": prefix,
+        }
+        await console.until("user.message.complete")
+        assert model.requests == [] and console.said == []
+    finally:
+        await console.communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line", ["/assess apply", "/assess restart abc", "/assess restart abcdef extra"]
+)
+async def test_bad_assessment_shortcut_stays_local(runtime, line):
+    model = _Model()
+    console = await _connect(runtime, model)
+    try:
+        await console.send(line)
+        detail = await console.until("command.unsupported")
+        assert "/assess restart" in detail["detail"]
+        await console.until("user.message.complete")
+        assert model.requests == []
+    finally:
+        await console.communicator.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_assessment_prompt_during_a_reply_waits_for_the_turn(runtime):
+    model = _Model("wait", "First.")
+    console = await _connect(runtime, model)
+    try:
+        await console.send("go")
+        await _wait(model.waiting)
+        command = await console.queue("Start compliance")
+        assert console.web.message_queue.entries[0].is_command
+        model.release.set()
+        assert (await console.until("queue.turn"))["message_id"] == command
+        assert (await console.until("compliance.guide"))["reply_to"] == command
+        await console.settle()
+        assert len(model.requests) == 1 and console.said == ["go"]
+    finally:
+        await console.communicator.disconnect()
+
+
+@pytest.mark.asyncio
 async def test_what_follows_a_queued_clear_goes_to_the_new_conversation(runtime):
     model = _Model("wait", "First.", "Fresh.")
     console = await _connect(runtime, model)

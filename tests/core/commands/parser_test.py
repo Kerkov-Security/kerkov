@@ -28,3 +28,38 @@ class ParsePlainWordAliasTest(unittest.TestCase):
 
     def test_slash_commands_still_take_arguments(self):
         self.assertIs(parse("/mode red").intent, Intent.MODE)
+
+    def test_assessment_requests_use_the_guided_command_and_keep_original_text(self):
+        for text, restart in (
+            ("Start compliance", False),
+            ("Can you please run a compliance assessment?", False),
+            ("let's run the compliance check", False),
+            ("check my compliance", False),
+            ("can u start an assessment please?", False),
+            ("RESTART the assessment", True),
+            ("run compliance again, please!", True),
+            ("retry the compliance scan", True),
+        ):
+            with self.subTest(text=text):
+                command = parse(text)
+                self.assertIs(command.intent, Intent.ASSESS)
+                self.assertEqual(command.raw, text)
+                self.assertEqual(
+                    command.parts, ["/assess", "restart"] if restart else ["/assess"]
+                )
+
+    def test_questions_conditions_and_unrelated_retries_stay_in_chat(self):
+        for text in (
+            "try again",
+            "why did compliance fail?",
+            "what happens if I run compliance?",
+            "don't run compliance",
+            "check my assessment",
+            "run compliance on host A only",
+            "start compliance if the controller is ready",
+            "run compliance and apply fixes",
+            "run\ncompliance",
+            '"restart assessment"',
+        ):
+            with self.subTest(text=text):
+                self.assertIs(parse(text).intent, Intent.CHAT)
