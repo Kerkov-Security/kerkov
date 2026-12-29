@@ -15,11 +15,11 @@
     <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=7">
     <script src="{% static 'console/agents.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/resource-profile.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=22">
+    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=23">
     <script src="{% static 'console/compliance-projects.js' %}?v=8" defer></script>
     <script src="{% static 'console/compliance-builder.js' %}?v=1" defer></script>
-    <script src="{% static 'console/compliance-fixes.js' %}?v=3" defer></script>
-    <script src="{% static 'console/host-compliance.js' %}?v=35" defer></script>
+    <script src="{% static 'console/compliance-fixes.js' %}?v=4" defer></script>
+    <script src="{% static 'console/host-compliance.js' %}?v=36" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
     <script src="{% static 'console/inventory.js' %}?v=21" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=5" defer></script>
@@ -205,7 +205,7 @@
               <section id="compliance-profile-settings" class="compliance-profile-settings" aria-labelledby="compliance-baseline-heading">
                 <div class="compliance-step-heading"><h3 id="compliance-baseline-heading">Profiles</h3><span id="compliance-profile-name" class="compliance-caption">Linux account protection</span></div>
                 <div class="compliance-profile-toolbar">
-                  <button type="button" id="compliance-auto" class="inventory-button" aria-pressed="false">Auto assessment</button>
+                  <button type="button" id="compliance-auto" class="inventory-button" aria-pressed="false">Recommend a profile</button>
                   <button type="button" id="compliance-new-profile" class="inventory-button">New profile</button>
                   <button type="button" id="compliance-open-fixes" class="inventory-button">Community fixes</button>
                 </div>
@@ -248,6 +248,7 @@
                     <button id="compliance-customize" type="button" class="inventory-button" aria-expanded="false" aria-controls="compliance-advanced">Customize</button>
                     <button id="compliance-project-retry" type="button" class="inventory-button" hidden>Check profile again</button>
                     <button id="compliance-project-prepare" type="button" class="inventory-button inventory-primary" aria-describedby="compliance-project-status" hidden disabled>Download &amp; prepare</button>
+                    <div id="compliance-auto-choice"></div>
                     <button type="button" class="inventory-button inventory-primary" data-compliance-action="assess">Scan host</button>
                     <button type="button" class="inventory-button" data-compliance-action="preview" aria-describedby="compliance-preview-warning" hidden>Preview fixes</button>
                   </div>

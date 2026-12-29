@@ -69,24 +69,26 @@ class ComplianceFixLibrary {
     notice.append(this.host.node("strong", "", role.name + " · Whole role"),
       this.host.node("p", "compliance-caption", `${role.publisher} · ${role.version} · revision ${role.revision?.slice(0, 7) || "unknown"}`),
       this.host.node("p", "", "The full role can change settings beyond failed checks and interrupt access. Even a preview can make changes. Tool approvals still apply."));
+    if (role.note) notice.append(this.host.node("p", "compliance-caption", role.note));
     box.append(notice);
     return box;
   }
 
-  autoOption(box, label) {
+  autoOption(box, label, container = box) {
     const input = document.createElement("input");
     input.type = "checkbox";
     input.autocomplete = "off";
     input.setAttribute("aria-describedby", box.firstElementChild.id);
     const option = this.host.node("label", "compliance-role-option", label);
     option.prepend(input);
-    box.append(option);
+    container.append(option);
     return input;
   }
 
   syncScanOption() {
     const host = this.host;
     const slot = host.el("compliance-role-option");
+    const choice = host.el("compliance-auto-choice");
     const project = host.projects.ready;
     const role = host.baselineId === "remote" && host.hasSshAccess() &&
       (host.field("user").value.trim() === "root" || host.field("sudo").checked) && this.roleFor(project?.url);
@@ -95,13 +97,20 @@ class ComplianceFixLibrary {
     if (!role || !this.inventory.canWrite() || host.readiness.blockers.length || !host.host()) {
       this.scanOption = null;
       slot.replaceChildren();
+      choice.replaceChildren();
       return;
     }
     if (this.scanOption?.key === key) return;
     const box = this.roleNotice(role);
-    const input = this.autoOption(box, "If checks fail, prepare, preview and apply this whole role automatically, then verify.");
+    choice.replaceChildren();
+    const input = this.autoOption(box, "Automatic fixes", choice);
+    box.hidden = true;
     this.scanOption = { key, role, input };
-    input.addEventListener("change", () => host.setState());
+    input.addEventListener("change", () => {
+      box.hidden = !input.checked;
+      host.setState();
+      if (input.checked) box.scrollIntoView({ block: "nearest" });
+    });
     slot.replaceChildren(box);
   }
 
@@ -217,6 +226,7 @@ class ComplianceFixLibrary {
     this.cancelContinuation();
     this.scanOption = null;
     this.host.el("compliance-role-option").replaceChildren();
+    this.host.el("compliance-auto-choice").replaceChildren();
     this.reviewedRoles.clear();
     this.rolePanels.clear();
     this.reviewCards.clear();

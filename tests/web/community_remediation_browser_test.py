@@ -53,7 +53,7 @@ def _assessment(page, *, automatic=False, saved=False):
     _open(page, cached=True, configure=False)
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
     record, role = _create_mock_failed_assessment(page)
-    option = page.get_by_role("checkbox", name="If checks fail")
+    option = page.get_by_role("checkbox", name="Automatic fixes", exact=True)
     expect(option).not_to_be_checked()
     if saved:
         emit(page, "compliance.snapshot", {"context_id": "context-1", "runs": [record]})
@@ -120,6 +120,45 @@ def _preview_record(record, role):
     }
 
 
+@pytest.mark.parametrize("width", [390, 1024, 1366])
+def test_automatic_fixes_sits_with_the_action_and_resets_on_endpoint_edit(
+    dashboard: Page, width
+):
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 800})
+    _open(page, cached=True, configure=False)
+    _reply(page, "compliance.project.cached", url=URL, project=_ready())
+    actions = page.locator(".compliance-main-actions")
+    option = actions.get_by_role("checkbox", name="Automatic fixes", exact=True)
+    selected = page.locator("#compliance-selection")
+    expect(selected).to_contain_text("root@example.com:2222")
+    expect(option).not_to_be_checked()
+    expect(page.locator("#compliance-launch-heading")).to_be_focused()
+    expect(option).to_be_in_viewport(ratio=1)
+    expect(actions.get_by_role("button", name="Scan host")).to_be_in_viewport(ratio=1)
+    option.check()
+    expect(
+        actions.get_by_role("button", name="Scan & fix automatically")
+    ).to_be_visible()
+    expect(page.locator("#compliance-role-option")).to_contain_text("interrupt access")
+    expect(page.locator("#compliance-role-option")).to_be_visible()
+    expect(page.locator("#compliance-settings-status")).to_contain_text(
+        "successful preview"
+    )
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert actions.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    actions.get_by_role("button", name="Customize").click()
+    port = page.locator('#compliance-connection input[name="port"]')
+    if not port.is_visible():
+        page.locator("#compliance-connection > summary").click()
+    port.fill("2223")
+    expect(selected).to_contain_text("root@example.com:2223")
+    expect(option).not_to_be_checked()
+    expect(actions.get_by_role("button", name="Scan host")).to_be_visible()
+    expect(page.locator("#compliance-role-option")).to_be_hidden()
+    assert not sent(page, "compliance.run")
+
+
 def test_recommended_role_continues_through_verification_in_conversation(
     dashboard: Page,
 ):
@@ -151,6 +190,9 @@ def test_recommended_role_continues_through_verification_in_conversation(
     expect(page.get_by_role("article", name="Compliance remediation")).to_contain_text(
         "Follow-up assessment found 4 passed, 0 failed"
     )
+    expect(page.get_by_role("article", name="Compliance remediation")).to_contain_text(
+        "Failed checks · 1 before, 0 after."
+    )
     assert [r["workflow_request"]["action"] for r in sent(page, "compliance.run")] == [
         "recommend",
         "assess",
@@ -177,12 +219,23 @@ def test_manual_role_preview_from_conversation_waits_for_apply(dashboard: Page):
     record, role = _assessment(page)
     assessment = page.get_by_role("article", name="Compliance assessment")
     expect(assessment).to_contain_text("Even a preview can make changes")
+    expect(assessment).to_contain_text("1 failed")
+    expect(assessment).to_contain_text("3 passed")
     assert not sent(page, "compliance.project.prepare")
     assessment.get_by_role("button", name="Preview whole role").click()
     request, preview = _preview(page, record, role)
+    preview["remediation"].update(
+        changed_tasks=[{"task": f"Example task {i}"} for i in range(12)],
+        changed_tasks_truncated=True,
+        totals={"changed": 31},
+    )
     _finish(page, request, preview)
     card = page.get_by_role("article", name="Compliance preview")
     expect(card).to_contain_text(role["name"])
+    expect(card).to_contain_text("31 task changes")
+    expect(card.get_by_text("Example task 11")).to_be_hidden()
+    card.get_by_text("Task examples (12)").click()
+    expect(card.get_by_text("Example task 11")).to_be_visible()
     assert len(sent(page, "compliance.run")) == 2
     card.get_by_role("button", name="Apply whole role & verify").click()
     applied = last_request(page, "compliance.run")["workflow_request"]
@@ -224,6 +277,23 @@ def test_auto_requires_explicit_choice_before_scan_or_in_fix_review(
     expect(page.get_by_role("button", name="Apply whole role & verify")).to_have_count(
         0
     )
+
+
+def test_long_preview_shows_elapsed_time_until_completion(dashboard: Page):
+    page = dashboard
+    page.clock.install()
+    record, role = _assessment(page)
+    page.get_by_role("button", name="Preview whole role").click()
+    request, preview = _preview(page, record, role)
+    card = page.get_by_role("article", name="Compliance preview")
+    page.clock.fast_forward(65_000)
+    expect(card.get_by_role("timer")).to_contain_text("Elapsed 1m")
+    expect(page.get_by_role("timer")).to_have_count(1)
+    _finish(page, request, preview)
+    page.clock.fast_forward(2000)
+    expect(page.get_by_role("timer")).to_have_count(0)
+    expect(card.get_by_role("button", name="Apply whole role & verify")).to_be_visible()
+    assert len(sent(page, "compliance.run")) == 2
 
 
 def test_passing_reassessment_ends_auto_without_retry_or_apply(dashboard: Page):
