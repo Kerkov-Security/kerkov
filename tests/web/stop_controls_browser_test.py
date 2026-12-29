@@ -78,6 +78,8 @@ def test_stop_waits_for_cleanup_then_allows_another_message(
     ]
     expect(page.locator("#stop-button")).to_have_text("Stopping…")
     expect(page.locator("#stop-button")).to_be_disabled()
+    expect(page.locator("#stop-button span")).to_be_hidden()
+    expect(page.locator("#composer-stopping")).to_be_visible()
     expect(page.locator("#send-button")).to_be_hidden()
     expect(page.locator("#message-input")).to_be_enabled()
     emit(page, "user.message.stopping", {"message_id": message_id})
