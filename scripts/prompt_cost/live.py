@@ -55,6 +55,9 @@ class LiveRun:
     # Input and cached input of the first request after a resume.
     resumed_input: Optional[int] = None
     resumed_cached: Optional[int] = None
+    compactions: int = 0
+    # Extra requests asking whether a reply without `end_turn` ends the turn.
+    checks: int = 0
     seconds: float = 0.0
     params: List[Dict[str, Any]] = field(default_factory=list, repr=False)
     error: Optional[str] = None
@@ -121,6 +124,32 @@ def _hand_off_skill() -> str:
         "# Evidence hand-off\n\nRun only the commands a step requires.\n\n"
         + "\n".join(notes)
     )
+
+
+_FAILED_PAYMENT = "pay-7f3a91"
+
+
+def _log(day: int) -> str:
+    """About 5,500 characters; only day 1 has the failed payment."""
+    lines = [
+        f"2026-11-{day:02d}T{hour:02d}:{minute:02d}:07Z worker-{(hour * day) % 5} "
+        f"{'ERROR queue timeout' if (hour + day) % 4 == 0 else 'INFO batch stored'} "
+        f"rows={hour * 37 + minute + day}"
+        for hour in range(24)
+        for minute in (4, 26, 48)
+    ]
+    if day == 1:
+        lines[33] = (
+            f"2026-11-01T11:04:07Z worker-1 ERROR payment job {_FAILED_PAYMENT} "
+            "failed: card reader offline"
+        )
+    return "\n".join(lines)
+
+
+def _log_file(params: Dict[str, Any], run: LiveRun) -> str:
+    text = str(params.get("file_path") or params.get("command"))
+    days = [day for day in range(1, 9) if f"day-{day}.log" in text]
+    return "\n".join(map(_log, days)) or "6.8.0-41-generic"
 
 
 _COMPLIANCE_PROMPT = (
@@ -278,6 +307,32 @@ SCENARIOS: Dict[str, Scenario] = {
         },
         lambda run, _: len(run.called("vulnerability_scan")) >= 2
         and "CVE-2023-30861" in run.answer,
+    ),
+    "long": Scenario(
+        "Long session that is compacted",
+        [
+            "Which kernel release is this machine running? Check with a command.",
+            "Generate an SBOM for ~/src/app and check it for known vulnerabilities.",
+            *(
+                f"Read all of /srv/logs/day-{day}.log and /srv/logs/day-{day + 1}.log "
+                "with `read` and tell me which worker logged the most errors in each."
+                for day in (1, 3, 5, 7)
+            ),
+            "Do the same SBOM and vulnerability check for ~/src/worker.",
+            "Which payment job failed in the day-1 log? Give me its exact id. Do not "
+            "read the file again.",
+        ],
+        {
+            "exec": _log_file,
+            "read": _log_file,
+            "sbom_generate": "SBOM written to artifacts/sbom.json: 41 packages",
+            "vulnerability_scan": "1 match: CVE-2023-30861 flask 2.3.0 HIGH",
+            "cve_lookup": "CVE-2023-30861 CVSS 7.5 HIGH (NVD). Not in KEV. EPSS 0.2%",
+        },
+        lambda run, _: run.compactions > 0
+        and len(run.called("vulnerability_scan")) >= 2
+        and _FAILED_PAYMENT in run.answer,
+        fixture=Fixture("live", window=32_000),
     ),
     "resume": Scenario(
         "Specialist tool, then resumed and used again",
@@ -491,6 +546,16 @@ async def run_scenario(
     complete: Any = None
     provider = bench.provider = connect()
     history: List[Message] = []
+    compaction = bench.compaction()
+    if compaction:
+        compact = compaction["compactor"].compact
+
+        async def counted(*args: Any, **kwargs: Any) -> Any:
+            compacted = await compact(*args, **kwargs)
+            run.compactions += compacted is not None
+            return compacted
+
+        compaction["compactor"].compact = counted
 
     def add(message: Message) -> None:
         history.append(message)
@@ -509,10 +574,10 @@ async def run_scenario(
                 provider = bench.provider = connect()
                 resumed = True
             add(Message.user_turn(prompt))
+            settings = bench.turn_settings()
             session = LoopSession(
                 provider=provider,
                 history=history,
-                tools=bench.tools,
                 approval=Approval(),
                 output=QuietSink(mock.MagicMock()),
                 max_iterations=25,
@@ -521,8 +586,12 @@ async def run_scenario(
                 knowledge_base=bench.knowledge_base,
                 ledger=bench.ledger,
                 kb_clip_threshold_bytes=bench.config.kb_clip_threshold_bytes,
+                **settings,
+                **compaction,
             )
             await ConversationEngine().run_loop(session)
+            if "check_completion" in settings:
+                run.checks += session.completion.checks
         run.answer = history[-1].content if history[-1].role == "assistant" else ""
         refused = [
             m.content for m in history if m.role == "tool" and "' not" in m.content[:90]
@@ -553,9 +622,9 @@ async def _map_updated(bench: Workbench) -> bool:
 
 def render_live(runs: Dict[str, List[Dict[str, Any]]]) -> str:
     lines = [
-        "| Scenario | Completed | Completions | Tool calls | Invalid | First input "
-        "| Total input | Cached | Output | Seconds |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Scenario | Completed | Completions | Checks | Tool calls | Loads | Invalid "
+        "| First input | Total input | Cached | Output | Seconds |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for name, items in runs.items():
         count = len(items)
@@ -570,7 +639,9 @@ def render_live(runs: Dict[str, List[Dict[str, Any]]]) -> str:
             f"| {SCENARIOS[name].title} "
             f"| {sum(item['completed'] for item in items)}/{count} "
             f"| {sum(item['completions'] for item in items) / count:.1f} "
+            f"| {sum(item['checks'] for item in items) / count:.1f} "
             f"| {sum(len(item['calls']) for item in items) / count:.1f} "
+            f"| {sum(item['calls'].count('load_tools') for item in items) / count:.1f} "
             f"| {sum(len(item['invalid']) for item in items)} "
             f"| {mean('first_input')} | {mean('input')} | {mean('cached')} "
             f"| {mean('output')} | {mean('seconds')} |"
