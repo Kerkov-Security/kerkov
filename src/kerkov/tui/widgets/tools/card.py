@@ -63,9 +63,7 @@ class ToolCard(ToolWidget):
         """A short note after the body, such as an exit code."""
         return result_note(self.row.name, self.row.metadata)
 
-    def render_row(self) -> None:
-        if not self.children:
-            return
+    def head_text(self) -> Text:
         row = self.row
         head = Text(no_wrap=True, overflow="ellipsis")
         head.append(f"{self.glyph()} ")
@@ -79,7 +77,13 @@ class ToolCard(ToolWidget):
             head.append(f"  {row.elapsed:.1f}s", style="dim")
             if size:
                 head.append(f" · {format_bytes(size)}", style="dim")
-        self.query_one(".tool-head", Static).update(head)
+        return head
+
+    def render_row(self) -> None:
+        if not self.children:
+            return
+        row = self.row
+        self.query_one(".tool-head", Static).update(self.head_text())
 
         body = self.query_one(".tool-body", Static)
         text = self.body_text()

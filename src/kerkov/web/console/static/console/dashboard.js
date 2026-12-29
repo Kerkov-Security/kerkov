@@ -68,6 +68,7 @@ let pendingSubmission = null;
 // it if that turn ends first, so it waits here for its answer.
 let unansweredSubmission = null;
 let assistantStream = null;
+let replyWaitTimer = null;
 // The engagement's active engagement-scoped workflow ("ctf" or null).
 let activeWorkflow = null;
 let followingLatest = true;
@@ -474,7 +475,29 @@ function createCopyButton(code) {
   return button;
 }
 
+// The engine status already announces the wait. Keep the visual timer out of
+// the live log so it cannot split adjacent activity or become saved chat text.
+function showReplyWait() {
+  if (replyWaitTimer !== null || !sessionReady || !socketIsOpen() || welcomeShowing()
+      || pendingSubmission?.stopping || assistantStream?.article) return;
+  const follow = isFollowingLatest();
+  const started = performance.now();
+  stream.dataset.replyWait = "Thinking…";
+  replyWaitTimer = setInterval(() => {
+    stream.dataset.replyWait = "Thinking…  ·  " + Math.floor((performance.now() - started) / 1000) + "s";
+  }, 1000);
+  if (follow) scrollToLatest();
+}
+
+function hideReplyWait() {
+  if (replyWaitTimer === null) return;
+  clearInterval(replyWaitTimer);
+  replyWaitTimer = null;
+  delete stream.dataset.replyWait;
+}
+
 function finishAssistantStream() {
+  hideReplyWait();
   if (assistantStream && assistantStream.article) {
     assistantStream.article.querySelector(".message-label").textContent = "Kerkov · Partial response";
     assistantStream.article.removeAttribute("aria-busy");
@@ -487,11 +510,13 @@ function handleAssistantStream(type, payload) {
   if (type === "assistant.stream.start") {
     finishAssistantStream();
     assistantStream = { id: payload.stream_id, article: null, open: true, leadingWhitespace: "" };
+    showReplyWait();
     return;
   }
   if (!assistantStream || assistantStream.id !== payload.stream_id) return;
   if (type === "assistant.stream.end") {
     assistantStream.open = false;
+    hideReplyWait();
     return;
   }
   if (type !== "assistant.stream.delta" || !assistantStream.open || typeof payload.text !== "string" || !payload.text) return;
@@ -506,6 +531,7 @@ function handleAssistantStream(type, payload) {
   }
   const followLatest = isFollowingLatest();
   if (!assistantStream.article) {
+    hideReplyWait();
     assistantStream.article = appendMessage("assistant", "Kerkov · Responding…", "");
     assistantStream.article.setAttribute("aria-busy", "true");
   }
@@ -525,6 +551,7 @@ function completeAssistantMessage(payload) {
     assistantStream = null;
   }
   const followLatest = isFollowingLatest();
+  hideReplyWait();
   if (article) {
     article.querySelector(".message-body").replaceWith(messageBody(payload.message, payload.html));
     article.querySelector(".message-label").textContent = "Kerkov";
@@ -794,6 +821,7 @@ function syncControls() {
   sendButton.disabled = !canInteract;
   const canStop = connected && busy && pendingSubmission && pendingSubmission.canStop;
   const stopping = Boolean(pendingSubmission && pendingSubmission.stopping);
+  if (stopping) hideReplyWait();
   stopButton.hidden = !canStop;
   stopButton.disabled = !canStop || stopping;
   stopButton.textContent = stopping ? "Stopping…" : "Stop";
@@ -854,6 +882,7 @@ function requestApprovalMode(mode) {
 
 function setWorkflow(name) {
   activeWorkflow = name || null;
+  inventoryPanel.compliance.summary.setScope(document.documentElement.dataset.workspaceMode, activeWorkflow);
   const ctfActive = activeWorkflow === "ctf";
   document.querySelector("#mode-objective-warning").hidden = !ctfActive;
   ctfObjectiveState.textContent = ctfActive ? "Active in this engagement." : "Not active in this engagement.";
@@ -871,6 +900,7 @@ function setMode(modeId, modeName) {
   if (!modeId) return;
   if (modeDialog.open) modeDialog.close();
   document.documentElement.dataset.workspaceMode = modeId;
+  inventoryPanel.compliance.summary.setScope(modeId, activeWorkflow);
   modeSelect.value = modeId;
   const name = modeName || modeSelect.selectedOptions[0]?.textContent || modeId;
   document.querySelector("#mode-name").textContent = name;
@@ -1314,10 +1344,13 @@ function handleSocketEvent(data) {
 
   if (data.type === "status.start") {
     engineState.textContent = pendingSubmission && pendingSubmission.stopping ? "Stopping…" : payload.label || "Working";
+    if (/^Thinking\b/i.test(payload.label)) showReplyWait();
+    else hideReplyWait();
     return;
   }
 
   if (data.type === "status.end") {
+    hideReplyWait();
     syncControls();
     return;
   }

@@ -44,11 +44,14 @@ from kerkov.tui.widgets.tools.registry import (
     default_tool_renderers,
 )
 
-WINDOW_ROWS = 300
+# Every layout measures all mounted rows, on screen or not, and blocks the event
+# loop meanwhile: at 300 rows each streamed update held up input and dialogs.
+WINDOW_ROWS = 100
 # A rebuild (resume) mounts only this many newest rows: mounting a whole
-# window of Markdown takes seconds. Scrolling up loads the rest in batches.
+# window of Markdown takes seconds. Scrolling up loads the rest in batches small
+# enough not to stall the scroll, as many as the distance scrolled needs.
 REBUILD_ROWS = 40
-LOAD_BATCH = 100
+LOAD_BATCH = 30
 SPINNER_INTERVAL = 0.1
 TOP_THRESHOLD = 1
 
@@ -386,14 +389,18 @@ class Transcript(VerticalScroll):
         """Mount the batch of rows before the first mounted one."""
         if self._adjust_pending_scroll(scroll_up) or self._first_index == 0:
             return 0
-        loaded_from = self._first_index
-        self._first_index = self._index_of_last(LOAD_BATCH, before=loaded_from)
         if self._sections:
             # Rows have variable heights. Measure the old first row after layout
             # so prepending a batch doesn't scroll the reader by the whole batch.
             first = self._sections[0].widget
             offset = first.virtual_region.y - self.scroll_y + scroll_up
             self._pending_restore = (first, offset)
+        return self._load_older_batch()
+
+    def _load_older_batch(self) -> int:
+        loaded_from = self._first_index
+        self._first_index = self._index_of_last(LOAD_BATCH, before=loaded_from)
+        # Schedules `_restore_position`, which loads more if this was not enough.
         self._sync()
         return loaded_from - self._first_index
 
@@ -401,11 +408,18 @@ class Transcript(VerticalScroll):
         if self._pending_restore is None:
             return
         first, offset = self._pending_restore
-        self._pending_restore = None
         if first.is_attached:
-            self.scroll_to(
-                y=first.virtual_region.y - offset, animate=False, immediate=True
-            )
+            target = first.virtual_region.y - offset
+            visible = bool(self.scrollable_content_region)
+            if target < 0 and self._first_index > 0 and visible:
+                # One-line rows and folded calls can leave a batch shorter than the
+                # scroll. Hidden rows all measure zero, which would load the whole
+                # history.
+                self._load_older_batch()
+                return
+            self._pending_restore = None
+            self.scroll_to(y=target, animate=False, immediate=True)
+        self._pending_restore = None
         if self.is_following:
             # A fold can bring the end into view without moving `scroll_y`.
             self.anchor()

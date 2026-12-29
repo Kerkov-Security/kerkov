@@ -19,6 +19,7 @@ from kerkov.agents.models import AgentRunReport
 from kerkov.cli.input_parser import GeneralMessage
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager
+from kerkov.core.knowledge_base.models import LedgerSection
 from kerkov.core.run_workspace import get_current_workspace
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.modes import ModeType
@@ -136,6 +137,15 @@ def _create_mock_host(tmp: Path, responses: list[LLMResponse]) -> TuiHost:
     return host
 
 
+def _run_then_close_kb(host: TuiHost, scenario: Coroutine[Any, Any, None]) -> None:
+    """Close the store once the app, which keeps checking it, has exited."""
+    try:
+        asyncio.run(scenario)
+    finally:
+        if host._knowledge_base is not None:
+            host._knowledge_base.close()
+
+
 def _run(
     responses: list[LLMResponse],
     body: Callable[[KerkovTui, TuiHost, Any], Coroutine[Any, Any, None]],
@@ -181,6 +191,15 @@ async def _wait_for_approval(app: KerkovTui, pilot: Any) -> None:
             await pilot.pause()
             return
     raise AssertionError("no approval was requested")
+
+
+async def _wait_for_tool(app: KerkovTui, pilot: Any, state: ToolState) -> None:
+    for _ in range(100):
+        await pilot.pause(0.05)
+        tool = app.store.current_tool()
+        if tool is not None and tool.state is state:
+            return
+    raise AssertionError(f"no tool reached {state.value}")
 
 
 async def _wait_for_confirm(app: KerkovTui, pilot: Any) -> None:
@@ -468,6 +487,76 @@ class ConversationTurnTest(unittest.TestCase):
             await _wait_idle(app, pilot)
             self.assertFalse(app.status.busy)
             self.assertFalse(host.input_manager.interrupt_requested.is_set())
+
+        _run([], body)
+
+    def test_interrupting_a_tool_ends_the_turn(self) -> None:
+        async def hang(*args: Any, **kwargs: Any) -> ToolResult:
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await _wait_idle(app, pilot)
+            host.approval_mode_manager.set(ApprovalMode.YOLO)
+            provider = host.provder_manager.provider
+            await pilot.press(*"go", "enter")
+            await _wait_for_tool(app, pilot, ToolState.RUNNING)
+            await pilot.press(*keys)
+            await _wait_idle(app, pilot)
+            self.assertEqual(len(provider.requests), 1)
+            rows = [r for r in app.store.rows if isinstance(r, ToolRow)]
+            self.assertEqual([r.state for r in rows], [ToolState.INTERRUPTED])
+            self.assertEqual(
+                [m.call_id for m in host.conversation_history if m.role == "tool"],
+                ["c1", "c2"],
+            )
+            await pilot.press(*"next", "enter")
+            await _wait_idle(app, pilot)
+            self.assertEqual(host.conversation_history[-1].content, "Done.")
+
+        batch = LLMResponse(
+            content="",
+            model="m",
+            tool_calls=[
+                ToolCall(tool_name="echo", parameters={}, call_id=call_id)
+                for call_id in ("c1", "c2")
+            ],
+        )
+        for keys in (("escape", "escape"), ("ctrl+c",)):
+            with self.subTest(keys=keys), patch.object(_EchoTool, "run", hang):
+                _run([batch, LLMResponse(content="Done.", model="m")], body)
+
+    def test_ctrl_c_during_an_approval_ends_the_turn_without_running_it(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await _wait_idle(app, pilot)
+            await pilot.press(*"go", "enter")
+            await _wait_for_approval(app, pilot)
+            await pilot.press("ctrl+c")
+            await _wait_idle(app, pilot)
+            self.assertIsNone(app.store.pending_approval)
+            self.assertEqual(len(host.provder_manager.provider.requests), 1)
+            run.assert_not_awaited()
+
+        with patch.object(_EchoTool, "run", AsyncMock()) as run:
+            _run(_echo_turn(), body)
+
+    def test_each_first_escape_gets_the_whole_window(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await _wait_idle(app, pilot)
+            timers = [MagicMock(), MagicMock()]
+            with (
+                patch.object(host, "running", True),
+                patch.object(host, "request_interrupt") as interrupt,
+                patch.object(app, "set_timer", side_effect=timers),
+            ):
+                host.refresh_status()
+                await pilot.press("escape", "escape")
+                interrupt.assert_called_once()
+                timers[0].stop.assert_not_called()
+                await pilot.press("escape")
+                timers[0].stop.assert_called_once()
+                timers[1].stop.assert_not_called()
+                self.assertTrue(app.status.interrupt_armed)
 
         _run([], body)
 
@@ -1238,9 +1327,93 @@ class SidebarSummaryTest(unittest.TestCase):
                     self.assertTrue(summary.ledger_available)
                     self.assertIn("zap", dict(summary.services))
                     self.assertIsNone(summary.cost)
-                    host._knowledge_base.close()
 
-            asyncio.run(scenario())
+            _run_then_close_kb(host, scenario())
+
+    def test_ledger_writes_show_during_a_turn_and_while_idle(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            async def wait_for_count(section: LedgerSection, count: int) -> None:
+                for _ in range(100):
+                    if app.status.summary.count(section) == count:
+                        return
+                    await pilot.pause(0.05)
+                self.fail(f"{section.value} never reached {count}")
+
+            await _wait_idle(app, pilot)
+            host.provder_manager.provider.complete = _stalled_stream("Scanning")
+            await pilot.press(*"scan", "enter")
+            for _ in range(100):
+                await pilot.pause(0.05)
+                if host._findings_ledger is not None:
+                    break
+            ledger = host._findings_ledger
+            await ledger.add(
+                LedgerSection.TARGETS,
+                {"kind": "url", "value": "https://a.example"},
+                engagement_id="e",
+            )
+            await wait_for_count(LedgerSection.TARGETS, 1)
+            self.assertTrue(app.busy)
+
+            host.request_interrupt()
+            await _wait_idle(app, pilot)
+            await ledger.add(
+                LedgerSection.HOSTS, {"address": "10.0.0.5"}, engagement_id="agent"
+            )
+            await wait_for_count(LedgerSection.HOSTS, 1)
+            self.assertFalse(app.busy)
+
+        self._run_with_kb(body)
+
+    def test_an_unchanged_ledger_is_not_read_again(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await _wait_idle(app, pilot)
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            await host.refresh_ledger()
+            with patch.object(host._findings_ledger, "list", AsyncMock()) as read:
+                await host.refresh_ledger()
+                read.assert_not_awaited()
+
+        self._run_with_kb(body)
+
+    def test_a_ledger_check_during_clear_leaves_the_old_store_closed(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await _wait_idle(app, pilot)
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            store = host._knowledge_base
+            revision = store.ledger_revision
+
+            async def cleared_first() -> str:
+                host.clear_history()
+                return await revision()
+
+            host.show_ledger_again()
+            before = app.status
+            with patch.object(store, "ledger_revision", cleared_first):
+                await host.refresh_ledger()
+            self.assertIsNone(store._conn)
+            self.assertEqual(app.status.summary, before.summary)
+            # Clearing opens home, which loads the recent engagements.
+            await _wait_idle(app, pilot)
+
+        self._run_with_kb(body)
+
+    def _run_with_kb(
+        self, body: Callable[[KerkovTui, TuiHost, Any], Coroutine[Any, Any, None]]
+    ) -> None:
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp), kb=True):
+            host = _create_mock_host(Path(tmp), [LLMResponse(content="hi", model="m")])
+
+            async def scenario() -> None:
+                app = KerkovTui(
+                    host=host, save_setting=MagicMock(), show_launch_notice=False
+                )
+                async with app.run_test(size=(150, 40)) as pilot:
+                    await body(app, host, pilot)
+
+            _run_then_close_kb(host, scenario())
 
     def test_a_late_read_from_a_cleared_engagement_is_discarded(self):
         from kerkov.tui.runtime import host as host_module
@@ -1292,10 +1465,8 @@ class SidebarSummaryTest(unittest.TestCase):
                     await _wait_idle(app, pilot)
                     self.assertEqual(app.status.summary, cleared)
                     self.assertNotIn(("hosts", 3), app.status.summary.ledger_counts)
-                    if host._knowledge_base is not None:
-                        host._knowledge_base.close()
 
-            asyncio.run(scenario())
+            _run_then_close_kb(host, scenario())
 
 
 def _stalled_stream(text: str) -> Callable[..., Coroutine[Any, Any, LLMResponse]]:

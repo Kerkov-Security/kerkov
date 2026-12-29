@@ -26,6 +26,7 @@ class HostCompliance {
     this.records = new Map();
     this.previewCards = new Map();
     this.savedRun = null;
+    this.summary = new ComplianceSummary(this);
     this.defaultFilterRunId = null;
     this.autoShowHistory = true;
     this.assessmentOf = null;
@@ -199,6 +200,7 @@ class HostCompliance {
   }
 
   reset() {
+    this.summary.reset();
     if (this.run && this.run.action !== "assess") this.finishWorkflowCard(this.run.card, "Engagement changed.");
     this.finishAssessmentCard("Assessment setup ended when the engagement changed.");
     this.previewCards.clear();
@@ -704,6 +706,7 @@ class HostCompliance {
   }
 
   setState() {
+    this.summary.sync();
     const writable = this.inventory.canWrite();
     for (const control of this.form.elements) {
       const needsHost = control.name || (control.dataset.complianceAction && control.dataset.complianceAction !== "assess");
@@ -887,6 +890,7 @@ class HostCompliance {
     const target = this.node("p", "compliance-chat-target", "");
     target.hidden = true;
     const summary = this.node("div", "compliance-chat-summary", "");
+    if (action === "assess") summary.append(this.summary.chatPreference);
     const controls = this.node("div", "compliance-chat-actions", "");
     const body = this.node("div", "compliance-chat-workflow", "");
     body.append(target, status, summary, controls);
@@ -974,6 +978,7 @@ class HostCompliance {
   }
 
   finishAssessmentCard(detail, record = null) {
+    this.summary.chatPreference.remove();
     const card = this.assessmentCard;
     this.assessmentCard = null;
     this.finishWorkflowCard(card, detail, record);
@@ -1448,7 +1453,10 @@ class HostCompliance {
       : "No profile recommendation was received. Choose a profile manually or retry Auto assessment.");
     this.text("compliance-status", card.status.textContent);
     this.updateSettingsStatus();
-    if (!candidate || detail) return;
+    if (!candidate || detail) {
+      this.summary.chatPreference.remove();
+      return;
+    }
     card.summary.append(this.node("p", "", result.reason));
     const scanButton = this.cardButton(card, "Scan with recommended profile", () => {
       const current = this.host();
@@ -1493,12 +1501,13 @@ class HostCompliance {
       return;
     }
     this.savedRun = null;
+    this.summary.sync();
     this.defaultFilterRunId = null;
     this.assessmentOf = null;
     this.el("compliance-run-review").hidden = true;
     this.workflowId = messageId;
     this.workflowError = null;
-    this.run = { messageId, action, card, record: null };
+    this.run = { messageId, action, card, record: null, autoSummary: assessment && this.summary.automatic };
     this.result("Workflow started", `${this.sshEndpoint(scan)} · ${label}. Follow progress and approvals in Conversation.`);
     this.el("compliance-workflow-output").textContent = "";
     const status = { assess: "Starting assessment…", preview: "Starting preview…", apply: "Starting remediation…" };
@@ -1543,6 +1552,10 @@ class HostCompliance {
   }
 
   handleEvent(type, payload) {
+    if (type === "compliance.summary") {
+      this.summary.receive(payload);
+      return;
+    }
     if (type === "user.message.rejected") this.fixes.handle(type, payload);
     if (["compliance.fixes", "compliance.fix.import", "compliance.fix.review", "compliance.fix.plan"].includes(type)) {
       this.fixes.handle(type, payload);
@@ -1658,8 +1671,10 @@ class HostCompliance {
       );
       const record = run.record?.status !== "running" ? run.record : null;
       const detail = this.completionStatus(type, payload, null) || record?.detail || "Workflow ended without a confirmed result.";
-      if (run.action === "assess") this.finishAssessmentCard(detail, record);
-      else this.finishWorkflowCard(run.card, detail, record);
+      if (run.action === "assess") {
+        if (type === "user.message.complete" && !payload.stopped && record) this.summary.assessed(run);
+        this.finishAssessmentCard(detail, record);
+      } else this.finishWorkflowCard(run.card, detail, record);
       this.run = null;
       this.workflowId = null;
       this.refreshHistory();
@@ -2110,6 +2125,7 @@ class HostCompliance {
   }
 
   disconnected() {
+    this.summary.stop("Disconnected. Reconnect to try again.", false);
     this.fixes.reset();
     const detail = "Connection lost. Resume the engagement to review saved results.";
     if (this.run && this.run.action !== "assess") this.finishWorkflowCard(this.run.card, detail);

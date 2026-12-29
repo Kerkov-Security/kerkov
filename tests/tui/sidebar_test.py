@@ -169,6 +169,24 @@ class SectionTest(unittest.TestCase):
         self.assertIn("2 findings (2 high)", text)
         self.assertIn("0 creds · 0 flags", text)
 
+    def test_every_ledger_section_is_counted(self) -> None:
+        for section in LedgerSection:
+            with self.subTest(section=section.value):
+                summary = EngagementSummary().with_ledger([_entry(section)] * 7)
+                text = _plain(ledger_section(StatusState(summary=summary)))
+                self.assertRegex(text, r"\b7 \w+")
+
+    def test_resource_lines_leave_out_empty_sections(self) -> None:
+        entries = [_entry(LedgerSection.TARGETS)] * 5 + [
+            _entry(LedgerSection.NEXT_STEPS)
+        ]
+        summary = EngagementSummary().with_ledger(entries)
+        text = _plain(ledger_section(StatusState(summary=summary)))
+        self.assertIn("5 targets", text)
+        self.assertIn("1 next step", text)
+        for absent in ("asset", "connection", "container"):
+            self.assertNotIn(absent, text)
+
     def test_services_and_workspace(self):
         self.assertIsNone(services_section(StatusState()))
         summary = EngagementSummary(services=(("zap", "managed"),))

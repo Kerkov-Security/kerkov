@@ -13,6 +13,7 @@ from typing import Iterable, Optional
 from rich.text import Text
 from textual.binding import Binding
 from textual.widget import Widget
+from textual.widgets import Static
 
 from kerkov.core.session.approval_rules import escape_display_controls
 from kerkov.tui.runtime.store import ToolRow, ToolState
@@ -92,8 +93,11 @@ class ToolWidget(Widget):
         return SPINNER_FRAMES[self.frame % len(SPINNER_FRAMES)]
 
     def tick(self) -> None:
+        """Advance the spinner: repaint the header without a layout."""
+        if self.row.state is ToolState.AWAITING_APPROVAL or not self.children:
+            return
         self.frame += 1
-        self.refresh_row()
+        self.query_one(".tool-head", Static).update(self.head_text(), layout=False)
 
     def update_row(self, row: ToolRow) -> None:
         self.row = row
@@ -114,6 +118,10 @@ class ToolWidget(Widget):
 
     def on_click(self) -> None:
         self.action_toggle_expanded()
+
+    def head_text(self) -> Text:
+        """The one-line header, spinner included."""
+        raise NotImplementedError
 
     def render_row(self) -> None:
         """Redraw from `self.row`."""

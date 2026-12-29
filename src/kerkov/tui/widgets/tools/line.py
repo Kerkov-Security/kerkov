@@ -37,9 +37,7 @@ class ToolLine(ToolWidget):
         yield Static(classes="tool-head")
         yield Static(classes="tool-error", markup=False)
 
-    def render_row(self) -> None:
-        if not self.children:
-            return
+    def head_text(self) -> Text:
         row = self.row
         line = Text(no_wrap=True, overflow="ellipsis")
         line.append(f"{self.glyph()} ")
@@ -53,8 +51,13 @@ class ToolLine(ToolWidget):
             line.append(f"  → {safe(note)}", style="dim")
         if row.state is ToolState.FAILED and not self.expanded:
             line.append("  enter for error", style="italic")
-        self.query_one(".tool-head", Static).update(line)
-        self.query_one(".tool-error", Static).update(safe(row.error or "failed"))
+        return line
+
+    def render_row(self) -> None:
+        if not self.children:
+            return
+        self.query_one(".tool-head", Static).update(self.head_text())
+        self.query_one(".tool-error", Static).update(safe(self.row.error or "failed"))
 
     def result_note(self) -> Optional[str]:
         """A short outcome after a successful call, such as a hit count."""
