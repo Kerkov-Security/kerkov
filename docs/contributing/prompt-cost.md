@@ -39,17 +39,17 @@ Measured offline with `scripts/benchmark_prompt.py`. No MCP server is connected.
 
 | Fixture | Before | Shorter text | Specialist tools deferred | Everything sent now |
 |---|---:|---:|---:|---:|
-| Purple, everything enabled | 13,092 | 10,369 | 5,254 | 5,965 |
-| Red, everything enabled | 13,095 | 10,370 | 5,255 | 5,966 |
-| Blue, everything enabled | 13,209 | 10,486 | 5,371 | 6,082 |
-| Purple, execution and writing off | 7,892 | 5,818 | 4,141 | 4,874 |
-| Purple, knowledge base off | 10,767 | 9,042 | 3,927 | 4,638 |
-| Purple, search not configured | 12,869 | 10,218 | 5,103 | 5,842 |
+| Purple, everything enabled | 13,092 | 10,369 | 5,254 | 5,982 |
+| Red, everything enabled | 13,095 | 10,370 | 5,255 | 5,983 |
+| Blue, everything enabled | 13,209 | 10,486 | 5,371 | 6,099 |
+| Purple, execution and writing off | 7,892 | 5,818 | 4,141 | 4,891 |
+| Purple, knowledge base off | 10,767 | 9,042 | 3,927 | 4,655 |
+| Purple, search not configured | 12,869 | 10,218 | 5,103 | 5,859 |
 | `analysis` agent limited to `read` and `recall` | 971 | 805 | 805 | 879 |
 
 The first three columns compare one change against `34cdeefc`. They leave out three
 things every main turn carries: `end_turn`, the turn-completion policy and the
-`kerkov-help` skill. The last column counts them, at `6a6de530`.
+`kerkov-help` skill. The last column counts them, at `b0a13665`.
 
 [#588](https://github.com/Kerkov-Security/kerkov/issues/588) set out to bring an
 ordinary conversation from about 13,100 tokens to between 5,000 and 6,000. The Purple
