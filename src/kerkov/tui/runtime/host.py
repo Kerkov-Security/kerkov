@@ -538,11 +538,12 @@ class TuiHost(KerkovCLI):
         if self.interrupted and self.agent_supervisor.has_undelivered_reports():
             # Delivering now would start a new turn right after the stop.
             self.reports_held = True
-            self.store.add_notice(
-                "[dim]Agent reports are waiting. "
-                "Your next message delivers them.[/dim]",
-                level="info",
-            )
+            if not self.queue.has_message:
+                self.store.add_notice(
+                    "[dim]Agent reports are waiting. "
+                    "Your next message delivers them.[/dim]",
+                    level="info",
+                )
         # Sidebar reads can outlast a turn and must not block the next one.
         if self.app is not None:
             self.app.run_worker(

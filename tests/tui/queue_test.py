@@ -12,7 +12,7 @@ from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.models.basic_models import LLMResponse, Message, ToolCall
 from kerkov.providers.base_provider import ProviderAPIError
 from kerkov.tools.base_tool import ToolResult
-from kerkov.tui.runtime.store import ReportRow, ToolRow, ToolState, UserRow
+from kerkov.tui.runtime.store import NoticeRow, ReportRow, ToolRow, ToolState, UserRow
 from tests.tui.agents_test import _create_mock_session, _report
 from tests.tui.host_test import _EchoTool, _run, _wait_for_approval, _wait_idle
 
@@ -535,6 +535,24 @@ class InterruptTest(unittest.TestCase):
             await _wait_drained(app, host, pilot)
             self.assertEqual(_said(host), ["go", "next"])
             self.assertEqual(host.conversation_history[-1].content, "Answered.")
+
+        _run([], body)
+
+    def test_a_report_waiting_at_an_interrupt_goes_out_with_the_next_entry(self):
+        async def body(app, host, pilot):
+            model = _Model(host, "wait", "Answered.", "Unwanted.")
+            session = _create_mock_session(host)
+            await _start(pilot, "go", model.waiting)
+            session.report = _report()
+            session.set_state(AgentState.DONE)
+            await pilot.press(*"next", "enter", "escape", "escape")
+            await _wait_drained(app, host, pilot)
+            self.assertEqual(len(model.requests), 2)
+            self.assertTrue(session.report_delivered)
+            self.assertEqual(_said(host)[-1], "next")
+            # It asks for a message, and one was already on its way.
+            notices = [str(r.body) for r in app.store.rows if isinstance(r, NoticeRow)]
+            self.assertFalse([text for text in notices if "are waiting" in text])
 
         _run([], body)
 
