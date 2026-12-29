@@ -631,17 +631,17 @@ Conversation with the assessment. Kerkov uses the sole recorded host when
 available. If there are multiple hosts or SSH endpoints, choose one in
 Conversation. If the engagement has no host, enter its hostname or IP address
 there and Kerkov records it for you. SSH access lookup, scan approvals,
-progress and Stop stay in Conversation. If a community profile needs preparation,
-Kerkov opens **Customize** so you can review and approve the download there.
-Choose **View assessment results**
-there when the assessment ends to open the saved report in Compliance.
+progress and Stop stay in Conversation. When the assessment ends, choose
+**View assessment results** to open the saved report in Compliance.
 The workspace lists each normalized
 IP/domain host once, preferring its asset record when both roles exist.
 The terminal runs the same workflow and reads the same saved runs through
 [`/workflow compliance`](../reference/tools/compliance.md#terminal-workflow).
 
-Setup runs from **Host** to **Profiles** to **Assessment**, with actions after the
-profile choices. Use **Search profiles** to find a benchmark by platform,
+Setup runs from **Host** to **Profiles** to **Assessment**. Check the supported
+platform on the profile card. For example, **SSH essentials** supports Debian
+and Ubuntu. For a RHEL 9 STIG assessment, select **RHEL 9 STIG**.
+Use **Search profiles** to find a benchmark by platform,
 version, or service. The source filter shows built-in, community, or local
 profiles and keeps your current selection and connection details.
 **Customize** opens the SSH key-file references, profile settings, remediation
@@ -661,7 +661,7 @@ benchmark, or publisher, and filter by benchmark family or local availability.
 point, hashes, and source preview. Imported items can be reopened with
 **Review playbook**.
 
-For assessments with failed checks and no configured remediation, **Review fixes**
+For assessments with failed checks and no configured remediation, **View fix guidance**
 opens Conversation directly with the failed checks ranked by impact, assessment
 errors, and any available publisher guidance. If the assessment has a related
 community playbook, choose **Import pinned playbook** or **Review playbook** on
@@ -703,10 +703,12 @@ saved scans retain the checks from the revision they assessed.
 
 Select **Auto assessment** and choose an **Assessment goal** if you need a
 specific benchmark such as DISA STIG, CIS Linux, or PCI DSS. The default is
-general Linux hardening. **Scan host** uses the selected SSH endpoint and its
+general Linux hardening. **Find matching profile** uses the selected SSH endpoint and its
 recorded access to read the host's Linux release under the current approval
-mode. Conversation shows the detected platform and recommended profile. Select
-**Scan with recommended profile** to start the assessment. If the catalog lacks
+mode. Conversation shows the detected platform and recommended profile. For
+InSpec, choose **Review recommended profile** to return to Compliance, prepare
+the profile if needed, then choose **Scan host**. For an OpenSCAP recommendation,
+choose **Scan with recommended profile**. If the catalog lacks
 a matching profile for the chosen goal, the card explains which platform was
 detected so you can choose a profile manually.
 
@@ -741,8 +743,10 @@ their saved summary.
 **Run details** contains preflight readiness, plan hashes, evidence paths and logs;
 preflight messages describe checks performed before execution. **Previous
 assessments** holds run history. Both sections stay collapsed until opened.
-**Download report** exports HTML, and JSON remains available under Run details.
-**Scan host** reassesses the saved snapshot using the existing approval flow.
+**Download HTML report** exports the saved result. **Download JSON report** is
+under **Run details**. **Rescan saved profile** reassesses the saved snapshot
+using the existing approval flow. When editing setup, check the host and
+profile on the saved result before choosing a fix action.
 
 Two paired assessment/remediation baselines ship with Kerkov:
 
@@ -802,10 +806,10 @@ container names, DNS/deployment relationships, or published-port mappings. Raw
 keys stay in their existing files; normal approvals still govern execution.
 
 - **Scan host** checks the selected baseline without requesting remediation.
-  Under **Community profiles**, choose a profile and select **Scan host**. The
-  first scan checks the repository. Match the profile to the host, then review
-  the commit and dependencies in **Customize**. Choose **Download & prepare**,
-  then return to **Scan host**. Both steps use the current tool approvals.
+  When you select a community InSpec profile, Kerkov checks the repository or
+  verifies the downloaded copy. Review the commit and dependencies under
+  **Assessment** and choose **Download & prepare** if needed. Once the profile
+  is ready, choose **Scan host**. Both steps use the current tool approvals.
   Later scans use the prepared copy. Use **Customize → Profile imports** to
   validate your own public GitHub URL
   or explicitly update a prepared profile. A failed update keeps the previous
@@ -820,7 +824,7 @@ keys stay in their existing files; normal approvals still govern execution.
   proposed settings for failed built-in checks. Check mode can still make
   changes. **View preview evidence** opens the saved run, where you can open the
   Ansible log.
-- **Review fixes** reopens a saved preview from Compliance. Select **Apply fixes**
+- **Open saved preview** reopens a preview in Conversation. Select **Apply fixes**
   on its conversation card. The workflow validates the same endpoint, settings
   and file hashes, assesses before applying the paired playbook, then verifies
   against the same profile snapshot. The remediation card shows tasks Ansible

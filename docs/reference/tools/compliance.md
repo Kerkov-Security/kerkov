@@ -221,7 +221,7 @@ The GUI library imports pinned DevSec roles for Linux, SSH, and NGINX,
 Ansible-Lockdown roles for Ubuntu 22.04 and 24.04 and RHEL 8 and 9 STIG,
 and ComplianceAsCode PCI DSS playbooks for RHEL 8, 9, and 10. It groups entries
 by benchmark family and identifies the platform, release, and breadth of each
-import. **Review fixes** opens a read-only Conversation review from the saved
+import. **View fix guidance** opens a read-only Conversation review from the saved
 assessment. Choose **Import pinned playbook** or **Review playbook** to open
 the verified source on the same card. Imports require Linux, macOS or WSL and `EXECUTION_ENABLED`. They use the
 current tool approval mode.
@@ -271,12 +271,17 @@ It does not update an already-cached tag on each scan.
 
 ### Catalog and URL downloads
 
-For a listed community InSpec profile, review the pinned revision and
-dependencies, then choose **Download & prepare**. When the profile is ready,
-select **Scan host**. Both steps use the current approval mode. The scan
-controls show preparation status and provide a
-**Profile source and dependencies** disclosure. Subsequent scans reuse the
-prepared copy.
+Select a community InSpec profile to check its source. If the check fails,
+review the error and choose **Check profile again**. For a new profile,
+review the revision and dependencies under **Assessment**, then choose
+**Download & prepare**. Once Kerkov verifies the prepared copy, **Scan host**
+appears. Preparation and scanning each use the current approval mode.
+Subsequent scans reuse the prepared copy.
+
+If the downloaded copy fails verification or its revision has changed, choose
+**Check profile again**. Review the source and dependencies before choosing
+**Replace cached profile**. Scanning stays unavailable until the replacement
+passes verification.
 
 | Profile | Select for | Upstream |
 | --- | --- | --- |
@@ -309,8 +314,8 @@ dependency's GitHub URL and full Git commit. Imported dependencies must use a
 public GitHub repository root in `git` and a full commit in `ref` that is
 reachable from that repository's default branch.
 
-You can prepare the selected profile separately with **Download & prepare**
-under **Profile imports**. Normal tool approval and `EXECUTION_ENABLED` apply because trusted profile code may execute
+**Download & prepare** requires normal tool approval and `EXECUTION_ENABLED`
+because trusted profile code may execute
 during Cinc's offline check. Kerkov verifies that the reviewed commit is
 reachable from the repository's default branch or the branch or tag in the URL.
 It downloads that exact commit even if the branch has advanced, then rebuilds

@@ -132,7 +132,7 @@ def review_saved_preview(page: Page):
         "compliance.snapshot",
         {"context_id": "context-1", "runs": [saved_preview(page)]},
     )
-    page.locator("#compliance-review-apply").click()
+    page.get_by_role("button", name="Open saved preview", exact=True).click()
 
 
 def show_failed_assessment(page: Page):
@@ -541,7 +541,7 @@ def test_preview_requests_check_mode_and_retains_connection_on_baseline_switch(
         "aria-label", "Compliance preview"
     )
     preview.get_by_role("button", name="View preview evidence").click()
-    page.get_by_role("button", name="Review fixes").click()
+    page.get_by_role("button", name="Open saved preview", exact=True).click()
     expect(preview).to_have_count(1)
     preview.get_by_role("button", name="Apply fixes").click()
     applied = last_request(page, "compliance.run")
@@ -1371,12 +1371,16 @@ def test_fix_actions_follow_failed_scan_and_selected_profile(dashboard: Page):
     expect(preview).to_be_hidden()
     expect(apply).to_be_hidden()
     record = show_failed_assessment(page)
-    expect(page.locator("#compliance-result-preview")).to_be_visible()
+    result = page.locator("#compliance-result")
+    expect(result.get_by_role("button", name="Preview fixes")).to_be_visible()
     expect(apply).to_be_hidden()
     page.locator("#compliance-setup > summary").click()
     expect(preview).to_be_visible()
     page.locator('[data-compliance-baseline="ssh-essentials"]').click()
     expect(preview).to_be_hidden()
+    expect(result.get_by_text("Saved assessment", exact=True)).to_be_visible()
+    expect(result).to_contain_text("example.com:2222 · Linux account protection")
+    expect(page.locator("#compliance-reassess")).to_be_hidden()
     page.locator('[data-compliance-baseline="linux-accounts"]').click()
     expect(preview).to_be_visible()
     record.update(status="passed", before={"counts": {"passed": 4, "failed": 0}})
@@ -1385,6 +1389,21 @@ def test_fix_actions_follow_failed_scan_and_selected_profile(dashboard: Page):
     expect(apply).to_be_hidden()
     expect(page.locator("#compliance-result-preview")).to_be_hidden()
     assert sent(page, "compliance.run") == []
+
+
+def test_result_does_not_claim_running_or_unsaved_assessments_are_saved(dashboard):
+    page = dashboard
+    open_compliance(page, configure=True)
+    connect(page)
+    record = show_failed_assessment(page)
+    source = page.locator("#compliance-result-source")
+    expect(source).to_be_visible()
+    record.update(id="b" * 32, status="running", stage="assessment")
+    emit_socket(page, "compliance.updated", {"context_id": "context-1", "run": record})
+    expect(source).to_be_hidden()
+    record.update(status="blocked", stage="finished", persistence_error="Save failed")
+    emit_socket(page, "compliance.updated", {"context_id": "context-1", "run": record})
+    expect(source).to_be_hidden()
 
 
 def test_errored_scan_does_not_offer_remediation(dashboard: Page):
@@ -1472,7 +1491,8 @@ def test_saved_results_restore_with_controls_evidence_and_safe_reassessment(
     )
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.screenshot(path=f"/tmp/kerkov-compliance-results-{width}.png", full_page=True)
-    page.locator("#compliance-reassess").click()
+    page.get_by_role("button", name="Rescan saved profile", exact=True).click()
+    expect(page.locator("#compliance-result-source")).to_have_text("")
     request = last_request(page, "compliance.run")["workflow_request"]
     assert request["action"] == "assess"
     assert request["assessment_of"] == record["id"]

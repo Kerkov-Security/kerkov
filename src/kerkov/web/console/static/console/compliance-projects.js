@@ -14,7 +14,8 @@ class ComplianceProjects {
     this.cacheError = false;
     this.preparation = null;
     host.el("compliance-project-validate").addEventListener("click", () => this.select(host.el("compliance-project-url").value.trim()));
-    host.el("compliance-project-prepare").addEventListener("click", () => this.prepare(false));
+    host.el("compliance-project-prepare").addEventListener("click", () => this.prepare(this.cacheError));
+    host.el("compliance-project-retry").addEventListener("click", () => this.checkSelection());
     host.el("compliance-project-refresh").addEventListener("click", () => this.refresh());
     host.el("compliance-project-update").addEventListener("click", () => this.prepare(true));
     host.el("compliance-project-cancel-update").addEventListener("click", () => {
@@ -53,6 +54,7 @@ class ComplianceProjects {
     this.validated = null;
     this.ready = null;
     this.cacheError = false;
+    this.host.el("compliance-project-source").open = false;
     this.render();
   }
 
@@ -106,9 +108,10 @@ class ComplianceProjects {
 
   checkSelection() {
     const url = this.selected;
+    if (!url || this.selectionPending() || this.preparation) return;
     const cached = this.cache.has(url) && !this.cacheError;
     this.status(cached ? "Checking the downloaded copy…" : "Validating repository URL and profile metadata…");
-    this.request(cached ? "compliance.project.cached" : "compliance.project.validate", url);
+    this.request(cached ? "compliance.project.cached" : "compliance.project.validate", url, { refresh: this.cacheError });
   }
 
   refresh() {
@@ -148,6 +151,7 @@ class ComplianceProjects {
 
   showReady(notice) {
     if (!this.ready) return;
+    this.host.el("compliance-project-source").open = false;
     this.status(notice || "Ready. This downloaded copy is reused until you choose to update it.");
     const dependencies = this.ready.dependency_sources
       ? this.dependencyLines(this.ready.dependency_sources)
@@ -189,6 +193,7 @@ class ComplianceProjects {
       if (payload.detail) {
         if (!request.refresh) {
           this.ready = null;
+          this.validated = null;
           this.cacheError = type === "compliance.project.cached";
           this.host.field("profile").value = "";
         }
@@ -202,9 +207,12 @@ class ComplianceProjects {
           this.validated = null;
           this.showReady(`Up to date with ${upstream.ref || "upstream"} (${upstream.commit.slice(0, 7)}). Nothing to download.`);
         } else {
-          this.status(request.refresh
+          this.host.el("compliance-project-source").open = true;
+          this.status(this.cacheError
+            ? "Review the revision and dependencies before replacing the downloaded profile."
+            : request.refresh
             ? "Update available. Review the revision and dependencies before updating."
-            : "Review this revision and its dependencies, then choose Download & prepare.");
+            : "Review the revision and dependencies below. Preparing the profile does not start a scan.");
           const installed = this.ready;
           const oldDependencies = installed?.dependency_sources
             ? this.dependencyLines(installed.dependency_sources)
@@ -227,23 +235,26 @@ class ComplianceProjects {
       } else if (payload.project && request.expectedCommit !== undefined &&
         payload.project.commit !== request.expectedCommit) {
         this.ready = null;
+        this.validated = null;
         this.cacheError = true;
         this.cache.delete(request.url);
         this.host.field("profile").value = "";
         this.status(request.notice || "The cached revision changed. Review the source and prepare it again.");
       } else if (payload.project) {
+        this.cacheError = false;
         this.ready = payload.project;
         this.cache.set(payload.project.url, payload.project);
         this.host.field("profile").value = payload.project.profile;
         this.showReady(request.notice ? `${request.notice} The ready copy shown below is available.` : null);
       } else {
         this.cache.delete(request.url);
+        this.cacheError = false;
         this.ready = null;
-        this.status(request.notice || "No prepared copy is available. Review the revision and choose Download & prepare.");
+        this.status(request.notice || (this.validated?.commit
+          ? "Review the revision and choose Download & prepare."
+          : "The downloaded copy is missing. Choose Check profile again to review the source."));
       }
       this.host.renderSelection();
-      this.host.continueAssessmentSetup();
-      this.host.setState();
     }
     if (["user.message.complete", "user.message.rejected"].includes(type) && payload.message_id === this.preparation?.id) {
       const finished = this.preparation;
@@ -253,13 +264,18 @@ class ComplianceProjects {
         const notice = payload.stopped ? "Preparation stopped."
           : type === "user.message.rejected" ? payload.detail
           : finished.error || (finished.succeeded ? null : "No prepared copy was returned.");
-        if (finished.refresh) this.validated = null;
+        if (finished.refresh) {
+          // A successful refresh can retire the path of the previously verified copy.
+          this.validated = null;
+          this.ready = null;
+          this.host.field("profile").value = "";
+        }
         this.request("compliance.project.cached", finished.url, {
           notice,
           expectedCommit: notice ? finished.previousCommit : finished.commit,
         });
       }
-      this.render();
+      this.host.setState();
     }
   }
 
@@ -294,12 +310,21 @@ class ComplianceProjects {
     const pending = this.selectionPending();
     this.host.el("compliance-project-url").disabled = !this.inventory.connected || !!this.preparation;
     this.host.el("compliance-project-validate").disabled = !this.inventory.connected || pending || !!this.preparation;
-    this.host.el("compliance-project-prepare").disabled = !this.inventory.canWrite() || !this.validated?.commit || this.validated.refresh || !!this.ready || pending || !!this.preparation || !!this.host.pendingAssessment;
+    const needsProfile = this.host.baselineId === "remote" && this.selected && !this.ready;
+    const prepare = this.host.el("compliance-project-prepare");
+    const retry = this.host.el("compliance-project-retry");
+    const validated = this.validated?.commit && this.validated.refresh === this.cacheError;
+    prepare.hidden = !needsProfile || (!validated && !pending && !this.preparation);
+    prepare.disabled = prepare.hidden || !this.inventory.canWrite() || !validated || pending || !!this.preparation || !!this.host.pendingAssessment;
+    prepare.textContent = this.preparation ? "Preparing profile…" : pending ? "Checking profile…"
+      : this.cacheError ? "Replace cached profile" : "Download & prepare";
+    retry.hidden = !needsProfile || !prepare.hidden;
+    retry.disabled = !this.inventory.connected || !!this.host.pendingAssessment;
     const checking = this.host.el("compliance-project-refresh");
     const update = this.host.el("compliance-project-update");
     const cancel = this.host.el("compliance-project-cancel-update");
-    const updateAvailable = !!this.validated?.refresh;
-    checking.hidden = updateAvailable || (!this.ready && !this.cacheError);
+    const updateAvailable = !!this.ready && !!this.validated?.refresh;
+    checking.hidden = updateAvailable || !this.ready;
     checking.disabled = !this.inventory.canWrite() || pending || !!this.preparation;
     update.hidden = cancel.hidden = !updateAvailable;
     update.disabled = cancel.disabled = checking.disabled;

@@ -145,7 +145,7 @@ class HostCompliance {
     this.el("compliance-access-select").addEventListener("change", (event) => {
       const candidate = this.accessCandidates.find(item => String(item.id) === event.target.value);
       if (candidate) {
-        this.finishAssessmentCard("Endpoint selected. Choose Scan host to continue.");
+        this.finishAssessmentCard(`Endpoint selected. Choose ${this.assessmentAction()} to continue.`);
         this.selectEndpoint(candidate);
       }
     });
@@ -256,13 +256,13 @@ class HostCompliance {
     const switching = identity !== this.selectedIdentity;
     if (chosen) this.chosenHostIdentity = identity;
     if (navigate && this.assessmentCard && !this.workflowId && !this.pendingAssessment) {
-      this.finishAssessmentCard("Host selected. Choose Scan host to continue.");
+      this.finishAssessmentCard(`Host selected. Choose ${this.assessmentAction()} to continue.`);
     }
     if (navigate && this.savedRun) {
       this.el("compliance-setup").dataset.record = this.savedRun.id;
     }
     if (switching) {
-      if (this.pendingAssessment) this.stopAssessmentSetup("Host changed. Choose Scan host to assess the new host.");
+      if (this.pendingAssessment) this.stopAssessmentSetup(`Host changed. Choose ${this.assessmentAction()} to continue.`);
       this.assessmentOf = null;
       this.resetAccess();
       this.resetHostSettings(chosen);
@@ -375,7 +375,7 @@ class HostCompliance {
       button.dataset.complianceBaseline = item.id;
       button.dataset.profileSource = ["custom", "openscap"].includes(item.id) ? "local" : "builtin";
       button.setAttribute("aria-pressed", String(item.id === this.baselineId));
-      button.append(this.node("span", "compliance-baseline-meta", item.recommended ? "BUILT-IN · RECOMMENDED" : `${button.dataset.profileSource === "local" ? "LOCAL" : "BUILT-IN"} · ${item.platform}`),
+      button.append(this.node("span", "compliance-baseline-meta", `${button.dataset.profileSource === "local" ? "LOCAL" : "BUILT-IN"} · ${item.platform}`),
         this.node("strong", "", item.name), this.node("span", "compliance-baseline-description", item.description),
         this.node("span", "compliance-baseline-count", item.controls ? `${item.controls.length} checks · fixes included` : item.id === "openscap" ? "Assessment only" : "Local project · optional fixes"));
       button.addEventListener("click", () => {
@@ -431,6 +431,10 @@ class HostCompliance {
     }
   }
 
+  assessmentAction() {
+    return this.baselineId === "auto" ? "Find matching profile" : "Scan host";
+  }
+
   updateSettingsStatus() {
     const missing = this.assessmentFields().filter(name => !this.fieldComplete(name));
     const remotePending = this.baselineId === "remote" && !this.projects?.ready;
@@ -438,16 +442,18 @@ class HostCompliance {
     const ready = !!this.host() && !remotePending && !missing.length && !blocked;
     this.el("compliance-settings-status").dataset.ready = String(ready);
     const missingAccess = !this.hasSshAccess();
-    this.text("compliance-settings-status", !this.host() ? "Scan host will ask which host to assess."
+    const action = this.assessmentAction();
+    this.text("compliance-settings-status", remotePending
+      ? (this.projects.selected ? "" : "Select a community profile or validate a URL in Profile imports.")
+      : !this.host() ? `${action} will ask which host to assess.`
       : this.recommendation ? "Reading the host Linux release…"
       : this.workflowId && !this.run && !this.projects?.preparation ? "Finding recorded access in this engagement…"
       : blocked ? (this.scapRequest?.type === "compliance.ansible.check" ? "Checking Ansible on the controller…"
         : this.ansibleCheckError || this.ansibleUnavailableMessage())
       : missingAccess && this.mustChooseEndpoint() ? "Choose an SSH endpoint next to Host."
-      : missingAccess && !this.accessDirty ? "Scan host looks up SSH access recorded in this engagement."
-      : remotePending && this.projects.selected && !missingAccess ? "Review the profile revision and choose Download & prepare before scanning."
+      : missingAccess && !this.accessDirty ? `${action} looks up SSH access recorded in this engagement.`
       : missing.length ? "Review the missing details in Customize."
-      : this.baselineId === "auto" ? "Scan host checks the Linux release and recommends a profile."
+      : this.baselineId === "auto" ? "Check the Linux release over SSH to get a recommendation before scanning."
       : "Ready to assess. Access is checked when the workflow runs.");
     const button = this.el("compliance-complete-settings");
     button.hidden = !this.host() || remotePending || !missing.length;
@@ -607,8 +613,9 @@ class HostCompliance {
     if (remote) this.field("profile").value = this.projects.ready?.profile || "";
     const profileLabel = custom?.name || (auto ? "Auto assessment" : preset?.name) || (openscap ? "SCAP datastream" : remote ? this.projects.selectedName() : "Existing InSpec project");
     this.text("compliance-profile-name", baseline?.name || profileLabel);
+    this.text("compliance-launch-heading", `Assessment · ${baseline?.name || profileLabel}`);
     this.text("compliance-selection", host ? host.entry.name || host.entry.value : "No host selected");
-    this.text("compliance-changes", custom || auto ? "" : baseline?.changes || (openscap ? "Stage the selected datastream and assess with OpenSCAP." : remote ? "Assess this downloaded community profile. Automatic fixes are not included." : "Assess an existing profile project. Configure an Ansible playbook only when requesting remediation."));
+    this.text("compliance-changes", custom || auto || remote ? "" : baseline?.changes || (openscap ? "Stage the selected datastream and assess with OpenSCAP." : "Assess an existing profile project. Configure an Ansible playbook only when requesting remediation."));
     this.text("compliance-coverage", baseline ? `${baseline.platform} · Built-in baseline v${baseline.version} · Covers these specific checks, not full CIS or PCI certification.` : "Your profile defines its coverage and supported operating systems.");
     this.updateSetupSummary(this.el("compliance-setup").open ? null : this.savedRun);
     this.connectionSummary();
@@ -692,7 +699,7 @@ class HostCompliance {
     preview.disabled = !this.inventory.canWrite() || !available || !!this.readiness.blockers.length;
     const resultPreview = this.el("compliance-result-preview");
     const canPreview = this.canPreviewFixes(record);
-    resultPreview.textContent = canPreview ? "Preview fixes" : "Review fixes";
+    resultPreview.textContent = canPreview ? "Preview fixes" : "View fix guidance";
     resultPreview.hidden = !this.hasFailedChecks(record) || record.status === "previewed" ||
       (this.el("compliance-setup").open && available);
     resultPreview.disabled = !this.inventory.connected || (canPreview && (!this.inventory.canWrite() || !!this.readiness.blockers.length));
@@ -711,21 +718,21 @@ class HostCompliance {
     }
     const assessmentOnly = this.baselineId === "remote" || this.isOpenScap() || !!this.customProfile() || this.baselineId === "auto";
     if (assessmentOnly) this.field("bootstrap_python").disabled = true;
-    if (this.baselineId === "remote") {
-      this.form.querySelector('[data-compliance-action="assess"]').disabled ||= !this.projects.selected || !!this.projects.preparation;
-    }
+    const assess = this.form.querySelector('[data-compliance-action="assess"]');
+    assess.hidden = this.baselineId === "remote" && !this.projects.ready;
+    assess.textContent = this.assessmentAction();
+    assess.disabled ||= assess.hidden || !!this.projects.preparation || !!this.pendingAssessment;
     this.el("compliance-scap-inspect").disabled = !writable || !this.host() || !!this.scapRequest || !this.fieldComplete("scap_datastream");
     this.field("scap_profile_id").disabled ||= !this.fieldComplete("scap_sha256");
     const recheck = this.el("compliance-scap-recheck");
     recheck.hidden = !this.host() || !this.ansibleBlocked() || this.ansibleSupported === false;
     recheck.disabled = !writable || !!this.scapRequest;
     if (this.ansibleBlocked() || (this.baselineId === "openscap" && this.scapRequest)) {
-      this.form.querySelector('[data-compliance-action="assess"]').disabled = true;
+      assess.disabled = true;
     }
     if (this.readiness.blockers.length) {
       for (const button of this.form.querySelectorAll('[data-compliance-action]')) button.disabled = true;
     }
-    this.form.querySelector('[data-compliance-action="assess"]').disabled ||= !!this.pendingAssessment;
     this.projects.render();
     this.builder.render();
     if (this.fixes.dialog.open) this.fixes.render();
@@ -778,12 +785,12 @@ class HostCompliance {
     if (!this.inventory.send({ type: "inventory.ssh_access", request_id: request.id,
       context_id: this.inventory.contextId, entry_id: host.id })) {
       this.accessRequest = null;
-      this.stopAssessmentSetup("Could not read recorded SSH access. Try Scan host again.");
+      this.stopAssessmentSetup(`Could not read recorded SSH access. Try ${this.assessmentAction()} again.`);
       this.text("compliance-access-status", "Recorded access could not be retrieved. Enter details or try Refresh.");
     } else this.accessTimer = window.setTimeout(() => {
       if (this.accessRequest !== request) return;
       this.accessRequest = null;
-      this.stopAssessmentSetup("The SSH access lookup did not respond. Try Scan host again.");
+      this.stopAssessmentSetup(`The SSH access lookup did not respond. Try ${this.assessmentAction()} again.`);
       this.text("compliance-access-status", "Access lookup did not respond. Enter details or try Refresh.");
       this.setState();
     }, 15000);
@@ -842,7 +849,7 @@ class HostCompliance {
     }
     const host = this.host();
     if (!host || payload.entry_id !== host.id || payload.resource?.kind !== host.entry.kind || payload.resource?.value !== host.entry.value) {
-      this.stopAssessmentSetup("The SSH access lookup no longer matches this host. Try Scan host again.");
+      this.stopAssessmentSetup(`The SSH access lookup no longer matches this host. Try ${this.assessmentAction()} again.`);
       this.setState();
       return;
     }
@@ -957,7 +964,7 @@ class HostCompliance {
         onSaved: id => {
           if (card !== this.assessmentCard || card.context !== this.inventory.contextId) return;
           if (!this.selectResource(id, false, true)) {
-            this.finishAssessmentCard("The saved host could not be loaded. Choose Scan host again.");
+            this.finishAssessmentCard(`The saved host could not be loaded. Choose ${this.assessmentAction()} again.`);
             return;
           }
           this.scanHost();
@@ -1016,7 +1023,7 @@ class HostCompliance {
       }
       card.controls.append(preview);
     } else if (card.action === "assess" && this.hasFailedChecks(record)) {
-      card.controls.append(this.cardButton(card, "Review fixes", () => this.reviewFixes(record)));
+      card.controls.append(this.cardButton(card, "View fix guidance", () => this.reviewFixes(record)));
     }
     if (card.action === "preview" && record.status === "previewed") {
       this.previewCards.set(record.id, card);
@@ -1196,13 +1203,13 @@ class HostCompliance {
 
   scanHost() {
     if (!this.inventory.canWrite() || this.pendingAssessment) return;
+    const remote = this.baselineId === "remote";
+    if (remote && !this.projects.ready) return;
     if (!this.hosts().length && !this.readiness.blockers.length) {
       this.requestAssessmentHost();
       return;
     }
-    const remote = this.baselineId === "remote";
-    const profileReady = remote ? !!this.projects.selected
-      : this.assessmentFields().slice(COMPLIANCE_SSH_FIELDS.length).every(name => this.fieldComplete(name));
+    const profileReady = this.assessmentFields().slice(COMPLIANCE_SSH_FIELDS.length).every(name => this.fieldComplete(name));
     if (!profileReady || this.readiness.blockers.length || this.ansibleBlocked()) {
       this.start("assess");
       return;
@@ -1219,7 +1226,7 @@ class HostCompliance {
     }
     const card = this.assessmentConversation();
     card.controls.replaceChildren();
-    if (this.hasSshAccess() && (!remote || this.projects.ready)) {
+    if (this.hasSshAccess()) {
       this.start("assess");
       return;
     }
@@ -1227,7 +1234,6 @@ class HostCompliance {
       baselineId: this.baselineId,
       projectSequence: remote ? this.projects.sequence : null,
       attemptedLookup: false,
-      checkedProject: false,
     };
     this.continueAssessmentSetup();
     this.setState();
@@ -1237,7 +1243,7 @@ class HostCompliance {
     if (!this.pendingAssessment) return;
     this.pendingAssessment = null;
     this.text("compliance-status", detail);
-    this.finishAssessmentCard(detail || "Assessment setup changed. Choose Scan host again.");
+    this.finishAssessmentCard(detail || `Assessment setup changed. Choose ${this.assessmentAction()} again.`);
   }
 
   continueAssessmentSetup() {
@@ -1245,16 +1251,12 @@ class HostCompliance {
     if (!pending || this.workflowId) return;
     const remote = pending.projectSequence !== null;
     if (!this.inventory.canWrite() || pending.baselineId !== this.baselineId ||
-        (remote && pending.projectSequence !== this.projects.sequence)) {
-      this.stopAssessmentSetup("Assessment setup changed. Choose Scan host again.");
+        (remote && (pending.projectSequence !== this.projects.sequence || !this.projects.ready))) {
+      this.stopAssessmentSetup(`Assessment setup changed. Choose ${this.assessmentAction()} again.`);
       return;
     }
     if (!this.hasSshAccess()) {
       this.continueSshSetup(pending);
-      return;
-    }
-    if (remote && !this.projects.ready) {
-      this.continueProjectSetup(pending);
       return;
     }
     this.pendingAssessment = null;
@@ -1273,7 +1275,7 @@ class HostCompliance {
         select: () => {
           const current = this.accessCandidates.find(item => item.id === candidate.id);
           if (identity !== this.selectedIdentity || !current) {
-            this.finishAssessmentCard("The recorded endpoint changed. Choose Scan host again.");
+            this.finishAssessmentCard(`The recorded endpoint changed. Choose ${this.assessmentAction()} again.`);
             return;
           }
           this.selectEndpoint(current);
@@ -1285,27 +1287,7 @@ class HostCompliance {
       this.stopAssessmentSetup("No complete SSH access was recovered. Review the missing access in Customize.");
     } else {
       pending.attemptedLookup = true;
-      if (!this.findAccess()) this.stopAssessmentSetup("Could not look up SSH access. Try Scan host again.");
-    }
-  }
-
-  continueProjectSetup(pending) {
-    if (this.projects.selectionPending()) {
-      pending.checkedProject = true;
-      this.text("compliance-status", "Checking the selected community profile…");
-    } else if (this.projects.validated?.commit && !this.projects.validated.refresh) {
-      this.stopAssessmentSetup("Review the selected profile revision and dependencies, then choose Download & prepare before scanning.");
-      this.inventory.showView("compliance");
-      this.el("compliance-setup").open = true;
-      this.el("compliance-advanced").open = true;
-      this.el("compliance-profile-options").open = true;
-      this.el("compliance-project-prepare").focus();
-    } else if (!pending.checkedProject) {
-      pending.checkedProject = true;
-      this.text("compliance-status", "Checking the selected community profile…");
-      this.projects.checkSelection();
-    } else {
-      this.stopAssessmentSetup("The profile is unavailable. Review the profile details and try again.");
+      if (!this.findAccess()) this.stopAssessmentSetup(`Could not look up SSH access. Try ${this.assessmentAction()} again.`);
     }
   }
 
@@ -1450,7 +1432,8 @@ class HostCompliance {
     this.updateSettingsStatus();
     if (!candidate || detail) return;
     card.summary.append(this.node("p", "", result.reason));
-    const scanButton = this.cardButton(card, "Scan with recommended profile", () => {
+    const action = candidate.openscap ? "Scan with recommended profile" : "Review recommended profile";
+    const scanButton = this.cardButton(card, action, () => {
       const current = this.host();
       const sameEndpoint = COMPLIANCE_SSH_FIELDS.every(name =>
         name === "port" ? scan.port === Number(this.field(name).value) :
@@ -1461,12 +1444,15 @@ class HostCompliance {
         return;
       }
       card.controls.replaceChildren();
-      if (candidate.openscap) this.selectScapPreset(candidate.id);
-      else {
+      if (candidate.openscap) {
+        this.selectScapPreset(candidate.id);
+        this.scanHost();
+      } else {
         this.projects.select(candidate.url);
-        if (this.baselineId !== "remote" || !this.projects.selected) return;
+        this.el("compliance-setup").open = true;
+        this.inventory.showView("compliance");
+        this.el("compliance-launch-heading").focus();
       }
-      this.scanHost();
     }, true);
     scanButton.classList.add("inventory-primary");
     card.controls.append(scanButton);
@@ -1505,8 +1491,15 @@ class HostCompliance {
     this.text("compliance-status", status[action]);
   }
 
-  result(title, detail) {
+  result(title, detail, record = null) {
     this.el("compliance-result").hidden = false;
+    const saved = record && record.status !== "running" && !record.persistence_error && record.id !== this.run?.record?.id;
+    const labels = { assess: "Saved assessment", preview: "Saved preview", apply: "Saved remediation" };
+    this.el("compliance-result-source").hidden = !saved;
+    this.text("compliance-result-source", saved ? labels[record.request.action] : "");
+    this.el("compliance-review-apply").hidden = record?.status !== "previewed" ||
+      (this.isPciFixSource(record) && !record.request.scap_rule_ids?.length);
+    this.text("compliance-review-apply", saved ? "Open saved preview" : "Open preview");
     this.text("compliance-result-title", title);
     this.text("compliance-result-detail", detail);
   }
@@ -1681,7 +1674,7 @@ class HostCompliance {
     }
     if (!run?.record && this.workflowError) return `Workflow failed: ${this.workflowError}`;
     if (!run) return this.pendingAssessment ? "Checking the recovered SSH access…"
-      : "Access lookup finished. Review the SSH connection, then choose Scan host.";
+      : `Access lookup finished. Review the SSH connection, then choose ${this.assessmentAction()}.`;
     if (this.savedRun && this.savedRun.status !== "running") return "";
     return "No saved assessment result was received. Check the activity log or refresh assessment history.";
   }
@@ -1736,7 +1729,7 @@ class HostCompliance {
     this.el("compliance-run-details").hidden = false;
     this.el("compliance-evidence-preview").hidden = true;
     const titles = { running: "Workflow in progress", previewed: "Preview ready for review", verified: "Baseline verified", passed: "Baseline checks passed", attention: "Baseline needs attention", interrupted: "Workflow interrupted", failed: "Workflow needs review", blocked: "Workflow blocked", incomplete: "Workflow incomplete" };
-    this.result(titles[record.status] || record.status, `${this.sshEndpoint(record.request.scan)} · ${this.profileLabel(record)}`);
+    this.result(titles[record.status] || record.status, `${this.sshEndpoint(record.request.scan)} · ${this.profileLabel(record)}`, record);
     this.el("compliance-result").dataset.status = record.status;
     this.text("compliance-run-detail", record.detail);
     this.el("compliance-outcome-notice").hidden = ["attention", "passed", "verified"].includes(record.status);
@@ -1803,8 +1796,6 @@ class HostCompliance {
       actions.push(button);
     }
     this.el("compliance-evidence-actions").replaceChildren(...actions);
-    this.el("compliance-review-apply").hidden = record.status !== "previewed" ||
-      (this.isPciFixSource(record) && !record.request.scap_rule_ids?.length);
     this.el("compliance-review-apply").disabled = !this.inventory.canWrite();
     this.el("compliance-reassess").disabled = !this.inventory.canWrite() || record.status === "running" || !record.plan?.profile;
     this.setState();
