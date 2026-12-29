@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-from functools import partial
 from time import monotonic
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -25,6 +24,7 @@ from kerkov.tui.status import StatusState
 from kerkov.tui.themes import mode_accent
 from kerkov.tui.widgets.portrait import PORTRAIT_HEIGHT, PORTRAIT_WIDTH, Portrait
 from kerkov.tui.widgets.prompt import APPROVAL_CHIP_STYLES, PromptBox
+from kerkov.tui.workers import deferred
 
 if TYPE_CHECKING:
     from kerkov.core.engagement.engagement_store import EngagementInfo
@@ -471,7 +471,7 @@ class HomeView(Vertical):
         if host is None:
             return
         self.run_worker(
-            partial(self._load_recent, host), group="home-recent", exclusive=True
+            deferred(self._load_recent, host), group="home-recent", exclusive=True
         )
 
     async def _load_recent(self, host: object) -> None:

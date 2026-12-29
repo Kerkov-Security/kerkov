@@ -75,6 +75,7 @@ from kerkov.tui.widgets.prompt import PromptBox
 from kerkov.tui.widgets.queue import ALREADY_SENT
 from kerkov.tui.widgets.sidebar import sidebar_visible
 from kerkov.tui.widgets.tools.registry import ToolWidget
+from kerkov.tui.workers import deferred
 
 if TYPE_CHECKING:
     from kerkov.cli.messages.user_message import UserMessage
@@ -209,7 +210,9 @@ class KerkovTui(App[int]):
     def on_mount(self) -> None:
         if self.host is not None:
             self.host.attach(self)
-            self.run_worker(self.host.start(), group="host", exit_on_error=False)
+            self.run_worker(
+                deferred(self.host.start), group="host", exit_on_error=False
+            )
             # Agents and processes change outside any turn; poll their counts.
             self.set_interval(STATUS_POLL_SECONDS, self.host.refresh_status)
             self.set_interval(STATUS_POLL_SECONDS, self._poll_ledger)
@@ -354,7 +357,7 @@ class KerkovTui(App[int]):
         if panel.current == "panel-ledger":
             panel.action_close()
             return
-        self.run_worker(self._open_ledger(), group="panel", exit_on_error=False)
+        self.run_worker(deferred(self._open_ledger), group="panel", exit_on_error=False)
 
     async def _open_ledger(self) -> None:
         host = self.host
@@ -381,7 +384,7 @@ class KerkovTui(App[int]):
     def _poll_ledger(self) -> None:
         if self.host is not None:
             self.run_worker(
-                self.host.refresh_ledger, group="ledger", exit_on_error=False
+                deferred(self.host.refresh_ledger), group="ledger", exit_on_error=False
             )
 
     def show_ledger_entries(self, entries: Sequence[LedgerEntry]) -> None:
@@ -435,7 +438,9 @@ class KerkovTui(App[int]):
         self.notify(f"Copied {what} ({len(text):,} characters).", timeout=3)
 
     def action_pick_effort(self) -> None:
-        self.run_worker(self._pick_effort(), group="effort", exit_on_error=False)
+        self.run_worker(
+            deferred(self._pick_effort), group="effort", exit_on_error=False
+        )
 
     async def _pick_effort(self) -> None:
         options = [
@@ -451,7 +456,7 @@ class KerkovTui(App[int]):
             self.submit_text(f"/effort {chosen}")
 
     def action_pick_theme(self) -> None:
-        self.run_worker(self._pick_theme(), group="theme", exit_on_error=False)
+        self.run_worker(deferred(self._pick_theme), group="theme", exit_on_error=False)
 
     async def _pick_theme(self) -> None:
         options = [SelectOption(name, name) for name in THEME_CHOICES]
@@ -578,7 +583,7 @@ class KerkovTui(App[int]):
                 # The worker has not run yet when the next keypress is handled.
                 host.switch_pending = host.is_conversation_switch(text)
             self.run_worker(
-                self._submit_handler(text), group="turn", exit_on_error=False
+                deferred(self._submit_handler, text), group="turn", exit_on_error=False
             )
         if show_session:
             # Leaving an agent view can itself wake the master.
@@ -590,7 +595,9 @@ class KerkovTui(App[int]):
         if self.host is None:
             return
         self.run_worker(
-            self.host.submit(entry.text, queued=True), group="turn", exit_on_error=False
+            deferred(self.host.submit, entry.text, queued=True),
+            group="turn",
+            exit_on_error=False,
         )
         if self.current_view == "home":
             self.show_view("session")
@@ -651,7 +658,7 @@ class KerkovTui(App[int]):
         if self.host is None or self.busy:
             return
         self.run_worker(
-            self.host.run_message(message), group="turn", exit_on_error=False
+            deferred(self.host.run_message, message), group="turn", exit_on_error=False
         )
         self.show_view("session")
 
@@ -699,7 +706,7 @@ class KerkovTui(App[int]):
 
         self.host.switch_pending = True
         self.run_worker(
-            self.host.run_message(ResumeMessage(engagement_id)),
+            deferred(self.host.run_message, ResumeMessage(engagement_id)),
             group="turn",
             exit_on_error=False,
         )
@@ -715,7 +722,9 @@ class KerkovTui(App[int]):
 
         self.host.switch_pending = True
         self.run_worker(
-            self.host.run_message(ClearMessage()), group="turn", exit_on_error=False
+            deferred(self.host.run_message, ClearMessage()),
+            group="turn",
+            exit_on_error=False,
         )
 
     async def on_event(self, event: events.Event) -> None:
@@ -856,7 +865,7 @@ class KerkovTui(App[int]):
             # A second chord closes the first rather than stacking another.
             self.screen.action_cancel()
             return
-        self.run_worker(self._leader(), group="leader", exclusive=True)
+        self.run_worker(deferred(self._leader), group="leader", exclusive=True)
 
     async def _leader(self) -> None:
         command_id = await self.dialogs.open(

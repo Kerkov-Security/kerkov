@@ -83,6 +83,27 @@ class ViewTest(unittest.TestCase):
         _run(_create_mock_app(submit_handler=submit), body)
         handler.assert_not_called()
 
+    def test_early_cancellation_does_not_create_a_submission(self) -> None:
+        handled = []
+
+        async def submit(text: str) -> None:
+            handled.append(text)
+
+        # Submit handlers can be synchronous factories returning an awaitable.
+        factory = MagicMock(side_effect=submit)
+
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.submit_text("cancel")
+            self.assertTrue(app.workers.cancel_group(app, "turn"))
+            await pilot.pause()
+            factory.assert_not_called()
+            app.submit_text("keep")
+            await pilot.pause()
+            factory.assert_called_once_with("keep")
+            self.assertEqual(handled, ["keep"])
+
+        _run(_create_mock_app(submit_handler=factory), body)
+
     def test_switching_views_keeps_unsent_text_and_selection(self) -> None:
         async def body(app: KerkovTui, pilot: Any) -> None:
             await pilot.press(*"half", "ctrl+j", *"way", "shift+left")
@@ -356,6 +377,17 @@ class SidebarTest(unittest.TestCase):
 
 
 class KeysTest(unittest.TestCase):
+    def test_replacing_a_pending_leader_opens_only_one_dialog(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            with patch.object(app, "_leader") as leader:
+                app.action_leader()
+                app.action_leader()
+                await pilot.pause()
+                leader.assert_called_once_with()
+                leader.assert_awaited_once_with()
+
+        _run(_create_mock_app(), body)
+
     def test_unmapped_leader_key_closes_the_chord_without_typing(self):
         async def body(app, pilot):
             await pilot.press("ctrl+x", "z")
