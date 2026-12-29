@@ -58,8 +58,12 @@ def test_stop_replaces_send_in_place_until_the_turn_finishes(
     assert send.bounding_box() == position
 
 
-def test_stop_waits_for_cleanup_then_allows_another_message(dashboard: Page) -> None:
+@pytest.mark.parametrize("width", [320, 1280])
+def test_stop_waits_for_cleanup_then_allows_another_message(
+    dashboard: Page, width: int
+) -> None:
     page = dashboard
+    page.set_viewport_size({"width": width, "height": 844})
     stop = page.get_by_role("button", name="Stop main run", exact=True)
     expect(stop).to_be_hidden()
     message_id = submit(page)
@@ -83,8 +87,13 @@ def test_stop_waits_for_cleanup_then_allows_another_message(dashboard: Page) -> 
     expect(page.locator("#engine-state")).to_have_text("Stopping…")
     page.locator("#stop-button").evaluate("button => button.click()")
     assert len(requests(page, "user.message.stop")) == 1
-    page.locator("#message-input").evaluate("field => field.value = 'Keep this draft'")
+    page.locator("#message-input").fill("Keep this draft")
+    expect(page.locator("#stop-button")).to_be_hidden()
+    expect(page.locator("#send-button")).to_be_visible()
+    expect(page.locator("#composer-stopping")).to_be_visible()
+    expect(page.locator("#composer-stopping")).to_be_in_viewport()
     emit(page, "user.message.complete", {"message_id": message_id, "stopped": True})
+    expect(page.locator("#composer-stopping")).to_be_hidden()
     expect(page.locator("#stop-button")).to_be_hidden()
     expect(page.locator("#send-button")).to_be_visible()
     expect(page.locator("#message-input")).to_be_enabled()

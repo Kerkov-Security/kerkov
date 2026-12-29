@@ -537,7 +537,10 @@
                       <button id="stop-button" type="button" aria-label="Stop main run" title="Stop main run" disabled hidden><span>Stop</span></button>
                     </div>
                   </div>
-                  <div class="composer-footer" id="composer-hint"><span id="composer-start-hint">Give your target and scope to get started.</span><span><kbd>Enter</kbd> to send <i>·</i> <kbd>Shift + Enter</kbd> for a new line</span></div>
+                  <div class="composer-footer" id="composer-hint">
+                    <span id="composer-start-hint">Give your target and scope to get started.</span>
+                    <span><span id="composer-stopping" role="status" hidden>Stopping… <i>·</i> </span><kbd>Enter</kbd> to send <i>·</i> <kbd>Shift + Enter</kbd> for a new line</span>
+                  </div>
                 </form>
               </section>
 

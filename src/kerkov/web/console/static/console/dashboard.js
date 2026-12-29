@@ -923,6 +923,7 @@ function syncControls() {
   stopButton.querySelector("span").textContent = stopping ? "Stopping…" : "Stop";
   stopButton.title = stopping ? "Stopping main run" : "Stop main run";
   stopButton.setAttribute("aria-label", stopButton.title);
+  document.querySelector("#composer-stopping").hidden = !stopping;
   const workflowStop = document.querySelector("#compliance-stop");
   workflowStop.hidden = !canStop || !workflowUsesCompliancePanel();
   workflowStop.disabled = !canStop || stopping;
