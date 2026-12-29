@@ -1777,6 +1777,40 @@ def test_adding_a_host_returns_to_compliance(dashboard: Page):
     expect(page.locator("#compliance-host")).to_have_value("9")
 
 
+@pytest.mark.parametrize("width", [360, 1280])
+def test_close_setup_restores_the_original_restart_action(
+    dashboard: Page, width: int
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 820})
+    open_compliance(page, configure=True)
+    connect(page)
+    toggle = page.locator("#compliance-setup > summary")
+    expect(toggle).to_be_hidden()
+    record = saved_preview(page)
+    record["request"].update(action="assess", remediation=None)
+    record.update(status="interrupted")
+    emit_socket(
+        page, "compliance.snapshot", {"context_id": "context-1", "runs": [record]}
+    )
+    restart = page.get_by_role("button", name="Restart assessment", exact=True)
+    expect(toggle).to_contain_text("Edit setup")
+    toggle.click()
+    expect(restart).to_be_hidden()
+    expect(toggle).to_contain_text("Close setup")
+    page.locator('[data-compliance-baseline="ssh-essentials"]').click()
+    toggle.press("Enter")
+    expect(restart).to_be_enabled()
+    expect(toggle).to_contain_text("Linux account protection")
+    expect(toggle).to_contain_text("Edit setup")
+    assert not sent(page, "compliance.run")
+    restart.click()
+    request = last_request(page, "compliance.run")["workflow_request"]
+    assert request["assessment_of"] == record["id"]
+    assert request["scan"] == record["request"]["scan"]
+    assert request["baseline_id"] == record["request"]["baseline_id"]
+
+
 @pytest.mark.parametrize("width", [390, 1440])
 def test_switching_hosts_from_results_opens_the_new_host_setup(dashboard: Page, width):
     page = dashboard
@@ -1801,6 +1835,7 @@ def test_switching_hosts_from_results_opens_the_new_host_setup(dashboard: Page, 
     expect(page.locator("#compliance-host")).to_be_visible()
     page.locator("#compliance-host").select_option("9")
     expect(page.locator("#compliance-setup")).to_have_attribute("open", "")
+    expect(page.locator("#compliance-setup > summary")).to_be_hidden()
     expect(page.locator("#compliance-result")).to_be_hidden()
     expect(page.locator('[name="user"]')).to_have_value("")
     expect(page.locator('[name="private_key_file"]')).to_have_value("")

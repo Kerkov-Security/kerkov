@@ -95,6 +95,7 @@ class HostCompliance {
     });
     this.el("compliance-setup").addEventListener("toggle", () => {
       const setup = this.el("compliance-setup");
+      this.text("compliance-setup-label", setup.open ? "Close setup" : "Edit setup");
       if (setup.open && this.savedRun && !this.workflowId && setup.dataset.record !== this.savedRun.id) {
         setup.dataset.record = this.savedRun.id;
         this.restoreSettings(this.savedRun);
@@ -785,7 +786,9 @@ class HostCompliance {
     this.el("compliance-access-find").disabled = !writable || !this.host() || !!this.pendingAssessment;
     this.el("compliance-access-refresh").disabled = !writable || !this.host() || !!this.accessRequest;
     this.el("compliance-review-apply").disabled = !writable;
-    this.el("compliance-reassess").hidden = this.el("compliance-setup").open;
+    const setupOpen = this.el("compliance-setup").open;
+    this.el("compliance-setup-toggle").hidden = setupOpen && !this.savedRun;
+    this.el("compliance-reassess").hidden = setupOpen;
     this.el("compliance-reassess").disabled = !writable || !!this.readiness.blockers.length ||
       !this.savedRun || this.savedRun.status === "running" || !!this.savedRun.persistence_error || !this.savedRun.plan?.profile;
     this.el("compliance-history-refresh").disabled = !this.inventory.connected;
