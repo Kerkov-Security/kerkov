@@ -344,6 +344,83 @@ def test_auto_recommends_a_verified_platform_and_waits_for_review(dashboard: Pag
     assert request["remediation"] is None
 
 
+def _opt_in_to_recommended_role(page: Page, cached: bool):
+    open_compliance(page)
+    emit_access(page, [_create_mock_access()])
+    _reply(page, "compliance.projects", projects=[_ready()] if cached else [])
+    page.get_by_role("button", name="Auto assessment", exact=True).click()
+    page.get_by_role("button", name="Find matching profile").click()
+    request = last_request(page, "compliance.run")
+    emit_socket(
+        page,
+        "compliance.event",
+        {
+            "message_id": request["message_id"],
+            "event_type": "compliance.recommended",
+            "payload": {
+                "id": "devsec-linux",
+                "platform": "RHEL 9",
+                "reason": "Linux hardening matches this goal.",
+            },
+        },
+    )
+    emit(page, "user.message.complete", {"message_id": request["message_id"]})
+    card = page.get_by_role("article", name="Compliance assessment")
+    option = card.get_by_role("checkbox", name="Auto-fix failed checks")
+    expect(option).not_to_be_checked()
+    option.check()
+    label = (
+        "Scan & fix automatically" if cached else "Review profile for automatic fixes"
+    )
+    card.get_by_role("button", name=label).click()
+    expect(page.locator("#conversation-view")).to_be_visible()
+    return card
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_auto_recommendation_stays_in_conversation_for_community_fixes(
+    dashboard: Page, cached: bool
+):
+    page = dashboard
+    card = _opt_in_to_recommended_role(page, cached)
+    if not cached:
+        _reply(page, "compliance.project.validate", validated=_ready(ref="main"))
+        expect(card).to_contain_text(COMMIT)
+        assert not sent(page, "compliance.project.prepare")
+        card.get_by_role("button", name="Download, scan & fix automatically").click()
+        prepare = last_request(page, "compliance.project.prepare")
+        assert prepare["project_request"]["commit"] == COMMIT
+        _preparation_result(page, prepare)
+    assert len(sent(page, "compliance.run")) == 1
+    _reply(page, "compliance.project.cached", url=URL, project=_ready())
+    expect(page.locator("#conversation-view")).to_be_visible()
+    expect(card).to_contain_text("Automatic fixes enabled")
+    request = last_request(page, "compliance.run")["workflow_request"]
+    assert request["action"] == "assess"
+    assert request["scan"]["profile"] == _ready()["profile"]
+    assert request["scan"]["port"] == 2222
+
+
+def test_auto_does_not_scan_a_replaced_cached_revision(dashboard: Page):
+    page = dashboard
+    card = _opt_in_to_recommended_role(page, True)
+    _reply(page, "compliance.project.cached", url=URL, project=_ready(commit="b" * 40))
+    expect(card).to_contain_text("profile revision changed")
+    assert len(sent(page, "compliance.run")) == 1
+
+
+def test_stopped_profile_preparation_does_not_resume_auto(dashboard: Page):
+    page = dashboard
+    card = _opt_in_to_recommended_role(page, False)
+    _reply(page, "compliance.project.validate", validated=_ready(ref="main"))
+    card.get_by_role("button", name="Download, scan & fix automatically").click()
+    prepare = last_request(page, "compliance.project.prepare")
+    _preparation_result(page, prepare, stopped=True)
+    _reply(page, "compliance.project.cached", url=URL, project=_ready())
+    expect(card).to_contain_text("Preparation stopped")
+    assert len(sent(page, "compliance.run")) == 1
+
+
 def _mock_pci_playbook():
     return {
         "id": "pci-dss-rhel9",

@@ -253,6 +253,21 @@ def test_reassess_keeps_the_asset_and_scan_settings_but_drops_remediation():
     assert request.scan_settings() == original.scan_settings()
 
 
+def test_community_apply_preserves_the_selection_and_reassessment_clears_it():
+    request = _create_mock_request(
+        baseline_id=None, community_fixes_of="a" * 32, community_fix_id="os_hardening"
+    )
+    record = new_record(request, "Linux hardening")
+    record.update(status="previewed", plan={"profile": "/ws/profile"})
+    apply = apply_request(record)
+    assert apply.signature() == request.signature()
+    assert apply.community_fix_id == "os_hardening"
+    assert apply.community_fixes_of == "a" * 32
+    reassess = reassess_request(record)
+    assert reassess.community_fix_id is reassess.community_fixes_of is None
+    assert reassess.signature() == _create_mock_request(baseline_id=None).signature()
+
+
 def test_observer_narrates_each_stage_once_and_escapes_markup():
     sink = RecordingSink()
     observer = TerminalObserver(sink)

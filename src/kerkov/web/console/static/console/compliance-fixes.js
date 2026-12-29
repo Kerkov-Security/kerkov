@@ -1,4 +1,4 @@
-/* Import and review pinned community fixes without running them. */
+/* Review pinned sources and hand selected roles to the shared compliance workflow. */
 class ComplianceFixLibrary {
   constructor(host) {
     this.host = host;
@@ -6,11 +6,18 @@ class ComplianceFixLibrary {
     this.catalog = JSON.parse(host.el("compliance-fix-catalog").textContent);
     this.dialog = this.el("library");
     this.available = new Set();
+    this.reviewedRoles = new Map();
+    this.reviewCards = new Map();
+    this.rolePanels = new Map();
+    this.noticeSequence = 0;
     this.pending = null;
     this.plan = null;
     this.reviewed = null;
     host.el("compliance-open-fixes").addEventListener("click", () => this.open());
     host.el("compliance-close-fixes").addEventListener("click", () => this.dialog.close());
+    for (const id of ["stop-button", "compliance-stop"]) {
+      host.el(id).addEventListener("click", () => this.cancelContinuation());
+    }
     this.el("back").addEventListener("click", () => {
       this.reviewed = null;
       this.status("");
@@ -31,7 +38,183 @@ class ComplianceFixLibrary {
       (!!item.profile_url && item.profile_url === record.plan?.profile_bundle?.source?.url);
   }
 
+  roleFor(url) {
+    return url && this.catalog.find(item => item.scope === "Whole role" && item.profile_url === url);
+  }
+
+  assessmentRole(record) {
+    const request = record?.request;
+    if (request?.action !== "assess" || record.status !== "attention" || record.persistence_error ||
+        record.plan?.profile_bundle?.source?.verification !== "cache-verified" ||
+        request.remediation || request.custom_profile || request.baseline_id || record.plan.baseline || request.scan.openscap ||
+        !(request.scan.user === "root" || request.scan.sudo) || !this.host.hasFailedChecks(record)) return null;
+    return this.roleFor(record.plan?.profile_bundle?.source?.url);
+  }
+
+  validRolePreview(record) {
+    const role = record.plan?.community_fix;
+    const expected = this.roleFor(role?.profile_url);
+    const result = record.remediation;
+    return record.status === "previewed" && !record.persistence_error &&
+      !!expected && expected.id === record.request.community_fix_id &&
+      expected.id === role.id && expected.revision === role.revision &&
+      result?.success === true && result.check === true && !!role.playbook_sha256 &&
+      result.playbook_sha256 === role.playbook_sha256;
+  }
+
+  roleNotice(role) {
+    const box = this.host.node("div", "compliance-role", "");
+    const notice = this.host.node("div", "", "");
+    notice.id = "compliance-role-notice-" + ++this.noticeSequence;
+    notice.append(this.host.node("strong", "", role.name + " · Whole role"),
+      this.host.node("p", "compliance-caption", `${role.publisher} · ${role.version} · revision ${role.revision?.slice(0, 7) || "unknown"}`),
+      this.host.node("p", "", "The full role can change settings beyond failed checks and interrupt access. Even a preview can make changes. Tool approvals still apply."));
+    box.append(notice);
+    return box;
+  }
+
+  autoOption(box, label) {
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.autocomplete = "off";
+    input.setAttribute("aria-describedby", box.firstElementChild.id);
+    const option = this.host.node("label", "compliance-role-option", label);
+    option.prepend(input);
+    box.append(option);
+    return input;
+  }
+
+  syncScanOption() {
+    const host = this.host;
+    const slot = host.el("compliance-role-option");
+    const project = host.projects.ready;
+    const role = host.baselineId === "remote" && host.hasSshAccess() &&
+      (host.field("user").value.trim() === "root" || host.field("sudo").checked) && this.roleFor(project?.url);
+    const key = role && JSON.stringify([this.inventory.contextId, host.selectedIdentity, project.profile, project.commit,
+      ...COMPLIANCE_SSH_FIELDS.map(name => host.field(name).value), host.field("sudo").checked, host.field("inputs_file").value]);
+    if (!role || !this.inventory.canWrite() || host.readiness.blockers.length || !host.host()) {
+      this.scanOption = null;
+      slot.replaceChildren();
+      return;
+    }
+    if (this.scanOption?.key === key) return;
+    const box = this.roleNotice(role);
+    const input = this.autoOption(box, "If checks fail, prepare, preview and apply this whole role automatically, then verify.");
+    this.scanOption = { key, role, input };
+    input.addEventListener("change", () => host.setState());
+    slot.replaceChildren(box);
+  }
+
+  cancelContinuation() {
+    if (this.host.projects.autoScan) {
+      this.host.finishAssessmentCard("Automatic fixes cancelled. Review the profile before scanning.");
+    }
+    if (this.pending?.destination?.startPreview) this.pending.cancelled = true;
+    if (this.host.run) this.host.run.autoRole = null;
+  }
+
+  canContinue(card, record) {
+    return card.context === this.inventory.contextId && card.article.isConnected &&
+      this.inventory.canWrite() && !this.host.readiness.blockers.length && this.host.savedAssetMatches(record);
+  }
+
+  finishRoleRun(run, completed) {
+    const { request, record, autoRole, card } = run;
+    const origin = this.rolePanels.get(request.community_fixes_of);
+    if (!autoRole && !origin) return;
+    const current = record?.request;
+    const matches = completed && !this.host.workflowError && current?.action === run.action &&
+      current.resource_id === request.resource_id && !record.persistence_error &&
+      Object.entries(request.scan).every(([key, value]) => current.scan[key] === value);
+    const assessment = run.action === "assess";
+    if (assessment) {
+      if (!matches || this.assessmentRole(record)?.id !== autoRole.id) return;
+    } else if (origin && run.action === "preview") {
+      if (!matches || current.community_fixes_of !== request.community_fixes_of ||
+          current.community_fix_id !== request.community_fix_id || !this.validRolePreview(record)) {
+        card.apply?.remove();
+        card.summary.querySelector(".compliance-role")?.remove();
+        card.summary.prepend(origin.box);
+        this.reviewedRoles.delete(request.community_fix_id);
+        origin.retry("Preview did not finish successfully. Check the run details before retrying.");
+        return;
+      }
+      origin.status.textContent = "Preview complete. See the preview card for the result.";
+      if (current.community_fix_id !== autoRole?.id) return;
+    } else return;
+    queueMicrotask(() => {
+      if (!this.canContinue(card, record) || this.host.records.get(record.id) !== record) {
+        card.status.textContent = "Automatic continuation stopped. Review the saved result and host before continuing.";
+        return;
+      }
+      if (assessment) this.rolePanels.get(record.id)?.start(true);
+      else this.host.applyPreview(card, record);
+    });
+  }
+
+  offerRole(card, record, role) {
+    const existing = this.rolePanels.get(record.id);
+    if (existing) {
+      card.summary.append(existing.box);
+      return;
+    }
+    const box = this.roleNotice(role);
+    const auto = this.autoOption(box, "Automatically apply the whole role after a successful preview, then verify.");
+    const status = this.host.node("p", "compliance-caption", "Preview prepares the pinned source first.");
+    status.setAttribute("role", "status");
+    const button = this.host.cardButton(card, "Preview whole role", () => start(auto.checked), true);
+    button.setAttribute("aria-describedby", box.firstElementChild.id);
+    button.classList.add("inventory-primary");
+    auto.addEventListener("change", () => {
+      button.textContent = auto.checked ? "Preview & apply whole role" : "Preview whole role";
+    });
+    const retry = detail => {
+      status.textContent = detail;
+      auto.checked = auto.disabled = false;
+      button.hidden = false;
+      button.textContent = "Retry preview";
+    };
+    const start = automatic => {
+      if (!this.canContinue(card, record)) {
+        retry("The saved host or session is unavailable. Check the assessment before retrying.");
+        return;
+      }
+      auto.checked = automatic;
+      auto.disabled = true;
+      const startPreview = fix => {
+        if (fix.revision !== role.revision || !this.canContinue(card, record)) {
+          retry("The host or source changed. Review the saved assessment before retrying.");
+          return;
+        }
+        button.hidden = true;
+        const { resource_id, scan } = record.request;
+        const request = { action: "preview", resource_id, scan, community_fixes_of: record.id, community_fix_id: role.id };
+        if (!this.host.launch(request, this.host.profileLabel(record), automatic ? role : null)) {
+          retry("Preview could not start. Check the connection and retry.");
+          return;
+        }
+        status.textContent = automatic ? "Preview requested. Apply follows a successful preview." : "Preview requested.";
+      };
+      if (this.reviewedRoles.get(role.id) === role.revision) {
+        startPreview(role);
+        return;
+      }
+      this.request("compliance.fix.import", role.id, {
+        status, button, onFailure: () => retry(status.textContent), startPreview,
+      });
+    };
+    box.append(status, button);
+    card.summary.append(box);
+    this.rolePanels.set(record.id, { box, start, retry, status });
+  }
+
   reset() {
+    this.cancelContinuation();
+    this.scanOption = null;
+    this.host.el("compliance-role-option").replaceChildren();
+    this.reviewedRoles.clear();
+    this.rolePanels.clear();
+    this.reviewCards.clear();
     clearTimeout(this.pending?.timer);
     if (this.pending?.destination) {
       this.pending.destination.status.textContent = "Connection or engagement changed. Reopen the saved assessment to continue.";
@@ -66,6 +249,7 @@ class ComplianceFixLibrary {
       if (destination) {
         destination.status.textContent = detail;
         destination.button.hidden = !failed;
+        if (failed) destination.onFailure?.();
       } else this.status(detail);
     };
     if (!this.inventory.connected || this.pending || (type === "compliance.fix.import" && !this.inventory.canWrite())) {
@@ -76,7 +260,7 @@ class ComplianceFixLibrary {
     const importing = type === "compliance.fix.import";
     const reopen = importing && this.dialog.open;
     const id = importing
-      ? this.inventory.startWorkflow("Import pinned community fix", null, { fix_id: fixId })
+      ? this.inventory.startWorkflow("Import pinned community fix", null, { fix_id: fixId }, !!destination)
       : this.inventory.requestId();
     if (!id || (!importing && !this.inventory.send({ type, request_id: id, context_id: context, fix_id: fixId }))) {
       showStatus("Could not reach the console. Reconnect and try again.", true);
@@ -91,12 +275,32 @@ class ComplianceFixLibrary {
       this.render();
     }, importing ? 620000 : 20000);
     this.pending = pending;
-    showStatus(type === "compliance.fix.import" ? "Preparing the pinned source for review…"
+    showStatus(destination?.startPreview ? "Preparing the pinned role before preview…"
+      : type === "compliance.fix.import" ? "Preparing the pinned source for review…"
       : type === "compliance.fix.review" ? "Verifying and opening the playbook…" : "Checking available imports…");
     this.render();
   }
 
   handle(type, payload) {
+    const pending = this.pending;
+    if (pending?.destination?.startPreview && pending.id === payload.message_id &&
+        ["user.message.complete", "user.message.rejected"].includes(type)) {
+      clearTimeout(pending.timer);
+      this.pending = null;
+      this.render();
+      const reply = pending.reply;
+      const error = payload.stopped ? "Preparation stopped."
+        : type === "user.message.rejected" ? payload.detail || "Preparation was rejected."
+        : reply?.detail || (pending.cancelled ? "Preparation stopped."
+          : reply?.fix?.id !== pending.fixId ? "No verified role was returned." : "");
+      if (error) pending.showStatus(error + " Preview did not start.", true);
+      else {
+        if (Array.isArray(reply.available)) this.available = new Set(reply.available);
+        // The dashboard releases the completed submission after dispatching this event.
+        queueMicrotask(() => pending.destination.startPreview(reply.fix));
+      }
+      return;
+    }
     if (type === "user.message.rejected" && this.pending?.type === "compliance.fix.import" &&
       payload.message_id === this.pending.id) {
       this.handle("compliance.fix.import", { ...payload, request_id: payload.message_id, context_id: this.pending.context });
@@ -106,17 +310,24 @@ class ComplianceFixLibrary {
       this.receivePlan(payload);
       return;
     }
-    const pending = this.pending;
     if (!pending || pending.type !== type || pending.id !== payload.request_id ||
         pending.context !== payload.context_id || pending.context !== this.inventory.contextId) return;
+    if (pending.destination?.startPreview) {
+      pending.reply ??= payload;
+      return;
+    }
     clearTimeout(pending.timer);
     this.pending = null;
     if (Array.isArray(payload.available)) this.available = new Set(payload.available);
     if (payload.detail && type === "compliance.fix.review") {
+      this.reviewedRoles.delete(pending.fixId);
       this.available.delete(pending.fixId);
       if (this.el("filter").value === "imported") this.el("filter").value = "all";
     }
     if (payload.fix?.id === pending.fixId) {
+      if (!payload.detail && payload.fix.scope === "Whole role") {
+        this.reviewedRoles.set(pending.fixId, payload.fix.revision);
+      }
       if (pending.destination) {
         pending.destination.button.remove();
         this.showSource(pending.destination.preview, payload.fix);
@@ -132,7 +343,14 @@ class ComplianceFixLibrary {
 
   reviewAssessment(record) {
     if (!this.inventory.connected) return;
+    const existing = this.reviewCards.get(record.id);
+    if (existing?.article.isConnected) {
+      this.inventory.showView("conversation", false);
+      existing.article.focus();
+      return;
+    }
     const card = this.host.newWorkflowCard("review");
+    this.reviewCards.set(record.id, card);
     this.host.setCardTarget(card, record.request.scan, this.host.profileLabel(record));
     card.controls.append(this.host.cardButton(card, "View failed checks", () => {
       this.host.openSavedRun(this.host.records.get(record.id) || record);
@@ -196,9 +414,16 @@ class ComplianceFixLibrary {
     card.status.textContent = failed + " failed " + (failed === 1 ? "check" : "checks") +
       (errors ? " · " + errors + " assessment " + (errors === 1 ? "error" : "errors") + " to investigate" : "") + ".";
     const related = this.catalog.find(fix => this.matches(fix, record));
-    card.summary.append(node("p", "", related
-      ? "Related community playbook · " + related.name + " (" + related.scope.toLowerCase() + "). Review its scope before using it."
-      : "This profile has no paired playbook. Use the failed checks below to plan changes for this host."));
+    const role = this.assessmentRole(record);
+    if (role) this.offerRole(card, record, role);
+    else {
+      card.summary.append(node("p", "", related
+        ? "Related community playbook · " + related.name + " (" + related.scope.toLowerCase() + "). Review its scope before using it."
+        : "This profile has no paired playbook. Use the failed checks below to plan changes for this host."));
+      if (related?.scope === "Whole role" && !record.request.scan.sudo && record.request.scan.user !== "root") {
+        card.summary.append(node("p", "", "To preview this role, assess the host with root access or noninteractive sudo."));
+      }
+    }
     if (checks.length) {
       const list = node("ul", "", "");
       const priorityLabel = record.request.scan.openscap ? "severity" : "impact";
@@ -230,7 +455,8 @@ class ComplianceFixLibrary {
       this.request(type, related.id, { status, preview, button });
     };
     const imported = this.available.has(related.id);
-    const button = this.host.cardButton(card, imported ? "Review playbook" : "Import pinned playbook", load);
+    const label = related.scope === "Whole role" ? "Import for source review" : "Import pinned playbook";
+    const button = this.host.cardButton(card, imported ? "Review playbook" : label, load);
     card.summary.append(status, preview);
     card.controls.prepend(button);
     if (!imported) status.textContent = `Source revision ${related.revision}. Import to review the playbook.`;

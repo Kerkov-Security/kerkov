@@ -131,6 +131,7 @@ class HostCompliance {
         this.setState();
         return;
       }
+      if (event.target.name === "inputs_file") this.setState();
       if (COMPLIANCE_SSH_FIELDS.includes(event.target.name) || event.target.name === "sudo") {
         this.stopAssessmentSetup("");
         this.accessDirty = true;
@@ -432,6 +433,7 @@ class HostCompliance {
   }
 
   assessmentAction() {
+    if (this.fixes.scanOption?.input.checked) return "Scan & fix automatically";
     return this.baselineId === "auto" ? "Find matching profile" : "Scan host";
   }
 
@@ -608,7 +610,7 @@ class HostCompliance {
     const bootstrap = this.field("bootstrap_python").closest("label");
     bootstrap.hidden = remote || openscap || !!custom || auto;
     bootstrap.nextElementSibling.hidden = bootstrap.hidden;
-    this.text("compliance-action-help", openscap || custom || auto ? "" : remote ? "Community profiles are assessments without automatic fixes. Normal tool approvals apply; review the profile's coverage and any manual checks." : "Applies the selected baseline, then checks it again. Missing Python 3 is installed only when you enable the option above. Tool calls use your current approval mode. Preview does not install Python; other Ansible tasks can still make changes in check mode.");
+    this.text("compliance-action-help", openscap || custom || auto ? "" : remote ? "Scanning alone does not apply fixes. Matching community roles require root or noninteractive sudo. Tool approvals still apply." : "Applies the selected baseline, then checks it again. Missing Python 3 is installed only when you enable the option above. Tool calls use your current approval mode. Preview does not install Python; other Ansible tasks can still make changes in check mode.");
     for (const field of this.el("compliance-custom").querySelectorAll(".compliance-custom-fix")) field.hidden = remote;
     if (remote) this.field("profile").value = this.projects.ready?.profile || "";
     const profileLabel = custom?.name || (auto ? "Auto assessment" : preset?.name) || (openscap ? "SCAP datastream" : remote ? this.projects.selectedName() : "Existing InSpec project");
@@ -699,7 +701,7 @@ class HostCompliance {
     preview.disabled = !this.inventory.canWrite() || !available || !!this.readiness.blockers.length;
     const resultPreview = this.el("compliance-result-preview");
     const canPreview = this.canPreviewFixes(record);
-    resultPreview.textContent = canPreview ? "Preview fixes" : "View fix guidance";
+    resultPreview.textContent = canPreview ? "Preview fixes" : this.fixes.assessmentRole(record) ? "Review community fixes" : "View fix guidance";
     resultPreview.hidden = !this.hasFailedChecks(record) || record.status === "previewed" ||
       (this.el("compliance-setup").open && available);
     resultPreview.disabled = !this.inventory.connected || (canPreview && (!this.inventory.canWrite() || !!this.readiness.blockers.length));
@@ -718,6 +720,7 @@ class HostCompliance {
     }
     const assessmentOnly = this.baselineId === "remote" || this.isOpenScap() || !!this.customProfile() || this.baselineId === "auto";
     if (assessmentOnly) this.field("bootstrap_python").disabled = true;
+    this.fixes.syncScanOption();
     const assess = this.form.querySelector('[data-compliance-action="assess"]');
     assess.hidden = this.baselineId === "remote" && !this.projects.ready;
     assess.textContent = this.assessmentAction();
@@ -982,6 +985,7 @@ class HostCompliance {
 
   finishAssessmentCard(detail, record = null) {
     const card = this.assessmentCard;
+    this.projects.autoScan = null;
     this.assessmentCard = null;
     this.finishWorkflowCard(card, detail, record);
   }
@@ -1013,7 +1017,11 @@ class HostCompliance {
       return;
     }
     if (card.action !== "assess") this.renderRemediationSummary(card, record);
-    if (card.action === "assess" && this.canPreviewFixes(record)) {
+    const role = card.action === "assess" && this.fixes.assessmentRole(record);
+    if (role) {
+      this.fixes.offerRole(card, record, role);
+      card.controls.append(this.cardButton(card, "Review source & failed checks", () => this.reviewFixes(record)));
+    } else if (card.action === "assess" && this.canPreviewFixes(record)) {
       const preview = this.cardButton(card, "Preview fixes", () => this.previewSavedRun(record, card.status), true);
       if (!this.isPciFixSource(record)) {
         const warning = this.node("p", "compliance-caption", this.el("compliance-result-preview-warning").textContent);
@@ -1025,12 +1033,19 @@ class HostCompliance {
     } else if (card.action === "assess" && this.hasFailedChecks(record)) {
       card.controls.append(this.cardButton(card, "View fix guidance", () => this.reviewFixes(record)));
     }
-    if (card.action === "preview" && record.status === "previewed") {
+    if (card.action === "preview" && record.status === "previewed" && !record.persistence_error) {
       this.previewCards.set(record.id, card);
       const fixes = record.plan?.scap_fixes;
       let apply = null;
-      if (!fixes || record.request.scap_rule_ids?.length) {
-        apply = this.cardButton(card, "Apply fixes", () => this.applyPreview(card, record), true);
+      if (record.request.community_fix_id && !this.fixes.validRolePreview(record)) {
+        card.status.textContent = "The saved role or check-mode result could not be verified. Preview the whole role again before applying.";
+      } else if (!fixes || record.request.scap_rule_ids?.length) {
+        const action = record.request.community_fix_id ? "Apply whole role & verify" : "Apply fixes";
+        apply = this.cardButton(card, action, () => this.applyPreview(card, record), true);
+        if (record.request.community_fix_id) {
+          apply.setAttribute("aria-describedby", card.summary.querySelector(".compliance-role > div").id);
+        }
+        card.apply = apply;
         apply.classList.add("inventory-primary");
         card.controls.append(apply);
       }
@@ -1048,6 +1063,8 @@ class HostCompliance {
     const preview = card.action === "preview";
     const recap = record.remediation;
     card.summary.replaceChildren();
+    const role = record.plan?.community_fix;
+    if (role) card.summary.append(this.fixes.roleNotice(role));
     if (preview && record.plan?.scap_fixes) {
       this.renderScapFixSummary(card, record);
       return;
@@ -1190,15 +1207,20 @@ class HostCompliance {
 
   applyPreview(card, record) {
     const { request } = record;
-    if (record.status !== "previewed" || this.readiness.blockers.length) return;
+    if (record.status !== "previewed" || this.readiness.blockers.length ||
+        (request.community_fix_id && !this.fixes.validRolePreview(record))) return;
     if (!this.savedAssetMatches(record)) {
       card.status.textContent = "The saved host is unavailable. Refresh inventory and review the preview again.";
       return;
     }
-    this.launch({
+    const started = this.launch({
       ...request, action: "apply", preview_id: record.id,
       remediation: request.remediation ? { ...request.remediation, check: false } : null,
     }, this.profileLabel(record));
+    if (started && request.community_fix_id) {
+      card.apply?.remove();
+      card.status.textContent = "Apply requested. Review the remediation result before making further changes.";
+    }
   }
 
   scanHost() {
@@ -1347,7 +1369,7 @@ class HostCompliance {
       return;
     }
     if (this.baselineId === "remote" && (action !== "assess" || !this.projects.ready || this.projects.preparation)) {
-      this.text("compliance-status", "Download and prepare this assessment profile first. Community profiles do not include automatic fixes.");
+      this.text("compliance-status", "Prepare the profile and scan the host before reviewing fixes.");
       return;
     }
     const required = this.assessmentFields();
@@ -1391,13 +1413,15 @@ class HostCompliance {
       vars_files: values.vars_file ? [values.vars_file] : [],
     };
     const label = custom?.name || baseline?.name || preset?.name || (openscap ? values.scap_profile_id : this.baselineId === "remote" ? this.projects.selectedName() : "Custom baseline");
+    const option = this.fixes.scanOption;
+    const autoRole = action === "assess" && !assessmentOf && this.baselineId === "remote" && option?.input.checked ? option.role : null;
     this.launch({
       action, resource_id: host.id, baseline_id: baseline?.id || null, scan,
       ...(preset ? { scap_preset_id: preset.id } : {}),
       ...(custom ? { custom_profile: { id: custom.id, revision: custom.revision } } : {}),
       remediation, bootstrap_python: action === "preview" && this.field("bootstrap_python").checked,
       assessment_of: action === "assess" ? assessmentOf : null,
-    }, label);
+    }, label, autoRole);
   }
 
   startRecommendation(resourceId, scan) {
@@ -1432,21 +1456,33 @@ class HostCompliance {
     this.updateSettingsStatus();
     if (!candidate || detail) return;
     card.summary.append(this.node("p", "", result.reason));
+    const sameEndpoint = () => {
+      const current = this.host();
+      return current?.id === resourceId && current.entry.value === scan.host &&
+        COMPLIANCE_SSH_FIELDS.every(name => name === "port" ? scan.port === Number(this.field(name).value)
+          : scan[name] === this.field(name).value.trim()) && scan.sudo === this.field("sudo").checked;
+    };
+    const role = (scan.user === "root" || scan.sudo) && this.fixes.roleFor(candidate.url);
+    let auto;
+    if (role) {
+      const notice = this.fixes.roleNotice(role);
+      auto = this.fixes.autoOption(notice, "Auto-fix failed checks after the scan. Preview the whole role, apply it if preview succeeds, then verify.");
+      card.summary.append(notice);
+    }
     const action = candidate.openscap ? "Scan with recommended profile" : "Review recommended profile";
     const scanButton = this.cardButton(card, action, () => {
-      const current = this.host();
-      const sameEndpoint = COMPLIANCE_SSH_FIELDS.every(name =>
-        name === "port" ? scan.port === Number(this.field(name).value) :
-          scan[name] === this.field(name).value.trim()) && scan.sudo === this.field("sudo").checked;
-      if (current?.id !== resourceId || current.entry.value !== scan.host || !sameEndpoint) {
+      if (!sameEndpoint() || this.baselineId !== "auto" || this.assessmentCard) {
         card.status.textContent = "The selected SSH endpoint changed. Run Auto assessment for the current host.";
         card.controls.replaceChildren();
         return;
       }
       card.controls.replaceChildren();
+      if (auto) auto.disabled = true;
       if (candidate.openscap) {
         this.selectScapPreset(candidate.id);
         this.scanHost();
+      } else if (auto?.checked) {
+        this.projects.select(candidate.url, { card, scan, role, resourceId, sameEndpoint });
       } else {
         this.projects.select(candidate.url);
         this.el("compliance-setup").open = true;
@@ -1454,12 +1490,16 @@ class HostCompliance {
         this.el("compliance-launch-heading").focus();
       }
     }, true);
+    auto?.addEventListener("change", () => {
+      scanButton.textContent = auto.checked ? (this.projects.cache.has(candidate.url)
+        ? "Scan & fix automatically" : "Review profile for automatic fixes") : action;
+    });
     scanButton.classList.add("inventory-primary");
     card.controls.append(scanButton);
     card.moveToLatest();
   }
 
-  launch(request, label) {
+  launch(request, label, autoRole = null) {
     const { action, scan } = request;
     const assessment = action === "assess";
     if (!assessment) {
@@ -1484,11 +1524,15 @@ class HostCompliance {
     this.el("compliance-run-review").hidden = true;
     this.workflowId = messageId;
     this.workflowError = null;
-    this.run = { messageId, action, card, record: null };
+    this.run = { messageId, action, card, record: null, request, autoRole };
     this.result("Workflow started", `${this.sshEndpoint(scan)} · ${label}. Follow progress and approvals in Conversation.`);
     this.el("compliance-workflow-output").textContent = "";
     const status = { assess: "Starting assessment…", preview: "Starting preview…", apply: "Starting remediation…" };
     this.text("compliance-status", status[action]);
+    if (autoRole) {
+      card.status.textContent += action === "assess" ? " Automatic fixes enabled for failed checks." : " A successful preview will continue to apply and verify.";
+    }
+    return true;
   }
 
   result(title, detail, record = null) {
@@ -1536,7 +1580,13 @@ class HostCompliance {
   }
 
   handleEvent(type, payload) {
-    if (type === "user.message.rejected") this.fixes.handle(type, payload);
+    if (["mode.changed", "approval.cancelled", "error", "provider.error"].includes(type) ||
+        (type === "approval.resolved" && payload.decision === "deny") ||
+        (type === "tool.result" && payload.success === false) ||
+        (type === "user.message.stopping" && [this.run?.messageId, this.fixes.pending?.id].includes(payload.message_id))) {
+      this.fixes.cancelContinuation();
+    }
+    if (type === "user.message.rejected" || type === "user.message.complete") this.fixes.handle(type, payload);
     if (["compliance.fixes", "compliance.fix.import", "compliance.fix.review", "compliance.fix.plan"].includes(type)) {
       this.fixes.handle(type, payload);
       return;
@@ -1655,6 +1705,7 @@ class HostCompliance {
       else this.finishWorkflowCard(run.card, detail, record);
       this.run = null;
       this.workflowId = null;
+      this.fixes.finishRoleRun(run, type === "user.message.complete" && !payload.stopped);
       this.refreshHistory();
     }
   }

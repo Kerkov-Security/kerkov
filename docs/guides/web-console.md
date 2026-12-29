@@ -661,14 +661,41 @@ benchmark, or publisher, and filter by benchmark family or local availability.
 point, hashes, and source preview. Imported items can be reopened with
 **Review playbook**.
 
-For assessments with failed checks and no configured remediation, **View fix guidance**
-opens Conversation directly with the failed checks ranked by impact, assessment
-errors, and any available publisher guidance. If the assessment has a related
-community playbook, choose **Import pinned playbook** or **Review playbook** on
-the card. Imports require Linux, macOS or WSL and execution to be enabled. They use
-the current tool approval mode. Community imports are whole roles
-or profile-wide playbooks. Review the benchmark revision, role variables, and
-required collections before considering a separately approved Ansible run.
+#### Preview and apply community roles
+
+For a failed DevSec Linux, SSH or NGINX assessment, or an eligible
+Ansible-Lockdown STIG profile, the Conversation card offers **Preview whole
+role**. From a saved assessment, choose **Review community fixes** to open
+the same controls. The assessment must come from a verified catalog download,
+use root or noninteractive sudo, and have at least one confirmed failure.
+The controller needs Linux, macOS or WSL, Ansible, and execution enabled.
+
+**A whole role can change settings beyond the failed checks and interrupt
+SSH access.** Review the platform, role defaults and recovery options first.
+Preview uses Ansible check mode, which can still make changes. Some upstream
+tasks do not support it.
+
+1. Choose **Preview whole role**. The console prepares the pinned source and
+   required collections, reassesses the same host, and runs the role in check
+   mode if failures remain. **Review source & failed checks** shows the
+   evidence and lets you inspect the source separately.
+2. Review the predicted changes in Conversation. Choose **Apply whole role &
+   verify** to recheck the host and the reviewed files, run the role, and
+   assess the same profile again. The final assessment shows remaining
+   failures and inconclusive results. If verification is interrupted, check
+   the host before retrying.
+
+To run the sequence from an existing result, select **Automatically apply
+the whole role** and choose **Preview & apply whole role**. For a new,
+prepared community profile, opt in beside **Scan host**, then choose **Scan &
+fix automatically**. This choice applies to one run. The current approval
+mode still governs each tool call. Stopping, disconnecting or a failed
+preview cancels automatic continuation. Reopening a result never starts work.
+
+For profiles without a paired role, **View fix guidance** shows failed checks,
+assessment errors and available publisher guidance in Conversation.
+
+#### Select PCI DSS fixes
 
 The catalog PCI DSS profiles for RHEL 8, 9, and 10 also offer **Preview fixes**
 directly on a saved assessment with root or sudo access. The first preview
@@ -705,9 +732,13 @@ Select **Auto assessment** and choose an **Assessment goal** if you need a
 specific benchmark such as DISA STIG, CIS Linux, or PCI DSS. The default is
 general Linux hardening. **Find matching profile** uses the selected SSH endpoint and its
 recorded access to read the host's Linux release under the current approval
-mode. Conversation shows the detected platform and recommended profile. For
-InSpec, choose **Review recommended profile** to return to Compliance, prepare
-the profile if needed, then choose **Scan host**. For an OpenSCAP recommendation,
+mode. Conversation shows the detected platform and recommended profile.
+For eligible community profiles, **Auto-fix failed checks** lets you continue
+in Conversation. If the profile is new, review the commit and dependencies
+before choosing **Download, scan & fix automatically**. Leave the option off
+for a recommendation only. Choose **Review recommended profile** to return to
+Compliance, prepare the profile if needed, then choose **Scan host**.
+For an OpenSCAP recommendation,
 choose **Scan with recommended profile**. If the catalog lacks
 a matching profile for the chosen goal, the card explains which platform was
 detected so you can choose a profile manually.

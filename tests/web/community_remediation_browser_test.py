@@ -1,0 +1,357 @@
+"""Pinned whole-role remediation stays tied to the user's live request."""
+
+import json
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import Page, expect
+
+from tests.web.compliance_projects_browser_test import (
+    COMMIT,
+    URL,
+    _open,
+    _opt_in_to_recommended_role,
+    _ready,
+    _reply,
+)
+from tests.web.host_compliance_browser_test import saved_preview
+from tests.web.resource_profile_browser_test import emit, last_request, sent
+
+
+def _finish(page, request, record, *, stopped=False):
+    message = {"message_id": request["message_id"]}
+    emit(
+        page,
+        "compliance.updated",
+        {**message, "context_id": "context-1", "run": record},
+    )
+    emit(page, "user.message.complete", {**message, "stopped": stopped})
+
+
+def _create_mock_failed_assessment(page):
+    catalog = json.loads(page.locator("#compliance-fix-catalog").text_content())
+    role = next(item for item in catalog if item.get("profile_url") == URL)
+    record = saved_preview(page)
+    record.update(
+        label="linux-baseline",
+        status="attention",
+        detail="One check failed.",
+        before={"counts": {"passed": 3, "failed": 1}},
+    )
+    record["request"].update(action="assess", remediation=None)
+    record["plan"]["profile_bundle"] = {
+        "name": "linux-baseline",
+        "version": "2.11.0",
+        "dependencies": [],
+        "source": {"url": URL, "commit": COMMIT, "verification": "cache-verified"},
+    }
+    return record, role
+
+
+def _assessment(page, *, automatic=False, saved=False):
+    _open(page, cached=True, configure=False)
+    _reply(page, "compliance.project.cached", url=URL, project=_ready())
+    record, role = _create_mock_failed_assessment(page)
+    option = page.get_by_role("checkbox", name="If checks fail")
+    expect(option).not_to_be_checked()
+    if saved:
+        emit(page, "compliance.snapshot", {"context_id": "context-1", "runs": [record]})
+    else:
+        if automatic:
+            option.check()
+        name = "Scan & fix automatically" if automatic else "Scan host"
+        page.get_by_role("button", name=name, exact=True).click()
+        request = last_request(page, "compliance.run")
+        record["request"] = request["workflow_request"]
+        _finish(page, request, record)
+    return record, role
+
+
+def _import(page, role, **extra):
+    request = last_request(page, "compliance.project.prepare")
+    assert request["project_request"] == {"fix_id": role["id"]}
+    emit(
+        page,
+        "compliance.fix.import",
+        {
+            "context_id": "context-1",
+            "request_id": request["message_id"],
+            "fix": role,
+            "available": [role["id"]],
+            **extra,
+        },
+    )
+    emit(page, "user.message.complete", {"message_id": request["message_id"]})
+
+
+def _preview(page, record, role):
+    _import(page, role)
+    request = last_request(page, "compliance.run")
+    preview = _preview_record(record, role)
+    assert request["workflow_request"] == preview["request"]
+    return request, preview
+
+
+def _preview_record(record, role):
+    return {
+        **record,
+        "id": "b" * 32,
+        "status": "previewed",
+        "request": {
+            "action": "preview",
+            "resource_id": 1,
+            "scan": record["request"]["scan"],
+            "community_fixes_of": record["id"],
+            "community_fix_id": role["id"],
+        },
+        "detail": "Role preview ready.",
+        "plan": {
+            **record["plan"],
+            "community_fix": {**role, "playbook_sha256": "a" * 64},
+        },
+        "remediation": {
+            "success": True,
+            "check": True,
+            "playbook_sha256": "a" * 64,
+            "totals": {"changed": 1},
+            "changed_tasks": [{"task": "Review file settings"}],
+        },
+    }
+
+
+def test_recommended_role_continues_through_verification_in_conversation(
+    dashboard: Page,
+):
+    page = dashboard
+    _opt_in_to_recommended_role(page, True)
+    record, role = _create_mock_failed_assessment(page)
+    _reply(page, "compliance.project.cached", url=URL, project=_ready())
+    assessment = last_request(page, "compliance.run")
+    record["request"] = assessment["workflow_request"]
+    _finish(page, assessment, record)
+    request, preview = _preview(page, record, role)
+    _finish(page, request, preview)
+    apply = last_request(page, "compliance.run")
+    assert apply["workflow_request"]["preview_id"] == preview["id"]
+    _finish(
+        page,
+        apply,
+        {
+            **preview,
+            "id": "c" * 32,
+            "request": apply["workflow_request"],
+            "status": "verified",
+            "detail": "Assessment passed.",
+            "after": {"counts": {"passed": 4, "failed": 0, "error": 0}},
+            "remediation": {"check": False, "totals": {"changed": 1}},
+        },
+    )
+    expect(page.locator("#conversation-view")).to_be_visible()
+    expect(page.get_by_role("article", name="Compliance remediation")).to_contain_text(
+        "Follow-up assessment found 4 passed, 0 failed"
+    )
+    assert [r["workflow_request"]["action"] for r in sent(page, "compliance.run")] == [
+        "recommend",
+        "assess",
+        "preview",
+        "apply",
+    ]
+
+
+def test_saved_preview_never_resumes_auto_apply(dashboard: Page):
+    page = dashboard
+    record, role = _assessment(page, saved=True)
+    preview = _preview_record(record, role)
+    emit(page, "compliance.updated", {"context_id": "context-1", "run": preview})
+    page.get_by_role("button", name="Open saved preview", exact=True).click()
+    card = page.get_by_role("article", name="Compliance preview")
+    expect(card.get_by_role("button", name="Apply whole role & verify")).to_be_visible()
+    expect(card).to_contain_text("can change settings beyond failed checks")
+    assert not sent(page, "compliance.run")
+    assert not sent(page, "compliance.project.prepare")
+
+
+def test_manual_role_preview_from_conversation_waits_for_apply(dashboard: Page):
+    page = dashboard
+    record, role = _assessment(page)
+    assessment = page.get_by_role("article", name="Compliance assessment")
+    expect(assessment).to_contain_text("Even a preview can make changes")
+    assert not sent(page, "compliance.project.prepare")
+    assessment.get_by_role("button", name="Preview whole role").click()
+    request, preview = _preview(page, record, role)
+    _finish(page, request, preview)
+    card = page.get_by_role("article", name="Compliance preview")
+    expect(card).to_contain_text(role["name"])
+    assert len(sent(page, "compliance.run")) == 2
+    card.get_by_role("button", name="Apply whole role & verify").click()
+    applied = last_request(page, "compliance.run")["workflow_request"]
+    assert applied["action"] == "apply"
+    assert applied["preview_id"] == preview["id"]
+    assert applied["community_fixes_of"] == record["id"]
+    assert applied["community_fix_id"] == role["id"]
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_auto_requires_explicit_choice_before_scan_or_in_fix_review(
+    dashboard: Page, saved
+):
+    page = dashboard
+    record, role = _assessment(page, automatic=not saved, saved=saved)
+    if saved:
+        page.get_by_role("button", name="Review community fixes").click()
+        _reply(
+            page,
+            "compliance.fix.plan",
+            run_id=record["id"],
+            failed=1,
+            errors=0,
+            checks=[],
+        )
+        review = page.get_by_role("article", name="Compliance fix review")
+        assert not sent(page, "compliance.project.prepare")
+        review.get_by_role(
+            "checkbox", name="Automatically apply the whole role"
+        ).check()
+        review.get_by_role("button", name="Preview & apply whole role").click()
+    request, preview = _preview(page, record, role)
+    _finish(page, request, preview)
+    emit(page, "user.message.complete", {"message_id": request["message_id"]})
+    applied = last_request(page, "compliance.run")["workflow_request"]
+    assert applied["action"] == "apply"
+    assert applied["preview_id"] == preview["id"]
+    assert len(sent(page, "compliance.run")) == (2 if saved else 3)
+    expect(page.get_by_role("button", name="Apply whole role & verify")).to_have_count(
+        0
+    )
+
+
+def test_failed_import_requires_manual_retry(dashboard: Page):
+    page = dashboard
+    _, role = _assessment(page, automatic=True)
+    _import(page, role, detail="Approval denied.")
+    card = page.get_by_role("article", name="Compliance assessment")
+    expect(card).to_contain_text("Approval denied. Preview did not start.")
+    expect(card.get_by_role("button", name="Retry preview")).to_be_visible()
+    expect(card.get_by_role("checkbox")).not_to_be_checked()
+    assert len(sent(page, "compliance.run")) == 1
+
+
+def test_role_review_reuses_preparation_and_keeps_manual_preview(dashboard: Page):
+    page = dashboard
+    page.set_viewport_size({"width": 390, "height": 844})
+    record, role = _assessment(page)
+    page.get_by_role("button", name="Review source & failed checks").click()
+    _reply(
+        page, "compliance.fix.plan", run_id=record["id"], failed=1, errors=0, checks=[]
+    )
+    review = page.get_by_role("article", name="Compliance fix review")
+    expect(page.get_by_role("button", name="Preview whole role")).to_have_count(1)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    review.get_by_role("button", name="Import for source review").click()
+    _import(page, {**role, "preview": "Example role playbook"})
+    expect(review.get_by_text("Playbook source")).to_be_visible()
+    assert len(sent(page, "compliance.run")) == 1
+    review.get_by_role("button", name="Preview whole role").click()
+    assert len(sent(page, "compliance.project.prepare")) == 1
+    assert (
+        last_request(page, "compliance.run")["workflow_request"]["action"] == "preview"
+    )
+
+
+@pytest.mark.parametrize("reason", ["stop", "denied", "disconnect", "stale"])
+def test_late_import_reply_cannot_restart_automatic_work(dashboard: Page, reason):
+    page = dashboard
+    _, role = _assessment(page, automatic=True)
+    request = last_request(page, "compliance.project.prepare")
+    message = {"message_id": request["message_id"]}
+    emit(page, "user.message.accepted", {**message, "stoppable": True})
+    if reason == "stop":
+        page.locator("#stop-button").click()
+        assert (
+            last_request(page, "user.message.stop")["message_id"]
+            == request["message_id"]
+        )
+    elif reason == "denied":
+        approval = {"approval_id": "source-approval"}
+        emit(
+            page,
+            "approval.request",
+            {
+                **approval,
+                "tool": "compliance_profile",
+                "params": {"fix_id": role["id"]},
+            },
+        )
+        expect(
+            page.locator("#conversation-approval-host #approval-tray")
+        ).to_be_visible()
+        emit(page, "approval.resolved", {**approval, "decision": "deny"})
+    elif reason == "disconnect":
+        page.evaluate("window.testSocket.close()")
+    _import(
+        page, role, **({"context_id": "stale-context"} if reason == "stale" else {})
+    )
+    assert len(sent(page, "compliance.run")) == 1
+
+
+@pytest.mark.parametrize(
+    "reason", ["unprivileged", "unverified", "different_profile", "passed"]
+)
+def test_ineligible_assessment_cannot_offer_whole_role(dashboard: Page, reason):
+    page = dashboard
+    record, _ = _assessment(page, saved=True)
+    source = record["plan"]["profile_bundle"]["source"]
+    if reason == "unprivileged":
+        record["request"]["scan"].update(user="audit", sudo=False)
+    elif reason == "unverified":
+        source["verification"] = "local"
+    elif reason == "different_profile":
+        source["url"] = URL + "-unknown"
+    else:
+        record["before"]["counts"]["failed"] = 0
+    emit(page, "compliance.snapshot", {"context_id": "context-1", "runs": [record]})
+    expect(page.get_by_role("button", name="Review community fixes")).to_have_count(0)
+    if reason != "passed":
+        page.get_by_role("button", name="View fix guidance").click()
+        _reply(
+            page,
+            "compliance.fix.plan",
+            run_id=record["id"],
+            failed=1,
+            errors=0,
+            checks=[],
+        )
+        review = page.get_by_role("article", name="Compliance fix review")
+        expect(review.get_by_role("button", name="Preview whole role")).to_have_count(0)
+        if reason == "unprivileged":
+            expect(review).to_contain_text("root access or noninteractive sudo")
+    assert not sent(page, "compliance.project.prepare")
+    assert not sent(page, "compliance.run")
+
+
+@pytest.mark.parametrize(
+    "reason", ["stopped", "changed", "failed", "unsaved", "mismatch", "not_checked"]
+)
+def test_no_auto_apply_after_interrupted_or_unverified_preview(dashboard: Page, reason):
+    page = dashboard
+    record, role = _assessment(page, automatic=True)
+    request, preview = _preview(page, record, role)
+    if reason == "changed":
+        preview["request"]["community_fixes_of"] = "c" * 32
+    elif reason == "failed":
+        preview["status"] = "blocked"
+    elif reason == "unsaved":
+        preview["persistence_error"] = "Not saved"
+    elif reason == "mismatch":
+        preview["remediation"]["playbook_sha256"] = "b" * 64
+    elif reason == "not_checked":
+        preview["remediation"]["check"] = False
+    _finish(page, request, preview, stopped=reason == "stopped")
+    assert len(sent(page, "compliance.run")) == 2
+    expect(page.get_by_role("button", name="Apply whole role & verify")).to_have_count(
+        0
+    )
+    preview_card = page.get_by_role("article", name="Compliance preview")
+    expect(preview_card.get_by_role("button", name="Retry preview")).to_be_visible()
+    expect(preview_card.get_by_role("checkbox")).not_to_be_checked()
