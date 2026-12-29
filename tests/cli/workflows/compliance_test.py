@@ -328,13 +328,14 @@ def test_assess_shortcut_opens_guided_setup(tmp_path):
     assert request.remediation is None
 
 
-def test_restart_picker_reuses_only_the_selected_assessment(tmp_path):
+@pytest.mark.parametrize("command", ["/assess restart", "/workflow compliance restart"])
+def test_restart_picker_reuses_only_the_selected_assessment(tmp_path, command):
     selected = _save_assessment(tmp_path)
     _save_assessment(tmp_path, status="running")
     _save_assessment(tmp_path, plan={})
     _save_assessment(tmp_path, request=_create_mock_request("preview").model_dump())
     cli = _create_mock_cli(choices=[selected["id"]])
-    start = _assess(cli, "/assess restart", tmp_path)
+    start = _assess(cli, command, tmp_path)
     options = dict(cli.input_manager.choose.await_args.args[1])
     assert len(options) == 2
     assert "192.0.2.1:22 · Linux · failed" in options[selected["id"]]

@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 USAGE = (
     "Use /workflow compliance runs, show <run-id>, assess, preview, "
-    "apply <run-id> or reassess <run-id>."
+    "apply <run-id>, reassess <run-id> or restart [run-id]."
 )
 MIN_PREFIX = 6
 CUSTOM = "custom"

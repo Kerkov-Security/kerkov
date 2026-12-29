@@ -158,7 +158,7 @@ start a VM. Keep community machines on an isolated network.
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
 | `/assess` | | `/assess \| /assess restart [run-id]` | Start a guided compliance assessment or pick a saved assessment to run again in the CLI or TUI. |
-| `/workflow` | `/workflows` | `/workflow [list] \| /workflow compliance runs \| /workflow compliance show <run-id> \| /workflow compliance assess\|preview \| /workflow compliance apply\|reassess <run-id> \| /workflow ctf [start\|stop]` | List the guided workflows and the team roles they support, run one, or review its saved runs. |
+| `/workflow` | `/workflows` | `/workflow [list] \| /workflow compliance runs \| /workflow compliance show <run-id> \| /workflow compliance assess\|preview \| /workflow compliance apply\|reassess <run-id> \| /workflow compliance restart [run-id] \| /workflow ctf [start\|stop]` | List the guided workflows and the team roles they support, run one, or review its saved runs. |
 
 `assess` and `preview` prompt for a recorded `ip` or `domain` asset, a baseline
 (or an existing profile project) and SSH settings, prefilled from SSH access

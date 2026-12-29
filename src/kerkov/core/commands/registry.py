@@ -613,6 +613,7 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "/workflow compliance assess|preview",
                 "/workflow compliance apply <run-id>",
                 "/workflow compliance reassess <run-id>",
+                "/workflow compliance restart [run-id]",
                 "/workflow ctf [start|stop]",
             ],
             details=(
@@ -623,7 +624,8 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "recorded SSH "
                 "access). `apply` re-issues a completed preview's exact plan, and "
                 "`reassess` repeats a run's assessment with its original "
-                "settings. Tool calls outside the plan are refused and the rest "
+                "settings. `restart` offers the /assess restart picker for saved "
+                "assessments when no ID is given. Tool calls outside the plan are refused and the rest "
                 "go through normal approvals; Esc or Ctrl-C stops a run. Runs "
                 "are saved in the engagement workspace and are shared with the "
                 "web console. A run ID may be shortened to any unique prefix of "
