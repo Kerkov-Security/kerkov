@@ -274,6 +274,19 @@ def test_queued_message_takes_priority_at_automatic_step_boundaries(
         expect(
             card.get_by_role("button", name="Apply whole role & verify")
         ).to_be_enabled()
+    elif stage == "import":
+        card.get_by_role("button", name="Review source & failed checks").click()
+        _reply(
+            page,
+            "compliance.fix.plan",
+            run_id=record["id"],
+            failed=1,
+            errors=0,
+            checks=[],
+        )
+        review = page.get_by_role("article", name="Compliance fix review")
+        expect(review.get_by_role("button", name="Review playbook")).to_be_visible()
+        assert len(sent(page, "compliance.project.prepare")) == 1
 
 
 def test_removing_a_queued_message_before_preview_finishes_keeps_auto(dashboard: Page):

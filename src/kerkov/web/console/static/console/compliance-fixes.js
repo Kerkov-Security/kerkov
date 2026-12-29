@@ -314,17 +314,17 @@ class ComplianceFixLibrary {
         ["user.message.complete", "user.message.rejected"].includes(type)) {
       clearTimeout(pending.timer);
       this.pending = null;
-      this.render();
       const reply = pending.reply;
       const error = payload.stopped ? "Preparation stopped."
         : type === "user.message.rejected" ? payload.detail || "Preparation was rejected."
         : reply?.detail || (pending.cancelled ? "Preparation stopped."
           : reply?.fix?.id !== pending.fixId ? "No verified role was returned." : "");
+      if (!error && Array.isArray(reply.available)) this.available = new Set(reply.available);
+      this.render();
       if (error) pending.showStatus(error + " Preview did not start.", true);
       else if (this.inventory.hasWaitingMessage()) {
         pending.showStatus("The role is ready. Preview did not start because a queued message is next. Continue manually when ready.", true);
       } else {
-        if (Array.isArray(reply.available)) this.available = new Set(reply.available);
         // The dashboard releases the completed submission after dispatching this event.
         queueMicrotask(() => pending.destination.startPreview(reply.fix));
       }
