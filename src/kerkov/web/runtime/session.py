@@ -172,7 +172,7 @@ def web_command(message: str) -> str | None:
         return "continuation"
     if parsed.intent is Intent.DAYBREAK:
         return "daybreak"
-    if parsed.intent is Intent.WORKFLOW:
+    if parsed.intent in {Intent.WORKFLOW, Intent.ASSESS}:
         return "workflow"
     if parsed.intent is Intent.MCP:
         # A prompt becomes an ordinary, stoppable turn.

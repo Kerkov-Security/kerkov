@@ -260,6 +260,21 @@ button.compliance-metric[aria-pressed="true"] { background: var(--bg); border-co
 .compliance-chat-workflow .compliance-chat-target { font-weight: 600; overflow-wrap: anywhere; margin-bottom: 4px; }
 .compliance-chat-summary p, .compliance-chat-summary ul { margin: 8px 0 0; }
 .compliance-chat-summary { overflow-wrap: anywhere; }
+.command-reply.assessment-guide { padding: 16px; border-radius: 10px; font: 14px/1.5 var(--sans); }
+.assessment-guide .command-reply-title { font-size: 15px; font-weight: 600; }
+.assessment-guide .compliance-chat-target { color: var(--text); }
+.assessment-guide .compliance-chat-actions { margin-top: 14px; }
+.compliance-chat-summary .assessment-choice {
+  width: 100%;
+  max-width: 100%;
+  margin-top: 10px;
+  padding: 8px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+}
 .compliance-chat-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .compliance-chat-actions:not(:empty) { margin-top: 8px; }
 .compliance-chat-actions label { display: grid; gap: 4px; }

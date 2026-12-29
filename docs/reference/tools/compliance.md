@@ -63,7 +63,10 @@ In the CLI or TUI, record the host with `/asset add ip <address>` and enter
 `/assess`. Choose the host, profile and SSH settings. To repeat an assessment,
 use `/assess restart` and pick a recent run by host, profile, status and ID.
 Press Esc to cancel. You can also enter `/assess restart 3f9c2a` with a unique
-ID prefix of at least six characters.
+ID prefix of at least six characters. In any interactive interface you
+can also type **run compliance** or **restart compliance** on its own
+to open the same guided flow. Questions and requests with additional
+conditions stay in chat.
 
 A restart creates a new assessment using the saved profile and connection
 settings. It checks the asset and files again, keeps normal approvals and

@@ -12,10 +12,21 @@ from kerkov.core.commands.registry import spec_by_name
 # `/etc/passwd` or `/ 2` is ordinary text that happens to start with a slash.
 _COMMAND_TOKEN = re.compile(r"/[A-Za-z][\w-]*")
 
+# Require an explicit, standalone compliance request. An "assessment" on its
+# own may be about something entirely different in the current conversation.
+_ASSESSMENT_REQUEST = re.compile(
+    r"(?:(?:(?:can|could|would) (?:you|u|we)|let['’]?s) )?(?:please )?"
+    r"(?:check (?:my )?compliance|"
+    r"(?:start|run|(?P<restart>restart|rerun|retry)) (?:(?:a|the|my) )?"
+    r"compliance(?: (?:assessment|check|scan))?)"
+    r"(?P<again> again)?(?:,? please)?[.?!]?",
+    re.IGNORECASE,
+)
+
 
 @dataclass(frozen=True)
 class ParsedCommand:
-    """A line resolved to its intent, with the raw tokens for the handler."""
+    """A line resolved to its intent, with command tokens and the original text."""
 
     intent: Intent
     parts: List[str]
@@ -35,6 +46,13 @@ def parse(user_input: str) -> ParsedCommand:
         intent = Intent.UNKNOWN
     else:
         intent = Intent.CHAT
+        if len(raw.splitlines()) == 1 and (
+            match := _ASSESSMENT_REQUEST.fullmatch(" ".join(parts))
+        ):
+            intent = Intent.ASSESS
+            parts = ["/assess"]
+            if match["again"] or match["restart"]:
+                parts.append("restart")
     return ParsedCommand(intent, parts, raw)
 
 

@@ -197,6 +197,7 @@ class HostCompliance {
     this.fixes = new ComplianceFixLibrary(this);
     this.el("compliance-auto").addEventListener("click", () => this.selectLocalChoice("auto"));
     this.projects = new ComplianceProjects(this);
+    this.guide = new AssessmentGuide(this);
     this.renderBaselines();
     this.renderSelection();
   }
@@ -221,6 +222,7 @@ class HostCompliance {
   }
 
   reset() {
+    this.guide.dismiss("Engagement changed.");
     clearTimeout(this.dockerRequest?.timer);
     this.dockerRequest = this.dockerFeedback = null;
     if (this.run && this.run.action !== "assess") this.finishWorkflowCard(this.run.card, "Engagement changed.");
@@ -361,6 +363,7 @@ class HostCompliance {
       this.renderHosts();
       this.renderSelection();
     }
+    this.guide.inventoryReady();
   }
 
   hosts() {
@@ -926,7 +929,7 @@ class HostCompliance {
     return this.accessCandidates.length > 1 || this.accessTruncated;
   }
 
-  newWorkflowCard(action) {
+  newWorkflowCard(action, focus = true) {
     const titles = { assess: "Compliance assessment", preview: "Compliance preview", apply: "Compliance remediation", review: "Compliance fix review" };
     const status = this.node("p", "", action === "assess" ? "Preparing the assessment…" : "Checking workflow prerequisites…");
     status.setAttribute("role", "status");
@@ -939,11 +942,12 @@ class HostCompliance {
     this.inventory.showView("conversation", false);
     const { article, moveToLatest } = this.inventory.appendComplianceCard(titles[action], body);
     article.tabIndex = -1;
-    article.focus();
+    if (focus) article.focus();
     return { article, moveToLatest, target, status, summary, controls, action, context: this.inventory.contextId };
   }
 
   assessmentConversation() {
+    this.guide.dismiss();
     this.assessmentCard ||= this.newWorkflowCard("assess");
     this.inventory.showView("conversation", false);
     return this.assessmentCard;
@@ -1063,9 +1067,13 @@ class HostCompliance {
     return button;
   }
 
-  canRestartAssessment(record) {
+  canRepeatAssessment(record) {
     return record?.request.action === "assess" && !record.persistence_error && !!record.plan?.profile &&
-      ["failed", "blocked", "interrupted", "incomplete"].includes(record.status);
+      ["passed", "attention", "failed", "blocked", "interrupted", "incomplete"].includes(record.status);
+  }
+
+  canRestartAssessment(record) {
+    return this.canRepeatAssessment(record) && !["passed", "attention"].includes(record.status);
   }
 
   offerDockerCheck(record, status) {
@@ -1131,8 +1139,8 @@ class HostCompliance {
     this.syncDockerChecks();
   }
 
-  restartAssessment(record, status) {
-    if (!this.canRestartAssessment(record) || !this.inventory.canWrite() || this.readiness.blockers.length) return;
+  restartAssessment(record, status, card = null) {
+    if (!this.canRepeatAssessment(record) || !this.inventory.canWrite() || this.readiness.blockers.length) return;
     if (this.assessmentCard || this.pendingAssessment || this.workflowId) {
       status.textContent = "Finish or cancel the current assessment setup before restarting.";
       return;
@@ -1142,6 +1150,7 @@ class HostCompliance {
       return;
     }
     // Reuse the saved snapshot independently of form edits and Automatic fixes.
+    this.assessmentCard = card;
     const { resource_id, baseline_id, custom_profile, scap_preset_id, scan } = record.request;
     this.launch({
       action: "assess", assessment_of: record.id, resource_id, baseline_id, custom_profile,
@@ -1179,6 +1188,7 @@ class HostCompliance {
       card.controls.append(edit);
     }
     if (card.action === "assess" && this.canRestartAssessment(record)) {
+      card.article.dataset.retryAssessment = record.id;
       this.offerDockerCheck(record, card.status);
       const restart = this.cardButton(card, "Restart assessment", () => this.restartAssessment(record, card.status), true);
       if (!card.controls.childElementCount) restart.classList.add("inventory-primary");
@@ -1918,6 +1928,7 @@ class HostCompliance {
       const records = type === "compliance.snapshot" ? payload.runs : [payload.run];
       if (type === "compliance.snapshot") this.records.clear();
       for (const record of records || []) this.records.set(record.id, record);
+      if (type === "compliance.snapshot" && this.guide.waitingForHistory) this.guide.render();
       this.renderHistory();
       if (type === "compliance.updated" && (this.recordMatchesHost(payload.run) || payload.message_id === this.run?.messageId)) this.showSavedRun(payload.run);
       else if (type === "compliance.snapshot" && this.savedRun && this.records.has(this.savedRun.id)) this.showSavedRun(this.records.get(this.savedRun.id));
@@ -2510,6 +2521,7 @@ class HostCompliance {
     this.finishDockerCheck("Connection lost. Reconnect to check Docker.");
     this.fixes.reset();
     const detail = "Connection lost. Resume the engagement to review saved results.";
+    this.guide.dismiss(detail);
     if (this.run && this.run.action !== "assess") this.finishWorkflowCard(this.run.card, detail);
     this.finishAssessmentCard(detail);
     this.recommendation = null;

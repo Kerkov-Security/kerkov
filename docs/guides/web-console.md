@@ -665,6 +665,21 @@ profile screen is needed.
 
 ## Compliance
 
+In **Conversation**, type **run compliance** or `/assess`. Check the host,
+port and profile on the card, then choose **Start assessment**. **Review
+setup** opens the profile and connection settings. Sending a chat command
+clears any earlier **Automatic fixes** selection. If you turn that option
+on afterwards, review the choice in Compliance before starting. Asking for
+an assessment in chat never approves a tool or applies a fix.
+
+To repeat a scan, type **restart compliance** or `/assess restart`. Pick a
+saved assessment and choose **Restart assessment**. You can also use
+`/assess restart 3f9c2a` with a unique run ID prefix of at least six
+characters. Immediately after a failed assessment card, **try again** or
+**restart assessment** offers that specific run. After another reply those
+phrases go to the assistant as usual.
+Questions such as **Why did compliance fail?** stay in chat.
+
 **Compliance** is under **Workflows** in the sidebar. The welcome screen's
 **Compliance** card opens the same workspace, and host resource profiles
 have a **Make compliant** shortcut. Use the **Host** picker above setup and
