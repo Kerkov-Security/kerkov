@@ -70,6 +70,23 @@ def test_resizing_the_transcript_keeps_the_latest_reply_visible(
     assert stream_gap_below(page) < 2
 
 
+def test_a_draft_growing_as_a_reply_arrives_keeps_the_reply_visible(
+    dashboard: Page,
+) -> None:
+    fill_stream(dashboard)
+    _wait_for_resize(dashboard)
+    # In one task, so the reply's scroll event fires after the transcript shrinks.
+    dashboard.evaluate("""() => {
+      window.testSocket.emit(
+        { type: "assistant.message", payload: { message: "Latest response" } });
+      const input = document.querySelector("#message-input");
+      input.value = "A new line\\n".repeat(10);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }""")
+    _wait_for_resize(dashboard)
+    assert stream_gap_below(dashboard) < 2
+
+
 def test_draft_growth_keeps_a_reader_on_earlier_messages(dashboard: Page) -> None:
     fill_stream(dashboard)
     stream = dashboard.locator("#message-stream")
