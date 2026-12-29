@@ -582,6 +582,24 @@ COMMAND_SPECS: List[CommandSpec] = [
         ),
     ),
     CommandSpec(
+        names=["/assess"],
+        intent=Intent.ASSESS,
+        help=HelpEntry(
+            category="Workflows",
+            summary="Start a guided compliance assessment or restart a saved one.",
+            syntax=["/assess", "/assess restart [run-id]"],
+            details=(
+                "Choose a recorded host, a profile and SSH settings. "
+                "Use /assess restart to pick a saved assessment in this engagement "
+                "or supply its ID (a unique prefix of at least 6 characters works). "
+                "A restart checks the original settings and asks for approvals "
+                "as usual. It never applies fixes. Requires an interactive terminal."
+            ),
+            examples=["/assess", "/assess restart", "/assess restart 3f9c2a"],
+            related=["/asset", "/workflow", "/resume"],
+        ),
+    ),
+    CommandSpec(
         names=["/workflow", "/workflows"],
         intent=Intent.WORKFLOW,
         help=HelpEntry(

@@ -38,7 +38,11 @@ class WorkflowMessage(UserMessage):
 
     async def execute(self, cli: "KerkovCLI") -> None:
         try:
-            args = shlex.split(self.raw_input)[1:]
+            command, *args = shlex.split(self.raw_input)
+            if command.lower() == "/assess":
+                if args and (args[0].lower() != "restart" or len(args) > 2):
+                    raise ValueError("Use /assess or /assess restart [run-id].")
+                args = ["compliance", *(args or ["assess"])]
             if not args or (len(args) == 1 and args[0].lower() == "list"):
                 self._list(cli)
                 return

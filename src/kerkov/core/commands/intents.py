@@ -38,6 +38,7 @@ class Intent(Enum):
     BROWSER = "browser"
     LAB = "lab"
     VULNHUB = "vulnhub"
+    ASSESS = "assess"
     WORKFLOW = "workflow"
     AUTH = "auth"
     LOGOUT = "logout"

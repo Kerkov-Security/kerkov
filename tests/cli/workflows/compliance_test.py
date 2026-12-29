@@ -12,6 +12,8 @@ from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 
 from kerkov.cli.input_manager import InputManager
+from kerkov.cli.input_parser import InputParser
+from kerkov.cli.messages.workflow_message import WorkflowMessage
 from kerkov.cli.workflows import compliance
 from kerkov.cli.workflows.compliance import (
     SetupCancelled,
@@ -23,7 +25,7 @@ from kerkov.cli.workflows.compliance import (
     start_run,
 )
 from kerkov.core.compliance.baselines import builtin_baselines
-from kerkov.core.compliance.workflows import WorkflowRequest, new_record
+from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore, new_record
 from kerkov.core.knowledge_base.models import LedgerEntry, LedgerSection
 from kerkov.core.session.mode_manager import ModeManager
 from kerkov.core.session.modes import ModeType
@@ -295,6 +297,86 @@ def test_runs_are_refused_under_one_shot_auto_approval():
     cli.input_manager.choose.assert_not_awaited()
 
 
+def _assess(cli, line, workspace):
+    message = InputParser.parse_for_message_type(line)
+    assert isinstance(message, WorkflowMessage)
+    with (
+        patch.object(compliance, "get_current_workspace", return_value=workspace),
+        patch.object(compliance, "start_run", new_callable=AsyncMock) as start,
+    ):
+        asyncio.run(message.execute(cli))
+    return start
+
+
+def _save_assessment(workspace, **updates):
+    record = new_record(_create_mock_request("assess"), "Linux")
+    record.update(
+        plan={"profile": "/ws/plan/profile", "files": {"profile_sha256": "abc"}},
+        status="failed",
+    )
+    record.update(updates)
+    WorkflowStore(workspace).save(record)
+    return record
+
+
+def test_assess_shortcut_opens_guided_setup(tmp_path):
+    cli = _create_mock_cli(choices=["1", builtin_baselines()[0]["id"], "0", "yes"])
+    start = _assess(cli, "/ASSESS", tmp_path)
+    request = start.await_args.args[2]
+    assert request.action == "assess" and request.assessment_of is None
+    assert request.scan.host == "192.0.2.1"
+    assert request.remediation is None
+
+
+def test_restart_picker_reuses_only_the_selected_assessment(tmp_path):
+    selected = _save_assessment(tmp_path)
+    _save_assessment(tmp_path, status="running")
+    _save_assessment(tmp_path, plan={})
+    _save_assessment(tmp_path, request=_create_mock_request("preview").model_dump())
+    cli = _create_mock_cli(choices=[selected["id"]])
+    start = _assess(cli, "/assess restart", tmp_path)
+    options = dict(cli.input_manager.choose.await_args.args[1])
+    assert len(options) == 2
+    assert "192.0.2.1:22 · Linux · failed" in options[selected["id"]]
+    assert any("interrupted" in option for option in options.values())
+    assert "/keys/" not in str(options)
+    start.assert_awaited_once_with(cli, COMPLIANCE_WORKFLOW, reassess_request(selected))
+
+
+def test_restart_by_id_skips_setup_but_never_applies_changes(tmp_path):
+    record = _save_assessment(tmp_path, id="a" * 32)
+    cli = _create_mock_cli()
+    start = _assess(cli, "/assess RESTART AAAAAA", tmp_path)
+    cli.input_manager.choose.assert_not_awaited()
+    start.assert_awaited_once_with(cli, COMPLIANCE_WORKFLOW, reassess_request(record))
+    _save_assessment(tmp_path, id="a" * 31 + "b")
+    _assess(cli, "/assess restart aaaaaa", tmp_path).assert_not_awaited()
+    assert "matches several" in cli.console.export_text()
+
+
+def test_restart_handles_missing_snapshot_and_cancel(tmp_path):
+    cli = _create_mock_cli(choices=[None])
+    record = _save_assessment(tmp_path, plan={})
+    for line in ("/assess restart", f"/assess restart {record['id']}", "/assess apply"):
+        _assess(cli, line, tmp_path).assert_not_awaited()
+        assert "/assess" in cli.console.export_text()
+    cli.input_manager.choose.assert_not_awaited()
+    _save_assessment(tmp_path)
+    _assess(cli, "/assess restart", tmp_path).assert_not_awaited()
+    assert "cancelled" in cli.console.export_text()
+
+
+@pytest.mark.parametrize(
+    "line", ["/assess", "/assess restart", "/assess restart aaaaaa"]
+)
+def test_assessment_shortcuts_refuse_one_shot_auto_approval(tmp_path, line):
+    cli = _create_mock_cli()
+    cli.tool_approval_helper.non_interactive_auto_approve = True
+    _assess(cli, line, tmp_path).assert_not_awaited()
+    cli.input_manager.choose.assert_not_awaited()
+    assert "interactive CLI" in cli.console.export_text()
+
+
 def test_wrong_arity_prints_usage_and_missing_provider_stops_early():
     with pytest.raises(ValueError, match="apply <run-id>"):
         _handle(_create_mock_cli(), "apply")
@@ -445,6 +527,27 @@ def test_readiness_failure_is_recorded_without_a_turn(tmp_path):
     text = cli.console.export_text()
     assert "Workflow needs review" in text
     assert "✗ Readiness: Install Docker" in text
+    assert "Start a new assessment" in text and "/assess restart" not in text
+
+
+def test_readiness_failure_after_snapshot_suggests_a_specific_restart(tmp_path):
+    cli = _create_mock_cli()
+
+    async def prepare(run):
+        run.record["plan"] = {
+            "profile": "/ws/profile",
+            "files": {"profile_sha256": "abc"},
+        }
+        raise ValueError("Start Docker")
+
+    with (
+        patch.object(compliance, "get_current_workspace", return_value=tmp_path),
+        patch.object(compliance.ComplianceRun, "prepare", new=prepare),
+    ):
+        asyncio.run(start_run(cli, COMPLIANCE_WORKFLOW, _create_mock_request("assess")))
+    record = WorkflowStore(tmp_path).list()[0]
+    assert f"/assess restart {record['id'][:12]}" in cli.console.export_text()
+    cli.run_workflow_turn.assert_not_awaited()
 
 
 def test_previewed_run_suggests_the_matching_apply(tmp_path):
