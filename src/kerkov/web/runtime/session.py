@@ -775,6 +775,8 @@ class WebKerkovSession:
                 if run is not None:
                     try:
                         await run.finish(active_interrupt)
+                        if run.fell_short:
+                            self.message_queue.hold()
                     finally:
                         self.compliance_run = None
 

@@ -1006,6 +1006,11 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 self._failure_detail = self.record["detail"]
         self.publish()
 
+    @property
+    def fell_short(self) -> bool:
+        """Whether the finished run missed its plan without being interrupted."""
+        return self.record["status"] in {"failed", "blocked", "incomplete"}
+
     async def finish(self, interrupt: InterruptHandle) -> None:
         record = self.record
         before, after = record["before"], record["after"]

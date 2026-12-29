@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -14,6 +14,7 @@ pytest.importorskip("channels")
 pytest.importorskip("daphne")
 
 from kerkov.core.session.approval_mode_manager import ApprovalMode
+from kerkov.core.workflows.compliance import ComplianceRun
 from kerkov.models.basic_models import LLMResponse, ToolCall
 from kerkov.providers.base_provider import ProviderAPIError
 from kerkov.tools.base_tool import ToolResult
@@ -547,6 +548,52 @@ async def test_an_unusable_workflow_reply_holds_the_queue(runtime, content, cut_
         assert console.queued == ["hold me"]
         assert web.message_queue.held
         assert "hold me" not in console.said
+    finally:
+        await console.communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, held", [("failed", True), ("attention", False)])
+async def test_a_compliance_run_that_falls_short_holds_the_queue(runtime, status, held):
+    model = _Model("wait", "The run is over.", "Answered.")
+    console = await _connect(runtime, model)
+    web = console.web
+    run = ComplianceRun.__new__(ComplianceRun)
+    run.request = SimpleNamespace(action="assess", scap_fixes_of=None)
+    run.record = {"status": "running"}
+    run.output = web.output
+    run.publish = MagicMock()
+    run.prepare = AsyncMock()
+    run.plan_message = MagicMock(return_value="plan")
+
+    async def finish(_interrupt):
+        run.record["status"] = status
+
+    run.finish = finish
+    handle = web.handle_user_message
+
+    async def as_run(message, *, message_id=None, **options):
+        if message == "assess":
+            options.update(
+                workflow_id=message_id, workflow_request={"action": "assess"}
+            )
+            message_id = None
+        await handle(message, message_id=message_id, **options)
+
+    try:
+        with (
+            patch.object(web, "handle_user_message", as_run),
+            patch("kerkov.web.runtime.session.build_run", return_value=run),
+        ):
+            await console.send("assess")
+            await _wait(model.waiting)
+            await console.queue("later")
+            model.release.set()
+            await console.until("user.message.complete")
+            await console.settle()
+        assert web.message_queue.held is held
+        assert console.queued == (["later"] if held else [])
+        assert console.said == (["plan"] if held else ["plan", "later"])
     finally:
         await console.communicator.disconnect()
 
