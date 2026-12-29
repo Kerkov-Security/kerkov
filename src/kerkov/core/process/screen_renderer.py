@@ -42,30 +42,41 @@ logger = logging.getLogger(__name__)
 
 
 class _Scrollback(deque):
-    """Bounded scrollback that counts the lines no poll has returned yet."""
+    """Bounded scrollback that counts the lines scrolled in since the last poll.
 
-    def __init__(self, maxlen: int):
+    It keeps the first `rows` of those it drops: they were on the screen at that
+    poll, so only their contents tell whether the poll returned them.
+    """
+
+    def __init__(self, maxlen: int, rows: int):
         super().__init__(maxlen=maxlen)
+        self._rows = rows
+        self._mark_read()
+
+    def _mark_read(self) -> None:
         self.unread = 0
         self.unread_dropped = 0
+        self.first_dropped: list[Any] = []
 
     def append(self, line: Any) -> None:
-        super().append(line)
-        if self.unread < len(self):
-            self.unread += 1
-        else:
+        if self.unread == self.maxlen:
+            if len(self.first_dropped) < self._rows:
+                self.first_dropped.append(self[0])
             self.unread_dropped += 1
+        else:
+            self.unread += 1
+        super().append(line)
 
     def clear(self) -> None:
         super().clear()
-        self.unread = self.unread_dropped = 0
+        self._mark_read()
 
-    def take_unread(self) -> tuple[list[Any], int]:
-        """Return the unread lines and how many more were dropped, marking all read."""
+    def take_unread(self) -> tuple[list[Any], int, list[Any]]:
+        """Return the unread lines, the dropped count and the first lines dropped."""
         lines = [self[i] for i in range(len(self) - self.unread, len(self))]
-        dropped = self.unread_dropped
-        self.unread = self.unread_dropped = 0
-        return lines, dropped
+        taken = lines, self.unread_dropped, self.first_dropped
+        self._mark_read()
+        return taken
 
 
 class _Screen(pyte.HistoryScreen):
@@ -95,7 +106,7 @@ class TerminalScreen:
     ):
         self._cols = cols
         self._screen = _Screen(cols, rows, history=history, ratio=0.5)
-        self._scrollback = _Scrollback(history)
+        self._scrollback = _Scrollback(history, rows)
         self._screen.history = self._screen.history._replace(top=self._scrollback)
         self._screen.on_clear = self._forget_erased_lines
         self._stream = pyte.Stream(self._screen)
@@ -129,13 +140,18 @@ class TerminalScreen:
         note when more lines scrolled past than the scrollback holds.
         """
         with self._lock:
-            unread, dropped = self._scrollback.take_unread()
+            unread, dropped, first_dropped = self._scrollback.take_unread()
             screen = self._screen_lines()
 
             candidate = [_render_row(row, self._cols) for row in unread] + screen
-            # The oldest dropped lines are the previous screen's, already returned.
             overlap = _common_prefix_len(self._last_screen[dropped:], candidate)
-            missed = dropped - len(_trim_trailing_blank(self._last_screen))
+            # A dropped line was returned only if it still read as the last poll
+            # showed it; a program may have overwritten it since.
+            returned = sum(
+                shown == _render_row(row, self._cols)
+                for shown, row in zip(self._last_screen, first_dropped)
+            )
+            missed = dropped - returned
             self._last_screen = screen
 
             emitted = candidate[overlap:]

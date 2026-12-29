@@ -94,6 +94,35 @@ class TerminalScreenTest(unittest.TestCase):
             screen.render_new().splitlines(), [f"new{i}" for i in range(22)]
         )
 
+    def test_render_new_reports_a_dropped_line_that_changed_after_it_was_returned(self):
+        numbered = [f"n{i}" for i in range(24)]
+        lost = "[1 earlier lines exceeded the scrollback]"
+        for name, update, expected in (
+            ("overwritten", "\rfinished", [lost, *numbered]),
+            ("extended", " done", [lost, *numbered]),
+            ("redrawn unchanged", "\rworking", numbered),
+            ("untouched", "", numbered),
+        ):
+            with self.subTest(name):
+                screen = TerminalScreen(cols=80, rows=5, history=20)
+                screen.feed("working")
+                screen.render_new()
+                screen.feed(f"{update}\r\n")
+                screen.feed("".join(f"{line}\r\n" for line in numbered))
+                self.assertEqual(screen.render_new().splitlines(), expected)
+
+    def test_render_new_counts_only_the_dropped_lines_that_changed(self):
+        screen = TerminalScreen(cols=80, rows=5, history=20)
+        screen.feed("one\r\ntwo\r\nthree")
+        screen.render_new()
+        screen.feed("\x1b[1A\rTWO\x1b[1B\r\n")
+        screen.feed("".join(f"n{i}\r\n" for i in range(24)))
+        self.assertEqual(
+            screen.render_new().splitlines(),
+            ["[1 earlier lines exceeded the scrollback]"]
+            + [f"n{i}" for i in range(24)],
+        )
+
     def test_render_new_reports_lines_dropped_after_the_screen_is_cleared(self):
         for name, clear in CLEAR_SEQUENCES.items():
             with self.subTest(name):

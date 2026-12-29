@@ -885,7 +885,9 @@ a simple line count would not be.
 The scrollback counts its own unread lines. Its length cannot serve as a
 position: it stops growing at 5000 lines and returns to zero when a program
 clears it, as `clear` does on Linux. When more than 5000 lines arrive between two
-polls, the oldest are gone and the output starts with a note saying how many.
+polls, the oldest are gone and the output starts with a note saying how many. A
+lost line is left out of that count only if it still read as the previous poll
+showed it, so a progress line that was overwritten and then lost is counted.
 
 Erasing the display drops the lines still on it from the comparison, so text
 printed again after a `clear` is returned again.
