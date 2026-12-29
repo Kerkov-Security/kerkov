@@ -437,6 +437,78 @@ def test_send_now_still_goes_after_an_unusable_reply(reply):
     assert queue.ready and queue.take_next().text == "urgent"
 
 
+@ENDS_TURN
+def test_a_turn_the_iteration_cap_cut_short_holds_what_is_queued(ends_turn):
+    queue = MessageQueue()
+
+    def send():
+        queue.add("/clear", is_command=True)
+        queue.add("follow-up")
+
+    provider = _make_provider([_call("c1"), _say("Unwanted.")])
+    session = _queue_session(
+        provider,
+        queue,
+        ends_turn=ends_turn,
+        tools=[_HookTool(send)],
+        max_iterations=1,
+    )
+
+    _run_loop(session)
+
+    assert provider.complete.await_count == 1
+    assert session.outcome == "stuck"
+    assert [entry.text for entry in queue.entries] == ["/clear", "follow-up"]
+    assert queue.held
+
+
+def test_work_announced_on_the_last_iteration_holds_a_queued_command():
+    queue = MessageQueue()
+    provider = _make_provider([])
+
+    async def complete(**kwargs):
+        queue.add("/clear", is_command=True)
+        return LLMResponse(content="Let me scan the host now.", model="test")
+
+    provider.complete.side_effect = complete
+    session = _queue_session(provider, queue, max_iterations=1)
+    session.continuation = Continuation.AUTO
+    session.check_completion = True
+
+    _run_loop(session)
+
+    assert session.outcome == "stuck"
+    assert queue.held
+
+
+def test_an_answer_on_the_last_iteration_releases_what_is_queued():
+    queue = MessageQueue()
+    provider = _make_provider([])
+
+    async def complete(**kwargs):
+        queue.add("follow-up")
+        return _say("Port 80 is open.")
+
+    provider.complete.side_effect = complete
+    session = _queue_session(provider, queue, max_iterations=1)
+
+    _run_loop(session)
+
+    assert session.outcome == "completed"
+    assert queue.ready
+
+
+def test_send_now_still_goes_after_the_iteration_cap():
+    queue = MessageQueue()
+    provider = _make_provider([_call("c1")])
+    tool = _HookTool(lambda: queue.send_now(queue.add("urgent").id))
+    session = _queue_session(provider, queue, tools=[tool], max_iterations=1)
+
+    _run_loop(session)
+
+    assert queue.ready
+
+
 def test_a_message_during_the_turn_does_not_renew_its_completion_checks():
     queue = MessageQueue()
     checks = []

@@ -387,9 +387,10 @@ queue holds up to 20 messages.
 - **Commands** wait for the run to end and then run one at a time. Messages
   queued after a command wait for it unless you move them to the top. `/help`
   opens immediately.
-- **Stop** puts the queue on hold until you send something. A failed run does the
-  same. While the queue is on hold and nothing is running, commands run
-  immediately, so you can change a setting before you send the rest.
+- **Stop** puts the queue on hold until you send something. A failed run, or one
+  that reaches the iteration limit, does the same. While the queue is on hold and
+  nothing is running, commands run immediately, so you can change a setting
+  before you send the rest.
 - **Compliance runs** finish before queued messages are sent. A run that fails,
   is blocked or ends incomplete puts the queue on hold, as does a project
   preparation or fix import that fails or is denied. **Send now** is unavailable
