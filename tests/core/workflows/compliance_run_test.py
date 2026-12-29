@@ -65,6 +65,7 @@ def _create_mock_front_end(tmp_path):
         closed=False,
         sink=RecordingSink(),
         observer=_RecordingObserver(),
+        notes=[],
     )
     front.context = WorkflowContext(
         config=front.config,
@@ -75,6 +76,7 @@ def _create_mock_front_end(tmp_path):
         closed=lambda: front.closed,
         sink=front.sink,
         observer=front.observer,
+        remember=front.notes.append,
     )
     return front
 
@@ -399,6 +401,42 @@ async def test_execution_disabled_does_not_touch_docker_or_plan_files(tmp_path):
             await run.prepare()
     docker.assert_not_called()
     assert not run.store.root.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retired", ["workspace", "context", "closed"])
+async def test_retired_run_does_not_write_into_another_conversation(tmp_path, retired):
+    front = _create_mock_front_end(tmp_path)
+    run = ComplianceRun(front.context, _create_mock_request(tmp_path, "assess"))
+    if retired == "workspace":
+        front.workspace_path = tmp_path / "another"
+    elif retired == "context":
+        front.context_id = "another"
+    else:
+        front.closed = True
+    await run.finish(EventInterrupt())
+    assert front.notes == []
+
+
+@pytest.mark.asyncio
+async def test_failed_reassessment_does_not_replay_previous_counts(tmp_path):
+    front = _create_mock_front_end(tmp_path)
+    request = _create_mock_request(tmp_path, "assess")
+    run = ComplianceRun(front.context, request)
+    await _prepare(run)
+    await _assess(run)
+    await run.finish(EventInterrupt())
+    assert len(front.notes) == 1 and '"control_outcomes"' in front.notes[0].content
+    request = request.model_copy(update={"assessment_of": run.record["id"]})
+    retry = ComplianceRun(front.context, request)
+    await _prepare(retry)
+    assert retry.record["before"]
+    retry.failed = True
+    retry.record["detail"] = "/private/failure.txt"
+    await retry.finish(EventInterrupt())
+    note = front.notes[-1]
+    assert '"control_outcomes"' not in note.content and "/private" not in note.content
+    assert "No new verified assessment" in note.content
 
 
 @pytest.mark.asyncio
@@ -740,11 +778,32 @@ async def test_storage_failure_keeps_tool_result_and_retries_final_record(tmp_pa
         ).approved
         await run.finish(EventInterrupt())
         assert run.projection()["persistence_error"]
+        assert '"saved": false' in front.notes[0].content
+        assert run.record["id"][:12] not in front.notes[0].content
     await run.finish(EventInterrupt())
+    assert len(front.notes) == 1
     saved = run.store.load(run.record["id"])
     assert saved["before"] == run.record["before"]
     assert saved["status"] == "blocked"
     assert "persistence_error" not in saved
+
+
+@pytest.mark.asyncio
+async def test_failed_conversation_write_preserves_run_and_warns(tmp_path):
+    from dataclasses import replace
+
+    def fail(_message):
+        raise OSError("disk full")
+
+    front = _create_mock_front_end(tmp_path)
+    run = ComplianceRun(
+        replace(front.context, remember=fail), _create_mock_request(tmp_path, "assess")
+    )
+    await _prepare(run)
+    await _assess(run, "passed")
+    await run.finish(EventInterrupt())
+    assert run.store.load(run.record["id"])["status"] == "passed"
+    assert "could not be saved to conversation" in front.sink.warnings[-1]
 
 
 @pytest.mark.asyncio

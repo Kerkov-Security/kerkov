@@ -99,6 +99,7 @@ def build_run(
         observer=WebWorkflowObserver(
             session.bus, session.inventory.context_id, message_id
         ),
+        remember=session._append_message,
     )
     return ComplianceRun(context, WorkflowRequest.model_validate(request))
 

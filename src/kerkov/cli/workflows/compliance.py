@@ -304,6 +304,7 @@ def build_context(cli: "KerkovCLI") -> WorkflowContext:
         closed=lambda: False,
         sink=cli.output_sink,
         observer=TerminalObserver(cli.output_sink),
+        remember=cli._append_message_to_conversation,
     )
 
 

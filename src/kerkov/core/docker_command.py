@@ -104,18 +104,27 @@ def command_failure(prefix: str, result: CommandResult) -> str:
     return f"{prefix}: {detail}" if detail else prefix
 
 
+def docker_failure_kind(result: CommandResult) -> str:
+    """Classify a failed Docker check without passing on its diagnostic output."""
+    if result.error and result.exit_code is None and not result.timed_out:
+        return "docker_cli"
+    detail = f"{result.stderr}\n{result.stdout}".lower()
+    if "permission denied" in detail or "access is denied" in detail:
+        return "docker_permission"
+    return "docker_timeout" if result.timed_out else "docker_daemon"
+
+
 def docker_preflight_failure(result: CommandResult, *, action: str) -> str:
     """Explain a failed `docker info`, naming the action the caller wanted."""
-
-    if result.error and result.exit_code is None and not result.timed_out:
+    kind = docker_failure_kind(result)
+    if kind == "docker_cli":
         return command_failure(
             "Could not run the Docker CLI. Install Docker and ensure `docker` "
             f"is on PATH before {action}",
             result,
         )
 
-    detail = f"{result.stderr}\n{result.stdout}".lower()
-    if "permission denied" in detail or "access is denied" in detail:
+    if kind == "docker_permission":
         return command_failure(
             "Docker is installed, but this user cannot access the daemon. "
             f"Fix the Docker socket or group permissions before {action}",

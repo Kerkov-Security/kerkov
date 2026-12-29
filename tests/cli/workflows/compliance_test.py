@@ -109,6 +109,7 @@ def _create_mock_cli(choices=(), texts=None, rows=None, ledger=True):
         output_sink=RecordingSink(),
         run_workflow_turn=AsyncMock(),
         _hold_queued_messages=MagicMock(),
+        _append_message_to_conversation=MagicMock(),
     )
     cli.asked = asked
     return cli
@@ -442,6 +443,9 @@ def test_readiness_failure_is_recorded_without_a_turn(tmp_path):
     asyncio.run(scenario())
     cli.run_workflow_turn.assert_not_awaited()
     cli._hold_queued_messages.assert_called_once_with()
+    note = cli._append_message_to_conversation.call_args.args[0]
+    assert note.context_only and "192.0.2.1" in note.content
+    assert "Preparation stopped" in note.content and "/keys/" not in note.content
     text = cli.console.export_text()
     assert "Workflow needs review" in text
     assert "✗ Readiness: Install Docker" in text
