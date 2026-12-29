@@ -108,7 +108,10 @@ The run is the turn's `ApprovalStrategy`. It refuses calls outside the plan, the
 delegates the rest to the front end's own approval path (`context.approval()`),
 so workflow gating narrows what may run without bypassing the operator's
 approval mode. Execution denial, changed plan files or asset identity, and a
-failed record write block the run.
+failed record write block the run. If a file or the asset changes while
+approval is pending, the saved result and follow-up context identify a plan
+change. They report an approval denial separately. Reading evidence after a
+block preserves the reason execution stopped.
 
 ## Front ends
 

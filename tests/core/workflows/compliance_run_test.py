@@ -333,6 +333,8 @@ async def test_changed_plan_files_fail_before_execution(tmp_path):
     ).approved
     assert front.approval_strategy.approve.await_count == 0
     await run.finish(EventInterrupt())
+    assert "changed" in run.record["detail"]
+    assert "plan changed" in front.notes[-1].content
 
 
 @pytest.mark.asyncio
@@ -481,11 +483,19 @@ async def test_approval_wait_rechecks_asset_before_execution(tmp_path):
         return ToolApprovalResult(approved=True)
 
     front.approval_strategy.approve.side_effect = approve
-    assert not (
-        await run.approve(SimpleNamespace(name="compliance_scan"), run.scan)
-    ).approved
+    decision = await run.approve(SimpleNamespace(name="compliance_scan"), run.scan)
+    assert not decision.approved
+    assert "changed while awaiting approval" in decision.user_message
+    assert run.projection()["detail"] == decision.user_message
+    assert run.pending is None
+    # A later read of the evidence must not replace the reason the run stopped.
+    assert (await run.approve(SimpleNamespace(name="recall"), {})).approved
     await run.finish(EventInterrupt())
     assert run.record["status"] == "blocked"
+    saved = WorkflowStore(tmp_path).load(run.record["id"])
+    assert saved["detail"] == decision.user_message
+    assert "plan changed" in front.notes[-1].content
+    assert "approval denied" not in front.notes[-1].content.lower()
 
 
 @pytest.mark.asyncio
@@ -724,7 +734,9 @@ async def test_operator_execution_denial_blocks_remediation(tmp_path, tool_name)
     await _prepare(run)
     if tool_name == "ansible":
         await _assess(run)
-    front.approval_strategy.approve.return_value = ToolApprovalResult(approved=False)
+    front.approval_strategy.approve.return_value = ToolApprovalResult(
+        approved=False, user_message="private reason"
+    )
     params = run.scan if tool_name == "compliance_scan" else run.remediation
     assert not (await run.approve(SimpleNamespace(name=tool_name), params)).approved
     assert run.blocked
@@ -733,6 +745,9 @@ async def test_operator_execution_denial_blocks_remediation(tmp_path, tool_name)
     ).approved
     await run.finish(EventInterrupt())
     assert run.record["status"] == "blocked"
+    assert "Tool approval denied" in run.record["detail"]
+    assert "approval denied" in front.notes[-1].content
+    assert "private reason" not in front.notes[-1].content
 
 
 @pytest.mark.asyncio

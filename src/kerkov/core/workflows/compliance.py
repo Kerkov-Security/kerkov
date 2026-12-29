@@ -936,19 +936,25 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             else:
                 reason = "Plan files or asset identity changed. Review settings and preview again before making changes."
             self.blocked = True
-            self.record.update(detail=reason, stage="blocked")
+            self.record.update(
+                detail=reason, stage="blocked", block_reason="plan_changed"
+            )
             self.publish()
             await self.flush()
         if reason:
             return ToolApprovalResult(approved=False, user_message=reason)
-        self.record["detail"] = (
-            f"Waiting for {tool.name} under the current approval mode."
-        )
+        # A later evidence read still needs approval, but must not replace the
+        # execution blocker that finish() will publish and save.
+        if not self.blocked:
+            self.record["detail"] = (
+                f"Waiting for {tool.name} under the current approval mode."
+            )
         self.publish()
         await self.flush()
         if execution and self._persistence_failed:
             return ToolApprovalResult(approved=False, user_message=PERSISTENCE_FAILURE)
         result = await self.context.approval().approve(tool, params)
+        changed_detail = None
         if result.approved and execution:
             try:
                 await self._check_asset()
@@ -957,15 +963,18 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     params.get("profile") if tool.name == "compliance_scan" else None,
                 )
             except (OSError, ValueError):
+                changed_detail = "The selected asset or reviewed files changed while awaiting approval. Start a new assessment."
                 result = ToolApprovalResult(
                     approved=False,
-                    user_message="The selected asset or reviewed files changed while awaiting approval. Start a new assessment.",
+                    user_message=changed_detail,
                 )
         if not result.approved and execution:
             self.blocked = True
             self.record.update(
                 stage="blocked",
-                detail="Tool approval denied. Review evidence before starting further changes.",
+                block_reason="plan_changed" if changed_detail else "approval_denied",
+                detail=changed_detail
+                or "Tool approval denied. Review evidence before starting further changes.",
             )
         elif tool.name == "ansible" and params.get("action", "run") == "run":
             self.remediation_attempted = True

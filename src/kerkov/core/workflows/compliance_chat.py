@@ -64,6 +64,15 @@ def compliance_note(record: dict[str, Any]) -> Message:
         data["readiness"] = blocker + " This check precedes target SSH."
     elif any(item.get("status") == "blocked" for item in record.get("readiness", [])):
         data["readiness"] = "Preparation stopped before the assessment ran."
+    if record["status"] == "blocked":
+        if record.get("block_reason") == "plan_changed":
+            data["blocked"] = (
+                "The selected asset or reviewed plan changed. Review the setup before restarting."
+            )
+        elif record.get("block_reason") == "approval_denied":
+            data["blocked"] = (
+                "Tool approval denied. Do not retry without a new operator request."
+            )
     counts = _counts(record)
     if counts:
         data["control_outcomes"] = counts
