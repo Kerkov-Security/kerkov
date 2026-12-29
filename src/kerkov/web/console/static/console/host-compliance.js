@@ -18,6 +18,8 @@ class HostCompliance {
     this.workflowId = null;
     this.workflowError = null;
     this.readiness = { blockers: [], mode_notice: null };
+    this.dockerRequest = null;
+    this.dockerFeedback = null;
     this.accessRequest = null;
     this.accessRefreshAgain = false;
     this.accessTimer = null;
@@ -219,6 +221,8 @@ class HostCompliance {
   }
 
   reset() {
+    clearTimeout(this.dockerRequest?.timer);
+    this.dockerRequest = this.dockerFeedback = null;
     if (this.run && this.run.action !== "assess") this.finishWorkflowCard(this.run.card, "Engagement changed.");
     this.finishAssessmentCard("Assessment setup ended when the engagement changed.");
     this.previewCards.clear();
@@ -790,6 +794,7 @@ class HostCompliance {
     for (const button of document.querySelectorAll("#message-stream [data-compliance-write]")) {
       button.disabled = !writable || !!this.readiness.blockers.length;
     }
+    this.syncDockerChecks();
     this.updateSettingsStatus();
     this.updateFixActions();
   }
@@ -1063,6 +1068,69 @@ class HostCompliance {
       ["failed", "blocked", "interrupted", "incomplete"].includes(record.status);
   }
 
+  offerDockerCheck(record, status) {
+    if (!this.canRestartAssessment(record) || record.request.scan.openscap || record.status !== "failed") return;
+    let issue = record.readiness_blocker;
+    // Assessments saved before blocker codes used these controller diagnostics.
+    if (!issue) {
+      if (record.detail?.startsWith("Docker is installed, but its daemon is not running or is unreachable.")) issue = "docker_daemon";
+      else if (record.detail?.startsWith("Docker is installed, but this user cannot access the daemon.")) issue = "docker_permission";
+      else if (record.detail?.startsWith("Install Docker and put its CLI on the controller PATH") ||
+               record.detail?.startsWith("Could not run the Docker CLI.")) issue = "docker_cli";
+    }
+    const guidance = {
+      docker_daemon: "Start Docker Desktop or the Docker service. In WSL, check that Docker Desktop integration is enabled for this distribution.",
+      docker_timeout: "Docker took too long to respond. Wait for Docker to finish starting.",
+      docker_permission: "The controller user cannot access Docker. Check Docker permissions in the terminal running Kerkov.",
+      docker_cli: "The controller could not run Docker. Check that the Docker CLI is installed and on PATH.",
+    }[issue];
+    if (typeof guidance !== "string") return;
+    const context = this.inventory.contextId;
+    const button = this.node("button", "inventory-link", "Check Docker");
+    button.type = "button";
+    button.dataset.dockerCheck = record.id;
+    button.title = "Check Docker on the controller without connecting to the host.";
+    button.addEventListener("click", () => {
+      if (context === this.inventory.contextId) this.checkDocker(record.id);
+    });
+    const feedback = this.node("span", "", "");
+    feedback.dataset.dockerResult = record.id;
+    feedback.setAttribute("role", "status");
+    status.replaceChildren(`Assessment stopped before SSH. ${guidance} `, button, " ", feedback);
+    this.syncDockerChecks();
+  }
+
+  syncDockerChecks() {
+    const blocked = !!this.dockerRequest || !this.inventory.canWrite() || !!this.readiness.blockers.length;
+    for (const button of document.querySelectorAll("[data-docker-check]")) button.disabled = blocked;
+    for (const result of document.querySelectorAll("[data-docker-result]")) {
+      const text = this.dockerFeedback?.run === result.dataset.dockerResult ? this.dockerFeedback.text : "";
+      if (result.textContent !== text) result.textContent = text;
+    }
+  }
+
+  checkDocker(run) {
+    if (this.dockerRequest || !this.inventory.canWrite() || this.readiness.blockers.length) return;
+    const id = this.inventory.requestId();
+    const sent = this.inventory.send({
+      type: "compliance.docker.check", context_id: this.inventory.contextId, request_id: id, run_id: run,
+    });
+    if (sent) {
+      const timer = setTimeout(() => this.finishDockerCheck("Check timed out. Try again."), 15000);
+      this.dockerRequest = { id, run, timer };
+    }
+    this.dockerFeedback = { run, text: sent ? "Checking Docker…" : "Connection lost. Reconnect and try again." };
+    this.syncDockerChecks();
+  }
+
+  finishDockerCheck(text) {
+    if (!this.dockerRequest) return;
+    clearTimeout(this.dockerRequest.timer);
+    this.dockerFeedback = { run: this.dockerRequest.run, text };
+    this.dockerRequest = null;
+    this.syncDockerChecks();
+  }
+
   restartAssessment(record, status) {
     if (!this.canRestartAssessment(record) || !this.inventory.canWrite() || this.readiness.blockers.length) return;
     if (this.assessmentCard || this.pendingAssessment || this.workflowId) {
@@ -1111,6 +1179,7 @@ class HostCompliance {
       card.controls.append(edit);
     }
     if (card.action === "assess" && this.canRestartAssessment(record)) {
+      this.offerDockerCheck(record, card.status);
       const restart = this.cardButton(card, "Restart assessment", () => this.restartAssessment(record, card.status), true);
       if (!card.controls.childElementCount) restart.classList.add("inventory-primary");
       restart.title = "Scan the same host and saved profile again without applying fixes.";
@@ -1730,6 +1799,7 @@ class HostCompliance {
     this.text("compliance-result-detail", detail);
     const notice = this.el("compliance-outcome-notice");
     notice.textContent = record?.detail || "";
+    if (record) this.offerDockerCheck(record, notice);
     notice.hidden = !record || (!record.remediation?.role_warnings && ["attention", "passed", "verified"].includes(record.status));
     if (this.offerAnsibleLog(record) && record.status !== "running") {
       const log = this.node("button", "inventory-link", "View Ansible log");
@@ -1772,6 +1842,15 @@ class HostCompliance {
   }
 
   handleEvent(type, payload) {
+    if (type === "compliance.docker.check") {
+      if (this.dockerRequest && payload.context_id === this.inventory.contextId &&
+          payload.request_id === this.dockerRequest.id && payload.run_id === this.dockerRequest.run) {
+        this.finishDockerCheck(payload.docker_available === true
+          ? "Docker is ready. Choose Restart assessment to try again."
+          : payload.detail || "Docker is unavailable. Check the controller and try again.");
+      }
+      return;
+    }
     if (["mode.changed", "approval.cancelled", "error", "provider.error"].includes(type) ||
         (type === "approval.resolved" && payload.decision === "deny") ||
         (type === "tool.result" && payload.success === false) ||
@@ -2428,6 +2507,7 @@ class HostCompliance {
   }
 
   disconnected() {
+    this.finishDockerCheck("Connection lost. Reconnect to check Docker.");
     this.fixes.reset();
     const detail = "Connection lost. Resume the engagement to review saved results.";
     if (this.run && this.run.action !== "assess") this.finishWorkflowCard(this.run.card, detail);

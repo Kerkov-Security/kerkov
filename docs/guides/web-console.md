@@ -863,6 +863,14 @@ For host-published SSH ports on a local Docker daemon, keep the asset as
 retaining that address and port for host-key verification and recorded identity.
 This works with both native Linux Docker and Docker Desktop under WSL.
 
+If Docker blocks an assessment, the conversation card and the saved result
+show what to check on the controller. Start Docker Desktop or the local
+service as needed. In WSL, confirm integration for the distribution running
+Kerkov. Choose **Check Docker** to test the connection. It runs a read-only
+`docker info` check with a ten-second timeout. It leaves the host and settings
+alone. When Docker is ready, choose **Restart assessment** to run the checks
+again with the saved profile and normal approvals.
+
 If an assessment cannot connect, choose **Review SSH settings** in the
 conversation to check the selected host's connection before starting a new run.
 This button opens the relevant field without retrying. The Cinc scanner runs

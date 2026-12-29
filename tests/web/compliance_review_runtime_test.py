@@ -10,6 +10,7 @@ import pytest
 
 from kerkov.core.compliance.review import ReviewEvidence, export_report
 from kerkov.core.compliance.workflows import WorkflowStore
+from kerkov.core.docker_command import CommandResult, SubprocessCommandRunner
 from kerkov.web.console.consumers import ConsoleConsumer
 from kerkov.web.runtime.compliance import read_compliance_details
 from kerkov.web.runtime.events import WebEventBus
@@ -190,6 +191,70 @@ async def test_ansible_can_be_rechecked_without_reading_a_datastream(tmp_path):
     assert event["type"] == "compliance.ansible.check"
     assert event["payload"]["request_id"] == request["request_id"]
     assert event["payload"]["ansible_available"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("result", "detail"),
+    [
+        (CommandResult(0, stdout="private-version"), None),
+        (CommandResult(1, stderr="private-diagnostic"), "still unavailable"),
+        (CommandResult(None, timed_out=True), "10 seconds"),
+        (CommandResult(None, error="private-diagnostic"), "CLI"),
+    ],
+)
+async def test_docker_recheck_runs_only_the_bounded_controller_check(
+    tmp_path, result, detail
+):
+    session, request = _create_mock_session(tmp_path)
+    session.config = SimpleNamespace(execution_enabled=True)
+    consumer = ConsoleConsumer()
+    consumer.session = session
+    consumer.bus = session.bus
+    consumer._compliance_review_task = None
+    consumer._pending_compliance_reviews = {}
+    consumer._review_evidence = ReviewEvidence()
+    before = WorkflowStore(tmp_path).list()
+    with (
+        patch("kerkov.core.workflows.compliance.sys.platform", "linux"),
+        patch.object(SubprocessCommandRunner, "run", return_value=result) as run,
+    ):
+        await consumer.receive_json(
+            {**request, "type": "compliance.docker.check", "command": "ignored"}
+        )
+        await consumer._compliance_review_task
+    run.assert_awaited_once_with(
+        ["docker", "info", "--format", "{{.ServerVersion}}"], timeout_seconds=10
+    )
+    (event,) = session.bus.drain_nowait()
+    assert event["type"] == "compliance.docker.check"
+    payload = event["payload"]
+    assert "private-" not in str(payload)
+    assert all(
+        payload[key] == request[key] for key in ("request_id", "context_id", "run_id")
+    )
+    if detail:
+        assert detail in payload["detail"] and not payload.get("docker_available")
+    else:
+        assert payload["docker_available"] is True
+    assert WorkflowStore(tmp_path).list() == before
+
+
+@pytest.mark.asyncio
+async def test_docker_recheck_rejects_disabled_execution_and_stale_context(tmp_path):
+    session, request = _create_mock_session(tmp_path)
+    session.config = SimpleNamespace(execution_enabled=False)
+    request["type"] = "compliance.docker.check"
+    with patch.object(SubprocessCommandRunner, "run") as run:
+        await read_compliance_details(session, request)
+        (event,) = session.bus.drain_nowait()
+        assert "EXECUTION_ENABLED" in event["payload"]["detail"]
+        session.config.execution_enabled = True
+        await read_compliance_details(session, {**request, "context_id": "stale"})
+        session._closed = True
+        await read_compliance_details(session, request)
+        run.assert_not_called()
+        assert session.bus.drain_nowait() == []
 
 
 @pytest.mark.asyncio

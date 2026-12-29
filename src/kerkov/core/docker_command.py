@@ -44,6 +44,12 @@ class CommandRunner(Protocol):
 class SubprocessCommandRunner:
     """Run bounded local commands without inheriting managed credentials."""
 
+    async def docker_info(self) -> CommandResult:
+        """Check controller access to the daemon without starting a container."""
+        return await self.run(
+            ["docker", "info", "--format", "{{.ServerVersion}}"], timeout_seconds=10
+        )
+
     async def run(
         self,
         args: Sequence[str],
