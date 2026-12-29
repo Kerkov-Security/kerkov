@@ -847,6 +847,9 @@ failed and errored counts. OpenSCAP lists not-applicable and unselected rules
 separately. Failed checks appear first with readable names and a single **Result**
 column for assessment-only runs. Select a check for its full ID and saved evidence.
 Preview/apply workflows retain their before/after comparison.
+If an assessment stops before it records any results, the empty checks table
+and filters stay hidden. Open **Run details** to review the recorded reason
+and readiness checks.
 Select the passed, failed, or error count to filter loaded checks by that outcome.
 **Clear check filters** restores the full list. Search, filter, or page through
 the verified evidence. **Outside profile** shows OpenSCAP rules the selected
