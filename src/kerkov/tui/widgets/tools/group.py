@@ -12,6 +12,7 @@ from textual.widgets import Static
 
 from kerkov.tui.runtime.grouping import block_label, is_blank_reply
 from kerkov.tui.runtime.store import Row, ToolRow
+from kerkov.tui.widgets.tools.registry import ToolWidget
 
 RowWidgetBuilder = Callable[[Row], Widget]
 
@@ -90,12 +91,18 @@ class ToolGroup(Vertical):
     }
     """
 
-    def __init__(self, rows: Sequence[Row], build: RowWidgetBuilder) -> None:
+    def __init__(
+        self,
+        rows: Sequence[Row],
+        build: RowWidgetBuilder,
+        on_toggle: Callable[["ToolGroup"], None],
+    ) -> None:
         super().__init__(classes="tool-group")
         self.rows = tuple(rows)
         self.expanded = False
         self.header = ToolGroupHeader(self)
         self._build = build
+        self._on_toggle = on_toggle
         self._members = Vertical(classes="tool-group-rows")
         self._widgets: dict[int, Widget] = {}
 
@@ -113,14 +120,35 @@ class ToolGroup(Vertical):
     def widget_for_row(self, row_id: int) -> Optional[Widget]:
         return self._widgets.get(row_id)
 
-    def set_rows(self, rows: Sequence[Row], *, expanded: bool) -> None:
+    @property
+    def open_calls(self) -> set[int]:
+        """The calls the operator has expanded inside the group."""
+        return {
+            row_id
+            for row_id, widget in self._widgets.items()
+            if isinstance(widget, ToolWidget) and widget.expanded
+        }
+
+    def merge(self, rows: Sequence[Row], others: Sequence["ToolGroup"]) -> None:
+        """Stand for `rows`, keeping open what is open in `others`."""
         self.rows = tuple(rows)
-        self.expanded = expanded
+        self.expanded = self.expanded or any(other.expanded for other in others)
         self._refresh_group()
+        for row_id in (row_id for other in others for row_id in other.open_calls):
+            widget = self._widgets.get(row_id)
+            if isinstance(widget, ToolWidget):
+                # Not mounted yet, so it first renders expanded.
+                widget.expanded = True
 
     def toggle(self) -> None:
         self.expanded = not self.expanded
         self._refresh_group()
+        self._on_toggle(self)
+
+    def call_when_mounted(self, callback: Callable[[], object]) -> None:
+        """Run `callback` once the rows just added have mounted."""
+        # Mounting queues its own wait on the parent, ahead of this.
+        self._members.call_next(callback)
 
     def _refresh_group(self) -> None:
         self.set_class(self.expanded, "expanded")

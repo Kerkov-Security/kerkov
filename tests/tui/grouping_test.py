@@ -214,6 +214,42 @@ class LiveFoldingTest(unittest.TestCase):
 
         _run(_TranscriptApp(store), body)
 
+    def test_a_merge_leaves_the_open_and_focused_calls_as_they_were(self):
+        store = TranscriptStore()
+        turn = _Turn(store)
+
+        async def body(app: _TranscriptApp, pilot: Pilot[None]) -> None:
+            transcript = app.query_one(Transcript)
+            turn.sink.start_turn()
+            calls = [turn.call("1"), turn.call("2")]
+            await pilot.pause()
+            transcript.widget_for_row(calls[1]).focus()
+            await pilot.pause()
+            calls += [turn.call(str(n)) for n in range(3, 8)]
+            await pilot.pause()
+            self.assertEqual(_labels(transcript), ["Ran 1 command", "Ran 2 commands"])
+            for row_id in (calls[0], calls[2]):
+                transcript.group_for_row(row_id).toggle()
+                await pilot.pause()
+                transcript.widget_for_row(row_id).focus()
+                await pilot.press("enter")
+            focused = transcript.widget_for_row(calls[2])
+            turn.stream("Port 80 is open.")
+            await pilot.pause()
+            self.assertEqual(_labels(transcript), ["Ran 7 commands"])
+            # `o` and `c` act on the focused call's row.
+            self.assertIs(app.focused, focused)
+            self.assertIs(transcript.widget_for_row(calls[2]), focused)
+            shown = [transcript.widget_for_row(row_id) for row_id in calls]
+            self.assertEqual(
+                [index for index, widget in enumerate(shown) if widget.expanded], [0, 2]
+            )
+            self.assertTrue(shown[0].has_class("expanded"))
+            tops = [widget.virtual_region.y for widget in shown]
+            self.assertEqual(tops, sorted(tops))
+
+        _run(_TranscriptApp(store), body)
+
     def test_text_that_arrives_for_a_folded_blank_reply_splits_the_group(self):
         store = TranscriptStore()
         turn = _Turn(store)
@@ -303,6 +339,69 @@ class GroupKeysTest(unittest.TestCase):
 
 
 class ScrollTest(unittest.TestCase):
+    def test_opening_a_group_keeps_its_header_and_first_call_in_view(self):
+        store = TranscriptStore()
+        turn = _Turn(store)
+        for n in range(20):
+            store.add_user(f"earlier {n}")
+        first, *_ = [turn.call(str(n), output="") for n in range(4)]
+        for n in range(26):
+            store.add_notice(f"answer {n}", level="warning")
+
+        async def body(app: _TranscriptApp, pilot: Pilot[None]) -> None:
+            transcript = app.query_one(Transcript)
+            await _settle_scroll(transcript, pilot)
+            self.assertTrue(transcript.is_following)
+            (group,) = _groups(transcript)
+            top = group.header.region.y
+            self.assertGreaterEqual(top, 0)
+            await pilot.click(group.header)
+            await _settle_scroll(transcript, pilot)
+            await _settle_scroll(transcript, pilot)
+            self.assertEqual(group.header.region.y, top)
+            shown = transcript.widget_for_row(first)
+            self.assertTrue(transcript.region.contains_region(shown.region))
+            self.assertFalse(transcript.is_following)
+            # Closing it brings the end back into view, which follows again.
+            await pilot.click(group.header)
+            await _settle_scroll(transcript, pilot)
+            await _settle_scroll(transcript, pilot)
+            for n in range(5):
+                store.add_notice(f"later {n}", level="warning")
+            await _settle_scroll(transcript, pilot)
+            self.assertTrue(transcript.is_following)
+
+        _run(_TranscriptApp(store), body)
+
+    def test_opening_the_last_group_scrolls_its_calls_into_view(self):
+        for calls, following in ((3, True), (12, False)):
+            with self.subTest(calls=calls):
+                store = TranscriptStore()
+                turn = _Turn(store)
+                for n in range(40):
+                    store.add_user(f"earlier {n}")
+                first, *_ = [turn.call(str(n)) for n in range(calls)]
+
+                async def body(app: _TranscriptApp, pilot: Pilot[None]) -> None:
+                    transcript = app.query_one(Transcript)
+                    await _settle_scroll(transcript, pilot)
+                    (group,) = _groups(transcript)
+                    await pilot.click(group.header)
+                    await _settle_scroll(transcript, pilot)
+                    await _settle_scroll(transcript, pilot)
+                    shown = transcript.widget_for_row(first)
+                    for widget in (group.header, shown):
+                        self.assertTrue(
+                            transcript.region.contains_region(widget.region)
+                        )
+                    self.assertEqual(transcript.is_following, following)
+                    for n in range(3):
+                        store.add_notice(f"later {n}", level="warning")
+                    await _settle_scroll(transcript, pilot)
+                    self.assertEqual(transcript.is_following, following)
+
+                _run(_TranscriptApp(store), body)
+
     def test_a_fold_keeps_a_readers_place_and_follows_for_everyone_else(self):
         for reading in (True, False):
             with self.subTest(reading=reading):

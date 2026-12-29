@@ -6,6 +6,7 @@ import re
 from typing import Iterable, Optional
 
 from kerkov.core.saved_tool_calls import SavedStatus, read_saved_result
+from kerkov.core.tool_output import formatted_tool_name
 from kerkov.models.basic_models import Message
 from kerkov.providers.replay import replay_tool_calls
 from kerkov.tui.runtime.console import markup_text
@@ -102,7 +103,8 @@ def rows_from_history(store: TranscriptStore, messages: Iterable[Message]) -> li
         elif message.role == "tool":
             result_row = pending.pop(message.call_id or "", None)
             if result_row is None:
-                result_row = ToolRow(store.next_id(), name="tool")
+                name = formatted_tool_name(message.content) or "tool"
+                result_row = ToolRow(store.next_id(), name=name)
                 rows.append(result_row)
             _apply_result(result_row, message.content)
     for row in rows:

@@ -7,6 +7,7 @@ from kerkov.core.conversation_engine import format_tool_result
 from kerkov.models.basic_models import Message
 from kerkov.providers.replay import restore_missing_tool_results
 from kerkov.tools.base_tool import ToolResult
+from kerkov.tui.runtime.grouping import plan_blocks
 from kerkov.tui.runtime.history import rows_from_history
 from kerkov.tui.runtime.store import (
     RULE_DENIAL_LABEL,
@@ -123,8 +124,15 @@ class RowsFromHistoryTest(unittest.TestCase):
         )
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0].state, ToolState.UNKNOWN)
-        self.assertEqual(rows[1].name, "tool")
+        self.assertEqual(rows[1].name, "read")
         self.assertEqual(rows[1].output, "other")
+
+    def test_a_result_without_replay_blocks_keeps_its_tools_rules(self):
+        saved = ToolResult(success=True, output="", metadata={"agent_ids": ["a1"]})
+        rows = _rows([_assistant("Delegating."), _result("c1", "delegate", saved)])
+        delegate = rows[1]
+        self.assertEqual((delegate.name, delegate.metadata), ("delegate", {}))
+        self.assertEqual([block.folded for block in plan_blocks(rows)], [False, False])
 
     def test_denied_and_interrupted_notices(self):
         rows = _rows(

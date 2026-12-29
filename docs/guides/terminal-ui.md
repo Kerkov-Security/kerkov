@@ -178,8 +178,9 @@ finishes later starts a new turn, which delivers every waiting report.
 
 On a focused tool row, `enter` expands it, `o` opens its full output and `c`
 copies it. On a folded group, `enter` or a click shows its calls, each of which
-expands by itself; `o` and `c` act on its latest call. A call you have focused or
-expanded stays open until you leave it. Typing `/` in the prompt opens command completion. Use `tab` to
+expands by itself; `o` and `c` act on its latest call. Opening a group keeps its
+first row in view, so you may stop following new output until you press `end`. A
+call you have focused or expanded stays open until you leave it. Typing `/` in the prompt opens command completion. Use `tab` to
 complete, `↑`/`↓` to move and `esc` to close. Complete names and aliases ignore
 case, so `/Resume` and `/resume` both submit on the first `enter`. A space,
 newline or pasted tab after the command name closes suggestions so `enter`

@@ -72,6 +72,8 @@ class SessionView(Horizontal):
 
     def on_mount(self) -> None:
         self.watch(self.transcript, "scroll_y", self._update_jump_hint)
+        # A tool group that opens or closes can move the end without scrolling.
+        self.watch(self.transcript, "virtual_size", self.on_resize)
         self._unsubscribe = self._store.subscribe(self._on_store_event)
         self._sync_approval()
 

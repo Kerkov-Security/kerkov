@@ -13,6 +13,7 @@ from textual.selection import Selection
 from textual.widgets import ContentSwitcher
 
 from kerkov.core.session.modes import ModeType
+from kerkov.tools.base_tool import ToolResult
 from kerkov.tui.app import HIDE_CURSOR, SIDEBAR_SETTING, KerkovTui
 from kerkov.tui.dialogs.confirm import ConfirmDialog
 from kerkov.tui.dialogs.help import HelpDialog, help_table
@@ -20,12 +21,14 @@ from kerkov.tui.dialogs.leader import LeaderDialog, leader_hint
 from kerkov.tui.features.prompt_status import PromptStatusLine
 from kerkov.tui.features.status import HomeStatusLine
 from kerkov.tui.keymap import CommandRegistry, LeaderMap, builtin_commands
+from kerkov.tui.runtime.output import TuiOutputSink
 from kerkov.tui.runtime.summary import EngagementSummary
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import mode_accent
 from kerkov.tui.views.home import Briefing
 from kerkov.tui.views.session import JumpToLatest
 from kerkov.tui.widgets.prompt import PromptBox
+from kerkov.tui.widgets.tools.group import ToolGroupHeader
 
 
 def _create_mock_app(**kwargs: Any) -> KerkovTui:
@@ -140,6 +143,36 @@ class JumpToLatestTest(unittest.TestCase):
             self.assertGreater(transcript.max_scroll_y, 0)
             self.assertTrue(transcript.is_following)
             self.assertFalse(hint.display)
+
+        _run(_create_mock_app(), body, size=(90, 22))
+
+    def test_opening_a_group_that_hides_the_end_offers_the_way_back(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.show_view("session")
+            sink = TuiOutputSink(app.store)
+            for index in range(6):
+                sink.tool_start("exec", {"command": str(index)})
+                sink.tool_succeeded("exec", ToolResult(success=True, output="up"))
+            for index in range(8):
+                app.store.add_notice(f"line {index}", level="warning")
+            hint = app.query_one(JumpToLatest)
+            transcript = app.session_view.transcript
+
+            async def settle(done: Callable[[], bool]) -> None:
+                for _ in range(100):
+                    await pilot.pause(0.02)
+                    if done():
+                        return
+                self.fail("the transcript did not settle")
+
+            await settle(lambda: len(transcript.children) == 9)
+            await pilot.pause(0.2)
+            header = app.query_one(ToolGroupHeader)
+            self.assertFalse(hint.display)
+            for shown in (True, False):
+                self.assertTrue(await pilot.click(header))
+                await settle(lambda: hint.display == shown)
+                self.assertEqual(transcript.is_following, not shown)
 
         _run(_create_mock_app(), body, size=(90, 22))
 

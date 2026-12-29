@@ -210,7 +210,7 @@ class Transcript(VerticalScroll):
     def _group_section(
         self, block: Block, owners: dict[int, _Section], taken: set[Widget]
     ) -> _Section:
-        """The group for `block`, reusing the first of any it now covers."""
+        """The group for `block`, reusing one of any it now covers."""
         groups: list[ToolGroup] = []
         for row in block.rows:
             owner = owners.get(row.id)
@@ -222,14 +222,34 @@ class Transcript(VerticalScroll):
             ):
                 groups.append(widget)
         if not groups:
-            return _Section(block.rows, ToolGroup(block.rows, self._build_widget))
-        kept, *merged = groups
+            group = ToolGroup(block.rows, self._build_widget, self._on_group_toggle)
+            return _Section(block.rows, group)
+        # The focused group survives, so focus stays on the same call.
+        kept = next((group for group in groups if group.has_focus_within), groups[0])
         if kept.rows != block.rows:
-            if any(group.has_focus_within for group in merged):
-                kept.header.focus(scroll_visible=False)
-            expanded = any(group.expanded for group in groups)
-            kept.set_rows(block.rows, expanded=expanded)
+            kept.merge(block.rows, [group for group in groups if group is not kept])
         return _Section(block.rows, kept)
+
+    def _on_group_toggle(self, group: ToolGroup) -> None:
+        """Open a group below its header, even while following the end."""
+        self.release_anchor()
+        group.call_when_mounted(
+            lambda: self.call_after_refresh(self._show_toggled_group, group)
+        )
+
+    def _show_toggled_group(self, group: ToolGroup) -> None:
+        if group.expanded and group.is_attached:
+            region = group.virtual_region
+            below = (
+                region.bottom - self.scroll_y - self.scrollable_content_region.height
+            )
+            above = region.y - self.scroll_y
+            if (distance := min(below, above)) > 0:
+                self.scroll_to(
+                    y=self.scroll_y + distance, animate=False, immediate=True
+                )
+        if self.is_following:
+            self.anchor()
 
     def _keep_place(self, staying: Sequence[_Section]) -> None:
         """Pin a reader who scrolled up to a row that outlives the fold."""
