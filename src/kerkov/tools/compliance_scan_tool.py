@@ -11,7 +11,11 @@ from typing import Any, Type
 from pydantic import ConfigDict, Field
 
 from kerkov.core.approval_scope import ApprovalScope
-from kerkov.core.compliance.cinc_runtime import DockerCincRuntime, prepare_scan
+from kerkov.core.compliance.cinc_runtime import (
+    DockerCincRuntime,
+    assessment_failure,
+    prepare_scan,
+)
 from kerkov.core.compliance.openscap_runtime import OpenScapSettings, scan_openscap
 from kerkov.core.compliance.reports import ReportImportError, import_report
 from kerkov.core.config_manager import ConfigManager, get_config
@@ -25,7 +29,7 @@ class ComplianceScanParams(ToolParams):
     host: str = Field(
         min_length=1,
         max_length=253,
-        description="Authorized SSH hostname/IP. With a local Docker daemon, loopback targets use Docker Desktop host routing on macOS or host networking on Linux. The original host and port remain the SSH trust identity. Other addresses must be reachable from the scanner container.",
+        description="Authorized SSH hostname/IP. Loopback targets use local Docker Desktop host routing or native Linux host networking. The original host and port remain the SSH trust identity. Other addresses must be reachable from the scanner container.",
     )
     user: str = Field(
         pattern=r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$",
@@ -197,9 +201,11 @@ class ComplianceScanTool(BaseTool):
             )
             await runtime.run(prepared, params.timeout_seconds, metadata=metadata)
             if metadata.get("exit_code") not in {0, 100, 101}:
-                raise ValueError(
-                    "Cinc did not complete an assessment; inspect scanner.log"
+                code, detail = await asyncio.to_thread(
+                    assessment_failure, directory / "scanner.log"
                 )
+                metadata["failure_code"] = code
+                raise ValueError(detail)
             summary = await asyncio.to_thread(
                 import_report,
                 workspace.resolve(),

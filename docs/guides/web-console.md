@@ -801,6 +801,14 @@ the host identity or engagement changes. Conversation drafts are preserved.
 For host-published SSH ports on a local Docker daemon, keep the asset as
 `127.0.0.1` / `localhost`: the scanner handles the Docker network boundary while
 retaining that address and port for host-key verification and recorded identity.
+This works with both native Linux Docker and Docker Desktop under WSL.
+
+If an assessment cannot connect, choose **Review SSH settings** in the
+conversation to check the selected host's connection before starting a new run.
+This button opens the relevant field without retrying. The Cinc scanner runs
+inside Docker, so a VM reachable from the controller may still refuse the
+container's connection. Check the VM's SSH port and the Docker network route.
+Kerkov leaves firewall rules and trusted host keys unchanged.
 
 Recorded access is retrieved automatically when a host is selected. A unique
 matching SSH credential fills the username, explicit port, key-file reference,
