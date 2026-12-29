@@ -15,14 +15,14 @@ text is surfaced. ``TerminalScreen`` is fed every output chunk and exposes:
     ``log`` and finished-session snapshots.
   * ``render_new()`` — the content produced since the previous call, for ``poll``.
 
-``render_new`` relies on the invariant that the live screen sits immediately
-after the scrollback history: ``unread_history + screen`` therefore starts at the
-same absolute line as the screen shown by the previous poll, so dropping their
-longest common prefix yields exactly the new content (correct for both the
-scroll and in-place-redraw cases). The scrollback counts its own unread lines,
-because its length stops growing once full and restarts when a program clears it.
-Erasing the display breaks the invariant for the lines still on it, so those no
-longer count as part of the previous screen.
+``render_new`` relies on pyte moving a row object, never copying it, when lines
+scroll, so a row is recognized as one the previous poll returned wherever it is
+now. ``unread_history + screen`` starts with the returned rows that still read the
+same; everything after them is new (correct for both the scroll and
+in-place-redraw cases, and when only part of the screen scrolls). The scrollback
+counts its own unread lines, because its length stops growing once full and
+restarts when a program clears it. Erasing the display replaces its rows, so
+output repeated afterwards counts as new.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import deque
+from itertools import takewhile
 from typing import Any, Callable
 
 import pyte  # type: ignore
@@ -44,56 +45,48 @@ logger = logging.getLogger(__name__)
 class _Scrollback(deque):
     """Bounded scrollback that counts the lines scrolled in since the last poll.
 
-    It keeps the first `rows` of those it drops: they were on the screen at that
-    poll, so only their contents tell whether the poll returned them.
+    `missed` counts those it dropped before any poll returned them.
     """
 
-    def __init__(self, maxlen: int, rows: int):
+    def __init__(self, maxlen: int, was_returned: Callable[[Any], bool]):
         super().__init__(maxlen=maxlen)
-        self._rows = rows
+        self._was_returned = was_returned
         self._mark_read()
 
     def _mark_read(self) -> None:
         self.unread = 0
-        self.unread_dropped = 0
-        self.first_dropped: list[Any] = []
+        self.missed = 0
 
     def append(self, line: Any) -> None:
-        if self.unread == self.maxlen:
-            if len(self.first_dropped) < self._rows:
-                # With zero history, the incoming line is itself dropped.
-                self.first_dropped.append(self[0] if self.maxlen else line)
-            self.unread_dropped += 1
-        else:
+        if self.unread < (self.maxlen or 0):
             self.unread += 1
+        # With zero history, the incoming line is itself dropped.
+        elif not self._was_returned(self[0] if self.maxlen else line):
+            self.missed += 1
         super().append(line)
 
     def clear(self) -> None:
         super().clear()
         self._mark_read()
 
-    def take_unread(self) -> tuple[list[Any], int, list[Any]]:
-        """Return the unread lines, the dropped count and the first lines dropped."""
+    def take_unread(self) -> tuple[list[Any], int]:
+        """Return the unread lines and how many more were missed."""
         lines = [self[i] for i in range(len(self) - self.unread, len(self))]
-        taken = lines, self.unread_dropped, self.first_dropped
+        missed = self.missed
         self._mark_read()
-        return taken
+        return lines, missed
 
 
 class _Screen(pyte.HistoryScreen):
-    """Calls `on_clear` once a program has erased the whole display."""
-
-    on_clear: Callable[[], None] = staticmethod(lambda: None)
+    """Replaces every row once a program has erased the whole display."""
 
     def erase_in_display(self, how: int = 0, *args: Any, **kwargs: Any) -> None:
-        from_home = (self.cursor.y, self.cursor.x) == (0, 0)
+        x, y = self.cursor.x, self.cursor.y
+        to_end = how == 0 and (x, y) == (0, 0)
+        to_start = how == 1 and y == self.lines - 1 and x >= self.columns - 1
         super().erase_in_display(how, *args, **kwargs)
-        if how in (2, 3) or (how == 0 and from_home):
-            self.on_clear()
-
-    def reset(self) -> None:
-        super().reset()
-        self.on_clear()
+        if how in (2, 3) or to_end or to_start:
+            self.buffer.clear()
 
 
 class TerminalScreen:
@@ -107,13 +100,14 @@ class TerminalScreen:
     ):
         self._cols = cols
         self._screen = _Screen(cols, rows, history=history, ratio=0.5)
-        self._scrollback = _Scrollback(history, rows)
+        self._scrollback = _Scrollback(history, self._was_returned)
         self._screen.history = self._screen.history._replace(top=self._scrollback)
-        self._screen.on_clear = self._forget_erased_lines
         self._stream = pyte.Stream(self._screen)
         self._lock = threading.Lock()
 
-        self._last_screen: list[str] = []
+        # The rows on screen at the last poll, by id, with the text they had then.
+        # Holding each row keeps its id from being reused.
+        self._returned: dict[int, tuple[Any, str]] = {}
 
     def feed(self, data: str) -> None:
         """Apply a raw output chunk to the virtual screen."""
@@ -141,29 +135,24 @@ class TerminalScreen:
         note when more lines scrolled past than the scrollback holds.
         """
         with self._lock:
-            unread, dropped, first_dropped = self._scrollback.take_unread()
-            screen = self._screen_lines()
+            unread, missed = self._scrollback.take_unread()
+            on_screen = [self._screen.buffer[y] for y in range(self._screen.lines)]
+            lines = [_render_row(row, self._cols) for row in unread]
+            lines += self._screen_lines()
 
-            candidate = [_render_row(row, self._cols) for row in unread] + screen
-            overlap = _common_prefix_len(self._last_screen[dropped:], candidate)
-            # A dropped line was returned only if it still read as the last poll
-            # showed it; a program may have overwritten it since.
-            returned = sum(
-                shown == _render_row(row, self._cols)
-                for shown, row in zip(self._last_screen, first_dropped)
-            )
-            missed = dropped - returned
-            self._last_screen = screen
-
-            emitted = candidate[overlap:]
+            overlap = sum(1 for _ in takewhile(self._was_returned, unread + on_screen))
+            self._returned = {
+                id(row): (row, _render_row(row, self._cols)) for row in on_screen
+            }
+            emitted = lines[overlap:]
         if missed > 0:
             emitted.insert(0, f"[{missed} earlier lines exceeded the scrollback]")
         return "\n".join(_trim_trailing_blank(emitted))
 
-    def _forget_erased_lines(self) -> None:
-        """Keep only the returned lines that scrolled off before the display cleared."""
-        scrolled = self._scrollback.unread + self._scrollback.unread_dropped
-        self._last_screen = self._last_screen[:scrolled]
+    def _was_returned(self, row: Any) -> bool:
+        """Whether the last poll returned this row as it reads now."""
+        returned = self._returned.get(id(row))
+        return returned is not None and returned[1] == _render_row(row, self._cols)
 
     def _history_lines(self) -> list[str]:
         return [_render_row(row, self._cols) for row in self._scrollback]
@@ -182,11 +171,3 @@ def _trim_trailing_blank(lines: list[str]) -> list[str]:
     while end > 0 and not lines[end - 1].strip():
         end -= 1
     return lines[:end]
-
-
-def _common_prefix_len(a: list[str], b: list[str]) -> int:
-    n = min(len(a), len(b))
-    i = 0
-    while i < n and a[i] == b[i]:
-        i += 1
-    return i

@@ -8,6 +8,7 @@ CLEAR_SEQUENCES = {
     "clear with scrollback": "\x1b[H\x1b[2J\x1b[3J",
     "clear": "\x1b[H\x1b[2J",
     "erase from home": "\x1b[H\x1b[J",
+    "erase from the last cell": "\x1b[5;80H\x1b[1J\x1b[H",
     "terminal reset": "\x1bc",
 }
 
@@ -134,6 +135,31 @@ class TerminalScreenTest(unittest.TestCase):
             + [f"n{i}" for i in range(24)],
         )
 
+    def test_render_new_counts_missed_lines_when_part_of_the_screen_scrolls(self):
+        lost = "[1 earlier lines exceeded the scrollback]"
+        for name, second, update, expected in (
+            ("untouched", "one", "", []),
+            ("overwritten to match the header", "one", "\x1b[2;1Hheader", [lost]),
+            ("already matching the header", "header", "", []),
+        ):
+            with self.subTest(name):
+                screen = TerminalScreen(cols=10, rows=3, history=2)
+                screen.feed(f"header\r\n{second}\r\ntwo")
+                screen.render_new()
+                screen.feed(f"{update}\x1b[2;3r\x1b[3;1H\r\na\r\nb\r\nc")
+                self.assertEqual(
+                    screen.render_new().splitlines(),
+                    [*expected, "a", "header", "b", "c"],
+                )
+                self.assertEqual(screen.render_new(), "")
+
+    def test_render_new_keeps_a_repeated_line_when_part_of_the_screen_scrolls(self):
+        screen = TerminalScreen(cols=10, rows=3, history=2)
+        screen.feed("header\r\nsame\r\nsame")
+        screen.render_new()
+        screen.feed("\x1b[2;3r\x1b[3;1H\r\nsame\r\nb\r\nc")
+        self.assertEqual(screen.render_new().splitlines(), ["same", "header", "b", "c"])
+
     def test_render_new_reports_lines_dropped_after_the_screen_is_cleared(self):
         for name, clear in CLEAR_SEQUENCES.items():
             with self.subTest(name):
@@ -174,6 +200,15 @@ class TerminalScreenTest(unittest.TestCase):
         screen.render_new()
         screen.feed("\r\x1b[J$ id\r\n")
         self.assertEqual(screen.render_new(), "$ id")
+
+    def test_erasing_above_the_last_cell_is_not_a_clear(self):
+        for name, cursor in (("last column", "\x1b[4;80H"), ("last row", "\x1b[5;79H")):
+            with self.subTest(name):
+                screen = TerminalScreen(cols=80, rows=5, history=20)
+                screen.feed("shown\r\nold\r\n")
+                screen.render_new()
+                screen.feed(f"{cursor}\x1b[1J\x1b[Hshown\r\nnew")
+                self.assertEqual(screen.render_new(), "new")
 
     def test_render_full_includes_scrollback_and_screen(self):
         screen = TerminalScreen(cols=80, rows=4, history=100)
