@@ -107,6 +107,13 @@ def _facts(record: dict[str, Any]) -> dict[str, Any]:
         data["verification"] = "No new verified assessment."
     if request["action"] == "apply":
         data["remediation_attempted"] = record.get("remediation_attempted") is True
+        remediation = record.get("remediation")
+        if (
+            data["remediation_attempted"]
+            and isinstance(remediation, dict)
+            and remediation.get("success") is False
+        ):
+            data["remediation_failed"] = True
     return data
 
 

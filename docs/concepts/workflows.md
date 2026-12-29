@@ -76,7 +76,8 @@ stopped before the first model call or the console ran a pinned community
 plan directly. The outcome comes from the run record and costs no extra
 provider call. It stays in the engagement history across resume and grants
 no approvals. Known causes distinguish a controller readiness failure from
-a failed connection from the Cinc container. Unknown errors stay unspecified.
+a failed connection from the Cinc container. A failed remediation is reported
+separately even if follow-up verification also fails. Unknown errors stay unspecified.
 Raw diagnostics, SSH settings and file paths stay out of this message.
 If verification failed, the previous assessment's counts are never presented
 as current results.
