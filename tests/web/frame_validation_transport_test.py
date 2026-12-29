@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -49,9 +50,12 @@ async def test_binary_frame_emits_error_without_closing():
 
 
 @pytest.mark.asyncio
-async def test_valid_json_frame_reaches_receive_json():
+@pytest.mark.parametrize(
+    "event_type", ["bogus.unknown", "compliance.summary", "compliance.summary.cancel"]
+)
+async def test_valid_json_frame_rejects_unsupported_events(event_type: str) -> None:
     consumer = _consumer()
-    await consumer.receive(text_data='{"type": "bogus.unknown"}')
+    await consumer.receive(text_data=json.dumps({"type": event_type}))
     events = consumer.bus.drain_nowait()
     assert [event["type"] for event in events] == ["error"]
     assert "Unsupported event type" in events[0]["payload"]["detail"]

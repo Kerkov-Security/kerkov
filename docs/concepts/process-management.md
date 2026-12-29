@@ -875,12 +875,13 @@ an interactive Python session is unusable.
 ### How `render_new()` stays incremental
 
 `poll` must return only what is new, and the emulator has no notion of "since
-last time". `render_new()` reconstructs it from an invariant: the live screen
-sits immediately after the scrollback history, so `unread_history + screen` begins
-at the same absolute line as the screen the previous poll returned. Dropping the
-longest common prefix of the two therefore yields exactly the new content — and
-it is correct both when the terminal scrolled and when it redrew in place, which
-a simple line count would not be.
+last time". `render_new()` reconstructs it by remembering the rows it returned.
+pyte moves a row object when lines scroll and never copies it, so a row is
+recognized wherever it ends up. The rows at the start of `unread_history + screen`
+that the previous poll returned, and that still read the same, are skipped.
+Everything after them is new. This is correct when the terminal scrolled, when it
+redrew in place and when only part of the screen scrolled below a fixed header,
+which a simple line count would not be.
 
 The scrollback counts its own unread lines. Its length cannot serve as a
 position: it stops growing at 5000 lines and returns to zero when a program
@@ -889,8 +890,8 @@ polls, the oldest are gone and the output starts with a note saying how many. A
 lost line is left out of that count only if it still read as the previous poll
 showed it, so a progress line that was overwritten and then lost is counted.
 
-Erasing the display drops the lines still on it from the comparison, so text
-printed again after a `clear` is returned again.
+Erasing the display replaces the rows still on it, so text printed again after a
+`clear` is returned again.
 
 ### One consequence worth knowing
 

@@ -19,6 +19,7 @@ from kerkov.tui.runtime.store import (
     UserRow,
 )
 from kerkov.tui.widgets.rows.markdown import drain, markdown_parser, stream_split
+from kerkov.tui.workers import deferred
 
 STREAM_MIN_INTERVAL = 0.05
 STREAM_BACKOFF = 2.0
@@ -186,7 +187,7 @@ class AssistantMessageRow(Vertical):
             self._pending_final = row.text
             return
         if row.text != self._shown:
-            self.run_worker(self._show(row.text), group="markdown")
+            self.run_worker(deferred(self._show, row.text), group="markdown")
 
     async def _show(self, text: str) -> None:
         self._pending_final = None

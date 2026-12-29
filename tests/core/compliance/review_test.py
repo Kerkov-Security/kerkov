@@ -313,7 +313,7 @@ def test_review_reuses_parsed_evidence_but_rechecks_integrity(tmp_path):
             export_report(tmp_path, record, "json", evidence=evidence)
 
 
-def test_openscap_html_and_json_exports_include_bounded_benchmark_guidance(tmp_path):
+def _create_mock_openscap_record(tmp_path):
     from kerkov.core.compliance.openscap import assessment_controls
     from kerkov.core.compliance.openscap import parse_report as parse_openscap
 
@@ -329,9 +329,16 @@ def test_openscap_html_and_json_exports_include_bounded_benchmark_guidance(tmp_p
         **summary,
         "engine": "openscap",
         "profile_name": parsed["profile_id"],
+        "profile_sha256": "a" * 64,
+        "target": record["before"]["target"],
         "report_artifact": str(evidence),
         "report_sha256": hashlib.sha256(raw).hexdigest(),
     }
+    return record
+
+
+def test_openscap_html_and_json_exports_include_bounded_benchmark_guidance(tmp_path):
+    record = _create_mock_openscap_record(tmp_path)
     for format in ("html", "json"):
         exported = export_report(tmp_path, record, format)
         assert "Individual accounts preserve accountability." in exported["body"]
@@ -341,7 +348,7 @@ def test_openscap_html_and_json_exports_include_bounded_benchmark_guidance(tmp_p
     assert "Status: failed" in html
     assert "<br>high</td>" in html
     page = browse_controls(tmp_path, record, ControlQuery(impact="unknown"))
-    assert page["total"] == len(summary["controls"])
+    assert page["total"] == len(record["before"]["controls"])
     assert all(control["impact"] is None for control in page["controls"])
     high = browse_controls(tmp_path, record, ControlQuery(impact="high"))
     assert high["controls"]
@@ -358,6 +365,27 @@ def test_openscap_html_and_json_exports_include_bounded_benchmark_guidance(tmp_p
         control.get("before_xccdf_result") != "notselected"
         for control in unresolved["controls"]
     )
+
+
+def test_new_failures_exclude_unselected_rules_and_previous_failures(tmp_path):
+    record = _create_mock_openscap_record(tmp_path)
+    source = Path(record["before"]["report_artifact"])
+    raw = source.read_bytes()
+    record["request"]["action"] = "apply"
+    after = source.with_name("verified.xml")
+    after.write_bytes(
+        raw.replace(b">notselected<", b">fail<")
+        .replace(b">notchecked<", b">fail<")
+        .replace(b">pass<", b">fail<")
+    )
+    record["after"] = {
+        **record["before"],
+        "report_artifact": str(after),
+        "report_sha256": hashlib.sha256(after.read_bytes()).hexdigest(),
+    }
+    changes = browse_controls(tmp_path, record, ControlQuery(outcome="new_failure"))
+    assert changes["new_failures"] == 1
+    assert changes["controls"][0]["control_id"] == "xccdf_example_rule_manual"
 
 
 def test_waiver_details_survive_review_and_both_exports(tmp_path):
@@ -397,6 +425,60 @@ def _create_mock_large_record(workspace):
         for index in range(275)
     ]
     return _create_mock_record(workspace, source)
+
+
+def _create_mock_verified_changes(workspace):
+    record = _create_mock_large_record(workspace)
+    record["request"]["action"] = "apply"
+    source = Path(record["before"]["report_artifact"])
+    original = json.loads(source.read_bytes())
+    original["profiles"][0]["controls"][274]["results"] = [{"status": "skipped"}]
+    source.write_text(json.dumps(original))
+    record["before"]["report_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
+    controls = original["profiles"][0]["controls"]
+    for index in (268, 274):
+        controls[index]["results"] = [{"status": "failed"}]
+    controls[273]["results"] = [{"status": "passed"}]
+    controls.append({**controls[274], "id": "only-in-verification"})
+    after = source.with_name("after.json")
+    after.write_text(json.dumps(original))
+    record["after"] = {
+        **record["before"],
+        "report_artifact": str(after),
+        "report_sha256": hashlib.sha256(after.read_bytes()).hexdigest(),
+    }
+    return record
+
+
+def test_new_failures_compare_complete_reports_before_paging_and_filtering(tmp_path):
+    record = _create_mock_verified_changes(tmp_path)
+    query = ControlQuery(outcome="new_failure")
+    result = browse_controls(tmp_path, record, query)
+    assert result["matched"] == result["new_failures"] == 2
+    assert {item["control_id"]: item["before"] for item in result["controls"]} == {
+        "control-268": "passed",
+        "control-274": "skipped",
+    }
+    page = browse_controls(
+        tmp_path, record, ControlQuery(outcome="failed", page_size=25)
+    )
+    assert page["new_failures"] == 2 and page["matched"] > 25
+    searched = browse_controls(
+        tmp_path, record, ControlQuery(outcome="new_failure", search="SSH")
+    )
+    assert searched["new_failures"] == 2
+    assert searched["matched"] == 1
+    assert searched["controls"][0]["control_id"] == "control-274"
+    record["request"]["action"] = "assess"
+    assert browse_controls(tmp_path, record, query)["matched"] == 0
+    record["request"]["action"] = "apply"
+    record["after"]["profile_sha256"] = "c" * 64
+    assert browse_controls(tmp_path, record, query)["matched"] == 0
+    record["after"]["profile_sha256"] = record["before"]["profile_sha256"]
+    record["after"]["target"] = {**record["before"]["target"], "port": 2222}
+    assert browse_controls(tmp_path, record, query)["matched"] == 0
+    record["after"] = None
+    assert browse_controls(tmp_path, record, query)["matched"] == 0
 
 
 def test_control_browser_paginates_complete_evidence_without_raw_assertions(tmp_path):

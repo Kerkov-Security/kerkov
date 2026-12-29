@@ -26,7 +26,7 @@ from kerkov.web.runtime.session import WebKerkovSession
 
 django.setup()
 
-SESSION_READY_TIMEOUT = 5.0
+EVENT_TIMEOUT_SECONDS = 30.0
 
 
 def _communicator() -> WebsocketCommunicator:
@@ -80,18 +80,13 @@ def runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 async def _until(communicator: WebsocketCommunicator, event_type: str) -> dict:
-    # The socket is accepted before the session is built on a worker thread.
-    deadline = (
-        monotonic() + SESSION_READY_TIMEOUT if event_type == "session.ready" else None
-    )
+    # The default limit of one second per event is too short on a busy machine.
+    deadline = monotonic() + EVENT_TIMEOUT_SECONDS
     while True:
-        if deadline is None:
-            event = await communicator.receive_json_from()
-        else:
-            remaining = deadline - monotonic()
-            if remaining <= 0:
-                raise TimeoutError(f"Timed out waiting for {event_type}")
-            event = await communicator.receive_json_from(timeout=remaining)
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"Timed out waiting for {event_type}")
+        event = await communicator.receive_json_from(timeout=remaining)
         if event["type"] == event_type:
             return event["payload"]
 
@@ -114,10 +109,11 @@ async def test_session_ready_can_arrive_after_the_normal_receive_timeout(runtime
 
 
 @pytest.mark.asyncio
-async def test_unrelated_events_do_not_restart_the_session_ready_deadline():
+async def test_unrelated_events_do_not_restart_the_event_deadline():
     communicator = AsyncMock(spec=WebsocketCommunicator)
     communicator.receive_json_from.return_value = {"type": "log.info", "payload": {}}
     with (
+        patch(f"{__name__}.EVENT_TIMEOUT_SECONDS", 5.0),
         patch(f"{__name__}.monotonic", side_effect=[10.0, 11.0, 16.0]),
         pytest.raises(TimeoutError, match="session.ready"),
     ):

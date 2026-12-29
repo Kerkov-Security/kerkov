@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from textual.actions import SkipAction
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
@@ -12,6 +14,7 @@ from kerkov.tui.widgets.approval import ApprovalPrompt
 from kerkov.tui.widgets.drawer import ActivityDrawer
 from kerkov.tui.widgets.panels import RightPanel
 from kerkov.tui.widgets.prompt import PromptBox
+from kerkov.tui.widgets.queue import QueuePanel
 from kerkov.tui.widgets.sidebar import Sidebar
 from kerkov.tui.widgets.transcript import Transcript
 
@@ -36,6 +39,9 @@ class JumpToLatest(Static):
 
 
 class SessionView(Horizontal):
+    # Reached only when the prompt passes `up` on from its first line.
+    BINDINGS = [Binding("up", "select_queued", show=False)]
+
     DEFAULT_CSS = """
     SessionView {
         height: 1fr;
@@ -60,10 +66,12 @@ class SessionView(Horizontal):
     def compose(self) -> ComposeResult:
         with Vertical(id="session-main"):
             with Vertical(id="transcript-pane"):
-                yield Transcript(self._store, id="transcript")
+                transcript = Transcript(self._store, id="transcript")
+                yield transcript
                 yield JumpToLatest("Jump to latest ↓", markup=False)
             yield ActivityDrawer()
             yield Slot(PROMPT_ABOVE)
+            yield QueuePanel(transcript)
             yield ApprovalPrompt(self._store)
             yield PromptBox(id="session-prompt")
             yield Slot(PROMPT_STATUS)
@@ -110,6 +118,19 @@ class SessionView(Horizontal):
             prompt.display = True
             if had_focus:
                 prompt.focus_input()
+        self.queue_panel.refresh_entries()
+
+    def action_select_queued(self) -> None:
+        if not self.queue_panel.has_entries:
+            raise SkipAction()
+        self.queue_panel.select_last()
+
+    def on_prompt_box_changed(self, event: PromptBox.Changed) -> None:
+        self.queue_panel.drafting = bool(event.text.strip())
+
+    @property
+    def queue_panel(self) -> QueuePanel:
+        return self.query_one(QueuePanel)
 
     @property
     def panel(self) -> RightPanel:

@@ -179,6 +179,28 @@ class RestoreEngagementTest(_RestoreFixture):
         self.assertIsNotNone(cli._knowledge_base)
         self.assertEqual(cli._knowledge_base.root_engagement_id, "abc123")
 
+    def test_closing_the_store_releases_its_file_and_preserves_the_session(
+        self,
+    ) -> None:
+        cli = self._create_cli()
+        transcript = self._save(_create_engagement([]))
+        with patch("kerkov.cli.kerkov_cli.apply_verbosity_to_system_prompt"):
+            asyncio.run(cli.restore_engagement("abc123"))
+        store = cli._knowledge_base
+        asyncio.run(store.ledger_revision())
+        self.assertIsNotNone(store._conn)
+        history = cli.conversation_history
+
+        cli.close_knowledge_base()
+        cli.close_knowledge_base()
+
+        self.assertIsNone(store._conn)
+        self.assertIsNone(cli._knowledge_base)
+        self.assertIsNone(cli._findings_ledger)
+        self.assertIs(cli.conversation_history, history)
+        self.assertTrue(transcript.exists())
+        store.path.rename(self.store_dir / "closed.sqlite")
+
     def test_resuming_an_agent_run_attaches_to_its_masters_knowledge_base(self):
         cli = self._create_cli()
         self._save(_create_engagement([]))

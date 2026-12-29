@@ -16,7 +16,7 @@ two abstract strategies.
 `run_loop` takes a `LoopSession` — a dataclass holding the provider, the mutable
 `history` list, the tools, the two strategies below, the caps, and the optional
 machinery (engagement store, knowledge base, compactor, token tracker, interrupt
-handle, inbox, findings ledger). `history` is mutated in place, so the caller's
+handle, inbox, message queue, findings ledger). `history` is mutated in place, so the caller's
 reference stays valid across appends and compaction.
 
 The master and an agent differ only in what they put in the session. A few fields
@@ -28,6 +28,7 @@ capture the whole difference:
 | `approval` | `InteractiveApproval` (prompts) | `SupervisedAgentApproval` (auto-approves in whitelist) |
 | `interrupt_ends_turn` | Classic CLI: `False` (Escape stops a tool, keeps the turn). TUI and web: `True` | `True` (a stop ends the run) |
 | `inbox` | `None` | a queue of operator messages, drained each iteration |
+| `message_queue` | a front end's [message queue](#queued-messages), if it has one | `None` |
 | `terminate_after_tool` | `None` | stops the loop the moment `report` is called |
 
 ## The two strategies
@@ -55,7 +56,8 @@ Each pass of the loop:
 
 1. **Stop check.** A cancel that landed between `await`s cannot raise anywhere
    else, so the top of the loop is where it is noticed and the turn breaks.
-2. **Drain the inbox.** Operator messages queued for an agent are appended here —
+2. **Take waiting messages.** Operator messages queued for an agent (`inbox`) or
+   for the main conversation ([`message_queue`](#queued-messages)) are appended here —
    the only history-valid insertion point, because every earlier `tool_use` already
    has its `tool_result`. Inserting a message between a call and its result would
    make the provider reject the whole turn.
@@ -104,16 +106,53 @@ not do, the reply is saved and `_check_completion` sends one follow-up question:
 
 The check never runs with `/continuation step`, in a Compliance turn, after a
 denied or interrupted call, or while background agents are running, since their
-reports start the next turn. It runs once between tool calls and at most
-`MAX_COMPLETION_CHECKS` times per turn, and counts toward `max_iterations` and
-the turn's reported token usage. A checked reply took more than one request, so it
-offers no feedback controls.
+reports start the next turn. Nor does it run when a queued message is waiting,
+because that message starts the next turn. It runs once between tool calls and at most
+`MAX_COMPLETION_CHECKS` times per turn, even when a queued message arrives partway
+through. It counts toward `max_iterations` and the turn's reported token usage. A
+checked reply took more than one request, so it offers no feedback controls.
 
 Agents end with `report` instead. An agent that stops in prose gets one reminder
 unless a call was denied or interrupted, the output limit was reached or the agent
 has no iterations left.
 If it still does not report, or the reminder request fails, its text is returned
 as `partial`.
+
+## Queued messages
+
+`MessageQueue` (`core/session/message_queue.py`) holds what the operator sends to
+the main conversation while a turn runs. Unlike an agent's `inbox`, its entries
+can be reordered and taken back until they are delivered. A front end passes it
+as `message_queue`; `SessionKernel` leaves it out of a Compliance turn, whose plan
+decides what happens next.
+
+- **During the turn**, step 2 above takes messages from the front of the queue
+  until it reaches a command. They are stored as plain `user` messages, so they
+  read the same live and after a resume. If a completion check has just returned
+  more work, that response is handled first because it was written without the
+  message.
+- **When the turn ends**, the front end takes the next entry, message or command,
+  and starts a turn with it. This also covers a message that arrived during the
+  final reply. A waiting agent report must not start a turn of its own at the
+  same moment; the queued entry's turn delivers it.
+- **Send now** moves an entry to the front and sets `send_now_requested`. Every
+  await in the loop watches that event beside the interrupt handle: model
+  requests, approvals, tools and compaction. It ends the turn even when
+  `interrupt_ends_turn` is `False`, and every remaining call gets a skip result.
+  The front end then starts the next turn on the entry.
+- **Holding** the queue keeps entries where they are until the operator sends
+  again or uses **Resume messages** in the idle web console. Resume checks that
+  the first entry still matches and continues in order without an interrupt.
+  Front ends hold the queue after Stop and after a failed turn. The engine holds
+  it when the provider's reply is empty or cut off by the output limit, or when the
+  iteration cap ends the turn early, unless an entry is being sent now. A Compliance turn has no queue for the engine to hold,
+  so the front end holds it when that turn's `outcome` is `stuck` or the run
+  finishes as failed, blocked or incomplete.
+
+Send now has its own event so that it cannot leave the interrupt handle set.
+Taking an entry clears the event, so it never cancels the request that answers the
+message. When an ordinary interrupt loses its race with a tool that was finishing
+and a message is delivered, the engine clears the handle for the same reason.
 
 ## Executing a batch of tool calls
 

@@ -48,7 +48,8 @@ received reports available for inspection.
     detached agent's findings reach the conversation even when nothing called
     `agent_wait`. Like the CLI it registers `load_tools` last and sends only the
     visible tools. When the conversation is idle, `ConsoleConsumer` starts a turn
-    for finished reports (`agent.turn`) under its own message ID, so **Stop** works.
+    for a queued message (`queue.turn`) or finished reports (`agent.turn`) under
+    its own message ID, so **Stop** works.
     Its `McpManager` connects the operator's MCP servers for this
     connection only; see [MCP client](mcp-client.md#cleanup-paths).
   - `WebInventory` reads and edits assets and targets in that same ledger and
@@ -222,10 +223,41 @@ agents, and previously started background processes available. Provider metadata
 lookups and context compaction also honor Stop; disconnect retains its separate
 session-wide teardown behavior.
 
+A `user.message` that arrives during a turn joins the session's `MessageQueue`
+and is acknowledged with `user.message.queued`. `queue.updated` carries the
+whole list after each change, with previews instead of full text. The console
+shows an inline copy immediately, matching the submission ID to the entry ID
+on acknowledgement. Only delivery adds a message to saved history.
+`queue.action` names an entry and `top`, `resume`, `edit` or `remove`.
+`resume` releases a held queue only while idle and if the first ID still
+matches. The server still understands `send_now` for older clients.
+`edit` returns the full text in `queue.edited`. An action on an entry that
+has left the queue gets
+`queue.rejected` and changes nothing. The engine reports a message it reads
+mid-turn as `user.message.delivered`. See
+[Queued messages](conversation-loop.md#queued-messages) for the delivery rules.
+
+`ConsoleConsumer._start_next_turn` is the only place that starts a turn the
+browser did not ask for. It takes a queued message before it claims agent
+reports, and a turn on a message delivers the reports too, so the two cannot
+start a turn each. A queued turn waits for the session lock instead of being
+refused, because its message has already left the queue. Stop and failed turns
+hold the queue. `_retire_engagement()` drops every entry unless the caller names
+the ones to drop: a direct `/clear` names those queued before it, and a queued
+`/clear` names none.
+
 `compliance.run` uses the same admission, interrupt, approval and engine lifecycle
 as a conversation turn. `web/runtime/compliance.py` binds the session to the
-front-end-neutral `ComplianceRun` described in [workflows](workflows.md), and the
-workflow's objective overlay rides along as a transient prompt. The server wraps
+front-end-neutral `ComplianceRun` described in [workflows](workflows.md).
+For cache-verified community assessments and pinned role operations, the web
+runtime submits the selected arguments through `ConversationEngine.execute_tool_call`
+with `ComplianceRun` as the approval strategy. Each browser request authorizes
+only its selected stage. The scan, check-mode run, apply and verification keep
+their individual approvals. An attempted apply can make partial changes, so a
+failed playbook still gets one verification attempt unless blocked or stopped.
+As with project preparation, these operations use the workflow record and
+artifacts directly without generating a model turn, transcript or KB entry.
+Other model-driven runs include the objective as a transient prompt. The server wraps
 its output in `compliance.event`. Assessment, preview and apply use Conversation
 for live output and approvals. Preview and remediation cards use the saved
 Ansible recap for task names and counts, with links to evidence in Compliance.
@@ -233,20 +265,6 @@ Apply submits the exact saved preview ID and request settings.
 `user.message.stop` stops it using the same message ID. Saved `context_only`
 messages remain in provider context but are excluded from visible chat, including
 after compaction and resume. See [context and compaction](context-and-compaction.md).
-
-In Blue mode, `compliance.summary` requests a narrative about a completed
-assessment. The server matches the current context and saved run, checks the
-original evidence digests, and extracts six numeric outcome counts per phase.
-One separate request to the selected model carries those counts and fixed
-instructions. It has no conversation history, tool access or evidence text.
-Usage counts toward the session total without changing conversation context.
-
-Each response echoes the context, run and request IDs. The browser receives
-completed `task` events, an optional public `progress` sentence and a final
-`complete`, `error` or `cancelled` event. The summary stays out of the saved
-report and transcript. A matching `compliance.summary.cancel`, a new user turn,
-an engagement or provider change, or disconnect retires the request. Only one
-summary can run per connection. An active objective disables summaries.
 
 `compliance.project.prepare` uses the same engagement admission checks, session
 lock, message ID and Stop handling as `compliance.run`. After URL validation

@@ -10,6 +10,7 @@ import io
 import os
 import shutil
 import sys
+from contextlib import AsyncExitStack
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
@@ -277,15 +278,12 @@ async def _run_cli(
     """Bootstrap any resumed engagement and start the interactive loop."""
     cli.warn_ignored_env_settings()
     await cli._initialize_provider()
-    try:
+    async with AsyncExitStack() as cleanup:
+        # Unwind in reverse order once the session has settled its agents.
+        cleanup.push_async_callback(asyncio.to_thread, cli.close_knowledge_base)
+        cleanup.push_async_callback(cli.shutdown_mcp)
+        cleanup.push_async_callback(cli.shutdown_processes)
         await _run_session(cli, engagement_id, non_interactive_inputs, show_welcome)
-    finally:
-        # Every exit funnels through here: /q (SystemExit), Ctrl-C, EOF and the
-        # end of a --message run. Agents are cancelled on each path first.
-        try:
-            await cli.shutdown_processes()
-        finally:
-            await cli.shutdown_mcp()
 
 
 async def _run_session(

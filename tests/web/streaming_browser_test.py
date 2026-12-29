@@ -35,12 +35,15 @@ def test_stream_updates_one_card_and_final_reconciles_without_duplication(
     delta(page, "finding 🔎")
     card = page.locator(".message.assistant")
     expect(card).to_have_count(1)
+    expect(card).to_have_accessible_name("Kerkov")
+    expect(card.locator(".message-label")).to_have_text("Responding…")
     expect(card.locator("p")).to_have_text("First finding 🔎")
     expect(card).to_have_attribute("aria-busy", "true")
     complete(page, "Final authoritative answer")
     expect(card).to_have_count(1)
     expect(card.locator("p")).to_have_text("Final authoritative answer")
-    expect(card.locator(".message-label")).to_have_text("Kerkov")
+    expect(card).to_have_accessible_name("Kerkov")
+    expect(card.locator(".message-label")).to_have_count(0)
     assert card.get_attribute("aria-busy") is None
     delta(page, "late delta")
     complete(page, "duplicate final")
@@ -55,7 +58,9 @@ def test_empty_stream_and_nonstreaming_provider_have_no_blank_response(dashboard
     start(page, "tools-only")
     emit(page, "assistant.stream.end", {"stream_id": "tools-only"})
     emit(page, "turn.end", {})
-    expect(page.locator(".message.assistant")).to_have_count(2)
+    expect(page.get_by_role("article", name="Kerkov", exact=True)).to_have_text(
+        ["Provider sent no deltas", "Streaming disabled"]
+    )
 
 
 @pytest.mark.parametrize("ending", ["stop", "error", "disconnect"])
@@ -73,7 +78,8 @@ def test_interrupted_stream_remains_marked_partial_and_drops_stale_text(
         if ending == "error":
             emit(page, "error", {"detail": "Provider failed"})
     card = page.locator(".message.assistant")
-    expect(card.locator(".message-label")).to_have_text("Kerkov · Partial response")
+    expect(card).to_have_accessible_name("Kerkov")
+    expect(card.locator(".message-label")).to_have_text("Partial response")
     assert card.get_attribute("aria-busy") is None
     delta(page, "late")
     complete(page, "late completion")
@@ -159,7 +165,7 @@ def test_stop_keeps_partial_and_stale_completion_cannot_end_next_stream(
     emit(page, "turn.end", {})
     emit(page, "user.message.complete", {"message_id": first_message, "stopped": True})
     expect(page.locator(".message.assistant .message-label")).to_have_text(
-        "Kerkov · Partial response"
+        "Partial response"
     )
     expect(page.locator("#message-input")).to_be_enabled()
 
@@ -181,7 +187,7 @@ def test_stop_keeps_partial_and_stale_completion_cannot_end_next_stream(
     expect(page.locator(".message.assistant")).to_have_count(2)
     expect(
         page.locator(".message.assistant").last.locator(".message-label")
-    ).to_have_text("Kerkov")
+    ).to_have_count(0)
 
 
 @pytest.mark.parametrize("ending", ["next_response", "turn_end", "disconnect"])
@@ -197,7 +203,7 @@ def test_whitespace_only_stream_never_creates_a_partial_card(dashboard, ending):
         delta(page, "Actual answer", "next")
         complete(page, "Actual answer", "next")
         expect(page.locator(".message.assistant")).to_have_count(1)
-        expect(page.locator(".message-label")).not_to_contain_text("Partial response")
+        expect(page.locator(".message.assistant .message-label")).to_have_count(0)
     elif ending == "turn_end":
         emit(page, "turn.end", {})
         expect(page.locator(".message.assistant")).to_have_count(0)

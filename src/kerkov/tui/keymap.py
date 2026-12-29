@@ -355,6 +355,16 @@ def conversation_commands() -> list[TuiCommand]:
             palette=False,
         ),
         TuiCommand(
+            id="queue.send_now",
+            title="Send now",
+            group="Conversation",
+            action="send_now",
+            help="Interrupt the turn for the draft, or for the first queued message.",
+            leader_key="s",
+            # The queue belongs to the main conversation, not the attached agent.
+            enabled=lambda app: getattr(app, "current_view", "") != "agent",
+        ),
+        TuiCommand(
             id="conversation.new",
             title="New conversation",
             group="Conversation",

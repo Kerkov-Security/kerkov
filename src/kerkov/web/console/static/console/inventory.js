@@ -1,10 +1,12 @@
 /* The engagement ledger is authoritative; resource values are always plain text. */
 class InventoryPanel {
-  constructor({ send, requestId, useInConversation, startWorkflow, appendComplianceCard, onPendingChange, onViewChange, onSnapshot = () => {}, onStatus = () => {} }) {
+  constructor({ send, requestId, useInConversation, draftAssessmentQuestion, startWorkflow, hasWaitingMessage, appendComplianceCard, onPendingChange, onViewChange, onSnapshot = () => {}, onStatus = () => {} }) {
     this.send = send;
     this.requestId = requestId;
     this.useInConversation = useInConversation;
+    this.draftAssessmentQuestion = draftAssessmentQuestion;
     this.startWorkflow = startWorkflow;
+    this.hasWaitingMessage = hasWaitingMessage;
     this.appendComplianceCard = appendComplianceCard;
     this.onPendingChange = onPendingChange;
     this.onViewChange = onViewChange;
@@ -546,6 +548,6 @@ class InventoryPanel {
     this.setText("inventory-save", this.saving ? "Saving…" : this.editing?.entryId ? "Save changes" : "Add resource");
     this.el("inventory-evidence-open").disabled = !!this.evidenceRequest || (!this.evidence && (!this.connected || !this.available));
     this.setText("inventory-summary-status", !this.connected ? (this.hasConnected ? "Offline · last received inventory" : "Connecting to inventory…")
-      : !this.available ? this.availabilityDetail : this.busy ? "Updates appear as Kerkov works." : "Shared with this engagement’s agents.");
+      : !this.available ? this.availabilityDetail : this.busy ? "Counts update during the run." : "Shared with this engagement’s agents.");
   }
 }

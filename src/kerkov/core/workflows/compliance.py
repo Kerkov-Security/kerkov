@@ -30,9 +30,17 @@ from kerkov.core.compliance.cinc_runtime import (
     snapshot_profile,
     snapshot_reviewed_profile,
 )
+from kerkov.core.compliance.community_fixes import (
+    CommunityFixStore,
+    verify_community_fix,
+)
 from kerkov.core.compliance.custom_profiles import CustomProfileStore
 from kerkov.core.compliance.openscap import datastream_bytes
 from kerkov.core.compliance.review import ReviewEvidence
+from kerkov.core.compliance.role_collections import (
+    prepare_role_collections,
+    verify_role_collections,
+)
 from kerkov.core.compliance.scap_catalog import (
     prepare_scap_playbook,
     prepare_scap_preset,
@@ -50,9 +58,14 @@ from kerkov.core.compliance.workflows import (
 )
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.conversation_engine import ApprovalStrategy
-from kerkov.core.docker_command import SubprocessCommandRunner, docker_preflight_failure
+from kerkov.core.docker_command import (
+    SubprocessCommandRunner,
+    docker_failure_kind,
+    docker_preflight_failure,
+)
 from kerkov.core.knowledge_base.models import RESOURCE_SECTIONS
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.workflows.compliance_chat import compliance_note
 from kerkov.core.workflows.context import WorkflowContext, WorkflowRun
 from kerkov.core.workflows.output import WorkflowOutput
 from kerkov.tools.ansible_tool import AnsibleParams
@@ -141,6 +154,25 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             )
         if request.scap_rule_ids is not None and not request.scap_fixes_of:
             raise ValueError("Choose PCI DSS rules from a saved catalog assessment")
+        if (
+            request.community_fix_id is not None
+            or request.community_fixes_of is not None
+        ):
+            if (
+                not request.community_fix_id
+                or not request.community_fixes_of
+                or request.action == "assess"
+                or request.assessment_of
+                or request.scan.openscap
+                or request.baseline_id is not None
+                or request.custom_profile
+                or request.remediation
+                or request.bootstrap_python
+                or (request.scan.user != "root" and not request.scan.sudo)
+            ):
+                raise ValueError(
+                    "Community fixes require a saved community assessment, its matching role and root or sudo access"
+                )
         if self.baseline and request.scan.profile != self.baseline["profile"]:
             raise ValueError("Baseline profile does not match the selected baseline")
         self.record = new_record(
@@ -161,9 +193,10 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         self.blocked = False
         self._failure_detail: str | None = None
         self.assessment_count = 0
-        self._scap_evidence = ReviewEvidence()
+        self._evidence = ReviewEvidence()
         self._dirty = False
         self._persistence_failed = False
+        self._remembered = False
         self._writer: asyncio.Task[None] | None = None
 
     @property
@@ -212,6 +245,11 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
     async def prepare(self, interrupt: InterruptHandle | None = None) -> None:
         blockers = controller_blockers(self.context.config)
         if blockers:
+            self.record["readiness_blocker"] = (
+                "controller_platform"
+                if self.context.config.execution_enabled
+                else "execution_disabled"
+            )
             raise ValueError(blockers[0])
         ledger = self.context.ledger()
         if ledger is None:
@@ -230,7 +268,11 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         if error:
             raise ValueError(error)
         previous = None
-        source_id = self.request.assessment_of or self.request.scap_fixes_of
+        source_id = (
+            self.request.assessment_of
+            or self.request.scap_fixes_of
+            or self.request.community_fixes_of
+        )
         if source_id:
             if self.request.assessment_of and self.request.action != "assess":
                 raise ValueError("Recovery reassessment cannot apply changes")
@@ -250,8 +292,20 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 raise ValueError(
                     "This run has no prepared profile to reassess. Start a new assessment with reviewed settings"
                 )
-            if previous.get("plan", {}).get("baseline"):
-                self.baseline = previous["plan"]["baseline"]
+            if self.request.community_fixes_of and (
+                prior.action != "assess"
+                or prior.baseline_id
+                or prior.remediation
+                or plan.get("baseline")
+                or previous["status"] != "attention"
+                or previous.get("signature") != prior.signature()
+                or plan["profile"] != str(self.store.root / source_id / "profile")
+            ):
+                raise ValueError(
+                    "Choose a completed community assessment with failed checks"
+                )
+            if plan.get("baseline"):
+                self.baseline = plan["baseline"]
             if self.request.scap_fixes_of and previous["status"] != "attention":
                 raise ValueError(
                     "Choose a completed PCI DSS assessment with failed checks"
@@ -261,6 +315,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         scap_source = None
         if self.scap_preset and previous is None:
             if not ansible_binary():
+                self.record["readiness_blocker"] = "ansible"
                 raise ValueError(
                     "Install Ansible on the controller; run kerkov setup ansible for guidance"
                 )
@@ -288,9 +343,39 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 if interrupt is not None
                 else await prepare_fixes
             )
+        preview = None
+        if self.request.action == "apply":
+            if not self.request.preview_id:
+                raise ValueError(
+                    "Preview changes and review the saved plan before applying"
+                )
+            preview = await asyncio.to_thread(self.store.load, self.request.preview_id)
+            if (
+                preview.get("status") != "previewed"
+                or preview.get("signature") != self.request.signature()
+                or not isinstance(preview.get("plan"), dict)
+            ):
+                raise ValueError(
+                    "The preview does not match these settings or files. Preview again before applying"
+                )
         await asyncio.to_thread(
-            self._prepare_files, rows, previous, scap_source, scap_playbook
+            self._prepare_files, rows, previous, scap_source, scap_playbook, preview
         )
+        if self.request.community_fix_id:
+            self.record["detail"] = (
+                "Preparing the pinned Ansible collections for the community role."
+            )
+            self.publish()
+            preparing = prepare_role_collections(
+                Path(self.context.config.compliance_projects_dir),
+                self.store.root / self.record["id"],
+                self.request.community_fix_id,
+            )
+            self.record["plan"]["community_collections"] = (
+                await run_cancellable(preparing, interrupt.interrupt_requested)
+                if interrupt is not None
+                else await preparing
+            )
         modules = self.record["plan"].get("scap_fixes", {}).get("modules", {})
         if modules:
             self.record["detail"] = (
@@ -315,13 +400,13 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         )
         if not self.request.scan.openscap:
             if not shutil.which("docker"):
+                self.record["readiness_blocker"] = "docker_cli"
                 raise ValueError(
                     "Install Docker and put its CLI on the controller PATH"
                 )
-            result = await SubprocessCommandRunner().run(
-                ["docker", "info", "--format", "{{.ServerVersion}}"], timeout_seconds=10
-            )
+            result = await SubprocessCommandRunner().docker_info()
             if not result.success:
+                self.record["readiness_blocker"] = docker_failure_kind(result)
                 raise ValueError(
                     docker_preflight_failure(result, action="assessing a host")
                 )
@@ -334,6 +419,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             )
         if self.request.scan.openscap or self.request.action != "assess":
             if not ansible_binary():
+                self.record["readiness_blocker"] = "ansible"
                 raise ValueError(
                     "Install Ansible on the controller; run kerkov setup ansible for guidance"
                 )
@@ -348,23 +434,13 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     ),
                 }
             )
-        if self.request.action == "apply":
-            if not self.request.preview_id:
-                raise ValueError(
-                    "Preview changes and review the saved plan before applying"
-                )
-            preview = await asyncio.to_thread(self.store.load, self.request.preview_id)
-            if (
-                preview.get("status") != "previewed"
-                or preview.get("signature") != self.request.signature()
-                or preview.get("plan", {}).get("fingerprint")
-                != self.record["plan"]["fingerprint"]
-                or preview.get("plan", {}).get("image")
-                != self.record["plan"].get("image")
-            ):
-                raise ValueError(
-                    "The preview does not match these settings or files. Preview again before applying"
-                )
+        if preview and any(
+            preview.get("plan", {}).get(key) != self.record["plan"].get(key)
+            for key in ("fingerprint", "image", "community_collections")
+        ):
+            raise ValueError(
+                "The preview does not match these settings or files. Preview again before applying"
+            )
         self.record.update(
             stage="preview" if self.saved_evidence_preview else "assessment",
             detail=(
@@ -382,6 +458,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         previous: dict[str, Any] | None = None,
         scap_source: Path | None = None,
         scap_playbook: Path | None = None,
+        preview: dict[str, Any] | None = None,
     ) -> None:
         scan = self.request.scan
         directory = self.store.root / self.record["id"]
@@ -462,12 +539,25 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             raise ValueError(
                 "Original profile, inputs or trust files changed. Start a new assessment with reviewed settings"
             )
+        # The copied profile is outside the cache. Retain verified origin only
+        # after matching its digest and provenance against the earlier plan.
+        if previous and bundle.get("source"):
+            verified = {**bundle["source"], "verification": "cache-verified"}
+            if previous["plan"].get("profile_bundle", {}).get("source") == verified:
+                bundle["source"] = verified
+        community_fix = None
         if self.request.action != "assess":
             alias = "selected_asset"
-            groups = {}
+            groups: dict[str, Any] = {}
+            variables: list[str] = []
             if self.baseline:
                 playbook = snapshot / "remediate.yml"
-                variables = []
+            elif self.request.community_fix_id:
+                assert previous is not None
+                community_fix = self._prepare_community_role(
+                    directory, previous, preview, bundle, profile_hash
+                )
+                playbook = Path(community_fix["playbook"])
             else:
                 params = self.request.remediation
                 if params is None or not params.profile or not params.playbook:
@@ -501,8 +591,8 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     str(local_file(v, self.workspace)) for v in params.vars_files
                 ]
             files["playbook"] = file_digest(playbook)
-            for path in variables:
-                files[path] = file_digest(Path(path))
+            for variable in variables:
+                files[variable] = file_digest(Path(variable))
             host = ssh_inventory_host(
                 scan.host,
                 scan.user,
@@ -510,6 +600,8 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 self.scan["private_key_file"],
                 self.scan["known_hosts_file"],
             )
+            if community_fix:
+                host["ansible_become"] = scan.sudo and scan.user != "root"
             inventory_path = directory / "inventory.json"
             inventory_path.write_text(
                 json.dumps({"all": {"hosts": {alias: host}, "children": groups}})
@@ -523,8 +615,17 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 check=self.request.action == "preview",
                 bootstrap_python=self.request.bootstrap_python,
             ).model_dump()
+            if community_fix:
+                self.remediation["timeout_seconds"] = 1800
+        fingerprint_parts = files.copy()
+        if community_fix:
+            fingerprint_parts.update(
+                revision=community_fix["revision"],
+                bundle_sha256=community_fix["bundle_sha256"],
+                source_report_sha256=community_fix["source_report_sha256"],
+            )
         fingerprint = hashlib.sha256(
-            json.dumps(files, sort_keys=True).encode()
+            json.dumps(fingerprint_parts, sort_keys=True).encode()
         ).hexdigest()
         self.record["plan"] = {
             "fingerprint": fingerprint,
@@ -566,6 +667,93 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 else "Custom profile applicability requires review"
             ),
         }
+        if community_fix:
+            self.record["plan"].update(
+                community_fix=community_fix,
+                changes="The entire community role runs and may change settings beyond the failed checks. Check mode can also make changes.",
+                coverage="Review the role's OS support and configuration before approval.",
+            )
+
+    def _prepare_community_role(
+        self,
+        directory: Path,
+        previous: dict[str, Any],
+        preview: dict[str, Any] | None,
+        bundle: dict[str, Any],
+        profile_hash: str,
+    ) -> dict[str, str]:
+        plan = previous["plan"]
+        origin = bundle.get("source")
+        if (
+            not origin
+            or origin.get("verification") != "cache-verified"
+            or plan.get("scan", {}).get("private_key_file")
+            != self.scan["private_key_file"]
+            or plan.get("image") != self.context.config.cinc_docker_image
+        ):
+            raise ValueError(
+                "Community fixes require the original cache-verified profile, SSH key and scanner image"
+            )
+        assessment = previous.get("after") or previous.get("before") or {}
+        self._check_community_evidence(assessment, bundle["name"], profile_hash)
+        expected = None
+        if preview:
+            reviewed = preview["plan"].get("community_fix")
+            result = preview.get("remediation")
+            if (
+                not isinstance(reviewed, dict)
+                or not isinstance(result, dict)
+                or preview["request"].get("action") != "preview"
+                or WorkflowRequest.model_validate(preview["request"]).signature()
+                != preview["signature"]
+                or result.get("success") is not True
+                or result.get("check") is not True
+                or result.get("playbook_sha256") != reviewed.get("playbook_sha256")
+                or reviewed.get("id") != self.request.community_fix_id
+                or reviewed.get("source_report_sha256") != assessment["report_sha256"]
+            ):
+                raise ValueError(
+                    "A successful check-mode preview of this role is required"
+                )
+            reviewed_directory = self.store.root / preview["id"]
+            verify_community_fix(reviewed_directory / "community", reviewed)
+            verify_role_collections(reviewed_directory, reviewed["id"])
+            expected = reviewed["bundle_sha256"]
+        fix = CommunityFixStore(
+            Path(self.context.config.compliance_projects_dir)
+        ).resolve_role(
+            self.request.community_fix_id,
+            origin["url"],
+            destination=directory / "community",
+            expected_sha256=expected,
+        )
+        return {**fix, "source_report_sha256": assessment["report_sha256"]}
+
+    def _check_community_evidence(
+        self, assessment: dict[str, Any], profile_name: str, profile_hash: str
+    ) -> None:
+        if (
+            assessment.get("engine") != "cinc"
+            or assessment.get("status") != "completed"
+            or assessment.get("evidence_status") != "scanned"
+            or assessment.get("profile_error_count") != 0
+            or assessment.get("profile_sha256") != profile_hash
+            or assessment.get("profile_name") != profile_name
+            or assessment.get("target")
+            != {key: self.scan[key] for key in ("host", "user", "port")}
+            or assessment.get("sudo") != self.scan["sudo"]
+        ):
+            raise ValueError(
+                "The community evidence does not match this host and profile"
+            )
+        report, _ = self._evidence.load(self.workspace, assessment)
+        if (
+            report["profile_error_count"]
+            or report["control_count"] != assessment.get("control_count")
+            or report["counts"] != assessment.get("counts")
+            or not report["counts"]["failed"]
+        ):
+            raise ValueError("Community fixes require verified failed checks")
 
     def _prepare_openscap_files(
         self,
@@ -638,7 +826,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         uses_sudo = scan.sudo and scan.user != "root"
         fixes = plan_scap_fixes(
             workspace=self.workspace,
-            evidence=self._scap_evidence,
+            evidence=self._evidence,
             assessment=before,
             pinned_playbook=read_scap_playbook(pinned_playbook, self.scap_preset.major),
             destination=playbook,
@@ -713,7 +901,12 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 f"Compliance plan action: {self.request.action}.",
                 f"Assessment arguments: {json.dumps(scan_arguments)}",
                 f"Remediation arguments: {json.dumps(self.remediation)}",
-                f"Saved Ansible profile for inspection: {json.dumps(self.request.remediation.profile if self.request.remediation else None)}",
+                (
+                    "This is a pinned community role. It can change settings beyond the failed checks. "
+                    "Run compliance_scan first. Run ansible with the exact arguments only if the fresh assessment has failed checks."
+                    if self.request.community_fix_id
+                    else f"Saved Ansible profile for inspection: {json.dumps(self.request.remediation.profile if self.request.remediation else None)}"
+                ),
             ]
         )
 
@@ -734,25 +927,32 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     params.get("profile") if tool.name == "compliance_scan" else None,
                 )
         except (ValueError, OSError):
-            reason = (
-                "The selected host, findings, or reviewed files changed. Scan and preview again."
-                if self.request.scap_fixes_of
-                else "Plan files or asset identity changed. Review settings and preview again before making changes."
-            )
+            if self.request.scap_fixes_of:
+                reason = "The selected host, findings, or reviewed files changed. Scan and preview again."
+            elif self.request.community_fix_id:
+                reason = "The community role requires verified failed checks and unchanged host and plan files. Assess and preview again."
+            else:
+                reason = "Plan files or asset identity changed. Review settings and preview again before making changes."
             self.blocked = True
-            self.record.update(detail=reason, stage="blocked")
+            self.record.update(
+                detail=reason, stage="blocked", block_reason="plan_changed"
+            )
             self.publish()
             await self.flush()
         if reason:
             return ToolApprovalResult(approved=False, user_message=reason)
-        self.record["detail"] = (
-            f"Waiting for {tool.name} under the current approval mode."
-        )
+        # A later evidence read still needs approval, but must not replace the
+        # execution blocker that finish() will publish and save.
+        if not self.blocked:
+            self.record["detail"] = (
+                f"Waiting for {tool.name} under the current approval mode."
+            )
         self.publish()
         await self.flush()
         if execution and self._persistence_failed:
             return ToolApprovalResult(approved=False, user_message=PERSISTENCE_FAILURE)
         result = await self.context.approval().approve(tool, params)
+        changed_detail = None
         if result.approved and execution:
             try:
                 await self._check_asset()
@@ -761,24 +961,37 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     params.get("profile") if tool.name == "compliance_scan" else None,
                 )
             except (OSError, ValueError):
+                changed_detail = "The selected asset or reviewed files changed while awaiting approval. Start a new assessment."
                 result = ToolApprovalResult(
                     approved=False,
-                    user_message="The selected asset or reviewed files changed while awaiting approval. Start a new assessment.",
+                    user_message=changed_detail,
                 )
         if not result.approved and execution:
             self.blocked = True
             self.record.update(
                 stage="blocked",
-                detail="Tool approval denied. Review evidence before starting further changes.",
+                block_reason="plan_changed" if changed_detail else "approval_denied",
+                detail=changed_detail
+                or "Tool approval denied. Review evidence before starting further changes.",
             )
         elif tool.name == "ansible" and params.get("action", "run") == "run":
             self.remediation_attempted = True
             self.record["stage"] = (
                 "preview" if self.request.action == "preview" else "remediation"
             )
+            self.record["detail"] = (
+                "Running Ansible in check mode. Large roles can take several minutes."
+                if self.request.action == "preview"
+                else "Applying changes with Ansible. Verification follows this step."
+            )
         elif tool.name == "compliance_scan":
             self.record["stage"] = (
                 "verification" if self.remediation_attempted else "assessment"
+            )
+            self.record["detail"] = (
+                "Verifying the host after remediation."
+                if self.remediation_attempted
+                else "Running the assessment. Large profiles can take several minutes."
             )
         self.pending = tool.name if result.approved and execution else None
         self.publish()
@@ -788,6 +1001,17 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             self.remediation_attempted = attempted_before_call
             return ToolApprovalResult(approved=False, user_message=PERSISTENCE_FAILURE)
         return result
+
+    def verification_scan(self) -> dict[str, Any]:
+        """Reuse the exact profile snapshot from the fresh pre-apply assessment."""
+        if self.request.scan.openscap:
+            return dict(self.scan)
+        directory = (self.record["before"] or {}).get("artifact_directory")
+        if not isinstance(directory, str) or not directory:
+            raise ValueError(
+                "The fresh assessment did not identify a verification snapshot."
+            )
+        return {**self.scan, "profile": directory + "/profile"}
 
     def _check_call(self, tool: BaseTool, params: dict) -> str | None:
         if self.saved_evidence_preview:
@@ -814,11 +1038,9 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             if self.remediation_attempted and self.request.action != "apply":
                 return "This preview does not include a verification stage"
             actual = ComplianceScanParams.model_validate(params).model_dump()
-            expected = dict(self.scan)
-            if self.assessment_count and not self.request.scan.openscap:
-                expected["profile"] = (
-                    self.record["before"]["artifact_directory"] + "/profile"
-                )
+            expected = (
+                self.verification_scan() if self.assessment_count else dict(self.scan)
+            )
             actual.pop("timeout_seconds", None)
             expected.pop("timeout_seconds", None)
             # Verification compares control IDs from the returned rows, so a
@@ -834,10 +1056,10 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 return "An assessment already exists; continue the selected plan"
             return None
         if tool.name == "ansible":
-            actual = AnsibleParams.model_validate(params)
-            if actual.action == "profile":
+            ansible = AnsibleParams.model_validate(params)
+            if ansible.action == "profile":
                 selected = self.request.remediation
-                if selected is not None and actual == AnsibleParams(
+                if selected is not None and ansible == AnsibleParams(
                     action="profile", profile=selected.profile
                 ):
                     return None
@@ -852,11 +1074,12 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 and not before["has_inconclusive_results"]
             ):
                 return "All selected checks passed; no remediation is required"
-            actual = AnsibleParams.model_validate(params).model_dump()
+            actual = ansible.model_dump()
             expected = dict(self.remediation)
-            for key in ("timeout_seconds", "max_hosts"):
-                actual.pop(key, None)
-                expected.pop(key, None)
+            if not self.request.community_fix_id:
+                for key in ("timeout_seconds", "max_hosts"):
+                    actual.pop(key, None)
+                    expected.pop(key, None)
             if actual != expected:
                 return "Remediation arguments differ from the reviewed plan"
             return None
@@ -909,12 +1132,21 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 path = name
             if file_digest(Path(path)) != digest:
                 raise ValueError("A reviewed plan file changed")
+        if self.request.community_fix_id and scan_profile is None:
+            directory = self.store.root / self.record["id"]
+            verify_community_fix(directory / "community", plan["community_fix"])
+            verify_role_collections(directory, self.request.community_fix_id)
+            self._check_community_evidence(
+                self.record["before"],
+                plan["profile_bundle"]["name"],
+                plan["files"]["profile_sha256"],
+            )
         if self.request.scap_fixes_of and scan_profile is None:
             fixes = plan["scap_fixes"]
             verify_scap_modules(self.store.root / self.record["id"], fixes["modules"])
             selected = set(fixes["selected"])
             current = failed_scap_rules(
-                self._scap_evidence, self.workspace, self.record["before"]
+                self._evidence, self.workspace, self.record["before"]
             )
             if not selected or not selected <= current:
                 raise ValueError("The selected PCI DSS findings have changed")
@@ -931,6 +1163,8 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         if name == "compliance_scan":
             try:
                 data = json.loads(result.output or "{}")
+                if not isinstance(data, dict):
+                    raise ValueError("Invalid assessment report")
                 statuses = (
                     "passed",
                     "failed",
@@ -945,6 +1179,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     and metadata.get("status") == "completed"
                     and data.get("evidence_status") == "scanned"
                     and data.get("control_count", 0) > 0
+                    and isinstance(counts, dict)
                     and all(
                         type(counts.get(key)) is int and counts[key] >= 0
                         for key in statuses
@@ -959,6 +1194,14 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     and data.get("target")
                     == {key: self.scan[key] for key in ("host", "user", "port")}
                     and data.get("sudo") == self.scan["sudo"]
+                    and (
+                        not self.request.community_fix_id
+                        or (
+                            data.get("engine") == "cinc"
+                            and data.get("profile_name")
+                            == self.record["plan"]["profile_bundle"]["name"]
+                        )
+                    )
                     and (
                         not self.request.scan.openscap
                         or (
@@ -990,21 +1233,35 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 self.assessment_count += 1
             except (ValueError, TypeError, KeyError):
                 self.failed = True
-                self.record["detail"] = (
+                if metadata.get("failure_code"):
+                    self.record["scan_failure"] = metadata["failure_code"]
+                detail = (
                     result.error
-                    or "Assessment evidence could not be verified; review scanner artifacts"
+                    or "Assessment evidence could not be verified. Review scanner artifacts."
                 )
-                self._failure_detail = self.record["detail"]
+                if self.remediation_attempted:
+                    detail = f"Follow-up verification failed. {detail}"
+                    remediation = self.record["remediation"] or {}
+                    if remediation.get("success") is False:
+                        prior = remediation["error"].rstrip()
+                        separator = " " if prior.endswith((".", "!", "?")) else ". "
+                        detail = f"{prior}{separator}{detail}"
+                self.record["detail"] = self._failure_detail = detail
         elif name == "ansible":
             self.record["remediation"] = {**metadata, "success": result.success}
             if not result.success:
                 self.failed = True
                 self.record["detail"] = (
-                    result.error
-                    or "Remediation failed; verify possible partial changes"
+                    result.error or "Remediation failed. Check for partial changes."
                 )
                 self._failure_detail = self.record["detail"]
+                self.record["remediation"]["error"] = self._failure_detail
         self.publish()
+
+    @property
+    def fell_short(self) -> bool:
+        """Whether the finished run missed its plan without being interrupted."""
+        return self.record["status"] in {"failed", "blocked", "incomplete"}
 
     async def finish(self, interrupt: InterruptHandle) -> None:
         record = self.record
@@ -1073,6 +1330,17 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 "verified" if after and self.request.action == "apply" else "passed",
                 "All selected baseline checks passed. This is not overall certification.",
             )
+        elif (
+            self.request.community_fix_id
+            and before
+            and before["counts"]["failed"] == 0
+            and not self.remediation_attempted
+        ):
+            status, detail = (
+                "attention",
+                "The latest assessment found no failed checks, but some results "
+                "are inconclusive. The role did not run. Review the assessment evidence.",
+            )
         elif self.request.action == "assess" or after:
             status, detail = (
                 "attention",
@@ -1083,9 +1351,39 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 "incomplete",
                 "The selected workflow did not complete. Review saved evidence.",
             )
+        if self.request.action == "apply":
+            record["remediation_attempted"] = self.remediation_attempted
+        warnings = (record["remediation"] or {}).get("role_warnings")
+        if self.request.community_fix_id and warnings:
+            count = warnings["count"]
+            label = "warning" if count == 1 else "warnings"
+            notice = f"Review {count} role {label} in the Ansible log."
+            if warnings["reboot_required"]:
+                notice += (
+                    " Applying these changes may require a reboot."
+                    if self.request.action == "preview"
+                    else " The role deferred a required reboot. Rescan after the planned reboot."
+                )
+            record["remediation"]["role_warnings"] = {**warnings, "notice": notice}
+            detail = f"{detail} {notice}"
         record.update(status=status, stage="finished", detail=detail)
         self.publish()
         await self.flush()
+        if (
+            self.context.remember is not None
+            and not self._remembered
+            and self.context_id == self.context.context_id()
+            and self.workspace == self.context.workspace()
+            and not self.context.closed()
+        ):
+            self._remembered = True
+            try:
+                self.context.remember(compliance_note(record))
+            except OSError:
+                self.output.warning(
+                    "The compliance result could not be saved to conversation history. "
+                    "Check the run record before relying on it after resume."
+                )
 
 
 def merge_history(
@@ -1125,6 +1423,14 @@ def read_evidence(workspace: Path, run_id: str, phase: str) -> str:
         raise ValueError("Evidence must belong to this engagement workspace")
     with path.open("rb") as handle:
         body = handle.read(32_001)
+        if phase == "remediation" and len(body) > 32_000:
+            # Ansible writes the failed task and final recap at the end.
+            handle.seek(-28_000, 2)
+            return (
+                body[:4_000].decode("utf-8", errors="replace")
+                + "\n[Middle omitted. Full log remains in the saved artifact.]\n"
+                + handle.read(28_000).decode("utf-8", errors="replace")
+            )
     return body[:32_000].decode("utf-8", errors="replace") + (
         "\n[Preview limited to 32,000 bytes. Full evidence remains in the saved artifact.]"
         if len(body) > 32_000

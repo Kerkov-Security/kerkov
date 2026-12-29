@@ -69,6 +69,7 @@ from kerkov.core.session.approval_rules import (
     split_write_content_lines,
 )
 from kerkov.core.session.continuation import CONTINUATION_PROMPTS, Continuation
+from kerkov.core.session.message_queue import MessageQueue, QueuedMessage
 from kerkov.core.tool_call_context import ToolCallContext, running_tool_call
 from kerkov.core.tool_call_display import summarize_call, summarize_output
 from kerkov.core.tool_output import (  # noqa: F401  (re-exported)
@@ -491,6 +492,9 @@ class OutputSink(ABC):
     def error(self, msg: str) -> None:
         """Error line."""
         pass
+
+    def operator_message(self, entry: QueuedMessage) -> None:
+        """A queued message was just added to the conversation. Default: no-op."""
 
     @abstractmethod
     def assistant_text(self, content: str) -> None:
@@ -965,6 +969,9 @@ class LoopSession:
     interrupt_ends_turn: bool = False
     # Operator text queued for this run, drained at the top of each iteration.
     inbox: Optional["asyncio.Queue[str]"] = None
+    # The main conversation's counterpart of `inbox`. Its entries can be reordered
+    # or taken back, and sending one now ends the turn even in the CLI's mode.
+    message_queue: Optional[MessageQueue] = None
     # Tools that still run once a stop is requested. `report` writes nothing
     # outside the run and is how a stopped agent hands back what it found, so
     # skipping it would throw away the findings the stop was meant to preserve.
@@ -1053,6 +1060,11 @@ class ConversationEngine:
                     session.output.iteration_start(iteration)
 
                 self._drain_inbox(session)
+                # A queued response was written without seeing the message, so its
+                # calls run first.
+                if queued is None and self._deliver_queued_messages(session):
+                    completion = session.completion
+                    follow_up = []
                 await self._refresh_ledger_block(session)
 
                 try:
@@ -1156,6 +1168,7 @@ class ConversationEngine:
                                 "Could not save the conversation title."
                             )
                     if response.output_limit_reached:
+                        self._hold_queued_messages(session)
                         session.output.partial_response(response.content)
                     else:
                         session.output.final(response.content)
@@ -1165,6 +1178,8 @@ class ConversationEngine:
                             and at_cap
                             and looks_like_deferred_execution(response.content)
                         )
+                        if not finished:
+                            self._hold_queued_messages(session)
                     await self._check_compaction(session)
                     report_usage(response.usage)
                     if check_usage is not None:
@@ -1180,6 +1195,7 @@ class ConversationEngine:
                     report_usage(response.usage)
                     continue
                 else:
+                    self._hold_queued_messages(session)
                     session.output.warning(
                         OUTPUT_LIMIT_NOTICE
                         if response.output_limit_reached
@@ -1192,6 +1208,7 @@ class ConversationEngine:
             else:
                 # Every other exit breaks, so this runs only when the cap ended
                 # the loop, not when an answer arrived on its last iteration.
+                self._hold_queued_messages(session)
                 session.output.warning(
                     f"⚠ Reached maximum iterations ({session.max_iterations}). "
                     "Stopping to prevent infinite loops."
@@ -1236,6 +1253,8 @@ class ConversationEngine:
             and not state.checked_since_tools
             and state.checks < MAX_COMPLETION_CHECKS
             and not (session.awaiting_agents is not None and session.awaiting_agents())
+            # The next turn starts on it, so the operator decides what comes next.
+            and not (session.message_queue and session.message_queue.has_message)
             # Most chat needs no tools; there, only announced work is suspicious.
             and (state.used_tools or looks_like_deferred_execution(response.content))
         )
@@ -1291,12 +1310,9 @@ class ConversationEngine:
         """
         if self._stop_requested(session):
             raise InterruptedByUser()
-        if session.interrupt_ends_turn:
-            max_response_tokens = await self._await_interruptible(
-                session, self._resolve_max_response_tokens(session)
-            )
-        else:
-            max_response_tokens = await self._resolve_max_response_tokens(session)
+        max_response_tokens = await self._await_stoppable(
+            session, self._resolve_max_response_tokens(session)
+        )
         if self._stop_requested(session):
             raise InterruptedByUser()
         messages = self._messages_for_provider(session, follow_up)
@@ -1515,6 +1531,7 @@ class ConversationEngine:
                         session.interrupt_ends_turn
                         and tool_call.tool_name not in session.stop_exempt_tools
                     ),
+                    send_now=self._send_now_event(session),
                     context=context,
                 )
                 if tool_result is None:
@@ -1614,6 +1631,7 @@ class ConversationEngine:
         output: OutputSink,
         interrupt: Optional[InterruptHandle],
         stop_sensitive: bool,
+        send_now: Optional[asyncio.Event] = None,
         context: Optional[ToolCallContext] = None,
     ) -> Tuple[ToolApprovalResult, Optional[ToolResult]]:
         """Approve and execute one tool call, returning no result on denial."""
@@ -1621,6 +1639,8 @@ class ConversationEngine:
 
         def check_stop() -> None:
             if stop_sensitive and interrupt and interrupt.interrupt_requested.is_set():
+                raise InterruptedByUser()
+            if send_now is not None and send_now.is_set():
                 raise InterruptedByUser()
 
         async def approve() -> ToolApprovalResult:
@@ -1645,8 +1665,8 @@ class ConversationEngine:
 
         check_stop()
         output.tool_pending_approval(tool.name, params)
-        approved = await self._run_interruptible(
-            approve(), interrupt if stop_sensitive else None
+        approved = await run_interruptible(
+            approve(), interrupt if stop_sensitive else None, send_now
         )
         check_stop()
         if not approved.approved:
@@ -1654,7 +1674,7 @@ class ConversationEngine:
         with output.status(
             f"[bold yellow]Running {tool.name}... [dim](Esc to interrupt)[/dim]"
         ):
-            return approved, await self._run_interruptible(execute(), interrupt)
+            return approved, await run_interruptible(execute(), interrupt, send_now)
 
     @staticmethod
     def _skip_reason(
@@ -1817,13 +1837,24 @@ class ConversationEngine:
 
     async def _await_interruptible(self, session: LoopSession, coro: Any) -> Any:
         """Await a coroutine, honoring the session's interrupt handle if present."""
-        return await self._run_interruptible(coro, session.interrupt)
+        return await run_interruptible(
+            coro, session.interrupt, self._send_now_event(session)
+        )
+
+    async def _await_stoppable(
+        self, session: LoopSession, coro: Coroutine[Any, Any, _T]
+    ) -> _T:
+        """Await work that is cancelled only when the turn ends with it."""
+        return await run_interruptible(
+            coro,
+            session.interrupt if session.interrupt_ends_turn else None,
+            self._send_now_event(session),
+        )
 
     @staticmethod
-    async def _run_interruptible(
-        coro: Coroutine[Any, Any, _T], interrupt: Optional[InterruptHandle]
-    ) -> _T:
-        return await run_interruptible(coro, interrupt)
+    def _send_now_event(session: LoopSession) -> Optional[asyncio.Event]:
+        queue = session.message_queue
+        return queue.send_now_requested if queue is not None else None
 
     async def _resolve_max_response_tokens(self, session: LoopSession) -> Optional[int]:
         """Pick the per-turn output cap: explicit config, else the model's cap."""
@@ -1834,8 +1865,9 @@ class ConversationEngine:
         return await session.provider.get_max_output_tokens()
 
     def _stop_requested(self, session: LoopSession) -> bool:
-        """True when this run should end because its interrupt is set."""
-        return (
+        """True when this run should end: it was stopped, or a message is sent now."""
+        send_now = self._send_now_event(session)
+        return (send_now is not None and send_now.is_set()) or (
             session.interrupt_ends_turn
             and session.interrupt is not None
             and session.interrupt.interrupt_requested.is_set()
@@ -1859,6 +1891,39 @@ class ConversationEngine:
                 session,
                 Message(role="user", content=OPERATOR_MESSAGE_PREFIX + text),
             )
+
+    def _deliver_queued_messages(self, session: LoopSession) -> bool:
+        """Add the queued messages to the conversation; True if there were any.
+
+        Runs where `_drain_inbox` does, and for the same reason. They share the
+        turn's id: a reply that answers more than one message is not a rateable pair.
+        """
+        queue = session.message_queue
+        if queue is None or not queue.has_message:
+            return False
+        if not session.interrupt_ends_turn and session.interrupt is not None:
+            # An interrupt that lost its race with a finishing tool is spent; left
+            # set, it would cancel the request that answers these messages.
+            session.interrupt.reset_interrupt()
+        while (entry := queue.take_message()) is not None:
+            session.output.operator_message(entry)
+            self._append(session, Message(role="user", content=entry.text))
+        # New instructions reset what the turn has shown so far, except the checks
+        # it has used up and a refusal, which may be newer than the message.
+        session.completion = TurnCompletion(
+            checks=session.completion.checks,
+            operator_intervened=session.completion.operator_intervened,
+        )
+        return True
+
+    def _hold_queued_messages(self, session: LoopSession) -> None:
+        """Keep queued input out of the next turn after one that did not finish.
+
+        A message being sent now still goes: the operator asked for it by name.
+        """
+        queue = session.message_queue
+        if queue is not None and not queue.send_now_requested.is_set():
+            queue.hold()
 
     async def _refresh_ledger_block(self, session: LoopSession) -> None:
         """Re-serialize the ledger for this iteration (cheap — memoized on revision).
@@ -1998,13 +2063,8 @@ class ConversationEngine:
             session.history, summarize_fn=self._make_summarize_fn(session)
         )
         try:
-            if session.interrupt_ends_turn:
-                updated_history = await self._await_interruptible(session, compaction)
-            else:
-                updated_history = await compaction
+            updated_history = await self._await_stoppable(session, compaction)
         except InterruptedByUser:
-            if not session.interrupt_ends_turn:
-                raise
             session.output.info("Stopped context compaction at the operator's request")
             return
         except Exception as exc:

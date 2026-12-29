@@ -274,7 +274,7 @@ p, h1, h2 {
   transform: translateY(-50%);
 }
 
-.brand-mark .show-in-dark, .welcome-art .show-in-dark {
+.brand-mark .show-in-dark {
   filter: brightness(1.7);
 }
 
@@ -514,27 +514,6 @@ p, h1, h2 {
   text-align: center;
 }
 
-.welcome-art {
-  position: relative;
-  width: min(360px, 100%);
-  margin-bottom: 22px;
-  color: var(--accent);
-  background: radial-gradient(ellipse at center, var(--accent-fill), transparent 67%);
-}
-
-.welcome-art svg {
-  display: block;
-  width: 100%;
-}
-
-.welcome-art img {
-  position: absolute;
-  inset: 3% 0;
-  width: 100%;
-  height: 94%;
-  object-fit: contain;
-}
-
 .welcome-state h2 {
   margin: 0;
   font-size: clamp(26px, 4.4cqi, 38px);
@@ -675,23 +654,6 @@ p, h1, h2 {
   color: var(--text);
   font-size: 14px;
   gap: 10px;
-}
-
-.message.assistant .message-label::before {
-  content: "K";
-  content: "K" / "";
-  display: grid;
-  place-items: center;
-  width: 25px;
-  height: 25px;
-  border-radius: 8px;
-  background: var(--primary);
-  color: var(--primary-text);
-  font: 700 15px/1 var(--sans);
-}
-
-@container transcript (min-width: 540px) {
-  .message.assistant .message-body { margin-inline-start: 35px; }
 }
 
 .message-body {
@@ -967,6 +929,66 @@ p.command-reply-body {
   color: var(--muted);
 }
 
+/* Keep waiting messages below live output until delivery places them in history. */
+.message-queue {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: min(100%, 880px);
+  margin-inline: auto;
+}
+
+.message-queue-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 2px 10px;
+  margin: 0 4px;
+  text-align: right;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.message-queue[data-held="true"] #message-queue-status { color: var(--warning); }
+
+.message-queue-heading span:empty { display: none; }
+
+#message-queue-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#message-queue-list li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.message-queue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.message-queue-actions button {
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.message-queue-actions button:hover:not(:disabled) { background: var(--panel); }
+.message-queue-actions button:disabled { opacity: .5; }
+
 .composer {
   flex-shrink: 0;
   width: min(100%, 944px);
@@ -1016,12 +1038,13 @@ p.command-reply-body {
 
 .composer-actions {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  align-items: flex-end;
   gap: 12px;
 }
 
-#send-button {
+.composer-actions .provider-picker-row { margin-right: auto; }
+
+#send-button, .composer-actions #stop-button {
   display: grid;
   place-items: center;
   flex: none;
@@ -1029,9 +1052,19 @@ p.command-reply-body {
   height: 36px;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: 50%;
   background: var(--primary);
   color: var(--primary-text);
+}
+
+.composer-actions #stop-button span {
+  display: none;
+}
+
+.composer-actions #stop-button::before {
+  content: "";
+  border: 7px solid currentColor;
+  border-radius: 3px;
 }
 
 #send-button:disabled {
@@ -1575,6 +1608,8 @@ p.command-reply-body {
   overflow-y: auto;
 }
 
+#conversation-approval-host:has(.approval-tray:not([hidden])) { min-height: 104px; }
+
 .approval-tray {
   padding: 16px 26px;
   margin-bottom: 16px;
@@ -1720,10 +1755,10 @@ p.command-reply-body {
 }
 
 @media (pointer: coarse) {
-  .header-mode, .approval-option, .theme-toggle, .expand-toggle, #send-button {
+  .header-mode, .approval-option, .theme-toggle, .expand-toggle, #send-button, .composer-actions #stop-button {
     min-height: 44px;
   }
-  .theme-toggle, .expand-toggle, #send-button { min-width: 44px; }
+  .theme-toggle, .expand-toggle, #send-button, .composer-actions #stop-button { min-width: 44px; }
 }
 
 @media (max-width: 1150px) {
@@ -1806,6 +1841,7 @@ p.command-reply-body {
   .shortcut-arrow, .composer-footer > span:first-child { display: none; }
   .message-stream { padding: 20px 12px; }
   .composer { padding: 0 14px 16px; }
+  .message-queue-actions button { min-height: 40px; }
   .approval-tray { padding-inline: 14px; }
 }
 
@@ -1815,7 +1851,6 @@ p.command-reply-body {
   .composer-footer { font-size: 11px; }
   .composer-footer > span:last-child { margin: auto; }
   .composer-field { padding: 12px; }
-  .welcome-art { max-width: 285px; margin-bottom: 14px; }
   .welcome-description { margin: 10px 0 22px; font-size: 14px; }
   .welcome-actions button { flex-direction: column; justify-content: center; text-align: center; gap: 7px; }
   .shortcut-icon { width: 28px; height: 28px; padding: 4px; }
@@ -1831,21 +1866,19 @@ p.command-reply-body {
 
 @media (max-height: 780px) {
   .context-section { padding-block: 17px; }
-  .welcome-art { width: min(260px, 94%); margin-bottom: 12px; }
   .welcome-description { margin-block: 8px 20px; }
   .welcome-actions button { min-height: 52px; padding-block: 9px; }
   .composer { padding-bottom: 12px; }
   .message-stream { padding-block: 12px; }
   .conversation:has(.approval-tray:not([hidden])) .message-stream { padding-block: 0; }
+  .conversation:has(.approval-tray:not([hidden])) .composer textarea { max-height: 72px; }
 }
 
 @container transcript (max-height: 440px) {
-  .welcome-art { width: min(248px, 96%); margin-bottom: 12px; }
   .welcome-description { margin-block: 8px 18px; }
 }
 
 @container transcript (max-height: 360px) {
-  .welcome-art { width: 176px; margin-bottom: 6px; }
   .welcome-description {
     position: absolute;
     width: 1px;

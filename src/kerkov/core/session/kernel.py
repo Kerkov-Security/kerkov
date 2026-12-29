@@ -16,6 +16,7 @@ from kerkov.core.cancellable_task import InterruptHandle
 from kerkov.core.conversation_engine import ApprovalStrategy, LoopSession, OutputSink
 from kerkov.core.knowledge_base.engagement_kb import EngagementKnowledgeBase
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
+from kerkov.core.session.message_queue import MessageQueue
 from kerkov.core.session.state import SessionState
 from kerkov.core.workflows.registry import engagement_workflow_prompts
 from kerkov.models.basic_models import Message
@@ -48,12 +49,14 @@ class SessionKernel:
         awaiting_agents: Optional[Callable[[], bool]] = None,
         compaction_warning_shown: bool = False,
         context_only: bool = False,
+        message_queue: Optional[MessageQueue] = None,
     ) -> LoopSession:
         """Assemble a turn's `LoopSession`, filling config/provider from state.
 
         The engagement's active workflow (e.g. CTF) prepends its objective
         overlay to `transient_prompts`, so every main turn carries it. A
         `one_shot` turn has no later turn to stop for, so it always continues.
+        A `context_only` workflow turn follows its plan: queued messages wait.
         """
         state = self.state
         config = state.config
@@ -91,4 +94,5 @@ class SessionKernel:
             awaiting_agents=awaiting_agents,
             compaction_warning_shown=compaction_warning_shown,
             context_only=context_only,
+            message_queue=None if context_only else message_queue,
         )
