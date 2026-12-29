@@ -16,16 +16,18 @@ text is surfaced. ``TerminalScreen`` is fed every output chunk and exposes:
   * ``render_new()`` — the content produced since the previous call, for ``poll``.
 
 ``render_new`` relies on the invariant that the live screen sits immediately
-after the scrollback history: ``new_history + screen`` therefore starts at the
+after the scrollback history: ``unread_history + screen`` therefore starts at the
 same absolute line as the screen shown by the previous poll, so dropping their
 longest common prefix yields exactly the new content (correct for both the
-scroll and in-place-redraw cases).
+scroll and in-place-redraw cases). The scrollback counts its own unread lines,
+because its length stops growing once full and restarts when a program clears it.
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+from collections import deque
 from typing import Any
 
 import pyte  # type: ignore
@@ -35,6 +37,33 @@ DEFAULT_ROWS = 30
 DEFAULT_HISTORY = 5000
 
 logger = logging.getLogger(__name__)
+
+
+class _Scrollback(deque):
+    """Bounded scrollback that counts the lines no poll has returned yet."""
+
+    def __init__(self, maxlen: int):
+        super().__init__(maxlen=maxlen)
+        self.unread = 0
+        self.unread_dropped = 0
+
+    def append(self, line: Any) -> None:
+        super().append(line)
+        if self.unread < len(self):
+            self.unread += 1
+        else:
+            self.unread_dropped += 1
+
+    def clear(self) -> None:
+        super().clear()
+        self.unread = 0
+
+    def take_unread(self) -> tuple[list[Any], int]:
+        """Return the unread lines and how many more were dropped, marking all read."""
+        lines = [self[i] for i in range(len(self) - self.unread, len(self))]
+        dropped = self.unread_dropped
+        self.unread = self.unread_dropped = 0
+        return lines, dropped
 
 
 class TerminalScreen:
@@ -48,11 +77,11 @@ class TerminalScreen:
     ):
         self._cols = cols
         self._screen = pyte.HistoryScreen(cols, rows, history=history, ratio=0.5)
+        self._scrollback = _Scrollback(history)
+        self._screen.history = self._screen.history._replace(top=self._scrollback)
         self._stream = pyte.Stream(self._screen)
         self._lock = threading.Lock()
 
-        # Incremental-poll state.
-        self._emitted_history = 0
         self._last_screen: list[str] = []
 
     def feed(self, data: str) -> None:
@@ -77,25 +106,26 @@ class TerminalScreen:
         """
         Render content produced since the previous render_new() call.
 
-        Returns "" when nothing has changed since the last call.
+        Returns "" when nothing has changed since the last call. Starts with a
+        note when more lines scrolled past than the scrollback holds.
         """
         with self._lock:
-            history = self._history_lines()
-            new_history = history[self._emitted_history :]
+            unread, dropped = self._scrollback.take_unread()
             screen = self._screen_lines()
 
-            candidate = new_history + screen
-            overlap = _common_prefix_len(self._last_screen, candidate)
-
-            self._emitted_history = len(history)
+            candidate = [_render_row(row, self._cols) for row in unread] + screen
+            # The oldest dropped lines are the previous screen's, already returned.
+            overlap = _common_prefix_len(self._last_screen[dropped:], candidate)
+            missed = dropped - len(_trim_trailing_blank(self._last_screen))
             self._last_screen = screen
 
             emitted = candidate[overlap:]
+        if missed > 0:
+            emitted.insert(0, f"[{missed} earlier lines exceeded the scrollback]")
         return "\n".join(_trim_trailing_blank(emitted))
 
     def _history_lines(self) -> list[str]:
-        top = self._screen.history.top
-        return [_render_row(row, self._cols) for row in top]
+        return [_render_row(row, self._cols) for row in self._scrollback]
 
     def _screen_lines(self) -> list[str]:
         return [line.rstrip() for line in self._screen.display]

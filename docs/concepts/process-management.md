@@ -871,11 +871,16 @@ an interactive Python session is unusable.
 
 `poll` must return only what is new, and the emulator has no notion of "since
 last time". `render_new()` reconstructs it from an invariant: the live screen
-sits immediately after the scrollback history, so `new_history + screen` begins
+sits immediately after the scrollback history, so `unread_history + screen` begins
 at the same absolute line as the screen the previous poll returned. Dropping the
 longest common prefix of the two therefore yields exactly the new content — and
 it is correct both when the terminal scrolled and when it redrew in place, which
 a simple line count would not be.
+
+The scrollback counts its own unread lines. Its length cannot serve as a
+position: it stops growing at 5000 lines and returns to zero when a program
+clears it, as `clear` does on Linux. When more than 5000 lines arrive between two
+polls, the oldest are gone and the output starts with a note saying how many.
 
 ### One consequence worth knowing
 

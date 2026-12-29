@@ -44,6 +44,49 @@ class TerminalScreenTest(unittest.TestCase):
         self.assertEqual(new_lines, [f"line{i}" for i in range(3, 12)])
         self.assertNotIn("line2", new_lines)
 
+    def test_render_new_keeps_every_line_once_the_scrollback_is_full(self):
+        screen = TerminalScreen(cols=80, rows=5, history=20)
+        screen.feed("".join(f"old{i}\r\n" for i in range(40)))
+        screen.render_new()
+        for start in (0, 12):
+            screen.feed("".join(f"new{i}\r\n" for i in range(start, start + 12)))
+            self.assertEqual(
+                screen.render_new().splitlines(),
+                [f"new{i}" for i in range(start, start + 12)],
+            )
+
+    def test_render_new_keeps_output_after_the_scrollback_is_cleared(self):
+        """`clear` on Linux erases the scrollback as well as the screen."""
+        screen = TerminalScreen(cols=80, rows=5, history=100)
+        screen.feed("".join(f"old{i}\r\n" for i in range(40)))
+        screen.render_new()
+        screen.feed("\x1b[H\x1b[2J\x1b[3J")
+        screen.feed("".join(f"new{i}\r\n" for i in range(12)))
+        self.assertEqual(
+            screen.render_new().splitlines(), [f"new{i}" for i in range(12)]
+        )
+
+    def test_render_new_reports_lines_the_scrollback_could_not_hold(self):
+        screen = TerminalScreen(cols=80, rows=5, history=20)
+        screen.render_new()
+        screen.feed("same\r\n" * 40)
+        note, *lines = screen.render_new().splitlines()
+        # 36 lines scrolled off the 5-row screen into 20 lines of history.
+        self.assertIn("16 earlier lines", note)
+        self.assertEqual(lines, ["same"] * 24)
+        screen.feed("next\r\n")
+        self.assertEqual(screen.render_new(), "next")
+
+    def test_render_new_does_not_report_dropped_lines_it_already_returned(self):
+        screen = TerminalScreen(cols=80, rows=5, history=20)
+        screen.feed("".join(f"seen{i}\r\n" for i in range(4)))
+        screen.render_new()
+        # 22 lines scroll off, so the 2 dropped ones are from the last poll.
+        screen.feed("".join(f"new{i}\r\n" for i in range(22)))
+        self.assertEqual(
+            screen.render_new().splitlines(), [f"new{i}" for i in range(22)]
+        )
+
     def test_render_full_includes_scrollback_and_screen(self):
         screen = TerminalScreen(cols=80, rows=4, history=100)
         screen.feed("".join(f"row{i}\r\n" for i in range(10)))
