@@ -27,6 +27,7 @@ from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.session import WebKerkovSession
 from tests.web.agent_panel_test import _report, _spawn
 from tests.web.web_runtime_test import (
+    EVENT_TIMEOUT_SECONDS,
     _collect_until,
     _config,
     _EchoTool,
@@ -161,9 +162,9 @@ async def test_stop_cancels_provider_work_and_next_turn_keeps_session(
         web.handle_user_message("Start work", interrupt=interrupt)
     )
     try:
-        await asyncio.wait_for(provider.started.wait(), timeout=2)
+        await asyncio.wait_for(provider.started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         _stop(web, interrupt)
-        await asyncio.wait_for(task, timeout=2)
+        await asyncio.wait_for(task, timeout=EVENT_TIMEOUT_SECONDS)
         assert provider.cancelled.is_set()
         assert interrupt.interrupt_requested.is_set()
         assert provider.completions == (1 if phase == "complete" else 0)
@@ -181,7 +182,8 @@ async def test_stop_cancels_provider_work_and_next_turn_keeps_session(
 
         provider.block = False
         await asyncio.wait_for(
-            web.handle_user_message("Continue", interrupt=EventInterrupt()), timeout=2
+            web.handle_user_message("Continue", interrupt=EventInterrupt()),
+            timeout=EVENT_TIMEOUT_SECONDS,
         )
         assert web.engagement_store.engagement_id == engagement_id
         assert web.conversation_history[-1].content == "Continued safely"
@@ -211,11 +213,11 @@ async def test_stop_during_compaction_cancels_summary_without_replacing_history(
     interrupt = EventInterrupt()
     task = asyncio.create_task(web.handle_user_message("Answer", interrupt=interrupt))
     try:
-        await asyncio.wait_for(provider.started.wait(), timeout=2)
+        await asyncio.wait_for(provider.started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         history = list(web.conversation_history)
         engagement_id = web.engagement_store.engagement_id
         _stop(web, interrupt)
-        await asyncio.wait_for(task, timeout=2)
+        await asyncio.wait_for(task, timeout=EVENT_TIMEOUT_SECONDS)
         assert provider.cancelled.is_set()
         assert provider.completions == 2
         assert web.conversation_history == history
@@ -275,14 +277,16 @@ async def test_stop_pending_approval_never_runs_side_effect_or_remaining_calls(
         web.handle_user_message("Run checks", interrupt=interrupt)
     )
     try:
-        events = await _collect_until(web.bus, "approval.request", timeout=2)
+        events = await _collect_until(
+            web.bus, "approval.request", timeout=EVENT_TIMEOUT_SECONDS
+        )
         approval_id = events[-1]["payload"]["approval_id"]
         if approve_first:
             assert web.resolve_approval(approval_id, "approve")
         # Deliberately do not yield between approval and stop: cancellation must
         # win before even a tool whose coroutine returns immediately can run.
         _stop(web, interrupt)
-        await asyncio.wait_for(task, timeout=2)
+        await asyncio.wait_for(task, timeout=EVENT_TIMEOUT_SECONDS)
         tool.run.assert_not_awaited()
         assert len(provider.requests) == 1
         _assert_balanced_results(web)
@@ -313,16 +317,17 @@ async def test_stop_running_tool_finishes_cleanup_and_persists_all_call_results(
         web.handle_user_message("Run checks", interrupt=interrupt)
     )
     try:
-        await asyncio.wait_for(tool.started.wait(), timeout=2)
+        await asyncio.wait_for(tool.started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         engagement_id = web.engagement_store.engagement_id
         _stop(web, interrupt)
-        await asyncio.wait_for(task, timeout=2)
+        await asyncio.wait_for(task, timeout=EVENT_TIMEOUT_SECONDS)
         assert tool.cancelled.is_set()
         assert tool.calls == ["first"]
         assert len(provider.requests) == 1
         _assert_balanced_results(web)
         await asyncio.wait_for(
-            web.handle_user_message("Continue", interrupt=EventInterrupt()), timeout=2
+            web.handle_user_message("Continue", interrupt=EventInterrupt()),
+            timeout=EVENT_TIMEOUT_SECONDS,
         )
         assert web.engagement_store.engagement_id == engagement_id
         assert web.conversation_history[-1].content == "Next turn completed"
@@ -353,16 +358,16 @@ async def test_stop_master_keeps_unrelated_detached_agent_running(
         web.handle_user_message("Master work", interrupt=interrupt)
     )
     try:
-        await asyncio.wait_for(agent_started.wait(), timeout=2)
-        await asyncio.wait_for(provider.started.wait(), timeout=2)
+        await asyncio.wait_for(agent_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+        await asyncio.wait_for(provider.started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         _stop(web, interrupt)
-        await asyncio.wait_for(task, timeout=2)
+        await asyncio.wait_for(task, timeout=EVENT_TIMEOUT_SECONDS)
         assert agent.state == AgentState.RUNNING
         assert agent.cancel_requested is False
         assert not agent.task_handle.done()
         assert web.agent_supervisor.get(agent.id) is agent
         finish_agent.set()
-        await asyncio.wait_for(agent.task_handle, timeout=2)
+        await asyncio.wait_for(agent.task_handle, timeout=EVENT_TIMEOUT_SECONDS)
         assert agent.state == AgentState.DONE
         assert agent.report.findings == "Independent work completed"
         assert agent.report_delivered is False
@@ -378,7 +383,7 @@ async def test_stop_master_keeps_unrelated_detached_agent_running(
 async def test_stop_one_shot_exec_terminates_its_local_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    argv = [sys.executable, "-c", "import time; time.sleep(30)"]
+    argv = [sys.executable, "-c", "import time; time.sleep(300)"]
     command = subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
     provider = _FakeProvider(
         [
@@ -425,13 +430,13 @@ async def test_stop_one_shot_exec_terminates_its_local_process(
         web.handle_user_message("Run command", interrupt=interrupt)
     )
     try:
-        await asyncio.wait_for(spawned.wait(), timeout=3)
+        await asyncio.wait_for(spawned.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         process_id = process_ids[0]
         assert web.process_supervisor.get_active(process_id) is not None
         process_session = web.process_registry.get_session(process_id)
         assert process_session is not None
         _stop(web, interrupt)
-        await asyncio.wait_for(task, timeout=3)
+        await asyncio.wait_for(task, timeout=EVENT_TIMEOUT_SECONDS)
         # The process adapter settles exit asynchronously after termination.
         for _ in range(100):
             if web.process_supervisor.get_active(process_id) is None:
