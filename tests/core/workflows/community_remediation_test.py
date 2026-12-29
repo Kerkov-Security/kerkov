@@ -230,6 +230,9 @@ def test_role_warnings_distinguish_predictions_from_deferred_reboots(
         await preview.finish(EventInterrupt())
         assert preview.record["status"] == "previewed"
         assert "Review 1 role warning in the Ansible log" in preview.record["detail"]
+        notice = preview.record["remediation"]["role_warnings"]["notice"]
+        assert notice.startswith("Review 1 role warning")
+        assert preview.record["detail"].endswith(notice)
         assert ("may require a reboot" in preview.record["detail"]) is reboot
         assert "deferred" not in preview.record["detail"]
         apply = _create_mock_preview(

@@ -170,7 +170,7 @@ class ComplianceFixLibrary {
     }
     queueMicrotask(() => {
       if (!this.canContinue(card, record) || this.host.records.get(record.id) !== record) {
-        card.status.textContent = "Automatic continuation stopped. Review the saved result and host before continuing.";
+        card.status.textContent += " Automatic continuation stopped. Review the saved result and host before continuing.";
         return;
       }
       if (assessment) this.rolePanels.get(record.id)?.start(true);

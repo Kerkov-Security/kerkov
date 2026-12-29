@@ -1094,7 +1094,7 @@ class HostCompliance {
       const fixes = record.plan?.scap_fixes;
       let apply = null;
       if (record.request.community_fix_id && !this.fixes.validRolePreview(record)) {
-        card.status.textContent = "The saved role or check-mode result could not be verified. Preview the whole role again before applying.";
+        this.setPreviewStatus(card, record, "The saved role or check-mode result could not be verified. Preview the whole role again before applying.");
       } else if (!fixes || record.request.scap_rule_ids?.length) {
         const action = record.request.community_fix_id ? "Apply whole role & verify" : "Apply fixes";
         apply = this.cardButton(card, action, () => this.applyPreview(card, record), true);
@@ -1116,7 +1116,7 @@ class HostCompliance {
           saved.request.community_fix_id === record.request.community_fix_id &&
           saved.request.resource_id === record.request.resource_id && this.savedAssetMatches(saved)) {
         preview.controls.prepend(preview.apply);
-        preview.status.textContent = "Apply stopped before Ansible ran. Review this preview before trying again.";
+        this.setPreviewStatus(preview, saved, "Apply stopped before Ansible ran. Review this preview before trying again.");
         card.controls.append(this.cardButton(card, "Review preview again", () => this.reviewPreview(saved)));
       }
     }
@@ -1329,12 +1329,17 @@ class HostCompliance {
     this.finishWorkflowCard(card, record.detail, record);
   }
 
+  setPreviewStatus(card, record, message) {
+    const notice = record.remediation?.role_warnings?.notice;
+    card.status.textContent = notice ? `${message} ${notice}` : message;
+  }
+
   applyPreview(card, record) {
     const { request } = record;
     if (record.status !== "previewed" || this.readiness.blockers.length ||
         (request.community_fix_id && !this.fixes.validRolePreview(record))) return;
     if (!this.savedAssetMatches(record)) {
-      card.status.textContent = "The saved host is unavailable. Refresh inventory and review the preview again.";
+      this.setPreviewStatus(card, record, "The saved host is unavailable. Refresh inventory and review the preview again.");
       return;
     }
     const started = this.launch({
@@ -1343,7 +1348,7 @@ class HostCompliance {
     }, this.profileLabel(record));
     if (started && request.community_fix_id) {
       card.apply?.remove();
-      card.status.textContent = "Apply requested. Review the remediation result before making further changes.";
+      this.setPreviewStatus(card, record, "Apply requested. Review the remediation result before making further changes.");
     }
   }
 

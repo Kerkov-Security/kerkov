@@ -381,6 +381,29 @@ def test_auto_requires_explicit_choice_before_scan_or_in_fix_review(
     )
 
 
+@pytest.mark.parametrize("automatic", [True, False])
+def test_preview_warnings_remain_visible_when_apply_starts(dashboard: Page, automatic):
+    page = dashboard
+    record, role = _assessment(page, automatic=automatic)
+    if not automatic:
+        page.get_by_role("button", name="Preview whole role").click()
+    request, preview = _preview(page, record, role)
+    notice = "Review 24 role warnings in the Ansible log. Applying these changes may require a reboot."
+    preview["detail"] += " " + notice
+    preview["remediation"].update(
+        role_warnings={"count": 24, "reboot_required": True, "notice": notice},
+        log_artifact="ansible.log",
+    )
+    _finish(page, request, preview)
+    card = page.get_by_role("article", name="Compliance preview")
+    if not automatic:
+        card.get_by_role("button", name="Apply whole role & verify").click()
+    expect(card).to_contain_text("Apply requested.")
+    expect(card).to_contain_text(notice)
+    expect(card.get_by_role("button", name="View Ansible log")).to_be_visible()
+    assert len(sent(page, "compliance.run")) == 3
+
+
 def test_long_preview_shows_elapsed_time_until_completion(dashboard: Page):
     page = dashboard
     page.clock.install()
