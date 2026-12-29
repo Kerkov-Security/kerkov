@@ -67,7 +67,13 @@ class TrainingReview {
       button.disabled = this.disabled || Boolean(this.pending);
       row.append(button);
     };
-    const up = document.querySelector('#feedback-thumb').content.firstElementChild.cloneNode(true);
+    const svg = 'http://www.w3.org/2000/svg';
+    const up = document.createElementNS(svg, 'svg');
+    up.classList.add('icon');
+    up.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS(svg, 'use');
+    use.setAttribute('href', '#icon-thumb');
+    up.append(use);
     const down = up.cloneNode(true);
     down.classList.add('thumb-down');
     add('Mark answer helpful', up, () => this.request('good', '', turnId, notice));

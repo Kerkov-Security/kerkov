@@ -96,7 +96,7 @@ def test_ratings_reference_only_a_final_reply(dashboard):
         button = page.get_by_role("button", name=label)
         if action in {"good", "bad"}:
             icon = button.locator('svg[aria-hidden="true"]')
-            expect(icon.locator("path")).to_be_visible()
+            expect(icon.locator('use[href="#icon-thumb"]')).to_be_visible()
             rotated = icon.evaluate(
                 "node => getComputedStyle(node).transform !== 'none'"
             )
