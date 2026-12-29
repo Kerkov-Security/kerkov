@@ -316,6 +316,37 @@ def test_passing_reassessment_ends_auto_without_retry_or_apply(dashboard: Page):
     assert len(sent(page, "compliance.run")) == 2
 
 
+@pytest.mark.parametrize("action", ["preview", "apply"])
+def test_inconclusive_recheck_stops_auto_without_suggesting_a_retry(
+    dashboard: Page, action
+):
+    page = dashboard
+    record, role = _assessment(page, automatic=True)
+    request, preview = _preview(page, record, role)
+    if action == "apply":
+        _finish(page, request, preview)
+        request = last_request(page, "compliance.run")
+    result = {
+        **preview,
+        "id": "c" * 32 if action == "apply" else preview["id"],
+        "request": request["workflow_request"],
+        "status": "attention",
+        "detail": "Results are inconclusive. The role did not run.",
+        "before": {"counts": {"passed": 3, "skipped": 1, "failed": 0}},
+        "remediation": None,
+    }
+    _finish(page, request, result)
+    title = "Compliance preview" if action == "preview" else "Compliance remediation"
+    card = page.get_by_role("article", name=title)
+    expect(card).to_contain_text("The role did not run.")
+    expect(card).to_contain_text("1 skipped")
+    expect(page.get_by_role("button", name="Retry preview")).to_have_count(0)
+    expect(page.get_by_role("button", name="Apply whole role & verify")).to_have_count(
+        0
+    )
+    assert len(sent(page, "compliance.run")) == (2 if action == "preview" else 3)
+
+
 def test_failed_import_requires_manual_retry(dashboard: Page):
     page = dashboard
     _, role = _assessment(page, automatic=True)

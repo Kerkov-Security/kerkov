@@ -127,6 +127,11 @@ class ComplianceFixLibrary {
       this.inventory.canWrite() && !this.host.readiness.blockers.length && this.host.savedAssetMatches(record);
   }
 
+  roleSkipped(record) {
+    return !record.remediation && !record.remediation_attempted && !record.after &&
+      (record.status === "passed" || (record.status === "attention" && record.before?.counts?.failed === 0));
+  }
+
   finishRoleRun(run, completed) {
     const { request, record, autoRole, card } = run;
     const origin = this.rolePanels.get(request.community_fixes_of);
@@ -141,8 +146,10 @@ class ComplianceFixLibrary {
     } else if (origin && run.action === "preview") {
       const sameRole = matches && current.community_fixes_of === request.community_fixes_of &&
         current.community_fix_id === request.community_fix_id;
-      if (sameRole && record.status === "passed" && !record.remediation) {
-        origin.status.textContent = "The latest assessment passed. No role changes were needed.";
+      if (sameRole && this.roleSkipped(record)) {
+        origin.status.textContent = record.status === "passed"
+          ? "The latest assessment passed. No role changes were needed."
+          : "The role did not run. Review inconclusive checks in the latest assessment.";
         return;
       }
       if (!sameRole || !this.validRolePreview(record)) {
