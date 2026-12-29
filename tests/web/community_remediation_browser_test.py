@@ -226,6 +226,26 @@ def test_auto_requires_explicit_choice_before_scan_or_in_fix_review(
     )
 
 
+def test_passing_reassessment_ends_auto_without_retry_or_apply(dashboard: Page):
+    page = dashboard
+    record, role = _assessment(page, automatic=True)
+    request, preview = _preview(page, record, role)
+    preview.update(
+        status="passed",
+        detail="All selected baseline checks passed.",
+        before={"counts": {"passed": 4, "failed": 0}},
+        remediation=None,
+    )
+    _finish(page, request, preview)
+    card = page.get_by_role("article", name="Compliance preview")
+    expect(card).to_contain_text("The role did not run.")
+    expect(page.get_by_role("button", name="Retry preview")).to_have_count(0)
+    expect(page.get_by_role("button", name="Apply whole role & verify")).to_have_count(
+        0
+    )
+    assert len(sent(page, "compliance.run")) == 2
+
+
 def test_failed_import_requires_manual_retry(dashboard: Page):
     page = dashboard
     _, role = _assessment(page, automatic=True)

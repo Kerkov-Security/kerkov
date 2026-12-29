@@ -130,8 +130,13 @@ class ComplianceFixLibrary {
     if (assessment) {
       if (!matches || this.assessmentRole(record)?.id !== autoRole.id) return;
     } else if (origin && run.action === "preview") {
-      if (!matches || current.community_fixes_of !== request.community_fixes_of ||
-          current.community_fix_id !== request.community_fix_id || !this.validRolePreview(record)) {
+      const sameRole = matches && current.community_fixes_of === request.community_fixes_of &&
+        current.community_fix_id === request.community_fix_id;
+      if (sameRole && record.status === "passed" && !record.remediation) {
+        origin.status.textContent = "The latest assessment passed. No role changes were needed.";
+        return;
+      }
+      if (!sameRole || !this.validRolePreview(record)) {
         card.apply?.remove();
         card.summary.querySelector(".compliance-role")?.remove();
         card.summary.prepend(origin.box);

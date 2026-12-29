@@ -1064,6 +1064,10 @@ class HostCompliance {
     const recap = record.remediation;
     card.summary.replaceChildren();
     const role = record.plan?.community_fix;
+    if (role && record.status === "passed" && !recap) {
+      card.summary.append(this.node("p", "", "The latest assessment passed. The role did not run."));
+      return;
+    }
     if (role) card.summary.append(this.fixes.roleNotice(role));
     if (preview && record.plan?.scap_fixes) {
       this.renderScapFixSummary(card, record);
