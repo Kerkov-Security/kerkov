@@ -224,8 +224,16 @@ session-wide teardown behavior.
 
 `compliance.run` uses the same admission, interrupt, approval and engine lifecycle
 as a conversation turn. `web/runtime/compliance.py` binds the session to the
-front-end-neutral `ComplianceRun` described in [workflows](workflows.md), and the
-workflow's objective overlay rides along as a transient prompt. The server wraps
+front-end-neutral `ComplianceRun` described in [workflows](workflows.md).
+For cache-verified community assessments and pinned role operations, the web
+runtime submits the selected arguments through `ConversationEngine.execute_tool_call`
+with `ComplianceRun` as the approval strategy. Each browser request authorizes
+only its selected stage. The scan, check-mode run, apply and verification keep
+their individual approvals. An attempted apply can make partial changes, so a
+failed playbook still gets one verification attempt unless blocked or stopped.
+As with project preparation, these operations use the workflow record and
+artifacts directly without generating a model turn, transcript or KB entry.
+Other model-driven runs include the objective as a transient prompt. The server wraps
 its output in `compliance.event`. Assessment, preview and apply use Conversation
 for live output and approvals. Preview and remediation cards use the saved
 Ansible recap for task names and counts, with links to evidence in Compliance.

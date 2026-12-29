@@ -904,10 +904,16 @@ Selecting a saved preview restores its original profile source path. The reviewe
 snapshot remains evidence; substituting that snapshot path would change the plan
 signature and prevent applying the preview.
 
-Workflows reuse the shared execution loop and current approval mode. When a
-workflow opens in Conversation, tool activity and assistant replies are visible
-during the run. Its internal prompts and replies are saved as context for the
-model and are hidden in the restored transcript. Open **Run details** or saved
+Workflows use the current approval mode. The console runs prepared, verified
+community profiles and their pinned roles directly from your selections. These
+steps show tool activity and results in Conversation without sending the plan
+or results to a model. If an apply reports an error after starting, the console
+still requests verification once because the host may have changed. Stop or a
+denied approval prevents the next operation.
+
+For model-driven workflows, assistant replies are visible during the run.
+Their internal prompts and replies are saved as context for the model and are
+hidden in the restored transcript. Open **Run details** or saved
 assessment history to review the durable evidence. The conversation composer
 becomes available again when the workflow ends.
 The status line under the actions reports the saved outcome when a run ends, for

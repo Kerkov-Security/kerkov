@@ -980,6 +980,17 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             return ToolApprovalResult(approved=False, user_message=PERSISTENCE_FAILURE)
         return result
 
+    def verification_scan(self) -> dict[str, Any]:
+        """Reuse the exact profile snapshot from the fresh pre-apply assessment."""
+        if self.request.scan.openscap:
+            return dict(self.scan)
+        directory = (self.record["before"] or {}).get("artifact_directory")
+        if not isinstance(directory, str) or not directory:
+            raise ValueError(
+                "The fresh assessment did not identify a verification snapshot."
+            )
+        return {**self.scan, "profile": directory + "/profile"}
+
     def _check_call(self, tool: BaseTool, params: dict) -> str | None:
         if self.saved_evidence_preview:
             return "This PCI DSS preview uses saved evidence without executing tools"
@@ -1005,11 +1016,9 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             if self.remediation_attempted and self.request.action != "apply":
                 return "This preview does not include a verification stage"
             actual = ComplianceScanParams.model_validate(params).model_dump()
-            expected = dict(self.scan)
-            if self.assessment_count and not self.request.scan.openscap:
-                expected["profile"] = (
-                    self.record["before"]["artifact_directory"] + "/profile"
-                )
+            expected = (
+                self.verification_scan() if self.assessment_count else dict(self.scan)
+            )
             actual.pop("timeout_seconds", None)
             expected.pop("timeout_seconds", None)
             # Verification compares control IDs from the returned rows, so a
