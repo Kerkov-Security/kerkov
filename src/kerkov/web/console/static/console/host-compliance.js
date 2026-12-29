@@ -750,6 +750,7 @@ class HostCompliance {
 
   setState() {
     const writable = this.inventory.canWrite();
+    this.el("compliance-setup-toggle").hidden = this.el("compliance-setup").open && !this.savedRun;
     for (const control of this.form.elements) {
       const needsHost = control.name || (control.dataset.complianceAction && control.dataset.complianceAction !== "assess");
       control.disabled = !writable || (!!needsHost && !this.host());
@@ -786,9 +787,7 @@ class HostCompliance {
     this.el("compliance-access-find").disabled = !writable || !this.host() || !!this.pendingAssessment;
     this.el("compliance-access-refresh").disabled = !writable || !this.host() || !!this.accessRequest;
     this.el("compliance-review-apply").disabled = !writable;
-    const setupOpen = this.el("compliance-setup").open;
-    this.el("compliance-setup-toggle").hidden = setupOpen && !this.savedRun;
-    this.el("compliance-reassess").hidden = setupOpen;
+    this.el("compliance-reassess").hidden = this.el("compliance-setup").open;
     this.el("compliance-reassess").disabled = !writable || !!this.readiness.blockers.length ||
       !this.savedRun || this.savedRun.status === "running" || !!this.savedRun.persistence_error || !this.savedRun.plan?.profile;
     this.el("compliance-history-refresh").disabled = !this.inventory.connected;
