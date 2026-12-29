@@ -168,9 +168,25 @@ class AnsibleToolTest(unittest.TestCase):
 
     def test_failed_task_error_reports_the_failure_count(self):
         self.executor.summary["hosts"] = {"first": _recap(failures=1)}
+        self.executor.summary["failed_tasks"] = [
+            {"host": "first", "task": "Ignored failure", "kind": "ignored"},
+            {"host": "first", "task": "[no_log]", "kind": "failed", "msg": "private"},
+            {"host": "first", "task": "Another task", "kind": "unreachable"},
+            {"host": "first", "task": "Third task", "kind": "failed"},
+            {"host": "first", "task": "Fourth task", "kind": "failed"},
+        ]
         self.executor.result = CommandResult(2)
         result = asyncio.run(self.tool.execute(self.params))
         self.assertFalse(result.success)
+        self.assertEqual(
+            result.metadata["failed_tasks"],
+            [
+                {"task": "[no_log]", "kind": "failed"},
+                {"task": "Another task", "kind": "unreachable"},
+                {"task": "Third task", "kind": "failed"},
+            ],
+        )
+        self.assertEqual(len(json.loads(result.output)["failed_tasks"]), 5)
         self.assertEqual(
             result.error, "Ansible reported 1 failed task. See the saved log."
         )

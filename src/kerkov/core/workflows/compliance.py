@@ -1308,6 +1308,8 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 "incomplete",
                 "The selected workflow did not complete. Review saved evidence.",
             )
+        if self.request.action == "apply":
+            record["remediation_attempted"] = self.remediation_attempted
         record.update(status=status, stage="finished", detail=detail)
         self.publish()
         await self.flush()
@@ -1350,6 +1352,14 @@ def read_evidence(workspace: Path, run_id: str, phase: str) -> str:
         raise ValueError("Evidence must belong to this engagement workspace")
     with path.open("rb") as handle:
         body = handle.read(32_001)
+        if phase == "remediation" and len(body) > 32_000:
+            # Ansible writes the failed task and final recap at the end.
+            handle.seek(-28_000, 2)
+            return (
+                body[:4_000].decode("utf-8", errors="replace")
+                + "\n[Middle omitted. Full log remains in the saved artifact.]\n"
+                + handle.read(28_000).decode("utf-8", errors="replace")
+            )
     return body[:32_000].decode("utf-8", errors="replace") + (
         "\n[Preview limited to 32,000 bytes. Full evidence remains in the saved artifact.]"
         if len(body) > 32_000
