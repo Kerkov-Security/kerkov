@@ -37,11 +37,14 @@ from kerkov.tui.widgets.tools.registry import (
     default_tool_renderers,
 )
 
-WINDOW_ROWS = 300
+# Every layout measures all mounted rows, on screen or not, and blocks the event
+# loop meanwhile: at 300 rows each streamed update held up input and dialogs.
+WINDOW_ROWS = 100
 # A rebuild (resume) mounts only this many newest rows: mounting a whole
-# window of Markdown takes seconds. Scrolling up loads the rest in batches.
+# window of Markdown takes seconds. Scrolling up loads the rest in batches small
+# enough not to stall the scroll, as many as the distance scrolled needs.
 REBUILD_ROWS = 40
-LOAD_BATCH = 100
+LOAD_BATCH = 30
 SPINNER_INTERVAL = 0.1
 TOP_THRESHOLD = 1
 
@@ -242,31 +245,40 @@ class Transcript(VerticalScroll):
         """Mount the batch of rows before the first mounted one."""
         if self._adjust_pending_scroll(scroll_up) or self._first_index == 0:
             return 0
-        start = max(0, self._first_index - LOAD_BATCH)
-        rows = self.store.rows[start : self._first_index]
-        first = self.children[0] if self.children else None
-        widgets = [self._widget_for(row) for row in rows]
-        if first is not None:
+        if self.children:
             # Rows have variable heights. Measure the old first row after layout
             # so prepending a batch doesn't scroll the reader by the whole batch.
+            first = self.children[0]
             offset = first.virtual_region.y - self.scroll_y + scroll_up
             self._pending_restore = (first, offset)
-            self.mount_all(widgets, before=first)
-            self.call_after_refresh(self._restore_position)
-        else:
-            self.mount_all(widgets)
+        return self._mount_older_batch()
+
+    def _mount_older_batch(self) -> int:
+        start = max(0, self._first_index - LOAD_BATCH)
+        rows = self.store.rows[start : self._first_index]
+        before = self.children[0] if self.children else None
+        widgets = [self._widget_for(row) for row in rows]
+        self.mount_all(widgets, before=before)
         self._first_index = start
+        self.call_after_refresh(self._restore_position)
         return len(widgets)
 
     def _restore_position(self) -> None:
         if self._pending_restore is None:
             return
         first, offset = self._pending_restore
+        if not first.is_attached:
+            self._pending_restore = None
+            return
+        target = first.virtual_region.y - offset
+        visible = bool(self.scrollable_content_region)
+        if target < 0 and self._first_index > 0 and visible:
+            # One-line rows can leave a batch shorter than the scroll. Hidden rows
+            # all measure zero, which would load the whole history.
+            self._mount_older_batch()
+            return
         self._pending_restore = None
-        if first.is_attached:
-            self.scroll_to(
-                y=first.virtual_region.y - offset, animate=False, immediate=True
-            )
+        self.scroll_to(y=target, animate=False, immediate=True)
 
     def jump_to_latest(self) -> None:
         self._pending_restore = None

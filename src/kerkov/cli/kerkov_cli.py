@@ -172,6 +172,8 @@ class KerkovCLI(ProviderSetupExtension):
     AGENTS_VIEW_HINT = "Ctrl-O to view"
     # Set by front ends that accept input while a turn runs.
     message_queue: Optional[MessageQueue] = None
+    # Escape stops the running tool and keeps the turn; the TUI ends the turn.
+    INTERRUPT_ENDS_TURN = False
 
     def __init__(self, mode: Optional[ModeType] = None):
         """
@@ -1194,7 +1196,9 @@ Type `/help` for commands · `/q` to exit
             self._append_message_to_conversation(Message.user_turn(user_message))
 
         await self._run_turn(
-            approval=self.interactive_approval(), output=self.output_sink
+            approval=self.interactive_approval(),
+            output=self.output_sink,
+            interrupt_ends_turn=self.INTERRUPT_ENDS_TURN,
         )
 
     def require_provider(self) -> bool:

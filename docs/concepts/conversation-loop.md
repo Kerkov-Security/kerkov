@@ -26,7 +26,7 @@ capture the whole difference:
 |---|---|---|
 | `output` | `ConsoleSink` (renders to the terminal) | `QuietSink` (logs + buffers) |
 | `approval` | `InteractiveApproval` (prompts) | `SupervisedAgentApproval` (auto-approves in whitelist) |
-| `interrupt_ends_turn` | `False` (Escape stops a tool, keeps the turn) | `True` (a stop ends the run) |
+| `interrupt_ends_turn` | Classic CLI: `False` (Escape stops a tool, keeps the turn). TUI and web: `True` | `True` (a stop ends the run) |
 | `inbox` | `None` | a queue of operator messages, drained each iteration |
 | `message_queue` | a front end's [message queue](#queued-messages), if it has one | `None` |
 | `terminate_after_tool` | `None` | stops the loop the moment `report` is called |
@@ -212,9 +212,10 @@ into `input` as `developer` messages, so they still outrank the operator's
   so a saved conversation is recognisable in `/engagements`. Hidden
   (`context_only`) workflow prompts never title it, and compaction dropping
   that message does not retitle it.
-- **Interrupts** are handled differently by role via `interrupt_ends_turn`: the
-  master absorbs an interrupt and continues the turn (Escape means "stop this
-  tool"), while an agent treats it as terminal and reports what it had.
+- **Interrupts** are handled differently via `interrupt_ends_turn`: in the
+  classic CLI the master absorbs an interrupt and continues the turn (Escape
+  means "stop this tool"). In the TUI and the web console an interrupt ends the
+  turn. An agent also treats it as terminal and reports what it had.
 
 ## Reuse
 

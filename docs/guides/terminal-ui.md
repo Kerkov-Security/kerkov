@@ -42,10 +42,12 @@ the model's conversation. See [Review local training examples](engagements.md#re
   conversation's transcript.
 - **Session**: the transcript on the left and the sidebar on the right. The
   sidebar shows the engagement, token usage and cost, a ledger summary,
-  services and the workspace. By default it appears at 110 columns and
-  hides when you resize the terminal below that width. Press `ctrl+x b`
-  to save a fixed choice. To follow the terminal width again, set
-  `TUI_SIDEBAR` to `auto` in `~/.kerkov/settings.json` and restart.
+  services and the workspace. The ledger summary and an open ledger browser
+  update within about a second of a write, including writes by agents. By
+  default the sidebar appears at 110 columns and hides when you resize the
+  terminal below that width. Press `ctrl+x b` to save a fixed choice. To
+  follow the terminal width again, set `TUI_SIDEBAR` to `auto` in
+  `~/.kerkov/settings.json` and restart.
   New and resumed conversations start at the latest message. Scroll up to
   read earlier messages without losing your place when a reply arrives.
   If resizing brings the end into view, the transcript follows new replies again.
@@ -139,6 +141,7 @@ its dialog.
 | `esc` `esc` | Interrupt the running turn (the first press arms it) |
 | `ctrl+x s` | [Send now](#sending-while-a-turn-runs): interrupt the turn for the draft or the first queued message |
 | `ctrl+c` | Copy selected text, else clear the prompt, else interrupt the running turn, else quit |
+| `ctrl+v` / right-click | Paste into the prompt or the focused field |
 | `shift+tab` | Cycle approval mode: strict → normal → permissive |
 | `ctrl+x n` / `ctrl+x r` | New conversation / resume picker |
 | `ctrl+x a` | Activity drawer: agents and processes |
@@ -160,6 +163,13 @@ the palette. Each of these actions takes one undo step. While a turn runs,
 the first `ctrl+c` on an empty prompt interrupts it and holds the queue, and a
 second one quits.
 Quitting mid-turn still saves the reply streamed so far.
+
+Interrupting ends the turn, even while a tool runs or waits for approval:
+Kerkov cancels the tool, skips the calls queued after it and waits for your
+next message, unless one is [already queued](#sending-while-a-turn-runs). The
+classic CLI only stops the tool and lets the model continue. Agents keep running. A report that is already waiting goes out with your next
+message; opening a picker or an agent's view does not send it. An agent that
+finishes later starts a new turn, which delivers every waiting report.
 
 ### Sending while a turn runs
 
@@ -265,9 +275,18 @@ terminal's own selection and right-click menu instead, hold `Shift` while
 dragging (Windows Terminal and most others), or set `TUI_MOUSE=false`.
 
 Copying uses the terminal clipboard (OSC 52) and, on Windows, the system
-clipboard as well, so it also works in the classic console window. When
-the prompt receives `ctrl+v` as a keypress on Windows, Kerkov reads the
-system clipboard and inserts the text as one edit.
+clipboard as well, so it also works in the classic console window.
+
+Paste with `ctrl+v` or a right-click. The text goes to the focused field, or
+to the prompt when the transcript has focus. A right-click on another text
+field pastes there. While an approval waits for an answer, a paste goes
+nowhere unless you are typing the denial message. Single-line fields take the
+first line only.
+
+On Windows, both read the system clipboard and insert the text as one edit.
+Elsewhere, Kerkov can read only text copied inside it, so use your terminal's
+own paste shortcut for anything else. In the VS Code terminal, right-click
+follows VS Code's `terminal.integrated.rightClickBehavior` setting.
 
 ## Windows
 
@@ -275,12 +294,13 @@ The TUI targets PowerShell 5.1 and 7 in both Windows Terminal and the
 classic console window. Checking both hosts is part of leaving experimental
 status; report anything that renders or responds wrongly in either.
 
-When the classic console handles a paste itself (for example, on right-click)
-without bracketed paste, it can send each line break as an `enter` keypress
-and submit the first line early. If `ctrl+v` reaches Kerkov directly, the
-prompt inserts all lines together. If you're unsure which handles the paste,
-use [`/prompt`](#composing-long-messages) to paste into an editor or send a
-saved file. When typing directly in the prompt, use `ctrl+j` between lines.
+When the classic console handles a paste itself (for example, on right-click
+with `TUI_MOUSE=false`) without bracketed paste, it can send each line break
+as an `enter` keypress and submit the first line early. If `ctrl+v` or the
+right-click reaches Kerkov directly, the prompt inserts all lines together.
+If you're unsure which handles the paste, use
+[`/prompt`](#composing-long-messages) to paste into an editor or send a saved
+file. When typing directly in the prompt, use `ctrl+j` between lines.
 
 ## Composing long messages
 

@@ -315,6 +315,15 @@ def builtin_commands() -> list[TuiCommand]:
             palette=False,
         ),
         TuiCommand(
+            id="prompt.paste",
+            title="Paste",
+            group="General",
+            action="paste",
+            help="Paste the clipboard into the prompt or the focused field.",
+            key="ctrl+v",
+            palette=False,
+        ),
+        TuiCommand(
             id="app.quit",
             title="Quit",
             group="General",

@@ -49,6 +49,10 @@ receiving responses, tool execution, and interactive tool **approvals**. It
 opens the knowledge base and findings ledger the same way the CLI does, so
 [recall and the ledger](memory.md) work here too.
 
+In every mode, **Thinking…** shows how long the browser has waited for the
+current reply. It disappears as the first text arrives or the wait ends.
+Expand **Activity** to read grouped updates. The timer stays out of chat history.
+
 Assistant responses appear as text arrives, in a single message that is updated
 with the completed answer. Providers that do not send text chunks still display
 their completed response. Set `STREAM_OUTPUT=false` to wait for whole responses

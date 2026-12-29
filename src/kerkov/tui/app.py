@@ -4,21 +4,40 @@ from __future__ import annotations
 
 import asyncio
 from functools import partial
-from typing import TYPE_CHECKING, Awaitable, Callable, Iterable, Optional
+from typing import (
+    TYPE_CHECKING,
+    Awaitable,
+    Callable,
+    Iterable,
+    Mapping,
+    Optional,
+    Sequence,
+    Union,
+)
 
 from textual import events
+from textual.actions import ActionParseResult
 from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import BindingsMap
+from textual.dom import DOMNode
+from textual.errors import NoWidget
 from textual.reactive import reactive
 from textual.screen import Screen
+from textual.timer import Timer
+from textual.widget import Widget
 from textual.widgets import ContentSwitcher, Input, TextArea
 from textual.worker import Worker, WorkerState
 
 from kerkov.core.config_manager import save_user_setting
+from kerkov.core.knowledge_base.models import LedgerEntry
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.session.message_queue import QueuedMessage
 from kerkov.models.reasoning_effort import REASONING_EFFORT_DESCRIPTIONS
-from kerkov.tui.clipboard import copy_text
+from kerkov.tui.clipboard import (
+    copy_text,
+    paste_text,
+    terminal_pastes_right_click,
+)
 from kerkov.tui.dialogs import SelectDialog, SelectOption
 from kerkov.tui.dialogs.confirm import ConfirmDialog
 from kerkov.tui.dialogs.help import HelpDialog, help_table
@@ -77,10 +96,16 @@ QUIT_SETTLE_SECONDS = 3.0
 QUIT_SETTLE_POLL_SECONDS = 0.05
 STATUS_POLL_SECONDS = 1.0
 HIDE_CURSOR = "\x1b[?25l"
+# Textual keeps 64 parsed style sources and re-reads them all in order whenever a
+# new widget class appears. Kerkov has more than that, so every lookup missed and
+# each dialog's first opening parsed the whole stylesheet again.
+CSS_PARSE_CACHE_SIZE = 512
 YOLO_NOTICE = "YOLO mode: tool approvals are bypassed for this run."
+RIGHT_BUTTON = 3
 
 SubmitHandler = Callable[[str], Awaitable[None]]
 SettingSaver = Callable[[str, str], object]
+TextField = Union[Input, TextArea]
 
 
 class KerkovTui(App[int]):
@@ -128,6 +153,7 @@ class KerkovTui(App[int]):
         if commands is None and slots is None:
             register_builtin_features(self.slots, self.commands)
         super().__init__()
+        self.stylesheet._parse_cache.maxsize = CSS_PARSE_CACHE_SIZE
         # Registry commands are added per instance so features can contribute
         # commands; Textual's keymap then applies user overrides by binding id.
         bindings = self.commands.bindings()
@@ -163,6 +189,7 @@ class KerkovTui(App[int]):
         self._splash = splash
         # Set by the ctrl+c that interrupts a turn; another one then quits.
         self._ctrl_c_interrupted = False
+        self._disarm_timer: Optional[Timer] = None
 
     # Layout ---------------------------------------------------------------
 
@@ -178,6 +205,7 @@ class KerkovTui(App[int]):
             self.run_worker(self.host.start(), group="host", exit_on_error=False)
             # Agents and processes change outside any turn; poll their counts.
             self.set_interval(STATUS_POLL_SECONDS, self.host.refresh_status)
+            self.set_interval(STATUS_POLL_SECONDS, self._poll_ledger)
             self.store.subscribe(self._on_store_event)
             if self.status.approval_mode == "yolo":
                 self.notify(YOLO_NOTICE, severity="error", timeout=10)
@@ -340,6 +368,20 @@ class KerkovTui(App[int]):
             return
         self.show_view("session")
         self.session_view.panel.show_ledger(entries)
+        # A write during the read above may already count as shown.
+        host.show_ledger_again()
+
+    def _poll_ledger(self) -> None:
+        if self.host is not None:
+            self.run_worker(
+                self.host.refresh_ledger(), group="ledger", exit_on_error=False
+            )
+
+    def show_ledger_entries(self, entries: Sequence[LedgerEntry]) -> None:
+        """Update the sidebar's counts, and the ledger browser if it is open."""
+        summary = self.status.summary.with_ledger(entries)
+        self.status = self.status.with_changes(summary=summary)
+        self.session_view.panel.update_ledger(entries)
 
     def close_panel(self) -> None:
         """Close and empty the right-hand panel; drop ledger reads in flight."""
@@ -611,8 +653,13 @@ class KerkovTui(App[int]):
             self.host.request_interrupt()
             self.status = self.status.with_changes(interrupt_armed=False)
             return
+        if self._disarm_timer is not None:
+            # Left from an earlier press, it would cut this one's window short.
+            self._disarm_timer.stop()
         self.status = self.status.with_changes(interrupt_armed=True)
-        self.set_timer(INTERRUPT_ARM_SECONDS, self._disarm_interrupt)
+        self._disarm_timer = self.set_timer(
+            INTERRUPT_ARM_SECONDS, self._disarm_interrupt
+        )
 
     def _disarm_interrupt(self) -> None:
         if self.status.interrupt_armed:
@@ -669,7 +716,35 @@ class KerkovTui(App[int]):
             and self._end_in_editor()
         ):
             return
+        if (
+            isinstance(event, (events.MouseDown, events.MouseUp))
+            and event.button == RIGHT_BUTTON
+            and not event.is_forwarded
+        ):
+            # Kept from the widgets: a right-click there would move focus off
+            # the prompt or activate what is under it, such as an approval.
+            if isinstance(event, events.MouseDown):
+                self._paste_on_right_click(event)
+            return
+        if isinstance(event, events.Paste) and not event.is_forwarded:
+            # Textual sends a paste to the focused widget, which drops it when
+            # the operator last clicked the transcript.
+            if (field := self._paste_target()) is None:
+                return
+            self.screen.set_focus(field)
         await super().on_event(event)
+
+    async def run_action(
+        self,
+        action: Union[str, ActionParseResult],
+        default_namespace: Optional[DOMNode] = None,
+        namespaces: Optional[Mapping[str, DOMNode]] = None,
+    ) -> bool:
+        if action == "paste" and isinstance(default_namespace, (Input, TextArea)):
+            # The fields bind ctrl+v themselves, which would outlive a rebound
+            # `prompt.paste` and skip the rules in `_paste_target`.
+            return False
+        return await super().run_action(action, default_namespace, namespaces)
 
     def _end_in_editor(self) -> bool:
         focused = self.focused
@@ -681,6 +756,46 @@ class KerkovTui(App[int]):
             focused.action_cursor_line_end()
             return True
         return False
+
+    def action_paste(self) -> None:
+        self._paste_into(self._paste_target())
+
+    def _paste_on_right_click(self, event: events.MouseDown) -> None:
+        if terminal_pastes_right_click():
+            return
+        try:
+            clicked, _ = self.get_widget_at(event.screen_x, event.screen_y)
+        except NoWidget:
+            clicked = None
+        self._paste_into(self._paste_target(clicked))
+
+    def _paste_into(self, field: Optional[TextField]) -> None:
+        if field is None:
+            return
+        if text := paste_text(self):
+            self.screen.set_focus(field)
+            field.post_message(events.Paste(text))
+
+    def _paste_target(self, clicked: Optional[Widget] = None) -> Optional[TextField]:
+        """The clicked or focused text field, else the one that takes input here.
+
+        While an approval waits, only its open denial message takes a paste.
+        """
+        in_dialog = len(self.screen_stack) > 1
+        if self.store.pending_approval is not None and not in_dialog:
+            view = (
+                self.agent_view if self.current_view == "agent" else self.session_view
+            )
+            return view.approval.message_input
+        for field in (clicked, self.focused):
+            if isinstance(field, (Input, TextArea)):
+                return field
+        if in_dialog:
+            return next((f for f in self.screen.query(Input) if f.focusable), None)
+        if self.current_view == "agent":
+            agent = self.agent_view
+            return agent.input if agent.accepts_messages else None
+        return self.active_prompt.input
 
     def action_jump_to_latest(self) -> None:
         if len(self.screen_stack) > 1:

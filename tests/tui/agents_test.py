@@ -7,15 +7,18 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import MagicMock
 
+from textual import events
+
 from kerkov.agents.agent_session import AgentSession, AgentState
 from kerkov.agents.models import AgentRunReport
 from kerkov.cli.input_parser import InputParser
 from kerkov.context.token_tracker import TokenTracker
 from kerkov.models.basic_models import LLMResponse
 from kerkov.tui.app import KerkovTui
+from kerkov.tui.dialogs import SelectDialog
 from kerkov.tui.runtime.agents import send_to_agent
 from kerkov.tui.runtime.history import report_header, rows_from_history
-from kerkov.tui.runtime.store import ReportRow, TranscriptStore
+from kerkov.tui.runtime.store import NoticeRow, ReportRow, TranscriptStore
 from kerkov.tui.views.agent import agent_header
 from kerkov.tui.widgets.drawer import agent_option
 from tests.tui.host_test import _create_mock_host, _isolated, _wait_idle
@@ -89,6 +92,25 @@ class AgentViewTest(unittest.TestCase):
 
         _run([], body)
 
+    def test_a_paste_goes_to_the_attached_agent_until_it_finishes(self) -> None:
+        async def body(app: KerkovTui, host: Any, pilot: Any) -> None:
+            session = _create_mock_session(host)
+            app.show_agent_view("a1")
+            await pilot.pause()
+            view = app.agent_view
+            for finished, expected in ((False, "scan 8080"), (True, "")):
+                with self.subTest(finished=finished):
+                    if finished:
+                        session.state = AgentState.DONE
+                    view.input.value = ""
+                    app.screen.set_focus(view.log_widget)
+                    app.post_message(events.Paste("scan 8080"))
+                    await pilot.pause()
+                    self.assertEqual(view.input.value, expected)
+                    self.assertEqual(app.session_view.prompt.text, "")
+
+        _run([], body)
+
     def test_header_and_drawer_show_the_agents_own_session_total(self):
         session = AgentSession(id="a1", agent_run_id="r", profile="p", task="t")
         session.token_tracker = TokenTracker()
@@ -117,6 +139,30 @@ class AgentViewTest(unittest.TestCase):
             await pilot.pause()
             self.assertEqual(app.current_view, "session")
             self.assertTrue(host.agent_focus.is_master)
+
+        _run([], body)
+
+    def test_a_hidden_view_stays_idle_and_catches_up_when_shown_again(self):
+        async def body(app, host, pilot):
+            session = _create_mock_session(host)
+            app.show_agent_view("a1")
+            await pilot.pause()
+            header = app.agent_view.query_one(".agent-header")
+            await pilot.press("escape")
+            await pilot.pause()
+            layouts = []
+            app.screen.screen_layout_refresh_signal.subscribe(
+                app.screen, layouts.append
+            )
+            session.iteration = 7
+            session.events.info("found 8080")
+            await pilot.pause()
+            self.assertEqual(layouts, [])
+            self.assertNotIn("iter 7", str(header.render()))
+            app.show_agent_view("a1")
+            await pilot.pause()
+            self.assertIn("iter 7", str(header.render()))
+            self.assertIn("found 8080", _log_text(app.agent_view.log_widget))
 
         _run([], body)
 
@@ -381,6 +427,87 @@ class ReportTest(unittest.TestCase):
             [LLMResponse(content=text, model="m") for text in ("Hi", "Received")],
             body,
         )
+
+    async def _interrupt_with_a_report_waiting(
+        self, app: KerkovTui, host: Any, pilot: Any
+    ) -> AgentSession:
+        await _wait_idle(app, pilot)
+        session = _create_mock_session(host)
+        provider = host.provder_manager.provider
+        complete = provider.complete
+
+        async def finish_agent_then_hang(**kwargs: Any) -> LLMResponse:
+            session.report = _report()
+            session.set_state(AgentState.DONE)
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        provider.complete = finish_agent_then_hang
+        await pilot.press(*"go", "enter")
+        await pilot.pause(0.2)
+        provider.complete = complete
+        await pilot.press("escape", "escape")
+        await _wait_idle(app, pilot)
+        self.assertFalse(session.report_delivered)
+        self.assertEqual(provider.requests, [])
+        return session
+
+    def test_an_interrupt_leaves_waiting_reports_for_the_next_message(self) -> None:
+        async def body(app: KerkovTui, host: Any, pilot: Any) -> None:
+            session = await self._interrupt_with_a_report_waiting(app, host, pilot)
+            provider = host.provder_manager.provider
+
+            await pilot.press("ctrl+x", "r")
+            for _ in range(100):
+                await pilot.pause(0.05)
+                if isinstance(app.screen, SelectDialog):
+                    break
+            self.assertIsInstance(app.screen, SelectDialog)
+            await pilot.press("escape")
+            await _wait_idle(app, pilot)
+            self.assertFalse(session.report_delivered)
+            self.assertEqual(provider.requests, [])
+
+            app.show_agent_view("a1")
+            await pilot.pause()
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertEqual(app.current_view, "session")
+            await _wait_idle(app, pilot)
+            self.assertFalse(session.report_delivered)
+            self.assertEqual(provider.requests, [])
+            notices = [str(r.body) for r in app.store.rows if isinstance(r, NoticeRow)]
+            self.assertEqual(" ".join(notices).count("Agent reports are waiting"), 1)
+
+            await pilot.press(*"next", "enter")
+            await _wait_idle(app, pilot)
+            self.assertTrue(session.report_delivered)
+            self.assertEqual(len(provider.requests), 1)
+
+        _run([LLMResponse(content="Received", model="m")], body)
+
+    def test_a_later_completion_delivers_the_reports_an_interrupt_held(self) -> None:
+        async def body(app: KerkovTui, host: Any, pilot: Any) -> None:
+            held = await self._interrupt_with_a_report_waiting(app, host, pilot)
+            provider = host.provder_manager.provider
+            later = _create_mock_session(host, "a2")
+            if attached:
+                app.show_agent_view("a2")
+                await pilot.pause()
+            later.report = _report()
+            later.set_state(AgentState.DONE)
+            if attached:
+                await pilot.pause()
+                self.assertEqual(provider.requests, [])
+                await pilot.press("escape")
+                await pilot.pause()
+            await _wait_idle(app, pilot)
+            self.assertTrue(held.report_delivered and later.report_delivered)
+            self.assertEqual(len(provider.requests), 1)
+
+        for attached in (False, True):
+            with self.subTest(attached=attached):
+                _run([LLMResponse(content="Received", model="m")], body)
 
     def test_simultaneous_reports_reserve_one_turn_and_keep_the_draft(self):
         async def body(app, host, pilot):
