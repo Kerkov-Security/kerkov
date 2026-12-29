@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -9,8 +10,9 @@ import pytest
 
 from kerkov.core.compliance.review import ReviewEvidence, export_report
 from kerkov.core.compliance.workflows import WorkflowStore
+from kerkov.core.docker_command import CommandResult, SubprocessCommandRunner
 from kerkov.web.console.consumers import ConsoleConsumer
-from kerkov.web.runtime.compliance import read_compliance_details
+from kerkov.web.runtime.compliance import DockerRecheck, read_compliance_details
 from kerkov.web.runtime.events import WebEventBus
 from tests.core.compliance.openscap_test import DATASTREAM_FIXTURE
 from tests.core.compliance.review_test import _create_mock_record
@@ -23,6 +25,7 @@ def _create_mock_session(workspace):
         workspace_path=workspace,
         inventory=SimpleNamespace(context_id="context"),
         bus=WebEventBus(),
+        docker_recheck=None,
         _closed=False,
     )
     request = {
@@ -62,6 +65,53 @@ async def test_control_and_export_requests_route_without_a_model_turn(tmp_path):
     assert [event["type"] for event in events] == ["compliance.export"]
     assert events[0]["payload"]["mime"] == "application/json"
     assert '"control_count": 6' in events[0]["payload"]["body"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text,repeats",
+    [('"\\\n', 450_000), ("\U0001f680", 100_000), ("a", 16 * 1024 * 1024)],
+    ids=["json", "unicode", "size-limit"],
+)
+async def test_large_exports_fit_the_websocket_after_json_escaping(
+    tmp_path, text, repeats
+):
+    session, request = _create_mock_session(tmp_path)
+    body = text * repeats
+    report = {"filename": "report.html", "mime": "text/html", "body": body}
+    with patch("kerkov.web.runtime.compliance.export_report", return_value=report):
+        await read_compliance_details(
+            session,
+            {**request, "type": "compliance.export", "format": "html", "chunked": True},
+        )
+    events = session.bus.drain_nowait()
+    assert all(len(json.dumps(event).encode()) < 1024 * 1024 for event in events)
+    for event in events:
+        for key in ("context_id", "run_id", "request_id"):
+            assert event["payload"][key] == request[key]
+    *chunks, final = events
+    assert final["type"] == "compliance.export"
+    assert final["payload"]["chunk_count"] == len(chunks) > 1
+    assert final["payload"]["mime"] == "text/html"
+    assert "body" not in final["payload"]
+    for index, chunk in enumerate(chunks):
+        assert chunk["type"] == "compliance.export.chunk"
+        assert chunk["payload"]["index"] == index
+    assert "".join(chunk["payload"]["body"] for chunk in chunks) == body
+
+
+@pytest.mark.asyncio
+async def test_old_console_gets_refresh_hint_instead_of_an_empty_download(tmp_path):
+    session, request = _create_mock_session(tmp_path)
+    report = {"filename": "report.html", "mime": "text/html", "body": "x" * 100_000}
+    with patch("kerkov.web.runtime.compliance.export_report", return_value=report):
+        await read_compliance_details(
+            session, {**request, "type": "compliance.export", "format": "html"}
+        )
+    (event,) = session.bus.drain_nowait()
+    assert event["type"] == "compliance.export"
+    assert "Refresh the console" in event["payload"]["detail"]
+    assert "body" not in event["payload"]
 
 
 @pytest.mark.asyncio
@@ -142,6 +192,96 @@ async def test_ansible_can_be_rechecked_without_reading_a_datastream(tmp_path):
     assert event["type"] == "compliance.ansible.check"
     assert event["payload"]["request_id"] == request["request_id"]
     assert event["payload"]["ansible_available"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("result", "detail"),
+    [
+        (CommandResult(0, stdout="private-version"), None),
+        (CommandResult(1, stderr="private-diagnostic"), "still unavailable"),
+        (CommandResult(None, timed_out=True), "10 seconds"),
+        (CommandResult(None, error="private-diagnostic"), "CLI"),
+    ],
+)
+async def test_docker_recheck_runs_only_the_bounded_controller_check(
+    tmp_path, result, detail
+):
+    session, request = _create_mock_session(tmp_path)
+    session.config = SimpleNamespace(execution_enabled=True)
+    consumer = ConsoleConsumer()
+    consumer.session = session
+    consumer.bus = session.bus
+    consumer._compliance_review_task = None
+    consumer._pending_compliance_reviews = {}
+    consumer._review_evidence = ReviewEvidence()
+    before = WorkflowStore(tmp_path).list()
+    with (
+        patch("kerkov.core.workflows.compliance.sys.platform", "linux"),
+        patch.object(SubprocessCommandRunner, "run", return_value=result) as run,
+    ):
+        await consumer.receive_json(
+            {**request, "type": "compliance.docker.check", "command": "ignored"}
+        )
+        await consumer._compliance_review_task
+    run.assert_awaited_once_with(
+        ["docker", "info", "--format", "{{.ServerVersion}}"], timeout_seconds=10
+    )
+    (event,) = session.bus.drain_nowait()
+    assert event["type"] == "compliance.docker.check"
+    payload = event["payload"]
+    assert "private-" not in str(payload)
+    assert all(
+        payload[key] == request[key] for key in ("request_id", "context_id", "run_id")
+    )
+    if detail:
+        assert detail in payload["detail"] and not payload.get("docker_available")
+    else:
+        assert payload["docker_available"] is True
+    assert WorkflowStore(tmp_path).list() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["queued", "in_flight"])
+async def test_an_older_docker_reply_cannot_replace_a_later_chat_update(tmp_path, when):
+    session, request = _create_mock_session(tmp_path)
+    session.config = SimpleNamespace(execution_enabled=True)
+    request["type"] = "compliance.docker.check"
+    latest = DockerRecheck("newer")
+    session.docker_recheck = (
+        latest if when == "queued" else DockerRecheck(request["request_id"])
+    )
+
+    async def respond():
+        session.docker_recheck = latest
+        return CommandResult(0)
+
+    with (
+        patch("kerkov.core.workflows.compliance.sys.platform", "linux"),
+        patch.object(SubprocessCommandRunner, "docker_info", side_effect=respond),
+    ):
+        await read_compliance_details(session, request)
+    assert session.docker_recheck is latest and latest.prompt() is None
+    assert session.bus.drain_nowait()[0]["payload"]["docker_available"]
+
+
+@pytest.mark.asyncio
+async def test_docker_recheck_rejects_disabled_execution_and_stale_context(tmp_path):
+    session, request = _create_mock_session(tmp_path)
+    session.config = SimpleNamespace(execution_enabled=False)
+    session.docker_recheck = DockerRecheck(request["request_id"])
+    request["type"] = "compliance.docker.check"
+    with patch.object(SubprocessCommandRunner, "run") as run:
+        await read_compliance_details(session, request)
+        (event,) = session.bus.drain_nowait()
+        assert "EXECUTION_ENABLED" in event["payload"]["detail"]
+        assert session.docker_recheck.prompt() is None
+        session.config.execution_enabled = True
+        await read_compliance_details(session, {**request, "context_id": "stale"})
+        session._closed = True
+        await read_compliance_details(session, request)
+        run.assert_not_called()
+        assert session.bus.drain_nowait() == []
 
 
 @pytest.mark.asyncio

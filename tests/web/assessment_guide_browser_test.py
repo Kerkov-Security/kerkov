@@ -1,0 +1,306 @@
+"""Guided starts and retries from the main conversation."""
+
+import sys
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import Page, expect
+
+from tests.web.compliance_projects_browser_test import URL, _open, _ready, _reply
+from tests.web.host_compliance_browser_test import (
+    _create_mock_access,
+    emit_access,
+    saved_preview,
+)
+from tests.web.resource_profile_browser_test import (
+    emit,
+    last_request,
+    profile_fixture,
+    sent,
+    snapshot,
+)
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="POSIX compliance fixtures"
+)
+
+
+def _setup(page: Page):
+    entries, _ = profile_fixture()
+    snapshot(page, entries)
+    emit_access(page, [_create_mock_access()])
+    return entries
+
+
+def _send(page: Page, text: str) -> None:
+    composer = page.get_by_label("Message", exact=True)
+    composer.fill(text)
+    composer.press("Enter")
+
+
+def _guide(
+    page: Page, text="Start compliance", *, restart=False, prefix=None, loading=False
+):
+    _send(page, text)
+    mid = last_request(page, "user.message")["message_id"]
+    emit(
+        page,
+        "user.message.accepted",
+        {"message_id": mid, "stoppable": False, "typed_command": True},
+    )
+    payload = {
+        "context_id": "context-1",
+        "reply_to": mid,
+        "action": "restart" if restart else "assess",
+        "run_prefix": prefix,
+    }
+    articles = page.get_by_role("article", name="Compliance assessment")
+    count = articles.count()
+    emit(page, "compliance.guide", {**payload, "reply_to": "older"})
+    if not loading:
+        emit(page, "compliance.guide", {**payload, "context_id": "older"})
+    expect(articles).to_have_count(count)
+    emit(page, "compliance.guide", payload)
+    expect(articles).to_have_count(count + 1)
+    emit(page, "user.message.complete", {"message_id": mid, "stopped": False})
+    return articles.last
+
+
+def _create_mock_assessment(page, run_id="a" * 32, status="failed"):
+    record = saved_preview(page)
+    record.update(id=run_id, status=status, detail="Assessment ended.", controls=[])
+    record["request"].update(action="assess", remediation=None, bootstrap_python=False)
+    return record
+
+
+def _history(page, *runs):
+    emit(page, "compliance.snapshot", {"context_id": "context-1", "runs": list(runs)})
+
+
+@pytest.mark.parametrize("width", [340, 1280])
+def test_start_from_chat_waits_for_a_click_on_the_shown_setup(dashboard: Page, width):
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 870})
+    _setup(page)
+    card = _guide(page, "Can we start a compliance assessment?")
+    expect(page.get_by_role("article", name="Compliance assessment")).to_have_count(1)
+    expect(card).to_contain_text("example.com:2222")
+    expect(card).to_contain_text("Linux account protection")
+    expect(card).not_to_contain_text("/keys/")
+    assert not sent(page, "compliance.run")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    draft = page.get_by_label("Message", exact=True)
+    draft.fill("Tell me what happens next")
+    card.get_by_role("button", name="Start assessment").click()
+    requests = sent(page, "compliance.run")
+    assert len(requests) == 1
+    request = requests[0]["workflow_request"]
+    assert request["action"] == "assess" and request["baseline_id"] == "linux-accounts"
+    assert request["scan"]["host"] == "example.com" and request["scan"]["port"] == 2222
+    assert request["remediation"] is None
+    expect(draft).to_have_value("Tell me what happens next")
+    expect(page.get_by_role("article", name="Compliance assessment")).to_have_count(1)
+
+
+def test_changed_setup_needs_another_click_and_can_be_cancelled(dashboard: Page):
+    page = dashboard
+    _setup(page)
+    card = _guide(page)
+    page.locator("#compliance-tab").click()
+    page.locator("#compliance-customize").click()
+    page.locator("#compliance-profile-options > summary").click()
+    page.locator('[data-compliance-baseline="ssh-essentials"]').click()
+    page.locator("#conversation-tab").click()
+    card.get_by_role("button", name="Start assessment").click()
+    expect(card).to_contain_text("setup changed")
+    card.get_by_role("button", name="Cancel").click()
+    expect(card).to_contain_text("Assessment cancelled")
+    expect(card.get_by_role("button")).to_have_count(0)
+    assert not sent(page, "compliance.run")
+
+
+def test_new_host_can_be_chosen_in_chat(dashboard: Page):
+    page = dashboard
+    snapshot(page, [])
+    card = _guide(page)
+    card.get_by_role("button", name="Choose host").click()
+    expect(card.get_by_label("Hostname or IP address")).to_be_focused()
+    assert not sent(page, "compliance.run")
+
+
+def test_guide_waits_for_inventory_and_closes_on_disconnect(dashboard: Page):
+    page = dashboard
+    card = _guide(page, loading=True)
+    expect(card).to_contain_text("Connecting to inventory")
+    expect(card.get_by_role("button", name="Start assessment")).to_have_count(0)
+    snapshot(page, [])
+    expect(card.get_by_role("button", name="Choose host")).to_be_enabled()
+    page.evaluate("window.testSocket.close()")
+    expect(card).to_contain_text("Connection lost")
+    expect(card.get_by_role("button")).to_have_count(0)
+    assert not sent(page, "compliance.run")
+
+
+def test_chat_never_implicitly_continues_with_automatic_fixes(dashboard: Page):
+    page = dashboard
+    _open(page, cached=True, configure=False)
+    _reply(page, "compliance.project.cached", url=URL, project=_ready())
+    page.get_by_role("checkbox", name="Automatic fixes", exact=True).check()
+    page.locator("#conversation-tab").click()
+    card = _guide(page)
+    expect(card).to_contain_text("without applying fixes")
+    page.locator("#compliance-tab").click()
+    option = page.get_by_role("checkbox", name="Automatic fixes", exact=True)
+    expect(option).not_to_be_checked()
+    option.check()
+    page.locator("#conversation-tab").click()
+    card.get_by_role("button", name="Start assessment").click()
+    expect(card).to_contain_text("Automatic fixes are on")
+    expect(card.get_by_role("button", name="Start assessment")).to_have_count(0)
+    card.get_by_role("button", name="Review setup").click()
+    expect(page.get_by_role("button", name="Scan & fix automatically")).to_be_visible()
+    assert not sent(page, "compliance.run")
+
+
+def test_guide_reports_execution_blockers_without_starting(dashboard: Page):
+    page = dashboard
+    _setup(page)
+    emit(
+        page,
+        "session.ready",
+        {"provider_ready": True, "compliance": {"blockers": ["Execution disabled"]}},
+    )
+    card = _guide(page)
+    expect(card).to_contain_text("Execution disabled")
+    expect(card.get_by_role("button", name="Start assessment")).to_have_count(0)
+    card.get_by_role("button", name="Review setup").click()
+    expect(page.locator("#compliance-view")).to_be_visible()
+    assert not sent(page, "compliance.run")
+
+
+def test_history_can_arrive_after_request_without_selecting_a_new_run(dashboard: Page):
+    page = dashboard
+    _setup(page)
+    card = _guide(page, "Restart compliance", restart=True)
+    record = _create_mock_assessment(page)
+    _history(page, record)
+    expect(card).to_contain_text("example.com:2222")
+    _history(page, _create_mock_assessment(page, "b" * 32))
+    card.get_by_role("button", name="Restart assessment").click()
+    expect(card).to_contain_text("unavailable")
+    assert not sent(page, "compliance.run")
+
+
+def test_restart_shows_only_saved_assessments_and_respects_the_selection(
+    dashboard: Page,
+):
+    page = dashboard
+    page.set_viewport_size({"width": 340, "height": 820})
+    _setup(page)
+    first = _create_mock_assessment(page)
+    second = _create_mock_assessment(page, "b" * 32, "passed")
+    second["request"]["scan"]["port"] = 2226
+    _history(
+        page,
+        first,
+        second,
+        {**saved_preview(page), "id": "c" * 32},
+        _create_mock_assessment(page, "d" * 32, "running"),
+    )
+    card = _guide(page, "/assess restart", restart=True)
+    pick = card.get_by_label("Saved assessment")
+    expect(pick.locator("option")).to_have_count(2)
+    pick.select_option(second["id"])
+    expect(card.locator(".compliance-chat-target")).to_have_text(
+        "example.com:2226 · Linux account protection"
+    )
+    assert not sent(page, "compliance.run")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    card.get_by_role("button", name="Restart assessment").click()
+    request = last_request(page, "compliance.run")["workflow_request"]
+    assert request["action"] == "assess" and request["assessment_of"] == second["id"]
+    assert request["scan"]["port"] == 2226 and request["remediation"] is None
+    assert request["bootstrap_python"] is False
+
+
+def test_restart_never_guesses_on_an_ambiguous_prefix_or_missing_host(dashboard: Page):
+    page = dashboard
+    _setup(page)
+    one = _create_mock_assessment(page)
+    two = _create_mock_assessment(page, "a" * 6 + "b" * 26)
+    _history(page, one, two)
+    card = _guide(page, "/assess restart aaaaaa", restart=True, prefix="aaaaaa")
+    expect(card).to_contain_text("More than one")
+    expect(card.get_by_role("button", name="Restart assessment")).to_have_count(0)
+    card = _guide(page, "/assess restart aaaaaab", restart=True, prefix="aaaaaab")
+    snapshot(page, [])
+    card.get_by_role("button", name="Restart assessment").click()
+    expect(card).to_contain_text("unavailable")
+    assert not sent(page, "compliance.run")
+
+
+@pytest.mark.parametrize("restart", [True, False])
+def test_guide_actions_wait_for_an_active_turn_and_still_work_afterwards(
+    dashboard: Page, restart: bool
+):
+    page = dashboard
+    _setup(page)
+    _history(page, _create_mock_assessment(page))
+    card = _guide(
+        page, "Restart compliance" if restart else "Start compliance", restart=restart
+    )
+    button = card.get_by_role(
+        "button", name="Restart assessment" if restart else "Start assessment"
+    )
+    expect(button).to_be_enabled()
+    _send(page, "Explain the previous result first.")
+    mid = last_request(page, "user.message")["message_id"]
+    emit(page, "user.message.accepted", {"message_id": mid, "stoppable": True})
+    expect(button).to_be_disabled()
+    # Simulate a late click even though the browser disables the control.
+    button.dispatch_event("click")
+    expect(button).to_be_disabled()
+    assert not sent(page, "compliance.run")
+    emit(page, "user.message.complete", {"message_id": mid, "stopped": False})
+    expect(button).to_be_enabled()
+    button.click()
+    assert len(sent(page, "compliance.run")) == 1
+    expect(page.get_by_role("article", name="Compliance assessment")).to_have_count(1)
+
+
+@pytest.mark.parametrize("later_turn", [True, False])
+def test_bare_retry_is_local_only_immediately_after_a_failed_assessment(
+    dashboard: Page, later_turn
+):
+    page = dashboard
+    _setup(page)
+    record = _create_mock_assessment(page)
+    card = _guide(page)
+    card.get_by_role("button", name="Start assessment").click()
+    run = last_request(page, "compliance.run")
+    record["request"] = run["workflow_request"]
+    mid = run["message_id"]
+    emit(page, "user.message.accepted", {"message_id": mid, "stoppable": True})
+    emit(
+        page,
+        "compliance.updated",
+        {"context_id": "context-1", "message_id": mid, "run": record},
+    )
+    emit(page, "user.message.complete", {"message_id": mid, "stopped": False})
+    if later_turn:
+        emit(page, "assistant.message", {"message": "An unrelated answer."})
+    _send(page, "try again")
+    assert len(sent(page, "compliance.run")) == 1
+    if later_turn:
+        assert last_request(page, "user.message")["message"] == "try again"
+    else:
+        assert len(sent(page, "user.message")) == 1
+        expect(page.locator("#message-stream .message.user").last).to_contain_text(
+            "try again"
+        )
+        card.get_by_role("button", name="Restart assessment").click()
+        assert (
+            last_request(page, "compliance.run")["workflow_request"]["assessment_of"]
+            == record["id"]
+        )

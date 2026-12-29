@@ -94,6 +94,13 @@ def test_ratings_reference_only_a_final_reply(dashboard):
         ("Clear feedback for this answer", "skip"),
     ]:
         button = page.get_by_role("button", name=label)
+        if action in {"good", "bad"}:
+            icon = button.locator('svg[aria-hidden="true"]')
+            expect(icon.locator('use[href="#icon-thumb"]')).to_be_visible()
+            rotated = icon.evaluate(
+                "node => getComputedStyle(node).transform !== 'none'"
+            )
+            assert rotated == (action == "bad")
         button.click()
         expect(button).to_be_disabled()
         req = _reply(page, action)
@@ -114,7 +121,7 @@ def test_correction_preview_approval_and_export_are_local(dashboard, width):
     page = dashboard
     page.set_viewport_size({"width": width, "height": 820})
     _connected_turn(page)
-    page.get_by_role("button", name="Correct answer").click()
+    page.get_by_role("button", name="Write correction").click()
     dialog = page.get_by_role("dialog", name="Correct this answer")
     answer = "Five <b>boxes</b>"
     dialog.get_by_label("Corrected answer").fill(answer)
@@ -174,7 +181,7 @@ def test_export_removal_notice_survives_automatic_review(dashboard, action):
         _reply(page, "review", previews=[other, kept], approved_count=2)
         dialog.get_by_role("button", name="Revoke approval").first.click()
     else:
-        page.get_by_role("button", name="Correct answer").click()
+        page.get_by_role("button", name="Write correction").click()
         dialog.get_by_label("Corrected answer").fill("Four boxes.")
         dialog.get_by_role("button", name="Save for review").click()
 
@@ -198,7 +205,7 @@ def test_export_removal_notice_survives_automatic_review(dashboard, action):
 def test_switching_context_dismisses_unsubmitted_correction(dashboard):
     page = dashboard
     _connected_turn(page)
-    page.get_by_role("button", name="Correct answer").click()
+    page.get_by_role("button", name="Write correction").click()
     page.get_by_label("Corrected answer").fill("Unsaved draft")
     emit(page, "session.cleared", {})
     expect(page.locator("#training-dialog")).not_to_be_visible()

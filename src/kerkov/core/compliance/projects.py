@@ -222,7 +222,12 @@ def _discard_upstream_lock(stage: Path, dependencies: Sequence[dict[str, Any]]) 
     (stage / "inspec.lock").unlink(missing_ok=True)
 
 
-def extract_project(archive: bytes, destination: Path) -> None:
+def extract_project(
+    archive: bytes,
+    destination: Path,
+    *,
+    include: Callable[[tuple[str, ...]], bool] | None = None,
+) -> None:
     limit = MAX_PROFILE_BYTES + MAX_PROFILE_FILES * 2048
     with gzip.GzipFile(fileobj=io.BytesIO(archive)) as compressed:
         raw = compressed.read(limit + 1)
@@ -245,7 +250,11 @@ def extract_project(archive: bytes, destination: Path) -> None:
                 )
             if prefix is None:
                 prefix = parts[0]
-            if parts[0] != prefix or not (member.isdir() or member.isfile()):
+            if parts[0] != prefix:
+                raise ValueError("Project archive must have one root")
+            if include is not None and not include(parts[1:]):
+                continue
+            if not (member.isdir() or member.isfile()):
                 raise ValueError(
                     "Project archive must have one root and ordinary files; links are unsupported"
                 )

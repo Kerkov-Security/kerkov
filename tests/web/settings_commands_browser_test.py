@@ -143,7 +143,7 @@ def test_approval_picker_stays_enabled_during_a_run(console: Page) -> None:
     page = console
     page.get_by_label("Message", exact=True).fill("scan the target")
     page.get_by_label("Message", exact=True).press("Enter")
-    expect(page.get_by_label("Message", exact=True)).to_be_disabled()
+    expect(page.locator("#engine-state")).to_have_text("Working")
     expect(page.locator('[data-approval-mode="permissive"]')).to_be_enabled()
 
 
@@ -212,7 +212,7 @@ def test_unsupported_command_is_answered_in_the_conversation(console: Page) -> N
     page = console
     detail = "Unknown command: /aproval. Did you mean /approval?"
     emit(page, "command.unsupported", {"detail": detail})
-    expect(page.locator(".message.assistant").last).to_have_text(f"Kerkov{detail}")
+    expect(page.locator(".message.assistant").last).to_have_text(detail)
 
 
 def test_effort_selector_sends_the_command_and_follows_the_server(

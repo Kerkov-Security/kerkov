@@ -369,15 +369,60 @@ resuming it restores the mode.
 block. Select it directly in the approval picker; no environment setting,
 restart, or confirmation dialog is required.
 
+## Sending messages during a run
+
+Press **Enter** once. Your message appears immediately in Conversation.
+If a reply or tool is running, the assistant reads your follow-up after the
+current step. If the run ends first, your message starts the next one.
+Sending leaves pending approvals open. Up to 20 messages can wait at a time.
+While a message is waiting you can use these controls.
+
+| Button | Action |
+| --- | --- |
+| **Resume messages** | Continue in order when messages are on hold and the conversation is idle |
+| **Move to top** | Send this message first, without interrupting |
+| **Edit** | Move the message back to the composer, before any draft |
+| **Remove** | Drop the message |
+
+- **Commands** wait for the run to end and then run one at a time. Messages
+  queued after a command wait for it unless you move them to the top. `/help`
+  opens immediately.
+- **Stop** puts messages on hold until you resume them or send a new message.
+  A failed run or a run that reaches the iteration limit does the same.
+  While the queue is on hold and
+  nothing is running, commands run immediately, so you can change a setting
+  before you send the rest.
+- **Compliance runs** finish before queued messages are sent. A run that fails,
+  is blocked or ends incomplete puts the queue on hold, as does a project
+  preparation or fix import that fails or is denied. When **Automatic fixes**
+  is on, a queued message takes priority at the end of the current step.
+  The next step stays off until you review
+  the result and continue manually. Queueing a message does not stop work
+  already in progress. Use **Stop** to request an interruption.
+- **Changing engagements** drops what is still queued. The exception is what you
+  queued behind `/clear`, which goes to the new conversation.
+
+Queued messages are saved to the conversation only when they are sent. Closing
+or reloading the page, or losing the connection, discards the rest. A message
+that is refused, or not yet accepted when the connection drops, returns to the
+composer.
+
 ## Stopping a run
 
-While Kerkov is working on your message, **Stop** appears in the workspace
-header. In expanded view, it moves beside **Exit expanded console**. If **Stop**
-has keyboard focus, it keeps focus when you press Escape to return. Select
-**Stop** to cancel the current model request, tool call, or pending approval.
-The button shows **Stopping…** until cancellation finishes, then the composer becomes
-available for your next message in the same engagement. Conversation history,
-assets, findings, provider selection, and approval settings are preserved.
+In **Conversation**, the send arrow changes to a **Stop** square while a run
+can be cancelled. Select it to cancel the current model request, tool call, or
+pending approval. The square stays disabled during cleanup. When you type a
+message, **Send** replaces **Stop** in the same spot. Send the message or
+clear the draft to bring **Stop** back. Sending lets the current step finish.
+If you type during cleanup, **Stopping…** stays visible below the composer.
+
+On other tabs, **Stop** appears in the workspace header or beside
+**Exit expanded console** in expanded view. It keeps keyboard focus when
+you press Escape to return.
+
+Stopping a run preserves conversation history, assets, findings, provider
+selection, and approval settings. Queued messages stay on hold until you send
+another message in the same engagement.
 A model response that completes after Stop is accepted is discarded instead of
 being added to the conversation as a finished answer.
 
@@ -389,9 +434,10 @@ are separate actions and do not offer Stop.
 
 ## Saved engagements
 
-Use the thumbs or **Correct** below a completed direct reply to save local
-feedback. **Review examples** lets you inspect each proposed question and
-answer, approve or discard it and export the approved pairs as JSONL.
+Use the thumbs to rate a completed reply or choose **Write correction**
+to suggest a replacement. Feedback stays local. **Review examples** lets you
+inspect each proposed question and answer, approve or discard it and export
+the approved pairs as JSONL.
 See [Review local training examples](engagements.md#review-local-training-examples)
 for eligibility, storage and removal.
 
@@ -620,6 +666,21 @@ profile screen is needed.
 
 ## Compliance
 
+In **Conversation**, type **run compliance** or `/assess`. Check the host,
+port and profile on the card, then choose **Start assessment**. **Review
+setup** opens the profile and connection settings. Sending a chat command
+clears any earlier **Automatic fixes** selection. If you turn that option
+on afterwards, review the choice in Compliance before starting. Asking for
+an assessment in chat never approves a tool or applies a fix.
+
+To repeat a scan, type **restart compliance** or `/assess restart`. Pick a
+saved assessment and choose **Restart assessment**. You can also use
+`/assess restart 3f9c2a` with a unique run ID prefix of at least six
+characters. Immediately after a failed assessment card, **try again** or
+**restart assessment** offers that specific run. After another reply those
+phrases go to the assistant as usual.
+Questions such as **Why did compliance fail?** stay in chat.
+
 **Compliance** is under **Workflows** in the sidebar. The welcome screen's
 **Compliance** card opens the same workspace, and host resource profiles
 have a **Make compliant** shortcut. Use the **Host** picker above setup and
@@ -631,17 +692,26 @@ Conversation with the assessment. Kerkov uses the sole recorded host when
 available. If there are multiple hosts or SSH endpoints, choose one in
 Conversation. If the engagement has no host, enter its hostname or IP address
 there and Kerkov records it for you. SSH access lookup, scan approvals,
-progress and Stop stay in Conversation. If a community profile needs preparation,
-Kerkov opens **Customize** so you can review and approve the download there.
-Choose **View assessment results**
-there when the assessment ends to open the saved report in Compliance.
+progress and Stop stay in Conversation. When the assessment ends, choose
+**View assessment results** to open the saved report in Compliance.
+
+If a scan failed, stopped, or was blocked after the profile was saved, choose
+**Restart assessment** on the Conversation card or the saved result. This
+starts a new scan of the same host, SSH endpoint and saved profile under the
+usual approval rules. It leaves the earlier result intact and runs no fixes,
+even if you previously selected **Automatic fixes**. To change the connection
+or use a different profile, edit the setup and choose **Scan host** instead.
+If no profile was saved, start a new assessment from setup.
+
 The workspace lists each normalized
 IP/domain host once, preferring its asset record when both roles exist.
 The terminal runs the same workflow and reads the same saved runs through
 [`/workflow compliance`](../reference/tools/compliance.md#terminal-workflow).
 
-Setup runs from **Host** to **Profiles** to **Assessment**, with actions after the
-profile choices. Use **Search profiles** to find a benchmark by platform,
+Setup runs from **Host** to **Profiles** to **Assessment**. Check the supported
+platform on the profile card. For example, **SSH essentials** supports Debian
+and Ubuntu. For a RHEL 9 STIG assessment, select **RHEL 9 STIG**.
+Use **Search profiles** to find a benchmark by platform,
 version, or service. The source filter shows built-in, community, or local
 profiles and keeps your current selection and connection details.
 **Customize** opens the SSH key-file references, profile settings, remediation
@@ -661,14 +731,51 @@ benchmark, or publisher, and filter by benchmark family or local availability.
 point, hashes, and source preview. Imported items can be reopened with
 **Review playbook**.
 
-For assessments with failed checks and no configured remediation, **Review fixes**
-opens Conversation directly with the failed checks ranked by impact, assessment
-errors, and any available publisher guidance. If the assessment has a related
-community playbook, choose **Import pinned playbook** or **Review playbook** on
-the card. Imports require Linux, macOS or WSL and execution to be enabled. They use
-the current tool approval mode. Community imports are whole roles
-or profile-wide playbooks. Review the benchmark revision, role variables, and
-required collections before considering a separately approved Ansible run.
+#### Preview and apply community roles
+
+For a failed DevSec Linux, SSH or NGINX assessment, or an eligible
+Ansible-Lockdown STIG profile, the Conversation card offers **Preview whole
+role**. From a saved assessment, choose **Review community fixes** to open
+the same controls. The assessment must come from a verified catalog download,
+use root or noninteractive sudo, and have at least one confirmed failure.
+The controller needs Linux, macOS or WSL, Ansible, and execution enabled.
+
+**A whole role can change settings beyond the failed checks and interrupt
+SSH access.** Review the platform, role defaults and recovery options first.
+Preview uses Ansible check mode, which can still make changes. Some upstream
+tasks do not support it.
+
+1. Choose **Preview whole role**. The console prepares the pinned source and
+   required collections, reassesses the same host, and runs the role in check
+   mode if failures remain. **Review source & failed checks** shows the
+   evidence and lets you inspect the source separately.
+2. Review the predicted changes in Conversation. Choose **Apply whole role &
+   verify** to recheck the host and the reviewed files, run the role, and
+   assess the same profile again. The final assessment shows remaining
+   failures and inconclusive results. If verification is interrupted, check
+   the host before retrying.
+
+To run the sequence from an existing result, select **Automatically apply
+the whole role** and choose **Preview & apply whole role**. Selecting a
+profile brings its assessment panel into view. For a prepared community
+profile, check the SSH username, host and port in that panel.
+Select **Automatic fixes** beside **Scan host**, read the
+whole-role warning and profile guidance, then choose **Scan & fix automatically**.
+This choice applies to one run and resets if you edit the SSH connection. The current approval
+mode still governs each tool call. Stopping, disconnecting or a failed
+preview cancels automatic continuation. Reopening a result never starts work.
+The console reassesses the host before preview and apply. If no checks fail
+but some are inconclusive, the role stays off. Review the latest evidence
+for skipped checks, errors or waivers.
+
+The active card shows elapsed time, including waits for approval. After
+verification, compare the failed checks before and after the change. Expand
+the task list for examples and open the result for complete evidence.
+
+For profiles without a paired role, **View fix guidance** shows failed checks,
+assessment errors and available publisher guidance in Conversation.
+
+#### Select PCI DSS fixes
 
 The catalog PCI DSS profiles for RHEL 8, 9, and 10 also offer **Preview fixes**
 directly on a saved assessment with root or sudo access. The first preview
@@ -701,12 +808,18 @@ saved scans retain the checks from the revision they assessed.
 
 #### Choose a profile automatically
 
-Select **Auto assessment** and choose an **Assessment goal** if you need a
+Select **Recommend a profile** and choose an **Assessment goal** if you need a
 specific benchmark such as DISA STIG, CIS Linux, or PCI DSS. The default is
-general Linux hardening. **Scan host** uses the selected SSH endpoint and its
+general Linux hardening. **Find matching profile** uses the selected SSH endpoint and its
 recorded access to read the host's Linux release under the current approval
-mode. Conversation shows the detected platform and recommended profile. Select
-**Scan with recommended profile** to start the assessment. If the catalog lacks
+mode. Conversation shows the detected platform and recommended profile.
+For eligible community profiles, **Automatic fixes** lets you continue
+in Conversation. If the profile is new, review the commit and dependencies
+before choosing **Download, scan & fix automatically**. Leave the option off
+for a recommendation only. Choose **Review recommended profile** to return to
+Compliance, prepare the profile if needed, then choose **Scan host**.
+For an OpenSCAP recommendation,
+choose **Scan with recommended profile**. If the catalog lacks
 a matching profile for the chosen goal, the card explains which platform was
 detected so you can choose a profile manually.
 
@@ -727,11 +840,16 @@ is missing, request its installation separately in chat. See the
 [OpenSCAP workflow](../reference/tools/compliance.md#assess-with-openscap).
 
 After a saved assessment loads, setup collapses into a host/profile summary.
-Choose **Edit setup** to review or change it. The result shows evaluated, passed,
-failed and errored counts; OpenSCAP lists not-applicable and unselected rules
+Choose **Edit setup** to review or change it. **Close setup** brings back
+the saved result actions without starting a scan. Restarting the saved
+assessment uses its original settings. The result shows evaluated, passed,
+failed and errored counts. OpenSCAP lists not-applicable and unselected rules
 separately. Failed checks appear first with readable names and a single **Result**
 column for assessment-only runs. Select a check for its full ID and saved evidence.
 Preview/apply workflows retain their before/after comparison.
+If an assessment stops before it records any results, the empty checks table
+and filters stay hidden. Open **Run details** to review the recorded reason
+and readiness checks.
 Select the passed, failed, or error count to filter loaded checks by that outcome.
 **Clear check filters** restores the full list. Search, filter, or page through
 the verified evidence. **Outside profile** shows OpenSCAP rules the selected
@@ -741,8 +859,10 @@ their saved summary.
 **Run details** contains preflight readiness, plan hashes, evidence paths and logs;
 preflight messages describe checks performed before execution. **Previous
 assessments** holds run history. Both sections stay collapsed until opened.
-**Download report** exports HTML, and JSON remains available under Run details.
-**Scan host** reassesses the saved snapshot using the existing approval flow.
+**Download HTML report** exports the saved result. **Download JSON report** is
+under **Run details**. **Rescan saved profile** reassesses the saved snapshot
+using the existing approval flow. When editing setup, check the host and
+profile on the saved result before choosing a fix action.
 
 Two paired assessment/remediation baselines ship with Kerkov:
 
@@ -762,6 +882,33 @@ the host identity or engagement changes. Conversation drafts are preserved.
 For host-published SSH ports on a local Docker daemon, keep the asset as
 `127.0.0.1` / `localhost`: the scanner handles the Docker network boundary while
 retaining that address and port for host-key verification and recorded identity.
+This works with both native Linux Docker and Docker Desktop under WSL.
+
+If Docker blocks an assessment, the conversation card and the saved result
+show what to check on the controller. Start Docker Desktop or the local
+service as needed. In WSL, confirm integration for the distribution running
+Kerkov. Choose **Check Docker** to test the connection. It runs a read-only
+`docker info` check with a ten-second timeout. It leaves the host and settings
+alone. A successful check replaces the startup instructions with a ready
+message and highlights **Restart assessment**. If setup is open, close it
+to see the restart button. The next chat turn receives the latest recheck
+outcome without raw diagnostics or a change to the saved result. A new
+assessment or engagement clears the update. Choose **Restart assessment**
+to run the checks again with the saved profile and normal approvals.
+
+To revisit a specific assessment, open it in **Previous assessments** and
+choose **Ask about this result**. Kerkov adds an editable question to your
+conversation draft. It includes the run reference, host, profile, known failure
+cause and any new control counts available for that run. Raw logs and SSH
+file paths stay out of the question. Review it and press Enter when ready.
+Opening the draft makes no model call and runs no assessment.
+
+If an assessment cannot connect, choose **Review SSH settings** in the
+conversation to check the selected host's connection before starting a new run.
+This button opens the relevant field without retrying. The Cinc scanner runs
+inside Docker, so a VM reachable from the controller may still refuse the
+container's connection. Check the VM's SSH port and the Docker network route.
+Kerkov leaves firewall rules and trusted host keys unchanged.
 
 Recorded access is retrieved automatically when a host is selected. A unique
 matching SSH credential fills the username, explicit port, key-file reference,
@@ -802,10 +949,10 @@ container names, DNS/deployment relationships, or published-port mappings. Raw
 keys stay in their existing files; normal approvals still govern execution.
 
 - **Scan host** checks the selected baseline without requesting remediation.
-  Under **Community profiles**, choose a profile and select **Scan host**. The
-  first scan checks the repository. Match the profile to the host, then review
-  the commit and dependencies in **Customize**. Choose **Download & prepare**,
-  then return to **Scan host**. Both steps use the current tool approvals.
+  When you select a community InSpec profile, Kerkov checks the repository or
+  verifies the downloaded copy. Review the commit and dependencies under
+  **Assessment** and choose **Download & prepare** if needed. Once the profile
+  is ready, choose **Scan host**. Both steps use the current tool approvals.
   Later scans use the prepared copy. Use **Customize → Profile imports** to
   validate your own public GitHub URL
   or explicitly update a prepared profile. A failed update keeps the previous
@@ -819,12 +966,27 @@ keys stay in their existing files; normal approvals still govern execution.
   the SSH endpoint, shows tasks that Ansible predicts will change, and lists the
   proposed settings for failed built-in checks. Check mode can still make
   changes. **View preview evidence** opens the saved run, where you can open the
-  Ansible log.
-- **Review fixes** reopens a saved preview from Compliance. Select **Apply fixes**
+  Ansible log. If Ansible fails, the card marks the estimates as partial,
+  shows up to three reported task names where available, and offers **View
+  Ansible log**. Long log previews keep the beginning and the final recap.
+  For STIG roles that report manual warnings, **View Ansible log** is also
+  available on a successful run. In a saved result, select **View Ansible log**
+  beside a failure or warning to jump to the log and final recap. If the
+  connection drops, reopen the saved result and retry the log without
+  repeating Apply. The result shows the warning count separately from failed
+  checks. If the role defers a required reboot, plan the restart with the host
+  owner and use **Rescan saved profile** afterward.
+- **Open saved preview** reopens a preview in Conversation. Select **Apply fixes**
   on its conversation card. The workflow validates the same endpoint, settings
   and file hashes, assesses before applying the paired playbook, then verifies
   against the same profile snapshot. The remediation card shows tasks Ansible
   reported changing and the follow-up assessment outcome when available.
+  If both apply and verification fail, the saved result shows both errors in
+  order. A lost SSH connection after changes leaves the host state unknown.
+  Check access and reassess before trying further changes.
+  If a community role stops before Ansible starts, **Review preview again**
+  returns to the current preview for a manual decision. An interrupted or
+  uncertain apply needs a fresh assessment before another attempt.
 
 **Allow installing missing Python 3 during apply** is unchecked by default.
 When enabled, remediation checks for a compatible interpreter over raw SSH before
@@ -857,10 +1019,16 @@ Selecting a saved preview restores its original profile source path. The reviewe
 snapshot remains evidence; substituting that snapshot path would change the plan
 signature and prevent applying the preview.
 
-Workflows reuse the shared execution loop and current approval mode. When a
-workflow opens in Conversation, tool activity and assistant replies are visible
-during the run. Its internal prompts and replies are saved as context for the
-model and are hidden in the restored transcript. Open **Run details** or saved
+Workflows use the current approval mode. The console runs prepared, verified
+community profiles and their pinned roles directly from your selections. These
+steps show tool activity and results in Conversation without sending the plan
+or results to a model. If an apply reports an error after starting, the console
+still requests verification once because the host may have changed. Stop or a
+denied approval prevents the next operation.
+
+For model-driven workflows, assistant replies are visible during the run.
+Their internal prompts and replies are saved as context for the model and are
+hidden in the restored transcript. Open **Run details** or saved
 assessment history to review the durable evidence. The conversation composer
 becomes available again when the workflow ends.
 The status line under the actions reports the saved outcome when a run ends, for
@@ -890,11 +1058,22 @@ or ID, and choose 25, 50, or 100 rows per page. After verification, checks
 missing from it appear as **Unassessed**. **Unresolved** includes failed, errored,
 skipped, waived, empty, and unassessed checks. Select **Outside profile** to see
 OpenSCAP rules the assessment did not select. If the evidence is unavailable,
-the table can show the bounded saved summary. **Download HTML report** and
-**Download JSON report** include every
-control from the saved evidence regardless of table filters. HTML reports are
-self-contained and printable. Assertion messages can contain sensitive target
-configuration; these local details and downloads are not sent to the model.
+the table can show the bounded saved summary.
+
+After Apply, **Review new failures** filters the table to checks that failed
+during verification and had a different result before Apply. Check the
+**Before** column to distinguish a previous pass from a skip, error, waiver or
+empty check. This comparison requires both complete evidence files. It excludes
+checks missing from either report and rules outside the selected profile.
+The comparison shows what changed without assuming a cause.
+
+**Download HTML report** and
+**Download JSON report** include every control from the saved evidence
+regardless of table filters. HTML reports are self-contained and printable.
+The download status appears beside the selected format. If a large transfer
+is interrupted, reopen the saved result and retry the download. There is no
+need to rescan the host. Assertion messages can contain sensitive target
+configuration. These local details and downloads stay out of model requests.
 See the [review and export limits](../reference/tools/compliance.md#web-workflow).
 
 **Baseline verified** requires a matching successful
@@ -1076,7 +1255,7 @@ report. The first pending approval comes into view without closing the report.
 Opening a report does not consume it or prevent delivery to the main conversation.
 
 When an agent finishes and nothing else is running, Kerkov continues the
-conversation with its report. You can stop that turn like any other, and text in
+conversation with its report. If a message is queued too, one run reads both. You can stop that turn like any other, and text in
 the composer is kept. After you press **Stop**, or when you stop the agent
 yourself, its report waits for your next message.
 

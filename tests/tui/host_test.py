@@ -142,8 +142,7 @@ def _run_then_close_kb(host: TuiHost, scenario: Coroutine[Any, Any, None]) -> No
     try:
         asyncio.run(scenario)
     finally:
-        if host._knowledge_base is not None:
-            host._knowledge_base.close()
+        host.close_knowledge_base()
 
 
 def _run(
@@ -169,18 +168,19 @@ def _run(
                 await pilot.pause()
                 await body(app, host, pilot)
 
-        asyncio.run(scenario())
+        _run_then_close_kb(host, scenario())
         return host
 
 
-async def _wait_idle(app: KerkovTui, pilot: Any, timeout: float = 5.0) -> None:
+async def _wait_idle(app: KerkovTui, pilot: Any, timeout: float = 30.0) -> None:
     deadline = asyncio.get_running_loop().time() + timeout
     await pilot.pause()
     while app.busy or app.store.busy:
         if asyncio.get_running_loop().time() > deadline:
             raise AssertionError("turn did not finish")
         await pilot.pause(0.05)
-    await app.workers.wait_for_complete()
+    # Bounded so a stuck worker fails its own test instead of hanging the run.
+    await asyncio.wait_for(app.workers.wait_for_complete(), timeout)
     await pilot.pause()
 
 
@@ -401,32 +401,6 @@ class ConversationTurnTest(unittest.TestCase):
             notices = [r for r in app.store.rows if isinstance(r, NoticeRow)]
             self.assertTrue(notices)
             self.assertFalse(any(isinstance(r, UserRow) for r in app.store.rows))
-
-        _run([], body)
-
-    def test_submitting_during_a_turn_keeps_the_text(self):
-        gate = asyncio.Event()
-
-        async def body(app, host, pilot):
-            async def slow_complete(*args, **kwargs):
-                await gate.wait()
-                return LLMResponse(content="late", model="m")
-
-            host.provder_manager.provider.complete = slow_complete
-            await pilot.press(*"first", "enter")
-            await pilot.pause(0.1)
-            self.assertTrue(app.busy)
-            await pilot.press(*"second", "shift+left", "shift+left")
-            field = app.active_prompt.input
-            selection = field.selection
-            await pilot.press("enter")
-            await pilot.pause()
-            self.assertEqual(app.active_prompt.text, "second")
-            self.assertEqual(field.selection, selection)
-            await pilot.press("ctrl+z")
-            self.assertEqual(app.active_prompt.text, "")
-            gate.set()
-            await _wait_idle(app, pilot)
 
         _run([], body)
 
@@ -1307,6 +1281,21 @@ class McpStartupNoticeTest(unittest.TestCase):
 
 
 class SidebarSummaryTest(unittest.TestCase):
+    def test_cancelling_a_pending_sidebar_refresh_skips_the_read(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await _wait_idle(app, pilot)
+            with patch.object(host, "refresh_summary") as refresh:
+                await host.submit("hello")
+                self.assertTrue(app.workers.cancel_group(app, "summary"))
+                await pilot.pause()
+                refresh.assert_not_called()
+            with patch.object(host, "refresh_ledger") as poll:
+                app._poll_ledger()
+                self.assertTrue(app.workers.cancel_group(app, "ledger"))
+                poll.assert_not_called()
+
+        _run([LLMResponse(content="hi", model="m")], body)
+
     def test_summary_refreshes_after_a_turn(self):
         with TemporaryDirectory() as tmp, _isolated(Path(tmp), kb=True):
             host = _create_mock_host(Path(tmp), [LLMResponse(content="hi", model="m")])
@@ -1545,7 +1534,7 @@ class TurnContextTest(unittest.TestCase):
                 patch.object(host, "request_interrupt") as interrupt,
                 patch.object(app, "notify") as notify,
             ):
-                self.assertFalse(app.submit_text("wait"))
+                self.assertFalse(app.submit_text("/back", can_queue=False))
                 self.assertIn("Press f8 twice", notify.call_args.args[0])
                 await pilot.press("f7")
                 interrupt.assert_called_once()

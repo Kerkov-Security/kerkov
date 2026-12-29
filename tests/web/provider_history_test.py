@@ -13,6 +13,8 @@ from kerkov.web.runtime.provider_history import prepare_history
 from kerkov.web.runtime.providers import ProviderSelectionError
 from tests.web.provider_runtime_test import candidate, session
 
+HANG_TIMEOUT_SECONDS = 30
+
 
 def long_history(session):
     session._apply_system_prompt_if_needed()
@@ -31,6 +33,13 @@ def long_history(session):
         elapsed_seconds=0.1,
         status="completed",
     )
+
+
+def _advance_clock(monkeypatch, seconds):
+    """Move the running loop's clock forward, so a budget runs out without a wait."""
+    loop = asyncio.get_running_loop()
+    real_time = loop.time
+    monkeypatch.setattr(loop, "time", lambda: real_time() + seconds)
 
 
 async def _switch(session):
@@ -340,11 +349,6 @@ async def test_abandoned_compaction_never_commits(
         return LLMResponse(content="summary", model=old.model)
 
     monkeypatch.setattr(old, "complete", summarize)
-    if finish == "timeout":
-        # The summarizer is only reached after prepare_history serializes every
-        # tool schema and runs compaction (~150ms here), so the budget must clear
-        # that to exercise a timeout mid-summary rather than before one starts.
-        monkeypatch.setattr(provider_runtime, "PROVIDER_HISTORY_TIMEOUT_SECONDS", 0.5)
     task = asyncio.create_task(
         session.handle_provider_message(
             {
@@ -356,7 +360,7 @@ async def test_abandoned_compaction_never_commits(
         )
     )
     try:
-        await asyncio.wait_for(started.wait(), 1)
+        await asyncio.wait_for(started.wait(), HANG_TIMEOUT_SECONDS)
         if finish == "cancel":
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
@@ -364,9 +368,12 @@ async def test_abandoned_compaction_never_commits(
         elif finish == "disconnect":
             session.close()
             release.set()
-            await asyncio.wait_for(task, 1)
+            await asyncio.wait_for(task, HANG_TIMEOUT_SECONDS)
         else:
-            await asyncio.wait_for(task, 1)
+            _advance_clock(
+                monkeypatch, provider_runtime.PROVIDER_HISTORY_TIMEOUT_SECONDS
+            )
+            await asyncio.wait_for(task, HANG_TIMEOUT_SECONDS)
     finally:
         release.set()
         if not task.done():
@@ -385,12 +392,13 @@ async def test_history_preparation_has_its_own_longer_budget(
     old = session.provider
 
     async def summarize(*args, **kwargs):
-        await asyncio.sleep(0.1)
+        _advance_clock(
+            monkeypatch, provider_runtime.PROVIDER_REQUEST_TIMEOUT_SECONDS + 1
+        )
+        await asyncio.sleep(0.01)
         return LLMResponse(content="summary", model=old.model)
 
     monkeypatch.setattr(old, "complete", summarize)
-    monkeypatch.setattr(provider_runtime, "PROVIDER_REQUEST_TIMEOUT_SECONDS", 0.05)
-    monkeypatch.setattr(provider_runtime, "PROVIDER_HISTORY_TIMEOUT_SECONDS", 1.0)
     event, _ = await _switch(session)
     assert event["type"] == "provider.changed"
     assert session.provider is candidate

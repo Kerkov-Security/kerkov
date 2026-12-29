@@ -59,8 +59,20 @@ a successful playbook alone never verifies the baseline.
 
 ## Terminal workflow
 
-The CLI runs the same workflow through `/workflow compliance`. Record the host
-first (`/asset add ip <address>`), then:
+In the CLI or TUI, record the host with `/asset add ip <address>` and enter
+`/assess`. Choose the host, profile and SSH settings. To repeat an assessment,
+use `/assess restart` and pick a recent run by host, profile, status and ID.
+Press Esc to cancel. You can also enter `/assess restart 3f9c2a` with a unique
+ID prefix of at least six characters. In any interactive interface you
+can also type **run compliance** or **restart compliance** on its own
+to open the same guided flow. Questions and requests with additional
+conditions stay in chat.
+
+A restart creates a new assessment using the saved profile and connection
+settings. It checks the asset and files again, keeps normal approvals and
+never applies fixes. If setup stopped before it saved a profile, use
+`/assess` to start over. For previews, changes and history, use the full
+workflow command.
 
 ```text
 /workflow compliance preview        # pick asset, baseline and SSH settings
@@ -103,27 +115,8 @@ starts at page one. Missing or changed evidence shows an explicit error with a
 retry action; older records without evidence references show their saved summary
 only. Browsing does not start a model turn or execute tools.
 
-### AI report summaries in Blue mode
-
-**Automatically summarize new assessments** is on by default in Blue mode
-when no other objective is active. Clear the checkbox in **Compliance** or
-on the assessment card in **Conversation** to opt out. Turning it off also
-stops a pending summary. The browser remembers your choice on this site.
-If browser storage cannot be read, automatic summaries start off for that tab.
-
-After a new assessment finishes with a passed or attention result, Kerkov
-verifies the saved evidence and asks the selected model for a short summary.
-The model receives only fixed instructions and counts for passed, failed,
-errored, skipped, waived and untested checks in each available phase. This
-separate request can incur usage charges. It omits host details, control
-descriptions, raw evidence and conversation history.
-
-**Thinking…** shows elapsed time while the model responds. Expand **Worked for**
-to review completed steps and any public progress note. With streaming
-disabled, the note arrives with the final summary. **Stop** cancels the summary
-without changing the report. Viewing a saved assessment never requests a
-summary automatically. Use **Generate summary** to request one yourself.
-Summaries are temporary and do not change the stored assessment or its exports.
+In Blue and Purple modes, the console displays the recorded outcomes without
+making a separate model request to summarize the report.
 
 ### Export a saved report
 
@@ -141,10 +134,14 @@ and downloads, but are not added to model summaries or conversation history.
 Both views show at most 20 assertions per control per phase and 2,000 characters
 per text field, with visible truncation notices. Full assertions remain in the
 saved source JSON. Exports are limited to 16 MiB and fail explicitly above that
-limit. Original evidence must remain under this engagement's compliance artifact
-directory and match its saved SHA-256; unavailable, altered or ambiguous evidence
-cannot produce an export. An interrupted run exports an incomplete final outcome;
-remediation success never fills an unassessed verification column.
+limit. Large reports travel in ordered parts over the existing connection.
+The browser starts the download only after all parts arrive for the same
+request, run and engagement. Switching runs or disconnecting discards an
+unfinished transfer. Original evidence must remain under this engagement's
+compliance artifact directory and match its saved SHA-256. Unavailable, altered
+or ambiguous evidence cannot produce an export. An interrupted run exports an
+incomplete final outcome. Remediation success never fills an unassessed
+verification column.
 
 The server records runs atomically under
 `automation/compliance-runs/` in the engagement workspace, independently of chat
@@ -240,19 +237,55 @@ The GUI library imports pinned DevSec roles for Linux, SSH, and NGINX,
 Ansible-Lockdown roles for Ubuntu 22.04 and 24.04 and RHEL 8 and 9 STIG,
 and ComplianceAsCode PCI DSS playbooks for RHEL 8, 9, and 10. It groups entries
 by benchmark family and identifies the platform, release, and breadth of each
-import. **Review fixes** opens a read-only Conversation review from the saved
-assessment. Choose **Import pinned playbook** or **Review playbook** to open
-the verified source on the same card. Imports require Linux, macOS or WSL and `EXECUTION_ENABLED`. They use the
-current tool approval mode.
+import. Importing a playbook only prepares its source for review. Imports
+require Linux, macOS or WSL and `EXECUTION_ENABLED`. They use the current
+tool approval mode.
 
 GitHub role imports are cached beneath `COMPLIANCE_PROJECTS_DIR/fixes/`
 and use the same bounded archive extraction as community assessment profiles.
 The import creates an Ansible playbook entry point with its local role or collection.
 The library verifies the cached bundle before opening its playbook. PCI DSS
 playbooks share the pinned SCAP release cache and are verified against their
-published-release content digests. Imports write local files. Role variables,
-external collection dependencies, and all target execution are reviewed
-separately through the Ansible workflow.
+published-release content digests.
+
+**Preview whole role** binds a failed, cache-verified InSpec assessment to
+its catalog role. The controller stages the role and pinned Ansible collection
+plugins in the run workspace. It caches verified archives under
+`COMPLIANCE_PROJECTS_DIR/fixes/collections/`. Installed collections are
+unchanged. The first preview requires access to GitHub for missing sources.
+The role can run tasks unrelated to the individual findings. Check mode may
+change the host. Review the generated playbook as well as the pinned source.
+
+The RHEL 9 STIG role uses [Ansible-Lockdown 2.9.1](https://github.com/ansible-lockdown/RHEL9-STIG/releases/tag/2.9.1).
+It discovers the audit log path in check mode and handles a missing default
+IPv4 route. Import and preview the new revision before applying it. A preview
+from 2.9.0 cannot authorize the new source. If the preview stops at
+`RHEL-09-291020`, check whether the host already has the USBGuard service.
+Check mode predicts package installation, so the service may still be absent
+when the next task tries to enable it. Review the prerequisite with the host
+administrator before retrying. A failed preview blocks apply.
+
+During apply, [RHEL-09-251020](https://github.com/ansible-lockdown/RHEL9-STIG/blob/d01963d8216a156078a9dbcec7220b60d9eb955a/tasks/Cat2/RHEL-09-251xxx.yml#L44-L117)
+can move the host interface into the drop zone before the role reloads
+the permanent service list. The generated RHEL 9 playbook activates the
+role's existing SSH service allowance in the running configuration as well.
+It leaves the zone target and allowed services unchanged from the upstream
+policy. The role assumes standard SSH on the host. Confirm recovery console
+access before applying. A successful preview cannot guarantee connectivity.
+
+The role can report settings that require manual review even when every
+Ansible task succeeds. The recap counts completed, visible Lockdown warning
+tasks. It excludes skipped and hidden tasks. A reboot warning in check mode
+is a prediction. If the role defers a required reboot during apply, the
+immediate verification reflects the host before restart. After the planned
+restart, rescan to verify the active settings.
+
+**Apply whole role & verify** requires a matching successful preview. The
+workflow checks the saved evidence, profile, host identity, access settings,
+playbook and collection contents again. It uses the same approval path for
+manual and automatic runs. It reassesses before making changes and after
+Ansible runs. A successful playbook alone cannot establish compliance.
+See [community role controls](../../guides/web-console.md#preview-and-apply-community-roles).
 
 For PCI DSS **Preview fixes**, Kerkov includes the pinned
 [community.general.ini_file](https://github.com/ansible-collections/community.general/blob/049524674b13ad9782849c427266935c8ec61954/plugins/modules/ini_file.py)
@@ -275,7 +308,7 @@ package, and service checks. Kerkov saves your checks under
 The current profile revision is checked before preparing a scan. Reassessment
 uses the snapshot stored with the original run.
 
-**Auto assessment** can recommend a profile from the catalog based on the
+**Recommend a profile** suggests a profile from the catalog based on the
 target's Linux release and the selected assessment goal. A read-only SSH probe
 uses the current approval mode and trusted host key. The recommendation is
 shown in Conversation for review before the normal assessment begins.
@@ -290,12 +323,17 @@ It does not update an already-cached tag on each scan.
 
 ### Catalog and URL downloads
 
-For a listed community InSpec profile, review the pinned revision and
-dependencies, then choose **Download & prepare**. When the profile is ready,
-select **Scan host**. Both steps use the current approval mode. The scan
-controls show preparation status and provide a
-**Profile source and dependencies** disclosure. Subsequent scans reuse the
-prepared copy.
+Select a community InSpec profile to check its source. If the check fails,
+review the error and choose **Check profile again**. For a new profile,
+review the revision and dependencies under **Assessment**, then choose
+**Download & prepare**. Once Kerkov verifies the prepared copy, **Scan host**
+appears. Preparation and scanning each use the current approval mode.
+Subsequent scans reuse the prepared copy.
+
+If the downloaded copy fails verification or its revision has changed, choose
+**Check profile again**. Review the source and dependencies before choosing
+**Replace cached profile**. Scanning stays unavailable until the replacement
+passes verification.
 
 | Profile | Select for | Upstream |
 | --- | --- | --- |
@@ -328,8 +366,8 @@ dependency's GitHub URL and full Git commit. Imported dependencies must use a
 public GitHub repository root in `git` and a full commit in `ref` that is
 reachable from that repository's default branch.
 
-You can prepare the selected profile separately with **Download & prepare**
-under **Profile imports**. Normal tool approval and `EXECUTION_ENABLED` apply because trusted profile code may execute
+**Download & prepare** requires normal tool approval and `EXECUTION_ENABLED`
+because trusted profile code may execute
 during Cinc's offline check. Kerkov verifies that the reviewed commit is
 reachable from the repository's default branch or the branch or tag in the URL.
 It downloads that exact commit even if the branch has advanced, then rebuilds
@@ -494,14 +532,14 @@ password authentication are not exposed by this first version.
 Host-key verification is explicitly enabled. Unknown or mismatched keys fail;
 Kerkov never adds trust-on-first-use entries. Host SSH configuration is not
 inherited, so proxies/jump hosts and custom SSH aliases must not be assumed.
-For a local Unix-socket Docker daemon, loopback targets keep their controller
-meaning: macOS routes `127.0.0.1` / `localhost` through `host.docker.internal`,
-while Linux uses host networking. macOS uses only a generated SSH configuration,
-with `HostKeyAlias` preserving the original approved host and port. Existing
-trusted or hashed known-host entries therefore still apply; trust files are not
-rewritten or extended. The manifest records both the selected target and its
-transport route. Other macOS loopback addresses and remote Docker endpoints are
-rejected with guidance instead of silently scanning the scanner itself.
+With a local Unix-socket daemon, native Linux Docker uses host networking for
+loopback targets. Docker Desktop, including its WSL integration, routes
+`127.0.0.1` and `localhost` through `host.docker.internal`. The generated SSH
+configuration sets `HostKeyAlias` to preserve the approved host and port.
+Existing trusted or hashed entries still apply. The scanner leaves trust files
+unchanged and records both the target and the transport route in the manifest.
+Other Docker Desktop loopback addresses and remote Docker endpoints for
+loopback scans are rejected before container creation.
 
 Other addresses must be reachable directly from the scanner. An explicitly
 selected `host.docker.internal` is a separate SSH identity and needs a matching
@@ -571,6 +609,10 @@ The manifest records the explicit SSH target, sudo request, profile snapshot has
 image reference/ID, container name, execution outcome, and evidence references.
 Image and cleanup diagnostics remain in the result and manifest when execution
 fails or is cancelled. Timeouts name the phase that exhausted the deadline.
+When Cinc exits unsuccessfully, Kerkov checks the last 32 KiB of `scanner.log`
+for common connection, host-key, authentication and sudo errors. It reports
+a short explanation and a `failure_code` without copying the log into chat.
+For an unrecognized failure, inspect the saved log on the controller.
 It does not infer or update ledger asset bindings. Record confirmed findings
 through [`ledger`](ledger.md) with appropriate evidence links.
 

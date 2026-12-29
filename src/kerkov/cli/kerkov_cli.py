@@ -93,6 +93,7 @@ from kerkov.core.session.approval_rules import (
     default_approvals_source,
 )
 from kerkov.core.session.continuation import Continuation
+from kerkov.core.session.message_queue import MessageQueue
 from kerkov.core.session.modes import Mode, ModeType
 from kerkov.core.session.system_prompt import (
     build_system_prompt,
@@ -169,6 +170,8 @@ class KerkovCLI(ProviderSetupExtension):
     _one_shot_status: int = 0
     # How the operator opens the agent list; front ends name their own key.
     AGENTS_VIEW_HINT = "Ctrl-O to view"
+    # Set by front ends that accept input while a turn runs.
+    message_queue: Optional[MessageQueue] = None
     # Escape stops the running tool and keeps the turn; the TUI ends the turn.
     INTERRUPT_ENDS_TURN = False
 
@@ -895,6 +898,7 @@ class KerkovCLI(ProviderSetupExtension):
             await user_message.execute(self)
         except Exception as exc:
             self._record_one_shot_failure()
+            self._hold_queued_messages()
             error_type = type(exc).__name__
             logger.error(
                 "Unhandled CLI message failure (type=%s, message_type=%s)",
@@ -910,6 +914,11 @@ class KerkovCLI(ProviderSetupExtension):
                 "`/provider <name>` if setup is incomplete.[/dim]"
             )
             self.console.print()
+
+    def _hold_queued_messages(self) -> None:
+        """Keep queued input from being spent on a conversation that just failed."""
+        if self.message_queue is not None:
+            self.message_queue.hold()
 
     def _effective_continuation(self, one_shot: bool = False) -> Continuation:
         """What turns will use; `one_shot` is for before such a run has begun."""
@@ -966,10 +975,7 @@ Type `/help` for commands · `/q` to exit
         # Until the next turn starts a new engagement, nothing may still read
         # the old one's state, such as its active workflow.
         self.engagement_store.detach()
-        if self._knowledge_base is not None:
-            self._knowledge_base.close()
-            self._knowledge_base = None
-        self._findings_ledger = None
+        self.close_knowledge_base()
         self.console.print("[dim]Conversation history cleared[/dim]")
         self.console.print()
 
@@ -1197,6 +1203,7 @@ Type `/help` for commands · `/q` to exit
         if self.provder_manager.provider:
             return True
         self._record_one_shot_failure()
+        self._hold_queued_messages()
         self.console.print(
             "[bold yellow]No provider is currently initialized.[/bold yellow]",
         )
@@ -1278,6 +1285,7 @@ Type `/help` for commands · `/q` to exit
             ),
             compaction_warning_shown=self._compaction_warning_shown,
             context_only=context_only,
+            message_queue=self.message_queue,
         )
 
         self._start_switcher_watch()
@@ -1287,6 +1295,9 @@ Type `/help` for commands · `/q` to exit
         with answered_by(None if self._non_interactive else self._mcp_elicitor):
             try:
                 last_response = await self.engine.run_loop(session)
+                if context_only and session.outcome == "stuck":
+                    # The engine holds only the queue it was given: none here.
+                    self._hold_queued_messages()
             except Exception as e:
                 self._report_turn_error(e)
             finally:
@@ -1300,6 +1311,7 @@ Type `/help` for commands · `/q` to exit
 
     def _report_turn_error(self, error: Exception) -> None:
         """Show why a turn failed, keeping the traceback in the session log."""
+        self._hold_queued_messages()
         expected = isinstance(error, _PROVIDER_FAILURES)
         if expected:
             logger.warning(f"Provider failure in KerkovCLI turn: {error}")
@@ -1442,6 +1454,13 @@ Type `/help` for commands · `/q` to exit
             raise ValueError("The engagement ledger is unavailable; try /resume.")
         return self._findings_ledger
 
+    def close_knowledge_base(self) -> None:
+        """Release the current store without clearing the conversation."""
+        store, self._knowledge_base = self._knowledge_base, None
+        self._findings_ledger = None
+        if store is not None:
+            store.close()
+
     def _open_knowledge_base(self, engagement_id: str) -> None:
         """Open the knowledge base for the engagement tree `engagement_id` is in.
 
@@ -1459,8 +1478,7 @@ Type `/help` for commands · `/q` to exit
                 and self._knowledge_base.root_engagement_id == root_id
             ):
                 return
-            if self._knowledge_base is not None:
-                self._knowledge_base.close()
+            self.close_knowledge_base()
             backend = (
                 resolve_embedding_backend(self.config.kb_embedding_provider)
                 if self.config.kb_embeddings

@@ -12,6 +12,7 @@ pytest.importorskip("django")
 pytest.importorskip("channels")
 pytest.importorskip("daphne")
 
+from kerkov.core.session.message_queue import MessageQueue
 from kerkov.web.console.consumers import MAX_MESSAGE_ID_CHARS, ConsoleConsumer
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.session import WebKerkovSession
@@ -25,6 +26,7 @@ def _consumer(handle_message):
     consumer.session = SimpleNamespace(
         handle_user_message=handle_message,
         claim_agent_reports=lambda: [],
+        message_queue=MessageQueue(),
         providers=SimpleNamespace(switching=False),
         approvals=Mock(),
         elicitations=Mock(),
@@ -153,8 +155,9 @@ async def test_stop_settles_approval_and_holds_admission_until_cleanup(runtime):
     cleaning, release_cleanup = asyncio.Event(), asyncio.Event()
     approved = []
 
-    async def handle(session, message, *, interrupt, message_id):
+    async def handle(session, message, *, interrupt, message_id, queued=False):
         if message == "next":
+            assert release_cleanup.is_set()
             assert not interrupt.interrupt_requested.is_set()
             return
         tool = Mock()
@@ -190,9 +193,8 @@ async def test_stop_settles_approval_and_holds_admission_until_cleanup(runtime):
             await communicator.send_json_to(
                 {"type": "user.message", "message_id": "too-soon", "message": "next"}
             )
-            assert (await _until(communicator, "user.message.rejected"))[
-                "message_id"
-            ] == "too-soon"
+            queued = await _until(communicator, "user.message.queued")
+            assert queued["message_id"] == "too-soon"
             # Approval and agent requests remain responsive during main cleanup.
             await communicator.send_json_to(
                 {
@@ -221,6 +223,13 @@ async def test_stop_settles_approval_and_holds_admission_until_cleanup(runtime):
             assert await _until(communicator, "user.message.complete") == {
                 "message_id": "first",
                 "stopped": True,
+            }
+            # Sent after Stop, so it runs without waiting for another message.
+            turn = await _until(communicator, "queue.turn")
+            assert turn["message_id"] == queued["entry_id"]
+            assert await _until(communicator, "user.message.complete") == {
+                "message_id": queued["entry_id"],
+                "stopped": False,
             }
             await communicator.send_json_to(
                 {"type": "user.message", "message_id": "next", "message": "next"}
@@ -271,8 +280,9 @@ async def test_compliance_run_checks_engagement_and_uses_existing_stop():
     assert observed == [("assess", "run", True)]
     events = consumer.bus.drain_nowait()
     assert any(
-        event["type"] == "user.message.rejected"
+        event["type"] == "user.message.queued"
         and event["payload"]["message_id"] == "concurrent"
         for event in events
     )
+    assert consumer.session.message_queue.held
     assert events[-1]["payload"] == {"message_id": "run", "stopped": True}

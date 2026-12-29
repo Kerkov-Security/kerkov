@@ -13,7 +13,7 @@ import stat
 import sys
 import uuid
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +48,78 @@ class CincRuntimeError(RuntimeError):
     """A safe Docker assessment failure with diagnostics saved in the workspace."""
 
 
+def assessment_failure(log_path: Path) -> tuple[str, str]:
+    """Classify known Cinc errors without echoing scanner or target output."""
+    fallback = "Cinc did not complete an assessment; inspect scanner.log"
+    try:
+        with log_path.open("rb") as handle:
+            handle.seek(max(0, os.fstat(handle.fileno()).st_size - 32_768))
+            log = handle.read(32_768).lower()
+    except OSError:
+        return "scanner", fallback
+    if b"sudo: a password is required" in log or b"sudo: no tty present" in log:
+        return (
+            "sudo",
+            "The assessment needs noninteractive sudo. Review the SSH account's "
+            "permissions or run checks that do not need sudo.",
+        )
+    if b"[ssh]" not in log and b"ssh' backend" not in log and b"net::ssh" not in log:
+        return "scanner", fallback
+    if any(
+        marker in log
+        for marker in (
+            b"hostkeymismatch",
+            b"hostkeyunknown",
+            b"host key verification failed",
+        )
+    ):
+        return (
+            "ssh_trust",
+            "SSH could not verify the host key. Independently verify the host "
+            "identity and review the trusted known_hosts file.",
+        )
+    if b"authenticationfailed" in log or b"permission denied (publickey" in log:
+        return (
+            "ssh_auth",
+            "SSH public-key authentication failed. Review the selected user and key file.",
+        )
+    if b"connection refused" in log or b"econnrefused" in log:
+        return (
+            "ssh_refused",
+            "The SSH connection from the Cinc container was refused. Check the "
+            "SSH port and whether Docker can reach the VM. SSH from the controller "
+            "can work even when the container cannot connect.",
+        )
+    if any(
+        marker in log
+        for marker in (
+            b"ehostunreach",
+            b"enetunreach",
+            b"no route to host",
+            b"etimedout",
+            b"connection timed out",
+            b"connectiontimeout",
+        )
+    ):
+        return (
+            "ssh_unreachable",
+            "The Cinc container could not reach SSH. Check the host, port and "
+            "Docker network route to the selected machine.",
+        )
+    if b"getaddrinfo" in log or b"name or service not known" in log:
+        return (
+            "ssh_dns",
+            "The Cinc container could not resolve the SSH hostname. Review the "
+            "hostname and Docker DNS settings.",
+        )
+    if b"ssh session could not be established" in log:
+        return (
+            "ssh",
+            "Cinc could not start an SSH session. Review the connection settings and scanner.log.",
+        )
+    return "scanner", fallback
+
+
 @dataclass(frozen=True)
 class PreparedCincScan:
     directory: Path
@@ -57,10 +129,40 @@ class PreparedCincScan:
     profile_name: str
     profile_sha256: str
     owner: str
-    connection_host: str
+    ssh: dict[str, Any]
     network_mode: str
     host_key_alias: str | None
     profile_bundle: dict[str, Any]
+
+    @property
+    def connection_host(self) -> str:
+        return "host.docker.internal" if self.host_key_alias else self.ssh["host"]
+
+    def desktop_loopback(self) -> PreparedCincScan:
+        host, port = self.ssh["host"], self.ssh["port"]
+        if host not in {"127.0.0.1", "localhost", "localhost."}:
+            raise ValueError(
+                "Docker Desktop loopback routing supports 127.0.0.1 or localhost; "
+                "use an explicit reachable address for other loopback addresses"
+            )
+        return replace(
+            self,
+            network_mode="bridge",
+            host_key_alias=host if port == 22 else f"[{host}]:{port}",
+        )
+
+    def write_connection(self) -> None:
+        directory = self.directory / "config"
+        config = self.ssh.copy()
+        if self.host_key_alias:
+            # Train connects via Desktop but verifies the operator's original endpoint.
+            (directory / "ssh_config").write_text(
+                f"Host {config['host']}\n  HostName {self.connection_host}\n"
+                f"  HostKeyAlias {self.host_key_alias}\n",
+                encoding="utf-8",
+            )
+            config["ssh_config_file"] = ["/run/kerkov/config/ssh_config"]
+        (directory / "connection.json").write_text(json.dumps(config), encoding="utf-8")
 
     @property
     def container_name(self) -> str:
@@ -244,20 +346,6 @@ def prepare_scan(
         loopback = ipaddress.ip_address(host).is_loopback
     except ValueError:
         loopback = host.lower().rstrip(".") == "localhost"
-    connection_host = host
-    network_mode = "bridge"
-    host_key_alias = None
-    if loopback:
-        if sys.platform == "darwin":
-            if host not in {"127.0.0.1", "localhost", "localhost."}:
-                raise ValueError(
-                    "Docker Desktop loopback routing supports 127.0.0.1 or localhost; "
-                    "use an explicit reachable address for other loopback addresses"
-                )
-            connection_host = "host.docker.internal"
-            host_key_alias = host if port == 22 else f"[{host}]:{port}"
-        else:
-            network_mode = "host"
     source, previous_manifest = profile_source(workspace, profile)
     private_key = _mount_path(local_file(private_key_file, workspace))
     known_hosts = _mount_path(local_file(known_hosts_file, workspace))
@@ -310,18 +398,7 @@ def prepare_scan(
             "sudo": sudo,
             "append_all_supported_algorithms": False,
         }
-        if host_key_alias is not None:
-            # Only this generated file is read; trust remains keyed to the approved host.
-            (configuration / "ssh_config").write_text(
-                f"Host {host}\n  HostName {connection_host}\n"
-                f"  HostKeyAlias {host_key_alias}\n",
-                encoding="utf-8",
-            )
-            config["ssh_config_file"] = ["/run/kerkov/config/ssh_config"]
-        (configuration / "connection.json").write_text(
-            json.dumps(config), encoding="utf-8"
-        )
-        return PreparedCincScan(
+        prepared = PreparedCincScan(
             directory,
             private_key,
             known_hosts,
@@ -329,11 +406,15 @@ def prepare_scan(
             metadata["name"],
             digest,
             uuid.uuid4().hex,
-            connection_host,
-            network_mode,
-            host_key_alias,
+            config,
+            "host" if loopback else "bridge",
+            None,
             bundle,
         )
+        if loopback and sys.platform == "darwin":
+            prepared = prepared.desktop_loopback()
+        prepared.write_connection()
+        return prepared
     except BaseException:
         shutil.rmtree(directory)
         raise
@@ -391,7 +472,7 @@ class DockerCincRuntime:
         try:
             async with asyncio.timeout(timeout_seconds):
                 info = await self._runner.run(
-                    ["docker", "info", "--format", "{{.ServerVersion}}"],
+                    ["docker", "info", "--format", "{{.OperatingSystem}}"],
                     timeout_seconds=remaining(20),
                 )
                 if not info.success:
@@ -426,6 +507,19 @@ class DockerCincRuntime:
                         raise CincRuntimeError(
                             "Loopback targets require a local Unix-socket Docker daemon. "
                             "For a remote daemon, select an explicit reachable target address."
+                        )
+                    # WSL can use either native Docker or Desktop over the same socket.
+                    if (
+                        isinstance(prepared, PreparedCincScan)
+                        and prepared.network_mode == "host"
+                        and info.stdout.strip() == "Docker Desktop"
+                    ):
+                        prepared = prepared.desktop_loopback()
+                        await asyncio.to_thread(prepared.write_connection)
+                        metadata["transport"].update(
+                            host=prepared.connection_host,
+                            network_mode=prepared.network_mode,
+                            host_key_alias=prepared.host_key_alias,
                         )
                 phase = "image inspection"
                 image = await self._runner.run(
@@ -567,7 +661,8 @@ class DockerCincRuntime:
                 "--format=json",
             ]
             return args
-        args += ["--add-host", "host.docker.internal:host-gateway"]
+        if prepared.connection_host.lower().rstrip(".") == "host.docker.internal":
+            args += ["--add-host", "host.docker.internal:host-gateway"]
         if prepared.network_mode == "host":
             args += ["--network", "host"]
         mounts = [

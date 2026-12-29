@@ -18,6 +18,7 @@ from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 from dotenv import dotenv_values, load_dotenv
 from pydantic import (
     BaseModel,
+    ConfigDict,
     Field,
     PrivateAttr,
     field_validator,
@@ -197,6 +198,8 @@ _DOTENV_INJECTED: Dict[str, Tuple[str, str]] = {}
 
 class ConfigManager(BaseModel):
     """Configuration manager for Kerkov."""
+
+    model_config = ConfigDict(populate_by_name=True, frozen=True)
 
     _untrusted_env_file: Optional[str] = PrivateAttr(None)
     _untrusted_env_names: FrozenSet[str] = PrivateAttr(frozenset())
@@ -467,13 +470,6 @@ class ConfigManager(BaseModel):
     # Session Management
     session_dir: str = Field("data/sessions", alias="SESSION_DIR")
     auto_save_interval: int = Field(300, alias="AUTO_SAVE_INTERVAL")
-
-    class Config:
-        """Pydantic configuration."""
-
-        populate_by_name = True
-        case_sensitive = False
-        frozen = True
 
     @model_validator(mode="after")
     def validate_tool_output_preview(self) -> "ConfigManager":

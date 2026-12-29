@@ -38,6 +38,8 @@ class WorkflowRequest(BaseModel):
     bootstrap_python: bool = False
     preview_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     assessment_of: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    community_fixes_of: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    community_fix_id: str | None = Field(default=None, pattern=r"^[a-z0-9_-]{1,64}$")
     scap_fixes_of: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     scap_rule_ids: (
         list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_.:-]{1,512}$")]] | None
@@ -54,6 +56,8 @@ class WorkflowRequest(BaseModel):
         for key in (
             "scap_preset_id",
             "custom_profile",
+            "community_fixes_of",
+            "community_fix_id",
             "scap_fixes_of",
             "scap_rule_ids",
         ):

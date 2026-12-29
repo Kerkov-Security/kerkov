@@ -128,7 +128,7 @@ def test_send_while_master_busy_preserves_draft_on_error_and_confirms_queue(
     request = open_agent(page, snapshot())
     reply(page, "inspect", request, output="Reviewing routes…", activity="")
     emit(page, "turn.start", {})
-    expect(page.locator("#message-input")).to_be_disabled()
+    expect(page.locator("#engine-state")).to_have_text("Working")
     field = page.get_by_label("Send instructions", exact=True)
     field.fill("Check session cookie flags before reporting.")
     send = page.get_by_role("button", name="Send instructions", exact=True)

@@ -29,6 +29,7 @@ from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.compliance_scan_tool import ComplianceScanParams, ComplianceScanTool
 from kerkov.web.runtime.compliance import (
     build_run,
+    is_community_plan,
     list_runs,
     read_evidence,
     recommend_for_host,
@@ -61,6 +62,7 @@ def _create_mock_session(tmp_path):
             approve=AsyncMock(return_value=ToolApprovalResult(approved=True))
         ),
         _closed=False,
+        _append_message=lambda message: None,
         compliance_run=None,
     )
 
@@ -702,6 +704,54 @@ def _create_mock_assessment(run, status="failed"):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("prefix", "blocker", "cause"),
+    [
+        (
+            "Docker is installed, but its daemon is not running or is unreachable.",
+            "docker_daemon",
+            "could not reach the Docker daemon",
+        ),
+        (
+            "Docker is installed, but this user cannot access the daemon.",
+            "docker_permission",
+            "could not access",
+        ),
+        (
+            "Install Docker and put its CLI on the controller PATH",
+            "docker_cli",
+            "could not run",
+        ),
+        ("Could not run the Docker CLI.", "docker_cli", "could not run"),
+    ],
+)
+async def test_older_assessment_gets_a_fresh_draft_without_modifying_history(
+    tmp_path, prefix: str, blocker: str, cause: str
+) -> None:
+    session = _create_mock_session(tmp_path)
+    request = _create_mock_request(tmp_path, "assess")
+    request.scan.port = 2226
+    run = build_run(session, request.model_dump(), "assess")
+    run.record.update(
+        status="failed",
+        stage="finished",
+        detail=prefix + " private diagnostics",
+        assessment_question="private saved text",
+    )
+    store = WorkflowStore(tmp_path)
+    store.save(run.record)
+    original = store.load(run.record["id"])
+    await list_runs(session, {"context_id": "context"})
+    record = session.bus.drain_nowait()[-1]["payload"]["runs"][0]
+    assert record["readiness_blocker"] == blocker
+    draft = record["assessment_question"]
+    assert cause in draft and "192.0.2.1:2226" in draft
+    assert original["id"][:12] in draft
+    assert "private" not in draft and str(tmp_path) not in draft
+    assert store.load(run.record["id"]) == original
+
+
+@pytest.mark.asyncio
 async def test_reconnect_projects_unknown_run_and_evidence_stays_confined(tmp_path):
     session = _create_mock_session(tmp_path)
     run = build_run(
@@ -718,12 +768,176 @@ async def test_reconnect_projects_unknown_run_and_evidence_stays_confined(tmp_pa
     outside.write_text("do not expose")
     record["before"] = {"normalized_artifact": str(outside)}
     WorkflowStore(tmp_path).save(record)
-    await read_evidence(
-        session, {"context_id": "context", "run_id": record["id"], "phase": "before"}
-    )
-    assert "do not expose" not in session.bus.drain_nowait()[-1]["payload"]["body"]
+    request = {"context_id": "context", "run_id": record["id"], "phase": "before"}
+    await read_evidence(session, {**request, "request_id": "x" * 129})
+    assert session.bus.drain_nowait() == []
+    await read_evidence(session, {**request, "request_id": "evidence-1"})
+    reply = session.bus.drain_nowait()[-1]["payload"]
+    assert reply["request_id"] == "evidence-1"
+    assert "do not expose" not in reply["body"]
     await list_runs(session, {"context_id": "old"})
     assert session.bus.drain_nowait() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "reason", "blocker"),
+    [
+        (
+            CommandResult(1, stderr="daemon unreachable: private-value"),
+            "could not reach",
+            "docker_daemon",
+        ),
+        (
+            CommandResult(1, stderr="permission denied: private-value"),
+            "could not access",
+            "docker_permission",
+        ),
+        (CommandResult(None, error="private-value"), "could not run", "docker_cli"),
+        (CommandResult(None, timed_out=True), "timed out", "docker_timeout"),
+    ],
+)
+async def test_docker_failure_reaches_next_chat_without_a_summary_or_raw_logs(
+    tmp_path, failure, reason, blocker
+):
+    from kerkov.core.knowledge_base.models import LedgerSection
+    from kerkov.models.basic_models import LLMResponse
+    from kerkov.web.runtime.compliance import DockerRecheck
+    from kerkov.web.runtime.session import WebKerkovSession
+    from tests.web.web_runtime_test import _config, _FakeProvider
+
+    bus = WebEventBus()
+    provider = _FakeProvider([LLMResponse(content="Check Docker.", model="fake-model")])
+    session = WebKerkovSession(
+        bus, config=_config(tmp_path, execution_enabled=True), provider=provider
+    )
+    await session.initialize()
+    try:
+        session._apply_system_prompt_if_needed()
+        asset_id = await session.findings_ledger.add(
+            LedgerSection.ASSETS,
+            {"kind": "ip", "value": "192.0.2.1"},
+            engagement_id=session.engagement_store.engagement_id,
+        )
+        request = _create_mock_request(tmp_path, "assess", resource_id=asset_id)
+        request.scan.port = 2226
+        session.docker_recheck = DockerRecheck("earlier-check", available=True)
+        with (
+            patch(
+                "kerkov.core.workflows.compliance.shutil.which",
+                return_value="/bin/docker",
+            ),
+            patch(
+                "kerkov.core.workflows.compliance.SubprocessCommandRunner.run",
+                return_value=failure,
+            ),
+        ):
+            await session.handle_user_message(
+                "Run selected compliance plan",
+                workflow_id="workflow",
+                workflow_request=request.model_dump(),
+            )
+        assert provider.requests == []
+        events = bus.drain_nowait()
+        assert not any(e["type"] == "assistant.message" for e in events)
+        runs = [
+            e["payload"]["run"] for e in events if e["type"] == "compliance.updated"
+        ]
+        assert runs[-1]["readiness_blocker"] == blocker
+        draft = runs[-1]["assessment_question"]
+        assert reason in draft and "192.0.2.1:2226" in draft
+        assert "private-value" not in draft and str(tmp_path) not in draft
+        assert "assessment_question" not in WorkflowStore(session.workspace_path).load(
+            runs[-1]["id"]
+        )
+        store = session.engagement_store
+        note = store.load_engagement(store.engagement_id).messages[-1]
+        assert note.context_only and note.role == "user"
+        assert reason in note.content and "precedes target SSH" in note.content
+        assert "192.0.2.1" in note.content and "2226" in note.content
+        assert "Restart assessment" in note.content
+        assert "private-value" not in note.content and str(tmp_path) not in note.content
+        assert len(note.content) < 1200
+        await session.handle_user_message("Why did it fail?")
+        assert len(provider.requests) == 1
+        assert not any(
+            m.content.startswith("Last manual Docker check")
+            for m in provider.requests[0]
+        )
+        assert sum(m.content == note.content for m in provider.requests[0]) == 1
+        assert not session.conversation_history[-1].context_only
+        await session.handle_user_message("/clear")
+        assert not any(note.content == m.content for m in session.conversation_history)
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ready", [True, False])
+async def test_recheck_informs_one_chat_turn_without_rewriting_history(tmp_path, ready):
+    from kerkov.models.basic_models import LLMResponse
+    from kerkov.web.console.consumers import ConsoleConsumer
+    from kerkov.web.runtime.session import WebKerkovSession
+    from tests.web.web_runtime_test import _config, _FakeProvider
+
+    provider = _FakeProvider(
+        [LLMResponse(content="Understood.", model="fake-model") for _ in range(3)]
+    )
+    session = WebKerkovSession(
+        WebEventBus(),
+        config=_config(tmp_path, execution_enabled=True),
+        provider=provider,
+    )
+    await session.initialize()
+    try:
+        session._apply_system_prompt_if_needed()
+        consumer = ConsoleConsumer()
+        consumer.session = session
+        consumer.bus = session.bus
+        consumer._compliance_review_task = None
+        consumer._pending_compliance_reviews = {}
+        consumer._review_evidence = None
+        request = {
+            "type": "compliance.docker.check",
+            "context_id": session.inventory.context_id,
+            "request_id": "private-recheck",
+            "run_id": "private-run",
+        }
+        previous = list(session.conversation_history)
+        result = CommandResult(
+            0 if ready else 1, stdout="private-version", stderr="private-error"
+        )
+        with patch(
+            "kerkov.web.runtime.compliance.SubprocessCommandRunner.docker_info",
+            return_value=result,
+        ):
+            await consumer.receive_json(request)
+            await consumer._compliance_review_task
+        assert not provider.requests and session.conversation_history == previous
+        await session.handle_user_message("What should I do now?")
+        prefix = "Last manual Docker check"
+        checks = [m for m in provider.requests[0] if m.content.startswith(prefix)]
+        assert len(checks) == 1
+        note = checks[0]
+        assert note.role == "system" and "private-" not in note.content
+        assert ("Docker responded" if ready else "could not confirm") in note.content
+        assert "SSH" in note.content and "approval" in note.content
+        assert not any(
+            m.content.startswith(prefix) for m in session.conversation_history
+        )
+        await session.handle_user_message("Next question")
+        assert not any(m.content.startswith(prefix) for m in provider.requests[-1])
+        with patch(
+            "kerkov.web.runtime.compliance.SubprocessCommandRunner.docker_info",
+            return_value=result,
+        ):
+            await consumer.receive_json(request)
+            await consumer._compliance_review_task
+        await session.handle_user_message("/clear")
+        await session.handle_user_message("New engagement")
+        assert not any(m.content.startswith(prefix) for m in provider.requests[-1])
+    finally:
+        await session.aclose()
 
 
 @pytest.mark.asyncio
@@ -836,6 +1050,308 @@ async def test_structured_workflow_uses_shared_engine_tools_and_history(tmp_path
         )
     finally:
         await session.aclose()
+
+
+def test_local_profile_metadata_does_not_select_community_execution(tmp_path):
+    session = _create_mock_session(tmp_path)
+    request = _create_mock_request(tmp_path, "assess", baseline_id=None)
+    run = build_run(session, request.model_dump(), "local")
+    assert not is_community_plan(run)
+    run.record["plan"]["profile_bundle"] = {
+        "source": {
+            "url": "https://github.com/dev-sec/linux-baseline",
+            "verification": "unverified",
+        }
+    }
+    assert not is_community_plan(run)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        "verified",
+        "failed_apply",
+        "failed_verification",
+        "failed_apply_and_verification",
+        "timeout_and_failed_verification",
+        "malformed_verification",
+        "malformed_counts",
+        "denied_apply",
+        "denied_verification",
+        "passed",
+        "stop",
+        "bad_scan",
+        "missing_snapshot",
+    ],
+)
+async def test_community_role_previews_applies_and_verifies_in_web_session(
+    tmp_path, monkeypatch, outcome
+):
+    from kerkov.core.compliance import role_collections
+    from kerkov.core.knowledge_base.models import LedgerSection
+    from kerkov.core.run_workspace import get_current_workspace
+    from kerkov.core.session.approval_mode_manager import ApprovalMode
+    from kerkov.web.runtime.session import WebKerkovSession
+    from tests.core.compliance.community_fixes_test import _create_mock_role_archive
+    from tests.core.compliance.role_collections_test import _MODULE, _PIN
+    from tests.core.workflows.community_remediation_test import (
+        _create_mock_profile,
+        _create_mock_result,
+    )
+    from tests.tools.ansible_tool_test import _FakeExecutor, _recap
+    from tests.web.web_runtime_test import _config, _FakeProvider
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    cache = tmp_path / "cache"
+    profile = await asyncio.to_thread(_create_mock_profile, cache)
+    config = _config(tmp_path, execution_enabled=True).model_copy(
+        update={"compliance_projects_dir": str(cache)}
+    )
+    bus = WebEventBus()
+    provider = _FakeProvider([])
+    session = WebKerkovSession(bus, config=config, provider=provider)
+    with patch("kerkov.web.runtime.session.start_update_check"):
+        await session.initialize()
+    session._apply_system_prompt_if_needed()
+    session.approval_mode_manager.set(ApprovalMode.PERMISSIVE)
+    download = AsyncMock(return_value=_create_mock_role_archive(_MODULE))
+    executor = _FakeExecutor(
+        summary={
+            "complete": True,
+            "hosts": {"selected_asset": _recap()},
+            "failed_tasks": [],
+        }
+    )
+    scans = []
+    approvals = []
+    interrupt = EventInterrupt()
+    original_approval = session.approval_strategy.approve
+
+    async def approve(tool, params):
+        run = session.compliance_run
+        approvals.append(tool.name)
+        if run.request.action == "apply":
+            if outcome == "denied_apply" and tool.name == "ansible":
+                return ToolApprovalResult(approved=False)
+            if outcome == "denied_verification" and run.remediation_attempted:
+                return ToolApprovalResult(approved=False)
+            if outcome == "stop" and tool.name == "ansible":
+                interrupt.interrupt_requested.set()
+                await asyncio.sleep(0)
+        return await original_approval(tool, params)
+
+    async def scan(tool, params):
+        assert get_current_workspace() == session.workspace_path
+        run = session.compliance_run
+        scans.append((run.request.action, run.remediation_attempted))
+        if run.request.action == "preview" and outcome == "bad_scan":
+            return ToolResult(
+                success=True, output="{}", metadata={"status": "completed"}
+            )
+        if run.remediation_attempted and outcome in {
+            "failed_verification",
+            "failed_apply_and_verification",
+            "timeout_and_failed_verification",
+        }:
+            return ToolResult(
+                success=False,
+                output="{}",
+                error="SSH connection timed out.",
+                metadata={"failure_code": "ssh_unreachable"},
+            )
+        if run.remediation_attempted and outcome == "malformed_verification":
+            return ToolResult(
+                success=True, output="[]", metadata={"status": "completed"}
+            )
+        passed = run.remediation_attempted or (
+            outcome == "passed" and run.request.action == "preview"
+        )
+        result = _create_mock_result(
+            run,
+            params.model_dump(),
+            "passed" if passed else "failed",
+        )
+        if outcome == "missing_snapshot" and run.request.action == "apply":
+            data = json.loads(result.output)
+            del data["artifact_directory"]
+            result.output = json.dumps(data)
+        if outcome == "malformed_counts" and run.remediation_attempted:
+            data = json.loads(result.output)
+            data["counts"] = []
+            result.output = json.dumps(data)
+        return result
+
+    async def submit(request):
+        await session.handle_user_message(
+            "Run selected compliance plan",
+            interrupt=interrupt,
+            workflow_id="community-" + request["action"],
+            workflow_request=request,
+        )
+        updates = [
+            event["payload"]["run"]
+            for event in bus.drain_nowait()
+            if event["type"] == "compliance.updated"
+        ]
+        saved = WorkflowStore(session.workspace_path).load(updates[-1]["id"])
+        assert saved["status"] == updates[-1]["status"]
+        return saved
+
+    try:
+        asset_id = await session.findings_ledger.add(
+            LedgerSection.ASSETS,
+            {"kind": "ip", "value": "192.0.2.1"},
+            engagement_id=session.engagement_store.engagement_id,
+        )
+        request = _create_mock_request(
+            tmp_path, "assess", baseline_id=None, resource_id=asset_id
+        )
+        request.scan.profile = str(profile)
+        provider.complete = AsyncMock(
+            side_effect=AssertionError("Unexpected provider request")
+        )
+        session.approval_strategy.approve = approve
+        with (
+            patch.dict(role_collections._COLLECTIONS, {"os_hardening": (_PIN,)}),
+            patch.object(
+                role_collections.GitHubRepositories, "download_commit", download
+            ),
+            patch(
+                "kerkov.core.workflows.compliance.shutil.which",
+                return_value="/bin/docker",
+            ),
+            patch(
+                "kerkov.core.workflows.compliance.ansible_binary",
+                return_value="/bin/ansible-playbook",
+            ),
+            patch(
+                "kerkov.core.workflows.compliance.SubprocessCommandRunner.run",
+                new=AsyncMock(return_value=CommandResult(exit_code=0)),
+            ),
+            patch.object(ComplianceScanTool, "run", scan),
+            patch(
+                "kerkov.tools.ansible_tool.ansible_binary",
+                return_value="/bin/ansible-playbook",
+            ),
+            patch("kerkov.tools.ansible_tool.AnsibleExecutor.run", executor.run),
+        ):
+            assessment = await submit(request.model_dump())
+            assert assessment["status"] == "attention", assessment["detail"]
+            note = session.conversation_history[-1]
+            assert note.context_only and assessment["id"][:12] in note.content
+            assert (
+                '"control_outcomes"' in note.content and '"failed": 1' in note.content
+            )
+            assert str(profile) not in note.content
+            role = {
+                **request.model_dump(),
+                "action": "preview",
+                "community_fixes_of": assessment["id"],
+                "community_fix_id": "os_hardening",
+            }
+            preview = await submit(role)
+            if outcome in {"passed", "bad_scan"}:
+                assert preview["status"] == (
+                    "passed" if outcome == "passed" else "failed"
+                )
+                assert not executor.calls and not preview["remediation"]
+                assert approvals == ["compliance_scan", "compliance_scan"]
+                return
+            assert preview["status"] == "previewed", preview["detail"]
+            if outcome in {"failed_apply", "failed_apply_and_verification"}:
+                executor.result = CommandResult(2)
+                executor.summary["hosts"]["selected_asset"] = _recap(failures=1)
+            if outcome == "timeout_and_failed_verification":
+                executor.result = CommandResult(-9, timed_out=True)
+            applied = await submit(
+                {**role, "action": "apply", "preview_id": preview["id"]}
+            )
+        if outcome == "missing_snapshot":
+            assert applied["status"] == "failed"
+            assert "verification snapshot" in applied["detail"]
+            assert len(approvals) == 4 and len(executor.calls) == 1
+            return
+        assert approvals[:5] == [
+            "compliance_scan",
+            "compliance_scan",
+            "ansible",
+            "compliance_scan",
+            "ansible",
+        ]
+        if outcome in {"denied_apply", "stop"}:
+            assert applied["status"] == (
+                "interrupted" if outcome == "stop" else "blocked"
+            )
+            assert len(approvals) == 5 and len(executor.calls) == 1
+            assert not applied["after"] and not applied["remediation"]
+            return
+        assert approvals[5:] == ["compliance_scan"]
+        note = session.conversation_history[-1]
+        assert note.context_only and "ansible.log" not in note.content
+        facts = json.loads(note.content.split("\n", 1)[1])
+        assert facts["remediation_attempted"]
+        if applied["remediation"]["success"]:
+            assert "remediation_failed" not in facts
+        else:
+            assert facts["remediation_failed"] is True
+        if outcome == "denied_verification":
+            assert applied["status"] == "blocked" and not applied["after"]
+            assert len(executor.calls) == 2 and len(scans) == 3
+            return
+        if outcome in {
+            "failed_verification",
+            "failed_apply_and_verification",
+            "timeout_and_failed_verification",
+            "malformed_verification",
+            "malformed_counts",
+        }:
+            assert applied["status"] == "failed" and not applied["after"]
+            assert applied["remediation_attempted"]
+            assert "Follow-up verification failed" in applied["detail"]
+            if outcome == "failed_apply_and_verification":
+                assert "failed task" in applied["detail"]
+                assert "saved log. Follow-up" in applied["detail"]
+                assert not applied["remediation"]["success"]
+            elif outcome == "timeout_and_failed_verification":
+                assert "timed out" in applied["detail"]
+                assert "ansible.log. Follow-up" in applied["detail"]
+                assert not applied["remediation"]["success"]
+            else:
+                assert applied["remediation"]["success"]
+                assert "failed task" not in applied["detail"]
+            if outcome in {"malformed_verification", "malformed_counts"}:
+                assert "could not be verified" in applied["detail"]
+            else:
+                assert "SSH connection timed out." in applied["detail"]
+                assert applied["scan_failure"] == "ssh_unreachable"
+                assert "could not reach the SSH endpoint" in facts["scan_failure"]
+            assert len(executor.calls) == 2 and len(scans) == 4
+            return
+        if outcome == "failed_apply":
+            assert (
+                applied["status"] == "failed" and not applied["remediation"]["success"]
+            )
+            assert "failed task" in applied["detail"]
+        else:
+            assert applied["status"] == "verified", applied["detail"]
+        assert applied["after"]["counts"]["passed"] == 1
+        assert scans == [
+            ("assess", False),
+            ("preview", False),
+            ("apply", False),
+            ("apply", True),
+        ]
+        assert ["--check" in args for args, _, _ in executor.calls] == [True, False]
+        assert applied["plan"]["community_fix"]["id"] == "os_hardening"
+        assert (
+            applied["plan"]["community_collections"]
+            == preview["plan"]["community_collections"]
+        )
+        download.assert_awaited_once()
+    finally:
+        await session.aclose()
+        provider.complete.assert_not_awaited()
 
 
 @pytest.mark.asyncio

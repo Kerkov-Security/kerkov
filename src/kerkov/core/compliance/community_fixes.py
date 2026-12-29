@@ -1,4 +1,4 @@
-"""Curated, source-pinned remediation bundles for operator review."""
+"""Curated, source-pinned remediation bundles for review and execution."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import uuid
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, List
 
 from kerkov.core.automation.profiles import file_digest, read_document
 from kerkov.core.compliance.cinc_runtime import snapshot_profile
@@ -124,8 +124,8 @@ _STIG_FIXES = (
         "mitre-rhel-9-stig",
         "RHEL 9",
         "RHEL9-STIG",
-        "2.9.0",
-        "232e71b6bcf249c8c1151ba81ea7cce54ff43eec",
+        "2.9.1",
+        "d01963d8216a156078a9dbcec7220b60d9eb955a",
         "V2R9",
     ),
 )
@@ -148,6 +148,9 @@ def _catalog() -> dict[str, CommunityFix]:
         for profile, title, platform, role in _DEVSEC_FIXES
     ]
     for profile, platform, repository, version, commit, benchmark in _STIG_FIXES:
+        note = "Compare the benchmark release with your assessment. Upstream does not guarantee check mode."
+        if repository == "RHEL9-STIG":
+            note += " Check that USBGuard is installed before preview. Apply changes the firewall zone and assumes standard SSH on the host. Confirm console access before applying."
         source = Release(
             repository.lower(),
             f"https://github.com/ansible-lockdown/{repository}",
@@ -163,7 +166,7 @@ def _catalog() -> dict[str, CommunityFix]:
                 "Ansible-Lockdown",
                 platform,
                 "Whole role",
-                "Compare the benchmark release with your assessment. Upstream does not guarantee check mode.",
+                note,
                 source,
                 "lockdown_stig",
             )
@@ -215,6 +218,83 @@ def _fix(fix_id: object) -> CommunityFix:
     return _FIXES[fix_id]
 
 
+def _matching_role(fix_id: object, profile_url: object) -> CommunityFix:
+    fix = _fix(fix_id)
+    if not fix.role or profile_url != _CINC_URLS[fix.profile_id]:
+        raise ValueError(
+            "Choose a whole-role fix matching the assessed community profile"
+        )
+    return fix
+
+
+def _role_tasks(directory: Path, fix: CommunityFix) -> Path:
+    root = directory
+    if fix.release == _DEVSEC:
+        root = root / "collections/ansible_collections/devsec/hardening"
+    role = root / "roles" / fix.role.rsplit(".", 1)[-1]
+    for ext in (".yml", ".yaml"):
+        tasks = role / f"tasks/main{ext}"
+        if tasks.is_file():
+            return tasks
+    raise ValueError("The pinned source does not contain the selected Ansible role")
+
+
+def _role_playbook(fix: CommunityFix) -> str:
+    play = {
+        "name": fix.name,
+        "hosts": "all",
+        "become": True,
+        "tasks": [{"ansible.builtin.include_role": {"name": fix.role}}],
+    }
+    if fix.id == "rhel9-stig":
+        # RHEL-09-251020 can move the interface before reloading its permanent
+        # service list. Only the pinned role's SSH item needs runtime activation.
+        play["module_defaults"] = {
+            "ansible.posix.firewalld": {
+                "immediate": "{{ (item | default('')) == 'ssh' }}"
+            }
+        }
+    return json.dumps([play], indent=2) + "\n"
+
+
+def _role_metadata(directory: Path, fix: CommunityFix, digest: str) -> dict[str, str]:
+    playbook = directory / f"{fix.id}.yml"
+    expected = _role_playbook(fix)
+    if not playbook.is_file() or playbook.read_text(encoding="utf-8") != expected:
+        raise ValueError("The community playbook does not match the catalog role")
+    return {
+        **fix.summary(),
+        "profile_url": _CINC_URLS[fix.profile_id],
+        "role": fix.role,
+        "role_tasks": str(_role_tasks(directory, fix)),
+        "bundle_root": str(directory),
+        "bundle_sha256": digest,
+        "playbook": str(playbook),
+        "playbook_sha256": file_digest(playbook),
+    }
+
+
+def verify_community_fix(directory: Path, fix: dict[str, Any]) -> None:
+    """Recheck the run-local playbook, its complete source tree and catalog identity."""
+    role = _matching_role(fix.get("id"), fix.get("profile_url"))
+    directory = directory.absolute()
+    if directory.resolve() != directory:
+        raise ValueError("The community fix directory must not use symlinks")
+    # verify_role_collections checks the separately pinned dependency trees.
+    dependencies: set[Path | None] = set()
+    for namespace in ("ansible", "community"):
+        root = directory / "collections/ansible_collections" / namespace
+        if root.resolve() != root:
+            raise ValueError("The community fix directory must not use symlinks")
+        dependencies.update(root.rglob("*"))
+    digest = snapshot_profile(directory, None, directory.parent, dependencies)
+    if digest != fix.get("bundle_sha256") or next(directory.rglob(".git"), None):
+        raise ValueError("The reviewed community fixes bundle changed")
+    expected = _role_metadata(directory, role, digest)
+    if any(fix.get(key) != value for key, value in expected.items()):
+        raise ValueError("The reviewed community fix metadata changed")
+
+
 class CommunityFixStore:
     """Cache reviewed source trees and their single-playbook entry points."""
 
@@ -249,8 +329,10 @@ class CommunityFixStore:
         if (
             not isinstance(data, dict)
             or data.get("commit") != fix.release.commit
-            or not re.fullmatch(r"[a-f0-9]{32}", str(data.get("generation", "")))
-            or not re.fullmatch(r"[a-f0-9]{64}", str(data.get("sha256", "")))
+            or not isinstance(data.get("generation"), str)
+            or not re.fullmatch(r"[a-f0-9]{32}", data["generation"])
+            or not isinstance(data.get("sha256"), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", data["sha256"])
         ):
             raise ValueError(
                 "Invalid community fixes receipt. Import the source again."
@@ -261,15 +343,61 @@ class CommunityFixStore:
         playbook = path / f"{fix.id}.yml"
         if not playbook.is_file() or playbook.is_symlink():
             return None
-        if verify and snapshot_profile(path, None, path, set()) != data["sha256"]:
+        if (
+            verify
+            and snapshot_profile(path, None, path.parent, set()) != data["sha256"]
+        ):
             raise ValueError(
                 "Community fixes bundle changed. Import the pinned source again."
+            )
+        if verify and playbook.read_text(encoding="utf-8") != _role_playbook(fix):
+            raise ValueError(
+                "Community playbook changed. Import the pinned source again."
             )
         return {
             "id": fix.id,
             "playbook": str(playbook),
             "bundle_sha256": data["sha256"],
         }
+
+    def resolve_role(
+        self,
+        fix_id: object,
+        profile_url: object,
+        *,
+        destination: Path | None = None,
+        expected_sha256: str | None = None,
+    ) -> dict[str, str]:
+        """Verify an imported role and optionally snapshot it next to its playbook."""
+        fix = _matching_role(fix_id, profile_url)
+        bundle = self._bundle_path(fix.release)
+        if not bundle.is_dir():
+            raise ValueError("Import the pinned community fix before previewing it")
+        with cache_generation_lock(bundle):
+            entry = self._entry(fix)
+            if not entry:
+                raise ValueError("Import the pinned community fix before previewing it")
+            digest = entry["bundle_sha256"]
+            if expected_sha256 is not None and digest != expected_sha256:
+                raise ValueError("The community fix changed since preview")
+            source = Path(entry["playbook"]).parent
+            if destination is None:
+                if snapshot_profile(source, None, source.parent, set()) != digest:
+                    raise ValueError("The imported community fixes bundle changed")
+                return _role_metadata(source, fix, digest)
+            destination = destination.absolute()
+            if (
+                destination.resolve() != destination
+                or destination.exists()
+                or destination.is_relative_to(self.root)
+            ):
+                raise ValueError("Community fixes require a new run-local directory")
+            with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
+                stage = Path(temporary) / "bundle"
+                if snapshot_profile(source, stage, source.parent, set()) != digest:
+                    raise ValueError("The imported community fixes bundle changed")
+                stage.rename(destination)
+            return _role_metadata(destination, fix, digest)
 
     def list(self) -> list[str]:
         available = []
@@ -281,7 +409,7 @@ class CommunityFixStore:
                 continue
         return available
 
-    async def import_fix(self, fix_id: object) -> list[str]:
+    async def import_fix(self, fix_id: object) -> List[str]:
         fix = _fix(fix_id)
         if fix.rhel_major:
             await prepare_scap_playbook(self.projects_root, fix.rhel_major)
@@ -352,33 +480,17 @@ class CommunityFixStore:
     def _build(self, fix: CommunityFix, archive: bytes, stage: Path) -> str:
         if fix.release == _DEVSEC:
             repository = stage / "collections/ansible_collections/devsec/hardening"
-            role_root = repository / "roles"
         else:
             repository = stage / "roles" / fix.role
-            role_root = repository.parent
         extract_project(archive, repository)
         for item in _FIXES.values():
             if item.release != fix.release:
                 continue
-            role = role_root / item.role.rsplit(".", 1)[-1]
-            if not any(
-                (role / f"tasks/main{ext}").is_file() for ext in (".yml", ".yaml")
-            ):
-                raise ValueError(
-                    "The pinned source does not contain the selected Ansible role"
-                )
-            playbook = [
-                {
-                    "name": item.name,
-                    "hosts": "all",
-                    "become": True,
-                    "tasks": [{"ansible.builtin.include_role": {"name": item.role}}],
-                }
-            ]
+            _role_tasks(stage, item)
             (stage / f"{item.id}.yml").write_text(
-                json.dumps(playbook, indent=2) + "\n", encoding="utf-8"
+                _role_playbook(item), encoding="utf-8"
             )
-        return snapshot_profile(stage, None, stage, set())
+        return snapshot_profile(stage, None, stage.parent, set())
 
     def review(self, fix_id: object) -> dict[str, Any]:
         fix = _fix(fix_id)
@@ -404,18 +516,7 @@ class CommunityFixStore:
             sha256 = file_digest(path)
         role_files = {}
         if fix.role:
-            role = (
-                path.parent
-                / "collections/ansible_collections/devsec/hardening/roles"
-                / fix.role.rsplit(".", 1)[-1]
-                if fix.release == _DEVSEC
-                else path.parent / "roles" / fix.role
-            )
-            main = next(
-                item
-                for item in (role / "tasks/main.yml", role / "tasks/main.yaml")
-                if item.is_file()
-            )
+            main = _role_tasks(path.parent, fix)
             role_files["role_tasks"] = str(main)
             with main.open("rb") as handle:
                 role_files["role_preview"] = handle.read(_REVIEW_BYTES).decode(

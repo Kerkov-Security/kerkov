@@ -19,7 +19,11 @@ from kerkov.core.vulhub import catalog as containers
 from kerkov.core.vulnhub import catalog as vms
 from kerkov.web.runtime.session import WebKerkovSession
 from tests.web import inventory_transport_test
-from tests.web.inventory_transport_test import _communicator, _until
+from tests.web.inventory_transport_test import (
+    EVENT_TIMEOUT_SECONDS,
+    _communicator,
+    _until,
+)
 
 runtime = inventory_transport_test.runtime
 LAB = Instance("12cf889a-fc22-4bc8-93a8-60b8533f1ff6")
@@ -376,7 +380,7 @@ async def test_setup_cancel_is_correlated_and_does_not_hold_the_session(
         await socket.send_json_to(
             {"type": "lab.setup", "request_id": "running", **fields}
         )
-        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(started.wait(), EVENT_TIMEOUT_SECONDS)
         await socket.send_json_to(
             {"type": "lab.cancel", "request_id": "different", **ctx}
         )
@@ -436,9 +440,9 @@ async def test_disconnect_timeout_cannot_interrupt_setup_rollback(runtime, monke
         await socket.send_json_to(
             {"type": "lab.setup", "request_id": "closing", **fields}
         )
-        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(started.wait(), EVENT_TIMEOUT_SECONDS)
         closing = asyncio.create_task(web.lab_controls.close())
-        await asyncio.wait_for(rolling_back.wait(), 2)
+        await asyncio.wait_for(rolling_back.wait(), EVENT_TIMEOUT_SECONDS)
         closing.cancel()
         with pytest.raises(asyncio.CancelledError):
             await closing

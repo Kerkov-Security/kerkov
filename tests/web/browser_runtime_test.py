@@ -21,7 +21,12 @@ from kerkov.web.runtime.browser import (
 )
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.session import WebKerkovSession
-from tests.web.web_runtime_test import _collect_until, _config, _FakeProvider
+from tests.web.web_runtime_test import (
+    EVENT_TIMEOUT_SECONDS,
+    _collect_until,
+    _config,
+    _FakeProvider,
+)
 
 
 def _create_mock_session(session_id: str = "target") -> BrowserSession:
@@ -288,7 +293,7 @@ async def test_browser_tool_uses_web_approval_flow(tmp_path: Path, decision) -> 
         assert prompt["tool"] == "browser"
         assert not any(event["type"] == "browser.changed" for event in events)
         assert session.resolve_approval(prompt["approval_id"], decision)
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, EVENT_TIMEOUT_SECONDS)
         events = bus.drain_nowait()
         assert any(event["type"] == "browser.changed" for event in events) == (
             decision == "approve_once"
