@@ -787,6 +787,8 @@ def test_codex_sign_in_ignores_the_working_directory(tmp_path, monkeypatch) -> N
 
 def _load_with_optional_codex_files(directory: Path) -> ConfigManager:
     environment = {
+        "HOME": str(directory),
+        "USERPROFILE": str(directory),
         "LLM_PROVIDER": "ollama",
         "CODEX_STATE_PATH": str(directory / "state.json"),
         "CODEX_BASE_URL": "https://override.example",
