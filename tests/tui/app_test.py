@@ -176,7 +176,7 @@ class JumpToLatestTest(unittest.TestCase):
                 sink.tool_succeeded("exec", ToolResult(success=True, output="up"))
             for index in range(8):
                 app.store.add_notice(f"line {index}", level="warning")
-            hint = app.query_one(JumpToLatest)
+            hint = app.query_one(session.JumpToLatest)
             transcript = app.session_view.transcript
 
             async def settle(done: Callable[[], bool]) -> None:
