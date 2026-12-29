@@ -174,7 +174,18 @@ def load_summary(directory: Path, max_hosts: int) -> dict[str, Any]:
     normalized.sort(
         key=lambda item: (-item["unreachable"], -item["failures"], item["host"])
     )
-    details: dict[str, list[dict[str, str]] | bool] = {}
+    details: dict[str, Any] = {}
+    warnings = payload.get("role_warnings")
+    if (
+        isinstance(warnings, dict)
+        and type(warnings.get("count")) is int
+        and 0 < warnings["count"] <= totals["ok"]
+        and isinstance(warnings.get("reboot_required"), bool)
+    ):
+        details["role_warnings"] = {
+            "count": warnings["count"],
+            "reboot_required": warnings["reboot_required"],
+        }
     for key, fields, limit in (
         ("failed_tasks", ("host", "task", "kind"), max_hosts),
         ("changed_tasks", ("host", "task"), min(max_hosts, 12)),

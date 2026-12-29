@@ -20,6 +20,8 @@ class CallbackModule(CallbackBase):
         self.failure_count = 0
         self.changed_tasks: list[dict[str, str]] = []
         self.changed_count = 0
+        self.role_warning_count = 0
+        self.reboot_required = False
 
     def _task_info(self, result: Any) -> dict[str, str]:
         hidden = result._result.get("_ansible_no_log") or result._task.no_log
@@ -33,6 +35,16 @@ class CallbackModule(CallbackBase):
             self.changed_count += 1
             if len(self.changed_tasks) < 200:
                 self.changed_tasks.append(self._task_info(result))
+        # The pinned Lockdown role records one successful set_fact per warning.
+        # Count those tasks without retaining module output or skipped task names.
+        if result._task.action in {"set_fact", "ansible.builtin.set_fact"}:
+            name = self._task_info(result)["task"]
+            if name.startswith("lockdown_stig : ") and name.endswith(
+                " | WARN | Set fact for manual task warning."
+            ):
+                self.role_warning_count += 1
+                if name.startswith("lockdown_stig : Reboot_required |"):
+                    self.reboot_required = True
 
     def _failure(self, result: Any, kind: str) -> None:
         self.failure_count += 1
@@ -56,5 +68,10 @@ class CallbackModule(CallbackBase):
             "failed_tasks": self.failures,
             "failed_tasks_truncated": self.failure_count > len(self.failures),
         }
+        if self.role_warning_count:
+            payload["role_warnings"] = {
+                "count": self.role_warning_count,
+                "reboot_required": self.reboot_required,
+            }
         with path.open("w", encoding="utf-8") as handle:
             json.dump(payload, handle, sort_keys=True)

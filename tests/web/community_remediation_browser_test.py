@@ -381,6 +381,29 @@ def test_auto_requires_explicit_choice_before_scan_or_in_fix_review(
     )
 
 
+@pytest.mark.parametrize("automatic", [True, False])
+def test_preview_warnings_remain_visible_when_apply_starts(dashboard: Page, automatic):
+    page = dashboard
+    record, role = _assessment(page, automatic=automatic)
+    if not automatic:
+        page.get_by_role("button", name="Preview whole role").click()
+    request, preview = _preview(page, record, role)
+    notice = "Review 24 role warnings in the Ansible log. Applying these changes may require a reboot."
+    preview["detail"] += " " + notice
+    preview["remediation"].update(
+        role_warnings={"count": 24, "reboot_required": True, "notice": notice},
+        log_artifact="ansible.log",
+    )
+    _finish(page, request, preview)
+    card = page.get_by_role("article", name="Compliance preview")
+    if not automatic:
+        card.get_by_role("button", name="Apply whole role & verify").click()
+    expect(card).to_contain_text("Apply requested.")
+    expect(card).to_contain_text(notice)
+    expect(card.get_by_role("button", name="View Ansible log")).to_be_visible()
+    assert len(sent(page, "compliance.run")) == 3
+
+
 def test_long_preview_shows_elapsed_time_until_completion(dashboard: Page):
     page = dashboard
     page.clock.install()
@@ -458,6 +481,44 @@ def test_failed_import_requires_manual_retry(dashboard: Page):
     expect(card.get_by_role("button", name="Retry preview")).to_be_visible()
     expect(card.get_by_role("checkbox")).not_to_be_checked()
     assert len(sent(page, "compliance.run")) == 1
+
+
+@pytest.mark.parametrize("status", ["attention", "verified"])
+def test_successful_role_with_warnings_links_to_both_results_and_log(
+    dashboard: Page, status
+):
+    page = dashboard
+    record, role = _assessment(page, automatic=True)
+    request, preview = _preview(page, record, role)
+    _finish(page, request, preview)
+    apply = last_request(page, "compliance.run")
+    failed = int(status == "attention")
+    outcome = {
+        **preview,
+        "id": "c" * 32,
+        "request": apply["workflow_request"],
+        "status": status,
+        "detail": "Review 3 role warnings in the Ansible log. The role deferred a required reboot.",
+        "after": {"counts": {"passed": 4 - failed, "failed": failed, "error": 0}},
+        "remediation": {
+            "success": True,
+            "check": False,
+            "totals": {"changed": 2},
+            "role_warnings": {"count": 3, "reboot_required": True},
+            "log_artifact": "ansible.log",
+        },
+    }
+    _finish(page, apply, outcome)
+    card = page.get_by_role("article", name="Compliance remediation")
+    expect(card).to_contain_text("deferred a required reboot")
+    expect(card.get_by_role("button", name="View remediation results")).to_be_visible()
+    card.get_by_role("button", name="View Ansible log").click()
+    notice = page.locator("#compliance-outcome-notice")
+    expect(notice).to_be_visible()
+    expect(notice).to_contain_text("Review 3 role warnings")
+    evidence = last_request(page, "compliance.evidence")
+    assert evidence["run_id"] == outcome["id"] and evidence["phase"] == "remediation"
+    assert len(sent(page, "compliance.run")) == 3
 
 
 def test_failed_preview_shows_partial_estimate_and_opens_the_log(dashboard: Page):

@@ -257,6 +257,13 @@ It leaves the zone target and allowed services unchanged from the upstream
 policy. The role assumes standard SSH on the host. Confirm recovery console
 access before applying. A successful preview cannot guarantee connectivity.
 
+The role can report settings that require manual review even when every
+Ansible task succeeds. The recap counts completed, visible Lockdown warning
+tasks. It excludes skipped and hidden tasks. A reboot warning in check mode
+is a prediction. If the role defers a required reboot during apply, the
+immediate verification reflects the host before restart. After the planned
+restart, rescan to verify the active settings.
+
 **Apply whole role & verify** requires a matching successful preview. The
 workflow checks the saved evidence, profile, host identity, access settings,
 playbook and collection contents again. It uses the same approval path for
