@@ -103,27 +103,8 @@ starts at page one. Missing or changed evidence shows an explicit error with a
 retry action; older records without evidence references show their saved summary
 only. Browsing does not start a model turn or execute tools.
 
-### AI report summaries in Blue mode
-
-**Automatically summarize new assessments** is on by default in Blue mode
-when no other objective is active. Clear the checkbox in **Compliance** or
-on the assessment card in **Conversation** to opt out. Turning it off also
-stops a pending summary. The browser remembers your choice on this site.
-If browser storage cannot be read, automatic summaries start off for that tab.
-
-After a new assessment finishes with a passed or attention result, Kerkov
-verifies the saved evidence and asks the selected model for a short summary.
-The model receives only fixed instructions and counts for passed, failed,
-errored, skipped, waived and untested checks in each available phase. This
-separate request can incur usage charges. It omits host details, control
-descriptions, raw evidence and conversation history.
-
-**Thinking…** shows elapsed time while the model responds. Expand **Worked for**
-to review completed steps and any public progress note. With streaming
-disabled, the note arrives with the final summary. **Stop** cancels the summary
-without changing the report. Viewing a saved assessment never requests a
-summary automatically. Use **Generate summary** to request one yourself.
-Summaries are temporary and do not change the stored assessment or its exports.
+In Blue and Purple modes, the console displays the recorded outcomes without
+making a separate model request to summarize the report.
 
 ### Export a saved report
 
