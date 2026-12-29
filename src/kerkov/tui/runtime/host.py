@@ -30,14 +30,22 @@ from kerkov.cli.external_prompt_delegate import EditorUnavailableError
 from kerkov.cli.input_parser import GeneralMessage, InputParser
 from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.messages.agents_message import AgentReportWakeMessage
+from kerkov.cli.messages.clear_message import ClearMessage
+from kerkov.cli.messages.engagements_message import EngagementsMessage
+from kerkov.cli.messages.resume_message import ResumeMessage
 from kerkov.cli.messages.user_message import UserMessage
+from kerkov.cli.messages.workflow_message import WorkflowMessage
 from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.engagement.engagement_store import Engangement
 from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.process.session_registry import get_session_registry
 from kerkov.core.run_workspace import reset_current_workspace, set_current_workspace
 from kerkov.core.session.approval_mode_manager import ApprovalMode
-from kerkov.core.session.approval_rules import ApprovalRulesEngine
+from kerkov.core.session.approval_rules import (
+    ApprovalRulesEngine,
+    escape_display_controls,
+)
+from kerkov.core.session.message_queue import MessageQueue, QueuedMessage
 from kerkov.core.session.modes import ModeType
 from kerkov.core.update_check import start_update_check
 from kerkov.models.basic_models import LLMResponse
@@ -55,7 +63,12 @@ from kerkov.tui.runtime.history import rows_from_history
 from kerkov.tui.runtime.input import TuiInputManager
 from kerkov.tui.runtime.native import run_native
 from kerkov.tui.runtime.output import TuiOutputSink
-from kerkov.tui.runtime.store import NoticeRow, StoreEvent, TranscriptStore
+from kerkov.tui.runtime.store import (
+    NoticeRow,
+    StoreEvent,
+    ToolState,
+    TranscriptStore,
+)
 from kerkov.tui.runtime.summary import (
     EngagementSummary,
     engagement_cost,
@@ -68,6 +81,8 @@ if TYPE_CHECKING:
     from kerkov.tui.app import KerkovTui
 
 logger = get_logger("TuiHost")
+
+_CONVERSATION_SWITCHES = (ClearMessage, ResumeMessage, EngagementsMessage)
 
 
 def _ignore_sigint(signum: int, frame: Optional[FrameType]) -> None:
@@ -102,6 +117,7 @@ class TuiHost(KerkovCLI):
 
     def __init__(self, mode: Optional[ModeType] = None) -> None:
         self.store = TranscriptStore()
+        self.queue = self.message_queue = MessageQueue(self._on_queue_changed)
         super().__init__(mode=mode)
         self.app: Optional["KerkovTui"] = None
         self.running = False
@@ -125,6 +141,14 @@ class TuiHost(KerkovCLI):
         self._closed = False
         self._exit_notices_from: Optional[int] = None
         self._message_start: Optional[int] = None
+        self._running_message: Optional[UserMessage] = None
+        # Entries that a running command would leave behind if it changes the
+        # conversation, and whether it has.
+        self._unsent_before: frozenset[str] = frozenset()
+        self._conversation_opened = False
+        # A `/clear` or `/resume` the operator ran directly has not settled, so
+        # which conversation new input belongs to is not known yet.
+        self.switch_pending = False
         self._workspace_path: Optional[tuple[str, Path]] = None
         # Notice rows printed while starting, until the first message drops them.
         self._startup_notices: set[int] = set()
@@ -310,6 +334,7 @@ class TuiHost(KerkovCLI):
 
     def clear_history(self) -> None:
         super().clear_history()
+        self._leave_conversation()
         self._summary_generation += 1
         kept = self._running_message_notices()
         self.store.clear()
@@ -343,6 +368,9 @@ class TuiHost(KerkovCLI):
             engagement_id, clear_session_rules=clear_session_rules, one_shot=one_shot
         )
         if engagement is not None:
+            self._conversation_opened = True
+            if engagement.metadata.id != previous_id:
+                self._leave_conversation()
             self._summary_generation += 1
             self.store.replace_rows(
                 rows_from_history(self.store, self.conversation_history)
@@ -379,7 +407,55 @@ class TuiHost(KerkovCLI):
 
     # Input ----------------------------------------------------------------
 
-    async def submit(self, text: str) -> None:
+    def is_command(self, text: str) -> bool:
+        return not isinstance(InputParser.parse_for_message_type(text), GeneralMessage)
+
+    def is_conversation_switch(self, text: str) -> bool:
+        return isinstance(
+            InputParser.parse_for_message_type(text), _CONVERSATION_SWITCHES
+        )
+
+    def enqueue(self, text: str) -> QueuedMessage:
+        return self.queue.add(text.strip(), is_command=self.is_command(text))
+
+    def waits_behind_queue(self, text: str) -> bool:
+        """Whether idle input must follow what is queued.
+
+        A command runs past a held queue: the operator may need it, such as
+        `/provider`, before sending the rest.
+        """
+        return bool(self.queue.entries) and (
+            self.queue.ready or not self.is_command(text)
+        )
+
+    def start_next(self) -> None:
+        """Start the next turn if idle: on a queued entry, else on waiting reports.
+
+        A turn started on an entry delivers the reports too, so a finished agent
+        and a queued message never start one each.
+        """
+        if self.app is None or self.app.busy or self._closed:
+            return
+        entry = self.queue.take_next()
+        if entry is not None:
+            self.app.run_queued(entry)
+        else:
+            self.deliver_waiting_reports()
+
+    def discard_queue(self) -> None:
+        self.queue.discard({entry.id for entry in self.queue.entries})
+
+    def _leave_conversation(self) -> None:
+        """Drop what was queued for the conversation being left."""
+        self._conversation_opened = True
+        self.queue.discard(self._unsent_before)
+
+    def _on_queue_changed(self) -> None:
+        if self.app is not None:
+            self.app.queue_changed()
+            self.refresh_status()
+
+    async def submit(self, text: str, *, queued: bool = False) -> None:
         """Run one line of operator input: a chat message or a slash command."""
         message = InputParser.parse_for_message_type(text)
         if isinstance(message, GeneralMessage):
@@ -393,7 +469,7 @@ class TuiHost(KerkovCLI):
                     "[dim]YOLO not enabled; approvals unchanged.[/dim]", level="info"
                 )
                 return
-        await self.run_message(message)
+        await self.run_message(message, queued=queued)
 
     def _drop_startup_notices(self) -> None:
         """Home showed what startup printed; a new conversation starts without it."""
@@ -421,9 +497,18 @@ class TuiHost(KerkovCLI):
             cached = self._workspace_path = (engagement_id, path)
         return cached[1]
 
-    async def run_message(self, message: UserMessage) -> None:
+    async def run_message(self, message: UserMessage, *, queued: bool = False) -> None:
         self.running = True
         self.interrupted = False
+        self._running_message = message
+        self._conversation_opened = False
+        self.switch_pending = not queued and isinstance(message, _CONVERSATION_SWITCHES)
+        # What follows a queued command was queued for where the command leads.
+        self._unsent_before = (
+            frozenset()
+            if queued
+            else frozenset(entry.id for entry in self.queue.entries)
+        )
         self._message_start = len(self.store.rows)
         # Each message runs in its own worker task, and the workspace is a
         # context variable: what an earlier message activated is not visible
@@ -437,18 +522,28 @@ class TuiHost(KerkovCLI):
             self.store.add_notice("[dim]Cancelled.[/dim]", level="info")
         finally:
             reset_current_workspace(workspace)
+            if (
+                queued
+                and isinstance(message, _CONVERSATION_SWITCHES)
+                and not self._conversation_opened
+            ):
+                # What follows was written for a conversation that did not open.
+                self.queue.hold()
             self.running = False
+            self.switch_pending = False
+            self._running_message = None
             self._message_start = None
             self.input_manager.reset_interrupt()
             self.refresh_status()
         if self.interrupted and self.agent_supervisor.has_undelivered_reports():
             # Delivering now would start a new turn right after the stop.
             self.reports_held = True
-            self.store.add_notice(
-                "[dim]Agent reports are waiting. "
-                "Your next message delivers them.[/dim]",
-                level="info",
-            )
+            if not self.queue.has_message:
+                self.store.add_notice(
+                    "[dim]Agent reports are waiting. "
+                    "Your next message delivers them.[/dim]",
+                    level="info",
+                )
         # Sidebar reads can outlast a turn and must not block the next one.
         if self.app is not None:
             self.app.run_worker(
@@ -461,6 +556,7 @@ class TuiHost(KerkovCLI):
             return await run_native(self, message)
         except Exception as exc:
             logger.error(f"TUI command failed: {type(exc).__name__}: {exc}")
+            self._hold_queued_messages()
             self.store.add_notice(
                 f"[bold red]Command failed ({type(exc).__name__}).[/bold red]",
                 level="error",
@@ -504,6 +600,11 @@ class TuiHost(KerkovCLI):
         """Deliver a finished agent's report now if the master is idle."""
         if self.app is None or self.running or self._closed:
             return
+        if self.queue.ready:
+            # Its turn delivers the report, unless it is a command that leaves
+            # this conversation; then no turn may start here first.
+            self.start_next()
+            return
         self.app.run_host_message(AgentReportWakeMessage())
 
     def request_interrupt(self) -> None:
@@ -511,6 +612,26 @@ class TuiHost(KerkovCLI):
         self.input_manager.request_interrupt()
 
     # Status ---------------------------------------------------------------
+
+    @property
+    def running_workflow(self) -> bool:
+        return isinstance(self._running_message, WorkflowMessage)
+
+    def send_now_label(self) -> str:
+        """What send now would do, naming what it stops; empty if unavailable."""
+        if self.running_workflow or self.switch_pending:
+            return ""
+        if not self.running:
+            return "send now"
+        if not self.store.busy:
+            return "send when the command ends"
+        tool = self.store.current_tool()
+        if tool is None:
+            return "send now (stops the reply)"
+        name = escape_display_controls(tool.name)
+        if tool.state is ToolState.AWAITING_APPROVAL:
+            return f"send now (withdraws {name})"
+        return f"send now (stops {name})"
 
     def model_identity(self) -> tuple[Optional[str], Optional[str]]:
         provider = self.provder_manager.provider
@@ -536,6 +657,8 @@ class TuiHost(KerkovCLI):
             engagement_id=self.engagement_store.engagement_id,
             workspace=str(workspace) if workspace else None,
             busy=self.running or self.store.busy,
+            can_queue=not self.switch_pending,
+            send_now=self.send_now_label(),
             context_tokens=usage.context_tokens or 0,
             session_tokens=usage.session_tokens,
             usage_complete=usage.complete,

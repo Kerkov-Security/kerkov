@@ -12,6 +12,7 @@ from textual.message import Message
 from textual.widgets import OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
+from kerkov.tui.keymap import key_hint
 from kerkov.tui.runtime.commands import SlashCommand, find_command, suggest
 from kerkov.tui.status import StatusState
 
@@ -199,7 +200,10 @@ class PromptBox(Vertical):
         self.watch(self.app, "status", self._show_status, init=True)
 
     def _show_status(self, status: StatusState) -> None:
-        self.query_one(".prompt-meta", Static).update(meta_line(status))
+        line = meta_line(status)
+        if status.busy and status.can_queue and self.text.strip():
+            line = queue_line(status, key_hint(self.app, "queue.send_now"))
+        self.query_one(".prompt-meta", Static).update(line)
 
     @property
     def input(self) -> PromptInput:
@@ -245,6 +249,7 @@ class PromptBox(Vertical):
         event.stop()
         value = event.text_area.text
         self.post_message(self.Changed(self, value))
+        self._show_status(self.app.status)  # type: ignore[attr-defined]
         if self._filled is not None and value == self._filled:
             self._filled = None
             return
@@ -327,6 +332,14 @@ APPROVAL_CHIP_STYLES = {
     "permissive": "yellow",
     "yolo": "bold red",
 }
+
+
+def queue_line(status: StatusState, send_now_key: str) -> Text:
+    """What sending the draft does while a turn runs."""
+    line = "enter queue"
+    if status.send_now and send_now_key:
+        line += f" · {send_now_key} {status.send_now}"
+    return Text(line)
 
 
 def meta_line(status: StatusState) -> Text:

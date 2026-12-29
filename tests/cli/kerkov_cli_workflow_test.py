@@ -124,7 +124,7 @@ def test_turn_appends_workflow_overlays_after_session_prompts() -> None:
     cli.input_manager = MagicMock()
     cli.kernel = MagicMock()
     cli.kernel.build_loop_session.return_value = SimpleNamespace(
-        compaction_warning_shown=False
+        compaction_warning_shown=False, outcome="completed"
     )
     cli.engine = SimpleNamespace(run_loop=AsyncMock(return_value=None))
     cli._start_switcher_watch = MagicMock()
