@@ -675,6 +675,15 @@ Conversation. If the engagement has no host, enter its hostname or IP address
 there and Kerkov records it for you. SSH access lookup, scan approvals,
 progress and Stop stay in Conversation. When the assessment ends, choose
 **View assessment results** to open the saved report in Compliance.
+
+If a scan failed, stopped, or was blocked after the profile was saved, choose
+**Restart assessment** on the Conversation card or the saved result. This
+starts a new scan of the same host, SSH endpoint and saved profile under the
+usual approval rules. It leaves the earlier result intact and runs no fixes,
+even if you previously selected **Automatic fixes**. To change the connection
+or use a different profile, edit the setup and choose **Scan host** instead.
+If no profile was saved, start a new assessment from setup.
+
 The workspace lists each normalized
 IP/domain host once, preferring its asset record when both roles exist.
 The terminal runs the same workflow and reads the same saved runs through

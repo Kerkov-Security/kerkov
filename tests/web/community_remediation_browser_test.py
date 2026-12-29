@@ -303,6 +303,54 @@ def test_removing_a_queued_message_before_preview_finishes_keeps_auto(dashboard:
     ]
 
 
+@pytest.mark.parametrize("origin", ["conversation", "saved"])
+def test_restart_after_docker_failure_reuses_the_scan_without_automatic_fixes(
+    dashboard: Page, origin: str
+):
+    page = dashboard
+    _open(page, cached=True, configure=False)
+    _reply(page, "compliance.project.cached", url=URL, project=_ready())
+    record, _ = _create_mock_failed_assessment(page)
+    result, _ = _create_mock_failed_assessment(page)
+    page.get_by_role("checkbox", name="Automatic fixes", exact=True).check()
+    page.get_by_role("button", name="Scan & fix automatically").click()
+    first = last_request(page, "compliance.run")
+    record.update(
+        request=first["workflow_request"],
+        status="failed",
+        detail="Docker is installed, but its daemon is not running or is unreachable.",
+        before=None,
+        controls=[],
+    )
+    _finish(page, first, record)
+    card = page.get_by_role("article", name="Compliance assessment")
+    expect(card).to_contain_text("Docker")
+    draft = page.get_by_label("Message", exact=True)
+    draft.fill("My next question")
+    if origin == "saved":
+        card.get_by_role("button", name="View assessment results").click()
+    restart = page.get_by_role("button", name="Restart assessment", exact=True)
+    restart.click()
+    expect(card).to_have_count(2)
+    expect(card.first.get_by_role("button", name="Restart assessment")).to_be_disabled()
+    expect(draft).to_have_value("My next question")
+    original, retry = sent(page, "compliance.run")
+    assert original["message_id"] != retry["message_id"]
+    assert retry["context_id"] == first["context_id"]
+    assert retry["workflow_request"] == {
+        **first["workflow_request"],
+        "assessment_of": record["id"],
+    }
+    result.update(id="b" * 32, request=retry["workflow_request"])
+    result["after"] = result.pop("before")
+    _finish(page, retry, result)
+    expect(
+        card.last.get_by_role("button", name="Review source & failed checks")
+    ).to_be_visible()
+    assert not sent(page, "compliance.project.prepare")
+    assert len(sent(page, "compliance.run")) == 2
+
+
 def test_saved_preview_never_resumes_auto_apply(dashboard: Page):
     page = dashboard
     record, role = _assessment(page, saved=True)
