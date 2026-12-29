@@ -38,6 +38,8 @@ class HostCompliance {
     this.ansibleCheckError = "";
     this.historyContext = null;
     this.controlRequest = null;
+    this.evidenceRequest = null;
+    this.evidenceTimer = null;
     this.exportRequest = null;
     this.exportTimer = null;
     this.controlTimer = null;
@@ -773,7 +775,9 @@ class HostCompliance {
     this.el("compliance-reassess").hidden = this.el("compliance-setup").open;
     this.el("compliance-reassess").disabled = !writable || !this.savedRun || this.savedRun.status === "running" || !this.savedRun.plan?.profile;
     this.el("compliance-history-refresh").disabled = !this.inventory.connected;
-    for (const button of this.el("compliance-evidence-actions").querySelectorAll("button")) button.disabled = !this.inventory.connected;
+    for (const id of ["compliance-evidence-actions", "compliance-outcome-notice"]) {
+      for (const button of this.el(id).querySelectorAll("button")) button.disabled = !this.inventory.connected;
+    }
     for (const button of this.el("compliance-controls").querySelectorAll("button")) button.disabled = !this.inventory.connected;
     for (const format of ["html", "json"]) this.el(`compliance-export-${format}`).disabled = !this.inventory.connected || !this.savedRun || this.savedRun.status === "running" || !!this.exportRequest || !!this.controlsRequest;
     for (const button of document.querySelectorAll("#message-stream [data-compliance-write]")) {
@@ -1123,18 +1127,23 @@ class HostCompliance {
         card.controls.append(this.cardButton(card, "Review preview again", () => this.reviewPreview(saved)));
       }
     }
-    const failedLog = record.remediation?.success === false && !!record.remediation.log_artifact;
+    const hasLog = this.offerAnsibleLog(record);
     const link = { assess: "View assessment results", preview: "View preview evidence", apply: "View remediation results" }[card.action];
     const openResult = (showLog = false) => {
       this.openSavedRun(this.records.get(record.id) || record);
       this.inventory.showView("compliance");
       if (showLog) this.openEvidence(record, "remediation");
     };
-    if (!failedLog) card.controls.append(this.cardButton(card, link, () => openResult()));
-    if (failedLog || (record.remediation?.role_warnings && record.remediation.log_artifact)) {
+    if (!hasLog || record.remediation.success !== false) card.controls.append(this.cardButton(card, link, () => openResult()));
+    if (hasLog) {
       card.controls.append(this.cardButton(card, "View Ansible log", () => openResult(true)));
     }
     card.moveToLatest();
+  }
+
+  offerAnsibleLog(record) {
+    const recap = record?.remediation;
+    return !!recap?.log_artifact && (recap.success === false || !!recap.role_warnings);
   }
 
   renderAssessmentCounts(card, record) {
@@ -1214,7 +1223,7 @@ class HostCompliance {
     if (!preview && recap) {
       const counts = record.after?.counts;
       card.summary.append(this.node("p", "", counts
-        ? `Follow-up assessment found ${counts.passed} passed, ${counts.failed} failed, and ${counts.error} errored checks.`
+        ? `Follow-up assessment found ${counts.passed} passed, ${counts.failed} failed, and ${counts.error} ${counts.error === 1 ? "error" : "errors"}.`
         : "Follow-up verification is unavailable. Reassess the host before retrying."));
       if (counts) {
         const before = record.before?.counts?.failed;
@@ -1683,6 +1692,16 @@ class HostCompliance {
     this.text("compliance-review-apply", saved ? "Open saved preview" : "Open preview");
     this.text("compliance-result-title", title);
     this.text("compliance-result-detail", detail);
+    const notice = this.el("compliance-outcome-notice");
+    notice.textContent = record?.detail || "";
+    notice.hidden = !record || (!record.remediation?.role_warnings && ["attention", "passed", "verified"].includes(record.status));
+    if (this.offerAnsibleLog(record) && record.status !== "running") {
+      const log = this.node("button", "inventory-link", "View Ansible log");
+      log.type = "button";
+      log.addEventListener("click", () => this.openEvidence(record, "remediation"));
+      notice.hidden = false;
+      notice.append(" ", log);
+    }
   }
 
   handleWorkflowEvent(type, payload, conversation = false) {
@@ -1796,10 +1815,12 @@ class HostCompliance {
     if (type === "compliance.evidence") {
       if (payload.context_id !== this.inventory.contextId || payload.run_id !== this.savedRun?.id) return;
       const evidence = this.el("compliance-evidence-preview");
-      if (payload.phase && payload.phase !== evidence.dataset.phase) return;
+      if (!this.evidenceRequest || payload.request_id !== this.evidenceRequest || payload.phase !== evidence.dataset.phase) return;
+      this.clearEvidenceRequest();
       evidence.hidden = false;
       this.text("compliance-evidence-preview", payload.body || payload.detail || "No evidence available.");
       evidence.scrollTop = payload.phase === "remediation" ? evidence.scrollHeight : 0;
+      if (document.activeElement === evidence) evidence.scrollIntoView({ block: "center" });
       return;
     }
     this.receiveAccess(type, payload);
@@ -1891,8 +1912,14 @@ class HostCompliance {
     if (!records.length) this.el("compliance-history").append(this.node("p", "compliance-caption", "No saved assessments in this engagement."));
   }
 
+  clearEvidenceRequest() {
+    clearTimeout(this.evidenceTimer);
+    this.evidenceRequest = null;
+  }
+
   openEvidence(record, phase) {
     if (!this.inventory.connected || record.id !== this.savedRun?.id) return;
+    this.clearEvidenceRequest();
     this.el("compliance-run-details").open = true;
     const evidence = this.el("compliance-evidence-preview");
     evidence.dataset.phase = phase;
@@ -1900,7 +1927,18 @@ class HostCompliance {
     evidence.textContent = "Loading saved evidence…";
     evidence.tabIndex = -1;
     evidence.focus();
-    this.inventory.send({ type: "compliance.evidence", context_id: this.inventory.contextId, run_id: record.id, phase });
+    this.evidenceRequest = crypto.randomUUID();
+    const sent = this.inventory.send({ type: "compliance.evidence", context_id: this.inventory.contextId,
+      run_id: record.id, request_id: this.evidenceRequest, phase });
+    if (!sent) {
+      this.clearEvidenceRequest();
+      evidence.textContent = "Could not request saved evidence. Reconnect and try again.";
+      return;
+    }
+    this.evidenceTimer = setTimeout(() => {
+      this.clearEvidenceRequest();
+      evidence.textContent = "The evidence took too long to load. Retry by selecting it again.";
+    }, 30000);
   }
 
   showSavedRun(record) {
@@ -1923,9 +1961,6 @@ class HostCompliance {
     this.result(titles[record.status] || record.status, `${this.sshEndpoint(record.request.scan)} · ${this.profileLabel(record)}`, record);
     this.el("compliance-result").dataset.status = record.status;
     this.text("compliance-run-detail", record.detail);
-    this.el("compliance-outcome-notice").hidden = !record.remediation?.role_warnings &&
-      ["attention", "passed", "verified"].includes(record.status);
-    this.text("compliance-outcome-notice", record.detail);
     this.text("compliance-run-time", new Date(record.updated_at).toLocaleString());
     const stages = record.request.action === "assess" ? ["readiness", "assessment"] : record.request.action === "preview" ? ["readiness", "assessment", "preview"] : ["readiness", "assessment", "remediation", "verification"];
     this.el("compliance-stages").replaceChildren(...stages.map(stage => {
@@ -1953,7 +1988,7 @@ class HostCompliance {
     this.el("compliance-metrics").hidden = !counts;
     this.el("compliance-metrics").replaceChildren(...(counts ? [
       ["Evaluated", (counts.passed || 0) + (counts.failed || 0), ""],
-      ["Passed", counts.passed, "passed"], ["Failed", counts.failed, "failed"], ["Errors", counts.error, "error"],
+      ["Passed", counts.passed, "passed"], ["Failed", counts.failed, "failed"], [counts.error === 1 ? "Error" : "Errors", counts.error, "error"],
     ].map(([label, value, status]) => {
       const metric = this.node(status ? "button" : "div", `compliance-metric ${status ? "compliance-metric-" + status : ""}`, "");
       if (status) {
@@ -2153,6 +2188,7 @@ class HostCompliance {
   }
 
   closeReviewRequests() {
+    this.clearEvidenceRequest();
     this.controlsRequest = null;
     this.controlsKey = null;
     this.controlsRetryDeadline = 0;
@@ -2356,6 +2392,7 @@ class HostCompliance {
     this.projects.requests.clear();
     this.projects.preparation = null;
     this.projects.render();
+    if (this.evidenceRequest) this.text("compliance-evidence-preview", "Connection lost. Reconnect and reopen the saved evidence.");
     this.closeReviewRequests();
     if (this.hasControlEvidence()) {
       this.text("compliance-filter-notice", "Connection lost. Reconnect to load complete checks.");
