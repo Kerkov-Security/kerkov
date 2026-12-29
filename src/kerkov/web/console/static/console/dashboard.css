@@ -932,7 +932,6 @@ p.command-reply-body {
 /* Keep waiting messages below live output until delivery places them in history. */
 .message-queue {
   display: flex;
-  order: 1;
   flex: none;
   flex-direction: column;
   width: min(100%, 880px);

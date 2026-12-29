@@ -44,7 +44,7 @@ class MessageQueue:
 
     @property
     def held(self) -> bool:
-        """Whether delivery waits until the operator sends something again."""
+        """Whether delivery waits for a new message or an explicit resume."""
         return self._held
 
     @property
@@ -120,7 +120,7 @@ class MessageQueue:
         return entry
 
     def hold(self) -> None:
-        """Keep what is queued until the operator sends again."""
+        """Keep what is queued until the operator sends again or resumes."""
         if not self._entries or self._held:
             return
         self._held = True

@@ -94,7 +94,9 @@ def test_delivery_shows_the_message_where_the_model_read_it(dashboard: Page) -> 
     emit(page, "assistant.message", {"message": "Scanning."})
     emit(page, "queue.updated", _entries("two"))
     emit(page, "user.message.delivered", {"entry_id": "id-one", "message": "one"})
-    expect(page.locator(".message").last).to_have_text("Youone")
+    expect(page.locator("#message-stream .message-body")).to_have_text(
+        ["go", "Scanning.", "one", "two"]
+    )
     emit(page, "user.message.complete", {"message_id": message_id, "stopped": False})
     emit(page, "queue.updated", _entries())
     emit(
@@ -113,6 +115,23 @@ def test_delivery_shows_the_message_where_the_model_read_it(dashboard: Page) -> 
     assert last_request(page, "user.message.stop")["message_id"] == "id-two"
     emit(page, "user.message.complete", {"message_id": "id-two", "stopped": True})
     expect(page.locator("#engine-state")).not_to_have_text("Working")
+
+
+def test_waiting_message_stays_after_the_entire_tool_step(dashboard: Page) -> None:
+    page = dashboard
+    _start(page)
+    emit(page, "tool.start", {"name": "read", "params": {}})
+    emit(page, "queue.updated", _entries("next"))
+    emit(page, "tool.result", {"name": "read", "success": True, "output": ""})
+    expect(page.locator("#message-stream .activity-group")).to_have_count(1)
+    expect(page.locator(".activity-group + #message-queue")).to_have_count(1)
+    emit(page, "assistant.message", {"message": "Done."})
+    expect(
+        page.locator(".activity-group + .message.assistant + #message-queue")
+    ).to_have_count(1)
+    expect(page.locator("#message-stream .message-body")).to_have_text(
+        ["go", "Done.", "next"]
+    )
 
 
 def test_a_queued_command_answers_with_a_card(dashboard: Page) -> None:

@@ -96,9 +96,9 @@ const inventoryPanel = new InventoryPanel({
       article,
       moveToLatest: () => {
         if (article.parentElement !== stream) return;
-        if (article !== stream.lastElementChild) {
+        if (article !== lastTranscriptItem()) {
           const focused = document.activeElement === article;
-          stream.append(article);
+          appendTranscriptItem(article);
           if (focused) article.focus({ preventScroll: true });
         }
         if (followingLatest && inventoryPanel.view === "conversation") scrollToLatest();
@@ -302,7 +302,7 @@ function renderSavedHistory(payload, prepend = false) {
     fragment.append(article);
   }
   if (prepend) stream.prepend(fragment);
-  else stream.append(fragment);
+  else appendTranscriptItem(fragment);
   if (payload.before !== null && payload.before !== undefined) {
     const earlier = document.createElement('button');
     earlier.type = 'button';
@@ -371,6 +371,16 @@ function resetTranscript() {
   syncWelcomeNotices();
 }
 
+// Keep waiting messages after the live transcript in both reading and visual order.
+function lastTranscriptItem() {
+  const last = stream.lastElementChild;
+  return last === queuePanel.root ? last.previousElementSibling : last;
+}
+
+function appendTranscriptItem(item) {
+  stream.insertBefore(item, queuePanel.root.parentNode === stream ? queuePanel.root : null);
+}
+
 function syncWelcomeNotices() {
   if (!welcomeNotices) return;
   const alerts = heldActivity.filter(([, idle]) => idle).length;
@@ -382,7 +392,7 @@ function syncWelcomeNotices() {
 
 welcomeNotices?.addEventListener("click", () => {
   dismissWelcome();
-  const group = stream.lastElementChild;
+  const group = lastTranscriptItem();
   if (group?.classList.contains("activity-group")) group.open = true;
 });
 
@@ -403,7 +413,7 @@ function messageArticle(kind, label, text, html) {
 function appendMessage(kind, label, text, html) {
   dismissWelcome();
   const article = messageArticle(kind, label, text, html);
-  stream.append(article);
+  appendTranscriptItem(article);
   return article;
 }
 
@@ -442,7 +452,7 @@ function appendCommandReply(title, { body = "", meta = "", failed = false } = {}
     content.classList.add("command-reply-body");
     card.append(content);
   }
-  stream.append(card);
+  appendTranscriptItem(card);
   scrollToLatest();
   return card;
 }
@@ -666,10 +676,10 @@ function appendActivity(text, idle = false, detail = "", failed = false) {
   dismissWelcome();
   const followLatest = isFollowingLatest();
   const row = createActivityRow(text, idle, detail, failed);
-  let group = stream.lastElementChild;
+  let group = lastTranscriptItem();
   if (!group || !group.classList.contains("activity-group") || group.classList.contains("saved-activity")) {
     group = createActivityGroup();
-    stream.append(group);
+    appendTranscriptItem(group);
   }
   group.querySelector(".activity-events").append(row);
   trimActivity();
