@@ -97,6 +97,74 @@ class AnsibleToolTest(unittest.TestCase):
         if os.name != "nt":
             self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
 
+    def test_invalid_optional_role_warnings_do_not_leak_into_recap(self):
+        for value in (None, "private", True, -1, 0, 3):
+            self.executor.summary["role_warnings"] = {
+                "count": value,
+                "reboot_required": True,
+                "message": "private",
+            }
+            result = asyncio.run(self.tool.execute(self.params))
+            self.assertTrue(result.success)
+            self.assertNotIn("role_warnings", result.metadata)
+            self.assertNotIn("private", result.output)
+
+    def test_local_role_counts_only_completed_visible_warning_tasks(self):
+        binary = ansible_binary()
+        if binary is None:
+            self.skipTest("ansible-playbook is not installed")
+        tasks = self.workspace / "roles/lockdown_stig/tasks"
+        tasks.mkdir(parents=True)
+        self.inventory.write_text('{"all":{"hosts":{"localhost":{}}}}')
+        self.playbook.write_text("""- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.include_role:
+        name: lockdown_stig
+""")
+        (tasks / "warning.yml").write_text("""
+- name: "{{ warn_control_id }} | WARN | Set fact for manual task warning."
+  ansible.builtin.set_fact:
+    warn_count: "{{ warn_count | default(0) | int + 1 }}"
+""")
+        (tasks / "main.yml").write_text("""
+- ansible.builtin.import_tasks: warning.yml
+  vars:
+    warn_control_id: HIGH | Example
+- ansible.builtin.import_tasks: warning.yml
+  vars:
+    warn_control_id: Reboot_required
+- ansible.builtin.import_tasks: warning.yml
+  vars:
+    warn_control_id: private-task
+  no_log: true
+- ansible.builtin.import_tasks: warning.yml
+  vars:
+    warn_control_id: skipped
+  when: false
+""")
+        tool = AnsibleTool(execution_enabled=True, binary=binary)
+        result = asyncio.run(tool.execute(self.params))
+        self.assertTrue(result.success, result.error)
+        self.assertEqual(
+            result.metadata.get("role_warnings"), {"count": 2, "reboot_required": True}
+        )
+        self.assertNotIn("role_warnings", result.output)
+        self.assertNotIn("private-task", json.dumps(result.metadata))
+        tasks_file = tasks / "main.yml"
+        tasks_file.write_text(
+            tasks_file.read_text().replace(
+                "warn_control_id: Reboot_required",
+                "warn_control_id: Reboot_required\n  no_log: true",
+            )
+        )
+        result = asyncio.run(tool.execute(self.params))
+        self.assertTrue(result.success, result.error)
+        self.assertEqual(
+            result.metadata.get("role_warnings"), {"count": 1, "reboot_required": False}
+        )
+
     def test_python_bootstrap_is_snapshotted_before_the_selected_playbook(self):
         result = asyncio.run(
             self.tool.execute(

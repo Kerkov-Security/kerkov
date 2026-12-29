@@ -1331,6 +1331,17 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             )
         if self.request.action == "apply":
             record["remediation_attempted"] = self.remediation_attempted
+        warnings = (record["remediation"] or {}).get("role_warnings")
+        if self.request.community_fix_id and warnings:
+            count = warnings["count"]
+            label = "warning" if count == 1 else "warnings"
+            detail += f" Review {count} role {label} in the Ansible log."
+            if warnings["reboot_required"]:
+                detail += (
+                    " Applying these changes may require a reboot."
+                    if self.request.action == "preview"
+                    else " The role deferred a required reboot. Rescan after the planned reboot."
+                )
         record.update(status=status, stage="finished", detail=detail)
         self.publish()
         await self.flush()

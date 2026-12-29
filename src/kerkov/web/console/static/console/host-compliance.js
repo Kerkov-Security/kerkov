@@ -1122,11 +1122,15 @@ class HostCompliance {
     }
     const failedLog = record.remediation?.success === false && !!record.remediation.log_artifact;
     const link = { assess: "View assessment results", preview: "View preview evidence", apply: "View remediation results" }[card.action];
-    card.controls.append(this.cardButton(card, failedLog ? "View Ansible log" : link, () => {
+    const openResult = (showLog = false) => {
       this.openSavedRun(this.records.get(record.id) || record);
       this.inventory.showView("compliance");
-      if (failedLog) this.openEvidence(record, "remediation");
-    }));
+      if (showLog) this.openEvidence(record, "remediation");
+    };
+    if (!failedLog) card.controls.append(this.cardButton(card, link, () => openResult()));
+    if (failedLog || (record.remediation?.role_warnings && record.remediation.log_artifact)) {
+      card.controls.append(this.cardButton(card, "View Ansible log", () => openResult(true)));
+    }
     card.moveToLatest();
   }
 
@@ -1924,7 +1928,8 @@ class HostCompliance {
     this.result(titles[record.status] || record.status, `${this.sshEndpoint(record.request.scan)} · ${this.profileLabel(record)}`, record);
     this.el("compliance-result").dataset.status = record.status;
     this.text("compliance-run-detail", record.detail);
-    this.el("compliance-outcome-notice").hidden = ["attention", "passed", "verified"].includes(record.status);
+    this.el("compliance-outcome-notice").hidden = !record.remediation?.role_warnings &&
+      ["attention", "passed", "verified"].includes(record.status);
     this.text("compliance-outcome-notice", record.detail);
     this.text("compliance-run-time", new Date(record.updated_at).toLocaleString());
     const stages = record.request.action === "assess" ? ["readiness", "assessment"] : record.request.action === "preview" ? ["readiness", "assessment", "preview"] : ["readiness", "assessment", "remediation", "verification"];

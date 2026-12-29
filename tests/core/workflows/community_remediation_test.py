@@ -134,7 +134,7 @@ def _create_mock_preview(assessment, **updates):
     )
 
 
-async def _remediate(run: ComplianceRun) -> None:
+async def _remediate(run: ComplianceRun, **metadata) -> None:
     assert (await run.approve(_ANSIBLE, run.remediation)).approved
     run.result(
         "ansible",
@@ -144,6 +144,7 @@ async def _remediate(run: ComplianceRun) -> None:
             metadata={
                 "check": run.remediation["check"],
                 "playbook_sha256": run.record["plan"]["files"]["playbook"],
+                **metadata,
             },
         ),
     )
@@ -213,6 +214,36 @@ def test_inconclusive_recheck_does_not_imply_a_failed_role(assessment, action):
         assert "role did not run" in run.record["detail"]
         assert run.record["before"]["counts"]["skipped"] == 1
         assert not run.remediation_attempted and not run.record["remediation"]
+
+    asyncio.run(execute())
+
+
+@pytest.mark.parametrize("reboot", [True, False])
+def test_role_warnings_distinguish_predictions_from_deferred_reboots(
+    assessment, reboot
+):
+    async def execute():
+        preview = _create_mock_preview(assessment)
+        await _prepare(preview)
+        await _assess(preview)
+        await _remediate(preview, role_warnings={"count": 1, "reboot_required": reboot})
+        await preview.finish(EventInterrupt())
+        assert preview.record["status"] == "previewed"
+        assert "Review 1 role warning in the Ansible log" in preview.record["detail"]
+        assert ("may require a reboot" in preview.record["detail"]) is reboot
+        assert "deferred" not in preview.record["detail"]
+        apply = _create_mock_preview(
+            assessment, action="apply", preview_id=preview.record["id"]
+        )
+        await _prepare(apply)
+        await _assess(apply)
+        await _remediate(apply, role_warnings={"count": 31, "reboot_required": reboot})
+        await _assess(apply, "failed")
+        await apply.finish(EventInterrupt())
+        assert apply.record["status"] == "attention"
+        assert "Review 31 role warnings in the Ansible log" in apply.record["detail"]
+        assert ("deferred a required reboot" in apply.record["detail"]) is reboot
+        assert "may require" not in apply.record["detail"]
 
     asyncio.run(execute())
 
