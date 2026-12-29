@@ -82,6 +82,14 @@ class MessageQueue:
         self.send_now_requested.set()
         return self.move_to_top(entry_id)
 
+    def resume(self, first_id: str) -> bool:
+        """Release a held queue only if the operator still sees its first entry."""
+        if not self._held or not self._entries or self._entries[0].id != first_id:
+            return False
+        self._held = False
+        self._changed()
+        return True
+
     def remove(self, entry_id: str) -> Optional[QueuedMessage]:
         entry = self._find(entry_id)
         if entry is not None:
