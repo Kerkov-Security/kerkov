@@ -133,7 +133,9 @@ def test_automatic_fixes_sits_with_the_action_and_resets_on_endpoint_edit(
     selected = page.locator("#compliance-selection")
     expect(selected).to_contain_text("root@example.com:2222")
     expect(option).not_to_be_checked()
-    expect(actions.get_by_role("button", name="Scan host")).to_be_visible()
+    expect(page.locator("#compliance-launch-heading")).to_be_focused()
+    expect(option).to_be_in_viewport(ratio=1)
+    expect(actions.get_by_role("button", name="Scan host")).to_be_in_viewport(ratio=1)
     option.check()
     expect(
         actions.get_by_role("button", name="Scan & fix automatically")

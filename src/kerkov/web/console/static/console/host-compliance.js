@@ -56,6 +56,14 @@ class HostCompliance {
     });
     this.el("compliance-profile-search").addEventListener("input", () => this.filterProfiles());
     this.el("compliance-profile-source").addEventListener("change", () => this.filterProfiles());
+    this.el("compliance-profile-settings").addEventListener("click", event => {
+      if (!event.target.closest(".compliance-baseline, #compliance-auto")) return;
+      const heading = this.el("compliance-launch-heading");
+      heading.focus({ preventScroll: true });
+      // On narrow screens the ready profile can add a row below the fold.
+      const block = window.matchMedia("(max-width: 560px)").matches ? "center" : "nearest";
+      heading.closest(".compliance-launch").scrollIntoView({ block });
+    });
     this.el("compliance-profile-clear").addEventListener("click", () => {
       this.el("compliance-profile-search").value = "";
       this.el("compliance-profile-source").value = "all";

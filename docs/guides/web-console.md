@@ -725,9 +725,10 @@ tasks do not support it.
    the host before retrying.
 
 To run the sequence from an existing result, select **Automatically apply
-the whole role** and choose **Preview & apply whole role**. For a new,
-prepared community profile, check the SSH username, host and port in the
-assessment panel. Select **Automatic fixes** beside **Scan host**, read the
+the whole role** and choose **Preview & apply whole role**. Selecting a
+profile brings its assessment panel into view. For a prepared community
+profile, check the SSH username, host and port in that panel.
+Select **Automatic fixes** beside **Scan host**, read the
 whole-role warning and profile guidance, then choose **Scan & fix automatically**.
 This choice applies to one run and resets if you edit the SSH connection. The current approval
 mode still governs each tool call. Stopping, disconnecting or a failed
