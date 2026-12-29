@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 USAGE = (
     "Use /workflow compliance runs, show <run-id>, assess, preview, "
-    "apply <run-id> or reassess <run-id>."
+    "apply <run-id>, reassess <run-id> or restart [run-id]."
 )
 MIN_PREFIX = 6
 CUSTOM = "custom"
@@ -117,7 +117,7 @@ def reassess_request(record: Dict[str, Any]) -> WorkflowRequest:
     if not (record.get("plan") or {}).get("profile"):
         raise ValueError(
             "This run has no prepared profile to reassess. Start a new "
-            "assessment with /workflow compliance assess."
+            "assessment with /assess."
         )
     data = copy.deepcopy(record["request"])
     data.update(
@@ -141,6 +141,52 @@ async def _choose(
     if selected is None:
         raise SetupCancelled()
     return selected
+
+
+def _restartable(record: Dict[str, Any]) -> bool:
+    plan = record.get("plan")
+    return bool(
+        record["request"]["action"] == "assess"
+        and not record.get("persistence_error")
+        and isinstance(plan, dict)
+        and plan.get("profile")
+        and plan.get("files")
+    )
+
+
+async def restart_request(cli: "KerkovCLI", token: Optional[str]) -> WorkflowRequest:
+    """Pick an assessment in this engagement and reuse only its scan settings."""
+    workspace = engagement_workspace()
+    if token is not None:
+        record = await asyncio.to_thread(load_run, workspace, token)
+        if not _restartable(record):
+            raise ValueError(
+                "Choose an assessment with a saved profile using /assess restart "
+                "or start a new one with /assess."
+            )
+        return reassess_request(record)
+
+    records = await asyncio.to_thread(WorkflowStore(workspace).list)
+    choices = {}
+    options = []
+    for record in records:
+        if not _restartable(record):
+            continue
+        run_id = record["id"]
+        choices[run_id] = record
+        scan = record["request"]["scan"]
+        status = "interrupted" if record["status"] == "running" else record["status"]
+        label = (
+            f"{scan['host']}:{scan.get('port', 22)} · {record['label']} · "
+            f"{status} · {run_id[:SHORT_ID]}"
+        )
+        options.append((run_id, label))
+    if not options:
+        raise ValueError(
+            "No recent assessment has a saved profile. Start one with /assess."
+        )
+    selected = await _choose(cli, "Restart assessment", options)
+    return reassess_request(choices[selected])
 
 
 async def _text(
@@ -356,6 +402,16 @@ async def start_run(
             "[dim]Review the outcomes above, then apply exactly this plan with "
             f"/workflow compliance apply {run.record['id'][:SHORT_ID]}.[/dim]"
         )
+    elif (
+        run.record["status"] in {"failed", "blocked", "interrupted", "incomplete"}
+        and request.action == "assess"
+    ):
+        if _restartable(run.record):
+            cli.console.print(
+                f"[bold]Restart assessment[/bold]  /assess restart {run.record['id'][:SHORT_ID]}"
+            )
+        else:
+            cli.console.print("[bold]Start a new assessment[/bold]  /assess")
 
 
 async def handle(
@@ -381,7 +437,9 @@ async def handle(
         return
 
     runs = {"assess": 1, "preview": 1, "apply": 2, "reassess": 2}
-    if runs.get(action) != len(args):
+    if runs.get(action) != len(args) and not (
+        action == "restart" and len(args) in {1, 2}
+    ):
         raise ValueError(USAGE)
     if cli.tool_approval_helper.non_interactive_auto_approve:
         raise ValueError(
@@ -401,7 +459,10 @@ async def handle(
         request = (apply_request if action == "apply" else reassess_request)(record)
     else:
         try:
-            request = await collect_request(cli, action)
+            if action == "restart":
+                request = await restart_request(cli, args[1] if len(args) > 1 else None)
+            else:
+                request = await collect_request(cli, action)
         except SetupCancelled:
             cli.console.print("[dim]Compliance setup cancelled.[/dim]")
             return
