@@ -14,13 +14,14 @@ pytest.importorskip("channels")
 pytest.importorskip("daphne")
 
 from kerkov.core.session.approval_mode_manager import ApprovalMode
-from kerkov.core.workflows.compliance import ComplianceRun
 from kerkov.models.basic_models import LLMResponse, ToolCall
 from kerkov.providers.base_provider import ProviderAPIError
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
 from kerkov.web.console.consumers import MAX_QUEUED_MESSAGES
+from kerkov.web.runtime.compliance import build_run
 from kerkov.web.runtime.lab_catalogs import LabCatalogs
+from tests.core.workflows.compliance_run_test import _create_mock_request
 from tests.web.agent_panel_test import _report, _spawn
 from tests.web.inventory_transport_test import _communicator, _until, runtime
 from tests.web.stop_transport_test import _consumer
@@ -358,6 +359,32 @@ async def test_stop_holds_the_queue_until_the_operator_sends_again(runtime):
 
 
 @pytest.mark.asyncio
+async def test_resume_only_releases_the_held_messages_after_cleanup(runtime):
+    model = _Model("wait", "Both read.")
+    console = await _connect(runtime, model)
+    try:
+        turn = await console.send("go")
+        await _wait(model.waiting)
+        first = await console.queue("first")
+        second = await console.queue("second")
+        await console.act("resume", first)
+        await console.until("queue.rejected")
+        assert not console.web.message_queue.send_now_requested.is_set()
+        await console.stop(turn)
+        await console.until("user.message.complete")
+        await console.settle()
+        await console.act("resume", second)
+        await console.until("queue.rejected")
+        assert console.web.message_queue.held
+        await console.act("resume", first)
+        await console.until("user.message.complete")
+        assert console.said == ["go", "first", "second"]
+        assert len(model.requests) == 2
+    finally:
+        await console.communicator.disconnect()
+
+
+@pytest.mark.asyncio
 async def test_a_failed_turn_holds_the_queue_and_a_command_can_go_first(runtime):
     failure = ProviderAPIError("unavailable")
     model = _Model("wait", failure, "Answered.")
@@ -410,6 +437,74 @@ async def test_commands_run_in_order_after_the_turn(runtime):
             "medium",
             "high",
         ]
+    finally:
+        await console.communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "action", "prefix"),
+    [
+        ("Can you start a compliance assessment?", "assess", None),
+        ("/assess", "assess", None),
+        ("/workflow compliance assess", "assess", None),
+        ("/workflow compliance restart", "restart", None),
+        ("Run compliance again", "restart", None),
+        ("/assess RESTART AABB99", "restart", "aabb99"),
+    ],
+)
+async def test_assessment_prompt_opens_a_guide_without_a_model_or_a_scan(
+    runtime, line, action, prefix
+):
+    model = _Model()
+    console = await _connect(runtime, model)
+    try:
+        message_id = await console.send(line)
+        accepted = await console.until("user.message.accepted")
+        assert accepted["typed_command"] and not accepted["stoppable"]
+        assert await console.until("compliance.guide") == {
+            "context_id": console.web.inventory.context_id,
+            "reply_to": message_id,
+            "action": action,
+            "run_prefix": prefix,
+        }
+        await console.until("user.message.complete")
+        assert model.requests == [] and console.said == []
+    finally:
+        await console.communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line", ["/assess apply", "/assess restart abc", "/assess restart abcdef extra"]
+)
+async def test_bad_assessment_shortcut_stays_local(runtime, line):
+    model = _Model()
+    console = await _connect(runtime, model)
+    try:
+        await console.send(line)
+        detail = await console.until("command.unsupported")
+        assert "/assess restart" in detail["detail"]
+        await console.until("user.message.complete")
+        assert model.requests == []
+    finally:
+        await console.communicator.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_assessment_prompt_during_a_reply_waits_for_the_turn(runtime):
+    model = _Model("wait", "First.")
+    console = await _connect(runtime, model)
+    try:
+        await console.send("go")
+        await _wait(model.waiting)
+        command = await console.queue("Start compliance")
+        assert console.web.message_queue.entries[0].is_command
+        model.release.set()
+        assert (await console.until("queue.turn"))["message_id"] == command
+        assert (await console.until("compliance.guide"))["reply_to"] == command
+        await console.settle()
+        assert len(model.requests) == 1 and console.said == ["go"]
     finally:
         await console.communicator.disconnect()
 
@@ -616,38 +711,53 @@ async def test_only_a_successful_preparation_sends_the_queue(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status, held", [("failed", True), ("attention", False)])
-async def test_a_compliance_run_that_falls_short_holds_the_queue(runtime, status, held):
-    model = _Model("wait", "The run is over.", "Answered.")
+@pytest.mark.parametrize("community", [False, True])
+async def test_a_compliance_run_that_falls_short_holds_the_queue(
+    runtime, tmp_path, status, held, community
+):
+    model = (
+        _Model("Answered.")
+        if community
+        else _Model("wait", "The run is over.", "Answered.")
+    )
     console = await _connect(runtime, model)
     web = console.web
-    run = ComplianceRun.__new__(ComplianceRun)
-    run.request = SimpleNamespace(action="assess", scap_fixes_of=None)
-    run.record = {"status": "running"}
-    run.output = web.output
-    run.publish = MagicMock()
+    web.engagement_workspace()
+    request = _create_mock_request(tmp_path, "assess").model_dump()
+    if community:
+        request["baseline_id"] = None
+    run = build_run(web, request, "assessment")
+    if community:
+        run.record["plan"]["profile_bundle"] = {
+            "source": {"verification": "cache-verified"}
+        }
     run.prepare = AsyncMock()
     run.plan_message = MagicMock(return_value="plan")
+
+    async def direct(_session, selected, _interrupt):
+        assert selected is run and community
+        model.waiting.set()
+        await model.release.wait()
 
     async def finish(_interrupt):
         run.record["status"] = status
 
     run.finish = finish
-    handle = web.handle_user_message
-
-    async def as_run(message, *, message_id=None, **options):
-        if message == "assess":
-            options.update(
-                workflow_id=message_id, workflow_request={"action": "assess"}
-            )
-            message_id = None
-        await handle(message, message_id=message_id, **options)
 
     try:
         with (
-            patch.object(web, "handle_user_message", as_run),
             patch("kerkov.web.runtime.session.build_run", return_value=run),
+            patch("kerkov.web.runtime.session.run_community_plan", direct),
         ):
-            await console.send("assess")
+            await console.communicator.send_json_to(
+                {
+                    "type": "compliance.run",
+                    "context_id": web.inventory.context_id,
+                    "message_id": "assessment",
+                    "message": "assess",
+                    "workflow_request": request,
+                }
+            )
             await _wait(model.waiting)
             await console.queue("later")
             model.release.set()
@@ -655,7 +765,9 @@ async def test_a_compliance_run_that_falls_short_holds_the_queue(runtime, status
             await console.settle()
         assert web.message_queue.held is held
         assert console.queued == (["later"] if held else [])
-        assert console.said == (["plan"] if held else ["plan", "later"])
+        expected = [] if community else ["plan"]
+        assert console.said == (expected if held else [*expected, "later"])
+        assert run.plan_message.call_count == (0 if community else 1)
     finally:
         await console.communicator.disconnect()
 

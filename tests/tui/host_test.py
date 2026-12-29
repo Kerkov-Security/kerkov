@@ -142,8 +142,7 @@ def _run_then_close_kb(host: TuiHost, scenario: Coroutine[Any, Any, None]) -> No
     try:
         asyncio.run(scenario)
     finally:
-        if host._knowledge_base is not None:
-            host._knowledge_base.close()
+        host.close_knowledge_base()
 
 
 def _run(
@@ -169,7 +168,7 @@ def _run(
                 await pilot.pause()
                 await body(app, host, pilot)
 
-        asyncio.run(scenario())
+        _run_then_close_kb(host, scenario())
         return host
 
 
@@ -1282,6 +1281,21 @@ class McpStartupNoticeTest(unittest.TestCase):
 
 
 class SidebarSummaryTest(unittest.TestCase):
+    def test_cancelling_a_pending_sidebar_refresh_skips_the_read(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await _wait_idle(app, pilot)
+            with patch.object(host, "refresh_summary") as refresh:
+                await host.submit("hello")
+                self.assertTrue(app.workers.cancel_group(app, "summary"))
+                await pilot.pause()
+                refresh.assert_not_called()
+            with patch.object(host, "refresh_ledger") as poll:
+                app._poll_ledger()
+                self.assertTrue(app.workers.cancel_group(app, "ledger"))
+                poll.assert_not_called()
+
+        _run([LLMResponse(content="hi", model="m")], body)
+
     def test_summary_refreshes_after_a_turn(self):
         with TemporaryDirectory() as tmp, _isolated(Path(tmp), kb=True):
             host = _create_mock_host(Path(tmp), [LLMResponse(content="hi", model="m")])

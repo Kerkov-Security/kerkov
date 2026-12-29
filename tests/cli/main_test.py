@@ -138,6 +138,7 @@ class MainTest(unittest.TestCase):
         cli.run.assert_awaited_once_with()
         cli.shutdown_processes.assert_awaited_once_with()
         cli.shutdown_mcp.assert_awaited_once_with()
+        cli.close_knowledge_base.assert_called_once_with()
 
     def test_run_cli_warns_about_ignored_dotenv_settings_before_the_provider(self):
         cli = _create_mock_cli()
@@ -184,6 +185,7 @@ class MainTest(unittest.TestCase):
 
         cli.shutdown_processes.assert_awaited_once_with()
         cli.shutdown_mcp.assert_awaited_once_with()
+        cli.close_knowledge_base.assert_called_once_with()
 
     def test_run_cli_stops_processes_after_a_one_shot_message(self):
         cli = _create_mock_cli()
@@ -217,6 +219,16 @@ class MainTest(unittest.TestCase):
             asyncio.run(main._run_cli(cli))
 
         cli.shutdown_mcp.assert_awaited_once_with()
+        cli.close_knowledge_base.assert_called_once_with()
+
+    def test_run_cli_closes_the_store_even_when_mcp_shutdown_fails(self) -> None:
+        cli = _create_mock_cli()
+        cli.shutdown_mcp.side_effect = RuntimeError("shutdown failed")
+
+        with self.assertRaisesRegex(RuntimeError, "shutdown failed"):
+            asyncio.run(main._run_cli(cli))
+
+        cli.close_knowledge_base.assert_called_once_with()
 
     @patch("kerkov.cli.kerkov_cli.KerkovCLI")
     @patch("kerkov.cli.tool_setup.run_tool_setup", new_callable=AsyncMock)

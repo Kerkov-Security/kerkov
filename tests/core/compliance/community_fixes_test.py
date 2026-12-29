@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from jinja2.nativetypes import NativeEnvironment
 
 from kerkov.core.compliance.community_fixes import (
     CommunityFixStore,
@@ -92,6 +93,60 @@ def test_import_one_devsec_role_exposes_all_pinned_roles_and_checks_bundle(store
         asyncio.run(store.import_fix("ssh_hardening"))
         assert download.await_count == 2
         assert store.review("ssh_hardening")["role_tasks"] != str(role_tasks)
+
+
+def test_rhel9_stig_requires_review_of_the_check_mode_update(store):
+    url = _import_role(store, "rhel9-stig")
+    destination = store.projects_root / "reviewed"
+    role = store.resolve_role("rhel9-stig", url, destination=destination)
+    assert role["version"] == "2.9.1"
+    assert role["revision"] == "d01963d8216a156078a9dbcec7220b60d9eb955a"
+    assert "USBGuard" in role["note"]
+    verify_community_fix(destination, role)
+    previous = {
+        **role,
+        "version": "2.9.0",
+        "revision": "232e71b6bcf249c8c1151ba81ea7cce54ff43eec",
+    }
+    with pytest.raises(ValueError, match="metadata changed"):
+        verify_community_fix(destination, previous)
+
+
+def test_only_rhel9_stig_activates_the_existing_ssh_service_at_runtime(store):
+    for fix_id in ("rhel8-stig", "ubuntu24-stig", "os_hardening", "rhel9-stig"):
+        _import_role(store, fix_id)
+        reviewed = store.review(fix_id)
+        play = json.loads(reviewed["preview"])[0]
+        if fix_id != "rhel9-stig":
+            assert "module_defaults" not in play
+            continue
+        assert "firewall zone" in reviewed["note"]
+        defaults = play["module_defaults"]
+        assert set(defaults) == {"ansible.posix.firewalld"}
+        options = defaults["ansible.posix.firewalld"]
+        assert set(options) == {"immediate"}
+        immediate = NativeEnvironment().from_string(options["immediate"])
+        assert immediate.render(item="ssh") is True
+        assert immediate.render() is False
+        for item in ("ens3", "https", "2222/tcp"):
+            assert immediate.render(item=item) is False
+
+
+def test_reimport_refreshes_a_stale_generated_playbook_for_the_same_commit(store):
+    fix_id = "rhel9-stig"
+    with patch(
+        "kerkov.core.compliance.community_fixes._role_playbook", return_value="[]\n"
+    ):
+        url = _import_role(store, fix_id)
+        previous = store.review(fix_id)
+    with pytest.raises(ValueError, match="playbook changed"):
+        store.review(fix_id)
+    _import_role(store, fix_id)
+    current = store.resolve_role(fix_id, url)
+    assert current["revision"] == previous["revision"]
+    assert current["bundle_sha256"] != previous["bundle_sha256"]
+    with pytest.raises(ValueError, match="changed since preview"):
+        store.resolve_role(fix_id, url, expected_sha256=previous["bundle_sha256"])
 
 
 def test_curated_id_required_before_network_or_file_changes(tmp_path):

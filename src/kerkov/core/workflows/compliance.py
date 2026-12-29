@@ -58,9 +58,14 @@ from kerkov.core.compliance.workflows import (
 )
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.conversation_engine import ApprovalStrategy
-from kerkov.core.docker_command import SubprocessCommandRunner, docker_preflight_failure
+from kerkov.core.docker_command import (
+    SubprocessCommandRunner,
+    docker_failure_kind,
+    docker_preflight_failure,
+)
 from kerkov.core.knowledge_base.models import RESOURCE_SECTIONS
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.workflows.compliance_chat import compliance_note
 from kerkov.core.workflows.context import WorkflowContext, WorkflowRun
 from kerkov.core.workflows.output import WorkflowOutput
 from kerkov.tools.ansible_tool import AnsibleParams
@@ -191,6 +196,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         self._evidence = ReviewEvidence()
         self._dirty = False
         self._persistence_failed = False
+        self._remembered = False
         self._writer: asyncio.Task[None] | None = None
 
     @property
@@ -239,6 +245,11 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
     async def prepare(self, interrupt: InterruptHandle | None = None) -> None:
         blockers = controller_blockers(self.context.config)
         if blockers:
+            self.record["readiness_blocker"] = (
+                "controller_platform"
+                if self.context.config.execution_enabled
+                else "execution_disabled"
+            )
             raise ValueError(blockers[0])
         ledger = self.context.ledger()
         if ledger is None:
@@ -304,6 +315,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         scap_source = None
         if self.scap_preset and previous is None:
             if not ansible_binary():
+                self.record["readiness_blocker"] = "ansible"
                 raise ValueError(
                     "Install Ansible on the controller; run kerkov setup ansible for guidance"
                 )
@@ -388,13 +400,13 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         )
         if not self.request.scan.openscap:
             if not shutil.which("docker"):
+                self.record["readiness_blocker"] = "docker_cli"
                 raise ValueError(
                     "Install Docker and put its CLI on the controller PATH"
                 )
-            result = await SubprocessCommandRunner().run(
-                ["docker", "info", "--format", "{{.ServerVersion}}"], timeout_seconds=10
-            )
+            result = await SubprocessCommandRunner().docker_info()
             if not result.success:
+                self.record["readiness_blocker"] = docker_failure_kind(result)
                 raise ValueError(
                     docker_preflight_failure(result, action="assessing a host")
                 )
@@ -407,6 +419,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             )
         if self.request.scan.openscap or self.request.action != "assess":
             if not ansible_binary():
+                self.record["readiness_blocker"] = "ansible"
                 raise ValueError(
                     "Install Ansible on the controller; run kerkov setup ansible for guidance"
                 )
@@ -921,19 +934,25 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             else:
                 reason = "Plan files or asset identity changed. Review settings and preview again before making changes."
             self.blocked = True
-            self.record.update(detail=reason, stage="blocked")
+            self.record.update(
+                detail=reason, stage="blocked", block_reason="plan_changed"
+            )
             self.publish()
             await self.flush()
         if reason:
             return ToolApprovalResult(approved=False, user_message=reason)
-        self.record["detail"] = (
-            f"Waiting for {tool.name} under the current approval mode."
-        )
+        # A later evidence read still needs approval, but must not replace the
+        # execution blocker that finish() will publish and save.
+        if not self.blocked:
+            self.record["detail"] = (
+                f"Waiting for {tool.name} under the current approval mode."
+            )
         self.publish()
         await self.flush()
         if execution and self._persistence_failed:
             return ToolApprovalResult(approved=False, user_message=PERSISTENCE_FAILURE)
         result = await self.context.approval().approve(tool, params)
+        changed_detail = None
         if result.approved and execution:
             try:
                 await self._check_asset()
@@ -942,15 +961,18 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     params.get("profile") if tool.name == "compliance_scan" else None,
                 )
             except (OSError, ValueError):
+                changed_detail = "The selected asset or reviewed files changed while awaiting approval. Start a new assessment."
                 result = ToolApprovalResult(
                     approved=False,
-                    user_message="The selected asset or reviewed files changed while awaiting approval. Start a new assessment.",
+                    user_message=changed_detail,
                 )
         if not result.approved and execution:
             self.blocked = True
             self.record.update(
                 stage="blocked",
-                detail="Tool approval denied. Review evidence before starting further changes.",
+                block_reason="plan_changed" if changed_detail else "approval_denied",
+                detail=changed_detail
+                or "Tool approval denied. Review evidence before starting further changes.",
             )
         elif tool.name == "ansible" and params.get("action", "run") == "run":
             self.remediation_attempted = True
@@ -1141,6 +1163,8 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         if name == "compliance_scan":
             try:
                 data = json.loads(result.output or "{}")
+                if not isinstance(data, dict):
+                    raise ValueError("Invalid assessment report")
                 statuses = (
                     "passed",
                     "failed",
@@ -1155,6 +1179,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     and metadata.get("status") == "completed"
                     and data.get("evidence_status") == "scanned"
                     and data.get("control_count", 0) > 0
+                    and isinstance(counts, dict)
                     and all(
                         type(counts.get(key)) is int and counts[key] >= 0
                         for key in statuses
@@ -1210,20 +1235,27 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 self.failed = True
                 if metadata.get("failure_code"):
                     self.record["scan_failure"] = metadata["failure_code"]
-                self.record["detail"] = (
+                detail = (
                     result.error
-                    or "Assessment evidence could not be verified; review scanner artifacts"
+                    or "Assessment evidence could not be verified. Review scanner artifacts."
                 )
-                self._failure_detail = self.record["detail"]
+                if self.remediation_attempted:
+                    detail = f"Follow-up verification failed. {detail}"
+                    remediation = self.record["remediation"] or {}
+                    if remediation.get("success") is False:
+                        prior = remediation["error"].rstrip()
+                        separator = " " if prior.endswith((".", "!", "?")) else ". "
+                        detail = f"{prior}{separator}{detail}"
+                self.record["detail"] = self._failure_detail = detail
         elif name == "ansible":
             self.record["remediation"] = {**metadata, "success": result.success}
             if not result.success:
                 self.failed = True
                 self.record["detail"] = (
-                    result.error
-                    or "Remediation failed; verify possible partial changes"
+                    result.error or "Remediation failed. Check for partial changes."
                 )
                 self._failure_detail = self.record["detail"]
+                self.record["remediation"]["error"] = self._failure_detail
         self.publish()
 
     @property
@@ -1298,6 +1330,17 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 "verified" if after and self.request.action == "apply" else "passed",
                 "All selected baseline checks passed. This is not overall certification.",
             )
+        elif (
+            self.request.community_fix_id
+            and before
+            and before["counts"]["failed"] == 0
+            and not self.remediation_attempted
+        ):
+            status, detail = (
+                "attention",
+                "The latest assessment found no failed checks, but some results "
+                "are inconclusive. The role did not run. Review the assessment evidence.",
+            )
         elif self.request.action == "assess" or after:
             status, detail = (
                 "attention",
@@ -1308,9 +1351,39 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 "incomplete",
                 "The selected workflow did not complete. Review saved evidence.",
             )
+        if self.request.action == "apply":
+            record["remediation_attempted"] = self.remediation_attempted
+        warnings = (record["remediation"] or {}).get("role_warnings")
+        if self.request.community_fix_id and warnings:
+            count = warnings["count"]
+            label = "warning" if count == 1 else "warnings"
+            notice = f"Review {count} role {label} in the Ansible log."
+            if warnings["reboot_required"]:
+                notice += (
+                    " Applying these changes may require a reboot."
+                    if self.request.action == "preview"
+                    else " The role deferred a required reboot. Rescan after the planned reboot."
+                )
+            record["remediation"]["role_warnings"] = {**warnings, "notice": notice}
+            detail = f"{detail} {notice}"
         record.update(status=status, stage="finished", detail=detail)
         self.publish()
         await self.flush()
+        if (
+            self.context.remember is not None
+            and not self._remembered
+            and self.context_id == self.context.context_id()
+            and self.workspace == self.context.workspace()
+            and not self.context.closed()
+        ):
+            self._remembered = True
+            try:
+                self.context.remember(compliance_note(record))
+            except OSError:
+                self.output.warning(
+                    "The compliance result could not be saved to conversation history. "
+                    "Check the run record before relying on it after resume."
+                )
 
 
 def merge_history(
@@ -1350,6 +1423,14 @@ def read_evidence(workspace: Path, run_id: str, phase: str) -> str:
         raise ValueError("Evidence must belong to this engagement workspace")
     with path.open("rb") as handle:
         body = handle.read(32_001)
+        if phase == "remediation" and len(body) > 32_000:
+            # Ansible writes the failed task and final recap at the end.
+            handle.seek(-28_000, 2)
+            return (
+                body[:4_000].decode("utf-8", errors="replace")
+                + "\n[Middle omitted. Full log remains in the saved artifact.]\n"
+                + handle.read(28_000).decode("utf-8", errors="replace")
+            )
     return body[:32_000].decode("utf-8", errors="replace") + (
         "\n[Preview limited to 32,000 bytes. Full evidence remains in the saved artifact.]"
         if len(body) > 32_000

@@ -17,7 +17,11 @@ from kerkov.core.compliance.baselines import builtin_baselines
 from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore
 from kerkov.core.docker_command import CommandResult
 from kerkov.core.knowledge_base.models import LedgerEntry
-from kerkov.core.workflows.compliance import PERSISTENCE_FAILURE, ComplianceRun
+from kerkov.core.workflows.compliance import (
+    PERSISTENCE_FAILURE,
+    ComplianceRun,
+    read_evidence,
+)
 from kerkov.core.workflows.context import WorkflowContext, WorkflowObserver
 from kerkov.tools.ansible_tool import AnsibleParams
 from kerkov.tools.base_tool import ToolResult
@@ -61,6 +65,7 @@ def _create_mock_front_end(tmp_path):
         closed=False,
         sink=RecordingSink(),
         observer=_RecordingObserver(),
+        notes=[],
     )
     front.context = WorkflowContext(
         config=front.config,
@@ -71,6 +76,7 @@ def _create_mock_front_end(tmp_path):
         closed=lambda: front.closed,
         sink=front.sink,
         observer=front.observer,
+        remember=front.notes.append,
     )
     return front
 
@@ -183,8 +189,9 @@ async def test_existing_project_plan_accepts_dependencies_without_remediation(tm
 
 @pytest.mark.asyncio
 async def test_connection_failure_is_actionable_without_inventing_evidence(tmp_path):
+    front = _create_mock_front_end(tmp_path)
     run = ComplianceRun(
-        _create_mock_front_end(tmp_path).context,
+        front.context,
         _create_mock_request(tmp_path, "assess"),
     )
     await _prepare(run)
@@ -207,6 +214,10 @@ async def test_connection_failure_is_actionable_without_inventing_evidence(tmp_p
     assert saved["detail"] == "SSH was refused."
     assert saved["scan_failure"] == "ssh_refused"
     assert saved["before"] is saved["after"] is saved["remediation"] is None
+    note = front.notes[-1]
+    assert "connection from the Cinc container was refused" in note.content
+    assert saved["detail"] not in note.content
+    assert "No new verified assessment" in note.content
 
 
 @pytest.mark.asyncio
@@ -243,12 +254,54 @@ async def test_preview_apply_and_verification_are_saved_and_compared(tmp_path):
     await apply.finish(EventInterrupt())
     saved = WorkflowStore(tmp_path).load(apply.record["id"])
     assert saved["status"] == "verified"
+    assert saved["remediation_attempted"] is True
     assert all(
         c["before"] == "failed" and c["after"] == "passed"
         for c in apply.projection()["controls"]
     )
     assert front.approval_strategy.approve.await_count == 5
     assert front.sink.assistant == []
+
+
+@pytest.mark.asyncio
+async def test_failure_during_apply_preparation_is_distinct_from_an_attempt(tmp_path):
+    run = ComplianceRun(
+        _create_mock_front_end(tmp_path).context,
+        _create_mock_request(tmp_path, "apply", preview_id="a" * 32),
+    )
+    run.failed = True
+    run.record["detail"] = "Docker is unavailable."
+    await run.finish(EventInterrupt())
+    saved = WorkflowStore(tmp_path).load(run.record["id"])
+    assert saved["status"] == "failed"
+    assert saved["remediation_attempted"] is False
+
+
+def test_remediation_log_keeps_the_failure_and_recap_within_the_preview_limit(tmp_path):
+    run = ComplianceRun(
+        _create_mock_front_end(tmp_path).context,
+        _create_mock_request(tmp_path),
+    )
+    log = tmp_path / "artifacts" / "ansible.log"
+    log.parent.mkdir(exist_ok=True)
+    run.record["remediation"] = {"log_artifact": str(log)}
+    run.record["before"] = {"normalized_artifact": str(log)}
+    WorkflowStore(tmp_path).save(run.record)
+    run_id = run.record["id"]
+    log.write_bytes(b"x" * 32000)
+    assert read_evidence(tmp_path, run_id, "remediation") == "x" * 32000
+    log.write_bytes(
+        b"PLAY start"
+        + b"x" * 33000
+        + b"HIDDEN"
+        + b"x" * 33000
+        + b"\xffFAILED\nPLAY RECAP"
+    )
+    body = read_evidence(tmp_path, run_id, "remediation")
+    assert body.startswith("PLAY start") and body.endswith("FAILED\nPLAY RECAP")
+    assert "Middle omitted" in body and "HIDDEN" not in body
+    assert len(body) < 32100
+    assert "PLAY RECAP" not in read_evidence(tmp_path, run_id, "before")
 
 
 @pytest.mark.asyncio
@@ -285,6 +338,8 @@ async def test_changed_plan_files_fail_before_execution(tmp_path):
     ).approved
     assert front.approval_strategy.approve.await_count == 0
     await run.finish(EventInterrupt())
+    assert "changed" in run.record["detail"]
+    assert "plan changed" in front.notes[-1].content
 
 
 @pytest.mark.asyncio
@@ -356,6 +411,42 @@ async def test_execution_disabled_does_not_touch_docker_or_plan_files(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("retired", ["workspace", "context", "closed"])
+async def test_retired_run_does_not_write_into_another_conversation(tmp_path, retired):
+    front = _create_mock_front_end(tmp_path)
+    run = ComplianceRun(front.context, _create_mock_request(tmp_path, "assess"))
+    if retired == "workspace":
+        front.workspace_path = tmp_path / "another"
+    elif retired == "context":
+        front.context_id = "another"
+    else:
+        front.closed = True
+    await run.finish(EventInterrupt())
+    assert front.notes == []
+
+
+@pytest.mark.asyncio
+async def test_failed_reassessment_does_not_replay_previous_counts(tmp_path):
+    front = _create_mock_front_end(tmp_path)
+    request = _create_mock_request(tmp_path, "assess")
+    run = ComplianceRun(front.context, request)
+    await _prepare(run)
+    await _assess(run)
+    await run.finish(EventInterrupt())
+    assert len(front.notes) == 1 and '"control_outcomes"' in front.notes[0].content
+    request = request.model_copy(update={"assessment_of": run.record["id"]})
+    retry = ComplianceRun(front.context, request)
+    await _prepare(retry)
+    assert retry.record["before"]
+    retry.failed = True
+    retry.record["detail"] = "/private/failure.txt"
+    await retry.finish(EventInterrupt())
+    note = front.notes[-1]
+    assert '"control_outcomes"' not in note.content and "/private" not in note.content
+    assert "No new verified assessment" in note.content
+
+
+@pytest.mark.asyncio
 async def test_reassessment_uses_original_profile_and_preserves_the_prior_run(
     tmp_path, monkeypatch
 ):
@@ -397,11 +488,19 @@ async def test_approval_wait_rechecks_asset_before_execution(tmp_path):
         return ToolApprovalResult(approved=True)
 
     front.approval_strategy.approve.side_effect = approve
-    assert not (
-        await run.approve(SimpleNamespace(name="compliance_scan"), run.scan)
-    ).approved
+    decision = await run.approve(SimpleNamespace(name="compliance_scan"), run.scan)
+    assert not decision.approved
+    assert "changed while awaiting approval" in decision.user_message
+    assert run.projection()["detail"] == decision.user_message
+    assert run.pending is None
+    # A later read of the evidence must not replace the reason the run stopped.
+    assert (await run.approve(SimpleNamespace(name="recall"), {})).approved
     await run.finish(EventInterrupt())
     assert run.record["status"] == "blocked"
+    saved = WorkflowStore(tmp_path).load(run.record["id"])
+    assert saved["detail"] == decision.user_message
+    assert "plan changed" in front.notes[-1].content
+    assert "approval denied" not in front.notes[-1].content.lower()
 
 
 @pytest.mark.asyncio
@@ -640,7 +739,9 @@ async def test_operator_execution_denial_blocks_remediation(tmp_path, tool_name)
     await _prepare(run)
     if tool_name == "ansible":
         await _assess(run)
-    front.approval_strategy.approve.return_value = ToolApprovalResult(approved=False)
+    front.approval_strategy.approve.return_value = ToolApprovalResult(
+        approved=False, user_message="private reason"
+    )
     params = run.scan if tool_name == "compliance_scan" else run.remediation
     assert not (await run.approve(SimpleNamespace(name=tool_name), params)).approved
     assert run.blocked
@@ -649,6 +750,9 @@ async def test_operator_execution_denial_blocks_remediation(tmp_path, tool_name)
     ).approved
     await run.finish(EventInterrupt())
     assert run.record["status"] == "blocked"
+    assert "Tool approval denied" in run.record["detail"]
+    assert "approval denied" in front.notes[-1].content
+    assert "private reason" not in front.notes[-1].content
 
 
 @pytest.mark.asyncio
@@ -694,11 +798,32 @@ async def test_storage_failure_keeps_tool_result_and_retries_final_record(tmp_pa
         ).approved
         await run.finish(EventInterrupt())
         assert run.projection()["persistence_error"]
+        assert '"saved": false' in front.notes[0].content
+        assert run.record["id"][:12] not in front.notes[0].content
     await run.finish(EventInterrupt())
+    assert len(front.notes) == 1
     saved = run.store.load(run.record["id"])
     assert saved["before"] == run.record["before"]
     assert saved["status"] == "blocked"
     assert "persistence_error" not in saved
+
+
+@pytest.mark.asyncio
+async def test_failed_conversation_write_preserves_run_and_warns(tmp_path):
+    from dataclasses import replace
+
+    def fail(_message):
+        raise OSError("disk full")
+
+    front = _create_mock_front_end(tmp_path)
+    run = ComplianceRun(
+        replace(front.context, remember=fail), _create_mock_request(tmp_path, "assess")
+    )
+    await _prepare(run)
+    await _assess(run, "passed")
+    await run.finish(EventInterrupt())
+    assert run.store.load(run.record["id"])["status"] == "passed"
+    assert "could not be saved to conversation" in front.sink.warnings[-1]
 
 
 @pytest.mark.asyncio

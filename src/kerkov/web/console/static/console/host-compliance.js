@@ -1,5 +1,8 @@
 /* Compliance actions use the shared conversation, execution and approval loop. */
 const COMPLIANCE_SSH_FIELDS = ["user", "port", "private_key_file", "known_hosts_file"];
+const COMPLIANCE_EXPORT_MAX_BYTES = 16 * 1024 * 1024;
+// The server slices every 64 Ki code points. ASCII produces the most parts.
+const COMPLIANCE_EXPORT_MAX_PARTS = COMPLIANCE_EXPORT_MAX_BYTES / (64 * 1024);
 class HostCompliance {
   constructor(inventory) {
     this.inventory = inventory;
@@ -15,6 +18,8 @@ class HostCompliance {
     this.workflowId = null;
     this.workflowError = null;
     this.readiness = { blockers: [], mode_notice: null };
+    this.dockerRequest = null;
+    this.dockerFeedback = null;
     this.accessRequest = null;
     this.accessRefreshAgain = false;
     this.accessTimer = null;
@@ -35,6 +40,8 @@ class HostCompliance {
     this.ansibleCheckError = "";
     this.historyContext = null;
     this.controlRequest = null;
+    this.evidenceRequest = null;
+    this.evidenceTimer = null;
     this.exportRequest = null;
     this.exportTimer = null;
     this.controlTimer = null;
@@ -56,6 +63,14 @@ class HostCompliance {
     });
     this.el("compliance-profile-search").addEventListener("input", () => this.filterProfiles());
     this.el("compliance-profile-source").addEventListener("change", () => this.filterProfiles());
+    this.el("compliance-profile-settings").addEventListener("click", event => {
+      if (!event.target.closest(".compliance-baseline, #compliance-auto")) return;
+      const heading = this.el("compliance-launch-heading");
+      heading.focus({ preventScroll: true });
+      // On narrow screens the ready profile can add a row below the fold.
+      const block = window.matchMedia("(max-width: 560px)").matches ? "center" : "nearest";
+      heading.closest(".compliance-launch").scrollIntoView({ block });
+    });
     this.el("compliance-profile-clear").addEventListener("click", () => {
       this.el("compliance-profile-search").value = "";
       this.el("compliance-profile-source").value = "all";
@@ -70,14 +85,17 @@ class HostCompliance {
       field.focus();
     });
     this.el("compliance-controls-clear").addEventListener("click", () => {
-      this.el("compliance-control-search").value = "";
-      this.el("compliance-control-filter").value = "all";
-      this.el("compliance-control-impact").value = "all";
-      this.renderControlRows();
+      this.filterByOutcome("all");
       this.el("compliance-control-search").focus();
+    });
+    this.el("compliance-new-failures").addEventListener("click", () => {
+      this.filterByOutcome("new_failure");
+      this.el("compliance-control-filter").focus();
+      if (window.matchMedia("(max-width: 760px)").matches) this.el("compliance-run-review").scrollIntoView({ block: "start" });
     });
     this.el("compliance-setup").addEventListener("toggle", () => {
       const setup = this.el("compliance-setup");
+      this.text("compliance-setup-label", setup.open ? "Close setup" : "Edit setup");
       if (setup.open && this.savedRun && !this.workflowId && setup.dataset.record !== this.savedRun.id) {
         setup.dataset.record = this.savedRun.id;
         this.restoreSettings(this.savedRun);
@@ -106,8 +124,19 @@ class HostCompliance {
     });
     for (const format of ["html", "json"]) this.el(`compliance-export-${format}`).addEventListener("click", () => this.exportReport(format));
     this.el("compliance-history-refresh").addEventListener("click", () => this.refreshHistory());
-    this.el("compliance-reassess").addEventListener("click", () => this.restoreSettings(this.savedRun, true));
+    this.el("compliance-reassess").addEventListener("click", () => {
+      if (this.canRestartAssessment(this.savedRun)) {
+        this.restartAssessment(this.savedRun, this.el("compliance-status"));
+      } else this.restoreSettings(this.savedRun, true);
+    });
     this.el("compliance-result-preview").addEventListener("click", () => this.reviewFixes(this.savedRun));
+    this.el("compliance-ask").addEventListener("click", () => {
+      const question = this.savedRun?.assessment_question;
+      if (!this.inventory.canWrite() || !question || this.el("compliance-ask").hidden) return;
+      const error = this.inventory.draftAssessmentQuestion(question);
+      if (error) this.text("compliance-status", error);
+      else this.inventory.showView("conversation", false);
+    });
     this.el("compliance-review-apply").addEventListener("click", () => this.reviewPreview(this.savedRun));
     this.form.addEventListener("submit", event => event.preventDefault());
     this.el("compliance-scap-inspect").addEventListener("click", () => this.inspectDatastream());
@@ -176,6 +205,7 @@ class HostCompliance {
     this.fixes = new ComplianceFixLibrary(this);
     this.el("compliance-auto").addEventListener("click", () => this.selectLocalChoice("auto"));
     this.projects = new ComplianceProjects(this);
+    this.guide = new AssessmentGuide(this);
     this.renderBaselines();
     this.renderSelection();
   }
@@ -200,6 +230,8 @@ class HostCompliance {
   }
 
   reset() {
+    this.guide.dismiss("Engagement changed.");
+    this.clearDockerCheck();
     if (this.run && this.run.action !== "assess") this.finishWorkflowCard(this.run.card, "Engagement changed.");
     this.finishAssessmentCard("Assessment setup ended when the engagement changed.");
     this.previewCards.clear();
@@ -338,6 +370,7 @@ class HostCompliance {
       this.renderHosts();
       this.renderSelection();
     }
+    this.guide.inventoryReady();
   }
 
   hosts() {
@@ -456,6 +489,11 @@ class HostCompliance {
       : missingAccess && !this.accessDirty ? `${action} looks up SSH access recorded in this engagement.`
       : missing.length ? "Review the missing details in Customize."
       : this.baselineId === "auto" ? "Check the Linux release over SSH to get a recommendation before scanning."
+      : this.fixes.scanOption?.input.checked ? "If checks fail, preview the whole role. Apply after a successful preview, then verify."
+      : this.fixes.scanOption ? "Scan only. Review any failed checks before choosing fixes."
+      : this.baselineId === "remote" && this.fixes.roleFor(this.projects.ready?.url) &&
+        this.field("user").value.trim() !== "root" && !this.field("sudo").checked
+        ? "Scan only. Automatic fixes require root access or noninteractive sudo."
       : "Ready to assess. Access is checked when the workflow runs.");
     const button = this.el("compliance-complete-settings");
     button.hidden = !this.host() || remotePending || !missing.length;
@@ -591,7 +629,6 @@ class HostCompliance {
   }
 
   renderSelection() {
-    const host = this.host();
     const baseline = this.baseline();
     const remote = this.baselineId === "remote";
     const openscap = this.isOpenScap();
@@ -613,10 +650,9 @@ class HostCompliance {
     this.text("compliance-action-help", openscap || custom || auto ? "" : remote ? "Scanning alone does not apply fixes. Matching community roles require root or noninteractive sudo. Tool approvals still apply." : "Applies the selected baseline, then checks it again. Missing Python 3 is installed only when you enable the option above. Tool calls use your current approval mode. Preview does not install Python; other Ansible tasks can still make changes in check mode.");
     for (const field of this.el("compliance-custom").querySelectorAll(".compliance-custom-fix")) field.hidden = remote;
     if (remote) this.field("profile").value = this.projects.ready?.profile || "";
-    const profileLabel = custom?.name || (auto ? "Auto assessment" : preset?.name) || (openscap ? "SCAP datastream" : remote ? this.projects.selectedName() : "Existing InSpec project");
+    const profileLabel = custom?.name || (auto ? "Profile recommendation" : preset?.name) || (openscap ? "SCAP datastream" : remote ? this.projects.selectedName() : "Existing InSpec project");
     this.text("compliance-profile-name", baseline?.name || profileLabel);
     this.text("compliance-launch-heading", `Assessment · ${baseline?.name || profileLabel}`);
-    this.text("compliance-selection", host ? host.entry.name || host.entry.value : "No host selected");
     this.text("compliance-changes", custom || auto || remote ? "" : baseline?.changes || (openscap ? "Stage the selected datastream and assess with OpenSCAP." : "Assess an existing profile project. Configure an Ansible playbook only when requesting remediation."));
     this.text("compliance-coverage", baseline ? `${baseline.platform} · Built-in baseline v${baseline.version} · Covers these specific checks, not full CIS or PCI certification.` : "Your profile defines its coverage and supported operating systems.");
     this.updateSetupSummary(this.el("compliance-setup").open ? null : this.savedRun);
@@ -643,13 +679,19 @@ class HostCompliance {
     const scan = record?.request.scan;
     const address = scan?.host || host?.entry.value;
     const profile = record ? this.profileLabel(record) : this.baseline()?.name || this.scapPreset()?.name || this.customProfile()?.name ||
-      (this.baselineId === "auto" ? "Auto assessment" : this.projects.ready?.name) || (this.isOpenScap() ? "SCAP datastream" : "Existing InSpec project");
+      (this.baselineId === "auto" ? "Profile recommendation" : this.projects.ready?.name) || (this.isOpenScap() ? "SCAP datastream" : "Existing InSpec project");
     this.text("compliance-setup-summary", host?.entry.name || address || "Choose a host and profile");
     this.text("compliance-setup-profile", address ? `${scan ? this.sshEndpoint(scan) : address} · ${profile}` : "");
   }
 
   connectionSummary() {
     const ready = ["user", "private_key_file", "known_hosts_file"].every(name => this.field(name).value.trim());
+    const host = this.host()?.entry;
+    const endpoint = host && this.hasSshAccess()
+      ? `${this.field("user").value.trim()}@${this.sshEndpoint({ host: host.value, port: this.field("port").value })}`
+      : host?.value;
+    this.text("compliance-selection", host
+      ? [host.name !== host.value && host.name, endpoint].filter(Boolean).join(" · ") : "No host selected");
     this.text("compliance-connection-summary", ready ? (this.accessSource ? "Access from engagement" : "Connection details entered") : "Set up access");
     this.updateSettingsStatus();
     this.updateFixActions();
@@ -714,6 +756,7 @@ class HostCompliance {
 
   setState() {
     const writable = this.inventory.canWrite();
+    this.el("compliance-setup-toggle").hidden = this.el("compliance-setup").open && !this.savedRun;
     for (const control of this.form.elements) {
       const needsHost = control.name || (control.dataset.complianceAction && control.dataset.complianceAction !== "assess");
       control.disabled = !writable || (!!needsHost && !this.host());
@@ -750,15 +793,20 @@ class HostCompliance {
     this.el("compliance-access-find").disabled = !writable || !this.host() || !!this.pendingAssessment;
     this.el("compliance-access-refresh").disabled = !writable || !this.host() || !!this.accessRequest;
     this.el("compliance-review-apply").disabled = !writable;
+    this.el("compliance-ask").disabled = !writable;
     this.el("compliance-reassess").hidden = this.el("compliance-setup").open;
-    this.el("compliance-reassess").disabled = !writable || !this.savedRun || this.savedRun.status === "running" || !this.savedRun.plan?.profile;
+    this.el("compliance-reassess").disabled = !writable || !!this.readiness.blockers.length ||
+      !this.savedRun || this.savedRun.status === "running" || !!this.savedRun.persistence_error || !this.savedRun.plan?.profile;
     this.el("compliance-history-refresh").disabled = !this.inventory.connected;
-    for (const button of this.el("compliance-evidence-actions").querySelectorAll("button")) button.disabled = !this.inventory.connected;
+    for (const id of ["compliance-evidence-actions", "compliance-outcome-notice"]) {
+      for (const button of this.el(id).querySelectorAll("button")) button.disabled = !this.inventory.connected;
+    }
     for (const button of this.el("compliance-controls").querySelectorAll("button")) button.disabled = !this.inventory.connected;
     for (const format of ["html", "json"]) this.el(`compliance-export-${format}`).disabled = !this.inventory.connected || !this.savedRun || this.savedRun.status === "running" || !!this.exportRequest || !!this.controlsRequest;
     for (const button of document.querySelectorAll("#message-stream [data-compliance-write]")) {
       button.disabled = !writable || !!this.readiness.blockers.length;
     }
+    this.syncDockerChecks();
     this.updateSettingsStatus();
     this.updateFixActions();
   }
@@ -890,7 +938,7 @@ class HostCompliance {
     return this.accessCandidates.length > 1 || this.accessTruncated;
   }
 
-  newWorkflowCard(action) {
+  newWorkflowCard(action, focus = true) {
     const titles = { assess: "Compliance assessment", preview: "Compliance preview", apply: "Compliance remediation", review: "Compliance fix review" };
     const status = this.node("p", "", action === "assess" ? "Preparing the assessment…" : "Checking workflow prerequisites…");
     status.setAttribute("role", "status");
@@ -903,11 +951,12 @@ class HostCompliance {
     this.inventory.showView("conversation", false);
     const { article, moveToLatest } = this.inventory.appendComplianceCard(titles[action], body);
     article.tabIndex = -1;
-    article.focus();
+    if (focus) article.focus();
     return { article, moveToLatest, target, status, summary, controls, action, context: this.inventory.contextId };
   }
 
   assessmentConversation() {
+    this.guide.dismiss();
     this.assessmentCard ||= this.newWorkflowCard("assess");
     this.inventory.showView("conversation", false);
     return this.assessmentCard;
@@ -995,6 +1044,25 @@ class HostCompliance {
     card.target.hidden = false;
   }
 
+  startElapsedTime(card) {
+    const started = performance.now();
+    const timer = this.node("span", "compliance-caption", "");
+    timer.setAttribute("role", "timer");
+    timer.setAttribute("aria-live", "off");
+    timer.title = "Elapsed time includes waits for approval.";
+    card.target.append(timer);
+    const interval = setInterval(() => {
+      if (!card.article.isConnected) return clearInterval(interval);
+      const seconds = Math.floor((performance.now() - started) / 1000);
+      const minutes = Math.floor(seconds / 60);
+      timer.textContent = ` · Elapsed ${minutes ? minutes + "m " : ""}${seconds % 60}s`;
+    }, 1000);
+    card.stopTimer = () => {
+      clearInterval(interval);
+      timer.remove();
+    };
+  }
+
   cardButton(card, label, action, write = false) {
     const button = this.node("button", "inventory-button", label);
     button.type = "button";
@@ -1008,15 +1076,128 @@ class HostCompliance {
     return button;
   }
 
+  canRepeatAssessment(record) {
+    return record?.request.action === "assess" && !record.persistence_error && !!record.plan?.profile &&
+      ["passed", "attention", "failed", "blocked", "interrupted", "incomplete"].includes(record.status);
+  }
+
+  canRestartAssessment(record) {
+    return this.canRepeatAssessment(record) && !["passed", "attention"].includes(record.status);
+  }
+
+  offerDockerCheck(record, status, restart) {
+    if (restart.hasAttribute("data-docker-restart")) {
+      delete restart.dataset.dockerRestart;
+      restart.classList.remove("inventory-primary");
+    }
+    if (!this.canRestartAssessment(record) || record.request.scan.openscap || record.status !== "failed") return;
+    const guidance = {
+      docker_daemon: "Start Docker Desktop or the Docker service. In WSL, check that Docker Desktop integration is enabled for this distribution.",
+      docker_timeout: "Docker took too long to respond. Wait for Docker to finish starting.",
+      docker_permission: "The controller user cannot access Docker. Check Docker permissions in the terminal running Kerkov.",
+      docker_cli: "The controller could not run Docker. Check that the Docker CLI is installed and on PATH.",
+    }[record.readiness_blocker];
+    if (typeof guidance !== "string") return;
+    const context = this.inventory.contextId;
+    const advice = this.node("span", "", guidance);
+    advice.dataset.dockerAdvice = record.id;
+    restart.dataset.dockerRestart = record.id;
+    const button = this.node("button", "inventory-button", "Check Docker");
+    button.type = "button";
+    button.dataset.dockerCheck = record.id;
+    button.title = "Check Docker on the controller without connecting to the host.";
+    button.addEventListener("click", () => {
+      if (context === this.inventory.contextId) this.checkDocker(record.id);
+    });
+    const feedback = this.node("span", "", "");
+    feedback.dataset.dockerResult = record.id;
+    feedback.setAttribute("role", "status");
+    status.replaceChildren("Assessment stopped before SSH. ", advice, feedback, button);
+    this.syncDockerChecks();
+  }
+
+  clearDockerCheck() {
+    clearTimeout(this.dockerRequest?.timer);
+    this.dockerRequest = this.dockerFeedback = null;
+    this.syncDockerChecks();
+  }
+
+  syncDockerChecks() {
+    const blocked = !!this.dockerRequest || !this.inventory.canWrite() || !!this.readiness.blockers.length;
+    const ready = this.dockerFeedback?.ready ? this.dockerFeedback.run : null;
+    for (const advice of document.querySelectorAll("[data-docker-advice]")) {
+      advice.hidden = advice.dataset.dockerAdvice === ready;
+    }
+    for (const button of document.querySelectorAll("[data-docker-check]")) {
+      button.disabled = blocked;
+      button.classList.toggle("inventory-primary", button.dataset.dockerCheck !== ready);
+      const label = button.dataset.dockerCheck === ready ? "Check Docker again" : "Check Docker";
+      if (button.textContent !== label) button.textContent = label;
+    }
+    for (const button of document.querySelectorAll("[data-docker-restart]")) {
+      button.classList.toggle("inventory-primary", button.dataset.dockerRestart === ready);
+    }
+    for (const result of document.querySelectorAll("[data-docker-result]")) {
+      let text = this.dockerFeedback?.run === result.dataset.dockerResult ? this.dockerFeedback.text : "";
+      if (result.dataset.dockerResult === ready && result.closest("#compliance-outcome-notice") && this.el("compliance-setup").open) {
+        text = "Docker is ready. Close setup to restart with the saved settings.";
+      }
+      if (result.textContent !== text) result.textContent = text;
+    }
+  }
+
+  checkDocker(run) {
+    if (this.dockerRequest || !this.inventory.canWrite() || this.readiness.blockers.length) return;
+    const id = this.inventory.requestId();
+    const sent = this.inventory.send({
+      type: "compliance.docker.check", context_id: this.inventory.contextId, request_id: id, run_id: run,
+    });
+    if (sent) {
+      const timer = setTimeout(() => this.finishDockerCheck("Check timed out. Try again."), 15000);
+      this.dockerRequest = { id, run, timer };
+    }
+    this.dockerFeedback = { run, text: sent ? "Checking Docker…" : "Connection lost. Reconnect and try again." };
+    this.syncDockerChecks();
+  }
+
+  finishDockerCheck(text, ready = false) {
+    if (!this.dockerRequest) return;
+    clearTimeout(this.dockerRequest.timer);
+    this.dockerFeedback = { run: this.dockerRequest.run, text, ready };
+    this.dockerRequest = null;
+    this.syncDockerChecks();
+  }
+
+  restartAssessment(record, status, card = null) {
+    if (!this.canRepeatAssessment(record) || !this.inventory.canWrite() || this.readiness.blockers.length) return;
+    if (this.assessmentCard || this.pendingAssessment || this.workflowId) {
+      status.textContent = "Finish or cancel the current assessment setup before restarting.";
+      return;
+    }
+    if (!this.savedAssetMatches(record)) {
+      status.textContent = "The saved host is unavailable. Refresh inventory before restarting.";
+      return;
+    }
+    // Reuse the saved snapshot independently of form edits and Automatic fixes.
+    this.assessmentCard = card;
+    const { resource_id, baseline_id, custom_profile, scap_preset_id, scan } = record.request;
+    this.launch({
+      action: "assess", assessment_of: record.id, resource_id, baseline_id, custom_profile,
+      scap_preset_id, scan, remediation: null, bootstrap_python: false,
+    }, this.profileLabel(record));
+  }
+
   finishWorkflowCard(card, detail, record = null) {
     if (!card) return;
+    card.stopTimer?.();
     card.status.textContent = detail;
     card.controls.replaceChildren();
     if (!record) {
       card.moveToLatest();
       return;
     }
-    if (card.action !== "assess") this.renderRemediationSummary(card, record);
+    if (card.action === "assess") this.renderAssessmentCounts(card, record);
+    else this.renderRemediationSummary(card, record);
     if (card.action === "assess" && record.status === "failed" &&
         typeof record.scan_failure === "string" &&
         (record.scan_failure.startsWith("ssh") || record.scan_failure === "sudo")) {
@@ -1034,6 +1215,14 @@ class HostCompliance {
       }, true);
       edit.classList.add("inventory-primary");
       card.controls.append(edit);
+    }
+    if (card.action === "assess" && this.canRestartAssessment(record)) {
+      card.article.dataset.retryAssessment = record.id;
+      const restart = this.cardButton(card, "Restart assessment", () => this.restartAssessment(record, card.status), true);
+      if (!card.controls.childElementCount) restart.classList.add("inventory-primary");
+      restart.title = "Scan the same host and saved profile again without applying fixes.";
+      card.controls.append(restart);
+      this.offerDockerCheck(record, card.status, restart);
     }
     const role = card.action === "assess" && this.fixes.assessmentRole(record);
     if (role) {
@@ -1056,7 +1245,7 @@ class HostCompliance {
       const fixes = record.plan?.scap_fixes;
       let apply = null;
       if (record.request.community_fix_id && !this.fixes.validRolePreview(record)) {
-        card.status.textContent = "The saved role or check-mode result could not be verified. Preview the whole role again before applying.";
+        this.setPreviewStatus(card, record, "The saved role or check-mode result could not be verified. Preview the whole role again before applying.");
       } else if (!fixes || record.request.scap_rule_ids?.length) {
         const action = record.request.community_fix_id ? "Apply whole role & verify" : "Apply fixes";
         apply = this.cardButton(card, action, () => this.applyPreview(card, record), true);
@@ -1069,12 +1258,49 @@ class HostCompliance {
       }
       if (fixes?.available.length) this.renderScapFixPicker(card, record, apply);
     }
+    if (card.action === "apply" && record.status === "failed" && !record.persistence_error &&
+        record.remediation_attempted === false && !record.remediation && !record.after &&
+        record.request.community_fix_id && this.run?.request.preview_id === record.request.preview_id) {
+      const preview = this.previewCards.get(record.request.preview_id);
+      const saved = this.records.get(record.request.preview_id);
+      if (preview?.article.isConnected && preview.apply && saved && this.fixes.validRolePreview(saved) &&
+          saved.request.community_fix_id === record.request.community_fix_id &&
+          saved.request.resource_id === record.request.resource_id && this.savedAssetMatches(saved)) {
+        preview.controls.prepend(preview.apply);
+        this.setPreviewStatus(preview, saved, "Apply stopped before Ansible ran. Review this preview before trying again.");
+        card.controls.append(this.cardButton(card, "Review preview again", () => this.reviewPreview(saved)));
+      }
+    }
+    const hasLog = this.offerAnsibleLog(record);
     const link = { assess: "View assessment results", preview: "View preview evidence", apply: "View remediation results" }[card.action];
-    card.controls.append(this.cardButton(card, link, () => {
+    const openResult = (showLog = false) => {
       this.openSavedRun(this.records.get(record.id) || record);
       this.inventory.showView("compliance");
-    }));
+      if (showLog) this.openEvidence(record, "remediation");
+    };
+    if (!hasLog || record.remediation.success !== false) card.controls.append(this.cardButton(card, link, () => openResult()));
+    if (hasLog) {
+      card.controls.append(this.cardButton(card, "View Ansible log", () => openResult(true)));
+    }
     card.moveToLatest();
+  }
+
+  offerAnsibleLog(record) {
+    const recap = record?.remediation;
+    return !!recap?.log_artifact && (recap.success === false || !!recap.role_warnings);
+  }
+
+  renderAssessmentCounts(card, record) {
+    const counts = record[this.assessmentPhase(record)]?.counts;
+    if (!counts || !["passed", "attention"].includes(record.status)) return;
+    const row = this.node("div", "compliance-chat-counts", "");
+    for (const [key, label] of [["failed", "failed"], ["error", "errored"], ["passed", "passed"],
+      ["skipped", "skipped"], ["waived", "waived"], ["no_tests", "without tests"]]) {
+      if (!Number.isInteger(counts[key]) || counts[key] <= 0) continue;
+      const style = ["failed", "error"].includes(key) ? "needs-attention" : "";
+      row.append(this.node("span", style, `${counts[key]} ${label}`));
+    }
+    if (row.childElementCount) card.summary.append(row);
   }
 
   renderRemediationSummary(card, record) {
@@ -1082,8 +1308,11 @@ class HostCompliance {
     const recap = record.remediation;
     card.summary.replaceChildren();
     const role = record.plan?.community_fix;
-    if (role && record.status === "passed" && !recap) {
-      card.summary.append(this.node("p", "", "The latest assessment passed. The role did not run."));
+    if (role && this.fixes.roleSkipped(record)) {
+      if (record.status === "passed") {
+        card.summary.append(this.node("p", "", "The latest assessment passed. The role did not run."));
+      }
+      this.renderAssessmentCounts(card, record);
       return;
     }
     if (role) card.summary.append(this.fixes.roleNotice(role));
@@ -1091,19 +1320,37 @@ class HostCompliance {
       this.renderScapFixSummary(card, record);
       return;
     }
+    const failed = recap?.success === false;
+    if (failed) {
+      card.summary.append(this.node("p", "", preview
+        ? "Preview incomplete. Change estimates are partial. Check mode can still make changes."
+        : "Ansible stopped with an error. Some changes may have taken effect."));
+      for (const { kind, task } of recap.failed_tasks || []) {
+        const label = kind === "unreachable" ? "Host unreachable during" : "Failed task";
+        card.summary.append(this.node("p", "", `${label} · ${task === "[no_log]" ? "Task name hidden by the playbook" : task}`));
+      }
+    }
     if (Number.isInteger(recap?.totals?.changed)) {
       const count = recap.totals.changed;
       const changes = `${count || "no"} task ${count === 1 ? "change" : "changes"}`;
-      const summary = preview ? `Ansible check mode predicts ${changes}.` : `Ansible reported ${changes}.`;
+      const summary = preview && failed ? `Check mode predicted ${changes} before stopping.`
+        : preview ? `Ansible check mode predicts ${changes}.` : `Ansible reported ${changes}.`;
       card.summary.append(this.node("p", "", summary));
     }
     if (recap?.changed_tasks?.length) {
       const tasks = this.node("ul", "", "");
       for (const { task } of recap.changed_tasks) tasks.append(this.node("li", "", task === "[no_log]" ? "Task name hidden by the playbook" : task));
-      card.summary.append(tasks);
-      if (recap.changed_tasks_truncated) card.summary.append(this.node("p", "", "More changes are recorded in the Ansible evidence."));
+      let container = card.summary;
+      if (recap.changed_tasks.length > 3) {
+        container = this.node("details", "", "");
+        const label = recap.changed_tasks_truncated ? "Task examples" : "Task details";
+        container.append(this.node("summary", "", `${label} (${recap.changed_tasks.length})`));
+        card.summary.append(container);
+      }
+      container.append(tasks);
+      if (recap.changed_tasks_truncated) container.append(this.node("p", "", "More changes are recorded in the Ansible evidence."));
     }
-    if (preview && recap) {
+    if (preview && recap && !failed) {
       const mapping = record.plan?.baseline?.remediation || {};
       const fixes = (record.controls || [])
         .filter(control => control.before === "failed" && Object.hasOwn(mapping, control.control_id))
@@ -1120,8 +1367,19 @@ class HostCompliance {
     if (!preview && recap) {
       const counts = record.after?.counts;
       card.summary.append(this.node("p", "", counts
-        ? `Follow-up assessment found ${counts.passed} passed, ${counts.failed} failed, and ${counts.error} errored checks.`
-        : "Follow-up verification is unavailable. Check the saved evidence before retrying."));
+        ? `Follow-up assessment found ${counts.passed} passed, ${counts.failed} failed, and ${counts.error} ${counts.error === 1 ? "error" : "errors"}.`
+        : "Follow-up verification is unavailable. Reassess the host before retrying."));
+      if (counts) {
+        const before = record.before?.counts?.failed;
+        if (Number.isInteger(before) && Number.isInteger(counts.failed)) {
+          card.summary.append(this.node("p", "", `Failed checks · ${before} before, ${counts.failed} after.`));
+        }
+        const other = [["skipped", "skipped"], ["waived", "waived"], ["no_tests", "without tests"]]
+          .filter(([key]) => counts[key]).map(([key, label]) => `${counts[key]} ${label}`);
+        if (other.length) card.summary.append(this.node("p", "", `Other results · ${other.join(" · ")}`));
+      }
+    } else if (!preview && record.remediation_attempted === false && record.status === "failed") {
+      card.summary.append(this.node("p", "", "Apply stopped before Ansible ran."));
     }
   }
 
@@ -1227,12 +1485,17 @@ class HostCompliance {
     this.finishWorkflowCard(card, record.detail, record);
   }
 
+  setPreviewStatus(card, record, message) {
+    const notice = record.remediation?.role_warnings?.notice;
+    card.status.textContent = notice ? `${message} ${notice}` : message;
+  }
+
   applyPreview(card, record) {
     const { request } = record;
     if (record.status !== "previewed" || this.readiness.blockers.length ||
         (request.community_fix_id && !this.fixes.validRolePreview(record))) return;
     if (!this.savedAssetMatches(record)) {
-      card.status.textContent = "The saved host is unavailable. Refresh inventory and review the preview again.";
+      this.setPreviewStatus(card, record, "The saved host is unavailable. Refresh inventory and review the preview again.");
       return;
     }
     const started = this.launch({
@@ -1241,7 +1504,7 @@ class HostCompliance {
     }, this.profileLabel(record));
     if (started && request.community_fix_id) {
       card.apply?.remove();
-      card.status.textContent = "Apply requested. Review the remediation result before making further changes.";
+      this.setPreviewStatus(card, record, "Apply requested. Review the remediation result before making further changes.");
     }
   }
 
@@ -1449,7 +1712,7 @@ class HostCompliance {
   startRecommendation(resourceId, scan) {
     const card = this.assessmentConversation();
     card.controls.replaceChildren();
-    this.setCardTarget(card, scan, "Auto assessment");
+    this.setCardTarget(card, scan, "Profile recommendation");
     const goal = this.el("compliance-auto-goal").value;
     const request = { action: "recommend", goal, resource_id: resourceId, scan };
     this.workflowError = null;
@@ -1473,7 +1736,7 @@ class HostCompliance {
     const detail = payload.stopped ? "Host detection stopped." : type === "user.message.rejected"
       ? payload.detail : this.workflowError;
     card.status.textContent = detail || (candidate ? `Recommended profile · ${candidate.name}`
-      : "No profile recommendation was received. Choose a profile manually or retry Auto assessment.");
+      : "No profile recommendation was received. Choose a profile manually or request another recommendation.");
     this.text("compliance-status", card.status.textContent);
     this.updateSettingsStatus();
     if (!candidate || detail) return;
@@ -1488,13 +1751,13 @@ class HostCompliance {
     let auto;
     if (role) {
       const notice = this.fixes.roleNotice(role);
-      auto = this.fixes.autoOption(notice, "Auto-fix failed checks after the scan. Preview the whole role, apply it if preview succeeds, then verify.");
+      auto = this.fixes.autoOption(notice, "Automatic fixes. If checks fail, preview the whole role. Apply after a successful preview, then verify.");
       card.summary.append(notice);
     }
     const action = candidate.openscap ? "Scan with recommended profile" : "Review recommended profile";
     const scanButton = this.cardButton(card, action, () => {
       if (!sameEndpoint() || this.baselineId !== "auto" || this.assessmentCard) {
-        card.status.textContent = "The selected SSH endpoint changed. Run Auto assessment for the current host.";
+        card.status.textContent = "The selected SSH endpoint changed. Request a new recommendation for the current host.";
         card.controls.replaceChildren();
         return;
       }
@@ -1521,6 +1784,10 @@ class HostCompliance {
     card.moveToLatest();
   }
 
+  hasContinuation() {
+    return Boolean(this.run?.autoRole || this.projects.autoScan || this.fixes.pending?.destination?.startPreview);
+  }
+
   launch(request, label, autoRole = null) {
     const { action, scan } = request;
     const assessment = action === "assess";
@@ -1540,6 +1807,7 @@ class HostCompliance {
       this.text("compliance-status", detail);
       return;
     }
+    this.clearDockerCheck();
     this.savedRun = null;
     this.defaultFilterRunId = null;
     this.assessmentOf = null;
@@ -1547,12 +1815,13 @@ class HostCompliance {
     this.workflowId = messageId;
     this.workflowError = null;
     this.run = { messageId, action, card, record: null, request, autoRole };
+    this.startElapsedTime(card);
     this.result("Workflow started", `${this.sshEndpoint(scan)} · ${label}. Follow progress and approvals in Conversation.`);
     this.el("compliance-workflow-output").textContent = "";
     const status = { assess: "Starting assessment…", preview: "Starting preview…", apply: "Starting remediation…" };
     this.text("compliance-status", status[action]);
     if (autoRole) {
-      card.status.textContent += action === "assess" ? " Automatic fixes enabled for failed checks." : " A successful preview will continue to apply and verify.";
+      card.status.textContent += action === "assess" ? " Automatic fixes enabled. Failed checks will trigger a whole-role preview." : " A successful preview will continue to apply and verify.";
     }
     return true;
   }
@@ -1568,6 +1837,18 @@ class HostCompliance {
     this.text("compliance-review-apply", saved ? "Open saved preview" : "Open preview");
     this.text("compliance-result-title", title);
     this.text("compliance-result-detail", detail);
+    this.el("compliance-ask").hidden = !saved || !record.assessment_question;
+    const notice = this.el("compliance-outcome-notice");
+    notice.textContent = record?.detail || "";
+    this.offerDockerCheck(record, notice, this.el("compliance-reassess"));
+    notice.hidden = !record || (!record.remediation?.role_warnings && ["attention", "passed", "verified"].includes(record.status));
+    if (this.offerAnsibleLog(record) && record.status !== "running") {
+      const log = this.node("button", "inventory-link", "View Ansible log");
+      log.type = "button";
+      log.addEventListener("click", () => this.openEvidence(record, "remediation"));
+      notice.hidden = false;
+      notice.append(" ", log);
+    }
   }
 
   handleWorkflowEvent(type, payload, conversation = false) {
@@ -1602,6 +1883,16 @@ class HostCompliance {
   }
 
   handleEvent(type, payload) {
+    if (type === "compliance.docker.check") {
+      if (this.dockerRequest && payload.context_id === this.inventory.contextId &&
+          payload.request_id === this.dockerRequest.id && payload.run_id === this.dockerRequest.run) {
+        const ready = payload.docker_available === true;
+        this.finishDockerCheck(ready
+          ? "Docker is ready. Choose Restart assessment to try again."
+          : payload.detail || "Docker is unavailable. Check the controller and try again.", ready);
+      }
+      return;
+    }
     if (["mode.changed", "approval.cancelled", "error", "provider.error"].includes(type) ||
         (type === "approval.resolved" && payload.decision === "deny") ||
         (type === "tool.result" && payload.success === false) ||
@@ -1645,7 +1936,7 @@ class HostCompliance {
       this.setState();
       return;
     }
-    if (type === "compliance.control" || type === "compliance.export") {
+    if (type === "compliance.control" || type === "compliance.export" || type === "compliance.export.chunk") {
       if (payload.context_id !== this.inventory.contextId || payload.run_id !== this.savedRun?.id) return;
       if (type === "compliance.control" && payload.request_id === this.controlRequest) {
         this.controlRequest = null;
@@ -1653,20 +1944,7 @@ class HostCompliance {
         if (payload.control) this.showControlDetail(payload.control);
         else this.text("compliance-control-status", payload.detail || "Control evidence is unavailable.");
       }
-      if (type === "compliance.export" && payload.request_id === this.exportRequest) {
-        this.exportRequest = null;
-        clearTimeout(this.exportTimer);
-        this.text("compliance-export-status", payload.detail || "Report downloaded. Assertion messages may contain sensitive target configuration.");
-        if (typeof payload.body === "string" && ["text/html", "application/json"].includes(payload.mime)) {
-          const url = URL.createObjectURL(new Blob([payload.body], { type: `${payload.mime};charset=utf-8` }));
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = payload.filename;
-          link.click();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-        }
-        this.setState();
-      }
+      if (type !== "compliance.control") this.receiveExport(type, payload);
       return;
     }
     if (["session.ready", "mode.changed", "engagement.resumed"].includes(type) && payload.compliance) {
@@ -1682,6 +1960,7 @@ class HostCompliance {
       const records = type === "compliance.snapshot" ? payload.runs : [payload.run];
       if (type === "compliance.snapshot") this.records.clear();
       for (const record of records || []) this.records.set(record.id, record);
+      if (type === "compliance.snapshot" && this.guide.waitingForHistory) this.guide.render();
       this.renderHistory();
       if (type === "compliance.updated" && (this.recordMatchesHost(payload.run) || payload.message_id === this.run?.messageId)) this.showSavedRun(payload.run);
       else if (type === "compliance.snapshot" && this.savedRun && this.records.has(this.savedRun.id)) this.showSavedRun(this.records.get(this.savedRun.id));
@@ -1693,8 +1972,13 @@ class HostCompliance {
     }
     if (type === "compliance.evidence") {
       if (payload.context_id !== this.inventory.contextId || payload.run_id !== this.savedRun?.id) return;
-      this.el("compliance-evidence-preview").hidden = false;
+      const evidence = this.el("compliance-evidence-preview");
+      if (!this.evidenceRequest || payload.request_id !== this.evidenceRequest || payload.phase !== evidence.dataset.phase) return;
+      this.clearEvidenceRequest();
+      evidence.hidden = false;
       this.text("compliance-evidence-preview", payload.body || payload.detail || "No evidence available.");
+      evidence.scrollTop = payload.phase === "remediation" ? evidence.scrollHeight : 0;
+      if (document.activeElement === evidence) evidence.scrollIntoView({ block: "center" });
       return;
     }
     this.receiveAccess(type, payload);
@@ -1786,8 +2070,39 @@ class HostCompliance {
     if (!records.length) this.el("compliance-history").append(this.node("p", "compliance-caption", "No saved assessments in this engagement."));
   }
 
+  clearEvidenceRequest() {
+    clearTimeout(this.evidenceTimer);
+    this.evidenceRequest = null;
+  }
+
+  openEvidence(record, phase) {
+    if (!this.inventory.connected || record.id !== this.savedRun?.id) return;
+    this.clearEvidenceRequest();
+    this.el("compliance-run-details").open = true;
+    const evidence = this.el("compliance-evidence-preview");
+    evidence.dataset.phase = phase;
+    evidence.hidden = false;
+    evidence.textContent = "Loading saved evidence…";
+    evidence.tabIndex = -1;
+    evidence.focus();
+    this.evidenceRequest = crypto.randomUUID();
+    const sent = this.inventory.send({ type: "compliance.evidence", context_id: this.inventory.contextId,
+      run_id: record.id, request_id: this.evidenceRequest, phase });
+    if (!sent) {
+      this.clearEvidenceRequest();
+      evidence.textContent = "Could not request saved evidence. Reconnect and try again.";
+      return;
+    }
+    this.evidenceTimer = setTimeout(() => {
+      this.clearEvidenceRequest();
+      evidence.textContent = "The evidence took too long to load. Retry by selecting it again.";
+    }, 30000);
+  }
+
   showSavedRun(record) {
     if (this.savedRun?.id !== record.id) {
+      this.el("compliance-evidence-preview").hidden = true;
+      delete this.el("compliance-evidence-preview").dataset.phase;
       this.closeReviewRequests();
       this.el("compliance-control-search").value = "";
       this.el("compliance-control-filter").value = "all";
@@ -1798,15 +2113,15 @@ class HostCompliance {
     }
     this.savedRun = record;
     this.updateSetupSummary(record);
-    this.el("compliance-run-review").hidden = false;
+    const stoppedWithoutResults = record.request.action === "assess" &&
+      ["failed", "blocked", "interrupted", "incomplete"].includes(record.status) &&
+      !record.controls?.length && !record.before && !record.after;
+    this.el("compliance-run-review").hidden = stoppedWithoutResults;
     this.el("compliance-run-details").hidden = false;
-    this.el("compliance-evidence-preview").hidden = true;
     const titles = { running: "Workflow in progress", previewed: "Preview ready for review", verified: "Baseline verified", passed: "Baseline checks passed", attention: "Baseline needs attention", interrupted: "Workflow interrupted", failed: "Workflow needs review", blocked: "Workflow blocked", incomplete: "Workflow incomplete" };
     this.result(titles[record.status] || record.status, `${this.sshEndpoint(record.request.scan)} · ${this.profileLabel(record)}`, record);
     this.el("compliance-result").dataset.status = record.status;
     this.text("compliance-run-detail", record.detail);
-    this.el("compliance-outcome-notice").hidden = ["attention", "passed", "verified"].includes(record.status);
-    this.text("compliance-outcome-notice", record.detail);
     this.text("compliance-run-time", new Date(record.updated_at).toLocaleString());
     const stages = record.request.action === "assess" ? ["readiness", "assessment"] : record.request.action === "preview" ? ["readiness", "assessment", "preview"] : ["readiness", "assessment", "remediation", "verification"];
     this.el("compliance-stages").replaceChildren(...stages.map(stage => {
@@ -1814,7 +2129,8 @@ class HostCompliance {
       if (stage === record.stage) node.setAttribute("aria-current", "step");
       return node;
     }));
-    this.text("compliance-readiness-context", record.status === "running" ? "Checks performed before execution." : "Preflight checks recorded before execution; assessment outcomes are shown above.");
+    this.text("compliance-readiness-context", stoppedWithoutResults ? "No assessment results were recorded for this run."
+      : record.status === "running" ? "Checks performed before execution." : "Preflight checks recorded before execution. Assessment outcomes are shown above.");
     this.el("compliance-readiness").replaceChildren(...(record.readiness || []).map(check => this.node("li", `compliance-check-${check.status}`, `${check.name}: ${check.detail}`)));
     const project = record.plan?.profile_bundle;
     const scapSource = record.plan?.scap_source;
@@ -1834,19 +2150,14 @@ class HostCompliance {
     this.el("compliance-metrics").hidden = !counts;
     this.el("compliance-metrics").replaceChildren(...(counts ? [
       ["Evaluated", (counts.passed || 0) + (counts.failed || 0), ""],
-      ["Passed", counts.passed, "passed"], ["Failed", counts.failed, "failed"], ["Errors", counts.error, "error"],
+      ["Passed", counts.passed, "passed"], ["Failed", counts.failed, "failed"], [counts.error === 1 ? "Error" : "Errors", counts.error, "error"],
     ].map(([label, value, status]) => {
       const metric = this.node(status ? "button" : "div", `compliance-metric ${status ? "compliance-metric-" + status : ""}`, "");
       if (status) {
         metric.type = "button";
         metric.dataset.outcome = status;
         metric.setAttribute("aria-label", `Show ${status === "error" ? "errored" : status} checks`);
-        metric.addEventListener("click", () => {
-          this.el("compliance-control-search").value = "";
-          this.el("compliance-control-impact").value = "all";
-          this.el("compliance-control-filter").value = status;
-          this.renderControlRows();
-        });
+        metric.addEventListener("click", () => this.filterByOutcome(status));
       }
       metric.append(this.node("strong", "", String(value ?? 0)), this.node("span", "", label));
       return metric;
@@ -1865,17 +2176,33 @@ class HostCompliance {
       if (!record[phase]) continue;
       const button = this.node("button", "inventory-button", `${phase === "remediation" ? "Remediation log" : record.request.action === "assess" ? (latestPhase === "after" ? `${phase === "after" ? "Latest" : "Previous"} evidence` : "Assessment evidence") : `${phase} evidence`}`);
       button.type = "button";
-      button.addEventListener("click", () => this.inventory.send({ type: "compliance.evidence", context_id: this.inventory.contextId, run_id: record.id, phase }));
+      button.addEventListener("click", () => this.openEvidence(record, phase));
       actions.push(button);
     }
     this.el("compliance-evidence-actions").replaceChildren(...actions);
     this.el("compliance-review-apply").disabled = !this.inventory.canWrite();
-    this.el("compliance-reassess").disabled = !this.inventory.canWrite() || record.status === "running" || !record.plan?.profile;
+    this.text("compliance-reassess", this.canRestartAssessment(record) ? "Restart assessment" : "Rescan saved profile");
     this.setState();
   }
 
   assessmentPhase(record) {
     return record?.after || record?.request.assessment_of ? "after" : "before";
+  }
+
+  filterByOutcome(status) {
+    this.el("compliance-control-search").value = "";
+    this.el("compliance-control-impact").value = "all";
+    this.el("compliance-control-filter").value = status;
+    this.renderControlRows();
+  }
+
+  setNewFailures(count) {
+    const button = this.el("compliance-new-failures");
+    const option = this.el("compliance-new-failure-option");
+    const available = Number.isInteger(count) && count > 0;
+    button.hidden = !available;
+    option.hidden = option.disabled = !available;
+    if (available) button.textContent = `Review ${count} new ${count === 1 ? "failure" : "failures"}`;
   }
 
   hasControlEvidence() {
@@ -1962,6 +2289,7 @@ class HostCompliance {
     }
     const result = complete ? this.controlsResult || (!this.inventory.connected ? { detail: "Connection lost. Reconnect and retry loading checks." } : null) : null;
     const useSummary = !complete || !!result?.detail;
+    if (useSummary || result) this.setNewFailures(result?.new_failures);
     const controls = useSummary ? this.savedRun?.controls || [] : result?.controls || [];
     const assessmentOnly = this.savedRun?.request.action === "assess";
     const latestPhase = this.assessmentPhase(this.savedRun);
@@ -1969,6 +2297,9 @@ class HostCompliance {
     this.text("compliance-impact-heading", this.savedRun?.request.scan.openscap ? "Severity" : "Impact");
     this.el("compliance-before-heading").textContent = assessmentOnly ? "Result" : "Before";
     this.el("compliance-after-heading").hidden = !!assessmentOnly;
+    const table = this.el("compliance-controls").closest("table");
+    table.classList.toggle("compliance-comparison", !assessmentOnly);
+    const labels = Array.from(table.tHead.rows[0].cells, cell => cell.textContent);
     const visible = !useSummary ? controls : controls.filter(control => {
       const latest = this.controlOutcome(control, latestPhase);
       return (impact === "all" || this.impactBand(control) === impact) &&
@@ -2005,6 +2336,7 @@ class HostCompliance {
         row.append(this.outcomeCell(latest));
       } else {
         for (const phase of ["before", "after"]) row.append(this.outcomeCell(this.controlOutcome(control, phase)));
+        for (const cell of row.cells) cell.dataset.label = labels[cell.cellIndex];
       }
       return row;
     }));
@@ -2018,7 +2350,9 @@ class HostCompliance {
       const loaded = !!result && !result.detail;
       const matched = result?.matched || 0;
       const start = matched ? (result.page - 1) * result.page_size + 1 : 0;
-      const failureNotice = result?.detail && (controls.length ? `${result.detail} Showing ${visible.length} of ${controls.length} checks from the saved summary.` : result.detail);
+      const failureNotice = result?.detail && (filter === "new_failure"
+        ? `${result.detail} Comparing new failures requires both complete reports.`
+        : controls.length ? `${result.detail} Showing ${visible.length} of ${controls.length} checks from the saved summary.` : result.detail);
       this.text("compliance-filter-notice", failureNotice || result?.notice || (!loaded ? "Searching complete saved evidence…" : matched ? "Select a check to review its saved evidence." : "No checks match these filters."));
       this.text("compliance-page-summary", loaded ? `${start}–${matched ? start + controls.length - 1 : 0} of ${matched} matching checks · ${result.total} total` : "");
       this.text("compliance-page-number", loaded ? `Page ${result.page} of ${result.pages}` : "");
@@ -2034,6 +2368,8 @@ class HostCompliance {
   }
 
   closeReviewRequests() {
+    this.setNewFailures(0);
+    this.clearEvidenceRequest();
     this.controlsRequest = null;
     this.controlsKey = null;
     this.controlsRetryDeadline = 0;
@@ -2107,16 +2443,60 @@ class HostCompliance {
   exportReport(format) {
     if (!this.inventory.connected || !this.savedRun || this.savedRun.status === "running" || this.exportRequest) return;
     const requestId = crypto.randomUUID();
-    this.exportRequest = requestId;
+    this.exportRequest = { id: requestId, mime: format === "html" ? "text/html" : "application/json", chunks: [], size: 0 };
+    const status = this.el("compliance-export-status");
+    if (format === "json") this.el("compliance-export-json").parentElement.after(status);
+    else this.el("compliance-result").append(status);
     this.text("compliance-export-status", "Preparing report from complete saved evidence…");
     this.setState();
-    this.inventory.send({ type: "compliance.export", context_id: this.inventory.contextId, run_id: this.savedRun.id, request_id: requestId, format });
+    const sent = this.inventory.send({ type: "compliance.export", context_id: this.inventory.contextId,
+      run_id: this.savedRun.id, request_id: requestId, format, chunked: true });
+    if (!sent) {
+      this.finishExport("Could not request the report. Reconnect and retry the download.");
+      return;
+    }
     this.exportTimer = setTimeout(() => {
-      if (this.exportRequest !== requestId) return;
-      this.exportRequest = null;
-      this.text("compliance-export-status", "Report did not respond. Retry the download.");
-      this.setState();
+      if (this.exportRequest?.id === requestId) this.finishExport("Report did not respond. Retry the download.");
     }, 30000);
+  }
+
+  receiveExport(type, payload) {
+    const request = this.exportRequest;
+    if (!request || payload.request_id !== request.id) return;
+    if (payload.detail) return this.finishExport(payload.detail);
+    const incomplete = "The report transfer was incomplete. Retry the download.";
+    if (type === "compliance.export.chunk") {
+      if (payload.index !== request.chunks.length || typeof payload.body !== "string" || !payload.body ||
+          request.chunks.length >= COMPLIANCE_EXPORT_MAX_PARTS) return this.finishExport(incomplete);
+      const part = new Blob([payload.body]);
+      request.size += part.size;
+      if (request.size > COMPLIANCE_EXPORT_MAX_BYTES) return this.finishExport(incomplete);
+      request.chunks.push(part);
+      return;
+    }
+    if (payload.mime !== request.mime || typeof payload.filename !== "string" || !payload.filename) return this.finishExport(incomplete);
+    if (request.chunks.length) {
+      if (payload.chunk_count !== request.chunks.length || payload.body !== undefined) return this.finishExport(incomplete);
+    } else {
+      if (payload.chunk_count !== undefined || typeof payload.body !== "string" || !payload.body) return this.finishExport(incomplete);
+      request.chunks.push(payload.body);
+    }
+    const report = new Blob(request.chunks, { type: `${request.mime};charset=utf-8` });
+    if (report.size > COMPLIANCE_EXPORT_MAX_BYTES) return this.finishExport(incomplete);
+    const url = URL.createObjectURL(report);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = payload.filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    this.finishExport("Report downloaded. Assertion messages may contain sensitive target configuration.");
+  }
+
+  finishExport(detail) {
+    this.exportRequest = null;
+    clearTimeout(this.exportTimer);
+    this.text("compliance-export-status", detail);
+    this.setState();
   }
 
   savedAssetMatches(record) {
@@ -2174,8 +2554,11 @@ class HostCompliance {
   }
 
   disconnected() {
+    if (this.dockerRequest) this.finishDockerCheck("Connection lost. Reconnect to check Docker.");
+    else this.clearDockerCheck();
     this.fixes.reset();
     const detail = "Connection lost. Resume the engagement to review saved results.";
+    this.guide.dismiss(detail);
     if (this.run && this.run.action !== "assess") this.finishWorkflowCard(this.run.card, detail);
     this.finishAssessmentCard(detail);
     this.recommendation = null;
@@ -2193,6 +2576,7 @@ class HostCompliance {
     this.projects.requests.clear();
     this.projects.preparation = null;
     this.projects.render();
+    if (this.evidenceRequest) this.text("compliance-evidence-preview", "Connection lost. Reconnect and reopen the saved evidence.");
     this.closeReviewRequests();
     if (this.hasControlEvidence()) {
       this.text("compliance-filter-notice", "Connection lost. Reconnect to load complete checks.");

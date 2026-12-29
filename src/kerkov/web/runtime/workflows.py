@@ -1,15 +1,14 @@
-"""`/workflow` in the web console: list workflows and start or stop CTF.
-
-Compliance runs start from its panel, which collects the plan they need, so the
-typed command only points there.
-"""
+"""Typed workflow commands and guided assessment requests in the web console."""
 
 from __future__ import annotations
 
+import re
 import shlex
 from typing import Any
 
+from kerkov.core.commands import Intent, parse
 from kerkov.core.workflows.registry import (
+    COMPLIANCE_WORKFLOW,
     CTF_WORKFLOW,
     WORKFLOW_DEFINITIONS,
     find_workflow,
@@ -35,8 +34,35 @@ def _result(
     )
 
 
+def _assessment_guide(session: Any, args: list[str], bus: WebEventBus) -> None:
+    if args and (
+        args[0].lower() != "restart"
+        or len(args) > 2
+        or (len(args) == 2 and not re.fullmatch(r"[0-9a-fA-F]{6,32}", args[1]))
+    ):
+        bus.emit(
+            "command.unsupported",
+            {
+                "detail": "Use /assess or /assess restart [run-id]. Include at least six characters of the run ID."
+            },
+        )
+        return
+    bus.emit(
+        "compliance.guide",
+        {
+            "context_id": session.inventory.context_id,
+            "action": "restart" if args else "assess",
+            "run_prefix": args[1].lower() if len(args) == 2 else None,
+        },
+    )
+
+
 def run_workflow_command(session: Any, message: str, bus: WebEventBus) -> None:
-    """Answer one typed `/workflow` command with a `workflow.result` event."""
+    """Open the guided assessment picker or answer a workflow command."""
+    parsed = parse(message)
+    if parsed.intent is Intent.ASSESS:
+        _assessment_guide(session, parsed.parts[1:], bus)
+        return
     try:
         args = shlex.split(message)[1:]
     except ValueError as exc:
@@ -58,12 +84,19 @@ def run_workflow_command(session: Any, message: str, bus: WebEventBus) -> None:
             failed=True,
         )
         return
+    if definition is COMPLIANCE_WORKFLOW:
+        if len(args) == 2 and args[1].lower() == "assess":
+            _assessment_guide(session, [], bus)
+            return
+        if len(args) >= 2 and args[1].lower() == "restart":
+            _assessment_guide(session, args[1:], bus)
+            return
     if definition is not CTF_WORKFLOW:
         _result(
             bus,
             session,
-            f"{definition.title} runs from its panel",
-            f"Open {definition.title} under Workflows to set up and start a run.",
+            f"Open {definition.title} to review runs",
+            f"Use /assess for a new assessment or /assess restart to repeat one. Open {definition.title} under Workflows for reports and fixes.",
             failed=True,
         )
         return

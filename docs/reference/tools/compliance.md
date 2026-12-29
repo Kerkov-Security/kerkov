@@ -59,8 +59,20 @@ a successful playbook alone never verifies the baseline.
 
 ## Terminal workflow
 
-The CLI runs the same workflow through `/workflow compliance`. Record the host
-first (`/asset add ip <address>`), then:
+In the CLI or TUI, record the host with `/asset add ip <address>` and enter
+`/assess`. Choose the host, profile and SSH settings. To repeat an assessment,
+use `/assess restart` and pick a recent run by host, profile, status and ID.
+Press Esc to cancel. You can also enter `/assess restart 3f9c2a` with a unique
+ID prefix of at least six characters. In any interactive interface you
+can also type **run compliance** or **restart compliance** on its own
+to open the same guided flow. Questions and requests with additional
+conditions stay in chat.
+
+A restart creates a new assessment using the saved profile and connection
+settings. It checks the asset and files again, keeps normal approvals and
+never applies fixes. If setup stopped before it saved a profile, use
+`/assess` to start over. For previews, changes and history, use the full
+workflow command.
 
 ```text
 /workflow compliance preview        # pick asset, baseline and SSH settings
@@ -122,10 +134,14 @@ and downloads, but are not added to model summaries or conversation history.
 Both views show at most 20 assertions per control per phase and 2,000 characters
 per text field, with visible truncation notices. Full assertions remain in the
 saved source JSON. Exports are limited to 16 MiB and fail explicitly above that
-limit. Original evidence must remain under this engagement's compliance artifact
-directory and match its saved SHA-256; unavailable, altered or ambiguous evidence
-cannot produce an export. An interrupted run exports an incomplete final outcome;
-remediation success never fills an unassessed verification column.
+limit. Large reports travel in ordered parts over the existing connection.
+The browser starts the download only after all parts arrive for the same
+request, run and engagement. Switching runs or disconnecting discards an
+unfinished transfer. Original evidence must remain under this engagement's
+compliance artifact directory and match its saved SHA-256. Unavailable, altered
+or ambiguous evidence cannot produce an export. An interrupted run exports an
+incomplete final outcome. Remediation success never fills an unassessed
+verification column.
 
 The server records runs atomically under
 `automation/compliance-runs/` in the engagement workspace, independently of chat
@@ -237,8 +253,32 @@ its catalog role. The controller stages the role and pinned Ansible collection
 plugins in the run workspace. It caches verified archives under
 `COMPLIANCE_PROJECTS_DIR/fixes/collections/`. Installed collections are
 unchanged. The first preview requires access to GitHub for missing sources.
-The role runs with its upstream defaults, including tasks unrelated to
-the individual findings. Check mode may change the host.
+The role can run tasks unrelated to the individual findings. Check mode may
+change the host. Review the generated playbook as well as the pinned source.
+
+The RHEL 9 STIG role uses [Ansible-Lockdown 2.9.1](https://github.com/ansible-lockdown/RHEL9-STIG/releases/tag/2.9.1).
+It discovers the audit log path in check mode and handles a missing default
+IPv4 route. Import and preview the new revision before applying it. A preview
+from 2.9.0 cannot authorize the new source. If the preview stops at
+`RHEL-09-291020`, check whether the host already has the USBGuard service.
+Check mode predicts package installation, so the service may still be absent
+when the next task tries to enable it. Review the prerequisite with the host
+administrator before retrying. A failed preview blocks apply.
+
+During apply, [RHEL-09-251020](https://github.com/ansible-lockdown/RHEL9-STIG/blob/d01963d8216a156078a9dbcec7220b60d9eb955a/tasks/Cat2/RHEL-09-251xxx.yml#L44-L117)
+can move the host interface into the drop zone before the role reloads
+the permanent service list. The generated RHEL 9 playbook activates the
+role's existing SSH service allowance in the running configuration as well.
+It leaves the zone target and allowed services unchanged from the upstream
+policy. The role assumes standard SSH on the host. Confirm recovery console
+access before applying. A successful preview cannot guarantee connectivity.
+
+The role can report settings that require manual review even when every
+Ansible task succeeds. The recap counts completed, visible Lockdown warning
+tasks. It excludes skipped and hidden tasks. A reboot warning in check mode
+is a prediction. If the role defers a required reboot during apply, the
+immediate verification reflects the host before restart. After the planned
+restart, rescan to verify the active settings.
 
 **Apply whole role & verify** requires a matching successful preview. The
 workflow checks the saved evidence, profile, host identity, access settings,
@@ -268,7 +308,7 @@ package, and service checks. Kerkov saves your checks under
 The current profile revision is checked before preparing a scan. Reassessment
 uses the snapshot stored with the original run.
 
-**Auto assessment** can recommend a profile from the catalog based on the
+**Recommend a profile** suggests a profile from the catalog based on the
 target's Linux release and the selected assessment goal. A read-only SSH probe
 uses the current approval mode and trusted host key. The recommendation is
 shown in Conversation for review before the normal assessment begins.

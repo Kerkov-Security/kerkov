@@ -14,6 +14,7 @@ from textual.widgets.option_list import Option
 
 from kerkov.agents.agent_session import AgentSession
 from kerkov.core.process.session_registry import get_session_registry
+from kerkov.tui.workers import deferred
 
 if TYPE_CHECKING:
     from kerkov.agents.agent_supervisor import AgentSupervisor
@@ -174,5 +175,5 @@ class ActivityDrawer(Vertical):
         supervisor = self._supervisor()
         if agent_id is None or supervisor is None:
             return
-        self.app.run_worker(supervisor.cancel(agent_id), exit_on_error=False)
+        self.app.run_worker(deferred(supervisor.cancel, agent_id), exit_on_error=False)
         self.app.notify(f"Stopping {agent_id}…", timeout=3)

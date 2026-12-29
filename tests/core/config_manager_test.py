@@ -55,6 +55,15 @@ class ReadUrlConfigTest(unittest.TestCase):
         self.assertEqual(config.read_timeout_seconds, 8)
 
 
+def test_config_preserves_alias_precedence_field_names_and_immutability() -> None:
+    config = ConfigManager(TUI_MOUSE=False, tui_mouse=True, stream_output=False)
+    assert config.tui_mouse is False
+    assert config.stream_output is False
+    with pytest.raises(ValidationError) as error:
+        config.tui_mouse = True
+    assert error.value.errors()[0]["type"] == "frozen_instance"
+
+
 def test_execution_and_write_tool_are_enabled_by_default() -> None:
     config = ConfigManager()
 
@@ -787,6 +796,8 @@ def test_codex_sign_in_ignores_the_working_directory(tmp_path, monkeypatch) -> N
 
 def _load_with_optional_codex_files(directory: Path) -> ConfigManager:
     environment = {
+        "HOME": str(directory),
+        "USERPROFILE": str(directory),
         "LLM_PROVIDER": "ollama",
         "CODEX_STATE_PATH": str(directory / "state.json"),
         "CODEX_BASE_URL": "https://override.example",

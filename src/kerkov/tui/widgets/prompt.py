@@ -336,7 +336,7 @@ APPROVAL_CHIP_STYLES = {
 
 def queue_line(status: StatusState, send_now_key: str) -> Text:
     """What sending the draft does while a turn runs."""
-    line = "enter queue"
+    line = "enter send"
     if status.send_now and send_now_key:
         line += f" · {send_now_key} {status.send_now}"
     return Text(line)

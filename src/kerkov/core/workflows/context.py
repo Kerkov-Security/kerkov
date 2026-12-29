@@ -10,6 +10,7 @@ from typing import Any, Callable, Optional
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.conversation_engine import ApprovalStrategy, OutputSink
 from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
+from kerkov.models.basic_models import Message
 from kerkov.tools.base_tool import ToolResult
 
 
@@ -44,3 +45,4 @@ class WorkflowContext:
     closed: Callable[[], bool]
     sink: OutputSink
     observer: WorkflowObserver
+    remember: Optional[Callable[[Message], None]] = None

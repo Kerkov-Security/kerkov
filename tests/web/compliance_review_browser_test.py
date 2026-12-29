@@ -9,7 +9,10 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
 from kerkov.core.compliance.review import ControlQuery, browse_controls
-from tests.core.compliance.review_test import _create_mock_large_record
+from tests.core.compliance.review_test import (
+    _create_mock_large_record,
+    _create_mock_verified_changes,
+)
 from tests.web.browser_support import emit, last_request, sent
 from tests.web.host_compliance_browser_test import (
     connect,
@@ -134,6 +137,42 @@ def test_control_drawer_shows_evidence_safely_and_restores_keyboard_focus(
     assert page.locator("#compliance-control-detail").text_content() == ""
 
 
+@pytest.mark.parametrize("status", ["failed", "blocked", "interrupted", "incomplete"])
+def test_stopped_assessment_has_no_empty_check_filters(
+    dashboard: Page, status: str
+) -> None:
+    page = dashboard
+    open_compliance(page, configure=True)
+    connect(page)
+    record = saved_preview(page)
+    record["request"].update(action="assess", remediation=None)
+    controls = record.pop("controls")
+    record.update(
+        status=status, before=None, after=None, detail="Stopped during setup."
+    )
+
+    def show() -> None:
+        emit(page, "compliance.updated", {"context_id": "context-1", "run": record})
+
+    show()
+    expect(page.locator("#compliance-result")).to_contain_text("Stopped during setup.")
+    expect(page.get_by_role("button", name="Restart assessment")).to_be_enabled()
+    expect(page.locator("#compliance-run-review")).to_be_hidden()
+    page.locator("#compliance-run-details > summary").click()
+    expect(page.locator("#compliance-readiness-context")).to_contain_text(
+        "No assessment results"
+    )
+    assert not sent(page, "compliance.run")
+
+    record["controls"] = controls
+    show()
+    expect(page.locator("#compliance-control-search")).to_be_visible()
+    expect(page.locator("#compliance-controls")).to_contain_text("Protect account file")
+    record.update(controls=[], before={"report_artifact": "prior.json"})
+    show()
+    expect(page.locator("#compliance-control-search")).to_be_visible()
+
+
 def test_filters_use_latest_assessed_outcome_and_search_profile_title_or_id(dashboard):
     page = dashboard
     record = _show_record(page)
@@ -210,6 +249,7 @@ def test_report_downloads_use_server_content_and_show_errors(dashboard, format, 
     page.get_by_role("button", name=f"Download {format.upper()} report").click()
     request = last_request(page, "compliance.export")
     assert request["format"] == format
+    assert request["chunked"] is True
     expect(page.locator("#compliance-export-html")).to_be_disabled()
     body = (
         json.dumps({"controls": [], "status": "attention"})
@@ -243,21 +283,159 @@ def test_report_downloads_use_server_content_and_show_errors(dashboard, format, 
     )
 
 
-def test_pending_download_is_discarded_on_disconnect(dashboard):
+def test_multipart_export_assembles_once_and_ignores_stale_chunks(dashboard):
     page = dashboard
     _show_record(page)
     page.locator("#compliance-run-details > summary").click()
-    page.locator("#compliance-export-json").click()
+    button = page.locator("#compliance-export-json")
+    button.click()
     request = last_request(page, "compliance.export")
-    page.evaluate("window.testSocket.close()")
+    chunks = ['{"controls":["', "RHEL \U0001f680", '"]}']
+    for key in ("context_id", "request_id", "run_id"):
+        emit(
+            page,
+            "compliance.export.chunk",
+            {**request, key: "stale", "index": 0, "body": "discard"},
+        )
+    for index, body in enumerate(chunks):
+        emit(page, "compliance.export.chunk", {**request, "index": index, "body": body})
+        expect(button).to_be_disabled()
+    final = {
+        **request,
+        "chunk_count": 3,
+        "mime": "application/json",
+        "filename": "report.json",
+    }
     downloads = []
-    page.on("download", lambda download: downloads.append(download))
+    page.on("download", lambda item: downloads.append(item))
+    with page.expect_download() as downloaded:
+        emit(page, "compliance.export", final)
+    emit(page, "compliance.export", final)
+    assert downloaded.value.path().read_bytes() == "".join(chunks).encode()
+    assert len(downloads) == 1
+    expect(button).to_be_enabled()
+    expect(
+        page.locator("#compliance-run-details #compliance-export-status")
+    ).to_contain_text("Report downloaded")
+
+
+@pytest.mark.parametrize("extra_byte", [False, True])
+def test_report_limit_counts_utf8_bytes(dashboard: Page, extra_byte: bool) -> None:
+    page = dashboard
+    _show_record(page)
+    button = page.locator("#compliance-export-html")
+    button.click()
+    request = last_request(page, "compliance.export")
+    page.evaluate(
+        """([request, extra]) => {
+          const body = "a".repeat(65536);
+          for (let index = 0; index < 256; index++) {
+            window.testSocket.emit({
+              type: "compliance.export.chunk",
+              payload: {...request, index,
+                body: extra && index === 255 ? body.slice(1) + "é" : body}
+            });
+          }
+        }""",
+        [request, extra_byte],
+    )
+    if extra_byte:
+        expect(page.locator("#compliance-export-status")).to_contain_text(
+            "Retry the download"
+        )
+    else:
+        with page.expect_download() as downloaded:
+            emit(
+                page,
+                "compliance.export",
+                {
+                    **request,
+                    "chunk_count": 256,
+                    "mime": "text/html",
+                    "filename": "large.html",
+                },
+            )
+        assert downloaded.value.path().stat().st_size == 16 * 1024 * 1024
+    expect(button).to_be_enabled()
+
+
+@pytest.mark.parametrize("failure", ["missing", "duplicate", "out_of_order", "timeout"])
+def test_incomplete_export_never_downloads_partial_evidence(dashboard, failure):
+    page = dashboard
+    page.clock.install()
+    _show_record(page)
+    button = page.locator("#compliance-export-html")
+    button.click()
+    request = last_request(page, "compliance.export")
+    chunks = "compliance.export.chunk"
+    part = {**request, "index": 0, "body": "partial report"}
+    downloads = []
+    page.on("download", lambda item: downloads.append(item))
+    emit(page, chunks, part)
+    if failure == "duplicate":
+        emit(page, chunks, part)
+    elif failure == "out_of_order":
+        emit(page, chunks, {**part, "index": 2})
+    elif failure == "timeout":
+        page.clock.fast_forward(31_000)
     emit(
         page,
         "compliance.export",
-        {**request, "body": "{}", "mime": "application/json", "filename": "stale.json"},
+        {**request, "chunk_count": 2, "mime": "text/html", "filename": "report.html"},
     )
-    expect(page.locator("#compliance-export-json")).to_be_disabled()
+    expect(page.locator("#compliance-export-status")).to_contain_text(
+        "Retry the download"
+    )
+    expect(button).to_be_enabled()
+    assert not downloads
+    button.click()
+    retry = last_request(page, "compliance.export")
+    emit(page, chunks, {**part, "index": 1})
+    with page.expect_download() as downloaded:
+        emit(
+            page,
+            "compliance.export",
+            {
+                **retry,
+                "body": "complete",
+                "mime": "text/html",
+                "filename": "report.html",
+            },
+        )
+    assert downloaded.value.path().read_text() == "complete"
+
+
+@pytest.mark.parametrize("transition", ["disconnect", "switch_run"])
+def test_pending_download_is_discarded_when_leaving_a_run(dashboard, transition):
+    page = dashboard
+    record = _show_record(page)
+    page.locator("#compliance-run-details > summary").click()
+    page.locator("#compliance-export-json").click()
+    request = last_request(page, "compliance.export")
+    emit(page, "compliance.export.chunk", {**request, "index": 0, "body": "partial"})
+    if transition == "disconnect":
+        page.evaluate("window.testSocket.close()")
+    else:
+        record["id"] = "b" * 32
+        emit(page, "compliance.updated", {"context_id": "context-1", "run": record})
+    downloads = []
+    page.on("download", lambda download: downloads.append(download))
+    emit(page, "compliance.export.chunk", {**request, "index": 1, "body": "late"})
+    emit(
+        page,
+        "compliance.export",
+        {
+            **request,
+            "chunk_count": 2,
+            "mime": "application/json",
+            "filename": "stale.json",
+        },
+    )
+    if transition == "disconnect":
+        expect(page.locator("#compliance-export-json")).to_be_disabled()
+    else:
+        expect(page.locator("#compliance-export-html")).to_be_enabled()
+        expect(page.locator("#compliance-export-status")).to_be_empty()
     assert downloads == []
 
 
@@ -428,10 +606,14 @@ def test_saved_apply_uses_verification_outcomes_when_available(dashboard):
     expect(check.locator("xpath=ancestor::tr")).to_contain_text("unassessed")
 
 
-def _show_complete_record(page, tmp_path):
+def _show_complete_record(page, tmp_path, *, verified_changes=False):
     open_compliance(page, configure=True)
     connect(page)
-    record = _create_mock_large_record(tmp_path)
+    record = (
+        _create_mock_verified_changes(tmp_path)
+        if verified_changes
+        else _create_mock_large_record(tmp_path)
+    )
     record["request"]["scan"]["host"] = "example.com"
     record["label"] = "Linux security assessment"
     record["controls"] = record["before"]["controls"]
@@ -459,6 +641,40 @@ def _show_complete_record(page, tmp_path):
     }""")
     emit(page, "compliance.snapshot", {"context_id": "context-1", "runs": [record]})
     return record
+
+
+@pytest.mark.parametrize("width", [390, 1366])
+def test_new_failures_shortcut_uses_both_verified_reports(dashboard, tmp_path, width):
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 844})
+    record = _show_complete_record(page, tmp_path, verified_changes=True)
+    shortcut = page.get_by_role("button", name="Review 2 new failures")
+    expect(shortcut).to_be_visible()
+    page.locator("#compliance-control-search").fill("No such check")
+    page.locator("#compliance-control-impact").select_option("low")
+    expect(page.locator("#compliance-filter-notice")).to_contain_text("No checks match")
+    shortcut.click()
+    expect(page.locator("#compliance-control-filter")).to_have_value("new_failure")
+    expect(page.locator("#compliance-control-impact")).to_have_value("all")
+    expect(page.locator("#compliance-control-search")).to_have_value("")
+    rows = page.locator("#compliance-controls tr")
+    expect(rows).to_have_count(2)
+    expect(rows.first).to_be_in_viewport()
+    expect(rows.filter(has_text="control-268")).to_contain_text("passed")
+    expect(rows.filter(has_text="control-274")).to_contain_text("skipped")
+    if width == 390:
+        cells = rows.first.locator("td")
+        assert cells.first.bounding_box()["width"] >= 300
+        assert cells.nth(2).bounding_box()["y"] > cells.first.bounding_box()["y"]
+        expect(cells.nth(2)).to_have_attribute("data-label", "Before")
+        expect(cells.nth(3)).to_have_attribute("data-label", "After")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not sent(page, "compliance.run")
+    Path(record["before"]["report_artifact"]).write_text("changed")
+    page.locator("#compliance-control-search").fill("control")
+    expect(page.locator("#compliance-filter-notice")).to_contain_text("SHA-256")
+    expect(shortcut).to_be_hidden()
+    expect(rows).to_have_count(0)
 
 
 @pytest.mark.parametrize(

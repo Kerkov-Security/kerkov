@@ -71,7 +71,7 @@ example. Exporting creates a local file and leaves the active model unchanged.
 4. Run `/training export`. Kerkov writes one JSON object per distinct
    approved pair from the active conversation and prints the local path.
 
-In the web console, use the thumbs or **Correct** under a reply, then
+In the web console, use the thumbs or **Write correction** under a reply, then
 **Review examples**. Select **Approve for export** for each suitable pair,
 then **Export approved JSONL**. The file is on the machine running Kerkov.
 You can also open the active conversation's review from **Engagements**.

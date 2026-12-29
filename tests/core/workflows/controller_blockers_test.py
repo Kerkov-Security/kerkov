@@ -11,7 +11,7 @@ from kerkov.core.workflows.compliance import ComplianceRun, controller_blockers
 
 def _create_mock_run(execution_enabled: bool) -> SimpleNamespace:
     config = SimpleNamespace(execution_enabled=execution_enabled)
-    return SimpleNamespace(context=SimpleNamespace(config=config))
+    return SimpleNamespace(context=SimpleNamespace(config=config), record={})
 
 
 @pytest.mark.parametrize(
@@ -39,3 +39,4 @@ def test_prepare_raises_the_first_blocker_before_touching_the_engagement():
     with patch("kerkov.core.workflows.compliance.sys.platform", "win32"):
         with pytest.raises(ValueError, match="EXECUTION_ENABLED"):
             asyncio.run(ComplianceRun.prepare(run))
+    assert run.record == {"readiness_blocker": "execution_disabled"}

@@ -9,9 +9,11 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
+from rich.text import Text
 from textual import events
 from textual.containers import VerticalScroll
 from textual.widget import Widget
+from textual.widgets import Static
 
 from kerkov.tui.runtime.store import (
     AssistantRow,
@@ -71,6 +73,13 @@ class Transcript(VerticalScroll):
         height: 1fr;
         scrollbar-size-vertical: 1;
     }
+    Transcript .waiting-messages {
+        height: auto;
+        margin-top: 1;
+        padding: 0 1;
+        background: $surface;
+        border-left: thick $mode-accent;
+    }
     """
 
     def __init__(
@@ -86,6 +95,7 @@ class Transcript(VerticalScroll):
         self.renderers = renderers or default_tool_renderers()
         self.window = window
         self._widgets: dict[int, Widget] = {}
+        self._waiting: Optional[Static] = None
         self._first_index = 0
         self._pending_restore: Optional[tuple[Widget, float]] = None
         self._unsubscribe: Optional[Callable[[], None]] = None
@@ -104,14 +114,26 @@ class Transcript(VerticalScroll):
 
     def _rebuild(self) -> None:
         self._pending_restore = None
-        self.remove_children()
+        self.remove_children(list(self._widgets.values()))
         self._widgets.clear()
         rows = self.store.rows
         self._first_index = max(0, len(rows) - min(self.window, REBUILD_ROWS))
         widgets = [self._widget_for(row) for row in rows[self._first_index :]]
         if widgets:
-            self.mount_all(widgets)
+            self.mount_all(widgets, before=self._waiting)
         self.anchor()
+
+    def show_waiting(self, text: Text) -> None:
+        """Keep pending input at the tail, outside the delivered history window."""
+        if not text:
+            if self._waiting is not None:
+                self._waiting.remove()
+                self._waiting = None
+        elif self._waiting is not None:
+            self._waiting.update(text)
+        else:
+            self._waiting = Static(text, classes="waiting-messages", markup=False)
+            self.mount(self._waiting)
 
     def _widget_for(self, row: Row) -> Widget:
         widget = build_row_widget(row, self.renderers)
@@ -161,7 +183,7 @@ class Transcript(VerticalScroll):
                 update(row)
 
     def _append(self, row: Row) -> None:
-        self.mount(self._widget_for(row))
+        self.mount(self._widget_for(row), before=self._waiting)
         if self.is_following and len(self._widgets) > self.window:
             self._drop_oldest(len(self._widgets) - self.window)
 

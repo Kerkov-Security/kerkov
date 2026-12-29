@@ -57,19 +57,28 @@ class TrainingReview {
     row.className = 'turn-feedback';
     const notice = document.createElement('span');
     notice.setAttribute('role', 'status');
-    const add = (label, text, handler) => {
+    const add = (label, content, handler) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.title = label;
       button.setAttribute('aria-label', label);
-      button.textContent = text;
+      button.append(content);
       button.onclick = handler;
       button.disabled = this.disabled || Boolean(this.pending);
       row.append(button);
     };
-    add('Mark answer helpful', '👍', () => this.request('good', '', turnId, notice));
-    add('Mark answer incorrect', '👎', () => this.request('bad', '', turnId, notice));
-    add('Correct answer', 'Correct', () => {
+    const svg = 'http://www.w3.org/2000/svg';
+    const up = document.createElementNS(svg, 'svg');
+    up.classList.add('icon');
+    up.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS(svg, 'use');
+    use.setAttribute('href', '#icon-thumb');
+    up.append(use);
+    const down = up.cloneNode(true);
+    down.classList.add('thumb-down');
+    add('Mark answer helpful', up, () => this.request('good', '', turnId, notice));
+    add('Mark answer incorrect', down, () => this.request('bad', '', turnId, notice));
+    add('Write correction', 'Write correction', () => {
       this.open(turnId);
       this.answer.focus();
     });
