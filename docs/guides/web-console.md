@@ -371,13 +371,17 @@ restart, or confirmation dialog is required.
 
 ## Stopping a run
 
-While Kerkov is working on your message, **Stop** appears in the workspace
-header. In expanded view, it moves beside **Exit expanded console**. If **Stop**
-has keyboard focus, it keeps focus when you press Escape to return. Select
-**Stop** to cancel the current model request, tool call, or pending approval.
-The button shows **Stopping…** until cancellation finishes, then the composer becomes
-available for your next message in the same engagement. Conversation history,
-assets, findings, provider selection, and approval settings are preserved.
+In **Conversation**, the send arrow changes to a **Stop** square while a run
+can be cancelled. Select it to cancel the current model request, tool call, or
+pending approval. The button stays disabled during cleanup. When the send arrow
+returns, you can send your next message with the arrow or Enter.
+
+On other tabs, **Stop** appears in the workspace header or beside
+**Exit expanded console** in expanded view. It keeps keyboard focus when
+you press Escape to return.
+
+Stopping a run preserves conversation history, assets, findings, provider
+selection, and approval settings.
 A model response that completes after Stop is accepted is discarded instead of
 being added to the conversation as a finished answer.
 

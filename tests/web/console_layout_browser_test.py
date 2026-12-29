@@ -384,14 +384,8 @@ def test_welcome_actions_and_composer_fit_together(
 ) -> None:
     page = dashboard
     page.set_viewport_size({"width": width, "height": height})
-    logo = page.locator(".welcome-art img:visible")
-    expect(logo).to_be_in_viewport(ratio=0.99)
-    assert logo.evaluate("""img => {
-      const logo = img.getBoundingClientRect();
-      const title = document.getElementById('welcome-title').getBoundingClientRect();
-      return img.naturalWidth > 0 && logo.bottom < title.top &&
-        Math.abs((logo.left + logo.right) - (title.left + title.right)) < 2;
-    }""")
+    expect(page.locator("#welcome-state img")).to_have_count(0)
+    expect(page.locator("#welcome-title")).to_be_in_viewport(ratio=0.99)
     for button in page.locator(
         ".welcome-actions button, #provider-picker, #effort-select, #send-button"
     ).all():
@@ -405,7 +399,8 @@ def test_welcome_actions_and_composer_fit_together(
         for selector in ("#settings-tab", "#approval-picker", "#agents-heading"):
             expect(page.locator(selector)).to_be_in_viewport(ratio=0.99)
     assert page.locator(".composer-actions").evaluate("""row => {
-      const [picker, send] = [...row.querySelectorAll('button')].map(b => b.getBoundingClientRect());
+      const picker = row.querySelector('#provider-picker').getBoundingClientRect();
+      const send = row.querySelector('#send-button').getBoundingClientRect();
       return Math.abs((picker.top + picker.bottom) - (send.top + send.bottom)) < 2;
     }""")
 
