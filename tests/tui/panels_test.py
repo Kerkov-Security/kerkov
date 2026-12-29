@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from textual.widgets import Static
+from textual.widgets import Input, OptionList, Static
 
 from kerkov.core.knowledge_base.models import LedgerEntry, LedgerSection
 from kerkov.core.session.approval_mode_manager import ApprovalMode
@@ -20,7 +20,13 @@ from kerkov.tui.runtime.store import ToolRow, ToolState
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import THEME_SETTING
 from kerkov.tui.widgets.panels import LedgerBrowser, entry_detail, entry_title
-from tests.tui.host_test import _create_mock_host, _echo_turn, _isolated, _wait_idle
+from tests.tui.host_test import (
+    _create_mock_host,
+    _echo_turn,
+    _isolated,
+    _run_then_close_kb,
+    _wait_idle,
+)
 
 
 def _create_mock_app(**kwargs: Any) -> KerkovTui:
@@ -48,13 +54,9 @@ def _run_host(responses, body) -> None:
             )
             async with app.run_test(size=(150, 40)) as pilot:
                 await pilot.pause()
-                try:
-                    await body(app, host, pilot)
-                finally:
-                    if host._knowledge_base is not None:
-                        host._knowledge_base.close()
+                await body(app, host, pilot)
 
-        asyncio.run(scenario())
+        _run_then_close_kb(host, scenario())
 
 
 class LedgerEntryTextTest(unittest.TestCase):
@@ -151,6 +153,87 @@ class PanelTest(unittest.TestCase):
             await pilot.press("ctrl+x", "l")
             await pilot.pause()
             self.assertFalse(app.session_view.panel.is_open)
+
+        _run_host(_echo_turn(), body)
+
+    def test_an_open_ledger_keeps_its_place_as_entries_arrive(self) -> None:
+        async def body(app: KerkovTui, host: Any, pilot: Any) -> None:
+            await pilot.press(*"echo it", "enter")
+            await _wait_idle(app, pilot)
+            ledger = host._findings_ledger
+            for n in range(1, 61):
+                await ledger.add(
+                    LedgerSection.HOSTS, {"address": f"10.0.0.{n}"}, engagement_id="e"
+                )
+            panel = app.session_view.panel
+            await app._open_ledger()
+            await pilot.press(*"10.0", "enter")
+            await pilot.pause()
+            browser = panel.query_one(LedgerBrowser)
+            options = browser.query_one("#ledger-entries", OptionList)
+            options.highlighted = 4
+            await pilot.pause()
+            options.scroll_to(y=15, animate=False)
+            await pilot.pause()
+            selected = browser._visible[4].id
+
+            # Findings sort before hosts, so this moves every row without a filter.
+            for section, entry in (
+                (LedgerSection.FINDINGS, {"title": "Jenkins exposed"}),
+                (LedgerSection.HOSTS, {"address": "10.0.0.99"}),
+            ):
+                await ledger.add(section, entry, engagement_id="agent")
+            for _ in range(100):
+                await pilot.pause(0.05)
+                if len(browser._entries) == 62:
+                    break
+            await pilot.pause()
+            title = str(panel.query_one(".panel-title", Static).render())
+            self.assertEqual(title, "Ledger · 62 entries")
+            self.assertEqual(len(browser._visible), 61)
+            self.assertEqual(browser.query_one(Input).value, "10.0")
+            self.assertEqual(browser._visible[options.highlighted].id, selected)
+            self.assertEqual(options.scroll_y, 15)
+            self.assertIs(app.focused, options)
+
+        _run_host(_echo_turn(), body)
+
+    def test_the_ledger_follows_a_visible_selection_that_an_update_moves(self) -> None:
+        async def body(app: KerkovTui, host: Any, pilot: Any) -> None:
+            await pilot.press(*"echo it", "enter")
+            await _wait_idle(app, pilot)
+            ledger = host._findings_ledger
+            for n in range(1, 61):
+                await ledger.add(
+                    LedgerSection.HOSTS, {"ip": f"10.0.0.{n}"}, engagement_id="e"
+                )
+            await app._open_ledger()
+            await pilot.pause()
+            browser = app.session_view.panel.query_one(LedgerBrowser)
+            options = browser.query_one("#ledger-entries", OptionList)
+            options.highlighted = 2
+            await pilot.pause()
+            self.assertEqual(options.scroll_y, 0)
+            selected = browser._visible[2].id
+
+            await ledger.add(
+                LedgerSection.HOSTS,
+                {"ip": "10.0.0.3", "notes": "Jenkins on 8080"},
+                engagement_id="e",
+            )
+            for _ in range(100):
+                await pilot.pause(0.05)
+                if browser._visible[-1].id == selected:
+                    break
+            await pilot.pause()
+            self.assertEqual(len(browser._visible), 60)
+            self.assertEqual(options.highlighted, 59)
+            self.assertEqual(browser._visible[59].id, selected)
+            height = options.scrollable_content_region.height
+            self.assertLess(height, 60)
+            self.assertIn(
+                59, range(int(options.scroll_y), int(options.scroll_y) + height)
+            )
 
         _run_host(_echo_turn(), body)
 

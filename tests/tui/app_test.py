@@ -6,6 +6,7 @@ from typing import Any, Callable, Coroutine
 from unittest.mock import MagicMock, call, patch
 
 from rich.cells import cell_len
+from textual.css import stylesheet
 from textual.events import Resize
 from textual.geometry import Size
 from textual.selection import Selection
@@ -13,6 +14,7 @@ from textual.widgets import ContentSwitcher
 
 from kerkov.core.session.modes import ModeType
 from kerkov.tui.app import HIDE_CURSOR, SIDEBAR_SETTING, KerkovTui
+from kerkov.tui.dialogs.confirm import ConfirmDialog
 from kerkov.tui.dialogs.help import HelpDialog, help_table
 from kerkov.tui.dialogs.leader import LeaderDialog, leader_hint
 from kerkov.tui.features.prompt_status import PromptStatusLine
@@ -614,6 +616,25 @@ class KeysTest(unittest.TestCase):
 
         _run(_create_mock_app(), body)
 
+    def test_a_busy_spinner_repaints_without_a_layout(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            app.show_view("session")
+            app.status = app.status.with_changes(busy=True)
+            await pilot.pause(0.3)
+            left = app.query_one(".status-left")
+            layouts: list[object] = []
+            app.screen.screen_layout_refresh_signal.subscribe(
+                app.screen, layouts.append
+            )
+            frames = set()
+            for _ in range(5):
+                await pilot.pause(0.1)
+                frames.add(str(left.render()))
+            self.assertGreater(len(frames), 1)
+            self.assertEqual(layouts, [])
+
+        _run(_create_mock_app(), body)
+
     def test_busy_status_keeps_the_shortcut_visible_as_counts_change(self) -> None:
         async def body(app: KerkovTui, pilot: Any) -> None:
             app.show_view("session")
@@ -681,6 +702,25 @@ class KeysTest(unittest.TestCase):
 
         keys = '{"help.show":"question_mark, f9", "leader":"ctrl+g, ctrl+x"}'
         _run(_create_mock_app(key_overrides=keys), body)
+
+
+class DialogStylesTest(unittest.TestCase):
+    def test_a_new_dialog_parses_only_styles_not_seen_before(self) -> None:
+        async def body(app: KerkovTui, pilot: Any) -> None:
+            # More sources than Textual's own cache holds, as in a long session.
+            for index in range(64):
+                app.stylesheet.add_source(
+                    f".pad-{index} {{ color: red; }}", read_from=("pad", str(index))
+                )
+            app.stylesheet.parse()
+            with patch("textual.css.stylesheet.parse", wraps=stylesheet.parse) as parse:
+                await app.push_screen(ConfirmDialog("Sure?"))
+                await pilot.pause()
+            parsed = [call_args.args[1] for call_args in parse.call_args_list]
+            self.assertIn(ConfirmDialog.DEFAULT_CSS, parsed)
+            self.assertEqual([css for css in parsed if css.startswith(".pad-")], [])
+
+        _run(_create_mock_app(), body)
 
 
 class DialogBackdropTest(unittest.TestCase):

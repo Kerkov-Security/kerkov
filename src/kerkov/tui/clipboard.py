@@ -8,6 +8,7 @@ both hosts.
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from contextlib import contextmanager
@@ -55,6 +56,11 @@ def paste_text(app: "App[Any]") -> str:
         if text is not None:
             return text.replace("\r\n", "\n")
     return app.clipboard
+
+
+def terminal_pastes_right_click() -> bool:
+    """True in VS Code, whose terminal pastes on right-click and still reports it."""
+    return os.environ.get("TERM_PROGRAM") == "vscode"
 
 
 def _libraries() -> tuple[Any, Any]:

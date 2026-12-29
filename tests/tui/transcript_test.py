@@ -8,6 +8,7 @@ from rich.cells import cell_len
 from textual import events
 from textual.app import App, ComposeResult
 from textual.pilot import Pilot
+from textual.widgets import Static
 
 from kerkov.core.conversation_engine import INTERRUPTED_NOTICE
 from kerkov.tools.base_tool import ToolResult
@@ -54,9 +55,9 @@ class _TranscriptApp(App[None]):
         return {**super().get_css_variables(), "mode-accent": "#a875e6"}
 
 
-def _run(app: _TranscriptApp, body) -> None:
+def _run(app: _TranscriptApp, body, height: int = 30) -> None:
     async def scenario() -> None:
-        async with app.run_test(size=(100, 30)) as pilot:
+        async with app.run_test(size=(100, height)) as pilot:
             await pilot.pause()
             await body(app, pilot)
 
@@ -119,6 +120,31 @@ class WindowTest(unittest.TestCase):
             await pilot.pause()
             self.assertIn("state-succeeded", widget.classes)
             self.assertIn("uid=0", str(widget.query_one(".tool-body").render()))
+
+        _run(_TranscriptApp(store), body)
+
+    def test_a_spinner_frame_repaints_without_a_layout(self):
+        store = TranscriptStore()
+        running = [
+            store.add_tool(name, {"command": "id"}, ToolState.RUNNING)
+            for name in ("exec", "recall")
+        ]
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            layouts = []
+            app.screen.screen_layout_refresh_signal.subscribe(
+                app.screen, layouts.append
+            )
+            for row in running:
+                widget = transcript.widget_for_row(row.id)
+                head = widget.query_one(".tool-head", Static)
+                before = str(head.render())
+                widget.tick()
+                self.assertNotEqual(str(head.render()), before)
+                self.assertIn(row.name, str(head.render()))
+            await pilot.pause(0.3)
+            self.assertEqual(layouts, [])
 
         _run(_TranscriptApp(store), body)
 
@@ -215,6 +241,63 @@ class WindowTest(unittest.TestCase):
             await pilot.pause()
             self.assertEqual(transcript.first_index, LOAD_BATCH)
             self.assertEqual(first.region.y, top + 2 * page)
+
+        _run(_TranscriptApp(store), body)
+
+    def test_paging_past_a_batch_of_one_line_rows_loads_another(self) -> None:
+        async def body(app: _TranscriptApp, pilot: Pilot[None]) -> None:
+            transcript = app.query_one(Transcript)
+            transcript.scroll_home(animate=False)
+            await _settle_scroll(transcript, pilot)
+            first = transcript.children[0]
+            self.assertEqual(first.region.height, 1)
+            top = first.region.y
+            page = transcript.scrollable_content_region.height
+            self.assertGreater(pages * page, LOAD_BATCH)
+            for _ in range(pages):
+                transcript.action_page_up()
+            for _ in range(10):
+                await _settle_scroll(transcript, pilot)
+                if transcript._pending_restore is None:
+                    break
+            await _settle_scroll(transcript, pilot)
+            self.assertEqual(first.region.y, top + pages * page)
+            self.assertGreater(transcript.first_index, 0)
+            for _ in range(pages):
+                transcript.scroll_page_down(animate=False)
+                await _settle_scroll(transcript, pilot)
+            self.assertEqual(first.region.y, top)
+
+        for height, pages in ((36, 1), (25, 2)):
+            with self.subTest(height=height, pages=pages):
+                store = TranscriptStore()
+                store.replace_rows(
+                    [
+                        ToolRow(
+                            store.next_id(),
+                            name="read",
+                            params={"file_path": f"{n}.txt"},
+                            state=ToolState.SUCCEEDED,
+                        )
+                        for n in range(180)
+                    ]
+                )
+                _run(_TranscriptApp(store), body, height)
+
+    def test_hiding_the_transcript_mid_page_does_not_load_all_history(self) -> None:
+        store = TranscriptStore()
+        for n in range(REBUILD_ROWS + 5 * LOAD_BATCH):
+            store.add_user(f"m{n}")
+
+        async def body(app: _TranscriptApp, pilot: Pilot[None]) -> None:
+            transcript = app.query_one(Transcript)
+            transcript.scroll_home(animate=False)
+            await _settle_scroll(transcript, pilot)
+            transcript.page_up()
+            transcript.display = False
+            for _ in range(10):
+                await pilot.pause(0.05)
+            self.assertGreater(transcript.first_index, 0)
 
         _run(_TranscriptApp(store), body)
 
