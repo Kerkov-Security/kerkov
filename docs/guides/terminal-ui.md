@@ -173,10 +173,10 @@ finishes later starts a new turn, which delivers every waiting report.
 
 ### Sending while a turn runs
 
-Press `enter` to queue a message. Queued messages are listed above the prompt.
-The assistant reads them as soon as its current tool calls finish, in the same
-turn. If the turn ends first, they start the next one. Queuing a message leaves
-a pending approval open.
+Press `enter` once. Your follow-up appears immediately in the conversation
+with **Waiting** beside it. The assistant reads it after the current step.
+If the turn ends first, the message starts the next one. The label disappears
+on delivery. Sending leaves pending approvals open.
 
 `ctrl+x s` sends the draft now, or the first queued message if the prompt is
 empty. This stops the reply or tool that is running, or withdraws a pending
@@ -184,7 +184,8 @@ approval without running the call. The line under the prompt or above the queue
 names what will stop. `ctrl+enter` does the same in terminals that report it
 separately from `enter`.
 
-Press `↑` on the first line of the prompt to select a queued message:
+Press `↑` on the first line of the prompt to manage waiting messages.
+Press `esc` to return to the conversation.
 
 | Key | Action |
 | --- | --- |
