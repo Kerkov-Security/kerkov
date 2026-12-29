@@ -58,9 +58,14 @@ from kerkov.core.compliance.workflows import (
 )
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.conversation_engine import ApprovalStrategy
-from kerkov.core.docker_command import SubprocessCommandRunner, docker_preflight_failure
+from kerkov.core.docker_command import (
+    SubprocessCommandRunner,
+    docker_failure_kind,
+    docker_preflight_failure,
+)
 from kerkov.core.knowledge_base.models import RESOURCE_SECTIONS
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.workflows.compliance_chat import compliance_note
 from kerkov.core.workflows.context import WorkflowContext, WorkflowRun
 from kerkov.core.workflows.output import WorkflowOutput
 from kerkov.tools.ansible_tool import AnsibleParams
@@ -191,6 +196,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         self._evidence = ReviewEvidence()
         self._dirty = False
         self._persistence_failed = False
+        self._remembered = False
         self._writer: asyncio.Task[None] | None = None
 
     @property
@@ -239,6 +245,11 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
     async def prepare(self, interrupt: InterruptHandle | None = None) -> None:
         blockers = controller_blockers(self.context.config)
         if blockers:
+            self.record["readiness_blocker"] = (
+                "controller_platform"
+                if self.context.config.execution_enabled
+                else "execution_disabled"
+            )
             raise ValueError(blockers[0])
         ledger = self.context.ledger()
         if ledger is None:
@@ -304,6 +315,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         scap_source = None
         if self.scap_preset and previous is None:
             if not ansible_binary():
+                self.record["readiness_blocker"] = "ansible"
                 raise ValueError(
                     "Install Ansible on the controller; run kerkov setup ansible for guidance"
                 )
@@ -388,6 +400,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         )
         if not self.request.scan.openscap:
             if not shutil.which("docker"):
+                self.record["readiness_blocker"] = "docker_cli"
                 raise ValueError(
                     "Install Docker and put its CLI on the controller PATH"
                 )
@@ -395,6 +408,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 ["docker", "info", "--format", "{{.ServerVersion}}"], timeout_seconds=10
             )
             if not result.success:
+                self.record["readiness_blocker"] = docker_failure_kind(result)
                 raise ValueError(
                     docker_preflight_failure(result, action="assessing a host")
                 )
@@ -407,6 +421,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             )
         if self.request.scan.openscap or self.request.action != "assess":
             if not ansible_binary():
+                self.record["readiness_blocker"] = "ansible"
                 raise ValueError(
                     "Install Ansible on the controller; run kerkov setup ansible for guidance"
                 )
@@ -1347,6 +1362,21 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         record.update(status=status, stage="finished", detail=detail)
         self.publish()
         await self.flush()
+        if (
+            self.context.remember is not None
+            and not self._remembered
+            and self.context_id == self.context.context_id()
+            and self.workspace == self.context.workspace()
+            and not self.context.closed()
+        ):
+            self._remembered = True
+            try:
+                self.context.remember(compliance_note(record))
+            except OSError:
+                self.output.warning(
+                    "The compliance result could not be saved to conversation history. "
+                    "Check the run record before relying on it after resume."
+                )
 
 
 def merge_history(
