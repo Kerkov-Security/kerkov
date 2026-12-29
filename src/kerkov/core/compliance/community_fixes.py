@@ -124,8 +124,8 @@ _STIG_FIXES = (
         "mitre-rhel-9-stig",
         "RHEL 9",
         "RHEL9-STIG",
-        "2.9.0",
-        "232e71b6bcf249c8c1151ba81ea7cce54ff43eec",
+        "2.9.1",
+        "d01963d8216a156078a9dbcec7220b60d9eb955a",
         "V2R9",
     ),
 )
@@ -148,6 +148,9 @@ def _catalog() -> dict[str, CommunityFix]:
         for profile, title, platform, role in _DEVSEC_FIXES
     ]
     for profile, platform, repository, version, commit, benchmark in _STIG_FIXES:
+        note = "Compare the benchmark release with your assessment. Upstream does not guarantee check mode."
+        if repository == "RHEL9-STIG":
+            note += " Check that USBGuard is installed before preview. Apply changes the firewall zone and assumes standard SSH on the host. Confirm console access before applying."
         source = Release(
             repository.lower(),
             f"https://github.com/ansible-lockdown/{repository}",
@@ -163,7 +166,7 @@ def _catalog() -> dict[str, CommunityFix]:
                 "Ansible-Lockdown",
                 platform,
                 "Whole role",
-                "Compare the benchmark release with your assessment. Upstream does not guarantee check mode.",
+                note,
                 source,
                 "lockdown_stig",
             )
@@ -243,6 +246,14 @@ def _role_playbook(fix: CommunityFix) -> str:
         "become": True,
         "tasks": [{"ansible.builtin.include_role": {"name": fix.role}}],
     }
+    if fix.id == "rhel9-stig":
+        # RHEL-09-251020 can move the interface before reloading its permanent
+        # service list. Only the pinned role's SSH item needs runtime activation.
+        play["module_defaults"] = {
+            "ansible.posix.firewalld": {
+                "immediate": "{{ (item | default('')) == 'ssh' }}"
+            }
+        }
     return json.dumps([play], indent=2) + "\n"
 
 
@@ -338,6 +349,10 @@ class CommunityFixStore:
         ):
             raise ValueError(
                 "Community fixes bundle changed. Import the pinned source again."
+            )
+        if verify and playbook.read_text(encoding="utf-8") != _role_playbook(fix):
+            raise ValueError(
+                "Community playbook changed. Import the pinned source again."
             )
         return {
             "id": fix.id,

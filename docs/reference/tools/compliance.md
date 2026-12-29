@@ -237,8 +237,25 @@ its catalog role. The controller stages the role and pinned Ansible collection
 plugins in the run workspace. It caches verified archives under
 `COMPLIANCE_PROJECTS_DIR/fixes/collections/`. Installed collections are
 unchanged. The first preview requires access to GitHub for missing sources.
-The role runs with its upstream defaults, including tasks unrelated to
-the individual findings. Check mode may change the host.
+The role can run tasks unrelated to the individual findings. Check mode may
+change the host. Review the generated playbook as well as the pinned source.
+
+The RHEL 9 STIG role uses [Ansible-Lockdown 2.9.1](https://github.com/ansible-lockdown/RHEL9-STIG/releases/tag/2.9.1).
+It discovers the audit log path in check mode and handles a missing default
+IPv4 route. Import and preview the new revision before applying it. A preview
+from 2.9.0 cannot authorize the new source. If the preview stops at
+`RHEL-09-291020`, check whether the host already has the USBGuard service.
+Check mode predicts package installation, so the service may still be absent
+when the next task tries to enable it. Review the prerequisite with the host
+administrator before retrying. A failed preview blocks apply.
+
+During apply, [RHEL-09-251020](https://github.com/ansible-lockdown/RHEL9-STIG/blob/d01963d8216a156078a9dbcec7220b60d9eb955a/tasks/Cat2/RHEL-09-251xxx.yml#L44-L117)
+can move the host interface into the drop zone before the role reloads
+the permanent service list. The generated RHEL 9 playbook activates the
+role's existing SSH service allowance in the running configuration as well.
+It leaves the zone target and allowed services unchanged from the upstream
+policy. The role assumes standard SSH on the host. Confirm recovery console
+access before applying. A successful preview cannot guarantee connectivity.
 
 **Apply whole role & verify** requires a matching successful preview. The
 workflow checks the saved evidence, profile, host identity, access settings,
