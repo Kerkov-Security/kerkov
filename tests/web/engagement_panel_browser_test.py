@@ -778,11 +778,14 @@ def test_resumed_history_renders_markdown_with_plain_notes(dashboard):
         ],
     )
     answer = page.locator(".message.assistant")
+    expect(answer).to_have_accessible_name("Kerkov")
+    expect(answer.locator(".message-label")).to_have_count(0)
     expect(answer.locator(".markdown h2")).to_have_text("Findings")
     expect(answer.locator(".message-note")).to_have_text(
         "[Preview clipped. The full message remains in the saved engagement.]\n"
         "[Incomplete response]"
     )
+    expect(page.locator(".message.user .message-label")).to_have_text("You")
     expect(page.locator(".message.user .message-body")).to_have_text("**scan** it")
 
 

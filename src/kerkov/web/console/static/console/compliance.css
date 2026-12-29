@@ -44,7 +44,7 @@
 .compliance-baseline strong { font-size: 14px; font-weight: 600; line-height: 1.5; }
 .compliance-baseline > span:not(.compliance-baseline-meta) { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .compliance-baseline .compliance-baseline-meta { color: var(--accent); font: 11px/1.5 var(--mono); letter-spacing: .02em; }
-#compliance-baselines .compliance-baseline-meta, .compliance-profile-library .compliance-baseline-count { display: none; }
+.compliance-profile-library .compliance-baseline-count { display: none; }
 .compliance-baseline[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); box-shadow: inset 3px 0 var(--accent); }
 .compliance-profile-library { display: grid; align-content: start; gap: 10px; margin-top: 10px; padding: 4px; max-height: min(44vh, 340px); overflow-y: auto; scrollbar-gutter: stable; }
 .compliance-profile-library > div:not(.compliance-profile-empty):not(:has(button:not([hidden]))) { display: none; }
@@ -87,10 +87,11 @@
 #compliance-form .compliance-actions .inventory-primary { margin-left: 0; }
 .compliance-empty { border: 1px dashed var(--line); border-radius: 8px; padding: 22px; color: var(--muted); font-size: 12px; line-height: 1.8; }
 .compliance-result { grid-area: result; min-width: 0; padding: 16px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-soft); }
-.compliance-result-heading { display: flex; justify-content: space-between; align-items: center; gap: 18px; }
-.compliance-result-heading > div:first-child { min-width: 0; }
+.compliance-result-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 18px; }
+.compliance-result-heading > div:first-child { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
 .compliance-result-heading .eyebrow { margin: 0 0 9px; }
-.compliance-result-heading .compliance-actions { flex-shrink: 0; margin: 0; }
+.compliance-result-heading .compliance-actions { min-width: 0; margin: 0; }
+#compliance-result-preview-warning { margin-top: 8px; }
 .compliance-result[data-status="attention"] { border-left: 3px solid #bd8737; }
 .compliance-result[data-status="failed"], .compliance-result[data-status="blocked"] { border-left: 3px solid #c46c65; }
 .compliance-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
@@ -178,7 +179,8 @@ button.compliance-metric[aria-pressed="true"] { background: var(--bg); border-co
 .compliance-history-item span { color: var(--muted); }
 @media (max-width: 760px) {
   .compliance-result-heading { flex-direction: column; align-items: stretch; }
-  .compliance-result-heading .compliance-actions { justify-content: flex-start; }
+  .compliance-result-heading > div:first-child { flex: none; }
+  .compliance-result-heading .compliance-actions button { flex: 1 1 10rem; }
   .compliance-setup > summary { padding: 14px; gap: 12px; }
   .compliance-result { padding: 14px; }
   .compliance-metrics { gap: 4px; }
@@ -247,6 +249,13 @@ button.compliance-metric[aria-pressed="true"] { background: var(--bg); border-co
 .compliance-chat-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .compliance-chat-actions:not(:empty) { margin-top: 8px; }
 .compliance-chat-actions label { display: grid; gap: 4px; }
+#compliance-role-option { grid-column: 1 / -1; }
+#compliance-role-option:empty { display: none; }
+.compliance-role { padding: 12px 14px; margin-top: 10px; border: 1px solid var(--line); border-left: 3px solid var(--warning); border-radius: 6px; background: var(--bg); color: var(--text); font: 13px/1.5 var(--sans); overflow-wrap: anywhere; }
+.compliance-role p { margin: 5px 0; }
+.compliance-role .compliance-role-option { display: flex; align-items: start; gap: 8px; margin-top: 10px; font-weight: 500; cursor: pointer; }
+.compliance-role-option input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; }
+.compliance-role button { margin-top: 6px; }
 
 
 .compliance-profile-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }

@@ -207,7 +207,7 @@ def test_report_downloads_use_server_content_and_show_errors(dashboard, format, 
     record = _show_record(page)
     if format == "json":
         page.locator("#compliance-run-details > summary").click()
-    page.locator(f"#compliance-export-{format}").click()
+    page.get_by_role("button", name=f"Download {format.upper()} report").click()
     request = last_request(page, "compliance.export")
     assert request["format"] == format
     expect(page.locator("#compliance-export-html")).to_be_disabled()
@@ -317,6 +317,7 @@ def test_completed_assessment_prioritizes_counts_and_failures_with_editable_setu
     expect(page.locator("#compliance-setup-profile")).to_contain_text(
         "Ubuntu 22.04 / Standard"
     )
+    expect(page.get_by_role("button", name="View fix guidance")).to_be_visible()
     assert page.locator("#compliance-metrics strong").all_text_contents() == [
         "40",
         "23",

@@ -839,6 +839,162 @@ async def test_structured_workflow_uses_shared_engine_tools_and_history(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_community_role_previews_applies_and_verifies_in_web_session(
+    tmp_path, monkeypatch
+):
+    from kerkov.core.compliance import role_collections
+    from kerkov.core.knowledge_base.models import LedgerSection
+    from kerkov.core.session.approval_mode_manager import ApprovalMode
+    from kerkov.models.basic_models import LLMResponse, ToolCall
+    from kerkov.web.runtime.session import WebKerkovSession
+    from tests.core.compliance.community_fixes_test import _create_mock_role_archive
+    from tests.core.compliance.role_collections_test import _MODULE, _PIN
+    from tests.core.workflows.community_remediation_test import (
+        _create_mock_profile,
+        _create_mock_result,
+    )
+    from tests.tools.ansible_tool_test import _FakeExecutor, _recap
+    from tests.web.web_runtime_test import _config, _FakeProvider
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    cache = tmp_path / "cache"
+    profile = await asyncio.to_thread(_create_mock_profile, cache)
+    config = _config(tmp_path, execution_enabled=True).model_copy(
+        update={"compliance_projects_dir": str(cache)}
+    )
+    bus = WebEventBus()
+    provider = _FakeProvider([])
+    session = WebKerkovSession(bus, config=config, provider=provider)
+    with patch("kerkov.web.runtime.session.start_update_check"):
+        await session.initialize()
+    session._apply_system_prompt_if_needed()
+    session.approval_mode_manager.set(ApprovalMode.PERMISSIVE)
+    download = AsyncMock(return_value=_create_mock_role_archive(_MODULE))
+    executor = _FakeExecutor(
+        summary={
+            "complete": True,
+            "hosts": {"selected_asset": _recap()},
+            "failed_tasks": [],
+        }
+    )
+    scans = []
+
+    async def complete(messages, **kwargs):
+        run = session.compliance_run
+        if not run.assessment_count:
+            name, params = "compliance_scan", run.scan
+        elif run.remediation and not run.remediation_attempted:
+            name, params = "ansible", run.remediation
+        elif run.request.action == "apply" and not run.record["after"]:
+            name, params = "compliance_scan", {
+                **run.scan,
+                "profile": run.record["before"]["artifact_directory"] + "/profile",
+            }
+        else:
+            return LLMResponse(content="Completed", model="fake-model")
+        return LLMResponse(
+            content="",
+            model="fake-model",
+            tool_calls=[
+                ToolCall(
+                    tool_name=name,
+                    parameters=params,
+                    call_id=f"call-{len(scans)}-{len(executor.calls)}",
+                )
+            ],
+        )
+
+    async def scan(tool, params):
+        run = session.compliance_run
+        scans.append((run.request.action, run.remediation_attempted))
+        return _create_mock_result(
+            run,
+            params.model_dump(),
+            "passed" if run.remediation_attempted else "failed",
+        )
+
+    async def submit(request):
+        await session.handle_user_message(
+            "Run selected compliance plan",
+            workflow_id="community-" + request["action"],
+            workflow_request=request,
+        )
+        updates = [
+            event["payload"]["run"]
+            for event in bus.drain_nowait()
+            if event["type"] == "compliance.updated"
+        ]
+        saved = WorkflowStore(session.workspace_path).load(updates[-1]["id"])
+        assert saved["status"] == updates[-1]["status"]
+        return saved
+
+    try:
+        asset_id = await session.findings_ledger.add(
+            LedgerSection.ASSETS,
+            {"kind": "ip", "value": "192.0.2.1"},
+            engagement_id=session.engagement_store.engagement_id,
+        )
+        request = _create_mock_request(
+            tmp_path, "assess", baseline_id=None, resource_id=asset_id
+        )
+        request.scan.profile = str(profile)
+        provider.complete = AsyncMock(side_effect=complete)
+        with (
+            patch.dict(role_collections._COLLECTIONS, {"os_hardening": (_PIN,)}),
+            patch.object(
+                role_collections.GitHubRepositories, "download_commit", download
+            ),
+            patch(
+                "kerkov.core.workflows.compliance.shutil.which",
+                return_value="/bin/docker",
+            ),
+            patch(
+                "kerkov.core.workflows.compliance.ansible_binary",
+                return_value="/bin/ansible-playbook",
+            ),
+            patch(
+                "kerkov.core.workflows.compliance.SubprocessCommandRunner.run",
+                new=AsyncMock(return_value=CommandResult(exit_code=0)),
+            ),
+            patch.object(ComplianceScanTool, "run", scan),
+            patch(
+                "kerkov.tools.ansible_tool.ansible_binary",
+                return_value="/bin/ansible-playbook",
+            ),
+            patch("kerkov.tools.ansible_tool.AnsibleExecutor.run", executor.run),
+        ):
+            assessment = await submit(request.model_dump())
+            assert assessment["status"] == "attention", assessment["detail"]
+            role = {
+                **request.model_dump(),
+                "action": "preview",
+                "community_fixes_of": assessment["id"],
+                "community_fix_id": "os_hardening",
+            }
+            preview = await submit(role)
+            assert preview["status"] == "previewed", preview["detail"]
+            applied = await submit(
+                {**role, "action": "apply", "preview_id": preview["id"]}
+            )
+        assert applied["status"] == "verified", applied["detail"]
+        assert scans == [
+            ("assess", False),
+            ("preview", False),
+            ("apply", False),
+            ("apply", True),
+        ]
+        assert ["--check" in args for args, _, _ in executor.calls] == [True, False]
+        assert applied["plan"]["community_fix"]["id"] == "os_hardening"
+        assert (
+            applied["plan"]["community_collections"]
+            == preview["plan"]["community_collections"]
+        )
+        download.assert_awaited_once()
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
 async def test_context_overflow_fails_the_workflow_with_its_guidance(tmp_path):
     from kerkov.web.runtime.session import WebKerkovSession
     from tests.web.web_runtime_test import _config, _FakeProvider
