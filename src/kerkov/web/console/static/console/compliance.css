@@ -257,6 +257,8 @@ button.compliance-metric[aria-pressed="true"] { background: var(--bg); border-co
 [data-theme="light"] .compliance-view { --compliance-attention: #875a18; --compliance-error: #9b4038; --compliance-pass: #286545; }
 
 .compliance-chat-workflow > p { margin: 0; }
+[data-docker-result]:not(:empty) { display: block; margin-top: 6px; font-weight: 500; }
+button[data-docker-check] { display: block; margin-top: 8px; }
 .compliance-chat-workflow .compliance-chat-target { font-weight: 600; overflow-wrap: anywhere; margin-bottom: 4px; }
 .compliance-chat-summary p, .compliance-chat-summary ul { margin: 8px 0 0; }
 .compliance-chat-summary { overflow-wrap: anywhere; }

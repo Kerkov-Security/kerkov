@@ -886,8 +886,12 @@ show what to check on the controller. Start Docker Desktop or the local
 service as needed. In WSL, confirm integration for the distribution running
 Kerkov. Choose **Check Docker** to test the connection. It runs a read-only
 `docker info` check with a ten-second timeout. It leaves the host and settings
-alone. When Docker is ready, choose **Restart assessment** to run the checks
-again with the saved profile and normal approvals.
+alone. A successful check replaces the startup instructions with a ready
+message and highlights **Restart assessment**. If setup is open, close it
+to see the restart button. The next chat turn receives the latest recheck
+outcome without raw diagnostics or a change to the saved result. A new
+assessment or engagement clears the update. Choose **Restart assessment**
+to run the checks again with the saved profile and normal approvals.
 
 To revisit a specific assessment, open it in **Previous assessments** and
 choose **Ask about this result**. Kerkov adds an editable question to your

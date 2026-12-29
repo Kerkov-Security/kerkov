@@ -12,7 +12,7 @@ from kerkov.core.compliance.review import ReviewEvidence, export_report
 from kerkov.core.compliance.workflows import WorkflowStore
 from kerkov.core.docker_command import CommandResult, SubprocessCommandRunner
 from kerkov.web.console.consumers import ConsoleConsumer
-from kerkov.web.runtime.compliance import read_compliance_details
+from kerkov.web.runtime.compliance import DockerRecheck, read_compliance_details
 from kerkov.web.runtime.events import WebEventBus
 from tests.core.compliance.openscap_test import DATASTREAM_FIXTURE
 from tests.core.compliance.review_test import _create_mock_record
@@ -25,6 +25,7 @@ def _create_mock_session(workspace):
         workspace_path=workspace,
         inventory=SimpleNamespace(context_id="context"),
         bus=WebEventBus(),
+        docker_recheck=None,
         _closed=False,
     )
     request = {
@@ -241,14 +242,40 @@ async def test_docker_recheck_runs_only_the_bounded_controller_check(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["queued", "in_flight"])
+async def test_an_older_docker_reply_cannot_replace_a_later_chat_update(tmp_path, when):
+    session, request = _create_mock_session(tmp_path)
+    session.config = SimpleNamespace(execution_enabled=True)
+    request["type"] = "compliance.docker.check"
+    latest = DockerRecheck("newer")
+    session.docker_recheck = (
+        latest if when == "queued" else DockerRecheck(request["request_id"])
+    )
+
+    async def respond():
+        session.docker_recheck = latest
+        return CommandResult(0)
+
+    with (
+        patch("kerkov.core.workflows.compliance.sys.platform", "linux"),
+        patch.object(SubprocessCommandRunner, "docker_info", side_effect=respond),
+    ):
+        await read_compliance_details(session, request)
+    assert session.docker_recheck is latest and latest.prompt() is None
+    assert session.bus.drain_nowait()[0]["payload"]["docker_available"]
+
+
+@pytest.mark.asyncio
 async def test_docker_recheck_rejects_disabled_execution_and_stale_context(tmp_path):
     session, request = _create_mock_session(tmp_path)
     session.config = SimpleNamespace(execution_enabled=False)
+    session.docker_recheck = DockerRecheck(request["request_id"])
     request["type"] = "compliance.docker.check"
     with patch.object(SubprocessCommandRunner, "run") as run:
         await read_compliance_details(session, request)
         (event,) = session.bus.drain_nowait()
         assert "EXECUTION_ENABLED" in event["payload"]["detail"]
+        assert session.docker_recheck.prompt() is None
         session.config.execution_enabled = True
         await read_compliance_details(session, {**request, "context_id": "stale"})
         session._closed = True

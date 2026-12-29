@@ -6,6 +6,7 @@ import asyncio
 import os
 import shlex
 import sys
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -387,6 +388,27 @@ async def read_evidence(session: WebKerkovSession, content: dict[str, Any]) -> N
         )
 
 
+@dataclass
+class DockerRecheck:
+    """A controller observation for the next chat turn in this engagement."""
+
+    request_id: str
+    available: bool | None = None
+
+    def prompt(self) -> str | None:
+        if self.available is None:
+            return None
+        outcome = (
+            "Docker responded."
+            if self.available
+            else "The check could not confirm Docker availability."
+        )
+        return (
+            f"Last manual Docker check on the controller. {outcome} "
+            "This did not test SSH, run an assessment, change settings or grant approval."
+        )
+
+
 async def _check_docker(session: WebKerkovSession) -> dict[str, Any]:
     blockers = controller_blockers(session.config)
     if blockers:
@@ -394,19 +416,25 @@ async def _check_docker(session: WebKerkovSession) -> dict[str, Any]:
     try:
         result = await SubprocessCommandRunner().docker_info()
     except (OSError, RuntimeError):
-        return {"detail": "Could not check Docker on the controller. Try again."}
+        return {
+            "docker_available": False,
+            "detail": "Could not check Docker on the controller. Try again.",
+        }
     if result.success:
         return {"docker_available": True}
     if result.timed_out:
         return {
-            "detail": "Docker did not respond within 10 seconds. Check again when it has started."
+            "docker_available": False,
+            "detail": "Docker did not respond within 10 seconds. Check again when it has started.",
         }
     if result.exit_code is None:
         return {
-            "detail": "The controller could not start the Docker CLI. Check its installation and PATH."
+            "docker_available": False,
+            "detail": "The controller could not start the Docker CLI. Check its installation and PATH.",
         }
     return {
-        "detail": "Docker is still unavailable. Check Docker access from the same terminal that runs Kerkov."
+        "docker_available": False,
+        "detail": "Docker is still unavailable. Check Docker access from the same terminal that runs Kerkov.",
     }
 
 
@@ -474,8 +502,10 @@ async def read_compliance_details(
             )
         }
 
+    recheck = None
     try:
         if event_type == "compliance.docker.check":
+            recheck = session.docker_recheck
             result = await _check_docker(session)
         else:
             result = await asyncio.to_thread(read)
@@ -490,6 +520,8 @@ async def read_compliance_details(
         and context_id == session.inventory.context_id
         and workspace == session.workspace_path
     ):
+        if recheck is not None and recheck.request_id == request_id:
+            recheck.available = result.get("docker_available")
         address = {
             "context_id": context_id,
             "run_id": content.get("run_id"),

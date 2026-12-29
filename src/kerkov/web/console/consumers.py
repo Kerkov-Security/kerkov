@@ -17,6 +17,7 @@ from kerkov.core.compliance.review import ReviewEvidence
 from kerkov.core.process.subprocess_support import ensure_subprocess_support
 from kerkov.web.runtime.agents import AGENT_REQUESTS
 from kerkov.web.runtime.compliance import (
+    DockerRecheck,
     list_runs,
     read_compliance_details,
     read_evidence,
@@ -419,6 +420,9 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                 or content.get("context_id") != self.session.inventory.context_id
             ):
                 return
+            if event_type == "compliance.docker.check":
+                # Another review can delay execution until after a new run starts.
+                self.session.docker_recheck = DockerRecheck(request_id)
             if (
                 self._compliance_review_task is not None
                 and not self._compliance_review_task.done()
