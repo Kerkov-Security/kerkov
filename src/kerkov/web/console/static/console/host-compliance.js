@@ -1075,7 +1075,8 @@ class HostCompliance {
     if (!issue) {
       if (record.detail?.startsWith("Docker is installed, but its daemon is not running or is unreachable.")) issue = "docker_daemon";
       else if (record.detail?.startsWith("Docker is installed, but this user cannot access the daemon.")) issue = "docker_permission";
-      else if (record.detail?.startsWith("Install Docker and put its CLI on the controller PATH")) issue = "docker_cli";
+      else if (record.detail?.startsWith("Install Docker and put its CLI on the controller PATH") ||
+               record.detail?.startsWith("Could not run the Docker CLI.")) issue = "docker_cli";
     }
     const guidance = {
       docker_daemon: "Start Docker Desktop or the Docker service. In WSL, check that Docker Desktop integration is enabled for this distribution.",

@@ -733,22 +733,24 @@ async def test_reconnect_projects_unknown_run_and_evidence_stays_confined(tmp_pa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("failure", "reason"),
+    ("failure", "reason", "blocker"),
     [
         (
             CommandResult(1, stderr="daemon unreachable: private-value"),
             "could not reach",
+            "docker_daemon",
         ),
         (
             CommandResult(1, stderr="permission denied: private-value"),
             "could not access",
+            "docker_permission",
         ),
-        (CommandResult(None, error="private-value"), "could not run"),
-        (CommandResult(None, timed_out=True), "timed out"),
+        (CommandResult(None, error="private-value"), "could not run", "docker_cli"),
+        (CommandResult(None, timed_out=True), "timed out", "docker_timeout"),
     ],
 )
 async def test_docker_failure_reaches_next_chat_without_a_summary_or_raw_logs(
-    tmp_path, failure, reason
+    tmp_path, failure, reason, blocker
 ):
     from kerkov.core.knowledge_base.models import LedgerSection
     from kerkov.models.basic_models import LLMResponse
@@ -786,7 +788,12 @@ async def test_docker_failure_reaches_next_chat_without_a_summary_or_raw_logs(
                 workflow_request=request.model_dump(),
             )
         assert provider.requests == []
-        assert not any(e["type"] == "assistant.message" for e in bus.drain_nowait())
+        events = bus.drain_nowait()
+        assert not any(e["type"] == "assistant.message" for e in events)
+        runs = [
+            e["payload"]["run"] for e in events if e["type"] == "compliance.updated"
+        ]
+        assert runs[-1]["readiness_blocker"] == blocker
         store = session.engagement_store
         note = store.load_engagement(store.engagement_id).messages[-1]
         assert note.context_only and note.role == "user"

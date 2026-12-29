@@ -303,9 +303,40 @@ def test_removing_a_queued_message_before_preview_finishes_keeps_auto(dashboard:
     ]
 
 
-@pytest.mark.parametrize("origin", ["conversation", "saved"])
+@pytest.mark.parametrize(
+    ("origin", "failure", "guidance"),
+    [
+        (
+            "conversation",
+            {
+                "detail": "Docker is installed, but its daemon is not running or is unreachable."
+            },
+            "Start Docker Desktop",
+        ),
+        (
+            "saved",
+            {
+                "detail": "Could not run the Docker CLI. Install Docker and ensure `docker` is on PATH."
+            },
+            "Check that the Docker CLI is installed",
+        ),
+        (
+            "conversation",
+            {
+                "readiness_blocker": "docker_timeout",
+                "detail": "Docker is installed, but its daemon is not running or is unreachable.",
+            },
+            "Docker took too long",
+        ),
+        (
+            "saved",
+            {"readiness_blocker": "docker_permission", "detail": "Docker unavailable."},
+            "Check Docker permissions",
+        ),
+    ],
+)
 def test_restart_after_docker_failure_reuses_the_scan_without_automatic_fixes(
-    dashboard: Page, origin: str
+    dashboard: Page, origin: str, failure: dict, guidance: str
 ):
     page = dashboard
     _open(page, cached=True, configure=False)
@@ -318,9 +349,9 @@ def test_restart_after_docker_failure_reuses_the_scan_without_automatic_fixes(
     record.update(
         request=first["workflow_request"],
         status="failed",
-        detail="Docker is installed, but its daemon is not running or is unreachable.",
         before=None,
         controls=[],
+        **failure,
     )
     _finish(page, first, record)
     card = page.get_by_role("article", name="Compliance assessment")
@@ -329,6 +360,9 @@ def test_restart_after_docker_failure_reuses_the_scan_without_automatic_fixes(
     draft.fill("My next question")
     if origin == "saved":
         card.get_by_role("button", name="View assessment results").click()
+    expect(page.get_by_text(guidance, exact=False).filter(visible=True)).to_have_count(
+        1
+    )
     check = page.get_by_role("button", name="Check Docker", exact=True)
     expect(
         page.get_by_text("Assessment stopped before SSH.", exact=False).filter(
