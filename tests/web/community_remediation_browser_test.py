@@ -257,6 +257,84 @@ def test_failed_import_requires_manual_retry(dashboard: Page):
     assert len(sent(page, "compliance.run")) == 1
 
 
+def test_failed_preview_shows_partial_estimate_and_opens_the_log(dashboard: Page):
+    page = dashboard
+    page.set_viewport_size({"width": 390, "height": 844})
+    record, role = _assessment(page, automatic=True)
+    request, preview = _preview(page, record, role)
+    preview.update(status="failed", detail="Ansible reported 1 failed task.")
+    preview["remediation"].update(
+        success=False,
+        log_artifact="/workspace/artifacts/ansible.log",
+        failed_tasks=[
+            {"kind": "failed", "task": "Review <settings>"},
+            {"kind": "unreachable", "task": "[no_log]"},
+        ],
+    )
+    _finish(page, request, preview)
+    card = page.get_by_role("article", name="Compliance preview")
+    expect(card).to_contain_text("Change estimates are partial")
+    expect(card).to_contain_text("Failed task · Review <settings>")
+    expect(card).to_contain_text("Task name hidden by the playbook")
+    expect(card).not_to_contain_text("[no_log]")
+    expect(card).not_to_contain_text("Ansible check mode predicts")
+    expect(card.get_by_role("button", name="Retry preview")).to_be_visible()
+    expect(card.get_by_role("checkbox")).not_to_be_checked()
+    expect(page.get_by_role("button", name="Apply whole role & verify")).to_have_count(
+        0
+    )
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    card.get_by_role("button", name="View Ansible log").click()
+    evidence = last_request(page, "compliance.evidence")
+    assert evidence["run_id"] == preview["id"] and evidence["phase"] == "remediation"
+    body = "earlier tasks\n" * 100 + "TASK FAILED\nPLAY RECAP"
+    reply = {"context_id": "context-1", "run_id": preview["id"]}
+    emit(page, "compliance.evidence", {**reply, "phase": "remediation", "body": body})
+    emit(page, "compliance.evidence", {**reply, "phase": "before", "body": "stale"})
+    log = page.locator("#compliance-evidence-preview")
+    expect(log).to_be_visible()
+    expect(log).to_contain_text("PLAY RECAP")
+    assert log.evaluate(
+        "el => el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1"
+    )
+    assert len(sent(page, "compliance.run")) == 2
+
+
+@pytest.mark.parametrize("attempted", [False, True, None])
+def test_manual_apply_recovery_requires_confirmed_no_attempt(
+    dashboard: Page, attempted
+):
+    page = dashboard
+    record, role = _assessment(page, automatic=True)
+    request, preview = _preview(page, record, role)
+    _finish(page, request, preview)
+    apply = last_request(page, "compliance.run")
+    failed = {
+        **preview,
+        "id": "c" * 32,
+        "request": apply["workflow_request"],
+        "status": "failed",
+        "detail": "Docker is unavailable.",
+        "remediation": None,
+        "before": None,
+    }
+    if attempted is not None:
+        failed["remediation_attempted"] = attempted
+    _finish(page, apply, failed)
+    review = page.get_by_role("button", name="Review preview again")
+    retry = page.get_by_role("button", name="Apply whole role & verify")
+    if attempted is False:
+        expect(
+            page.get_by_role("article", name="Compliance remediation")
+        ).to_contain_text("Apply stopped before Ansible ran")
+        review.click()
+        expect(retry).to_be_visible()
+    else:
+        expect(review).to_have_count(0)
+        expect(retry).to_have_count(0)
+    assert len(sent(page, "compliance.run")) == 3
+
+
 def test_role_review_reuses_preparation_and_keeps_manual_preview(dashboard: Page):
     page = dashboard
     page.set_viewport_size({"width": 390, "height": 844})

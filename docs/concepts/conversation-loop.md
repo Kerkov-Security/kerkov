@@ -142,8 +142,8 @@ decides what happens next.
   The front end then starts the next turn on the entry.
 - **Holding** the queue keeps entries where they are until the operator sends
   again. Front ends hold it after Stop and after a failed turn. The engine holds
-  it when the provider's reply is empty or cut off by the output limit, unless an
-  entry is being sent now. A Compliance turn has no queue for the engine to hold,
+  it when the provider's reply is empty or cut off by the output limit, or when the
+  iteration cap ends the turn early, unless an entry is being sent now. A Compliance turn has no queue for the engine to hold,
   so the front end holds it when that turn's `outcome` is `stuck` or the run
   finishes as failed, blocked or incomplete.
 

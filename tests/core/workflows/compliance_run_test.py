@@ -17,7 +17,11 @@ from kerkov.core.compliance.baselines import builtin_baselines
 from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore
 from kerkov.core.docker_command import CommandResult
 from kerkov.core.knowledge_base.models import LedgerEntry
-from kerkov.core.workflows.compliance import PERSISTENCE_FAILURE, ComplianceRun
+from kerkov.core.workflows.compliance import (
+    PERSISTENCE_FAILURE,
+    ComplianceRun,
+    read_evidence,
+)
 from kerkov.core.workflows.context import WorkflowContext, WorkflowObserver
 from kerkov.tools.ansible_tool import AnsibleParams
 from kerkov.tools.base_tool import ToolResult
@@ -243,12 +247,54 @@ async def test_preview_apply_and_verification_are_saved_and_compared(tmp_path):
     await apply.finish(EventInterrupt())
     saved = WorkflowStore(tmp_path).load(apply.record["id"])
     assert saved["status"] == "verified"
+    assert saved["remediation_attempted"] is True
     assert all(
         c["before"] == "failed" and c["after"] == "passed"
         for c in apply.projection()["controls"]
     )
     assert front.approval_strategy.approve.await_count == 5
     assert front.sink.assistant == []
+
+
+@pytest.mark.asyncio
+async def test_failure_during_apply_preparation_is_distinct_from_an_attempt(tmp_path):
+    run = ComplianceRun(
+        _create_mock_front_end(tmp_path).context,
+        _create_mock_request(tmp_path, "apply", preview_id="a" * 32),
+    )
+    run.failed = True
+    run.record["detail"] = "Docker is unavailable."
+    await run.finish(EventInterrupt())
+    saved = WorkflowStore(tmp_path).load(run.record["id"])
+    assert saved["status"] == "failed"
+    assert saved["remediation_attempted"] is False
+
+
+def test_remediation_log_keeps_the_failure_and_recap_within_the_preview_limit(tmp_path):
+    run = ComplianceRun(
+        _create_mock_front_end(tmp_path).context,
+        _create_mock_request(tmp_path),
+    )
+    log = tmp_path / "artifacts" / "ansible.log"
+    log.parent.mkdir(exist_ok=True)
+    run.record["remediation"] = {"log_artifact": str(log)}
+    run.record["before"] = {"normalized_artifact": str(log)}
+    WorkflowStore(tmp_path).save(run.record)
+    run_id = run.record["id"]
+    log.write_bytes(b"x" * 32000)
+    assert read_evidence(tmp_path, run_id, "remediation") == "x" * 32000
+    log.write_bytes(
+        b"PLAY start"
+        + b"x" * 33000
+        + b"HIDDEN"
+        + b"x" * 33000
+        + b"\xffFAILED\nPLAY RECAP"
+    )
+    body = read_evidence(tmp_path, run_id, "remediation")
+    assert body.startswith("PLAY start") and body.endswith("FAILED\nPLAY RECAP")
+    assert "Middle omitted" in body and "HIDDEN" not in body
+    assert len(body) < 32100
+    assert "PLAY RECAP" not in read_evidence(tmp_path, run_id, "before")
 
 
 @pytest.mark.asyncio

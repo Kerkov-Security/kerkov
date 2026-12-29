@@ -39,6 +39,8 @@ from kerkov.core.workflows.compliance import read_evidence as read_artifact
 from kerkov.core.workflows.context import WorkflowContext, WorkflowObserver
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_notice
 from kerkov.models.basic_models import ToolCall
+from kerkov.tools.ansible_tool import AnsibleTool
+from kerkov.tools.base_tool import BaseTool, ToolResult
 from kerkov.tools.compliance_scan_tool import ComplianceScanParams, ComplianceScanTool
 from kerkov.web.runtime.events import WebEventBus, WorkflowEventBus
 from kerkov.web.runtime.output import WebOutputSink
@@ -97,6 +99,83 @@ def build_run(
     return ComplianceRun(context, WorkflowRequest.model_validate(request))
 
 
+def is_community_plan(run: ComplianceRun) -> bool:
+    """Match verified community assessments and pinned role operations."""
+    request = run.request
+    if request.community_fix_id:
+        return True
+    bundle = run.record["plan"].get("profile_bundle") or {}
+    source = bundle.get("source") or {}
+    return (
+        request.action == "assess"
+        and not request.baseline_id
+        and not request.custom_profile
+        and not request.scan.openscap
+        and not request.remediation
+        and source.get("verification") == "cache-verified"
+    )
+
+
+async def run_community_plan(
+    session: WebKerkovSession, run: ComplianceRun, interrupt: EventInterrupt
+) -> None:
+    """Execute just the requested stage through the normal workflow and tool approvals."""
+
+    async def call(kind: type[BaseTool], params: dict[str, Any], phase: str) -> None:
+        if run.blocked or interrupt.interrupt_requested.is_set():
+            return
+        tool = next((t for t in session.tools if isinstance(t, kind)), None)
+        if tool is None:
+            raise ValueError(f"The required tool for {phase} is unavailable.")
+        run.output.tool_start(tool.name, params)
+        decision, result = await session.engine.execute_tool_call(
+            tool,
+            ToolCall(
+                tool_name=tool.name,
+                parameters=params,
+                call_id=f"{run.record['id']}-{phase}",
+            ),
+            approval=run,
+            output=run.output,
+            interrupt=interrupt,
+            stop_sensitive=True,
+        )
+        if result is None:
+            reason = decision.user_message or "The requested operation was declined."
+            if not run.blocked:
+                run.blocked = True
+                run.record["detail"] = reason
+            result = ToolResult(success=False, output="", error=reason)
+        if result.success:
+            run.output.tool_succeeded(tool.name, result)
+        else:
+            run.output.tool_failed(tool.name, result)
+        await run.flush()
+
+    token = set_current_workspace(run.workspace)
+    try:
+        await call(ComplianceScanTool, dict(run.scan), "assessment")
+        before = run.record["before"]
+        if (
+            run.failed
+            or run.blocked
+            or run.request.action == "assess"
+            or not before
+            or not before["counts"]["failed"]
+            or not run.remediation
+        ):
+            return
+        verification = (
+            run.verification_scan() if run.request.action == "apply" else None
+        )
+        await call(AnsibleTool, dict(run.remediation), run.request.action)
+        # An unsuccessful apply can still make changes. Verify once, never reapply.
+        if verification and run.remediation_attempted:
+            await call(ComplianceScanTool, verification, "verification")
+    finally:
+        reset_current_workspace(token)
+
+
 class RecommendationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -109,7 +188,7 @@ class RecommendationRequest(BaseModel):
 async def recommend_for_host(
     session: WebKerkovSession,
     content: dict[str, Any],
-    bus: WorkflowEventBus,
+    bus: WebEventBus,
     interrupt: EventInterrupt,
     message_id: str,
 ) -> None:
@@ -239,7 +318,7 @@ async def read_evidence(session: WebKerkovSession, content: dict[str, Any]) -> N
             read_artifact,
             workspace,
             content.get("run_id", ""),
-            content.get("phase"),
+            content.get("phase", ""),
         )
     except (OSError, ValueError, TypeError):
         body = "Evidence could not be read. Inspect the saved artifact references and refresh the assessment history."
@@ -250,7 +329,12 @@ async def read_evidence(session: WebKerkovSession, content: dict[str, Any]) -> N
     ):
         session.bus.emit(
             "compliance.evidence",
-            {"context_id": context_id, "run_id": content.get("run_id"), "body": body},
+            {
+                "context_id": context_id,
+                "run_id": content.get("run_id"),
+                "phase": content.get("phase"),
+                "body": body,
+            },
         )
 
 
@@ -305,9 +389,11 @@ async def read_compliance_details(
                 workspace, record, content.get("format", ""), evidence=evidence
             )
         profile, control_id = content.get("profile"), content.get("control_id")
-        if not all(
-            isinstance(value, str) and 1 <= len(value) <= 1024
-            for value in (profile, control_id)
+        if (
+            not isinstance(profile, str)
+            or not isinstance(control_id, str)
+            or not 1 <= len(profile) <= 1024
+            or not 1 <= len(control_id) <= 1024
         ):
             raise ValueError("Select a control and its profile")
         return {

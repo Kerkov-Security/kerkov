@@ -980,6 +980,17 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             return ToolApprovalResult(approved=False, user_message=PERSISTENCE_FAILURE)
         return result
 
+    def verification_scan(self) -> dict[str, Any]:
+        """Reuse the exact profile snapshot from the fresh pre-apply assessment."""
+        if self.request.scan.openscap:
+            return dict(self.scan)
+        directory = (self.record["before"] or {}).get("artifact_directory")
+        if not isinstance(directory, str) or not directory:
+            raise ValueError(
+                "The fresh assessment did not identify a verification snapshot."
+            )
+        return {**self.scan, "profile": directory + "/profile"}
+
     def _check_call(self, tool: BaseTool, params: dict) -> str | None:
         if self.saved_evidence_preview:
             return "This PCI DSS preview uses saved evidence without executing tools"
@@ -1005,11 +1016,9 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             if self.remediation_attempted and self.request.action != "apply":
                 return "This preview does not include a verification stage"
             actual = ComplianceScanParams.model_validate(params).model_dump()
-            expected = dict(self.scan)
-            if self.assessment_count and not self.request.scan.openscap:
-                expected["profile"] = (
-                    self.record["before"]["artifact_directory"] + "/profile"
-                )
+            expected = (
+                self.verification_scan() if self.assessment_count else dict(self.scan)
+            )
             actual.pop("timeout_seconds", None)
             expected.pop("timeout_seconds", None)
             # Verification compares control IDs from the returned rows, so a
@@ -1299,6 +1308,8 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 "incomplete",
                 "The selected workflow did not complete. Review saved evidence.",
             )
+        if self.request.action == "apply":
+            record["remediation_attempted"] = self.remediation_attempted
         record.update(status=status, stage="finished", detail=detail)
         self.publish()
         await self.flush()
@@ -1341,6 +1352,14 @@ def read_evidence(workspace: Path, run_id: str, phase: str) -> str:
         raise ValueError("Evidence must belong to this engagement workspace")
     with path.open("rb") as handle:
         body = handle.read(32_001)
+        if phase == "remediation" and len(body) > 32_000:
+            # Ansible writes the failed task and final recap at the end.
+            handle.seek(-28_000, 2)
+            return (
+                body[:4_000].decode("utf-8", errors="replace")
+                + "\n[Middle omitted. Full log remains in the saved artifact.]\n"
+                + handle.read(28_000).decode("utf-8", errors="replace")
+            )
     return body[:32_000].decode("utf-8", errors="replace") + (
         "\n[Preview limited to 32,000 bytes. Full evidence remains in the saved artifact.]"
         if len(body) > 32_000

@@ -198,10 +198,10 @@ Press `↑` on the first line of the prompt to select a queued message:
   after a command wait for it unless you move them to the top.
 - **`esc` `esc`** interrupts the turn, and the next queued message is sent.
 - **`ctrl+c`** interrupts the turn and puts the queue on hold until you send
-  something. A failed turn, or a reply that is empty or cut off by the output
-  limit, does the same. While the queue is on hold and nothing
-  is running, commands run immediately, so you can switch provider before you
-  send the rest.
+  something. A failed turn, one that reaches the iteration limit, or a reply that
+  is empty or cut off by the output limit does the same. While the queue is on
+  hold and nothing is running, commands run immediately, so you can switch
+  provider before you send the rest.
 - **Compliance runs** finish before queued messages are sent. A run that fails,
   is blocked or ends incomplete puts the queue on hold. Send now is unavailable
   during a run.
