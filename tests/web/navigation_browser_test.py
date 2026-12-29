@@ -187,7 +187,7 @@ def test_mode_picker_recolors_the_workspace_after_confirmation(
     root = page.locator("html")
     if root.get_attribute("data-theme") != theme:
         page.locator("#theme-toggle").click()
-    logo = page.locator(".welcome-art img:visible")
+    logo = page.locator(".brand-mark img:visible")
     expected_logo = f"/static/console/brand/kerkov-{theme}.png"
     expect(logo).to_have_attribute("src", expected_logo)
 

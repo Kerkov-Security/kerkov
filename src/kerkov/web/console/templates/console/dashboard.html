@@ -7,10 +7,10 @@
     <title>Kerkov Web Console</title>
     <link rel="icon" type="image/png" href="{% static 'console/brand/favicon.png' %}">
     <script src="{% static 'console/theme.js' %}?v=2"></script>
-    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=17">
-    <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=2">
+    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=18">
+    <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=5">
+    <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=6">
     <link rel="stylesheet" href="{% static 'console/agents.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=7">
     <script src="{% static 'console/agents.js' %}?v=2" defer></script>
@@ -21,7 +21,7 @@
     <script src="{% static 'console/compliance-fixes.js' %}?v=1" defer></script>
     <script src="{% static 'console/host-compliance.js' %}?v=33" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
-    <script src="{% static 'console/inventory.js' %}?v=20" defer></script>
+    <script src="{% static 'console/inventory.js' %}?v=21" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=5" defer></script>
     <script src="{% static 'console/providers.js' %}?v=3" defer></script>
     <script src="{% static 'console/network-map.js' %}?v=8" defer></script>
@@ -42,7 +42,7 @@
     <link rel="stylesheet" href="{% static 'console/mcp.css' %}?v=2">
     <script src="{% static 'console/mcp.js' %}?v=4" defer></script>
     <script src="{% static 'console/elicitation.js' %}?v=1" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=55" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=56" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -72,7 +72,6 @@
               Role <span class="mode-indicator" aria-hidden="true"></span><strong id="mode-name">{{ default_mode.name }}</strong>
               <svg class="icon" aria-hidden="true"><use href="#icon-chevron"/></svg>
             </button>
-            <button id="stop-button" type="button" aria-label="Stop main run" title="Stop the main run" disabled hidden>Stop</button>
             <span class="socket-state" id="socket-state" role="status" aria-live="polite">Connecting</span>
           </div>
           <div class="header-actions">
@@ -472,7 +471,6 @@
                 </div>
                 <div class="message-stream" id="message-stream" role="log" aria-live="polite" aria-relevant="additions text" tabindex="0" aria-label="Conversation and tool activity">
                   <section class="welcome-state" id="welcome-state" aria-labelledby="welcome-title">
-                    {% include "console/welcome-art.html" %}
                     <h2 id="welcome-title">What are we investigating?</h2>
                     <p class="welcome-description" role="status">Chat in <span id="welcome-mode">{{ default_mode.name }}</span> mode or choose where to start.</p>
                     <div class="welcome-actions">
@@ -503,14 +501,14 @@
 
                 <div id="conversation-approval-host">
                   <section class="approval-tray" id="approval-tray" aria-label="Pending approvals" aria-live="assertive" hidden>
-                    <p class="approval-tray-title">Action required before Kerkov can continue</p>
+                    <p class="approval-tray-title">Approval needed to continue</p>
                     <div class="approval-list" id="approval-list"></div>
                   </section>
                 </div>
                 <form class="composer" id="composer">
                   <div class="composer-field">
                     <label class="sr-only" for="message-input">Message</label>
-                    <textarea id="message-input" name="message" rows="2" autocomplete="off" maxlength="32000" placeholder="Ask Kerkov or type / for commands" aria-describedby="composer-hint" disabled></textarea>
+                    <textarea id="message-input" name="message" rows="2" autocomplete="off" maxlength="32000" placeholder="Ask anything or type / for commands" aria-describedby="composer-hint" disabled></textarea>
                     <div class="composer-actions">
                       <div class="provider-picker-row">
                         <div class="provider-picker-controls">
@@ -525,6 +523,7 @@
                         </div>
                         <span id="provider-picker-status" role="status" aria-live="polite"></span>
                       </div>
+                      <button id="stop-button" type="button" aria-label="Stop main run" title="Stop main run" disabled hidden><span>Stop</span></button>
                       <button id="send-button" type="submit" disabled aria-label="Send message" title="Send message">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
                       </button>
@@ -574,7 +573,7 @@
                     <h2 id="agents-heading"><svg class="icon" aria-hidden="true"><use href="#icon-agents"/></svg> Agents <span id="agent-count">0</span></h2>
                     <span id="agents-status" role="status" aria-live="polite"></span>
                   </div>
-                  <p class="agents-empty" id="agents-empty">Agents appear here when Kerkov delegates work.</p>
+                  <p class="agents-empty" id="agents-empty">Delegated agents appear here.</p>
                   <div id="agent-list"></div>
                 </section>
               </aside>
