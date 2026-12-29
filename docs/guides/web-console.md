@@ -839,8 +839,10 @@ is missing, request its installation separately in chat. See the
 [OpenSCAP workflow](../reference/tools/compliance.md#assess-with-openscap).
 
 After a saved assessment loads, setup collapses into a host/profile summary.
-Choose **Edit setup** to review or change it. The result shows evaluated, passed,
-failed and errored counts; OpenSCAP lists not-applicable and unselected rules
+Choose **Edit setup** to review or change it. **Close setup** brings back
+the saved result actions without starting a scan. Restarting the saved
+assessment uses its original settings. The result shows evaluated, passed,
+failed and errored counts. OpenSCAP lists not-applicable and unselected rules
 separately. Failed checks appear first with readable names and a single **Result**
 column for assessment-only runs. Select a check for its full ID and saved evidence.
 Preview/apply workflows retain their before/after comparison.
@@ -886,8 +888,19 @@ show what to check on the controller. Start Docker Desktop or the local
 service as needed. In WSL, confirm integration for the distribution running
 Kerkov. Choose **Check Docker** to test the connection. It runs a read-only
 `docker info` check with a ten-second timeout. It leaves the host and settings
-alone. When Docker is ready, choose **Restart assessment** to run the checks
-again with the saved profile and normal approvals.
+alone. A successful check replaces the startup instructions with a ready
+message and highlights **Restart assessment**. If setup is open, close it
+to see the restart button. The next chat turn receives the latest recheck
+outcome without raw diagnostics or a change to the saved result. A new
+assessment or engagement clears the update. Choose **Restart assessment**
+to run the checks again with the saved profile and normal approvals.
+
+To revisit a specific assessment, open it in **Previous assessments** and
+choose **Ask about this result**. Kerkov adds an editable question to your
+conversation draft. It includes the run reference, host, profile, known failure
+cause and any new control counts available for that run. Raw logs and SSH
+file paths stay out of the question. Review it and press Enter when ready.
+Opening the draft makes no model call and runs no assessment.
 
 If an assessment cannot connect, choose **Review SSH settings** in the
 conversation to check the selected host's connection before starting a new run.

@@ -1,6 +1,7 @@
 """Pinned whole-role remediation stays tied to the user's live request."""
 
 import json
+import re
 
 import pytest
 
@@ -338,6 +339,8 @@ def test_removing_a_queued_message_before_preview_finishes_keeps_auto(dashboard:
 def test_restart_after_docker_failure_reuses_the_scan_without_automatic_fixes(
     dashboard: Page, origin: str, failure: dict, guidance: str
 ):
+    from kerkov.web.runtime.compliance import _console_result
+
     page = dashboard
     _open(page, cached=True, configure=False)
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
@@ -353,7 +356,7 @@ def test_restart_after_docker_failure_reuses_the_scan_without_automatic_fixes(
         controls=[],
         **failure,
     )
-    _finish(page, first, record)
+    _finish(page, first, _console_result(record))
     card = page.get_by_role("article", name="Compliance assessment")
     expect(card).to_contain_text("Docker")
     draft = page.get_by_label("Message", exact=True)
@@ -364,6 +367,10 @@ def test_restart_after_docker_failure_reuses_the_scan_without_automatic_fixes(
         1
     )
     check = page.get_by_role("button", name="Check Docker", exact=True)
+    restart = page.get_by_role("button", name="Restart assessment", exact=True)
+    primary = re.compile(r"\binventory-primary\b")
+    expect(check).to_have_class(primary)
+    expect(restart).not_to_have_class(primary)
     expect(
         page.get_by_text("Assessment stopped before SSH.", exact=False).filter(
             visible=True
@@ -390,6 +397,7 @@ def test_restart_after_docker_failure_reuses_the_scan_without_automatic_fixes(
         {**request, "detail": "Docker is still unavailable."},
     )
     expect(check).to_be_enabled()
+    expect(check).to_have_class(primary)
     expect(
         page.get_by_text("Docker is still unavailable.").filter(visible=True)
     ).to_have_count(1)
@@ -400,10 +408,29 @@ def test_restart_after_docker_failure_reuses_the_scan_without_automatic_fixes(
     expect(
         page.get_by_text("Docker is ready.", exact=False).filter(visible=True)
     ).to_have_count(1)
+    expect(page.get_by_text(guidance, exact=False).filter(visible=True)).to_have_count(
+        0
+    )
+    recheck = page.get_by_role("button", name="Check Docker again")
+    expect(recheck).to_be_enabled()
+    expect(recheck).not_to_have_class(primary)
+    expect(restart).to_have_class(primary)
+    if origin == "saved":
+        setup = page.locator("#compliance-setup > summary")
+        setup.click()
+        expect(restart).to_be_hidden()
+        expect(page.locator("#compliance-outcome-notice")).to_contain_text(
+            "Close setup"
+        )
+        setup.click()
+        expect(restart).to_be_visible()
+        expect(page.locator("#compliance-outcome-notice")).to_contain_text(
+            "Choose Restart"
+        )
     assert len(sent(page, "compliance.run")) == 1
-    restart = page.get_by_role("button", name="Restart assessment", exact=True)
     restart.click()
     expect(card).to_have_count(2)
+    expect(page.get_by_text("Docker is ready.", exact=False)).to_have_count(0)
     expect(card.first.get_by_role("button", name="Restart assessment")).to_be_disabled()
     expect(draft).to_have_value("My next question")
     original, retry = sent(page, "compliance.run")

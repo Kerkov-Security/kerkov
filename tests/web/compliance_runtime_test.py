@@ -704,6 +704,54 @@ def _create_mock_assessment(run, status="failed"):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("prefix", "blocker", "cause"),
+    [
+        (
+            "Docker is installed, but its daemon is not running or is unreachable.",
+            "docker_daemon",
+            "could not reach the Docker daemon",
+        ),
+        (
+            "Docker is installed, but this user cannot access the daemon.",
+            "docker_permission",
+            "could not access",
+        ),
+        (
+            "Install Docker and put its CLI on the controller PATH",
+            "docker_cli",
+            "could not run",
+        ),
+        ("Could not run the Docker CLI.", "docker_cli", "could not run"),
+    ],
+)
+async def test_older_assessment_gets_a_fresh_draft_without_modifying_history(
+    tmp_path, prefix: str, blocker: str, cause: str
+) -> None:
+    session = _create_mock_session(tmp_path)
+    request = _create_mock_request(tmp_path, "assess")
+    request.scan.port = 2226
+    run = build_run(session, request.model_dump(), "assess")
+    run.record.update(
+        status="failed",
+        stage="finished",
+        detail=prefix + " private diagnostics",
+        assessment_question="private saved text",
+    )
+    store = WorkflowStore(tmp_path)
+    store.save(run.record)
+    original = store.load(run.record["id"])
+    await list_runs(session, {"context_id": "context"})
+    record = session.bus.drain_nowait()[-1]["payload"]["runs"][0]
+    assert record["readiness_blocker"] == blocker
+    draft = record["assessment_question"]
+    assert cause in draft and "192.0.2.1:2226" in draft
+    assert original["id"][:12] in draft
+    assert "private" not in draft and str(tmp_path) not in draft
+    assert store.load(run.record["id"]) == original
+
+
+@pytest.mark.asyncio
 async def test_reconnect_projects_unknown_run_and_evidence_stays_confined(tmp_path):
     session = _create_mock_session(tmp_path)
     run = build_run(
@@ -754,6 +802,7 @@ async def test_docker_failure_reaches_next_chat_without_a_summary_or_raw_logs(
 ):
     from kerkov.core.knowledge_base.models import LedgerSection
     from kerkov.models.basic_models import LLMResponse
+    from kerkov.web.runtime.compliance import DockerRecheck
     from kerkov.web.runtime.session import WebKerkovSession
     from tests.web.web_runtime_test import _config, _FakeProvider
 
@@ -772,6 +821,7 @@ async def test_docker_failure_reaches_next_chat_without_a_summary_or_raw_logs(
         )
         request = _create_mock_request(tmp_path, "assess", resource_id=asset_id)
         request.scan.port = 2226
+        session.docker_recheck = DockerRecheck("earlier-check", available=True)
         with (
             patch(
                 "kerkov.core.workflows.compliance.shutil.which",
@@ -794,6 +844,12 @@ async def test_docker_failure_reaches_next_chat_without_a_summary_or_raw_logs(
             e["payload"]["run"] for e in events if e["type"] == "compliance.updated"
         ]
         assert runs[-1]["readiness_blocker"] == blocker
+        draft = runs[-1]["assessment_question"]
+        assert reason in draft and "192.0.2.1:2226" in draft
+        assert "private-value" not in draft and str(tmp_path) not in draft
+        assert "assessment_question" not in WorkflowStore(session.workspace_path).load(
+            runs[-1]["id"]
+        )
         store = session.engagement_store
         note = store.load_engagement(store.engagement_id).messages[-1]
         assert note.context_only and note.role == "user"
@@ -804,10 +860,82 @@ async def test_docker_failure_reaches_next_chat_without_a_summary_or_raw_logs(
         assert len(note.content) < 1200
         await session.handle_user_message("Why did it fail?")
         assert len(provider.requests) == 1
+        assert not any(
+            m.content.startswith("Last manual Docker check")
+            for m in provider.requests[0]
+        )
         assert sum(m.content == note.content for m in provider.requests[0]) == 1
         assert not session.conversation_history[-1].context_only
         await session.handle_user_message("/clear")
         assert not any(note.content == m.content for m in session.conversation_history)
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ready", [True, False])
+async def test_recheck_informs_one_chat_turn_without_rewriting_history(tmp_path, ready):
+    from kerkov.models.basic_models import LLMResponse
+    from kerkov.web.console.consumers import ConsoleConsumer
+    from kerkov.web.runtime.session import WebKerkovSession
+    from tests.web.web_runtime_test import _config, _FakeProvider
+
+    provider = _FakeProvider(
+        [LLMResponse(content="Understood.", model="fake-model") for _ in range(3)]
+    )
+    session = WebKerkovSession(
+        WebEventBus(),
+        config=_config(tmp_path, execution_enabled=True),
+        provider=provider,
+    )
+    await session.initialize()
+    try:
+        session._apply_system_prompt_if_needed()
+        consumer = ConsoleConsumer()
+        consumer.session = session
+        consumer.bus = session.bus
+        consumer._compliance_review_task = None
+        consumer._pending_compliance_reviews = {}
+        consumer._review_evidence = None
+        request = {
+            "type": "compliance.docker.check",
+            "context_id": session.inventory.context_id,
+            "request_id": "private-recheck",
+            "run_id": "private-run",
+        }
+        previous = list(session.conversation_history)
+        result = CommandResult(
+            0 if ready else 1, stdout="private-version", stderr="private-error"
+        )
+        with patch(
+            "kerkov.web.runtime.compliance.SubprocessCommandRunner.docker_info",
+            return_value=result,
+        ):
+            await consumer.receive_json(request)
+            await consumer._compliance_review_task
+        assert not provider.requests and session.conversation_history == previous
+        await session.handle_user_message("What should I do now?")
+        prefix = "Last manual Docker check"
+        checks = [m for m in provider.requests[0] if m.content.startswith(prefix)]
+        assert len(checks) == 1
+        note = checks[0]
+        assert note.role == "system" and "private-" not in note.content
+        assert ("Docker responded" if ready else "could not confirm") in note.content
+        assert "SSH" in note.content and "approval" in note.content
+        assert not any(
+            m.content.startswith(prefix) for m in session.conversation_history
+        )
+        await session.handle_user_message("Next question")
+        assert not any(m.content.startswith(prefix) for m in provider.requests[-1])
+        with patch(
+            "kerkov.web.runtime.compliance.SubprocessCommandRunner.docker_info",
+            return_value=result,
+        ):
+            await consumer.receive_json(request)
+            await consumer._compliance_review_task
+        await session.handle_user_message("/clear")
+        await session.handle_user_message("New engagement")
+        assert not any(m.content.startswith(prefix) for m in provider.requests[-1])
     finally:
         await session.aclose()
 
