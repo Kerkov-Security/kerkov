@@ -1,8 +1,11 @@
 """Which rows fold into groups, and the groups in a mounted transcript."""
 
+import asyncio
 import unittest
+from unittest.mock import patch
 
 from textual.pilot import Pilot
+from textual.widget import Widget
 
 from kerkov.core.conversation_engine import format_tool_result
 from kerkov.models.basic_models import Message
@@ -26,6 +29,17 @@ from tests.tui.transcript_test import _run, _settle_scroll, _TranscriptApp
 def _tool(row_id: int, name: str = "exec", **fields) -> ToolRow:
     fields.setdefault("state", ToolState.SUCCEEDED)
     return ToolRow(row_id, name=name, **fields)
+
+
+async def _wait_until_in_view(
+    widget: Widget, transcript: Transcript, pilot: Pilot[None]
+) -> None:
+    """Wait out the frame that paints a group's rows before scrolling to them."""
+    async with asyncio.timeout(30):
+        while not (
+            widget.region.height and transcript.region.contains_region(widget.region)
+        ):
+            await _settle_scroll(transcript, pilot)
 
 
 def _shape(rows: list[Row], **options) -> list:
@@ -288,18 +302,19 @@ class GroupKeysTest(unittest.TestCase):
             self.assertIsNone(transcript.widget_for_row(first))
             group.header.focus()
             await pilot.press("enter")
-            await pilot.pause()
             rows = [transcript.widget_for_row(row_id) for row_id in (first, second)]
-            self.assertTrue(all(row.region.height for row in rows))
+            for row in rows:
+                await _wait_until_in_view(row, transcript, pilot)
             self.assertEqual(len(group.query("NoticeRowWidget")), 1)
             self.assertEqual(len(group.query("AssistantMessageRow")), 0)
             self.assertNotIn("n0", str(rows[0].query_one(".tool-body").render()))
             await pilot.click(rows[0])
-            await pilot.pause()
+            await _settle_scroll(transcript, pilot)
+            await _settle_scroll(transcript, pilot)
             self.assertTrue(group.expanded)
             self.assertIn("n0", str(rows[0].query_one(".tool-body").render()))
             await pilot.click(group.header)
-            await pilot.pause()
+            await _settle_scroll(transcript, pilot)
             self.assertFalse(group.expanded)
             self.assertEqual(group.region.height, 1)
 
@@ -314,13 +329,14 @@ class GroupKeysTest(unittest.TestCase):
             transcript = app.query_one(Transcript)
             (group,) = _groups(transcript)
             group.toggle()
-            await pilot.pause()
             shown = transcript.widget_for_row(first)
+            await _wait_until_in_view(shown, transcript, pilot)
             second = turn.call("two")
-            await pilot.pause()
+            await _settle_scroll(transcript, pilot)
             self.assertEqual(_groups(transcript), [group])
             self.assertIs(transcript.widget_for_row(first), shown)
             joined = transcript.widget_for_row(second)
+            await _wait_until_in_view(joined, transcript, pilot)
             self.assertGreater(joined.region.y, shown.region.y)
 
         _run(_TranscriptApp(store), body)
@@ -410,6 +426,32 @@ class ScrollTest(unittest.TestCase):
                     self.assertEqual(reading.region.y, 4)
 
                 _run(_TranscriptApp(store), body)
+
+    def test_a_group_opens_into_view_when_the_transcript_is_short(self):
+        show = Transcript._show_toggled_group
+
+        def show_after_layout(transcript: Transcript, group: ToolGroup) -> None:
+            transcript.set_timer(0.1, lambda: show(transcript, group))
+
+        store = TranscriptStore()
+        turn = _Turn(store)
+        calls = [turn.call("one", output="up"), turn.call("two")]
+        turn.stream("Both hosts are up.")
+
+        async def body(app: _TranscriptApp, pilot: Pilot[None]) -> None:
+            transcript = app.query_one(Transcript)
+            (group,) = _groups(transcript)
+            # Late enough that no other layout is left to move the rows.
+            with patch.object(Transcript, "_show_toggled_group", show_after_layout):
+                group.toggle()
+                for row_id in calls:
+                    row = transcript.widget_for_row(row_id)
+                    await _wait_until_in_view(row, transcript, pilot)
+            self.assertEqual(
+                transcript.query("AssistantMessageRow").last().region.bottom, 30
+            )
+
+        _run(_TranscriptApp(store), body)
 
     def test_opening_the_last_group_scrolls_its_calls_into_view(self):
         for calls, following in ((3, True), (12, False)):

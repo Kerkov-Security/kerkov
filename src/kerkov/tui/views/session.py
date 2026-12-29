@@ -98,7 +98,7 @@ class SessionView(Horizontal):
             and transcript.is_following
             and self.query_one(JumpToLatest).display
         ):
-            transcript.anchor()
+            transcript.follow()
         self._update_jump_hint()
 
     def _on_store_event(self, event: StoreEvent) -> None:

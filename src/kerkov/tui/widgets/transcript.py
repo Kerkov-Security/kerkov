@@ -301,7 +301,7 @@ class Transcript(VerticalScroll):
                     y=self.scroll_y + distance, animate=False, immediate=True
                 )
         if self.is_following:
-            self.anchor()
+            self.follow()
 
     def _keep_place(
         self, in_view: Sequence[_Place], staying: Sequence[_Section]
@@ -524,7 +524,13 @@ class Transcript(VerticalScroll):
         self._pending_restore = None
         if self.is_following:
             # A fold can bring the end into view without moving `scroll_y`.
-            self.anchor()
+            self.follow()
+
+    def follow(self) -> None:
+        """Keep the end in view, starting now."""
+        self.anchor()
+        # A transcript shorter than the view can't scroll. Only a layout moves it.
+        self.refresh(layout=True)
 
     def jump_to_latest(self) -> None:
         self._pending_restore = None
