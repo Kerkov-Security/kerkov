@@ -41,7 +41,6 @@ def test_wait_belongs_to_the_visual_layer_only(
     page.clock.fast_forward(2000)
     assert stream.get_attribute("data-reply-wait") is None
     expect(stream.locator(".message.assistant")).to_have_count(1)
-    assert not sent(page, "compliance.summary")
     assert len(sent(page, "user.message")) == 1
 
 

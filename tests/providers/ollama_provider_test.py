@@ -22,13 +22,8 @@ from kerkov.core.conversation_engine import (
     WhitelistAutoApproval,
 )
 from kerkov.models.basic_models import Message
-from kerkov.models.reasoning_effort import ReasoningEffort
 from kerkov.providers import create_provider_from_name
-from kerkov.providers.base_provider import (
-    ContextOverflowError,
-    IncompleteStreamError,
-    conversation_scope,
-)
+from kerkov.providers.base_provider import ContextOverflowError, IncompleteStreamError
 from kerkov.providers.model_catalog import ModelCatalogError
 from kerkov.providers.ollama_provider import OllamaProvider
 from kerkov.tools.tool_suite import ToolSuite
@@ -355,23 +350,6 @@ def test_only_compaction_requests_no_thinking(monkeypatch, recorded):
     assert summary["options"]["num_predict"] == 200
     assert summary["think"] is False
     assert "think" not in chat
-
-
-def test_a_compliance_summary_requests_no_thinking(monkeypatch):
-    payloads = _mock_chat_server(monkeypatch)
-    provider = OllamaProvider("http://localhost:11434", "qwen3")
-
-    async def scenario():
-        with conversation_scope(None, purpose="compliance_summary"):
-            await provider.complete(
-                [Message(role="user", content="Summarize")],
-                max_tokens=3072,
-                reasoning_effort=ReasoningEffort.LOW,
-            )
-
-    asyncio.run(scenario())
-
-    assert payloads[0]["think"] is False
 
 
 @pytest.mark.parametrize("streaming", [False, True])

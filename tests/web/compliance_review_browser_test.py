@@ -10,12 +10,47 @@ from playwright.sync_api import Page, expect
 
 from kerkov.core.compliance.review import ControlQuery, browse_controls
 from tests.core.compliance.review_test import _create_mock_large_record
-from tests.web.browser_support import emit, last_request
+from tests.web.browser_support import emit, last_request, sent
 from tests.web.host_compliance_browser_test import (
     connect,
     open_compliance,
     saved_preview,
 )
+
+
+def test_blue_assessment_opens_results_without_a_summary_request(
+    connecting_dashboard: Page,
+) -> None:
+    page = connecting_dashboard
+    emit(page, "session.ready", {"provider_ready": True, "mode": "blue"})
+    open_compliance(page, configure=True)
+    preference = page.get_by_label("Automatically summarize new assessments")
+    expect(preference).to_have_count(0)
+    connect(page)
+    record = saved_preview(page)
+    record["request"]["action"] = "assess"
+    record.update(
+        status="attention",
+        detail="One check failed.",
+        before={"counts": {"passed": 0, "failed": 1}},
+    )
+    page.locator('[data-compliance-action="assess"]').click()
+    message_id = last_request(page, "compliance.run")["message_id"]
+    expect(preference).to_have_count(0)
+    emit(
+        page,
+        "compliance.updated",
+        {"context_id": "context-1", "message_id": message_id, "run": record},
+    )
+    emit(page, "user.message.complete", {"message_id": message_id})
+    card = page.get_by_role("article", name="Compliance assessment")
+    expect(card).to_contain_text("One check failed.")
+    card.get_by_role("button", name="View assessment results").click()
+    expect(page.locator("#compliance-controls")).to_contain_text("Protect account file")
+    expect(page.locator("#compliance-export-html")).to_be_enabled()
+    expect(page.get_by_role("button", name="Generate summary")).to_have_count(0)
+    assert not sent(page, "compliance.summary")
+    assert not sent(page, "user.message")
 
 
 def _show_record(page):

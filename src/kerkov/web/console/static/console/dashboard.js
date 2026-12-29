@@ -69,8 +69,6 @@ let pendingSubmission = null;
 let unansweredSubmission = null;
 let assistantStream = null;
 let replyWaitTimer = null;
-// The engagement's active engagement-scoped workflow ("ctf" or null).
-let activeWorkflow = null;
 let followingLatest = true;
 const activityFeed = new ActivityFeed(stream);
 let deferredHistory = null;
@@ -881,9 +879,7 @@ function requestApprovalMode(mode) {
 }
 
 function setWorkflow(name) {
-  activeWorkflow = name || null;
-  inventoryPanel.compliance.summary.setScope(document.documentElement.dataset.workspaceMode, activeWorkflow);
-  const ctfActive = activeWorkflow === "ctf";
+  const ctfActive = name === "ctf";
   document.querySelector("#mode-objective-warning").hidden = !ctfActive;
   ctfObjectiveState.textContent = ctfActive ? "Active in this engagement." : "Not active in this engagement.";
   ctfStartButton.hidden = ctfActive;
@@ -900,7 +896,6 @@ function setMode(modeId, modeName) {
   if (!modeId) return;
   if (modeDialog.open) modeDialog.close();
   document.documentElement.dataset.workspaceMode = modeId;
-  inventoryPanel.compliance.summary.setScope(modeId, activeWorkflow);
   modeSelect.value = modeId;
   const name = modeName || modeSelect.selectedOptions[0]?.textContent || modeId;
   document.querySelector("#mode-name").textContent = name;
