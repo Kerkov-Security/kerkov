@@ -1219,17 +1219,18 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 )
                 if self.remediation_attempted:
                     detail = f"Follow-up verification failed. {detail}"
-                    prior = (self.record["remediation"] or {}).get("error")
-                    if prior:
-                        detail = f"{prior} {detail}"
+                    remediation = self.record["remediation"] or {}
+                    if remediation.get("success") is False:
+                        prior = remediation["error"].rstrip()
+                        separator = " " if prior.endswith((".", "!", "?")) else ". "
+                        detail = f"{prior}{separator}{detail}"
                 self.record["detail"] = self._failure_detail = detail
         elif name == "ansible":
             self.record["remediation"] = {**metadata, "success": result.success}
             if not result.success:
                 self.failed = True
                 self.record["detail"] = (
-                    result.error
-                    or "Remediation failed; verify possible partial changes"
+                    result.error or "Remediation failed. Check for partial changes."
                 )
                 self._failure_detail = self.record["detail"]
                 self.record["remediation"]["error"] = self._failure_detail
