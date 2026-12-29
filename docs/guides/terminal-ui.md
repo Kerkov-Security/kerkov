@@ -180,9 +180,10 @@ on delivery. Sending leaves pending approvals open.
 
 `ctrl+x s` sends the draft now, or the first queued message if the prompt is
 empty. This stops the reply or tool that is running, or withdraws a pending
-approval without running the call. The line under the prompt or above the queue
-names what will stop. `ctrl+enter` does the same in terminals that report it
-separately from `enter`.
+approval without running the call. While typing, the hint under the prompt
+names what will stop. With an empty prompt, press `↑` to see that hint for
+a waiting message. `ctrl+enter` does the same as `ctrl+x s` in terminals
+that report it separately from `enter`.
 
 Press `↑` on the first line of the prompt to manage waiting messages.
 Press `esc` to return to the conversation.
