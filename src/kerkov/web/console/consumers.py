@@ -21,7 +21,6 @@ from kerkov.web.runtime.compliance import (
     read_compliance_details,
     read_evidence,
 )
-from kerkov.web.runtime.compliance_summary import ComplianceSummaries
 from kerkov.web.runtime.engagements import ENGAGEMENT_REQUESTS
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.htb import handle_htb_message
@@ -51,12 +50,6 @@ PROVIDER_MUTATIONS = {
     "provider.configure",
     "provider.default",
 }
-SUMMARY_INTERRUPTS = PROVIDER_MUTATIONS | {
-    "engagement.new",
-    "engagement.resume",
-    "user.message",
-    "compliance.run",
-}
 PROVIDER_REQUESTS = PROVIDER_MUTATIONS | {
     "provider.login",
     "provider.catalog",
@@ -76,8 +69,6 @@ APPROVAL_DECISIONS = {
 
 class ConsoleConsumer(AsyncJsonWebsocketConsumer):
     """WebSocket transport for one browser-owned Kerkov runtime session."""
-
-    _compliance_summaries: ComplianceSummaries | None = None
 
     async def connect(self) -> None:
         self.bus: Optional[WebEventBus] = None
@@ -127,8 +118,6 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             # Before the first await, during which a running turn could read what
             # is queued, or end and start the next turn on it.
             self.session.discard_queue()
-        if self._compliance_summaries is not None:
-            await self._compliance_summaries.close()
         project_tasks = tuple(self._project_tasks)
         for task in project_tasks:
             task.cancel()
@@ -213,24 +202,6 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             return
 
         event_type = content.get("type")
-
-        if event_type in ("compliance.summary", "compliance.summary.cancel"):
-            if self._compliance_summaries is None:
-                self._compliance_summaries = ComplianceSummaries(self.session)
-            self._compliance_summaries.handle(
-                content,
-                busy=self._engagement_mutation_pending()
-                or self._provider_mutation_pending()
-                or (self._message_task is not None and not self._message_task.done()),
-            )
-            return
-
-        if (
-            self._compliance_summaries is not None
-            and isinstance(event_type, str)
-            and event_type in SUMMARY_INTERRUPTS
-        ):
-            self._compliance_summaries.cancel()
 
         if event_type in LAB_CATALOG_REQUESTS:
             self._lab_catalogs = self.session.lab_controls.catalogs

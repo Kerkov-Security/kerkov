@@ -109,27 +109,6 @@ button.compliance-metric[aria-pressed="true"] { background: var(--bg); border-co
 .compliance-result #compliance-export-status:empty { display: none; }
 .compliance-result h3 { margin: 0; font-size: 20px; font-weight: 500; letter-spacing: -.025em; }
 .compliance-result p:last-child { font-size: 11px; color: var(--muted); line-height: 1.7; }
-.compliance-summary-preference { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; margin-top: 16px; font-size: 13px; }
-.compliance-summary-preference label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
-.compliance-summary-preference input { margin: 0; width: 16px; height: 16px; flex: none; }
-.compliance-summary { min-width: 0; margin-top: 12px; padding: 10px 14px; border-radius: 8px; background: var(--accent-tint); border: 1px solid var(--line); font: 13px/1.6 var(--sans); color: var(--text); overflow-wrap: anywhere; }
-.compliance-summary-heading { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 6px; }
-.compliance-summary-heading strong { font-weight: 600; }
-.compliance-summary summary { width: fit-content; margin-top: 4px; font-size: 12px; color: var(--muted); }
-.compliance-summary :is(summary, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.compliance-summary-time { font-variant-numeric: tabular-nums; }
-.compliance-summary:has(.compliance-summary-stop:not([hidden])) summary span:first-child { color: var(--accent); }
-.compliance-summary:has(.compliance-summary-stop:not([hidden])) summary span:first-child::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 7px 1px 2px; border-radius: 50%; background: currentColor; }
-@media (prefers-reduced-motion: no-preference) {
-  .compliance-summary summary span:first-child::before { animation: compliance-thinking 1.6s ease-in-out infinite; }
-  @keyframes compliance-thinking { 50% { box-shadow: 0 0 0 4px var(--accent-fill); opacity: .55; } }
-}
-.compliance-summary ol { display: grid; gap: 5px; margin: 7px 0 3px 5px; padding: 0 0 0 13px; border-left: 1px solid var(--control-line); list-style: none; color: var(--muted); }
-.compliance-summary li, .compliance-summary-result { white-space: pre-wrap; }
-.compliance-summary-task { font-size: 12px; }
-.compliance-summary-task::before { content: "✓"; color: var(--success); margin-right: 6px; }
-.compliance-summary-status { color: var(--muted); font-size: 12px; }
-.compliance-summary-result:not(:empty) { margin-top: 8px; }
 .compliance-preconditions { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 6px; background: var(--bg); font-size: 11px; line-height: 1.7; }
 .compliance-preconditions strong { font-weight: 600; }
 .compliance-preconditions ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); overflow-wrap: anywhere; }
