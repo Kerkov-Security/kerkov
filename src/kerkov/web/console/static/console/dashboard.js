@@ -914,15 +914,11 @@ function syncControls() {
   const canInteract = canCompose && !busy;
   input.disabled = !canCompose;
   sendButton.disabled = !canCompose || awaitingAnswer();
-  const sendLabel = busy ? "Queue message" : "Send message";
-  sendButton.title = sendLabel;
-  sendButton.setAttribute("aria-label", sendLabel);
-  document.querySelector("#composer-send-verb").textContent = busy ? "queue" : "send";
-  const canStop = connected && busy && pendingSubmission?.canStop === true;
+  sendButton.title = busy ? "Send after the current step" : "Send message";
+  const canStop = canStopMainRun();
   const stopping = Boolean(pendingSubmission && pendingSubmission.stopping);
   if (stopping) hideReplyWait();
-  stopButton.hidden = !canStop;
-  syncSendButton();
+  syncComposerAction();
   stopButton.disabled = !canStop || stopping;
   stopButton.querySelector("span").textContent = stopping ? "Stopping…" : "Stop";
   stopButton.title = stopping ? "Stopping main run" : "Stop main run";
@@ -1085,10 +1081,10 @@ function positionStopButton() {
   const neighbor = inComposer ? sendButton.nextElementSibling : toolbarAnchor.previousElementSibling;
   if (neighbor === stopButton) return;
   const focused = document.activeElement === stopButton;
-  // Last in the composer, so queueing a draft never moves Stop under the pointer.
   if (inComposer) sendButton.after(stopButton);
   else toolbarAnchor.before(stopButton);
-  if (focused) stopButton.focus();
+  syncComposerAction();
+  if (focused) (stopButton.hidden ? input : stopButton).focus();
 }
 
 function setConsoleExpanded(expanded) {
@@ -1120,14 +1116,19 @@ function restoreSubmissionFocus(target) {
   });
 }
 
-// Stop takes the arrow's place during a run, until there is a draft to queue.
-function syncSendButton() {
-  sendButton.hidden = !stopButton.hidden && !input.value.trim();
+function canStopMainRun() {
+  return socketIsOpen() && sessionReady && busy && pendingSubmission?.canStop === true;
+}
+
+function syncComposerAction() {
+  const inComposer = composer.contains(stopButton);
+  stopButton.hidden = !canStopMainRun() || (inComposer && !!input.value.trim());
+  sendButton.hidden = inComposer && !stopButton.hidden;
 }
 
 function draftChanged() {
   resizeInput();
-  syncSendButton();
+  syncComposerAction();
 }
 
 // Whether the server has yet to say what it did with the last submission.
@@ -1783,6 +1784,14 @@ composer.addEventListener("submit", (event) => {
   submitUserMessage(input.value, { canQueue: true });
 });
 
+// The second click of a double-click on Send can land on the newly visible Stop.
+// Guard it before either the workflow or the main turn handles cancellation.
+stopButton.addEventListener("click", (event) => {
+  if (event.detail > 1 && composer.contains(stopButton)) {
+    event.stopImmediatePropagation();
+    input.focus({ preventScroll: true });
+  }
+}, { capture: true });
 stopButton.addEventListener("click", stopSubmission);
 document.querySelector("#compliance-stop").addEventListener("click", stopSubmission);
 

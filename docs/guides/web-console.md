@@ -410,8 +410,9 @@ composer.
 
 In **Conversation**, the send arrow changes to a **Stop** square while a run
 can be cancelled. Select it to cancel the current model request, tool call, or
-pending approval. The button stays disabled during cleanup. If you type while
-Kerkov is working, the arrow returns beside **Stop** and queues your message.
+pending approval. The square stays disabled during cleanup. When you type a
+message, **Send** replaces **Stop** in the same spot. Send the message or
+clear the draft to bring **Stop** back. Sending lets the current step finish.
 
 On other tabs, **Stop** appears in the workspace header or beside
 **Exit expanded console** in expanded view. It keeps keyboard focus when
