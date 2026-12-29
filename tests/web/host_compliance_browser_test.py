@@ -1395,6 +1395,73 @@ def test_fix_actions_follow_failed_scan_and_selected_profile(dashboard: Page):
     assert sent(page, "compliance.run") == []
 
 
+@pytest.mark.parametrize("width", [360, 1280])
+def test_discuss_the_selected_assessment_preserves_a_draft_without_sending(
+    dashboard: Page, width: int
+) -> None:
+    from kerkov.web.runtime.compliance import _console_result
+
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 780})
+    composer = page.locator("#message-input")
+    composer.fill("I saw this yesterday.")
+    open_compliance(page, configure=True)
+    connect(page)
+    record = saved_preview(page)
+    record["request"].update(action="assess", remediation=None)
+    record.update(
+        status="failed",
+        label="RHEL 9 STIG",
+        detail="Docker is installed, but its daemon is not running or is unreachable. Private log.",
+    )
+    recent = _console_result({**record, "id": "b" * 32, "label": "Other profile"})
+    selected = _console_result(record)
+    emit_socket(
+        page,
+        "compliance.snapshot",
+        {"context_id": "context-1", "runs": [recent, selected]},
+    )
+    page.locator("#compliance-history-details > summary").click()
+    page.locator("#compliance-history button").filter(has_text="RHEL 9 STIG").click()
+    button = page.get_by_role("button", name="Ask about this result")
+    expect(button).to_be_enabled()
+    button.click()
+    expect(composer).to_be_focused()
+    draft = composer.input_value()
+    assert draft == "I saw this yesterday.\n\n" + selected["assessment_question"]
+    assert "aaaaaaaaaaaa" in draft and "bbbbbbbbbbbb" not in draft
+    assert "example.com:2222" in draft and "Docker daemon" in draft
+    assert "/keys/" not in draft and "Private log" not in draft
+    assert not sent(page, "user.message") and not sent(page, "compliance.run")
+    composer.press("Enter")
+    assert len(sent(page, "user.message")) == 1
+    assert not sent(page, "compliance.run")
+
+
+@pytest.mark.parametrize("command", [True, False])
+def test_ask_about_result_leaves_an_incompatible_draft_intact(
+    dashboard: Page, command: bool
+) -> None:
+    page = dashboard
+    composer = page.locator("#message-input")
+    text = "/assess" if command else "existing draft"
+    composer.fill(text)
+    if not command:
+        composer.evaluate("node => node.maxLength = 16")
+    open_compliance(page, configure=True)
+    connect(page)
+    record = show_failed_assessment(page)
+    record["assessment_question"] = "Explain this saved assessment."
+    emit_socket(page, "compliance.updated", {"context_id": "context-1", "run": record})
+    page.get_by_role("button", name="Ask about this result").click()
+    expect(page.locator("#compliance-status")).to_contain_text(
+        "slash command" if command else "Shorten"
+    )
+    expect(page.locator("#compliance-view")).to_be_visible()
+    expect(composer).to_have_value(text)
+    assert not sent(page, "user.message") and not sent(page, "compliance.run")
+
+
 def test_result_does_not_claim_running_or_unsaved_assessments_are_saved(dashboard):
     page = dashboard
     open_compliance(page, configure=True)
@@ -1403,11 +1470,14 @@ def test_result_does_not_claim_running_or_unsaved_assessments_are_saved(dashboar
     source = page.locator("#compliance-result-source")
     expect(source).to_be_visible()
     record.update(id="b" * 32, status="running", stage="assessment")
+    record["assessment_question"] = "Should stay hidden"
     emit_socket(page, "compliance.updated", {"context_id": "context-1", "run": record})
     expect(source).to_be_hidden()
+    expect(page.locator("#compliance-ask")).to_be_hidden()
     record.update(status="blocked", stage="finished", persistence_error="Save failed")
     emit_socket(page, "compliance.updated", {"context_id": "context-1", "run": record})
     expect(source).to_be_hidden()
+    expect(page.locator("#compliance-ask")).to_be_hidden()
 
 
 @pytest.mark.parametrize("condition", ["missing", "unsaved", "changed"])

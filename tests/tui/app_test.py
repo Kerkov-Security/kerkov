@@ -23,8 +23,8 @@ from kerkov.tui.keymap import CommandRegistry, LeaderMap, builtin_commands
 from kerkov.tui.runtime.summary import EngagementSummary
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import mode_accent
+from kerkov.tui.views import session
 from kerkov.tui.views.home import Briefing
-from kerkov.tui.views.session import JumpToLatest
 from kerkov.tui.widgets.prompt import PromptBox
 
 
@@ -142,7 +142,7 @@ class JumpToLatestTest(unittest.TestCase):
                 app.store.add_notice(f"line {index}")
             await pilot.pause()
             transcript = app.session_view.transcript
-            hint = app.query_one(JumpToLatest)
+            hint = app.query_one(session.JumpToLatest)
             transcript.scroll_home(animate=False)
             await pilot.pause()
             await pilot.resize_terminal(90, 30)
@@ -177,7 +177,7 @@ class JumpToLatestTest(unittest.TestCase):
     def test_click_reaches_the_label_with_and_without_a_sidebar(self) -> None:
         async def body(app: KerkovTui, pilot: Any) -> None:
             await self._scroll_up(app, pilot)
-            hint = app.query_one(JumpToLatest)
+            hint = app.query_one(session.JumpToLatest)
             pane = app.query_one("#transcript-pane")
             self.assertTrue(hint.display)
             self.assertTrue(pane.region.contains_region(hint.region))

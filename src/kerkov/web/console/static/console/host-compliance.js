@@ -130,6 +130,13 @@ class HostCompliance {
       } else this.restoreSettings(this.savedRun, true);
     });
     this.el("compliance-result-preview").addEventListener("click", () => this.reviewFixes(this.savedRun));
+    this.el("compliance-ask").addEventListener("click", () => {
+      const question = this.savedRun?.assessment_question;
+      if (!this.inventory.canWrite() || !question || this.el("compliance-ask").hidden) return;
+      const error = this.inventory.draftAssessmentQuestion(question);
+      if (error) this.text("compliance-status", error);
+      else this.inventory.showView("conversation", false);
+    });
     this.el("compliance-review-apply").addEventListener("click", () => this.reviewPreview(this.savedRun));
     this.form.addEventListener("submit", event => event.preventDefault());
     this.el("compliance-scap-inspect").addEventListener("click", () => this.inspectDatastream());
@@ -787,6 +794,7 @@ class HostCompliance {
     this.el("compliance-access-find").disabled = !writable || !this.host() || !!this.pendingAssessment;
     this.el("compliance-access-refresh").disabled = !writable || !this.host() || !!this.accessRequest;
     this.el("compliance-review-apply").disabled = !writable;
+    this.el("compliance-ask").disabled = !writable;
     this.el("compliance-reassess").hidden = this.el("compliance-setup").open;
     this.el("compliance-reassess").disabled = !writable || !!this.readiness.blockers.length ||
       !this.savedRun || this.savedRun.status === "running" || !!this.savedRun.persistence_error || !this.savedRun.plan?.profile;
@@ -1080,20 +1088,12 @@ class HostCompliance {
 
   offerDockerCheck(record, status) {
     if (!this.canRestartAssessment(record) || record.request.scan.openscap || record.status !== "failed") return;
-    let issue = record.readiness_blocker;
-    // Assessments saved before blocker codes used these controller diagnostics.
-    if (!issue) {
-      if (record.detail?.startsWith("Docker is installed, but its daemon is not running or is unreachable.")) issue = "docker_daemon";
-      else if (record.detail?.startsWith("Docker is installed, but this user cannot access the daemon.")) issue = "docker_permission";
-      else if (record.detail?.startsWith("Install Docker and put its CLI on the controller PATH") ||
-               record.detail?.startsWith("Could not run the Docker CLI.")) issue = "docker_cli";
-    }
     const guidance = {
       docker_daemon: "Start Docker Desktop or the Docker service. In WSL, check that Docker Desktop integration is enabled for this distribution.",
       docker_timeout: "Docker took too long to respond. Wait for Docker to finish starting.",
       docker_permission: "The controller user cannot access Docker. Check Docker permissions in the terminal running Kerkov.",
       docker_cli: "The controller could not run Docker. Check that the Docker CLI is installed and on PATH.",
-    }[issue];
+    }[record.readiness_blocker];
     if (typeof guidance !== "string") return;
     const context = this.inventory.contextId;
     const button = this.node("button", "inventory-link", "Check Docker");
@@ -1809,6 +1809,7 @@ class HostCompliance {
     this.text("compliance-review-apply", saved ? "Open saved preview" : "Open preview");
     this.text("compliance-result-title", title);
     this.text("compliance-result-detail", detail);
+    this.el("compliance-ask").hidden = !saved || !record.assessment_question;
     const notice = this.el("compliance-outcome-notice");
     notice.textContent = record?.detail || "";
     if (record) this.offerDockerCheck(record, notice);
