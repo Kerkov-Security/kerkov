@@ -320,7 +320,7 @@ async def test_ctf_start_needs_a_provider(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "command,title",
     [
-        ("/workflow compliance assess", "Compliance runs from its panel"),
+        ("/workflow compliance apply", "Open Compliance to review runs"),
         ("/workflow recon", "Unknown workflow"),
         ("/workflow ctf go", "Invalid workflow command"),
     ],

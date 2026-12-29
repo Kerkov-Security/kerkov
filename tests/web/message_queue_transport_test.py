@@ -421,6 +421,8 @@ async def test_commands_run_in_order_after_the_turn(runtime):
     [
         ("Can you start a compliance assessment?", "assess", None),
         ("/assess", "assess", None),
+        ("/workflow compliance assess", "assess", None),
+        ("/workflow compliance restart", "restart", None),
         ("Run compliance again", "restart", None),
         ("/assess RESTART AABB99", "restart", "aabb99"),
     ],

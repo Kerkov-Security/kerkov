@@ -144,6 +144,10 @@ def _skill_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
 
 def _workflow_args(_mode_manager: ModeManager) -> Tuple[WebCommandArg, ...]:
     return (
+        WebCommandArg(
+            "compliance assess", "Set up a compliance assessment in Conversation."
+        ),
+        WebCommandArg("compliance restart", "Choose a saved assessment to repeat."),
         WebCommandArg("ctf", "Whether the CTF objective is active."),
         WebCommandArg("ctf start", "Set the CTF objective for this engagement."),
         WebCommandArg("ctf stop", "End the CTF objective; later turns run plain."),
@@ -200,8 +204,7 @@ _WEB_COMMANDS: Tuple[_WebCommandSpec, ...] = (
     _WebCommandSpec(
         name="/workflow",
         scope=WebCommandScope.SERVER,
-        # Compliance runs start from its panel, which collects their settings.
-        summary_override="List workflows, or start or stop the CTF objective.",
+        summary_override="List workflows, set up an assessment or manage the CTF objective.",
         args=_workflow_args,
     ),
 )

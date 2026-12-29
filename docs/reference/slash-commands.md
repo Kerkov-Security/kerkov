@@ -157,7 +157,7 @@ start a VM. Keep community machines on an isolated network.
 
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
-| `/assess` | | `/assess \| /assess restart [run-id]` | Start a guided compliance assessment or pick a saved assessment to run again in the CLI or TUI. |
+| `/assess` | | `/assess \| /assess restart [run-id]` | Start a guided compliance assessment or pick a saved assessment to run again in the CLI, TUI or web console. |
 | `/workflow` | `/workflows` | `/workflow [list] \| /workflow compliance runs \| /workflow compliance show <run-id> \| /workflow compliance assess\|preview \| /workflow compliance apply\|reassess <run-id> \| /workflow compliance restart [run-id] \| /workflow ctf [start\|stop]` | List the guided workflows and the team roles they support, run one, or review its saved runs. |
 
 `assess` and `preview` prompt for a recorded `ip` or `domain` asset, a baseline
@@ -181,8 +181,11 @@ assumption that the named targets are intentional lab or competition systems)
 until `/workflow ctf stop`, `/clear` or a `/mode` switch away from Red. The objective is saved with the
 engagement, so `/resume` restores it. Bare `/workflow ctf` shows whether it is
 active. CTF targets Red; starting it in another mode only warns. In the web
-console, `/workflow ctf` and its CTF page do the same; compliance runs start
-from the Compliance panel there.
+console, `/workflow ctf` and its CTF page do the same.
+
+Start compliance from Conversation with `/assess` or **run compliance**.
+Use `/assess restart` or **restart assessment** to select an earlier run.
+The Compliance panel also offers setup, reports and remediation.
 
 ## Tools
 

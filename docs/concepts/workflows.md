@@ -112,6 +112,12 @@ failed record write block the run.
 
 ## Front ends
 
+The shared command parser recognizes standalone requests such as
+`run compliance` and `restart assessment` as `/assess` shortcuts. They use
+the normal command queue. In the web console a `compliance.guide` reply
+identifies the command and inventory context. The browser opens a chooser.
+Only an operator's selection can submit a separate `compliance.run`.
+
 The web console builds a context from the browser session, emits
 `compliance.updated` from its observer, and wraps the panel's output in
 `compliance.event`. Its behavior and events are unchanged by the move into core;
