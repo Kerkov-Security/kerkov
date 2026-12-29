@@ -758,6 +758,8 @@ function syncApprovalTray() {
   const host = document.querySelector(workflow ? "#compliance-approval-host" : "#conversation-approval-host");
   if (approvalTray.parentElement !== host) host.append(approvalTray);
   approvalTray.hidden = approvalList.children.length === 0;
+  // Short screens limit the draft's height while an approval waits.
+  resizeInput();
   document.querySelector("#conversation-approval-indicator").hidden = approvalTray.hidden || workflow;
 }
 

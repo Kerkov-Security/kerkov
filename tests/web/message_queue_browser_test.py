@@ -293,6 +293,49 @@ def test_a_refused_message_returns_ahead_of_the_next_draft(
     expect(_composer(page)).to_have_value(f"refused\n{draft}!" if draft else "refused!")
 
 
+def test_a_short_screen_keeps_the_approval_and_the_queue_reachable(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": 375, "height": 667})
+    _start(page)
+    emit(page, "queue.updated", _entries(*[f"m{n}" for n in range(5)]))
+    draft = "\n".join(f"line {n}" for n in range(8))
+    _composer(page).fill(draft)
+    full_height = _composer(page).bounding_box()["height"]
+    emit(
+        page,
+        "approval.request",
+        {
+            "approval_id": "a1",
+            "tool": "exec",
+            "params": {"command": "id"},
+            "call": "exec(command='id')",
+        },
+    )
+    tray = page.locator("#conversation-approval-host").bounding_box()
+    queue = page.locator("#message-queue").bounding_box()
+    composer = page.locator("#composer").bounding_box()
+    assert tray["height"] >= 100
+    assert tray["y"] + tray["height"] <= queue["y"] + 1
+    assert queue["y"] + queue["height"] <= composer["y"] + 1
+    # Entries scroll inside the space that is left.
+    last = _action(page, "Remove", "m4")
+    last.scroll_into_view_if_needed()
+    last.click(trial=True)
+    deny = page.get_by_role("button", name="Deny")
+    button = deny.bounding_box()
+    assert button["y"] + button["height"] <= tray["y"] + tray["height"]
+    deny.click()
+    response = last_request(page, "approval.response")
+    assert (response["approval_id"], response["decision"]) == ("a1", "deny")
+    expect(_composer(page)).to_have_value(draft)
+    expect(page.locator("#message-queue-list li")).to_have_count(5)
+    assert sent(page, "queue.action") == []
+    emit(page, "approval.resolved", {"approval_id": "a1", "decision": "deny"})
+    assert _composer(page).bounding_box()["height"] == full_height
+
+
 @pytest.mark.parametrize("returned_by", ["rejection", "edit"])
 def test_enter_keeps_a_returned_message_typed_over_with_a_command(
     dashboard: Page, returned_by: str

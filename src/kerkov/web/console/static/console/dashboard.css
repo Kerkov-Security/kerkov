@@ -967,8 +967,12 @@ p.command-reply-body {
   color: var(--muted);
 }
 
+/* On a short screen the queue gives up its space before a pending approval does. */
 .message-queue {
-  flex-shrink: 0;
+  display: flex;
+  flex: 0 1000 auto;
+  flex-direction: column;
+  min-height: 72px;
   width: min(100%, 944px);
   margin-inline: auto;
   padding: 0 var(--gutter) 10px;
@@ -985,10 +989,14 @@ p.command-reply-body {
 
 .message-queue[data-held="true"] #message-queue-status { color: var(--warning); }
 
+.message-queue[hidden] { display: none; }
+
 #message-queue-list {
   display: grid;
+  flex: 0 1 auto;
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+  min-height: 0;
   max-height: 156px;
   margin: 0;
   padding: 0;
@@ -1643,6 +1651,8 @@ p.command-reply-body {
   overflow-y: auto;
 }
 
+#conversation-approval-host:has(.approval-tray:not([hidden])) { min-height: 104px; }
+
 .approval-tray {
   padding: 16px 26px;
   margin-bottom: 16px;
@@ -1907,6 +1917,7 @@ p.command-reply-body {
   .composer { padding-bottom: 12px; }
   .message-stream { padding-block: 12px; }
   .conversation:has(.approval-tray:not([hidden])) .message-stream { padding-block: 0; }
+  .conversation:has(.approval-tray:not([hidden])) .composer textarea { max-height: 72px; }
 }
 
 @container transcript (max-height: 440px) {
