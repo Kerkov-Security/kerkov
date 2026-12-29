@@ -28,6 +28,7 @@ from kerkov.core.knowledge_base.models import LedgerEntry, LedgerSection
 from kerkov.core.session.mode_manager import ModeManager
 from kerkov.core.session.modes import ModeType
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW
+from kerkov.tools.base_tool import ToolResult
 from tests.core.workflows.recording import RecordingSink
 
 
@@ -316,8 +317,32 @@ def test_start_run_sends_the_plan_under_the_overlay_and_records_the_outcome(
     approval = call.kwargs["approval"]
     assert call.kwargs["output"] is approval.output
     assert approval.record["status"] == "incomplete"
+    cli._hold_queued_messages.assert_called_once_with()
     cli.input_manager.reset_interrupt.assert_called_once()
     assert "Workflow incomplete" in cli.console.export_text()
+
+
+def test_a_failed_tool_holds_the_queue_even_after_a_normal_reply(tmp_path):
+    cli = _create_mock_cli()
+
+    async def scan(*args, approval, **kwargs):
+        approval.pending = "compliance_scan"
+        approval.result(
+            "compliance_scan", ToolResult(success=False, output="", error="No route")
+        )
+
+    cli.run_workflow_turn = AsyncMock(side_effect=scan)
+
+    async def scenario():
+        with (
+            patch.object(compliance, "get_current_workspace", return_value=tmp_path),
+            patch.object(compliance.ComplianceRun, "prepare", new=AsyncMock()),
+        ):
+            await start_run(cli, COMPLIANCE_WORKFLOW, _create_mock_request("assess"))
+
+    asyncio.run(scenario())
+    assert "No route" in cli.console.export_text()
+    cli._hold_queued_messages.assert_called_once_with()
 
 
 def test_stopped_run_is_recorded_as_interrupted(tmp_path):
@@ -337,6 +362,8 @@ def test_stopped_run_is_recorded_as_interrupted(tmp_path):
 
     asyncio.run(scenario())
     assert "Workflow interrupted" in cli.console.export_text()
+    # Escape sends what is queued next; Ctrl-C holds it where the key is handled.
+    cli._hold_queued_messages.assert_not_called()
 
 
 @patch("kerkov.cli.input_manager.sys.stdin.isatty", return_value=False)

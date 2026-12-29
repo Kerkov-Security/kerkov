@@ -329,7 +329,6 @@ async def start_run(
         expected = isinstance(exc, (ValueError, OSError))
         if not expected:
             logger.exception(f"Compliance workflow failed: {exc}")
-        cli._hold_queued_messages()
         run.failed = True
         run.record["detail"] = (
             str(exc)
@@ -347,6 +346,8 @@ async def start_run(
     finally:
         await run.finish(cli.input_manager)
         cli.input_manager.reset_interrupt()
+    if run.fell_short:
+        cli._hold_queued_messages()
     cli.console.print(run_view(run.projection()))
     if run.record["status"] == "previewed":
         cli.console.print(
