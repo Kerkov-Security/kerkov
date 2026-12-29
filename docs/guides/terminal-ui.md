@@ -202,12 +202,13 @@ Press `↑` on the first line of the prompt to select a queued message:
   limit, does the same. While the queue is on hold and nothing
   is running, commands run immediately, so you can switch provider before you
   send the rest.
-- **Compliance runs** finish before queued messages are sent. Send now is
-  unavailable during a run.
+- **Compliance runs** finish before queued messages are sent. A run that fails
+  or stops partway puts the queue on hold. Send now is unavailable during a run.
 - **Changing conversations** drops what is still queued. The exception is
   what you queued behind `/clear` or `/resume`: it goes to the conversation that
   opens, or stays on hold if none does. While a `/clear` or `/resume` you ran
-  directly is still finishing, `enter` leaves your draft in the prompt.
+  directly is still finishing, `enter` leaves your draft in the prompt and Send
+  now is unavailable.
 
 Queued messages are saved to the conversation only when they are sent. Quitting
 discards the rest.

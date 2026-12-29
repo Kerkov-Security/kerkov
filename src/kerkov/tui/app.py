@@ -103,6 +103,7 @@ CSS_PARSE_CACHE_SIZE = 512
 YOLO_NOTICE = "YOLO mode: tool approvals are bypassed for this run."
 RIGHT_BUTTON = 3
 SEND_NOW_ALIAS = "ctrl+enter"
+SWITCH_PENDING = "Send this once the conversation change finishes."
 
 SubmitHandler = Callable[[str], Awaitable[None]]
 SettingSaver = Callable[[str, str], object]
@@ -557,7 +558,7 @@ class KerkovTui(App[int]):
             if self.starting:
                 message = "Kerkov is still starting. Send this once it is ready."
             elif host is not None and host.switch_pending:
-                message = "Send this once the conversation change finishes."
+                message = SWITCH_PENDING
             else:
                 message = "A turn is running."
                 if key := key_hint(self, "turn.interrupt"):
@@ -629,7 +630,13 @@ class KerkovTui(App[int]):
         host.start_next()
 
     def _send_now_blocked(self) -> bool:
-        if self.host is None or not self.host.running_workflow:
+        if self.host is None:
+            return False
+        if self.busy and self.host.switch_pending:
+            # Sending would release a held entry into whichever conversation wins.
+            self.notify(SWITCH_PENDING, severity="warning", timeout=4)
+            return True
+        if not self.host.running_workflow:
             return False
         self.notify(
             "Send now is unavailable during a compliance run. "

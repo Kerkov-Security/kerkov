@@ -488,6 +488,40 @@ class SendNowTest(unittest.TestCase):
 
         _run([], body)
 
+    def test_an_unusable_compliance_reply_holds_the_queue(self):
+        replies = {
+            "empty": LLMResponse(content="", model="m"),
+            "cut off": LLMResponse(
+                content="Partial", model="m", output_limit_reached=True
+            ),
+        }
+        for name, reply in replies.items():
+            with self.subTest(name):
+
+                async def body(app, host, pilot):
+                    model = _Model(host, "wait", reply, "Unwanted.")
+
+                    async def run(_message, cli):
+                        await cli.run_workflow_turn(
+                            "plan",
+                            approval=cli.interactive_approval(),
+                            output=cli.output_sink,
+                            overlay="overlay",
+                        )
+
+                    with patch.object(WorkflowMessage, "execute", run):
+                        await _start(pilot, "/workflow compliance run", model.waiting)
+                        await pilot.press(*"later", "enter")
+                        model.release.set()
+                        await _wait_drained(app, host, pilot)
+
+                    self.assertEqual(len(model.requests), 1)
+                    self.assertEqual(_queued(host), ["later"])
+                    self.assertTrue(host.queue.held)
+                    self.assertEqual(_said(host), ["plan"])
+
+                _run([], body)
+
     def test_an_idle_draft_is_sent_ahead_of_a_held_queue(self):
         async def body(app, host, pilot):
             model = _Model(host, "wait", "Answered.")
@@ -727,6 +761,39 @@ class CommandTest(unittest.TestCase):
                         self.assertEqual(_said(host), [*said, "for other"])
 
                     _run([], body)
+
+    def test_a_held_entry_cannot_be_sent_during_a_direct_switch(self):
+        for keys in (("ctrl+x", "s"), ("ctrl+enter",), ("up", "s")):
+            with self.subTest(keys=keys):
+
+                async def body(app, host, pilot):
+                    model = _Model(host, "wait", "First.", "Unwanted.")
+                    await _start(pilot, "go", model.waiting)
+                    await pilot.press(*"/resume missing", "enter")
+                    await pilot.press(*"for other", "enter")
+                    model.release.set()
+                    await _wait_drained(app, host, pilot)
+                    self.assertTrue(host.queue.held)
+                    started, release = asyncio.Event(), asyncio.Event()
+
+                    async def blocked(*args, **kwargs):
+                        started.set()
+                        await release.wait()
+
+                    with patch.object(host, "restore_engagement", blocked):
+                        await _start(pilot, "/resume missing", started)
+                        await pilot.press(*keys)
+                        await pilot.pause()
+                        self.assertTrue(host.queue.held)
+                        release.set()
+                        await _wait_drained(app, host, pilot)
+
+                    self.assertEqual(_queued(host), ["for other"])
+                    self.assertTrue(host.queue.held)
+                    self.assertEqual(len(model.requests), 1)
+                    self.assertEqual(_said(host), ["go"])
+
+                _run([], body)
 
     def test_input_right_behind_a_direct_switch_is_not_queued(self):
         async def body(app, host, pilot):

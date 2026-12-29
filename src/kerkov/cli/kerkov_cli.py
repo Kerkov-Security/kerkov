@@ -1298,6 +1298,9 @@ Type `/help` for commands · `/q` to exit
         with answered_by(None if self._non_interactive else self._mcp_elicitor):
             try:
                 last_response = await self.engine.run_loop(session)
+                if context_only and session.outcome == "stuck":
+                    # The engine holds only the queue it was given: none here.
+                    self._hold_queued_messages()
             except Exception as e:
                 self._report_turn_error(e)
             finally:

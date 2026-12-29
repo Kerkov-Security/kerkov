@@ -143,7 +143,8 @@ decides what happens next.
 - **Holding** the queue keeps entries where they are until the operator sends
   again. Front ends hold it after Stop and after a failed turn. The engine holds
   it when the provider's reply is empty or cut off by the output limit, unless an
-  entry is being sent now.
+  entry is being sent now. A Compliance turn has no queue for the engine to hold,
+  so the front end holds it when that turn's `outcome` is `stuck`.
 
 Send now has its own event so that it cannot leave the interrupt handle set.
 Taking an entry clears the event, so it never cancels the request that answers the
