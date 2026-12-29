@@ -162,6 +162,13 @@ the palette. Each of these actions takes one undo step. While a turn runs,
 the first `ctrl+c` on an empty prompt interrupts it and a second one quits.
 Quitting mid-turn still saves the reply streamed so far.
 
+Interrupting ends the turn, even while a tool runs or waits for approval:
+Kerkov cancels the tool, skips the calls queued after it and waits for your
+next message. The classic CLI only stops the tool and lets the model continue.
+Agents keep running. A report that is already waiting goes out with your next
+message; opening a picker or an agent's view does not send it. An agent that
+finishes later starts a new turn, which delivers every waiting report.
+
 On a focused tool row, `enter` expands it, `o` opens its full output and `c`
 copies it. Typing `/` in the prompt opens command completion. Use `tab` to
 complete, `↑`/`↓` to move and `esc` to close. Complete names and aliases ignore

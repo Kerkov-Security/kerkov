@@ -402,10 +402,11 @@ at its next turn.
 A graceful stop only works because the loop honours the interrupt, and that took
 a flag rather than the handle alone. `_handle_tool_calls` **absorbs**
 `InterruptedByUser`: it resets the handle, records a tool result so history stays
-well-formed, and continues to the next iteration. That is right for the master —
-Escape means "stop this tool, keep the turn" — and wrong for an agent, which has
-no operator to say "carry on". So `LoopSession.interrupt_ends_turn` (default
-`False`; agents pass `True`) makes an interrupt terminal in both branches, and in
+well-formed, and continues to the next iteration. That is right for the classic
+CLI's master — Escape means "stop this tool, keep the turn" — and wrong for an
+agent, which has no operator to say "carry on". So
+`LoopSession.interrupt_ends_turn` (default `False`; agents, the TUI and the web
+console pass `True`) makes an interrupt terminal in both branches, and in
 neither case is the handle reset — the runner reads
 `interrupt_requested.is_set()` afterwards to tell a stopped run from a finished
 one and builds a `partial` report with what the agent had, rather than `stuck`.
@@ -423,8 +424,8 @@ its race with the interrupt watcher and lands its side effect anyway.
 member: it writes nothing outside the run and is how a stopped agent hands back
 what it found, so skipping it would throw away the findings the graceful stop
 existed to preserve. The master's `stop_exempt_tools` is empty and
-`_stop_requested` is false without `interrupt_ends_turn`, so Escape still runs
-the whole batch and keeps the turn.
+`_stop_requested` is false without `interrupt_ends_turn`, so in the classic CLI
+Escape still runs the whole batch and keeps the turn.
 
 A **hard** cancel has to reach the tool too. `run_cancellable` owns the child
 tasks it creates, and nothing else does: when its caller is cancelled it now
