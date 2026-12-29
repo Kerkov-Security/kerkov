@@ -672,11 +672,12 @@ clears any earlier **Automatic fixes** selection. If you turn that option
 on afterwards, review the choice in Compliance before starting. Asking for
 an assessment in chat never approves a tool or applies a fix.
 
-To repeat a scan, type **restart assessment** or `/assess restart`. Pick a
+To repeat a scan, type **restart compliance** or `/assess restart`. Pick a
 saved assessment and choose **Restart assessment**. You can also use
 `/assess restart 3f9c2a` with a unique run ID prefix of at least six
-characters. Immediately after a failed assessment card, **try again** offers
-that specific run. After another reply it goes to the assistant as usual.
+characters. Immediately after a failed assessment card, **try again** or
+**restart assessment** offers that specific run. After another reply those
+phrases go to the assistant as usual.
 Questions such as **Why did compliance fail?** stay in chat.
 
 **Compliance** is under **Workflows** in the sidebar. The welcome screen's

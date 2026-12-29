@@ -182,7 +182,7 @@ def test_guide_reports_execution_blockers_without_starting(dashboard: Page):
 def test_history_can_arrive_after_request_without_selecting_a_new_run(dashboard: Page):
     page = dashboard
     _setup(page)
-    card = _guide(page, "Restart assessment", restart=True)
+    card = _guide(page, "Restart compliance", restart=True)
     record = _create_mock_assessment(page)
     _history(page, record)
     expect(card).to_contain_text("example.com:2222")
@@ -238,6 +238,35 @@ def test_restart_never_guesses_on_an_ambiguous_prefix_or_missing_host(dashboard:
     card.get_by_role("button", name="Restart assessment").click()
     expect(card).to_contain_text("unavailable")
     assert not sent(page, "compliance.run")
+
+
+@pytest.mark.parametrize("restart", [True, False])
+def test_guide_actions_wait_for_an_active_turn_and_still_work_afterwards(
+    dashboard: Page, restart: bool
+):
+    page = dashboard
+    _setup(page)
+    _history(page, _create_mock_assessment(page))
+    card = _guide(
+        page, "Restart compliance" if restart else "Start compliance", restart=restart
+    )
+    button = card.get_by_role(
+        "button", name="Restart assessment" if restart else "Start assessment"
+    )
+    expect(button).to_be_enabled()
+    _send(page, "Explain the previous result first.")
+    mid = last_request(page, "user.message")["message_id"]
+    emit(page, "user.message.accepted", {"message_id": mid, "stoppable": True})
+    expect(button).to_be_disabled()
+    # Simulate a late click even though the browser disables the control.
+    button.dispatch_event("click")
+    expect(button).to_be_disabled()
+    assert not sent(page, "compliance.run")
+    emit(page, "user.message.complete", {"message_id": mid, "stopped": False})
+    expect(button).to_be_enabled()
+    button.click()
+    assert len(sent(page, "compliance.run")) == 1
+    expect(page.get_by_role("article", name="Compliance assessment")).to_have_count(1)
 
 
 @pytest.mark.parametrize("later_turn", [True, False])

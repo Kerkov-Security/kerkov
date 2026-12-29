@@ -64,7 +64,7 @@ In the CLI or TUI, record the host with `/asset add ip <address>` and enter
 use `/assess restart` and pick a recent run by host, profile, status and ID.
 Press Esc to cancel. You can also enter `/assess restart 3f9c2a` with a unique
 ID prefix of at least six characters. In any interactive interface you
-can also type **run compliance** or **restart the assessment** on its own
+can also type **run compliance** or **restart compliance** on its own
 to open the same guided flow. Questions and requests with additional
 conditions stay in chat.
 

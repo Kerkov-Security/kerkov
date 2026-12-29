@@ -334,7 +334,7 @@ def test_assess_shortcut_opens_guided_setup(tmp_path, command):
 
 @pytest.mark.parametrize(
     "command",
-    ["/assess restart", "/workflow compliance restart", "restart the assessment"],
+    ["/assess restart", "/workflow compliance restart", "restart compliance"],
 )
 def test_restart_picker_reuses_only_the_selected_assessment(tmp_path, command):
     selected = _save_assessment(tmp_path)
@@ -381,7 +381,7 @@ def test_restart_handles_missing_snapshot_and_cancel(tmp_path):
         "/assess restart",
         "/assess restart aaaaaa",
         "run compliance",
-        "restart assessment",
+        "restart compliance",
     ],
 )
 def test_assessment_shortcuts_refuse_one_shot_auto_approval(tmp_path, line):

@@ -1273,7 +1273,7 @@ function submitUserMessage(message, {
   }
 
   // Only the immediately preceding failed assessment can give a bare retry meaning.
-  if (canQueue && !busy && !queuePanel.entries.length && /^(?:try again|retry)[.!?]?$/i.test(normalized)) {
+  if (canQueue && !busy && !queuePanel.entries.length && /^(?:try again|retry|restart (?:the )?assessment)[.!?]?$/i.test(normalized)) {
     const previous = stream.querySelectorAll(":scope > .message, :scope > .command-reply");
     const retry = previous[previous.length - 1]?.dataset.retryAssessment;
     if (retry) {

@@ -184,7 +184,7 @@ active. CTF targets Red; starting it in another mode only warns. In the web
 console, `/workflow ctf` and its CTF page do the same.
 
 Start compliance from Conversation with `/assess` or **run compliance**.
-Use `/assess restart` or **restart assessment** to select an earlier run.
+Use `/assess restart` or **restart compliance** to select an earlier run.
 The Compliance panel also offers setup, reports and remediation.
 
 ## Tools

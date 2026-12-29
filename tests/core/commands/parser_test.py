@@ -35,8 +35,8 @@ class ParsePlainWordAliasTest(unittest.TestCase):
             ("Can you please run a compliance assessment?", False),
             ("let's run the compliance check", False),
             ("check my compliance", False),
-            ("can u start an assessment please?", False),
-            ("RESTART the assessment", True),
+            ("can u start a compliance assessment please?", False),
+            ("RESTART the compliance assessment", True),
             ("run compliance again, please!", True),
             ("retry the compliance scan", True),
         ):
@@ -51,6 +51,12 @@ class ParsePlainWordAliasTest(unittest.TestCase):
     def test_questions_conditions_and_unrelated_retries_stay_in_chat(self):
         for text in (
             "try again",
+            "start the assessment",
+            "let's run the assessment",
+            "can you start the assessment?",
+            "retry the assessment",
+            "run the assessment again",
+            "restart assessment",
             "why did compliance fail?",
             "what happens if I run compliance?",
             "don't run compliance",

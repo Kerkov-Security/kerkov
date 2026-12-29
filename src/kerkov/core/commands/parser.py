@@ -12,13 +12,13 @@ from kerkov.core.commands.registry import spec_by_name
 # `/etc/passwd` or `/ 2` is ordinary text that happens to start with a slash.
 _COMMAND_TOKEN = re.compile(r"/[A-Za-z][\w-]*")
 
-# Only a standalone request opens the picker. Leave qualifications, quoted
-# instructions, host names and questions about a previous run in chat.
+# Require an explicit, standalone compliance request. An "assessment" on its
+# own may be about something entirely different in the current conversation.
 _ASSESSMENT_REQUEST = re.compile(
     r"(?:(?:(?:can|could|would) (?:you|u|we)|let['’]?s) )?(?:please )?"
     r"(?:check (?:my )?compliance|"
-    r"(?:start|run|(?P<restart>restart|rerun|retry)) (?:(?:a|an|the|my) )?"
-    r"(?:compliance(?: (?:assessment|check|scan))?|assessment))"
+    r"(?:start|run|(?P<restart>restart|rerun|retry)) (?:(?:a|the|my) )?"
+    r"compliance(?: (?:assessment|check|scan))?)"
     r"(?P<again> again)?(?:,? please)?[.?!]?",
     re.IGNORECASE,
 )
