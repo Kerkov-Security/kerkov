@@ -105,6 +105,7 @@ const inventoryPanel = new InventoryPanel({
   },
   onPendingChange: syncControls,
   onViewChange: (view) => {
+    positionStopButton();
     revealActiveTab();
     resizeInput();
     agentsPanel.visibilityChanged();
@@ -145,7 +146,7 @@ function appendConversationDraft(text) {
   if (next.length > input.maxLength) return false;
   input.value = next;
   window.requestAnimationFrame(() => {
-    resizeInput();
+    draftChanged();
     input.focus();
   });
   return true;
@@ -280,7 +281,7 @@ function renderSavedHistory(payload, prepend = false) {
       continue;
     }
     toolGroup = null;
-    const labels = { user: "You", assistant: "Kerkov" };
+    const labels = { user: "You", assistant: null };
     const role = Object.hasOwn(labels, message.role) ? message.role : "assistant";
     const article = appendMessage(role, labels[role], message.content, message.html);
     if (role === "assistant" && !message.partial && !message.truncated) {
@@ -387,11 +388,13 @@ function appendMessage(kind, label, text, html) {
   const article = document.createElement("article");
   article.className = `message ${kind}`;
 
-  const heading = document.createElement("span");
-  heading.className = "message-label";
-  heading.textContent = label;
-
-  article.append(heading, messageBody(text, html));
+  if (kind === "assistant") article.setAttribute("aria-label", "Kerkov");
+  if (label) {
+    const heading = textElement("span", label);
+    heading.className = "message-label";
+    article.append(heading);
+  }
+  article.append(messageBody(text, html));
   stream.append(article);
   return article;
 }
@@ -535,7 +538,7 @@ function hideReplyWait() {
 function finishAssistantStream() {
   hideReplyWait();
   if (assistantStream && assistantStream.article) {
-    assistantStream.article.querySelector(".message-label").textContent = "Kerkov · Partial response";
+    assistantStream.article.querySelector(".message-label").textContent = "Partial response";
     assistantStream.article.removeAttribute("aria-busy");
   }
   assistantStream = null;
@@ -568,7 +571,7 @@ function handleAssistantStream(type, payload) {
   const followLatest = isFollowingLatest();
   if (!assistantStream.article) {
     hideReplyWait();
-    assistantStream.article = appendMessage("assistant", "Kerkov · Responding…", "");
+    assistantStream.article = appendMessage("assistant", "Responding…", "");
     assistantStream.article.setAttribute("aria-busy", "true");
   }
   const body = assistantStream.article.querySelector(".message-body");
@@ -590,10 +593,10 @@ function completeAssistantMessage(payload) {
   hideReplyWait();
   if (article) {
     article.querySelector(".message-body").replaceWith(messageBody(payload.message, payload.html));
-    article.querySelector(".message-label").textContent = "Kerkov";
+    article.querySelector(".message-label").remove();
     article.removeAttribute("aria-busy");
   } else {
-    article = appendMessage("assistant", "Kerkov", payload.message, payload.html);
+    article = appendMessage("assistant", null, payload.message, payload.html);
   }
   if (payload.final) engagementPanel.training.attach(article, payload.turn_id);
   if (followLatest) scrollToLatest();
@@ -914,13 +917,15 @@ function syncControls() {
   sendButton.title = sendLabel;
   sendButton.setAttribute("aria-label", sendLabel);
   document.querySelector("#composer-send-verb").textContent = busy ? "queue" : "send";
-  const canStop = connected && busy && pendingSubmission && pendingSubmission.canStop;
+  const canStop = connected && busy && pendingSubmission?.canStop === true;
   const stopping = Boolean(pendingSubmission && pendingSubmission.stopping);
   if (stopping) hideReplyWait();
   stopButton.hidden = !canStop;
+  syncSendButton();
   stopButton.disabled = !canStop || stopping;
-  stopButton.textContent = stopping ? "Stopping…" : "Stop";
-  stopButton.setAttribute("aria-label", stopping ? "Stopping main run" : "Stop main run");
+  stopButton.querySelector("span").textContent = stopping ? "Stopping…" : "Stop";
+  stopButton.title = stopping ? "Stopping main run" : "Stop main run";
+  stopButton.setAttribute("aria-label", stopButton.title);
   const workflowStop = document.querySelector("#compliance-stop");
   workflowStop.hidden = !canStop || !workflowUsesCompliancePanel();
   workflowStop.disabled = !canStop || stopping;
@@ -1072,14 +1077,23 @@ function refreshTabLayout() {
   updateTabScroll();
 }
 
+function positionStopButton() {
+  const expanded = document.body.classList.contains("console-expanded");
+  const toolbarAnchor = expanded ? expandToggle : socketState;
+  const inComposer = inventoryPanel.view === "conversation";
+  const neighbor = inComposer ? sendButton.nextElementSibling : toolbarAnchor.previousElementSibling;
+  if (neighbor === stopButton) return;
+  const focused = document.activeElement === stopButton;
+  // Last in the composer, so queueing a draft never moves Stop under the pointer.
+  if (inComposer) sendButton.after(stopButton);
+  else toolbarAnchor.before(stopButton);
+  if (focused) stopButton.focus();
+}
+
 function setConsoleExpanded(expanded) {
   const followLatest = isFollowingLatest();
-  const stopFocused = document.activeElement === stopButton;
   document.body.classList.toggle("console-expanded", expanded);
-  // Keep the same Stop control reachable while the header is hidden.
-  const stopAnchor = expanded ? expandToggle : socketState;
-  stopAnchor.before(stopButton);
-  if (stopFocused) stopButton.focus();
+  positionStopButton();
   const label = expanded ? "Exit expanded console" : "Expand console";
   expandToggle.setAttribute("aria-label", label);
   expandToggle.title = expanded ? `${label} (Esc)` : label;
@@ -1103,6 +1117,16 @@ function restoreSubmissionFocus(target) {
       target.focus();
     }
   });
+}
+
+// Stop takes the arrow's place during a run, until there is a draft to queue.
+function syncSendButton() {
+  sendButton.hidden = !stopButton.hidden && !input.value.trim();
+}
+
+function draftChanged() {
+  resizeInput();
+  syncSendButton();
 }
 
 // Whether the server has yet to say what it did with the last submission.
@@ -1139,7 +1163,7 @@ function prependDraft(text) {
   input.setSelectionRange(added.length + selectionStart, added.length + selectionEnd);
   // Suggestions for the old draft would replace all of the new one on Enter.
   commandSuggestions.close();
-  resizeInput();
+  draftChanged();
 }
 
 // Moves sent text out of the composer, so the next draft is never mistaken for it.
@@ -1149,7 +1173,9 @@ function takeDraft(submission) {
     return;
   }
   input.value = "";
-  resizeInput();
+  draftChanged();
+  // The arrow is disabled by now and may be hidden, so it cannot keep focus.
+  if (submission.focusTarget === sendButton) input.focus({ preventScroll: true });
 }
 
 // Returns the text of a submission the server refused or never answered.
@@ -1184,7 +1210,7 @@ function finishSubmission(messageId) {
 
 function runClientCommand(name) {
   input.value = "";
-  resizeInput();
+  draftChanged();
   commandSuggestions.close();
   if (name === "/help") {
     appendMessage("user", "You", name);
@@ -1648,7 +1674,7 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "command.unsupported") {
-    appendMessage("assistant", "Kerkov", payload.detail || "Unknown command.");
+    appendMessage("assistant", null, payload.detail || "Unknown command.");
     scrollToLatest();
     return;
   }
@@ -1757,7 +1783,7 @@ composer.addEventListener("submit", (event) => {
 stopButton.addEventListener("click", stopSubmission);
 document.querySelector("#compliance-stop").addEventListener("click", stopSubmission);
 
-input.addEventListener("input", resizeInput);
+input.addEventListener("input", draftChanged);
 document.querySelector(".skip-link").addEventListener("click", () => {
   inventoryPanel.showView("conversation", false);
 });

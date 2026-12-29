@@ -7,21 +7,21 @@
     <title>Kerkov Web Console</title>
     <link rel="icon" type="image/png" href="{% static 'console/brand/favicon.png' %}">
     <script src="{% static 'console/theme.js' %}?v=2"></script>
-    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=18">
-    <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=2">
+    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=19">
+    <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=5">
+    <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=6">
     <link rel="stylesheet" href="{% static 'console/agents.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=7">
     <script src="{% static 'console/agents.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/resource-profile.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=20">
-    <script src="{% static 'console/compliance-projects.js' %}?v=6" defer></script>
+    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=22">
+    <script src="{% static 'console/compliance-projects.js' %}?v=8" defer></script>
     <script src="{% static 'console/compliance-builder.js' %}?v=1" defer></script>
-    <script src="{% static 'console/compliance-fixes.js' %}?v=1" defer></script>
-    <script src="{% static 'console/host-compliance.js' %}?v=32" defer></script>
+    <script src="{% static 'console/compliance-fixes.js' %}?v=2" defer></script>
+    <script src="{% static 'console/host-compliance.js' %}?v=34" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
-    <script src="{% static 'console/inventory.js' %}?v=20" defer></script>
+    <script src="{% static 'console/inventory.js' %}?v=21" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=5" defer></script>
     <script src="{% static 'console/providers.js' %}?v=3" defer></script>
     <script src="{% static 'console/network-map.js' %}?v=8" defer></script>
@@ -43,7 +43,7 @@
     <script src="{% static 'console/mcp.js' %}?v=4" defer></script>
     <script src="{% static 'console/elicitation.js' %}?v=1" defer></script>
     <script src="{% static 'console/queue.js' %}?v=1" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=56" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=57" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -73,7 +73,6 @@
               Role <span class="mode-indicator" aria-hidden="true"></span><strong id="mode-name">{{ default_mode.name }}</strong>
               <svg class="icon" aria-hidden="true"><use href="#icon-chevron"/></svg>
             </button>
-            <button id="stop-button" type="button" aria-label="Stop main run" title="Stop the main run" disabled hidden>Stop</button>
             <span class="socket-state" id="socket-state" role="status" aria-live="polite">Connecting</span>
           </div>
           <div class="header-actions">
@@ -219,7 +218,7 @@
                   <div id="compliance-baselines" class="compliance-baseline-list" role="group" aria-label="Select a baseline"></div>
                   <h4 id="compliance-custom-heading" class="compliance-source-heading" hidden>My profiles <span>Assessment only</span></h4>
                   <div id="compliance-custom-profiles" class="compliance-baseline-list" role="group" aria-label="My profiles" hidden></div>
-                  <h4 id="compliance-community-heading" class="compliance-source-heading">Community profiles <span>Assessment only</span></h4>
+                  <h4 id="compliance-community-heading" class="compliance-source-heading">Community profiles <span>Fixes vary by profile</span></h4>
                   <div id="compliance-projects" class="compliance-baseline-list" role="group" aria-label="Select an upstream project"></div>
                   <h4 id="compliance-local-heading" class="compliance-source-heading">Local profiles</h4>
                   <div id="compliance-local-profiles" class="compliance-baseline-list" role="group" aria-label="Select a local profile"></div>
@@ -228,13 +227,14 @@
               </section>
               <form id="compliance-form" class="compliance-assessment-form" autocomplete="off" novalidate>
               <section class="compliance-step compliance-launch" aria-labelledby="compliance-launch-heading">
-                <h3 id="compliance-launch-heading">Assessment</h3>
+                <h3 id="compliance-launch-heading" tabindex="-1">Assessment</h3>
                 <div id="compliance-preconditions" class="compliance-preconditions" role="status" aria-live="polite" hidden>
                   <strong>Before you run</strong>
                   <ul id="compliance-precondition-list"></ul>
                 </div>
                 <p id="compliance-selection" class="compliance-selection">Choose a Linux host to start an assessment.</p>
                 <p id="compliance-settings-status" class="compliance-caption" role="status"></p>
+                <div id="compliance-role-option"></div>
                 <label id="compliance-auto-options" class="compliance-auto-options" hidden>Assessment goal
                   <select id="compliance-auto-goal">
                     <option value="hardening">General Linux hardening</option>
@@ -246,13 +246,15 @@
                   <div class="compliance-actions compliance-main-actions">
                     <button type="button" id="compliance-scap-recheck" class="inventory-button" hidden>Recheck Ansible</button>
                     <button id="compliance-customize" type="button" class="inventory-button" aria-expanded="false" aria-controls="compliance-advanced">Customize</button>
+                    <button id="compliance-project-retry" type="button" class="inventory-button" hidden>Check profile again</button>
+                    <button id="compliance-project-prepare" type="button" class="inventory-button inventory-primary" aria-describedby="compliance-project-status" hidden disabled>Download &amp; prepare</button>
                     <button type="button" class="inventory-button inventory-primary" data-compliance-action="assess">Scan host</button>
                     <button type="button" class="inventory-button" data-compliance-action="preview" aria-describedby="compliance-preview-warning" hidden>Preview fixes</button>
                   </div>
                   <p id="compliance-preview-warning" class="compliance-caption" hidden>Preview fixes uses Ansible check mode, which can still make changes. Tool approvals still apply.</p>
                 <div id="compliance-project-summary" class="compliance-project-summary" hidden>
                   <p id="compliance-project-status" class="compliance-caption" role="status" aria-live="polite"></p>
-                  <details>
+                  <details id="compliance-project-source">
                     <summary>Profile source and dependencies</summary>
                     <p id="compliance-project-detail" class="compliance-caption compliance-project-detail"></p>
                   </details>
@@ -318,7 +320,6 @@
                   <input id="compliance-project-url" type="url" maxlength="2048" placeholder="https://github.com/owner/project" autocomplete="off">
                   <div class="compliance-actions">
                     <button id="compliance-project-validate" type="button" class="inventory-button">Validate URL</button>
-                    <button id="compliance-project-prepare" type="button" class="inventory-button" disabled>Download &amp; prepare</button>
                   </div>
                   <div class="compliance-actions">
                     <button id="compliance-project-refresh" type="button" class="inventory-button" hidden>Check for updates</button>
@@ -383,8 +384,17 @@
               </div>
               <section id="compliance-result" class="compliance-result" aria-label="Latest workflow result" hidden>
                 <div class="compliance-result-heading">
-                  <div><h3 id="compliance-result-title"></h3><p id="compliance-result-detail"></p></div>
-                  <div class="compliance-actions"><button id="compliance-reassess" type="button" class="inventory-button">Scan host</button><button id="compliance-result-preview" type="button" class="inventory-button inventory-primary" hidden>Review fixes</button><button id="compliance-review-apply" type="button" class="inventory-button inventory-primary" hidden>Review fixes</button><button id="compliance-export-html" type="button" class="inventory-button">Download report</button></div>
+                  <div>
+                    <p id="compliance-result-source" class="eyebrow" hidden></p>
+                    <h3 id="compliance-result-title"></h3>
+                    <p id="compliance-result-detail"></p>
+                  </div>
+                  <div class="compliance-actions">
+                    <button id="compliance-reassess" type="button" class="inventory-button">Rescan saved profile</button>
+                    <button id="compliance-export-html" type="button" class="inventory-button">Download HTML report</button>
+                    <button id="compliance-result-preview" type="button" class="inventory-button inventory-primary" hidden>View fix guidance</button>
+                    <button id="compliance-review-apply" type="button" class="inventory-button inventory-primary" hidden>Open saved preview</button>
+                  </div>
                 </div>
                 <p id="compliance-result-preview-warning" class="compliance-caption" hidden>Preview fixes uses Ansible check mode, which can still make changes. Tool approvals still apply.</p>
                 <p id="compliance-outcome-notice" class="compliance-caption" hidden></p>
@@ -463,7 +473,6 @@
                 </div>
                 <div class="message-stream" id="message-stream" role="log" aria-live="polite" aria-relevant="additions text" tabindex="0" aria-label="Conversation and tool activity">
                   <section class="welcome-state" id="welcome-state" aria-labelledby="welcome-title">
-                    {% include "console/welcome-art.html" %}
                     <h2 id="welcome-title">What are we investigating?</h2>
                     <p class="welcome-description" role="status">Chat in <span id="welcome-mode">{{ default_mode.name }}</span> mode or choose where to start.</p>
                     <div class="welcome-actions">
@@ -494,7 +503,7 @@
 
                 <div id="conversation-approval-host">
                   <section class="approval-tray" id="approval-tray" aria-label="Pending approvals" aria-live="assertive" hidden>
-                    <p class="approval-tray-title">Action required before Kerkov can continue</p>
+                    <p class="approval-tray-title">Approval needed to continue</p>
                     <div class="approval-list" id="approval-list"></div>
                   </section>
                 </div>
@@ -505,7 +514,7 @@
                 <form class="composer" id="composer">
                   <div class="composer-field">
                     <label class="sr-only" for="message-input">Message</label>
-                    <textarea id="message-input" name="message" rows="2" autocomplete="off" maxlength="32000" placeholder="Ask Kerkov or type / for commands" aria-describedby="composer-hint" disabled></textarea>
+                    <textarea id="message-input" name="message" rows="2" autocomplete="off" maxlength="32000" placeholder="Ask anything or type / for commands" aria-describedby="composer-hint" disabled></textarea>
                     <div class="composer-actions">
                       <div class="provider-picker-row">
                         <div class="provider-picker-controls">
@@ -523,6 +532,7 @@
                       <button id="send-button" type="submit" disabled aria-label="Send message" title="Send message">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
                       </button>
+                      <button id="stop-button" type="button" aria-label="Stop main run" title="Stop main run" disabled hidden><span>Stop</span></button>
                     </div>
                   </div>
                   <div class="composer-footer" id="composer-hint"><span id="composer-start-hint">Give your target and scope to get started.</span><span><kbd>Enter</kbd> to <span id="composer-send-verb">send</span> <i>·</i> <kbd>Shift + Enter</kbd> for a new line</span></div>
@@ -569,7 +579,7 @@
                     <h2 id="agents-heading"><svg class="icon" aria-hidden="true"><use href="#icon-agents"/></svg> Agents <span id="agent-count">0</span></h2>
                     <span id="agents-status" role="status" aria-live="polite"></span>
                   </div>
-                  <p class="agents-empty" id="agents-empty">Agents appear here when Kerkov delegates work.</p>
+                  <p class="agents-empty" id="agents-empty">Delegated agents appear here.</p>
                   <div id="agent-list"></div>
                 </section>
               </aside>

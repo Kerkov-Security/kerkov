@@ -546,6 +546,6 @@ class InventoryPanel {
     this.setText("inventory-save", this.saving ? "Saving…" : this.editing?.entryId ? "Save changes" : "Add resource");
     this.el("inventory-evidence-open").disabled = !!this.evidenceRequest || (!this.evidence && (!this.connected || !this.available));
     this.setText("inventory-summary-status", !this.connected ? (this.hasConnected ? "Offline · last received inventory" : "Connecting to inventory…")
-      : !this.available ? this.availabilityDetail : this.busy ? "Updates appear as Kerkov works." : "Shared with this engagement’s agents.");
+      : !this.available ? this.availabilityDetail : this.busy ? "Counts update during the run." : "Shared with this engagement’s agents.");
   }
 }

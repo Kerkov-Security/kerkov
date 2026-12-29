@@ -14,18 +14,42 @@ import pytest
 from kerkov.core.compliance.community_fixes import (
     CommunityFixStore,
     community_fix_catalog,
+    verify_community_fix,
 )
 
 
-def _create_mock_devsec_archive():
+def _create_mock_role_archive(*paths: str) -> bytes:
     artifact = io.BytesIO()
     with tarfile.open(fileobj=artifact, mode="w:gz") as bundle:
-        for role in ("os_hardening", "ssh_hardening", "nginx_hardening"):
+        for path in paths:
             data = b"[]\n"
-            info = tarfile.TarInfo(f"release/roles/{role}/tasks/main.yml")
+            info = tarfile.TarInfo(f"release/{path}")
             info.size = len(data)
             bundle.addfile(info, io.BytesIO(data))
     return artifact.getvalue()
+
+
+def _create_mock_devsec_archive() -> bytes:
+    return _create_mock_role_archive(
+        "roles/os_hardening/tasks/main.yml",
+        "roles/ssh_hardening/tasks/main.yml",
+        "roles/nginx_hardening/tasks/main.yml",
+    )
+
+
+def _import_role(store: CommunityFixStore, fix_id: str) -> str:
+    source = next(item for item in community_fix_catalog() if item["id"] == fix_id)
+    archive = (
+        _create_mock_devsec_archive()
+        if source["publisher"] == "DevSec"
+        else _create_mock_role_archive("tasks/main.yaml", "defaults/main.yml")
+    )
+    with patch(
+        "kerkov.core.compliance.community_fixes.GitHubProfiles.download",
+        new=AsyncMock(return_value=archive),
+    ):
+        asyncio.run(store.import_fix(fix_id))
+    return source["profile_url"]
 
 
 @pytest.fixture
@@ -80,3 +104,127 @@ def test_curated_id_required_before_network_or_file_changes(tmp_path):
             asyncio.run(store.import_fix("https://github.com/unreviewed/project"))
         download.assert_not_awaited()
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "fix_id, role, main",
+    [
+        (
+            "ssh_hardening",
+            "devsec.hardening.ssh_hardening",
+            "collections/ansible_collections/devsec/hardening/roles/ssh_hardening/tasks/main.yml",
+        ),
+        ("rhel9-stig", "lockdown_stig", "roles/lockdown_stig/tasks/main.yaml"),
+    ],
+)
+def test_role_snapshot_keeps_reviewed_playbook_and_lookup_layout(
+    store, fix_id, role, main
+):
+    url = _import_role(store, fix_id)
+    review = store.review(fix_id)
+    destination = store.projects_root / "community"
+    fix = store.resolve_role(
+        fix_id, url, destination=destination, expected_sha256=review["bundle_sha256"]
+    )
+    assert fix["playbook"] == str(destination / f"{fix_id}.yml")
+    assert fix["role_tasks"] == str(destination / main)
+    assert fix["role"] == role
+    for key in ("url", "version", "revision", "bundle_sha256", "playbook_sha256"):
+        assert fix[key] == review[key]
+    assert json.loads(Path(fix["playbook"]).read_text())[0]["tasks"] == [
+        {"ansible.builtin.include_role": {"name": role}}
+    ]
+    Path(review["role_tasks"]).unlink()
+    verify_community_fix(destination, fix)
+    with pytest.raises(ValueError, match="bundle changed"):
+        store.resolve_role(fix_id, url)
+
+
+def test_role_resolution_rejects_nonmatching_or_unavailable_source(store):
+    url = _import_role(store, "os_hardening")
+    with pytest.raises(ValueError, match="matching"):
+        store.resolve_role("ssh_hardening", url)
+    with pytest.raises(ValueError, match="whole-role"):
+        store.resolve_role("pci-dss-rhel9", "")
+    with pytest.raises(ValueError, match="Import"):
+        store.resolve_role(
+            "rhel9-stig",
+            "https://github.com/mitre/redhat-enterprise-linux-9-stig-baseline",
+        )
+    with pytest.raises(ValueError, match="changed since preview"):
+        store.resolve_role("os_hardening", url, expected_sha256="0" * 64)
+    receipt = next(store.root.glob("*/ready.json"))
+    data = json.loads(receipt.read_text())
+    receipt.write_text(json.dumps({**data, "commit": "0" * 40}))
+    with pytest.raises(ValueError, match="receipt"):
+        store.resolve_role("os_hardening", url)
+
+
+def test_modified_cached_role_is_not_published_for_execution(store):
+    url = _import_role(store, "rhel9-stig")
+    role = store.resolve_role("rhel9-stig", url)
+    source = Path(role["bundle_root"])
+    (source / "roles/lockdown_stig/defaults/main.yml").write_text("changed")
+    destination = store.projects_root / "community"
+    with pytest.raises(ValueError, match="bundle changed"):
+        store.resolve_role("rhel9-stig", url, destination=destination)
+    assert not destination.exists()
+
+
+def test_only_separately_verified_collection_namespaces_are_outside_role_digest(store):
+    url = _import_role(store, "os_hardening")
+    destination = store.projects_root / "community"
+    fix = store.resolve_role("os_hardening", url, destination=destination)
+    collections = destination / "collections/ansible_collections"
+    for name in ("ansible/posix", "community/general"):
+        (collections / name).mkdir(parents=True)
+        (collections / name / "MANIFEST.json").write_text("{}")
+    verify_community_fix(destination, fix)
+    (collections / "devsec/hardening/extra.yml").write_text("[]")
+    with pytest.raises(ValueError, match="bundle changed"):
+        verify_community_fix(destination, fix)
+
+
+@pytest.mark.parametrize("change", ["remove", "edit", "add", "replace", "symlink"])
+def test_staged_role_tree_is_verified_before_execution(store, change):
+    url = _import_role(store, "rhel9-stig")
+    destination = store.projects_root / "community"
+    fix = store.resolve_role("rhel9-stig", url, destination=destination)
+    tasks = Path(fix["role_tasks"])
+    if change == "remove":
+        tasks.unlink()
+    elif change == "edit":
+        (destination / "roles/lockdown_stig/defaults/main.yml").write_text("changed")
+    elif change == "add":
+        (destination / "artifacts").mkdir()
+        (destination / "artifacts/extra.yml").write_text("[]")
+    elif change == "replace":
+        Path(fix["playbook"]).write_text("[]")
+    else:
+        tasks.unlink()
+        try:
+            tasks.symlink_to(Path(store.review("rhel9-stig")["role_tasks"]))
+        except OSError:
+            pytest.skip("Creating symlinks is unavailable")
+    with pytest.raises(ValueError, match="bundle changed|symlinks"):
+        verify_community_fix(destination, fix)
+
+
+def test_role_verification_reconstructs_release_and_bundle_paths(store):
+    url = _import_role(store, "rhel9-stig")
+    destination = store.projects_root / "community"
+    fix = store.resolve_role("rhel9-stig", url, destination=destination)
+    for field in (
+        "revision",
+        "version",
+        "url",
+        "role",
+        "playbook",
+        "role_tasks",
+        "playbook_sha256",
+    ):
+        with pytest.raises(ValueError, match="metadata changed"):
+            verify_community_fix(destination, {**fix, field: "changed"})
+    with pytest.raises(ValueError, match="new run-local"):
+        store.resolve_role("rhel9-stig", url, destination=destination)
+    verify_community_fix(destination, fix)

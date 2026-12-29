@@ -1,6 +1,6 @@
 .provider-picker-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: wrap-reverse;
   align-items: center;
   gap: 5px 10px;
   min-width: 0;
@@ -32,7 +32,7 @@
 #provider-picker-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .effort-picker { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
 /* A customizable select fits its current value, and its option list matches that width. */
-.effort-picker select { width: 8em; min-height: 36px; padding-block: 6px; border-radius: 9px; font-weight: 500; }
+.effort-picker select { width: 8em; min-height: 36px; padding-block: 5px; border-radius: 9px; font-weight: 500; }
 .effort-picker select:disabled { opacity: .65; }
 #provider-picker-status { color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 #provider-picker-status:empty { display: none; }

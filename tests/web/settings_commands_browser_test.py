@@ -212,7 +212,7 @@ def test_unsupported_command_is_answered_in_the_conversation(console: Page) -> N
     page = console
     detail = "Unknown command: /aproval. Did you mean /approval?"
     emit(page, "command.unsupported", {"detail": detail})
-    expect(page.locator(".message.assistant").last).to_have_text(f"Kerkov{detail}")
+    expect(page.locator(".message.assistant").last).to_have_text(detail)
 
 
 def test_effort_selector_sends_the_command_and_follows_the_server(

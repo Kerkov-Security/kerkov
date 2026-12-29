@@ -56,9 +56,9 @@ def test_a_message_sent_during_a_turn_is_queued(dashboard: Page) -> None:
     _start(page)
     composer = _composer(page)
     expect(composer).to_be_enabled()
-    expect(page.get_by_role("button", name="Queue message")).to_be_enabled()
     expect(page.locator("#composer-hint")).to_contain_text("Enter to queue")
     composer.fill("also port 80")
+    expect(page.get_by_role("button", name="Queue message")).to_be_enabled()
     composer.press("Enter")
     request = last_request(page, "user.message")
     assert request["message"] == "also port 80"
@@ -291,6 +291,37 @@ def test_a_refused_message_returns_ahead_of_the_next_draft(
     expect(_composer(page)).to_have_value(f"refused\n{draft}" if draft else "refused")
     _composer(page).press_sequentially("!")
     expect(_composer(page)).to_have_value(f"refused\n{draft}!" if draft else "refused!")
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_a_draft_brings_the_queue_arrow_back_beside_stop(
+    dashboard: Page, width: int
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 844})
+    _start(page)
+    stop, send = page.locator("#stop-button"), page.locator("#send-button")
+    expect(stop).to_be_enabled()
+    expect(send).to_be_hidden()
+    place = stop.bounding_box()
+
+    _composer(page).fill("  ")
+    expect(send).to_be_hidden()
+    _composer(page).fill("also port 80")
+    expect(send).to_be_enabled()
+    expect(send).to_have_accessible_name("Queue message")
+    # Stop never moves, so a second click on the arrow cannot land on it.
+    assert stop.bounding_box() == place
+    arrow = send.bounding_box()
+    assert arrow["x"] >= 0 and arrow["x"] + arrow["width"] <= place["x"]
+
+    send.click()
+    assert last_request(page, "user.message")["message"] == "also port 80"
+    expect(_composer(page)).to_have_value("")
+    expect(send).to_be_hidden()
+    expect(_composer(page)).to_be_focused()
+    assert stop.bounding_box() == place
+    assert sent(page, "user.message.stop") == []
 
 
 def test_a_short_screen_keeps_the_approval_and_the_queue_reachable(

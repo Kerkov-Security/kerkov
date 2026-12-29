@@ -33,6 +33,31 @@ def submit(
     return request["message_id"]
 
 
+@pytest.mark.parametrize("width", [320, 390, 1280])
+def test_stop_replaces_send_in_place_until_the_turn_finishes(
+    dashboard: Page, width: int
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 844})
+    send = page.locator("#composer #send-button")
+    stop = page.locator("#composer #stop-button")
+    expect(send).to_be_visible()
+    position = send.bounding_box()
+    message_id = submit(page)
+    expect(send).to_be_hidden()
+    expect(stop).to_be_enabled()
+    assert stop.bounding_box() == position
+    page.locator("#inventory-tab").click()
+    expect(page.locator(".site-header #stop-button")).to_be_visible()
+    page.locator("#conversation-tab").click()
+    expect(stop).to_be_visible()
+    assert stop.bounding_box() == position
+    emit(page, "user.message.complete", {"message_id": message_id, "stopped": False})
+    expect(stop).to_be_hidden()
+    expect(send).to_be_enabled()
+    assert send.bounding_box() == position
+
+
 def test_stop_waits_for_cleanup_then_allows_another_message(dashboard: Page) -> None:
     page = dashboard
     stop = page.get_by_role("button", name="Stop main run", exact=True)
@@ -49,6 +74,8 @@ def test_stop_waits_for_cleanup_then_allows_another_message(dashboard: Page) -> 
     ]
     expect(page.locator("#stop-button")).to_have_text("Stopping…")
     expect(page.locator("#stop-button")).to_be_disabled()
+    expect(page.locator("#send-button")).to_be_hidden()
+    expect(page.locator("#message-input")).to_be_enabled()
     emit(page, "user.message.stopping", {"message_id": message_id})
     emit(page, "status.end", {})
     emit(page, "turn.end", {})
@@ -59,6 +86,7 @@ def test_stop_waits_for_cleanup_then_allows_another_message(dashboard: Page) -> 
     page.locator("#message-input").evaluate("field => field.value = 'Keep this draft'")
     emit(page, "user.message.complete", {"message_id": message_id, "stopped": True})
     expect(page.locator("#stop-button")).to_be_hidden()
+    expect(page.locator("#send-button")).to_be_visible()
     expect(page.locator("#message-input")).to_be_enabled()
     expect(page.locator("#message-input")).to_be_focused()
     expect(page.locator("#message-input")).to_have_value("Keep this draft")
@@ -275,6 +303,8 @@ def test_session_commands_do_not_offer_stop(dashboard: Page) -> None:
     page = dashboard
     message_id = submit(page, "/clear", stoppable=False)
     expect(page.locator("#stop-button")).to_be_hidden()
+    expect(page.locator("#send-button")).to_be_visible()
+    expect(page.locator("#message-input")).to_be_enabled()
     emit(page, "user.message.complete", {"message_id": message_id})
     change_role(page, "blue")
     expect(page.locator("#stop-button")).to_be_hidden()

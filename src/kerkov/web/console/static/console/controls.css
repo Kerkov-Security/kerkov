@@ -136,7 +136,8 @@ select:focus-visible, input:focus-visible, #inventory-notes:focus-visible {
 }
 
 .inventory-primary:hover:not(:disabled, [aria-disabled="true"]), .provider-primary:hover:enabled,
-.browser-controls .inventory-primary:hover:enabled, #send-button:hover:enabled {
+.browser-controls .inventory-primary:hover:enabled,
+.composer-actions :is(#send-button, #stop-button):hover:enabled {
   background: color-mix(in srgb, var(--primary) 89%, black);
   border-color: transparent;
 }
