@@ -18,6 +18,7 @@ from kerkov.core.workflows.compliance import ComplianceRun
 from kerkov.models.basic_models import LLMResponse, ToolCall
 from kerkov.providers.base_provider import ProviderAPIError
 from kerkov.tools.base_tool import ToolResult
+from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
 from kerkov.web.console.consumers import MAX_QUEUED_MESSAGES
 from kerkov.web.runtime.lab_catalogs import LabCatalogs
 from tests.web.agent_panel_test import _report, _spawn
@@ -548,6 +549,67 @@ async def test_an_unusable_workflow_reply_holds_the_queue(runtime, content, cut_
         assert console.queued == ["hold me"]
         assert web.message_queue.held
         assert "hold me" not in console.said
+    finally:
+        await console.communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "decision, result, held",
+    [
+        ("deny", None, True),
+        ("approve_once", ToolResult(success=False, output="", error="No."), True),
+        ("approve_once", RuntimeError("Broken."), True),
+        ("approve_once", ToolResult(success=True, output="Ready."), False),
+    ],
+    ids=["denied", "failed", "error", "ready"],
+)
+@pytest.mark.parametrize(
+    "request_fields",
+    [
+        {"url": "https://github.com/example/profile", "commit": "a" * 40},
+        {"fix_id": "pci-dss-rhel9"},
+    ],
+    ids=["project", "fix"],
+)
+async def test_only_a_successful_preparation_sends_the_queue(
+    runtime, request_fields, decision, result, held
+):
+    model = _Model("Answered.")
+    console = await _connect(runtime, model)
+    web = console.web
+    web.config = web.config.model_copy(update={"execution_enabled": True})
+    web.set_approval_mode("strict")
+    tool = next(tool for tool in web.tools if isinstance(tool, ComplianceProfileTool))
+    run = AsyncMock(side_effect=[result])
+    try:
+        with (
+            patch.object(tool, "validate_params", return_value=None),
+            patch.object(tool, "execute", run),
+        ):
+            await console.communicator.send_json_to(
+                {
+                    "type": "compliance.project.prepare",
+                    "context_id": web.inventory.context_id,
+                    "message_id": "prepare",
+                    "project_request": request_fields,
+                }
+            )
+            approval = await console.until("approval.request")
+            await console.queue("hold me")
+            await console.communicator.send_json_to(
+                {
+                    "type": "approval.response",
+                    "approval_id": approval["approval_id"],
+                    "decision": decision,
+                }
+            )
+            await console.until("user.message.complete")
+            await console.settle()
+        assert run.await_count == (0 if decision == "deny" else 1)
+        assert console.queued == (["hold me"] if held else [])
+        assert web.message_queue.held is held
+        assert ("hold me" in console.said) is not held
     finally:
         await console.communicator.disconnect()
 

@@ -788,6 +788,7 @@ class WebKerkovSession:
         context_id = self.inventory.context_id
         # A stopped import still needs a response to release the fix library's pending request.
         import_result: dict[str, Any] = {"detail": "Community fix import stopped."}
+        prepared = False
         if self._lock.locked():
             detail = "Kerkov is already working on a message."
             event_bus.emit("error", {"detail": detail})
@@ -851,7 +852,8 @@ class WebKerkovSession:
                             output="",
                             error=approval.user_message or "Preparation was denied.",
                         )
-                    if result.success:
+                    prepared = result.success
+                    if prepared:
                         output.tool_succeeded(tool.name, result)
                     else:
                         output.tool_failed(tool.name, result)
@@ -877,6 +879,9 @@ class WebKerkovSession:
                 import_result = {"detail": "Preparation failed. Check the server logs."}
                 event_bus.emit("error", import_result)
             finally:
+                # Stop has already held what was queued before it.
+                if not (prepared or interrupt.interrupt_requested.is_set()):
+                    self.message_queue.hold()
                 if (
                     importing
                     and self.inventory.context_id == context_id

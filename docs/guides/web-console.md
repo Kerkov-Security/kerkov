@@ -391,8 +391,9 @@ queue holds up to 20 messages.
   same. While the queue is on hold and nothing is running, commands run
   immediately, so you can change a setting before you send the rest.
 - **Compliance runs** finish before queued messages are sent. A run that fails,
-  is blocked or ends incomplete puts the queue on hold. **Send now** is
-  unavailable during a run.
+  is blocked or ends incomplete puts the queue on hold, as does a project
+  preparation or fix import that fails or is denied. **Send now** is unavailable
+  during a run.
 - **Changing engagements** drops what is still queued. The exception is what you
   queued behind `/clear`, which goes to the new conversation.
 
