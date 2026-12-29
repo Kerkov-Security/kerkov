@@ -44,6 +44,8 @@ const commandSuggestions = new CommandSuggestions({
 const queuePanel = new QueuePanel({
   send: sendSocketEvent,
   input,
+  stream,
+  bubble: (text) => messageArticle("user", "You", text),
   edit: (message) => {
     prependDraft(message);
     input.focus();
@@ -77,7 +79,6 @@ let pendingSubmission = null;
 // Sent while a turn runs. The server queues it, or accepts it if that turn ends
 // first, so it waits here for its answer.
 let unansweredSubmission = null;
-// The tool call the running turn is on, which send now would stop.
 let activeTool = null;
 let assistantStream = null;
 let replyWaitTimer = null;
@@ -95,9 +96,9 @@ const inventoryPanel = new InventoryPanel({
       article,
       moveToLatest: () => {
         if (article.parentElement !== stream) return;
-        if (article !== stream.lastElementChild) {
+        if (article !== lastTranscriptItem()) {
           const focused = document.activeElement === article;
-          stream.append(article);
+          appendTranscriptItem(article);
           if (focused) article.focus({ preventScroll: true });
         }
         if (followingLatest && inventoryPanel.view === "conversation") scrollToLatest();
@@ -301,7 +302,7 @@ function renderSavedHistory(payload, prepend = false) {
     fragment.append(article);
   }
   if (prepend) stream.prepend(fragment);
-  else stream.append(fragment);
+  else appendTranscriptItem(fragment);
   if (payload.before !== null && payload.before !== undefined) {
     const earlier = document.createElement('button');
     earlier.type = 'button';
@@ -364,9 +365,20 @@ function dismissWelcome() {
 
 function resetTranscript() {
   stream.replaceChildren();
+  queuePanel.attach();
   deferredHistory = null;
   heldActivity = [];
   syncWelcomeNotices();
+}
+
+// Keep waiting messages after the live transcript in both reading and visual order.
+function lastTranscriptItem() {
+  const last = stream.lastElementChild;
+  return last === queuePanel.root ? last.previousElementSibling : last;
+}
+
+function appendTranscriptItem(item) {
+  stream.insertBefore(item, queuePanel.root.parentNode === stream ? queuePanel.root : null);
 }
 
 function syncWelcomeNotices() {
@@ -380,12 +392,11 @@ function syncWelcomeNotices() {
 
 welcomeNotices?.addEventListener("click", () => {
   dismissWelcome();
-  const group = stream.lastElementChild;
+  const group = lastTranscriptItem();
   if (group?.classList.contains("activity-group")) group.open = true;
 });
 
-function appendMessage(kind, label, text, html) {
-  dismissWelcome();
+function messageArticle(kind, label, text, html) {
   const article = document.createElement("article");
   article.className = `message ${kind}`;
 
@@ -396,7 +407,13 @@ function appendMessage(kind, label, text, html) {
     article.append(heading);
   }
   article.append(messageBody(text, html));
-  stream.append(article);
+  return article;
+}
+
+function appendMessage(kind, label, text, html) {
+  dismissWelcome();
+  const article = messageArticle(kind, label, text, html);
+  appendTranscriptItem(article);
   return article;
 }
 
@@ -435,7 +452,7 @@ function appendCommandReply(title, { body = "", meta = "", failed = false } = {}
     content.classList.add("command-reply-body");
     card.append(content);
   }
-  stream.append(card);
+  appendTranscriptItem(card);
   scrollToLatest();
   return card;
 }
@@ -659,10 +676,10 @@ function appendActivity(text, idle = false, detail = "", failed = false) {
   dismissWelcome();
   const followLatest = isFollowingLatest();
   const row = createActivityRow(text, idle, detail, failed);
-  let group = stream.lastElementChild;
+  let group = lastTranscriptItem();
   if (!group || !group.classList.contains("activity-group") || group.classList.contains("saved-activity")) {
     group = createActivityGroup();
-    stream.append(group);
+    appendTranscriptItem(group);
   }
   group.querySelector(".activity-events").append(row);
   trimActivity();
@@ -1140,19 +1157,20 @@ function awaitingAnswer() {
 function syncQueuePanel() {
   queuePanel.setState({
     connected: socketIsOpen() && sessionReady,
-    canSendNow: !pendingSubmission?.workflow,
-    effect: sendNowEffect(),
+    busy,
+    effect: waitingEffect(),
   });
 }
 
-function sendNowEffect() {
+function waitingEffect() {
   if (!busy || pendingSubmission?.stopping) return "";
   if (pendingSubmission?.workflow) return inventoryPanel.compliance.hasContinuation()
     ? "Your message goes next. Continue compliance manually after this step."
-    : "Sent when the compliance run ends.";
-  if (pendingSubmission?.typedCommand) return "Send now waits for the command to end.";
-  if (!activeTool) return "Send now stops the reply.";
-  return `Send now ${approvalList.querySelector("[data-approval-id]") ? "withdraws" : "stops"} ${activeTool}.`;
+    : "Waiting for the compliance run to finish.";
+  if (pendingSubmission?.typedCommand) return "Waiting for the command to finish.";
+  if (approvalList.querySelector("[data-approval-id]")) return "Waiting for your approval decision.";
+  if (queuePanel.entries[0]?.command) return "Commands wait for this reply to finish.";
+  return activeTool ? `Waiting for ${activeTool} to finish.` : "Waiting for this step to finish.";
 }
 
 function setActiveTool(name) {
@@ -1305,6 +1323,11 @@ function submitUserMessage(message, {
     return false;
   }
   takeDraft(submission);
+  if (showInConversation) {
+    dismissWelcome();
+    queuePanel.submitted(submission);
+    scrollToLatest();
+  }
   return true;
 }
 
@@ -1474,6 +1497,7 @@ function handleSocketEvent(data) {
 
   if (data.type === "user.message.accepted") {
     if (pendingSubmission && pendingSubmission.id === payload.message_id) {
+      queuePanel.answered(payload.message_id);
       pendingSubmission.answered = true;
       pendingSubmission.canStop = payload.stoppable === true;
       // Every unstoppable message is a local command; `/browser local` is one that
@@ -1489,12 +1513,18 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "user.message.queued") {
+    const follow = isFollowingLatest();
+    queuePanel.answered(payload.message_id, payload.entry_id);
     finishSubmission(payload.message_id);
+    if (follow) scrollToLatest();
     return;
   }
 
   if (data.type.startsWith("queue.") && data.type !== "queue.turn") {
+    const follow = isFollowingLatest();
     queuePanel.handleEvent(data.type, payload);
+    if (data.type === "queue.updated") syncQueuePanel();
+    if (follow) scrollToLatest();
     return;
   }
 
@@ -1527,6 +1557,7 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "user.message.rejected") {
+    queuePanel.answered(payload.message_id);
     const rejected = unansweredSubmission?.id === payload.message_id ? unansweredSubmission : pendingSubmission;
     if (!workflowUsesCompliancePanel(rejected)) appendActivity("Message rejected", true, payload.detail || "Unknown message error");
     if (rejected?.id === payload.message_id) restoreDraft(rejected);
@@ -1535,6 +1566,7 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "user.message.complete") {
+    queuePanel.answered(payload.message_id);
     const workflow = pendingSubmission?.workflow;
     const stopped = pendingSubmission && pendingSubmission.id === payload.message_id && payload.stopped;
     if (finishSubmission(payload.message_id)) finishAssistantStream();

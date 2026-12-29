@@ -7,7 +7,7 @@
     <title>Kerkov Web Console</title>
     <link rel="icon" type="image/png" href="{% static 'console/brand/favicon.png' %}">
     <script src="{% static 'console/theme.js' %}?v=2"></script>
-    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=19">
+    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=20">
     <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=6">
@@ -43,7 +43,7 @@
     <link rel="stylesheet" href="{% static 'console/mcp.css' %}?v=2">
     <script src="{% static 'console/mcp.js' %}?v=4" defer></script>
     <script src="{% static 'console/elicitation.js' %}?v=1" defer></script>
-    <script src="{% static 'console/queue.js' %}?v=1" defer></script>
+    <script src="{% static 'console/queue.js' %}?v=2" defer></script>
     <script src="{% static 'console/dashboard.js' %}?v=61" defer></script>
   </head>
   <body>
@@ -510,10 +510,16 @@
                     <div class="approval-list" id="approval-list"></div>
                   </section>
                 </div>
-                <section class="message-queue" id="message-queue" aria-label="Queued messages" hidden>
-                  <p class="message-queue-heading"><span id="message-queue-status" role="status"></span> <span id="message-queue-effect"></span></p>
-                  <ol id="message-queue-list"></ol>
-                </section>
+                <template id="waiting-messages">
+                  <section class="message-queue" id="message-queue" aria-label="Waiting messages">
+                    <ol id="message-queue-list"></ol>
+                    <div class="message-queue-heading">
+                      <span id="message-queue-status" role="status"></span>
+                      <span id="message-queue-effect"></span>
+                      <button id="message-queue-resume" type="button" class="inventory-link" hidden>Resume messages</button>
+                    </div>
+                  </section>
+                </template>
                 <form class="composer" id="composer">
                   <div class="composer-field">
                     <label class="sr-only" for="message-input">Message</label>
