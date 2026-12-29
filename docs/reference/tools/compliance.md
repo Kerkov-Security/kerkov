@@ -278,6 +278,11 @@ review the revision and dependencies under **Assessment**, then choose
 appears. Preparation and scanning each use the current approval mode.
 Subsequent scans reuse the prepared copy.
 
+If the downloaded copy fails verification or its revision has changed, choose
+**Check profile again**. Review the source and dependencies before choosing
+**Replace cached profile**. Scanning stays unavailable until the replacement
+passes verification.
+
 | Profile | Select for | Upstream |
 | --- | --- | --- |
 | Ubuntu 24.04 STIG | Ubuntu 24.04 LTS | [MITRE SAF](https://github.com/mitre/canonical-ubuntu-24.04-lts-stig-baseline) |

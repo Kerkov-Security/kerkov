@@ -616,6 +616,24 @@ def test_community_scan_stops_when_approved_preparation_cannot_be_used(
     expect(page.get_by_role("button", name="Scan host", exact=True)).to_be_hidden()
     expect(page.get_by_role("button", name="Check profile again")).to_be_enabled()
     assert not page.locator('#compliance-form [name="profile"]').input_value()
+    if outcome == "replaced":
+        page.get_by_role("button", name="Check profile again").click()
+        _reply(page, "compliance.project.validate", validated=_ready(ref="main"))
+        expect(page.locator("#compliance-project-detail")).to_contain_text(COMMIT)
+        assert sent(page, "compliance.project.prepare") == [request]
+        page.get_by_role("button", name="Replace cached profile").click()
+        replacement = last_request(page, "compliance.project.prepare")
+        assert replacement["project_request"] == {
+            "url": URL,
+            "refresh": True,
+            "commit": COMMIT,
+        }
+        _preparation_result(page, replacement)
+        scan = page.get_by_role("button", name="Scan host", exact=True)
+        expect(scan).to_be_hidden()
+        _reply(page, "compliance.project.cached", url=URL, project=_ready())
+        expect(scan).to_be_enabled()
+        assert not sent(page, "compliance.run")
 
 
 def test_validation_error_can_be_retried_before_preparing(dashboard: Page):
@@ -754,8 +772,10 @@ def test_invalid_custom_url_and_stale_validation_cannot_enable_preparation(
     assert sent(page, "compliance.project.prepare") == []
 
 
-def test_failed_refresh_keeps_previous_ready_project_and_requires_explicit_click(
+@pytest.mark.parametrize("success", [True, False])
+def test_refresh_requires_review_and_rechecks_the_available_copy_before_scanning(
     dashboard: Page,
+    success: bool,
 ):
     page = dashboard
     _open(page, cached=True)
@@ -797,29 +817,22 @@ def test_failed_refresh_keeps_previous_ready_project_and_requires_explicit_click
         "refresh": True,
         "commit": "c" * 40,
     }
-    emit(
-        page,
-        "compliance.event",
-        {
-            "message_id": request["message_id"],
-            "event_type": "tool.result",
-            "payload": {
-                "name": "compliance_profile",
-                "success": False,
-                "error": "Preparation failed.",
-            },
-        },
+    _preparation_result(
+        page, request, success=success, error=None if success else "Preparation failed."
     )
-    emit(page, "user.message.complete", {"message_id": request["message_id"]})
-    _reply(page, "compliance.project.cached", url=URL, project=_ready())
-    expect(page.locator("#compliance-project-status")).to_contain_text(
-        "Preparation failed. The ready copy shown below is available."
-    )
-    expect(page.locator('[data-compliance-action="assess"]')).to_be_enabled()
-    assert (
-        page.locator('#compliance-form [name="profile"]').input_value()
-        == _ready()["profile"]
-    )
+    scan = page.get_by_role("button", name="Scan host", exact=True)
+    profile = page.locator('#compliance-form [name="profile"]')
+    expect(scan).to_be_hidden()
+    expect(profile).to_have_value("")
+    verified = _ready(commit="c" * 40, profile="/cache/new") if success else _ready()
+    _reply(page, "compliance.project.cached", url=URL, project=verified)
+    if not success:
+        expect(page.locator("#compliance-project-status")).to_contain_text(
+            "Preparation failed. The ready copy shown below is available."
+        )
+    expect(scan).to_be_enabled()
+    expect(profile).to_have_value(verified["profile"])
+    assert not sent(page, "compliance.run")
 
 
 def test_project_responses_are_discarded_after_engagement_change(dashboard: Page):
