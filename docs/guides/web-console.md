@@ -1006,7 +1006,16 @@ or ID, and choose 25, 50, or 100 rows per page. After verification, checks
 missing from it appear as **Unassessed**. **Unresolved** includes failed, errored,
 skipped, waived, empty, and unassessed checks. Select **Outside profile** to see
 OpenSCAP rules the assessment did not select. If the evidence is unavailable,
-the table can show the bounded saved summary. **Download HTML report** and
+the table can show the bounded saved summary.
+
+After Apply, **Review new failures** filters the table to checks that failed
+during verification and had a different result before Apply. Check the
+**Before** column to distinguish a previous pass from a skip, error, waiver or
+empty check. This comparison requires both complete evidence files. It excludes
+checks missing from either report and rules outside the selected profile.
+The comparison shows what changed without assuming a cause.
+
+**Download HTML report** and
 **Download JSON report** include every control from the saved evidence
 regardless of table filters. HTML reports are self-contained and printable.
 The download status appears beside the selected format. If a large transfer
