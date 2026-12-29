@@ -1069,10 +1069,25 @@ class HostCompliance {
       }
       if (fixes?.available.length) this.renderScapFixPicker(card, record, apply);
     }
+    if (card.action === "apply" && record.status === "failed" && !record.persistence_error &&
+        record.remediation_attempted === false && !record.remediation && !record.after &&
+        record.request.community_fix_id && this.run?.request.preview_id === record.request.preview_id) {
+      const preview = this.previewCards.get(record.request.preview_id);
+      const saved = this.records.get(record.request.preview_id);
+      if (preview?.article.isConnected && preview.apply && saved && this.fixes.validRolePreview(saved) &&
+          saved.request.community_fix_id === record.request.community_fix_id &&
+          saved.request.resource_id === record.request.resource_id && this.savedAssetMatches(saved)) {
+        preview.controls.prepend(preview.apply);
+        preview.status.textContent = "Apply stopped before Ansible ran. Review this preview before trying again.";
+        card.controls.append(this.cardButton(card, "Review preview again", () => this.reviewPreview(saved)));
+      }
+    }
+    const failedLog = record.remediation?.success === false && !!record.remediation.log_artifact;
     const link = { assess: "View assessment results", preview: "View preview evidence", apply: "View remediation results" }[card.action];
-    card.controls.append(this.cardButton(card, link, () => {
+    card.controls.append(this.cardButton(card, failedLog ? "View Ansible log" : link, () => {
       this.openSavedRun(this.records.get(record.id) || record);
       this.inventory.showView("compliance");
+      if (failedLog) this.openEvidence(record, "remediation");
     }));
     card.moveToLatest();
   }
@@ -1091,10 +1106,21 @@ class HostCompliance {
       this.renderScapFixSummary(card, record);
       return;
     }
+    const failed = recap?.success === false;
+    if (failed) {
+      card.summary.append(this.node("p", "", preview
+        ? "Preview incomplete. Change estimates are partial. Check mode can still make changes."
+        : "Ansible stopped with an error. Some changes may have taken effect."));
+      for (const { kind, task } of recap.failed_tasks || []) {
+        const label = kind === "unreachable" ? "Host unreachable during" : "Failed task";
+        card.summary.append(this.node("p", "", `${label} · ${task === "[no_log]" ? "Task name hidden by the playbook" : task}`));
+      }
+    }
     if (Number.isInteger(recap?.totals?.changed)) {
       const count = recap.totals.changed;
       const changes = `${count || "no"} task ${count === 1 ? "change" : "changes"}`;
-      const summary = preview ? `Ansible check mode predicts ${changes}.` : `Ansible reported ${changes}.`;
+      const summary = preview && failed ? `Check mode predicted ${changes} before stopping.`
+        : preview ? `Ansible check mode predicts ${changes}.` : `Ansible reported ${changes}.`;
       card.summary.append(this.node("p", "", summary));
     }
     if (recap?.changed_tasks?.length) {
@@ -1103,7 +1129,7 @@ class HostCompliance {
       card.summary.append(tasks);
       if (recap.changed_tasks_truncated) card.summary.append(this.node("p", "", "More changes are recorded in the Ansible evidence."));
     }
-    if (preview && recap) {
+    if (preview && recap && !failed) {
       const mapping = record.plan?.baseline?.remediation || {};
       const fixes = (record.controls || [])
         .filter(control => control.before === "failed" && Object.hasOwn(mapping, control.control_id))
@@ -1121,7 +1147,14 @@ class HostCompliance {
       const counts = record.after?.counts;
       card.summary.append(this.node("p", "", counts
         ? `Follow-up assessment found ${counts.passed} passed, ${counts.failed} failed, and ${counts.error} errored checks.`
-        : "Follow-up verification is unavailable. Check the saved evidence before retrying."));
+        : "Follow-up verification is unavailable. Reassess the host before retrying."));
+      if (counts) {
+        const other = [["skipped", "skipped"], ["waived", "waived"], ["no_tests", "without tests"]]
+          .filter(([key]) => counts[key]).map(([key, label]) => `${counts[key]} ${label}`);
+        if (other.length) card.summary.append(this.node("p", "", `Other results · ${other.join(" · ")}`));
+      }
+    } else if (!preview && record.remediation_attempted === false && record.status === "failed") {
+      card.summary.append(this.node("p", "", "Apply stopped before Ansible ran."));
     }
   }
 
@@ -1693,8 +1726,11 @@ class HostCompliance {
     }
     if (type === "compliance.evidence") {
       if (payload.context_id !== this.inventory.contextId || payload.run_id !== this.savedRun?.id) return;
-      this.el("compliance-evidence-preview").hidden = false;
+      const evidence = this.el("compliance-evidence-preview");
+      if (payload.phase && payload.phase !== evidence.dataset.phase) return;
+      evidence.hidden = false;
       this.text("compliance-evidence-preview", payload.body || payload.detail || "No evidence available.");
+      evidence.scrollTop = payload.phase === "remediation" ? evidence.scrollHeight : 0;
       return;
     }
     this.receiveAccess(type, payload);
@@ -1786,8 +1822,22 @@ class HostCompliance {
     if (!records.length) this.el("compliance-history").append(this.node("p", "compliance-caption", "No saved assessments in this engagement."));
   }
 
+  openEvidence(record, phase) {
+    if (!this.inventory.connected || record.id !== this.savedRun?.id) return;
+    this.el("compliance-run-details").open = true;
+    const evidence = this.el("compliance-evidence-preview");
+    evidence.dataset.phase = phase;
+    evidence.hidden = false;
+    evidence.textContent = "Loading saved evidence…";
+    evidence.tabIndex = -1;
+    evidence.focus();
+    this.inventory.send({ type: "compliance.evidence", context_id: this.inventory.contextId, run_id: record.id, phase });
+  }
+
   showSavedRun(record) {
     if (this.savedRun?.id !== record.id) {
+      this.el("compliance-evidence-preview").hidden = true;
+      delete this.el("compliance-evidence-preview").dataset.phase;
       this.closeReviewRequests();
       this.el("compliance-control-search").value = "";
       this.el("compliance-control-filter").value = "all";
@@ -1800,7 +1850,6 @@ class HostCompliance {
     this.updateSetupSummary(record);
     this.el("compliance-run-review").hidden = false;
     this.el("compliance-run-details").hidden = false;
-    this.el("compliance-evidence-preview").hidden = true;
     const titles = { running: "Workflow in progress", previewed: "Preview ready for review", verified: "Baseline verified", passed: "Baseline checks passed", attention: "Baseline needs attention", interrupted: "Workflow interrupted", failed: "Workflow needs review", blocked: "Workflow blocked", incomplete: "Workflow incomplete" };
     this.result(titles[record.status] || record.status, `${this.sshEndpoint(record.request.scan)} · ${this.profileLabel(record)}`, record);
     this.el("compliance-result").dataset.status = record.status;
@@ -1865,7 +1914,7 @@ class HostCompliance {
       if (!record[phase]) continue;
       const button = this.node("button", "inventory-button", `${phase === "remediation" ? "Remediation log" : record.request.action === "assess" ? (latestPhase === "after" ? `${phase === "after" ? "Latest" : "Previous"} evidence` : "Assessment evidence") : `${phase} evidence`}`);
       button.type = "button";
-      button.addEventListener("click", () => this.inventory.send({ type: "compliance.evidence", context_id: this.inventory.contextId, run_id: record.id, phase }));
+      button.addEventListener("click", () => this.openEvidence(record, phase));
       actions.push(button);
     }
     this.el("compliance-evidence-actions").replaceChildren(...actions);

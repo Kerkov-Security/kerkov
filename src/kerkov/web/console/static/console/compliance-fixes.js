@@ -139,7 +139,7 @@ class ComplianceFixLibrary {
       if (!sameRole || !this.validRolePreview(record)) {
         card.apply?.remove();
         card.summary.querySelector(".compliance-role")?.remove();
-        card.summary.prepend(origin.box);
+        card.summary.append(origin.box);
         this.reviewedRoles.delete(request.community_fix_id);
         origin.retry("Preview did not finish successfully. Check the run details before retrying.");
         return;
