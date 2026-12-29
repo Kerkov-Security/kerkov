@@ -51,24 +51,24 @@ async def _cancel_and_wait(*tasks: "asyncio.Task[Any]") -> None:
 
 async def run_cancellable(
     coro: Coroutine[Any, Any, T],
-    interrupt_event: asyncio.Event,
+    *interrupt_events: asyncio.Event,
 ) -> T:
-    """Run a coroutine, cancelling it if interrupt_event is set.
+    """Run a coroutine, cancelling it if any of the interrupt events is set.
 
     Args:
         coro: The coroutine to run.
-        interrupt_event: An asyncio.Event that signals user interruption.
+        interrupt_events: Each signals that the user interrupted the work.
 
     Returns:
         The result of the coroutine if it completes normally.
 
     Raises:
-        InterruptedByUser: If the interrupt event fires before completion.
+        InterruptedByUser: If an interrupt event fires before completion.
     """
     task = asyncio.create_task(coro)
 
     async def _watch_interrupt() -> None:
-        while not interrupt_event.is_set():
+        while not any(event.is_set() for event in interrupt_events):
             await asyncio.sleep(0.05)
 
     watcher = asyncio.create_task(_watch_interrupt())
@@ -97,14 +97,20 @@ async def run_cancellable(
 
 
 async def run_interruptible(
-    coro: Coroutine[Any, Any, T], interrupt: Optional[InterruptHandle]
+    coro: Coroutine[Any, Any, T],
+    interrupt: Optional[InterruptHandle],
+    send_now: Optional[asyncio.Event] = None,
 ) -> T:
-    """Await `coro` with the handle's Escape/Ctrl-C watcher active around it."""
+    """Await `coro` with the handle's Escape/Ctrl-C watcher active around it.
+
+    `send_now` cancels it too: the operator wants a queued message read at once.
+    """
+    events = [send_now] if send_now is not None else []
     if interrupt is None:
-        return await coro
+        return await run_cancellable(coro, *events) if events else await coro
     interrupt.start_watching_for_interrupt()
     try:
-        return await run_cancellable(coro, interrupt.interrupt_requested)
+        return await run_cancellable(coro, interrupt.interrupt_requested, *events)
     finally:
         interrupt.stop_watching_for_interrupt()
 

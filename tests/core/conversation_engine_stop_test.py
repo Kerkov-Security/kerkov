@@ -148,15 +148,15 @@ async def test_queued_stop_prevents_compaction_provider_call_and_history_commit(
     )
     session.engagement_store = saved
     engine = ConversationEngine()
-    await_interruptible = engine._await_interruptible
+    await_stoppable = engine._await_stoppable
 
     async def queue_stop_before_compaction(session, coroutine):
         # The outer compaction check already passed. Stop is first in the
         # event-loop queue; the new compaction coroutine is scheduled after it.
         asyncio.get_running_loop().call_soon(interrupt.interrupt_requested.set)
-        return await await_interruptible(session, coroutine)
+        return await await_stoppable(session, coroutine)
 
-    monkeypatch.setattr(engine, "_await_interruptible", queue_stop_before_compaction)
+    monkeypatch.setattr(engine, "_await_stoppable", queue_stop_before_compaction)
     await engine._check_compaction(session)
 
     assert interrupt.interrupt_requested.is_set()

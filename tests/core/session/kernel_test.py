@@ -11,6 +11,7 @@ from kerkov.core.credentials import get_credential_manager
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.core.session import SessionKernel, build_session_state
 from kerkov.core.session.continuation import Continuation
+from kerkov.core.session.message_queue import MessageQueue
 from kerkov.core.workflows.registry import CTF_WORKFLOW
 from kerkov.models.basic_models import LLMResponse, Message
 from kerkov.models.reasoning_effort import ReasoningEffort
@@ -137,6 +138,13 @@ class BuildLoopSessionTest(unittest.TestCase):
         turn = self._turn(Continuation.AUTO, context_only=True)
         self.assertEqual([t.name for t in turn.tools], ["end_turn"])
         self.assertFalse(turn.check_completion)
+
+    def test_queued_messages_wait_for_a_compliance_turn_to_end(self):
+        queue = MessageQueue()
+        turn = self._turn(Continuation.AUTO, message_queue=queue)
+        self.assertIs(turn.message_queue, queue)
+        workflow = self._turn(Continuation.AUTO, message_queue=queue, context_only=True)
+        self.assertIsNone(workflow.message_queue)
 
     def test_an_active_engagement_workflow_rides_every_turn(self):
         kernel = _kernel()

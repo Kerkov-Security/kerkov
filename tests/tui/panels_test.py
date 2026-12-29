@@ -329,12 +329,16 @@ class PanelTest(unittest.TestCase):
 
             async def slow_list(*args, **kwargs):
                 entries = await real_list(*args, **kwargs)
-                await gate.wait()
+                # Holding the status poll too would leave `_wait_idle` waiting.
+                if asyncio.current_task() is read:
+                    await gate.wait()
                 return entries
 
             ledger.list = slow_list
             # Outside the panel group, so only the engagement check can stop it.
             read = asyncio.create_task(app._open_ledger())
+            host.show_ledger_again()
+            app._poll_ledger()
             await pilot.pause(0.1)
             await self._submit(app, pilot, "/clear")
             gate.set()
