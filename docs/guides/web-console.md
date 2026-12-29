@@ -434,9 +434,10 @@ are separate actions and do not offer Stop.
 
 ## Saved engagements
 
-Use the thumbs or **Correct** below a completed direct reply to save local
-feedback. **Review examples** lets you inspect each proposed question and
-answer, approve or discard it and export the approved pairs as JSONL.
+Use the thumbs to rate a completed reply or choose **Write correction**
+to suggest a replacement. Feedback stays local. **Review examples** lets you
+inspect each proposed question and answer, approve or discard it and export
+the approved pairs as JSONL.
 See [Review local training examples](engagements.md#review-local-training-examples)
 for eligibility, storage and removal.
 
