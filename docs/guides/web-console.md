@@ -840,8 +840,10 @@ is missing, request its installation separately in chat. See the
 [OpenSCAP workflow](../reference/tools/compliance.md#assess-with-openscap).
 
 After a saved assessment loads, setup collapses into a host/profile summary.
-Choose **Edit setup** to review or change it. The result shows evaluated, passed,
-failed and errored counts; OpenSCAP lists not-applicable and unselected rules
+Choose **Edit setup** to review or change it. **Close setup** brings back
+the saved result actions without starting a scan. Restarting the saved
+assessment uses its original settings. The result shows evaluated, passed,
+failed and errored counts. OpenSCAP lists not-applicable and unselected rules
 separately. Failed checks appear first with readable names and a single **Result**
 column for assessment-only runs. Select a check for its full ID and saved evidence.
 Preview/apply workflows retain their before/after comparison.

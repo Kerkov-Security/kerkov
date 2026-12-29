@@ -22,7 +22,7 @@
 .compliance-setup-edit { flex-shrink: 0; color: var(--accent); font-size: 11px; }
 .compliance-setup[open] > summary { border-bottom: 1px solid var(--line); }
 .compliance-setup-grid { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "baselines" "launch" "customization"; gap: 24px; padding: 22px; }
-.compliance-setup[open] > summary { display: none; }
+.compliance-setup[open] .compliance-setup-edit [aria-hidden] { display: inline-block; transform: rotate(180deg); }
 .compliance-profile-settings { grid-area: baselines; min-width: 0; }
 .compliance-profile-settings h3 { margin: 0 0 14px; font-size: 14px; font-weight: 500; }
 .compliance-assessment-form { display: contents; }

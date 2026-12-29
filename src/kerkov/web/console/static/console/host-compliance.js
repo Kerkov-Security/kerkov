@@ -95,6 +95,7 @@ class HostCompliance {
     });
     this.el("compliance-setup").addEventListener("toggle", () => {
       const setup = this.el("compliance-setup");
+      this.text("compliance-setup-label", setup.open ? "Close setup" : "Edit setup");
       if (setup.open && this.savedRun && !this.workflowId && setup.dataset.record !== this.savedRun.id) {
         setup.dataset.record = this.savedRun.id;
         this.restoreSettings(this.savedRun);
@@ -756,6 +757,7 @@ class HostCompliance {
 
   setState() {
     const writable = this.inventory.canWrite();
+    this.el("compliance-setup-toggle").hidden = this.el("compliance-setup").open && !this.savedRun;
     for (const control of this.form.elements) {
       const needsHost = control.name || (control.dataset.complianceAction && control.dataset.complianceAction !== "assess");
       control.disabled = !writable || (!!needsHost && !this.host());
