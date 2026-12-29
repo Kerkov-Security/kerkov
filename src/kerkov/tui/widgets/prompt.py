@@ -12,7 +12,6 @@ from textual.message import Message
 from textual.widgets import OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
-from kerkov.tui.clipboard import paste_text
 from kerkov.tui.runtime.commands import SlashCommand, find_command, suggest
 from kerkov.tui.status import StatusState
 
@@ -67,9 +66,6 @@ class PromptInput(TextArea):
         event.stop()
         event.prevent_default()
         self._insert_pasted(event.text)
-
-    def action_paste(self) -> None:
-        self._insert_pasted(paste_text(self.app))
 
     def _insert_pasted(self, text: str) -> None:
         self._replace_selection(text.replace("\r\n", "\n").replace("\r", "\n"))

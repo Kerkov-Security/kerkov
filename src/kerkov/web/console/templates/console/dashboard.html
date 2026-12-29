@@ -7,7 +7,7 @@
     <title>Kerkov Web Console</title>
     <link rel="icon" type="image/png" href="{% static 'console/brand/favicon.png' %}">
     <script src="{% static 'console/theme.js' %}?v=2"></script>
-    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=16">
+    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=18">
     <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=2">
     <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=5">
@@ -15,11 +15,12 @@
     <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=7">
     <script src="{% static 'console/agents.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/resource-profile.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=18">
+    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=19">
     <script src="{% static 'console/compliance-projects.js' %}?v=6" defer></script>
     <script src="{% static 'console/compliance-builder.js' %}?v=1" defer></script>
     <script src="{% static 'console/compliance-fixes.js' %}?v=1" defer></script>
-    <script src="{% static 'console/host-compliance.js' %}?v=30" defer></script>
+    <script src="{% static 'console/compliance-summary.js' %}?v=1" defer></script>
+    <script src="{% static 'console/host-compliance.js' %}?v=31" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
     <script src="{% static 'console/inventory.js' %}?v=20" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=5" defer></script>
@@ -43,7 +44,7 @@
     <script src="{% static 'console/mcp.js' %}?v=4" defer></script>
     <script src="{% static 'console/elicitation.js' %}?v=1" defer></script>
     <script src="{% static 'console/queue.js' %}?v=1" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=53" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=55" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -199,6 +200,26 @@
                 <label id="compliance-access-choice" class="compliance-access-choice" hidden>SSH endpoint<select id="compliance-access-select"></select></label>
               </div>
             </header>
+            <div id="compliance-summary-preference" class="compliance-summary-preference" hidden>
+              <label><input type="checkbox" id="compliance-summary-auto" aria-describedby="compliance-summary-notice" checked> Automatically summarize new assessments</label>
+              <span id="compliance-summary-notice" class="compliance-caption">AI summaries send only check totals to the selected model. Usage charges may apply.</span>
+              <span id="compliance-summary-storage" class="compliance-caption" role="status" hidden>Browser storage is unavailable. This setting applies only to this tab.</span>
+            </div>
+            <template id="compliance-summary-template">
+              <section class="compliance-summary" aria-label="AI report summary">
+                <div class="compliance-summary-heading">
+                  <strong>AI report summary</strong>
+                  <button type="button" class="inventory-button compliance-summary-generate" aria-describedby="compliance-summary-notice">Generate summary</button>
+                  <button type="button" class="inventory-button compliance-summary-stop" hidden>Stop</button>
+                </div>
+                <details hidden>
+                  <summary><span></span> <span class="compliance-summary-time"></span></summary>
+                  <ol role="log" aria-label="Summary progress"></ol>
+                </details>
+                <div class="compliance-summary-status" role="status" tabindex="-1"></div>
+                <div class="compliance-summary-result" role="status"></div>
+              </section>
+            </template>
             <div class="compliance-workspace">
               <details id="compliance-setup" class="compliance-setup" open>
                 <summary><span><strong id="compliance-setup-summary">Choose a host and profile</strong><span id="compliance-setup-profile" class="compliance-caption"></span></span><span class="compliance-setup-edit">Edit setup <span aria-hidden="true">⌄</span></span></summary>
@@ -390,6 +411,7 @@
                 <p id="compliance-outcome-notice" class="compliance-caption" hidden></p>
                 <div id="compliance-metrics" class="compliance-metrics" aria-label="Assessment counts" hidden></div>
                 <p id="compliance-coverage-note" class="compliance-caption"></p>
+                <div id="compliance-summary" hidden></div>
                 <p id="compliance-export-status" class="compliance-caption" role="status" aria-live="polite"></p>
               </section>
               <section id="compliance-run-review" class="compliance-run-review" hidden aria-label="Saved assessment and remediation plan">

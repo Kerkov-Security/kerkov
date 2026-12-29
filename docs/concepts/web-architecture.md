@@ -253,6 +253,20 @@ Apply submits the exact saved preview ID and request settings.
 messages remain in provider context but are excluded from visible chat, including
 after compaction and resume. See [context and compaction](context-and-compaction.md).
 
+In Blue mode, `compliance.summary` requests a narrative about a completed
+assessment. The server matches the current context and saved run, checks the
+original evidence digests, and extracts six numeric outcome counts per phase.
+One separate request to the selected model carries those counts and fixed
+instructions. It has no conversation history, tool access or evidence text.
+Usage counts toward the session total without changing conversation context.
+
+Each response echoes the context, run and request IDs. The browser receives
+completed `task` events, an optional public `progress` sentence and a final
+`complete`, `error` or `cancelled` event. The summary stays out of the saved
+report and transcript. A matching `compliance.summary.cancel`, a new user turn,
+an engagement or provider change, or disconnect retires the request. Only one
+summary can run per connection. An active objective disables summaries.
+
 `compliance.project.prepare` uses the same engagement admission checks, session
 lock, message ID and Stop handling as `compliance.run`. After URL validation
 and dependency review, the browser sends the selected commit for download or
