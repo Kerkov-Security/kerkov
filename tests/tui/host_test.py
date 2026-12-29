@@ -173,14 +173,15 @@ def _run(
         return host
 
 
-async def _wait_idle(app: KerkovTui, pilot: Any, timeout: float = 5.0) -> None:
+async def _wait_idle(app: KerkovTui, pilot: Any, timeout: float = 30.0) -> None:
     deadline = asyncio.get_running_loop().time() + timeout
     await pilot.pause()
     while app.busy or app.store.busy:
         if asyncio.get_running_loop().time() > deadline:
             raise AssertionError("turn did not finish")
         await pilot.pause(0.05)
-    await app.workers.wait_for_complete()
+    # Bounded so a stuck worker fails its own test instead of hanging the run.
+    await asyncio.wait_for(app.workers.wait_for_complete(), timeout)
     await pilot.pause()
 
 

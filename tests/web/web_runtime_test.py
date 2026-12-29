@@ -35,6 +35,9 @@ from kerkov.web.runtime.approval import WebApprovalController, WebApprovalStrate
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.session import WebKerkovSession
 
+# Only a hang should reach this; a busy machine can take seconds per event.
+EVENT_TIMEOUT_SECONDS = 30.0
+
 
 class _FakeProvider(BaseLLMProvider):
     def __init__(self, responses: list[LLMResponse]) -> None:
@@ -102,7 +105,7 @@ async def _collect_until(
     bus: WebEventBus,
     event_type: str,
     *,
-    timeout: float = 1.0,
+    timeout: float = EVENT_TIMEOUT_SECONDS,
 ) -> list[dict]:
     events: list[dict] = []
     while True:
@@ -226,7 +229,7 @@ async def test_web_delegate_uses_startup_routing_and_later_manual_selection(
         assert (await delegate.execute(params)).success
         session.provider_manager.disable_agent_routing()
         assert (await delegate.execute(params)).success
-        outcome = await session.agent_supervisor.wait(timeout=1.0)
+        outcome = await session.agent_supervisor.wait(timeout=EVENT_TIMEOUT_SECONDS)
 
         assert not outcome.pending
         agents = session.agent_supervisor.list()
@@ -272,7 +275,7 @@ async def test_web_session_waits_for_browser_tool_approval(tmp_path: Path) -> No
         approval["payload"]["approval_id"],
         "approve",
     )
-    await asyncio.wait_for(task, timeout=1)
+    await asyncio.wait_for(task, timeout=EVENT_TIMEOUT_SECONDS)
     session.close()
     events.extend(bus.drain_nowait())
 
@@ -351,7 +354,7 @@ async def test_approve_save_survives_workspace_persistence_failure(
             approval["payload"]["approval_id"],
             "approve_save",
         )
-        result = await asyncio.wait_for(task, timeout=1)
+        result = await asyncio.wait_for(task, timeout=EVENT_TIMEOUT_SECONDS)
 
     events = bus.drain_nowait()
     warning = next(event for event in events if event["type"] == "log.warning")
@@ -389,7 +392,7 @@ async def test_web_save_uses_the_displayed_scope(tmp_path: Path, decision: str) 
     assert all("secret payload" not in choice["rule"] for choice in choices)
     selected = next(choice for choice in choices if choice["decision"] == decision)
     assert controller.resolve(approval["approval_id"], decision)
-    assert (await asyncio.wait_for(task, timeout=1)).approved
+    assert (await asyncio.wait_for(task, timeout=EVENT_TIMEOUT_SECONDS)).approved
     persisted = ApprovalRulesEngine.from_file(tmp_path / "approvals.yaml")
     assert persisted.evaluate_call(WriteTool(), params) == "allow"
     assert persisted.evaluate_call(
@@ -440,7 +443,9 @@ async def test_web_rejects_save_decisions_that_were_not_offered() -> None:
             choice["decision"] for choice in approval["allow_rule_choices"]
         }
         assert controller.resolve(approval["approval_id"], decision)
-        assert not (await asyncio.wait_for(task, timeout=1)).approved
+        assert not (
+            await asyncio.wait_for(task, timeout=EVENT_TIMEOUT_SECONDS)
+        ).approved
         assert rules.evaluate(tool.name, params) is None
 
 
@@ -695,7 +700,7 @@ async def test_compliance_workflow_shares_context_without_chat_output(tmp_path):
         )
         events = await _collect_until(bus, "approval.request")
         assert session.resolve_approval(events[-1]["payload"]["approval_id"], "approve")
-        await asyncio.wait_for(task, timeout=2)
+        await asyncio.wait_for(task, timeout=EVENT_TIMEOUT_SECONDS)
         events.extend(bus.drain_nowait())
         assert not any(
             event["type"] in {"assistant.message", "tool.start", "tool.result"}
@@ -957,4 +962,4 @@ async def test_web_per_call_tools_prompt_despite_allow_rules_and_mode(
     task = asyncio.create_task(strategy.approve(_PerCallEchoTool(), {"text": "x"}))
     approval = (await _collect_until(bus, "approval.request"))[-1]["payload"]
     assert controller.resolve(approval["approval_id"], "deny")
-    assert not (await asyncio.wait_for(task, timeout=1)).approved
+    assert not (await asyncio.wait_for(task, timeout=EVENT_TIMEOUT_SECONDS)).approved
