@@ -121,7 +121,11 @@ class HostCompliance {
     });
     for (const format of ["html", "json"]) this.el(`compliance-export-${format}`).addEventListener("click", () => this.exportReport(format));
     this.el("compliance-history-refresh").addEventListener("click", () => this.refreshHistory());
-    this.el("compliance-reassess").addEventListener("click", () => this.restoreSettings(this.savedRun, true));
+    this.el("compliance-reassess").addEventListener("click", () => {
+      if (this.canRestartAssessment(this.savedRun)) {
+        this.restartAssessment(this.savedRun, this.el("compliance-status"));
+      } else this.restoreSettings(this.savedRun, true);
+    });
     this.el("compliance-result-preview").addEventListener("click", () => this.reviewFixes(this.savedRun));
     this.el("compliance-review-apply").addEventListener("click", () => this.reviewPreview(this.savedRun));
     this.form.addEventListener("submit", event => event.preventDefault());
@@ -775,7 +779,8 @@ class HostCompliance {
     this.el("compliance-access-refresh").disabled = !writable || !this.host() || !!this.accessRequest;
     this.el("compliance-review-apply").disabled = !writable;
     this.el("compliance-reassess").hidden = this.el("compliance-setup").open;
-    this.el("compliance-reassess").disabled = !writable || !this.savedRun || this.savedRun.status === "running" || !this.savedRun.plan?.profile;
+    this.el("compliance-reassess").disabled = !writable || !!this.readiness.blockers.length ||
+      !this.savedRun || this.savedRun.status === "running" || !!this.savedRun.persistence_error || !this.savedRun.plan?.profile;
     this.el("compliance-history-refresh").disabled = !this.inventory.connected;
     for (const id of ["compliance-evidence-actions", "compliance-outcome-notice"]) {
       for (const button of this.el(id).querySelectorAll("button")) button.disabled = !this.inventory.connected;
@@ -1053,6 +1058,29 @@ class HostCompliance {
     return button;
   }
 
+  canRestartAssessment(record) {
+    return record?.request.action === "assess" && !record.persistence_error && !!record.plan?.profile &&
+      ["failed", "blocked", "interrupted", "incomplete"].includes(record.status);
+  }
+
+  restartAssessment(record, status) {
+    if (!this.canRestartAssessment(record) || !this.inventory.canWrite() || this.readiness.blockers.length) return;
+    if (this.assessmentCard || this.pendingAssessment || this.workflowId) {
+      status.textContent = "Finish or cancel the current assessment setup before restarting.";
+      return;
+    }
+    if (!this.savedAssetMatches(record)) {
+      status.textContent = "The saved host is unavailable. Refresh inventory before restarting.";
+      return;
+    }
+    // Reuse the saved snapshot independently of form edits and Automatic fixes.
+    const { resource_id, baseline_id, custom_profile, scap_preset_id, scan } = record.request;
+    this.launch({
+      action: "assess", assessment_of: record.id, resource_id, baseline_id, custom_profile,
+      scap_preset_id, scan, remediation: null, bootstrap_python: false,
+    }, this.profileLabel(record));
+  }
+
   finishWorkflowCard(card, detail, record = null) {
     if (!card) return;
     card.stopTimer?.();
@@ -1081,6 +1109,12 @@ class HostCompliance {
       }, true);
       edit.classList.add("inventory-primary");
       card.controls.append(edit);
+    }
+    if (card.action === "assess" && this.canRestartAssessment(record)) {
+      const restart = this.cardButton(card, "Restart assessment", () => this.restartAssessment(record, card.status), true);
+      if (!card.controls.childElementCount) restart.classList.add("inventory-primary");
+      restart.title = "Scan the same host and saved profile again without applying fixes.";
+      card.controls.append(restart);
     }
     const role = card.action === "assess" && this.fixes.assessmentRole(record);
     if (role) {
@@ -2021,7 +2055,7 @@ class HostCompliance {
     }
     this.el("compliance-evidence-actions").replaceChildren(...actions);
     this.el("compliance-review-apply").disabled = !this.inventory.canWrite();
-    this.el("compliance-reassess").disabled = !this.inventory.canWrite() || record.status === "running" || !record.plan?.profile;
+    this.text("compliance-reassess", this.canRestartAssessment(record) ? "Restart assessment" : "Rescan saved profile");
     this.setState();
   }
 

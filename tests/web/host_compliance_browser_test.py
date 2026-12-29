@@ -1406,6 +1406,40 @@ def test_result_does_not_claim_running_or_unsaved_assessments_are_saved(dashboar
     expect(source).to_be_hidden()
 
 
+@pytest.mark.parametrize("condition", ["missing", "unsaved", "changed"])
+def test_restart_does_not_scan_without_a_saved_plan_and_matching_host(
+    dashboard: Page, condition: str
+):
+    page = dashboard
+    open_compliance(page, configure=True)
+    connect(page)
+    record = saved_preview(page)
+    page.locator('[data-compliance-action="assess"]').click()
+    request = last_request(page, "compliance.run")
+    record.update(request=request["workflow_request"], status="interrupted")
+    if condition == "missing":
+        record["plan"] = {}
+    if condition == "unsaved":
+        record["persistence_error"] = "Unable to save"
+    message = {"message_id": request["message_id"]}
+    emit_socket(
+        page,
+        "compliance.updated",
+        {**message, "context_id": "context-1", "run": record},
+    )
+    emit(page, "user.message.complete", {**message, "stopped": True})
+    card = page.get_by_role("article", name="Compliance assessment")
+    restart = card.get_by_role("button", name="Restart assessment")
+    if condition == "changed":
+        snapshot(page, [])
+        restart.click()
+        expect(card).to_contain_text("saved host is unavailable")
+    else:
+        expect(restart).to_have_count(0)
+        expect(page.locator("#compliance-reassess")).to_be_disabled()
+    assert len(sent(page, "compliance.run")) == 1
+
+
 @pytest.mark.parametrize(
     "failure,field",
     [("ssh_refused", "port"), ("ssh_trust", "known_hosts_file"), ("sudo", "sudo")],
