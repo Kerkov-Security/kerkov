@@ -59,8 +59,17 @@ a successful playbook alone never verifies the baseline.
 
 ## Terminal workflow
 
-The CLI runs the same workflow through `/workflow compliance`. Record the host
-first (`/asset add ip <address>`), then:
+In the CLI or TUI, record the host with `/asset add ip <address>` and enter
+`/assess`. Choose the host, profile and SSH settings. To repeat an assessment,
+use `/assess restart` and pick a recent run by host, profile, status and ID.
+Press Esc to cancel. You can also enter `/assess restart 3f9c2a` with a unique
+ID prefix of at least six characters.
+
+A restart creates a new assessment using the saved profile and connection
+settings. It checks the asset and files again, keeps normal approvals and
+never applies fixes. If setup stopped before it saved a profile, use
+`/assess` to start over. For previews, changes and history, use the full
+workflow command.
 
 ```text
 /workflow compliance preview        # pick asset, baseline and SSH settings

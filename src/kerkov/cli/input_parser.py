@@ -318,6 +318,7 @@ _BUILDERS: Dict[Intent, CommandBuilder] = {
     Intent.BROWSER: lambda parts, raw_input: BrowserMessage.parse(raw_input),
     Intent.LAB: lambda parts, raw_input: LabMessage(parts[1:]),
     Intent.VULNHUB: lambda parts, raw_input: VulnHubMessage(raw_input),
+    Intent.ASSESS: lambda parts, raw_input: WorkflowMessage(raw_input),
     Intent.WORKFLOW: lambda parts, raw_input: WorkflowMessage(raw_input),
     Intent.AUTH: _build_auth,
     Intent.LOGOUT: _build_logout,

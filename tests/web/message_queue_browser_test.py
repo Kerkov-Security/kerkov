@@ -56,9 +56,9 @@ def test_a_message_sent_during_a_turn_is_queued(dashboard: Page) -> None:
     _start(page)
     composer = _composer(page)
     expect(composer).to_be_enabled()
-    expect(page.locator("#composer-hint")).to_contain_text("Enter to queue")
+    expect(page.locator("#composer-hint")).to_contain_text("Enter to send")
     composer.fill("also port 80")
-    expect(page.get_by_role("button", name="Queue message")).to_be_enabled()
+    expect(page.get_by_role("button", name="Send message")).to_be_enabled()
     composer.press("Enter")
     request = last_request(page, "user.message")
     assert request["message"] == "also port 80"
@@ -76,7 +76,7 @@ def test_a_message_sent_during_a_turn_is_queued(dashboard: Page) -> None:
     expect(page.locator("#send-button")).to_be_enabled()
     expect(page.locator("#message-queue-status")).to_have_text("1 queued")
     expect(page.locator(".message.user")).to_have_count(1)
-    expect(page.get_by_role("button", name="Stop main run")).to_be_enabled()
+    expect(page.get_by_role("button", name="Stop main run")).to_be_hidden()
 
 
 def test_delivery_shows_the_message_where_the_model_read_it(dashboard: Page) -> None:
@@ -294,9 +294,7 @@ def test_a_refused_message_returns_ahead_of_the_next_draft(
 
 
 @pytest.mark.parametrize("width", [320, 1280])
-def test_a_draft_brings_the_queue_arrow_back_beside_stop(
-    dashboard: Page, width: int
-) -> None:
+def test_a_draft_swaps_stop_for_send_in_place(dashboard: Page, width: int) -> None:
     page = dashboard
     page.set_viewport_size({"width": width, "height": 844})
     _start(page)
@@ -309,13 +307,15 @@ def test_a_draft_brings_the_queue_arrow_back_beside_stop(
     expect(send).to_be_hidden()
     _composer(page).fill("also port 80")
     expect(send).to_be_enabled()
-    expect(send).to_have_accessible_name("Queue message")
-    # Stop never moves, so a second click on the arrow cannot land on it.
+    expect(send).to_have_accessible_name("Send message")
+    expect(stop).to_be_hidden()
+    assert send.bounding_box() == place
+    _composer(page).clear()
+    expect(send).to_be_hidden()
     assert stop.bounding_box() == place
-    arrow = send.bounding_box()
-    assert arrow["x"] >= 0 and arrow["x"] + arrow["width"] <= place["x"]
 
-    send.click()
+    _composer(page).fill("also port 80")
+    send.dblclick()
     assert last_request(page, "user.message")["message"] == "also port 80"
     expect(_composer(page)).to_have_value("")
     expect(send).to_be_hidden()

@@ -62,6 +62,7 @@ def _create_mock_session(tmp_path):
             approve=AsyncMock(return_value=ToolApprovalResult(approved=True))
         ),
         _closed=False,
+        _append_message=lambda message: None,
         compliance_run=None,
     )
 
@@ -731,6 +732,80 @@ async def test_reconnect_projects_unknown_run_and_evidence_stays_confined(tmp_pa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (
+            CommandResult(1, stderr="daemon unreachable: private-value"),
+            "could not reach",
+        ),
+        (
+            CommandResult(1, stderr="permission denied: private-value"),
+            "could not access",
+        ),
+        (CommandResult(None, error="private-value"), "could not run"),
+        (CommandResult(None, timed_out=True), "timed out"),
+    ],
+)
+async def test_docker_failure_reaches_next_chat_without_a_summary_or_raw_logs(
+    tmp_path, failure, reason
+):
+    from kerkov.core.knowledge_base.models import LedgerSection
+    from kerkov.models.basic_models import LLMResponse
+    from kerkov.web.runtime.session import WebKerkovSession
+    from tests.web.web_runtime_test import _config, _FakeProvider
+
+    bus = WebEventBus()
+    provider = _FakeProvider([LLMResponse(content="Check Docker.", model="fake-model")])
+    session = WebKerkovSession(
+        bus, config=_config(tmp_path, execution_enabled=True), provider=provider
+    )
+    await session.initialize()
+    try:
+        session._apply_system_prompt_if_needed()
+        asset_id = await session.findings_ledger.add(
+            LedgerSection.ASSETS,
+            {"kind": "ip", "value": "192.0.2.1"},
+            engagement_id=session.engagement_store.engagement_id,
+        )
+        request = _create_mock_request(tmp_path, "assess", resource_id=asset_id)
+        request.scan.port = 2226
+        with (
+            patch(
+                "kerkov.core.workflows.compliance.shutil.which",
+                return_value="/bin/docker",
+            ),
+            patch(
+                "kerkov.core.workflows.compliance.SubprocessCommandRunner.run",
+                return_value=failure,
+            ),
+        ):
+            await session.handle_user_message(
+                "Run selected compliance plan",
+                workflow_id="workflow",
+                workflow_request=request.model_dump(),
+            )
+        assert provider.requests == []
+        assert not any(e["type"] == "assistant.message" for e in bus.drain_nowait())
+        store = session.engagement_store
+        note = store.load_engagement(store.engagement_id).messages[-1]
+        assert note.context_only and note.role == "user"
+        assert reason in note.content and "precedes target SSH" in note.content
+        assert "192.0.2.1" in note.content and "2226" in note.content
+        assert "Restart assessment" in note.content
+        assert "private-value" not in note.content and str(tmp_path) not in note.content
+        assert len(note.content) < 1200
+        await session.handle_user_message("Why did it fail?")
+        assert len(provider.requests) == 1
+        assert sum(m.content == note.content for m in provider.requests[0]) == 1
+        assert not session.conversation_history[-1].context_only
+        await session.handle_user_message("/clear")
+        assert not any(note.content == m.content for m in session.conversation_history)
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
 async def test_structured_workflow_uses_shared_engine_tools_and_history(tmp_path):
     from kerkov.core.knowledge_base.models import LedgerSection
     from kerkov.core.run_workspace import get_current_workspace
@@ -1028,6 +1103,12 @@ async def test_community_role_previews_applies_and_verifies_in_web_session(
         ):
             assessment = await submit(request.model_dump())
             assert assessment["status"] == "attention", assessment["detail"]
+            note = session.conversation_history[-1]
+            assert note.context_only and assessment["id"][:12] in note.content
+            assert (
+                '"control_outcomes"' in note.content and '"failed": 1' in note.content
+            )
+            assert str(profile) not in note.content
             role = {
                 **request.model_dump(),
                 "action": "preview",

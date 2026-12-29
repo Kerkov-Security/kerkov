@@ -452,6 +452,10 @@ def test_assessment_never_requests_remediation(dashboard: Page, baseline):
     expect(page.locator("#message-input")).to_have_value("My unfinished draft")
     expect(page.locator(".compliance-request-details")).to_have_count(0)
     expect(page.locator("#conversation-view")).to_be_visible()
+    expect(page.locator("#send-button")).to_be_visible()
+    expect(page.locator("#stop-button")).to_be_hidden()
+    page.locator("#message-input").clear()
+    expect(page.locator("#send-button")).to_be_hidden()
     page.get_by_role("button", name="Stop main run").click()
     assert (
         last_request(page, "user.message.stop")["message_id"] == request["message_id"]

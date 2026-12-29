@@ -49,6 +49,12 @@ class SuggestTest(unittest.TestCase):
         self.assertIn("/prompt", [c.name for c in slash_commands()])
         self.assertTrue(find_command("/prompt").runs_bare)
 
+    def test_assessment_is_guided_and_suggests_restart(self):
+        command = suggest("/asses")[0]
+        self.assertEqual(command.name, "/assess")
+        self.assertTrue(command.runs_bare)
+        self.assertEqual(command.usage, "/assess restart [run-id]")
+
 
 class _RecordingApp(KerkovTui):
     def __init__(self) -> None:
