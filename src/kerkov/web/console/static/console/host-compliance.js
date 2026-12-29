@@ -456,6 +456,11 @@ class HostCompliance {
       : missingAccess && !this.accessDirty ? `${action} looks up SSH access recorded in this engagement.`
       : missing.length ? "Review the missing details in Customize."
       : this.baselineId === "auto" ? "Check the Linux release over SSH to get a recommendation before scanning."
+      : this.fixes.scanOption?.input.checked ? "If checks fail, preview the whole role. Apply after a successful preview, then verify."
+      : this.fixes.scanOption ? "Scan only. Review any failed checks before choosing fixes."
+      : this.baselineId === "remote" && this.fixes.roleFor(this.projects.ready?.url) &&
+        this.field("user").value.trim() !== "root" && !this.field("sudo").checked
+        ? "Scan only. Automatic fixes require root access or noninteractive sudo."
       : "Ready to assess. Access is checked when the workflow runs.");
     const button = this.el("compliance-complete-settings");
     button.hidden = !this.host() || remotePending || !missing.length;
@@ -591,7 +596,6 @@ class HostCompliance {
   }
 
   renderSelection() {
-    const host = this.host();
     const baseline = this.baseline();
     const remote = this.baselineId === "remote";
     const openscap = this.isOpenScap();
@@ -613,10 +617,9 @@ class HostCompliance {
     this.text("compliance-action-help", openscap || custom || auto ? "" : remote ? "Scanning alone does not apply fixes. Matching community roles require root or noninteractive sudo. Tool approvals still apply." : "Applies the selected baseline, then checks it again. Missing Python 3 is installed only when you enable the option above. Tool calls use your current approval mode. Preview does not install Python; other Ansible tasks can still make changes in check mode.");
     for (const field of this.el("compliance-custom").querySelectorAll(".compliance-custom-fix")) field.hidden = remote;
     if (remote) this.field("profile").value = this.projects.ready?.profile || "";
-    const profileLabel = custom?.name || (auto ? "Auto assessment" : preset?.name) || (openscap ? "SCAP datastream" : remote ? this.projects.selectedName() : "Existing InSpec project");
+    const profileLabel = custom?.name || (auto ? "Profile recommendation" : preset?.name) || (openscap ? "SCAP datastream" : remote ? this.projects.selectedName() : "Existing InSpec project");
     this.text("compliance-profile-name", baseline?.name || profileLabel);
     this.text("compliance-launch-heading", `Assessment · ${baseline?.name || profileLabel}`);
-    this.text("compliance-selection", host ? host.entry.name || host.entry.value : "No host selected");
     this.text("compliance-changes", custom || auto || remote ? "" : baseline?.changes || (openscap ? "Stage the selected datastream and assess with OpenSCAP." : "Assess an existing profile project. Configure an Ansible playbook only when requesting remediation."));
     this.text("compliance-coverage", baseline ? `${baseline.platform} · Built-in baseline v${baseline.version} · Covers these specific checks, not full CIS or PCI certification.` : "Your profile defines its coverage and supported operating systems.");
     this.updateSetupSummary(this.el("compliance-setup").open ? null : this.savedRun);
@@ -643,13 +646,19 @@ class HostCompliance {
     const scan = record?.request.scan;
     const address = scan?.host || host?.entry.value;
     const profile = record ? this.profileLabel(record) : this.baseline()?.name || this.scapPreset()?.name || this.customProfile()?.name ||
-      (this.baselineId === "auto" ? "Auto assessment" : this.projects.ready?.name) || (this.isOpenScap() ? "SCAP datastream" : "Existing InSpec project");
+      (this.baselineId === "auto" ? "Profile recommendation" : this.projects.ready?.name) || (this.isOpenScap() ? "SCAP datastream" : "Existing InSpec project");
     this.text("compliance-setup-summary", host?.entry.name || address || "Choose a host and profile");
     this.text("compliance-setup-profile", address ? `${scan ? this.sshEndpoint(scan) : address} · ${profile}` : "");
   }
 
   connectionSummary() {
     const ready = ["user", "private_key_file", "known_hosts_file"].every(name => this.field(name).value.trim());
+    const host = this.host()?.entry;
+    const endpoint = host && this.hasSshAccess()
+      ? `${this.field("user").value.trim()}@${this.sshEndpoint({ host: host.value, port: this.field("port").value })}`
+      : host?.value;
+    this.text("compliance-selection", host
+      ? [host.name !== host.value && host.name, endpoint].filter(Boolean).join(" · ") : "No host selected");
     this.text("compliance-connection-summary", ready ? (this.accessSource ? "Access from engagement" : "Connection details entered") : "Set up access");
     this.updateSettingsStatus();
     this.updateFixActions();
@@ -995,6 +1004,25 @@ class HostCompliance {
     card.target.hidden = false;
   }
 
+  startElapsedTime(card) {
+    const started = performance.now();
+    const timer = this.node("span", "compliance-caption", "");
+    timer.setAttribute("role", "timer");
+    timer.setAttribute("aria-live", "off");
+    timer.title = "Elapsed time includes waits for approval.";
+    card.target.append(timer);
+    const interval = setInterval(() => {
+      if (!card.article.isConnected) return clearInterval(interval);
+      const seconds = Math.floor((performance.now() - started) / 1000);
+      const minutes = Math.floor(seconds / 60);
+      timer.textContent = ` · Elapsed ${minutes ? minutes + "m " : ""}${seconds % 60}s`;
+    }, 1000);
+    card.stopTimer = () => {
+      clearInterval(interval);
+      timer.remove();
+    };
+  }
+
   cardButton(card, label, action, write = false) {
     const button = this.node("button", "inventory-button", label);
     button.type = "button";
@@ -1010,13 +1038,15 @@ class HostCompliance {
 
   finishWorkflowCard(card, detail, record = null) {
     if (!card) return;
+    card.stopTimer?.();
     card.status.textContent = detail;
     card.controls.replaceChildren();
     if (!record) {
       card.moveToLatest();
       return;
     }
-    if (card.action !== "assess") this.renderRemediationSummary(card, record);
+    if (card.action === "assess") this.renderAssessmentCounts(card, record);
+    else this.renderRemediationSummary(card, record);
     if (card.action === "assess" && record.status === "failed" &&
         typeof record.scan_failure === "string" &&
         (record.scan_failure.startsWith("ssh") || record.scan_failure === "sudo")) {
@@ -1092,6 +1122,19 @@ class HostCompliance {
     card.moveToLatest();
   }
 
+  renderAssessmentCounts(card, record) {
+    const counts = record[this.assessmentPhase(record)]?.counts;
+    if (!counts || !["passed", "attention"].includes(record.status)) return;
+    const row = this.node("div", "compliance-chat-counts", "");
+    for (const [key, label] of [["failed", "failed"], ["error", "errored"], ["passed", "passed"],
+      ["skipped", "skipped"], ["waived", "waived"], ["no_tests", "without tests"]]) {
+      if (!Number.isInteger(counts[key]) || counts[key] <= 0) continue;
+      const style = ["failed", "error"].includes(key) ? "needs-attention" : "";
+      row.append(this.node("span", style, `${counts[key]} ${label}`));
+    }
+    if (row.childElementCount) card.summary.append(row);
+  }
+
   renderRemediationSummary(card, record) {
     const preview = card.action === "preview";
     const recap = record.remediation;
@@ -1126,8 +1169,15 @@ class HostCompliance {
     if (recap?.changed_tasks?.length) {
       const tasks = this.node("ul", "", "");
       for (const { task } of recap.changed_tasks) tasks.append(this.node("li", "", task === "[no_log]" ? "Task name hidden by the playbook" : task));
-      card.summary.append(tasks);
-      if (recap.changed_tasks_truncated) card.summary.append(this.node("p", "", "More changes are recorded in the Ansible evidence."));
+      let container = card.summary;
+      if (recap.changed_tasks.length > 3) {
+        container = this.node("details", "", "");
+        const label = recap.changed_tasks_truncated ? "Task examples" : "Task details";
+        container.append(this.node("summary", "", `${label} (${recap.changed_tasks.length})`));
+        card.summary.append(container);
+      }
+      container.append(tasks);
+      if (recap.changed_tasks_truncated) container.append(this.node("p", "", "More changes are recorded in the Ansible evidence."));
     }
     if (preview && recap && !failed) {
       const mapping = record.plan?.baseline?.remediation || {};
@@ -1149,6 +1199,10 @@ class HostCompliance {
         ? `Follow-up assessment found ${counts.passed} passed, ${counts.failed} failed, and ${counts.error} errored checks.`
         : "Follow-up verification is unavailable. Reassess the host before retrying."));
       if (counts) {
+        const before = record.before?.counts?.failed;
+        if (Number.isInteger(before) && Number.isInteger(counts.failed)) {
+          card.summary.append(this.node("p", "", `Failed checks · ${before} before, ${counts.failed} after.`));
+        }
         const other = [["skipped", "skipped"], ["waived", "waived"], ["no_tests", "without tests"]]
           .filter(([key]) => counts[key]).map(([key, label]) => `${counts[key]} ${label}`);
         if (other.length) card.summary.append(this.node("p", "", `Other results · ${other.join(" · ")}`));
@@ -1482,7 +1536,7 @@ class HostCompliance {
   startRecommendation(resourceId, scan) {
     const card = this.assessmentConversation();
     card.controls.replaceChildren();
-    this.setCardTarget(card, scan, "Auto assessment");
+    this.setCardTarget(card, scan, "Profile recommendation");
     const goal = this.el("compliance-auto-goal").value;
     const request = { action: "recommend", goal, resource_id: resourceId, scan };
     this.workflowError = null;
@@ -1506,7 +1560,7 @@ class HostCompliance {
     const detail = payload.stopped ? "Host detection stopped." : type === "user.message.rejected"
       ? payload.detail : this.workflowError;
     card.status.textContent = detail || (candidate ? `Recommended profile · ${candidate.name}`
-      : "No profile recommendation was received. Choose a profile manually or retry Auto assessment.");
+      : "No profile recommendation was received. Choose a profile manually or request another recommendation.");
     this.text("compliance-status", card.status.textContent);
     this.updateSettingsStatus();
     if (!candidate || detail) return;
@@ -1521,13 +1575,13 @@ class HostCompliance {
     let auto;
     if (role) {
       const notice = this.fixes.roleNotice(role);
-      auto = this.fixes.autoOption(notice, "Auto-fix failed checks after the scan. Preview the whole role, apply it if preview succeeds, then verify.");
+      auto = this.fixes.autoOption(notice, "Automatic fixes. If checks fail, preview the whole role. Apply after a successful preview, then verify.");
       card.summary.append(notice);
     }
     const action = candidate.openscap ? "Scan with recommended profile" : "Review recommended profile";
     const scanButton = this.cardButton(card, action, () => {
       if (!sameEndpoint() || this.baselineId !== "auto" || this.assessmentCard) {
-        card.status.textContent = "The selected SSH endpoint changed. Run Auto assessment for the current host.";
+        card.status.textContent = "The selected SSH endpoint changed. Request a new recommendation for the current host.";
         card.controls.replaceChildren();
         return;
       }
@@ -1580,12 +1634,13 @@ class HostCompliance {
     this.workflowId = messageId;
     this.workflowError = null;
     this.run = { messageId, action, card, record: null, request, autoRole };
+    this.startElapsedTime(card);
     this.result("Workflow started", `${this.sshEndpoint(scan)} · ${label}. Follow progress and approvals in Conversation.`);
     this.el("compliance-workflow-output").textContent = "";
     const status = { assess: "Starting assessment…", preview: "Starting preview…", apply: "Starting remediation…" };
     this.text("compliance-status", status[action]);
     if (autoRole) {
-      card.status.textContent += action === "assess" ? " Automatic fixes enabled for failed checks." : " A successful preview will continue to apply and verify.";
+      card.status.textContent += action === "assess" ? " Automatic fixes enabled. Failed checks will trigger a whole-role preview." : " A successful preview will continue to apply and verify.";
     }
     return true;
   }

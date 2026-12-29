@@ -726,10 +726,15 @@ tasks do not support it.
 
 To run the sequence from an existing result, select **Automatically apply
 the whole role** and choose **Preview & apply whole role**. For a new,
-prepared community profile, opt in beside **Scan host**, then choose **Scan &
-fix automatically**. This choice applies to one run. The current approval
+prepared community profile, check the SSH username, host and port in the
+assessment panel. Select **Automatic fixes** beside **Scan host**, read the
+whole-role warning and profile guidance, then choose **Scan & fix automatically**.
+This choice applies to one run and resets if you edit the SSH connection. The current approval
 mode still governs each tool call. Stopping, disconnecting or a failed
 preview cancels automatic continuation. Reopening a result never starts work.
+The active card shows elapsed time, including waits for approval. After
+verification, compare the failed checks before and after the change. Expand
+the task list for examples and open the result for complete evidence.
 
 For profiles without a paired role, **View fix guidance** shows failed checks,
 assessment errors and available publisher guidance in Conversation.
@@ -767,12 +772,12 @@ saved scans retain the checks from the revision they assessed.
 
 #### Choose a profile automatically
 
-Select **Auto assessment** and choose an **Assessment goal** if you need a
+Select **Recommend a profile** and choose an **Assessment goal** if you need a
 specific benchmark such as DISA STIG, CIS Linux, or PCI DSS. The default is
 general Linux hardening. **Find matching profile** uses the selected SSH endpoint and its
 recorded access to read the host's Linux release under the current approval
 mode. Conversation shows the detected platform and recommended profile.
-For eligible community profiles, **Auto-fix failed checks** lets you continue
+For eligible community profiles, **Automatic fixes** lets you continue
 in Conversation. If the profile is new, review the commit and dependencies
 before choosing **Download, scan & fix automatically**. Leave the option off
 for a recommendation only. Choose **Review recommended profile** to return to

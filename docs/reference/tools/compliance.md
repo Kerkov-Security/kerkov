@@ -268,7 +268,7 @@ package, and service checks. Kerkov saves your checks under
 The current profile revision is checked before preparing a scan. Reassessment
 uses the snapshot stored with the original run.
 
-**Auto assessment** can recommend a profile from the catalog based on the
+**Recommend a profile** suggests a profile from the catalog based on the
 target's Linux release and the selected assessment goal. A read-only SSH probe
 uses the current approval mode and trusted host key. The recommendation is
 shown in Conversation for review before the normal assessment begins.

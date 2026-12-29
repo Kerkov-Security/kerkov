@@ -299,7 +299,7 @@ def test_auto_recommends_a_verified_platform_and_waits_for_review(dashboard: Pag
     open_compliance(page)
     emit_access(page, [_create_mock_access()])
     _reply(page, "compliance.projects", projects=[])
-    page.get_by_role("button", name="Auto assessment", exact=True).click()
+    page.get_by_role("button", name="Recommend a profile", exact=True).click()
     page.get_by_label("Assessment goal").select_option("stig")
     expect(page.get_by_role("button", name="Scan host", exact=True)).to_be_hidden()
     page.get_by_role("button", name="Find matching profile", exact=True).click()
@@ -344,11 +344,30 @@ def test_auto_recommends_a_verified_platform_and_waits_for_review(dashboard: Pag
     assert request["remediation"] is None
 
 
+def test_automatic_fixes_shows_profile_guidance_before_running(dashboard: Page):
+    page = dashboard
+    url = "https://github.com/mitre/redhat-enterprise-linux-9-stig-baseline"
+    profile = _ready(url=url, name="RHEL 9 STIG")
+    open_compliance(page)
+    emit_access(page, [_create_mock_access()])
+    _reply(page, "compliance.projects", projects=[profile])
+    page.locator('[data-compliance-project="mitre-rhel-9-stig"]').click()
+    _reply(page, "compliance.project.cached", url=url, project=profile)
+    option = page.get_by_role("checkbox", name="Automatic fixes", exact=True)
+    expect(option).not_to_be_checked()
+    option.check()
+    notice = page.locator("#compliance-role-option")
+    expect(notice).to_be_visible()
+    expect(notice).to_contain_text("Compare the benchmark release")
+    expect(notice).to_contain_text("check mode")
+    assert not sent(page, "compliance.run")
+
+
 def _opt_in_to_recommended_role(page: Page, cached: bool):
     open_compliance(page)
     emit_access(page, [_create_mock_access()])
     _reply(page, "compliance.projects", projects=[_ready()] if cached else [])
-    page.get_by_role("button", name="Auto assessment", exact=True).click()
+    page.get_by_role("button", name="Recommend a profile", exact=True).click()
     page.get_by_role("button", name="Find matching profile").click()
     request = last_request(page, "compliance.run")
     emit_socket(
@@ -366,7 +385,7 @@ def _opt_in_to_recommended_role(page: Page, cached: bool):
     )
     emit(page, "user.message.complete", {"message_id": request["message_id"]})
     card = page.get_by_role("article", name="Compliance assessment")
-    option = card.get_by_role("checkbox", name="Auto-fix failed checks")
+    option = card.get_by_role("checkbox", name="Automatic fixes")
     expect(option).not_to_be_checked()
     option.check()
     label = (
