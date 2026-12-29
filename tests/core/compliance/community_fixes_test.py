@@ -94,6 +94,23 @@ def test_import_one_devsec_role_exposes_all_pinned_roles_and_checks_bundle(store
         assert store.review("ssh_hardening")["role_tasks"] != str(role_tasks)
 
 
+def test_rhel9_stig_requires_review_of_the_check_mode_update(store):
+    url = _import_role(store, "rhel9-stig")
+    destination = store.projects_root / "reviewed"
+    role = store.resolve_role("rhel9-stig", url, destination=destination)
+    assert role["version"] == "2.9.1"
+    assert role["revision"] == "d01963d8216a156078a9dbcec7220b60d9eb955a"
+    assert "USBGuard" in role["note"]
+    verify_community_fix(destination, role)
+    previous = {
+        **role,
+        "version": "2.9.0",
+        "revision": "232e71b6bcf249c8c1151ba81ea7cce54ff43eec",
+    }
+    with pytest.raises(ValueError, match="metadata changed"):
+        verify_community_fix(destination, previous)
+
+
 def test_curated_id_required_before_network_or_file_changes(tmp_path):
     store = CommunityFixStore(tmp_path)
     with patch(

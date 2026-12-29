@@ -240,6 +240,15 @@ unchanged. The first preview requires access to GitHub for missing sources.
 The role runs with its upstream defaults, including tasks unrelated to
 the individual findings. Check mode may change the host.
 
+The RHEL 9 STIG role uses [Ansible-Lockdown 2.9.1](https://github.com/ansible-lockdown/RHEL9-STIG/releases/tag/2.9.1).
+It discovers the audit log path in check mode and handles a missing default
+IPv4 route. Import and preview the new revision before applying it. A preview
+from 2.9.0 cannot authorize the new source. If the preview stops at
+`RHEL-09-291020`, check whether the host already has the USBGuard service.
+Check mode predicts package installation, so the service may still be absent
+when the next task tries to enable it. Review the prerequisite with the host
+administrator before retrying. A failed preview blocks apply.
+
 **Apply whole role & verify** requires a matching successful preview. The
 workflow checks the saved evidence, profile, host identity, access settings,
 playbook and collection contents again. It uses the same approval path for
