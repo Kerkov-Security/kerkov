@@ -1141,6 +1141,8 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         if name == "compliance_scan":
             try:
                 data = json.loads(result.output or "{}")
+                if not isinstance(data, dict):
+                    raise ValueError("Invalid assessment report")
                 statuses = (
                     "passed",
                     "failed",
@@ -1155,6 +1157,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     and metadata.get("status") == "completed"
                     and data.get("evidence_status") == "scanned"
                     and data.get("control_count", 0) > 0
+                    and isinstance(counts, dict)
                     and all(
                         type(counts.get(key)) is int and counts[key] >= 0
                         for key in statuses
@@ -1210,11 +1213,16 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 self.failed = True
                 if metadata.get("failure_code"):
                     self.record["scan_failure"] = metadata["failure_code"]
-                self.record["detail"] = (
+                detail = (
                     result.error
-                    or "Assessment evidence could not be verified; review scanner artifacts"
+                    or "Assessment evidence could not be verified. Review scanner artifacts."
                 )
-                self._failure_detail = self.record["detail"]
+                if self.remediation_attempted:
+                    detail = f"Follow-up verification failed. {detail}"
+                    prior = (self.record["remediation"] or {}).get("error")
+                    if prior:
+                        detail = f"{prior} {detail}"
+                self.record["detail"] = self._failure_detail = detail
         elif name == "ansible":
             self.record["remediation"] = {**metadata, "success": result.success}
             if not result.success:
@@ -1224,6 +1232,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     or "Remediation failed; verify possible partial changes"
                 )
                 self._failure_detail = self.record["detail"]
+                self.record["remediation"]["error"] = self._failure_detail
         self.publish()
 
     @property

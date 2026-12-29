@@ -859,6 +859,9 @@ def test_local_profile_metadata_does_not_select_community_execution(tmp_path):
     [
         "verified",
         "failed_apply",
+        "failed_verification",
+        "failed_apply_and_verification",
+        "malformed_verification",
         "denied_apply",
         "denied_verification",
         "passed",
@@ -930,6 +933,20 @@ async def test_community_role_previews_applies_and_verifies_in_web_session(
         if run.request.action == "preview" and outcome == "bad_scan":
             return ToolResult(
                 success=True, output="{}", metadata={"status": "completed"}
+            )
+        if run.remediation_attempted and outcome in {
+            "failed_verification",
+            "failed_apply_and_verification",
+        }:
+            return ToolResult(
+                success=False,
+                output="{}",
+                error="SSH connection timed out.",
+                metadata={"failure_code": "ssh_unreachable"},
+            )
+        if run.remediation_attempted and outcome == "malformed_verification":
+            return ToolResult(
+                success=True, output="[]", metadata={"status": "completed"}
             )
         passed = run.remediation_attempted or (
             outcome == "passed" and run.request.action == "preview"
@@ -1016,7 +1033,7 @@ async def test_community_role_previews_applies_and_verifies_in_web_session(
                 assert approvals == ["compliance_scan", "compliance_scan"]
                 return
             assert preview["status"] == "previewed", preview["detail"]
-            if outcome == "failed_apply":
+            if outcome in {"failed_apply", "failed_apply_and_verification"}:
                 executor.result = CommandResult(2)
                 executor.summary["hosts"]["selected_asset"] = _recap(failures=1)
             applied = await submit(
@@ -1045,6 +1062,27 @@ async def test_community_role_previews_applies_and_verifies_in_web_session(
         if outcome == "denied_verification":
             assert applied["status"] == "blocked" and not applied["after"]
             assert len(executor.calls) == 2 and len(scans) == 3
+            return
+        if outcome in {
+            "failed_verification",
+            "failed_apply_and_verification",
+            "malformed_verification",
+        }:
+            assert applied["status"] == "failed" and not applied["after"]
+            assert applied["remediation_attempted"]
+            assert "Follow-up verification failed" in applied["detail"]
+            if outcome == "failed_apply_and_verification":
+                assert "failed task" in applied["detail"]
+                assert not applied["remediation"]["success"]
+            else:
+                assert applied["remediation"]["success"]
+                assert "failed task" not in applied["detail"]
+            if outcome == "malformed_verification":
+                assert "could not be verified" in applied["detail"]
+            else:
+                assert "SSH connection timed out." in applied["detail"]
+                assert applied["scan_failure"] == "ssh_unreachable"
+            assert len(executor.calls) == 2 and len(scans) == 4
             return
         if outcome == "failed_apply":
             assert (

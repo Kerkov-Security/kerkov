@@ -909,6 +909,9 @@ keys stay in their existing files; normal approvals still govern execution.
   and file hashes, assesses before applying the paired playbook, then verifies
   against the same profile snapshot. The remediation card shows tasks Ansible
   reported changing and the follow-up assessment outcome when available.
+  If both apply and verification fail, the saved result shows both errors in
+  order. A lost SSH connection after changes leaves the host state unknown.
+  Check access and reassess before trying further changes.
   If a community role stops before Ansible starts, **Review preview again**
   returns to the current preview for a manual decision. An interrupted or
   uncertain apply needs a fresh assessment before another attempt.
