@@ -128,6 +128,11 @@ const inventoryPanel = new InventoryPanel({
     networkMap.setState({ connected: socketIsOpen() && sessionReady, canWrite: inventoryPanel.canWrite() });
   },
   onStatus: (detail) => networkMap.setStatus(detail),
+  draftAssessmentQuestion: (question) => {
+    if (input.value.trimStart().startsWith("/")) return "Finish or clear the slash command in Conversation first.";
+    if (!appendConversationDraft(question)) return "Shorten the conversation draft before adding this assessment.";
+    return "";
+  },
   useInConversation: (entry, instruction) => {
     const resource = entry.entry;
     const role = entry.section === "assets" ? "asset" : "target";
