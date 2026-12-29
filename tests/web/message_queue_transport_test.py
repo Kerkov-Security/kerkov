@@ -621,8 +621,10 @@ async def test_a_compliance_run_that_falls_short_holds_the_queue(runtime, status
     console = await _connect(runtime, model)
     web = console.web
     run = ComplianceRun.__new__(ComplianceRun)
-    run.request = SimpleNamespace(action="assess", scap_fixes_of=None)
-    run.record = {"status": "running"}
+    run.request = SimpleNamespace(
+        action="assess", scap_fixes_of=None, community_fix_id=None, baseline_id="local"
+    )
+    run.record = {"status": "running", "plan": {}}
     run.output = web.output
     run.publish = MagicMock()
     run.prepare = AsyncMock()
