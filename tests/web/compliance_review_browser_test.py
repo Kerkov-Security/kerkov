@@ -9,7 +9,10 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
 from kerkov.core.compliance.review import ControlQuery, browse_controls
-from tests.core.compliance.review_test import _create_mock_large_record
+from tests.core.compliance.review_test import (
+    _create_mock_large_record,
+    _create_mock_verified_changes,
+)
 from tests.web.browser_support import emit, last_request, sent
 from tests.web.host_compliance_browser_test import (
     connect,
@@ -567,10 +570,14 @@ def test_saved_apply_uses_verification_outcomes_when_available(dashboard):
     expect(check.locator("xpath=ancestor::tr")).to_contain_text("unassessed")
 
 
-def _show_complete_record(page, tmp_path):
+def _show_complete_record(page, tmp_path, *, verified_changes=False):
     open_compliance(page, configure=True)
     connect(page)
-    record = _create_mock_large_record(tmp_path)
+    record = (
+        _create_mock_verified_changes(tmp_path)
+        if verified_changes
+        else _create_mock_large_record(tmp_path)
+    )
     record["request"]["scan"]["host"] = "example.com"
     record["label"] = "Linux security assessment"
     record["controls"] = record["before"]["controls"]
@@ -598,6 +605,40 @@ def _show_complete_record(page, tmp_path):
     }""")
     emit(page, "compliance.snapshot", {"context_id": "context-1", "runs": [record]})
     return record
+
+
+@pytest.mark.parametrize("width", [390, 1366])
+def test_new_failures_shortcut_uses_both_verified_reports(dashboard, tmp_path, width):
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 844})
+    record = _show_complete_record(page, tmp_path, verified_changes=True)
+    shortcut = page.get_by_role("button", name="Review 2 new failures")
+    expect(shortcut).to_be_visible()
+    page.locator("#compliance-control-search").fill("No such check")
+    page.locator("#compliance-control-impact").select_option("low")
+    expect(page.locator("#compliance-filter-notice")).to_contain_text("No checks match")
+    shortcut.click()
+    expect(page.locator("#compliance-control-filter")).to_have_value("new_failure")
+    expect(page.locator("#compliance-control-impact")).to_have_value("all")
+    expect(page.locator("#compliance-control-search")).to_have_value("")
+    rows = page.locator("#compliance-controls tr")
+    expect(rows).to_have_count(2)
+    expect(rows.first).to_be_in_viewport()
+    expect(rows.filter(has_text="control-268")).to_contain_text("passed")
+    expect(rows.filter(has_text="control-274")).to_contain_text("skipped")
+    if width == 390:
+        cells = rows.first.locator("td")
+        assert cells.first.bounding_box()["width"] >= 300
+        assert cells.nth(2).bounding_box()["y"] > cells.first.bounding_box()["y"]
+        expect(cells.nth(2)).to_have_attribute("data-label", "Before")
+        expect(cells.nth(3)).to_have_attribute("data-label", "After")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not sent(page, "compliance.run")
+    Path(record["before"]["report_artifact"]).write_text("changed")
+    page.locator("#compliance-control-search").fill("control")
+    expect(page.locator("#compliance-filter-notice")).to_contain_text("SHA-256")
+    expect(shortcut).to_be_hidden()
+    expect(rows).to_have_count(0)
 
 
 @pytest.mark.parametrize(

@@ -83,11 +83,13 @@ class HostCompliance {
       field.focus();
     });
     this.el("compliance-controls-clear").addEventListener("click", () => {
-      this.el("compliance-control-search").value = "";
-      this.el("compliance-control-filter").value = "all";
-      this.el("compliance-control-impact").value = "all";
-      this.renderControlRows();
+      this.filterByOutcome("all");
       this.el("compliance-control-search").focus();
+    });
+    this.el("compliance-new-failures").addEventListener("click", () => {
+      this.filterByOutcome("new_failure");
+      this.el("compliance-control-filter").focus();
+      if (window.matchMedia("(max-width: 760px)").matches) this.el("compliance-run-review").scrollIntoView({ block: "start" });
     });
     this.el("compliance-setup").addEventListener("toggle", () => {
       const setup = this.el("compliance-setup");
@@ -1995,12 +1997,7 @@ class HostCompliance {
         metric.type = "button";
         metric.dataset.outcome = status;
         metric.setAttribute("aria-label", `Show ${status === "error" ? "errored" : status} checks`);
-        metric.addEventListener("click", () => {
-          this.el("compliance-control-search").value = "";
-          this.el("compliance-control-impact").value = "all";
-          this.el("compliance-control-filter").value = status;
-          this.renderControlRows();
-        });
+        metric.addEventListener("click", () => this.filterByOutcome(status));
       }
       metric.append(this.node("strong", "", String(value ?? 0)), this.node("span", "", label));
       return metric;
@@ -2030,6 +2027,22 @@ class HostCompliance {
 
   assessmentPhase(record) {
     return record?.after || record?.request.assessment_of ? "after" : "before";
+  }
+
+  filterByOutcome(status) {
+    this.el("compliance-control-search").value = "";
+    this.el("compliance-control-impact").value = "all";
+    this.el("compliance-control-filter").value = status;
+    this.renderControlRows();
+  }
+
+  setNewFailures(count) {
+    const button = this.el("compliance-new-failures");
+    const option = this.el("compliance-new-failure-option");
+    const available = Number.isInteger(count) && count > 0;
+    button.hidden = !available;
+    option.hidden = option.disabled = !available;
+    if (available) button.textContent = `Review ${count} new ${count === 1 ? "failure" : "failures"}`;
   }
 
   hasControlEvidence() {
@@ -2116,6 +2129,7 @@ class HostCompliance {
     }
     const result = complete ? this.controlsResult || (!this.inventory.connected ? { detail: "Connection lost. Reconnect and retry loading checks." } : null) : null;
     const useSummary = !complete || !!result?.detail;
+    if (useSummary || result) this.setNewFailures(result?.new_failures);
     const controls = useSummary ? this.savedRun?.controls || [] : result?.controls || [];
     const assessmentOnly = this.savedRun?.request.action === "assess";
     const latestPhase = this.assessmentPhase(this.savedRun);
@@ -2123,6 +2137,9 @@ class HostCompliance {
     this.text("compliance-impact-heading", this.savedRun?.request.scan.openscap ? "Severity" : "Impact");
     this.el("compliance-before-heading").textContent = assessmentOnly ? "Result" : "Before";
     this.el("compliance-after-heading").hidden = !!assessmentOnly;
+    const table = this.el("compliance-controls").closest("table");
+    table.classList.toggle("compliance-comparison", !assessmentOnly);
+    const labels = Array.from(table.tHead.rows[0].cells, cell => cell.textContent);
     const visible = !useSummary ? controls : controls.filter(control => {
       const latest = this.controlOutcome(control, latestPhase);
       return (impact === "all" || this.impactBand(control) === impact) &&
@@ -2159,6 +2176,7 @@ class HostCompliance {
         row.append(this.outcomeCell(latest));
       } else {
         for (const phase of ["before", "after"]) row.append(this.outcomeCell(this.controlOutcome(control, phase)));
+        for (const cell of row.cells) cell.dataset.label = labels[cell.cellIndex];
       }
       return row;
     }));
@@ -2172,7 +2190,9 @@ class HostCompliance {
       const loaded = !!result && !result.detail;
       const matched = result?.matched || 0;
       const start = matched ? (result.page - 1) * result.page_size + 1 : 0;
-      const failureNotice = result?.detail && (controls.length ? `${result.detail} Showing ${visible.length} of ${controls.length} checks from the saved summary.` : result.detail);
+      const failureNotice = result?.detail && (filter === "new_failure"
+        ? `${result.detail} Comparing new failures requires both complete reports.`
+        : controls.length ? `${result.detail} Showing ${visible.length} of ${controls.length} checks from the saved summary.` : result.detail);
       this.text("compliance-filter-notice", failureNotice || result?.notice || (!loaded ? "Searching complete saved evidence…" : matched ? "Select a check to review its saved evidence." : "No checks match these filters."));
       this.text("compliance-page-summary", loaded ? `${start}–${matched ? start + controls.length - 1 : 0} of ${matched} matching checks · ${result.total} total` : "");
       this.text("compliance-page-number", loaded ? `Page ${result.page} of ${result.pages}` : "");
@@ -2188,6 +2208,7 @@ class HostCompliance {
   }
 
   closeReviewRequests() {
+    this.setNewFailures(0);
     this.clearEvidenceRequest();
     this.controlsRequest = null;
     this.controlsKey = null;
