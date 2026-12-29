@@ -11,6 +11,7 @@ from kerkov.core.conversation_engine import (
     OUTPUT_LIMIT_NOTICE,
     OutputSink,
 )
+from kerkov.core.session.message_queue import QueuedMessage
 from kerkov.models.basic_models import TokenUsage
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tui.runtime.console import markup_text
@@ -100,6 +101,9 @@ class TuiOutputSink(OutputSink):
             )
             return
         self._store.add_notice(markup_text(msg, "red"), level="error")
+
+    def operator_message(self, entry: QueuedMessage) -> None:
+        self._store.add_user(entry.text)
 
     def assistant_text(self, content: str) -> None:
         self._store.assistant_message(content)

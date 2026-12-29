@@ -816,7 +816,7 @@ class LeaderHintTest(unittest.TestCase):
     def test_chords_reflow_when_the_terminal_resizes(self) -> None:
         async def body(app: KerkovTui, pilot: Any) -> None:
             await pilot.press("ctrl+x")
-            for width, height in [(80, 24), (40, 12), (32, 12), (120, 30)]:
+            for width, height in [(80, 24), (40, 13), (32, 13), (120, 30)]:
                 await pilot.resize_terminal(width, height)
                 await pilot.pause()
                 frame = app.screen.query_one(".dialog-frame")

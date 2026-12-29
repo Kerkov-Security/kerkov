@@ -246,7 +246,8 @@ class AgentView(Vertical):
             # Commands run as at the main prompt, so `/back` keeps working while
             # attached; they change the view themselves when they need to.
             app = cast("KerkovTui", self.app)
-            if app.submit_text(event.value, show_session=False):
+            # The queue is listed in the session view, so nothing is queued here.
+            if app.submit_text(event.value, show_session=False, can_queue=False):
                 event.input.value = ""
             return
         session = self.session
