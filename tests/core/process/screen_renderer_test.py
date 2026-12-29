@@ -51,6 +51,17 @@ class TerminalScreenTest(unittest.TestCase):
         self.assertEqual(new_lines, [f"line{i}" for i in range(3, 12)])
         self.assertNotIn("line2", new_lines)
 
+    def test_zero_history_keeps_the_live_screen_and_counts_only_unseen_lines(self):
+        screen = TerminalScreen(cols=80, rows=2, history=0)
+        screen.feed("a\r\nb")
+        self.assertEqual(screen.render_new(), "a\nb")
+        screen.feed("\r\nc\r\nd\r\ne")
+        self.assertEqual(screen.render_full(), "d\ne")
+        self.assertEqual(
+            screen.render_new(), "[1 earlier lines exceeded the scrollback]\nd\ne"
+        )
+        self.assertEqual(screen.render_new(), "")
+
     def test_render_new_keeps_every_line_once_the_scrollback_is_full(self):
         screen = TerminalScreen(cols=80, rows=5, history=20)
         screen.feed("".join(f"old{i}\r\n" for i in range(40)))

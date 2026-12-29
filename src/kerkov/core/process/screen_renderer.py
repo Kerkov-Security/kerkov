@@ -61,7 +61,8 @@ class _Scrollback(deque):
     def append(self, line: Any) -> None:
         if self.unread == self.maxlen:
             if len(self.first_dropped) < self._rows:
-                self.first_dropped.append(self[0])
+                # With zero history, the incoming line is itself dropped.
+                self.first_dropped.append(self[0] if self.maxlen else line)
             self.unread_dropped += 1
         else:
             self.unread += 1
