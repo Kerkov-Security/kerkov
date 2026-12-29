@@ -103,6 +103,33 @@ def test_start_from_chat_waits_for_a_click_on_the_shown_setup(dashboard: Page, w
     expect(page.get_by_role("article", name="Compliance assessment")).to_have_count(1)
 
 
+def test_a_declined_assessment_stays_on_one_row(dashboard: Page):
+    page = dashboard
+    _setup(page)
+    _guide(page).get_by_role("button", name="Start assessment").click()
+    mid = last_request(page, "compliance.run")["message_id"]
+    emit(page, "user.message.accepted", {"message_id": mid, "stoppable": True})
+
+    def report(event_type, **payload):
+        event = {"message_id": mid, "event_type": event_type, "payload": payload}
+        emit(page, "compliance.event", event)
+
+    report("tool.start", name="compliance_scan", params={})
+    emit(
+        page,
+        "approval.request",
+        {"approval_id": "a1", "tool": "compliance_scan", "params": {}},
+    )
+    page.get_by_role("button", name="Deny", exact=True).click()
+    emit(page, "approval.resolved", {"approval_id": "a1", "decision": "deny"})
+    reason = "The requested operation was declined."
+    report("tool.result", name="compliance_scan", success=False, error=reason)
+    row = page.locator("#message-stream .tool-call")
+    expect(row).to_have_count(1)
+    expect(row).to_have_attribute("data-state", "denied")
+    expect(row.locator(".tool-error")).to_have_text(reason)
+
+
 def test_changed_setup_needs_another_click_and_can_be_cancelled(dashboard: Page):
     page = dashboard
     _setup(page)

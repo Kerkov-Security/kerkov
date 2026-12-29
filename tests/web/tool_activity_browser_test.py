@@ -13,7 +13,7 @@ from kerkov.core.tool_call_display import FinishedCall, group_label
 from kerkov.tools.base_tool import ToolResult
 from kerkov.web.runtime.events import WebEventBus
 from kerkov.web.runtime.output import WebOutputSink
-from tests.web.browser_support import emit, start_conversation
+from tests.web.browser_support import emit, sent, start_conversation
 
 django.setup()
 
@@ -197,6 +197,29 @@ def test_a_call_without_a_result_settles_in_its_own_visible_row(
     expect(row).to_contain_text(detail)
 
 
+@pytest.mark.parametrize("state", ["denied", "denied_by_rule"])
+def test_a_declined_call_reported_as_failed_stays_on_its_row(
+    turn: _Turn, state: str
+) -> None:
+    page = turn.page
+    turn.start("exec", approved=False, command="id")
+    if state == "denied":
+        _request_approval(page, "exec")
+        emit(page, "approval.resolved", {"approval_id": "a1", "decision": "deny"})
+    else:
+        emit(page, "approval.auto", {"tool": "exec", "approved": False})
+    turn.fail("exec", "The operation was declined.")
+    row = _visible_calls(page)
+    expect(row).to_have_count(1)
+    expect(row).to_have_attribute("data-state", state)
+    expect(row.locator(".tool-error")).to_have_text("The operation was declined.")
+    # Another attempt is a call of its own.
+    turn.start("exec", command="id")
+    turn.fail("exec", "exit 1")
+    expect(row).to_have_count(2)
+    expect(row.last).to_have_attribute("data-state", "failed")
+
+
 def test_a_failed_call_stays_visible_between_two_groups(turn: _Turn) -> None:
     page = turn.page
     turn.call("exec", command="id")
@@ -279,6 +302,25 @@ def test_notices_join_a_group_and_warnings_stay_visible(turn: _Turn) -> None:
     )
 
 
+def test_activity_goes_above_messages_that_are_waiting(turn: _Turn) -> None:
+    page = turn.page
+    emit(
+        page,
+        "queue.updated",
+        {"entries": [{"id": "q1", "preview": "And port 80", "command": False}]},
+    )
+    turn.call("read", file_path="/tmp/a.txt")
+    emit(page, "log.info", {"message": "Indexed"})
+    turn.call("read", file_path="/tmp/b.txt")
+    turn.start("exec", command="id")
+    expect(_groups(page)).to_have_count(1)
+    expect(_groups(page).locator(":scope > summary")).to_contain_text("1 notice")
+    order = page.locator("#message-stream > *").evaluate_all(
+        "items => items.slice(-3).map(item => item.classList[0])"
+    )
+    assert order == ["activity-group", "activity-item", "message-queue"]
+
+
 def test_an_open_call_folds_only_after_it_is_closed(turn: _Turn) -> None:
     page = turn.page
     turn.call("exec", command="one")
@@ -334,9 +376,16 @@ def test_older_calls_are_hidden_only_past_the_limit_and_counted(turn: _Turn) -> 
     expect(note).to_have_count(0)
 
 
-def test_a_lost_connection_leaves_a_running_call_unknown(turn: _Turn) -> None:
+@pytest.mark.parametrize("progress", ["running", "approval_sent", "started"])
+def test_a_lost_connection_leaves_an_unfinished_call_unknown(
+    turn: _Turn, progress: str
+) -> None:
     page = turn.page
-    turn.start("exec", command="id")
+    turn.start("exec", approved=progress == "running", command="id")
+    if progress == "approval_sent":
+        _request_approval(page, "exec")
+        page.get_by_role("button", name="Approve", exact=True).click()
+        assert len(sent(page, "approval.response")) == 1
     page.evaluate("window.testSocket.close()")
     expect(_visible_calls(page).locator(".activity-title")).to_have_text(
         "exec id · result unknown"

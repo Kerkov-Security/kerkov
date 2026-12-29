@@ -20,6 +20,7 @@ const CALL_STATES = {
   unknown: { glyph: "?", text: "result unknown" },
 };
 const OPEN_CALL_STATES = ["starting", "awaiting_approval", "running"];
+const DECLINED_CALL_STATES = ["denied", "denied_by_rule"];
 
 function activityElement(tag, className, text = "") {
   const element = document.createElement(tag);
@@ -170,13 +171,16 @@ class ActivityFeed {
   }
 
   finish({ name, params, success, output = "", error = "", error_line = "", note = "", nonzero_exit = false, elapsed_seconds = null }) {
-    if (this.openCall?.name !== name) this.start({ name, params });
+    // A compliance run reports a declined call as failed after its row has settled.
+    const declined = !success && this.latest?.name === name && DECLINED_CALL_STATES.includes(this.latest.state);
+    if (!declined && this.openCall?.name !== name) this.start({ name, params });
     this.latest.update({
-      state: success ? "succeeded" : "failed",
+      state: declined ? this.latest.state : success ? "succeeded" : "failed",
       note,
       errorLine: success ? "" : error_line || error,
       nonzeroExit: nonzero_exit,
-      seconds: elapsed_seconds,
+      // A declined call never ran, so its time is only the wait for a decision.
+      seconds: declined ? null : elapsed_seconds,
       // MCP failures repeat their output as the error.
       fields: { Error: error === output ? "" : error, Output: output },
     });
@@ -199,9 +203,10 @@ class ActivityFeed {
     this.foldFinished();
   }
 
-  // A running call may have finished on the server after the connection dropped.
+  // The server may have approved or finished a call whose events never arrived.
   disconnected() {
-    this.close("unknown");
+    this.settle("unknown");
+    this.latest = null;
   }
 
   // A workflow can refuse a call without an event, which leaves it never approved.
