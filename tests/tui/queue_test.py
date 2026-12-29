@@ -120,6 +120,13 @@ def _head(app: Any) -> str:
     return str(app.session_view.queue_panel.query_one(".queue-head").render())
 
 
+def _waiting(app: Any) -> list[str]:
+    return [
+        str(row.render())
+        for row in app.session_view.transcript.query(".waiting-messages")
+    ]
+
+
 def _meta(app: Any) -> str:
     return str(app.active_prompt.query_one(".prompt-meta").render())
 
@@ -140,6 +147,11 @@ class DeliveryTest(unittest.TestCase):
             self.assertEqual(app.active_prompt.text, "")
             self.assertEqual(_queued(host), ["also port 80"])
             self.assertTrue(app.session_view.queue_panel.display)
+            self.assertFalse(app.session_view.queue_panel.list.display)
+            self.assertEqual(_waiting(app), ["also port 80  Waiting"])
+            self.assertNotIn("send now", _head(app))
+            self.assertFalse(host.queue.send_now_requested.is_set())
+            self.assertEqual(_said(host), ["go"])
             self.assertEqual(_user_rows(app), ["go"])
             tool.release.set()
             await _wait_drained(app, host, pilot)
@@ -147,6 +159,7 @@ class DeliveryTest(unittest.TestCase):
             self.assertEqual(len(model.requests), 2)
             self.assertEqual(model.asked(1), ["go", "also port 80"])
             self.assertEqual(_user_rows(app), ["go", "also port 80"])
+            self.assertEqual(_waiting(app), [])
             self.assertFalse(app.session_view.queue_panel.display)
 
         _run([], body)
@@ -246,6 +259,7 @@ class DeliveryTest(unittest.TestCase):
             self.assertEqual(len(model.requests), 1)
             self.assertEqual(_queued(host), ["held"])
             self.assertIn("on hold", _head(app))
+            self.assertEqual(_waiting(app), ["held  On hold"])
             self.assertEqual(_said(host), ["go"])
 
         _run([], body)
@@ -258,8 +272,12 @@ class EntryActionTest(unittest.TestCase):
             await _start(pilot, "go", model.waiting)
             for text in ("alpha", "beta", "gamma"):
                 await pilot.press(*text, "enter")
+            self.assertEqual(
+                _waiting(app), ["alpha  Waiting\n\nbeta  Waiting\n\ngamma  Waiting"]
+            )
             await pilot.press("up")
             self.assertTrue(app.session_view.queue_panel.list.has_focus)
+            self.assertEqual(_waiting(app), [])
             await pilot.press("t")
             self.assertEqual(_queued(host), ["gamma", "alpha", "beta"])
 
@@ -269,6 +287,7 @@ class EntryActionTest(unittest.TestCase):
             await pilot.press("e")
             await pilot.pause()
             self.assertEqual(_queued(host), ["gamma"])
+            self.assertEqual(_waiting(app), ["gamma  Waiting"])
             self.assertEqual(app.active_prompt.text, "beta")
             self.assertIs(app.focused, app.active_prompt.input)
             model.release.set()
@@ -684,12 +703,16 @@ class CommandTest(unittest.TestCase):
             await _start(pilot, "old", model.waiting)
             old_id = host.engagement_store.engagement_id
             await pilot.press(*"/clear", "enter", *"new", "enter")
+            self.assertEqual(
+                _waiting(app), ["/clear  Waiting · command\n\nnew  Waiting"]
+            )
             model.release.set()
             await _wait_drained(app, host, pilot)
 
             self.assertNotEqual(host.engagement_store.engagement_id, old_id)
             self.assertEqual(_said(host), ["new"])
             self.assertEqual(model.asked(1), ["new"])
+            self.assertEqual(_waiting(app), [])
             self.assertEqual(app.current_view, "session")
 
         _run([], body)

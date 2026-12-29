@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from rich.cells import cell_len
+from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
 from textual.pilot import Pilot
@@ -73,6 +74,30 @@ async def _settle_scroll(transcript: Transcript, pilot: Pilot[None]) -> None:
 
 
 class WindowTest(unittest.TestCase):
+    def test_pending_text_stays_last_across_live_output_and_rebuilds(self):
+        store = TranscriptStore()
+        store.add_user("first")
+
+        async def body(app, pilot):
+            transcript = app.query_one(Transcript)
+            draft = "[bold]keep this literal[/bold]\nsecond line"
+            transcript.show_waiting(Text(draft))
+            store.add_assistant("still working")
+            await pilot.pause()
+            self.assertEqual(str(transcript.children[-1].render()), draft)
+            self.assertEqual(transcript.mounted_rows, 2)
+            store.replace_rows(list(store.rows))
+            await pilot.pause()
+            self.assertEqual(str(transcript.children[-1].render()), draft)
+            self.assertEqual(len(transcript.children), 3)
+            transcript.show_waiting(Text())
+            store.add_user(draft)
+            await pilot.pause()
+            self.assertEqual(str(transcript.children[-1].render()), draft)
+            self.assertEqual(len(transcript.children), transcript.mounted_rows)
+
+        _run(_TranscriptApp(store, window=10), body)
+
     def test_only_the_newest_rows_mount_and_older_load_on_demand(self):
         store = TranscriptStore()
         for index in range(25):

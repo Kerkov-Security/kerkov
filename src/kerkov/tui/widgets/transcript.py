@@ -14,10 +14,12 @@ from dataclasses import dataclass
 from itertools import accumulate
 from typing import AbstractSet, Callable, Optional, Sequence
 
+from rich.text import Text
 from textual import events
 from textual.containers import VerticalScroll
 from textual.dom import DOMNode
 from textual.widget import Widget
+from textual.widgets import Static
 
 from kerkov.tui.runtime.grouping import Block, is_blank_reply, plan_blocks
 from kerkov.tui.runtime.store import (
@@ -105,6 +107,13 @@ class Transcript(VerticalScroll):
         height: 1fr;
         scrollbar-size-vertical: 1;
     }
+    Transcript .waiting-messages {
+        height: auto;
+        margin-top: 1;
+        padding: 0 1;
+        background: $surface;
+        border-left: thick $mode-accent;
+    }
     """
 
     def __init__(
@@ -123,6 +132,7 @@ class Transcript(VerticalScroll):
         # The rows with a widget of their own, outside any group.
         self._widgets: dict[int, Widget] = {}
         self._blank_replies: set[int] = set()
+        self._waiting: Optional[Static] = None
         self._first_index = 0
         self._pending_restore: Optional[_Place] = None
         self._unsubscribe: Optional[Callable[[], None]] = None
@@ -141,7 +151,7 @@ class Transcript(VerticalScroll):
 
     def _rebuild(self) -> None:
         self._pending_restore = None
-        self.remove_children()
+        self.remove_children([section.widget for section in self._sections])
         self._sections = []
         self._widgets.clear()
         self._blank_replies.clear()
@@ -216,6 +226,7 @@ class Transcript(VerticalScroll):
             self,
             [section.widget for section in sections],
             [section.widget for section in previous],
+            before=self._waiting,
         )
         if self._pending_restore is not None:
             # Scheduled last, so the new layout is in place when it runs.
@@ -346,6 +357,18 @@ class Transcript(VerticalScroll):
             line += node.virtual_region.y
             node = node.parent
         return line
+
+    def show_waiting(self, text: Text) -> None:
+        """Keep pending input at the tail, outside the delivered history window."""
+        if not text:
+            if self._waiting is not None:
+                self._waiting.remove()
+                self._waiting = None
+        elif self._waiting is not None:
+            self._waiting.update(text)
+        else:
+            self._waiting = Static(text, classes="waiting-messages", markup=False)
+            self.mount(self._waiting)
 
     @property
     def mounted_rows(self) -> int:

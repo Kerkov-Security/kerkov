@@ -22,7 +22,7 @@
 .compliance-setup-edit { flex-shrink: 0; color: var(--accent); font-size: 11px; }
 .compliance-setup[open] > summary { border-bottom: 1px solid var(--line); }
 .compliance-setup-grid { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "baselines" "launch" "customization"; gap: 24px; padding: 22px; }
-.compliance-setup[open] > summary { display: none; }
+.compliance-setup[open] .compliance-setup-edit [aria-hidden] { display: inline-block; transform: rotate(180deg); }
 .compliance-profile-settings { grid-area: baselines; min-width: 0; }
 .compliance-profile-settings h3 { margin: 0 0 14px; font-size: 14px; font-weight: 500; }
 .compliance-assessment-form { display: contents; }
@@ -91,6 +91,9 @@
 .compliance-result-heading > div:first-child { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
 .compliance-result-heading .eyebrow { margin: 0 0 9px; }
 .compliance-result-heading .compliance-actions { min-width: 0; margin: 0; }
+#compliance-outcome-notice { margin-top: 10px; }
+#compliance-outcome-notice .inventory-link, #compliance-new-failures, #compliance-ask { min-height: 26px; font-size: 12px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+#compliance-new-failures { margin-top: 6px; }
 #compliance-result-preview-warning { margin-top: 8px; }
 .compliance-result[data-status="attention"] { border-left: 3px solid #bd8737; }
 .compliance-result[data-status="failed"], .compliance-result[data-status="blocked"] { border-left: 3px solid #c46c65; }
@@ -181,6 +184,7 @@ button.compliance-metric[aria-pressed="true"] { background: var(--bg); border-co
   .compliance-result-heading { flex-direction: column; align-items: stretch; }
   .compliance-result-heading > div:first-child { flex: none; }
   .compliance-result-heading .compliance-actions button { flex: 1 1 10rem; }
+  #compliance-outcome-notice .inventory-link, #compliance-new-failures, #compliance-ask { display: block; min-height: 44px; }
   .compliance-setup > summary { padding: 14px; gap: 12px; }
   .compliance-result { padding: 14px; }
   .compliance-metrics { gap: 4px; }
@@ -231,6 +235,16 @@ button.compliance-metric[aria-pressed="true"] { background: var(--bg); border-co
 .compliance-page-actions label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; }
 
 .compliance-control-identity { font-family: var(--mono); font-size: 10px; }
+@media (max-width: 560px) {
+  .compliance-comparison { table-layout: fixed; }
+  .compliance-comparison thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .compliance-comparison tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 10px; gap: 8px 4px; }
+  .compliance-comparison tbody tr + tr { border-top: 1px solid var(--line); }
+  .compliance-comparison tbody tr td { padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  .compliance-comparison tbody td:first-child { grid-column: 1 / -1; }
+  .compliance-comparison td:not(:first-child)::before { content: attr(data-label); display: block; margin-bottom: 4px; font-size: 10px; color: var(--muted); }
+  .compliance-comparison td .compliance-status-badge { max-width: 100%; white-space: normal; }
+}
 @media (max-width: 760px) {
   .compliance-page-actions { gap: 8px; }
   .compliance-controls th, .compliance-controls td { padding: 9px 8px; }
@@ -243,14 +257,47 @@ button.compliance-metric[aria-pressed="true"] { background: var(--bg); border-co
 [data-theme="light"] .compliance-view { --compliance-attention: #875a18; --compliance-error: #9b4038; --compliance-pass: #286545; }
 
 .compliance-chat-workflow > p { margin: 0; }
+[data-docker-result]:not(:empty) { display: block; margin-top: 6px; font-weight: 500; }
+button[data-docker-check] { display: block; margin-top: 8px; }
 .compliance-chat-workflow .compliance-chat-target { font-weight: 600; overflow-wrap: anywhere; margin-bottom: 4px; }
 .compliance-chat-summary p, .compliance-chat-summary ul { margin: 8px 0 0; }
 .compliance-chat-summary { overflow-wrap: anywhere; }
+.command-reply.assessment-guide { padding: 16px; border-radius: 10px; font: 14px/1.5 var(--sans); }
+.assessment-guide .command-reply-title { font-size: 15px; font-weight: 600; }
+.assessment-guide .compliance-chat-target { color: var(--text); }
+.assessment-guide .compliance-chat-actions { margin-top: 14px; }
+.compliance-chat-summary .assessment-choice {
+  width: 100%;
+  max-width: 100%;
+  margin-top: 10px;
+  padding: 8px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+}
 .compliance-chat-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .compliance-chat-actions:not(:empty) { margin-top: 8px; }
 .compliance-chat-actions label { display: grid; gap: 4px; }
 #compliance-role-option { grid-column: 1 / -1; }
-#compliance-role-option:empty { display: none; }
+#compliance-role-option:empty, #compliance-role-option:has(> [hidden]), #compliance-auto-choice:empty { display: none; }
+#compliance-auto-choice { align-self: center; }
+#compliance-auto-choice label { display: flex; gap: 8px; align-items: center; min-height: 38px; padding: 0 6px; cursor: pointer; font-size: 13px; font-weight: 500; }
+#compliance-auto-choice input { margin: 0; accent-color: var(--accent); }
+#compliance-auto-choice:has(:checked) { color: var(--accent); }
+.compliance-chat-counts { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; font: 500 13px/1.6 var(--sans); color: var(--text); }
+.compliance-chat-counts .needs-attention { color: var(--warning); }
+.compliance-chat-summary details { margin-top: 8px; }
+.compliance-chat-summary summary { cursor: pointer; color: var(--accent); font: 500 13px/1.6 var(--sans); }
+@media (max-width: 1050px) {
+  .compliance-launch:has(#compliance-auto-choice input) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "heading" "selection" "status" "actions"; }
+}
+@media (max-width: 560px) {
+  .compliance-main-actions:has(#compliance-auto-choice input) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr); }
+  #compliance-auto-choice { grid-row: 1; grid-column: 1 / -1; }
+  #compliance-auto-choice label { padding: 0; }
+}
 .compliance-role { padding: 12px 14px; margin-top: 10px; border: 1px solid var(--line); border-left: 3px solid var(--warning); border-radius: 6px; background: var(--bg); color: var(--text); font: 13px/1.5 var(--sans); overflow-wrap: anywhere; }
 .compliance-role p { margin: 5px 0; }
 .compliance-role .compliance-role-option { display: flex; align-items: start; gap: 8px; margin-top: 10px; font-weight: 500; cursor: pointer; }

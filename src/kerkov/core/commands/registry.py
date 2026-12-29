@@ -582,6 +582,24 @@ COMMAND_SPECS: List[CommandSpec] = [
         ),
     ),
     CommandSpec(
+        names=["/assess"],
+        intent=Intent.ASSESS,
+        help=HelpEntry(
+            category="Workflows",
+            summary="Start a guided compliance assessment or restart a saved one.",
+            syntax=["/assess", "/assess restart [run-id]"],
+            details=(
+                "Choose a recorded host, a profile and SSH settings. "
+                "Use /assess restart to pick a saved assessment in this engagement "
+                "or supply its ID (a unique prefix of at least 6 characters works). "
+                "A restart checks the original settings and asks for approvals "
+                "as usual. It never applies fixes. Requires an interactive terminal."
+            ),
+            examples=["/assess", "/assess restart", "/assess restart 3f9c2a"],
+            related=["/asset", "/workflow", "/resume"],
+        ),
+    ),
+    CommandSpec(
         names=["/workflow", "/workflows"],
         intent=Intent.WORKFLOW,
         help=HelpEntry(
@@ -595,6 +613,7 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "/workflow compliance assess|preview",
                 "/workflow compliance apply <run-id>",
                 "/workflow compliance reassess <run-id>",
+                "/workflow compliance restart [run-id]",
                 "/workflow ctf [start|stop]",
             ],
             details=(
@@ -605,7 +624,8 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "recorded SSH "
                 "access). `apply` re-issues a completed preview's exact plan, and "
                 "`reassess` repeats a run's assessment with its original "
-                "settings. Tool calls outside the plan are refused and the rest "
+                "settings. `restart` offers the /assess restart picker for saved "
+                "assessments when no ID is given. Tool calls outside the plan are refused and the rest "
                 "go through normal approvals; Esc or Ctrl-C stops a run. Runs "
                 "are saved in the engagement workspace and are shared with the "
                 "web console. A run ID may be shortened to any unique prefix of "

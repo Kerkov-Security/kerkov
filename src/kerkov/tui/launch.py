@@ -82,7 +82,11 @@ def run_tui(options: TuiLaunchOptions, console: Optional[Console] = None) -> int
     finally:
         # Quitting stops processes on the app's loop (`TuiHost.shutdown`); this
         # catches an exit that skipped it, including the delayed force-kill.
-        asyncio.run(get_process_supervisor().shutdown())
+        try:
+            asyncio.run(get_process_supervisor().shutdown())
+        finally:
+            # The sidebar can read the ledger until the app loop has ended.
+            host.close_knowledge_base()
     for notice in host.exit_notices():
         console.print(notice)
     console.print(Text(host.get_resume_command_message(), style="dim"), soft_wrap=True)

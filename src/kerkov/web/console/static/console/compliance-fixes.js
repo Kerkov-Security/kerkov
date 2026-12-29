@@ -69,24 +69,26 @@ class ComplianceFixLibrary {
     notice.append(this.host.node("strong", "", role.name + " · Whole role"),
       this.host.node("p", "compliance-caption", `${role.publisher} · ${role.version} · revision ${role.revision?.slice(0, 7) || "unknown"}`),
       this.host.node("p", "", "The full role can change settings beyond failed checks and interrupt access. Even a preview can make changes. Tool approvals still apply."));
+    if (role.note) notice.append(this.host.node("p", "compliance-caption", role.note));
     box.append(notice);
     return box;
   }
 
-  autoOption(box, label) {
+  autoOption(box, label, container = box) {
     const input = document.createElement("input");
     input.type = "checkbox";
     input.autocomplete = "off";
     input.setAttribute("aria-describedby", box.firstElementChild.id);
     const option = this.host.node("label", "compliance-role-option", label);
     option.prepend(input);
-    box.append(option);
+    container.append(option);
     return input;
   }
 
   syncScanOption() {
     const host = this.host;
     const slot = host.el("compliance-role-option");
+    const choice = host.el("compliance-auto-choice");
     const project = host.projects.ready;
     const role = host.baselineId === "remote" && host.hasSshAccess() &&
       (host.field("user").value.trim() === "root" || host.field("sudo").checked) && this.roleFor(project?.url);
@@ -95,13 +97,20 @@ class ComplianceFixLibrary {
     if (!role || !this.inventory.canWrite() || host.readiness.blockers.length || !host.host()) {
       this.scanOption = null;
       slot.replaceChildren();
+      choice.replaceChildren();
       return;
     }
     if (this.scanOption?.key === key) return;
     const box = this.roleNotice(role);
-    const input = this.autoOption(box, "If checks fail, prepare, preview and apply this whole role automatically, then verify.");
+    choice.replaceChildren();
+    const input = this.autoOption(box, "Automatic fixes", choice);
+    box.hidden = true;
     this.scanOption = { key, role, input };
-    input.addEventListener("change", () => host.setState());
+    input.addEventListener("change", () => {
+      box.hidden = !input.checked;
+      host.setState();
+      if (input.checked) box.scrollIntoView({ block: "nearest" });
+    });
     slot.replaceChildren(box);
   }
 
@@ -118,6 +127,11 @@ class ComplianceFixLibrary {
       this.inventory.canWrite() && !this.host.readiness.blockers.length && this.host.savedAssetMatches(record);
   }
 
+  roleSkipped(record) {
+    return !record.remediation && !record.remediation_attempted && !record.after &&
+      (record.status === "passed" || (record.status === "attention" && record.before?.counts?.failed === 0));
+  }
+
   finishRoleRun(run, completed) {
     const { request, record, autoRole, card } = run;
     const origin = this.rolePanels.get(request.community_fixes_of);
@@ -132,8 +146,10 @@ class ComplianceFixLibrary {
     } else if (origin && run.action === "preview") {
       const sameRole = matches && current.community_fixes_of === request.community_fixes_of &&
         current.community_fix_id === request.community_fix_id;
-      if (sameRole && record.status === "passed" && !record.remediation) {
-        origin.status.textContent = "The latest assessment passed. No role changes were needed.";
+      if (sameRole && this.roleSkipped(record)) {
+        origin.status.textContent = record.status === "passed"
+          ? "The latest assessment passed. No role changes were needed."
+          : "The role did not run. Review inconclusive checks in the latest assessment.";
         return;
       }
       if (!sameRole || !this.validRolePreview(record)) {
@@ -147,9 +163,14 @@ class ComplianceFixLibrary {
       origin.status.textContent = "Preview complete. See the preview card for the result.";
       if (current.community_fix_id !== autoRole?.id) return;
     } else return;
+    // The server admits a queued turn before the browser can submit the next step.
+    if (this.inventory.hasWaitingMessage()) {
+      card.status.textContent += " Automatic fixes stopped for your queued message. Review this result to continue manually.";
+      return;
+    }
     queueMicrotask(() => {
       if (!this.canContinue(card, record) || this.host.records.get(record.id) !== record) {
-        card.status.textContent = "Automatic continuation stopped. Review the saved result and host before continuing.";
+        card.status.textContent += " Automatic continuation stopped. Review the saved result and host before continuing.";
         return;
       }
       if (assessment) this.rolePanels.get(record.id)?.start(true);
@@ -217,6 +238,7 @@ class ComplianceFixLibrary {
     this.cancelContinuation();
     this.scanOption = null;
     this.host.el("compliance-role-option").replaceChildren();
+    this.host.el("compliance-auto-choice").replaceChildren();
     this.reviewedRoles.clear();
     this.rolePanels.clear();
     this.reviewCards.clear();
@@ -292,15 +314,17 @@ class ComplianceFixLibrary {
         ["user.message.complete", "user.message.rejected"].includes(type)) {
       clearTimeout(pending.timer);
       this.pending = null;
-      this.render();
       const reply = pending.reply;
       const error = payload.stopped ? "Preparation stopped."
         : type === "user.message.rejected" ? payload.detail || "Preparation was rejected."
         : reply?.detail || (pending.cancelled ? "Preparation stopped."
           : reply?.fix?.id !== pending.fixId ? "No verified role was returned." : "");
+      if (!error && Array.isArray(reply.available)) this.available = new Set(reply.available);
+      this.render();
       if (error) pending.showStatus(error + " Preview did not start.", true);
-      else {
-        if (Array.isArray(reply.available)) this.available = new Set(reply.available);
+      else if (this.inventory.hasWaitingMessage()) {
+        pending.showStatus("The role is ready. Preview did not start because a queued message is next. Continue manually when ready.", true);
+      } else {
         // The dashboard releases the completed submission after dispatching this event.
         queueMicrotask(() => pending.destination.startPreview(reply.fix));
       }

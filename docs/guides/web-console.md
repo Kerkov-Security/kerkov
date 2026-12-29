@@ -385,15 +385,15 @@ restart, or confirmation dialog is required.
 
 ## Sending messages during a run
 
-The composer stays available while Kerkov is working. Press **Enter** to queue a
-message. Queued messages are listed above the composer. The assistant reads them
-as soon as its current tool calls finish, in the same run. If the run ends first,
-they start the next one. Queuing a message leaves a pending approval open. The
-queue holds up to 20 messages.
+Press **Enter** once. Your message appears immediately in Conversation.
+If a reply or tool is running, the assistant reads your follow-up after the
+current step. If the run ends first, your message starts the next one.
+Sending leaves pending approvals open. Up to 20 messages can wait at a time.
+While a message is waiting you can use these controls.
 
 | Button | Action |
 | --- | --- |
-| **Send now** | Interrupt the reply or tool that is running, or withdraw a pending approval without running the call, so the message is read next. The line above the list names what stops. |
+| **Resume messages** | Continue in order when messages are on hold and the conversation is idle |
 | **Move to top** | Send this message first, without interrupting |
 | **Edit** | Move the message back to the composer, before any draft |
 | **Remove** | Drop the message |
@@ -401,14 +401,18 @@ queue holds up to 20 messages.
 - **Commands** wait for the run to end and then run one at a time. Messages
   queued after a command wait for it unless you move them to the top. `/help`
   opens immediately.
-- **Stop** puts the queue on hold until you send something. A failed run, or one
-  that reaches the iteration limit, does the same. While the queue is on hold and
+- **Stop** puts messages on hold until you resume them or send a new message.
+  A failed run or a run that reaches the iteration limit does the same.
+  While the queue is on hold and
   nothing is running, commands run immediately, so you can change a setting
   before you send the rest.
 - **Compliance runs** finish before queued messages are sent. A run that fails,
   is blocked or ends incomplete puts the queue on hold, as does a project
-  preparation or fix import that fails or is denied. **Send now** is unavailable
-  during a run.
+  preparation or fix import that fails or is denied. When **Automatic fixes**
+  is on, a queued message takes priority at the end of the current step.
+  The next step stays off until you review
+  the result and continue manually. Queueing a message does not stop work
+  already in progress. Use **Stop** to request an interruption.
 - **Changing engagements** drops what is still queued. The exception is what you
   queued behind `/clear`, which goes to the new conversation.
 
@@ -421,8 +425,10 @@ composer.
 
 In **Conversation**, the send arrow changes to a **Stop** square while a run
 can be cancelled. Select it to cancel the current model request, tool call, or
-pending approval. The button stays disabled during cleanup. If you type while
-Kerkov is working, the arrow returns beside **Stop** and queues your message.
+pending approval. The square stays disabled during cleanup. When you type a
+message, **Send** replaces **Stop** in the same spot. Send the message or
+clear the draft to bring **Stop** back. Sending lets the current step finish.
+If you type during cleanup, **Stopping…** stays visible below the composer.
 
 On other tabs, **Stop** appears in the workspace header or beside
 **Exit expanded console** in expanded view. It keeps keyboard focus when
@@ -442,9 +448,10 @@ are separate actions and do not offer Stop.
 
 ## Saved engagements
 
-Use the thumbs or **Correct** below a completed direct reply to save local
-feedback. **Review examples** lets you inspect each proposed question and
-answer, approve or discard it and export the approved pairs as JSONL.
+Use the thumbs to rate a completed reply or choose **Write correction**
+to suggest a replacement. Feedback stays local. **Review examples** lets you
+inspect each proposed question and answer, approve or discard it and export
+the approved pairs as JSONL.
 See [Review local training examples](engagements.md#review-local-training-examples)
 for eligibility, storage and removal.
 
@@ -673,6 +680,21 @@ profile screen is needed.
 
 ## Compliance
 
+In **Conversation**, type **run compliance** or `/assess`. Check the host,
+port and profile on the card, then choose **Start assessment**. **Review
+setup** opens the profile and connection settings. Sending a chat command
+clears any earlier **Automatic fixes** selection. If you turn that option
+on afterwards, review the choice in Compliance before starting. Asking for
+an assessment in chat never approves a tool or applies a fix.
+
+To repeat a scan, type **restart compliance** or `/assess restart`. Pick a
+saved assessment and choose **Restart assessment**. You can also use
+`/assess restart 3f9c2a` with a unique run ID prefix of at least six
+characters. Immediately after a failed assessment card, **try again** or
+**restart assessment** offers that specific run. After another reply those
+phrases go to the assistant as usual.
+Questions such as **Why did compliance fail?** stay in chat.
+
 **Compliance** is under **Workflows** in the sidebar. The welcome screen's
 **Compliance** card opens the same workspace, and host resource profiles
 have a **Make compliant** shortcut. Use the **Host** picker above setup and
@@ -686,6 +708,15 @@ Conversation. If the engagement has no host, enter its hostname or IP address
 there and Kerkov records it for you. SSH access lookup, scan approvals,
 progress and Stop stay in Conversation. When the assessment ends, choose
 **View assessment results** to open the saved report in Compliance.
+
+If a scan failed, stopped, or was blocked after the profile was saved, choose
+**Restart assessment** on the Conversation card or the saved result. This
+starts a new scan of the same host, SSH endpoint and saved profile under the
+usual approval rules. It leaves the earlier result intact and runs no fixes,
+even if you previously selected **Automatic fixes**. To change the connection
+or use a different profile, edit the setup and choose **Scan host** instead.
+If no profile was saved, start a new assessment from setup.
+
 The workspace lists each normalized
 IP/domain host once, preferring its asset record when both roles exist.
 The terminal runs the same workflow and reads the same saved runs through
@@ -739,11 +770,21 @@ tasks do not support it.
    the host before retrying.
 
 To run the sequence from an existing result, select **Automatically apply
-the whole role** and choose **Preview & apply whole role**. For a new,
-prepared community profile, opt in beside **Scan host**, then choose **Scan &
-fix automatically**. This choice applies to one run. The current approval
+the whole role** and choose **Preview & apply whole role**. Selecting a
+profile brings its assessment panel into view. For a prepared community
+profile, check the SSH username, host and port in that panel.
+Select **Automatic fixes** beside **Scan host**, read the
+whole-role warning and profile guidance, then choose **Scan & fix automatically**.
+This choice applies to one run and resets if you edit the SSH connection. The current approval
 mode still governs each tool call. Stopping, disconnecting or a failed
 preview cancels automatic continuation. Reopening a result never starts work.
+The console reassesses the host before preview and apply. If no checks fail
+but some are inconclusive, the role stays off. Review the latest evidence
+for skipped checks, errors or waivers.
+
+The active card shows elapsed time, including waits for approval. After
+verification, compare the failed checks before and after the change. Expand
+the task list for examples and open the result for complete evidence.
 
 For profiles without a paired role, **View fix guidance** shows failed checks,
 assessment errors and available publisher guidance in Conversation.
@@ -781,12 +822,12 @@ saved scans retain the checks from the revision they assessed.
 
 #### Choose a profile automatically
 
-Select **Auto assessment** and choose an **Assessment goal** if you need a
+Select **Recommend a profile** and choose an **Assessment goal** if you need a
 specific benchmark such as DISA STIG, CIS Linux, or PCI DSS. The default is
 general Linux hardening. **Find matching profile** uses the selected SSH endpoint and its
 recorded access to read the host's Linux release under the current approval
 mode. Conversation shows the detected platform and recommended profile.
-For eligible community profiles, **Auto-fix failed checks** lets you continue
+For eligible community profiles, **Automatic fixes** lets you continue
 in Conversation. If the profile is new, review the commit and dependencies
 before choosing **Download, scan & fix automatically**. Leave the option off
 for a recommendation only. Choose **Review recommended profile** to return to
@@ -813,11 +854,16 @@ is missing, request its installation separately in chat. See the
 [OpenSCAP workflow](../reference/tools/compliance.md#assess-with-openscap).
 
 After a saved assessment loads, setup collapses into a host/profile summary.
-Choose **Edit setup** to review or change it. The result shows evaluated, passed,
-failed and errored counts; OpenSCAP lists not-applicable and unselected rules
+Choose **Edit setup** to review or change it. **Close setup** brings back
+the saved result actions without starting a scan. Restarting the saved
+assessment uses its original settings. The result shows evaluated, passed,
+failed and errored counts. OpenSCAP lists not-applicable and unselected rules
 separately. Failed checks appear first with readable names and a single **Result**
 column for assessment-only runs. Select a check for its full ID and saved evidence.
 Preview/apply workflows retain their before/after comparison.
+If an assessment stops before it records any results, the empty checks table
+and filters stay hidden. Open **Run details** to review the recorded reason
+and readiness checks.
 Select the passed, failed, or error count to filter loaded checks by that outcome.
 **Clear check filters** restores the full list. Search, filter, or page through
 the verified evidence. **Outside profile** shows OpenSCAP rules the selected
@@ -851,6 +897,25 @@ For host-published SSH ports on a local Docker daemon, keep the asset as
 `127.0.0.1` / `localhost`: the scanner handles the Docker network boundary while
 retaining that address and port for host-key verification and recorded identity.
 This works with both native Linux Docker and Docker Desktop under WSL.
+
+If Docker blocks an assessment, the conversation card and the saved result
+show what to check on the controller. Start Docker Desktop or the local
+service as needed. In WSL, confirm integration for the distribution running
+Kerkov. Choose **Check Docker** to test the connection. It runs a read-only
+`docker info` check with a ten-second timeout. It leaves the host and settings
+alone. A successful check replaces the startup instructions with a ready
+message and highlights **Restart assessment**. If setup is open, close it
+to see the restart button. The next chat turn receives the latest recheck
+outcome without raw diagnostics or a change to the saved result. A new
+assessment or engagement clears the update. Choose **Restart assessment**
+to run the checks again with the saved profile and normal approvals.
+
+To revisit a specific assessment, open it in **Previous assessments** and
+choose **Ask about this result**. Kerkov adds an editable question to your
+conversation draft. It includes the run reference, host, profile, known failure
+cause and any new control counts available for that run. Raw logs and SSH
+file paths stay out of the question. Review it and press Enter when ready.
+Opening the draft makes no model call and runs no assessment.
 
 If an assessment cannot connect, choose **Review SSH settings** in the
 conversation to check the selected host's connection before starting a new run.
@@ -918,11 +983,21 @@ keys stay in their existing files; normal approvals still govern execution.
   Ansible log. If Ansible fails, the card marks the estimates as partial,
   shows up to three reported task names where available, and offers **View
   Ansible log**. Long log previews keep the beginning and the final recap.
+  For STIG roles that report manual warnings, **View Ansible log** is also
+  available on a successful run. In a saved result, select **View Ansible log**
+  beside a failure or warning to jump to the log and final recap. If the
+  connection drops, reopen the saved result and retry the log without
+  repeating Apply. The result shows the warning count separately from failed
+  checks. If the role defers a required reboot, plan the restart with the host
+  owner and use **Rescan saved profile** afterward.
 - **Open saved preview** reopens a preview in Conversation. Select **Apply fixes**
   on its conversation card. The workflow validates the same endpoint, settings
   and file hashes, assesses before applying the paired playbook, then verifies
   against the same profile snapshot. The remediation card shows tasks Ansible
   reported changing and the follow-up assessment outcome when available.
+  If both apply and verification fail, the saved result shows both errors in
+  order. A lost SSH connection after changes leaves the host state unknown.
+  Check access and reassess before trying further changes.
   If a community role stops before Ansible starts, **Review preview again**
   returns to the current preview for a manual decision. An interrupted or
   uncertain apply needs a fresh assessment before another attempt.
@@ -997,11 +1072,22 @@ or ID, and choose 25, 50, or 100 rows per page. After verification, checks
 missing from it appear as **Unassessed**. **Unresolved** includes failed, errored,
 skipped, waived, empty, and unassessed checks. Select **Outside profile** to see
 OpenSCAP rules the assessment did not select. If the evidence is unavailable,
-the table can show the bounded saved summary. **Download HTML report** and
-**Download JSON report** include every
-control from the saved evidence regardless of table filters. HTML reports are
-self-contained and printable. Assertion messages can contain sensitive target
-configuration; these local details and downloads are not sent to the model.
+the table can show the bounded saved summary.
+
+After Apply, **Review new failures** filters the table to checks that failed
+during verification and had a different result before Apply. Check the
+**Before** column to distinguish a previous pass from a skip, error, waiver or
+empty check. This comparison requires both complete evidence files. It excludes
+checks missing from either report and rules outside the selected profile.
+The comparison shows what changed without assuming a cause.
+
+**Download HTML report** and
+**Download JSON report** include every control from the saved evidence
+regardless of table filters. HTML reports are self-contained and printable.
+The download status appears beside the selected format. If a large transfer
+is interrupted, reopen the saved result and retry the download. There is no
+need to rescan the host. Assertion messages can contain sensitive target
+configuration. These local details and downloads stay out of model requests.
 See the [review and export limits](../reference/tools/compliance.md#web-workflow).
 
 **Baseline verified** requires a matching successful

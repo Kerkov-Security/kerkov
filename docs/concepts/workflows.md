@@ -69,6 +69,18 @@ engagement, like any the model loads itself.
 | Mode posture | `BASE_PROMPT` and the role overlay | System prompt, at engagement start |
 | Workflow objective | The definition's `overlay`, e.g. Compliance's "assess first, preview is never verification" or CTF's flag objective and lab scope | A transient prompt: for a run's turn (Compliance), or for every main turn while active (CTF) |
 | Per-run plan | Scan and remediation arguments, selected Ansible profile (`ComplianceRun.plan_message()`) | A `context_only` user message |
+| Outcome | Host, profile, action, status, known failure cause and any fresh control counts | A `context_only` message when the run finishes |
+
+You can ask “Why did that fail?” in the main conversation even if readiness
+stopped before the first model call or the console ran a pinned community
+plan directly. The outcome comes from the run record and costs no extra
+provider call. It stays in the engagement history across resume and grants
+no approvals. Known causes distinguish a controller readiness failure from
+a failed connection from the Cinc container. A failed remediation is reported
+separately even if follow-up verification also fails. Unknown errors stay unspecified.
+Raw diagnostics, SSH settings and file paths stay out of this message.
+If verification failed, the previous assessment's counts are never presented
+as current results.
 
 The split is static versus per-run. The overlay names no host, engagement ID or
 timestamp, so it stays byte-identical and, as a trailing system message after
@@ -99,9 +111,18 @@ The run is the turn's `ApprovalStrategy`. It refuses calls outside the plan, the
 delegates the rest to the front end's own approval path (`context.approval()`),
 so workflow gating narrows what may run without bypassing the operator's
 approval mode. Execution denial, changed plan files or asset identity, and a
-failed record write block the run.
+failed record write block the run. If a file or the asset changes while
+approval is pending, the saved result and follow-up context identify a plan
+change. They report an approval denial separately. Reading evidence after a
+block preserves the reason execution stopped.
 
 ## Front ends
+
+The shared command parser recognizes standalone requests such as
+`run compliance` and `restart compliance` as `/assess` shortcuts. They use
+the normal command queue. In the web console a `compliance.guide` reply
+identifies the command and inventory context. The browser opens a chooser.
+Only an operator's selection can submit a separate `compliance.run`.
 
 The web console builds a context from the browser session, emits
 `compliance.updated` from its observer, and wraps the panel's output in

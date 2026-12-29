@@ -175,6 +175,7 @@ class ControlQuery(BaseModel):
         "unresolved",
         "passed",
         "failed",
+        "new_failure",
         "error",
         "skipped",
         "waived",
@@ -195,6 +196,28 @@ def _control_priority(control: dict[str, Any]) -> float | None:
     if severity is not None:
         return {"info": 0, "low": 1, "medium": 2, "high": 3}.get(severity)
     return control.get("impact")
+
+
+def _new_failures(
+    record: dict[str, Any], controls: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    before, after = record.get("before") or {}, record.get("after") or {}
+    if (
+        record["request"]["action"] != "apply"
+        or not before.get("profile_sha256")
+        or before["profile_sha256"] != after.get("profile_sha256")
+        or not before.get("target")
+        or before["target"] != after.get("target")
+        or before.get("engine") != after.get("engine")
+    ):
+        return []
+    return [
+        control
+        for control in controls
+        if control["after"] == "failed"
+        and control["before"] not in {"failed", "unassessed"}
+        and control.get("before_xccdf_result") != "notselected"
+    ]
 
 
 def browse_controls(
@@ -230,6 +253,7 @@ def browse_controls(
         request["action"] == "assess" and request.get("assessment_of")
     )
     phase = "after" if use_after else "before"
+    new_failures = _new_failures(record, controls)
     priority = {
         status: index
         for index, status in enumerate(
@@ -261,11 +285,12 @@ def browse_controls(
             return "none"
         return "high" if impact >= 0.7 else "medium" if impact >= 0.4 else "low"
 
+    candidates = new_failures if query.outcome == "new_failure" else controls
     controls = [
         control
-        for control in controls
+        for control in candidates
         if (
-            query.outcome == "all"
+            query.outcome in {"all", "new_failure"}
             or (
                 query.outcome == "unresolved"
                 and latest(control) not in {"passed", "outside_profile"}
@@ -304,6 +329,7 @@ def browse_controls(
     return {
         "controls": controls[start : start + query.page_size],
         "total": total,
+        "new_failures": len(new_failures),
         "matched": matched,
         "notice": notice,
         "page": page,

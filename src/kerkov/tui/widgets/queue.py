@@ -1,4 +1,4 @@
-"""Messages waiting for the running turn, listed above the prompt."""
+"""Inline follow-ups and keyboard controls for messages awaiting delivery."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from kerkov.tui.status import StatusState
 
 if TYPE_CHECKING:
     from kerkov.tui.app import KerkovTui
+    from kerkov.tui.widgets.transcript import Transcript
 
 ALREADY_SENT = "That message was already sent."
 
@@ -86,8 +87,9 @@ class QueuePanel(Vertical):
     }
     """
 
-    def __init__(self, **kwargs: object) -> None:
+    def __init__(self, transcript: Transcript, **kwargs: object) -> None:
         super().__init__(**kwargs)  # type: ignore[arg-type]
+        self._transcript = transcript
         self._ids: list[str] = []
         self._drafting = False
 
@@ -147,7 +149,7 @@ class QueuePanel(Vertical):
             options.highlighted = self._ids.index(selected)
         elif entries:
             options.highlighted = min(position or 0, len(entries) - 1)
-        options.display = bool(entries)
+        self._show_messages(selecting=had_focus and bool(entries))
         self.set_class(queue is not None and queue.held, "held")
         self._show_head()
         if had_focus and not entries:
@@ -155,6 +157,7 @@ class QueuePanel(Vertical):
 
     def select_last(self) -> None:
         options = self.list
+        self._show_messages(selecting=True)
         options.highlighted = len(self._ids) - 1
         options.focus()
 
@@ -165,7 +168,23 @@ class QueuePanel(Vertical):
         self._show_head()
 
     def on_descendant_blur(self) -> None:
+        self._show_messages(selecting=False)
         self._show_head()
+
+    def _show_messages(self, *, selecting: bool) -> None:
+        self.list.display = selecting
+        queue = self._queue
+        text = Text()
+        if not selecting and queue is not None:
+            for entry in queue.entries:
+                if text:
+                    text.append("\n\n")
+                text.append(entry.text)
+                label = "On hold" if queue.held else "Waiting"
+                if entry.is_command:
+                    label += " · command"
+                text.append(f"  {label}", style="dim")
+        self._transcript.show_waiting(text)
 
     def _show_head(self, _status: object = None) -> None:
         queue = self._queue
@@ -174,8 +193,11 @@ class QueuePanel(Vertical):
         if queue is None or not visible:
             return
         status: StatusState = self._tui.status
-        # A visible prompt says itself what sending its draft does.
-        key = key_hint(self.app, "queue.send_now")
+        key = (
+            key_hint(self.app, "queue.send_now")
+            if queue.held or self._tui.store.pending_approval is not None
+            else ""
+        )
         self.query_one(".queue-head", Static).update(
             Text(
                 queue_head(
@@ -271,7 +293,7 @@ def queue_head(
     parts = []
     if count:
         parts.append(
-            f"{count} queued" + (", on hold until you send again" if held else "")
+            f"{count} waiting" + (", on hold until you send again" if held else "")
         )
     if selecting:
         parts += ["e edit", "t top"]
@@ -280,7 +302,7 @@ def queue_head(
         parts += ["x remove", "esc back"]
     else:
         if count and not draft:
-            parts.append("↑ select")
+            parts.append("↑ manage")
         if send_now and send_now_key:
             parts.append(f"{'draft: ' if draft else ''}{send_now_key} {send_now}")
     return " · ".join(parts)

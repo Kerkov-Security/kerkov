@@ -18,11 +18,16 @@ RowWidgetBuilder = Callable[[Row], Widget]
 
 
 def arrange_children(
-    parent: Widget, wanted: Sequence[Widget], mounted: Collection[Widget]
+    parent: Widget,
+    wanted: Sequence[Widget],
+    mounted: Collection[Widget],
+    *,
+    before: Optional[Widget] = None,
 ) -> None:
     """Mount and remove children until `wanted` is what is left, in order.
 
     `mounted` are the current ones, which must already be in the wanted order.
+    `before` is a child that is in neither and stays after them.
     """
     current = set(mounted)
     fresh: list[Widget] = []
@@ -33,7 +38,7 @@ def arrange_children(
             parent.mount_all(fresh, before=widget)
             fresh = []
     if fresh:
-        parent.mount_all(fresh)
+        parent.mount_all(fresh, before=before)
     stale = current.difference(wanted)
     if stale:
         parent.remove_children(stale)

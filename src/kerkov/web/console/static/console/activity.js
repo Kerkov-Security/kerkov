@@ -121,8 +121,10 @@ class ToolCallRow {
 }
 
 class ActivityFeed {
-  constructor(stream) {
+  constructor({ stream, append, last }) {
     this.stream = stream;
+    this.append = append;
+    this.last = last;
     this.calls = new WeakMap();
     this.reset();
   }
@@ -141,7 +143,7 @@ class ActivityFeed {
   start({ name, params, display }) {
     this.close("unknown");
     this.latest = this.track(new ToolCallRow({ name, display, params: safeJson(params) }));
-    this.stream.append(this.latest.element);
+    this.append(this.latest.element);
     this.trim();
   }
 
@@ -209,13 +211,13 @@ class ActivityFeed {
 
   addNotice(row, attention) {
     if (attention) {
-      this.stream.append(row);
+      this.append(row);
       return;
     }
-    let group = this.stream.lastElementChild;
+    let group = this.last();
     if (!this.isGroup(group, false)) {
       group = this.createGroup(false);
-      this.stream.append(group);
+      this.append(group);
     }
     this.eventsIn(group).append(row);
     this.summarize(group);

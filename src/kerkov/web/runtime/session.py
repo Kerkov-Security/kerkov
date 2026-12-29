@@ -110,6 +110,7 @@ from kerkov.web.runtime.approval import WebApprovalController, WebApprovalStrate
 from kerkov.web.runtime.browser import WebBrowser
 from kerkov.web.runtime.commands import command_catalog, unsupported_command_detail
 from kerkov.web.runtime.compliance import (
+    DockerRecheck,
     build_run,
     compliance_readiness,
     is_community_plan,
@@ -172,7 +173,7 @@ def web_command(message: str) -> str | None:
         return "continuation"
     if parsed.intent is Intent.DAYBREAK:
         return "daybreak"
-    if parsed.intent is Intent.WORKFLOW:
+    if parsed.intent in {Intent.WORKFLOW, Intent.ASSESS}:
         return "workflow"
     if parsed.intent is Intent.MCP:
         # A prompt becomes an ordinary, stoppable turn.
@@ -233,6 +234,7 @@ class WebKerkovSession:
         self.compaction_warning_shown = False
         self.workspace_path: Optional[Path] = None
         self.compliance_run: Optional[ComplianceRun] = None
+        self.docker_recheck: Optional[DockerRecheck] = None
         # Opened when the engagement starts — see `_start_engagement`.
         self.knowledge_base: Optional[EngagementKnowledgeBase] = None
         # Built alongside the knowledge base it wraps (see _open_knowledge_base).
@@ -712,6 +714,7 @@ class WebKerkovSession:
                     if notice:
                         event_bus.emit("log.warning", {"message": notice})
                     run = build_run(self, workflow_request, workflow_id)
+                    self.docker_recheck = None
                     self.compliance_run = run
                     run.publish()
                     await run.prepare(active_interrupt)
@@ -983,6 +986,7 @@ class WebKerkovSession:
         self.knowledge_base = None
         self.findings_ledger = None
         self.workspace_path = None
+        self.docker_recheck = None
         self.inventory.reset()
         self.scripts.reset()
         self.browser.reset()
@@ -1386,6 +1390,14 @@ class WebKerkovSession:
             set_current_workspace(self.workspace_path) if self.workspace_path else None
         )
         try:
+            if (
+                user_message is not None
+                and workflow_bus is None
+                and self.docker_recheck is not None
+                and (observation := self.docker_recheck.prompt())
+            ):
+                transient_prompts = (*transient_prompts, observation)
+                self.docker_recheck = None
             session = self.kernel.build_loop_session(
                 history=self.conversation_history,
                 tools=self.tools,

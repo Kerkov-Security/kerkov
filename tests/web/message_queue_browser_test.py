@@ -1,4 +1,4 @@
-"""The composer queues messages during a turn and lists them with actions."""
+"""Follow-ups appear immediately in chat and wait for the current step."""
 
 from __future__ import annotations
 
@@ -56,17 +56,21 @@ def test_a_message_sent_during_a_turn_is_queued(dashboard: Page) -> None:
     _start(page)
     composer = _composer(page)
     expect(composer).to_be_enabled()
-    expect(page.locator("#composer-hint")).to_contain_text("Enter to queue")
+    expect(page.locator("#composer-hint")).to_contain_text("Enter to send")
     composer.fill("also port 80")
-    expect(page.get_by_role("button", name="Queue message")).to_be_enabled()
+    expect(page.get_by_role("button", name="Send message")).to_be_enabled()
     composer.press("Enter")
     request = last_request(page, "user.message")
     assert request["message"] == "also port 80"
+    messages = page.locator("#message-stream .message.user .message-body")
+    expect(messages).to_have_text(["go", "also port 80"])
+    expect(page.locator("#message-queue-status")).to_have_text("Sending…")
     # Unanswered, so a second Enter cannot send it twice.
     composer.press("Enter")
     assert len(sent(page, "user.message")) == 2
     composer.press_sequentially(" and 443")
     emit(page, "queue.updated", _entries("also port 80"))
+    expect(messages).to_have_text(["go", "also port 80"])
     emit(
         page,
         "user.message.queued",
@@ -74,9 +78,13 @@ def test_a_message_sent_during_a_turn_is_queued(dashboard: Page) -> None:
     )
     expect(composer).to_have_value(" and 443")
     expect(page.locator("#send-button")).to_be_enabled()
-    expect(page.locator("#message-queue-status")).to_have_text("1 queued")
-    expect(page.locator(".message.user")).to_have_count(1)
-    expect(page.get_by_role("button", name="Stop main run")).to_be_enabled()
+    expect(messages).to_have_text(["go", "also port 80"])
+    expect(page.locator("#message-queue-effect")).to_contain_text(
+        "Waiting for this step"
+    )
+    expect(page.get_by_role("button", name="Send now")).to_have_count(0)
+    assert sent(page, "queue.action") == []
+    expect(page.get_by_role("button", name="Stop main run")).to_be_hidden()
 
 
 def test_delivery_shows_the_message_where_the_model_read_it(dashboard: Page) -> None:
@@ -86,7 +94,9 @@ def test_delivery_shows_the_message_where_the_model_read_it(dashboard: Page) -> 
     emit(page, "assistant.message", {"message": "Scanning."})
     emit(page, "queue.updated", _entries("two"))
     emit(page, "user.message.delivered", {"entry_id": "id-one", "message": "one"})
-    expect(page.locator(".message").last).to_have_text("Youone")
+    expect(page.locator("#message-stream .message-body")).to_have_text(
+        ["go", "Scanning.", "one", "two"]
+    )
     emit(page, "user.message.complete", {"message_id": message_id, "stopped": False})
     emit(page, "queue.updated", _entries())
     emit(
@@ -105,6 +115,23 @@ def test_delivery_shows_the_message_where_the_model_read_it(dashboard: Page) -> 
     assert last_request(page, "user.message.stop")["message_id"] == "id-two"
     emit(page, "user.message.complete", {"message_id": "id-two", "stopped": True})
     expect(page.locator("#engine-state")).not_to_have_text("Working")
+
+
+def test_waiting_message_stays_after_the_entire_tool_step(dashboard: Page) -> None:
+    page = dashboard
+    _start(page)
+    emit(page, "tool.start", {"name": "read", "params": {}})
+    emit(page, "queue.updated", _entries("next"))
+    emit(page, "tool.result", {"name": "read", "success": True, "output": ""})
+    expect(page.locator("#message-stream .activity-group")).to_have_count(1)
+    expect(page.locator(".activity-group + #message-queue")).to_have_count(1)
+    emit(page, "assistant.message", {"message": "Done."})
+    expect(
+        page.locator(".activity-group + .message.assistant + #message-queue")
+    ).to_have_count(1)
+    expect(page.locator("#message-stream .message-body")).to_have_text(
+        ["go", "Done.", "next"]
+    )
 
 
 def test_a_queued_command_answers_with_a_card(dashboard: Page) -> None:
@@ -137,7 +164,6 @@ def test_each_button_sends_its_action(dashboard: Page) -> None:
     expect(_action(page, "Move to top", "one")).to_have_count(0)
     expected = []
     for label, action in (
-        ("Send now", "send_now"),
         ("Move to top", "top"),
         ("Edit", "edit"),
         ("Remove", "remove"),
@@ -149,38 +175,39 @@ def test_each_button_sends_its_action(dashboard: Page) -> None:
     assert sent(page, "queue.action") == expected
 
 
-def test_send_now_names_what_it_interrupts(dashboard: Page) -> None:
+def test_waiting_explains_current_step_without_interrupting_it(dashboard: Page) -> None:
     page = dashboard
     effect = page.locator("#message-queue-effect")
     _start(page)
     emit(page, "queue.updated", _entries("one"))
-    expect(effect).to_have_text("Send now stops the reply.")
+    expect(effect).to_have_text("Waiting for this step to finish.")
     emit(page, "tool.start", {"name": "exec", "params": {}})
     emit(
         page,
         "approval.request",
         {"approval_id": "a1", "tool": "exec", "params": {}, "call": "exec()"},
     )
-    expect(effect).to_have_text("Send now withdraws exec.")
+    expect(effect).to_have_text("Waiting for your approval decision.")
+    assert not sent(page, "queue.action") and not sent(page, "approval.response")
     emit(page, "approval.resolved", {"approval_id": "a1", "decision": "approve_once"})
     emit(page, "status.start", {"label": "Running exec... "})
-    expect(effect).to_have_text("Send now stops exec.")
+    expect(effect).to_have_text("Waiting for exec to finish.")
     emit(page, "tool.result", {"name": "exec", "success": True, "output": ""})
-    expect(effect).to_have_text("Send now stops the reply.")
+    expect(effect).to_have_text("Waiting for this step to finish.")
 
     # A denied call has no result; the next request shows it is over.
     emit(page, "tool.start", {"name": "http", "params": {}})
-    expect(effect).to_have_text("Send now stops http.")
+    expect(effect).to_have_text("Waiting for http to finish.")
     emit(page, "status.start", {"label": "Thinking... "})
-    expect(effect).to_have_text("Send now stops the reply.")
+    expect(effect).to_have_text("Waiting for this step to finish.")
 
 
-def test_send_now_waits_for_a_command(dashboard: Page) -> None:
+def test_follow_up_waits_for_a_command(dashboard: Page) -> None:
     page = dashboard
     _start(page, "/skill install x", stoppable=False)
     emit(page, "queue.updated", _entries("one"))
     expect(page.locator("#message-queue-effect")).to_have_text(
-        "Send now waits for the command to end."
+        "Waiting for the command to finish."
     )
 
 
@@ -188,12 +215,15 @@ def test_a_held_queue_says_so_and_can_still_be_sent(dashboard: Page) -> None:
     page = dashboard
     message_id = _start(page)
     emit(page, "queue.updated", _entries("one", held=True))
+    resume = page.get_by_role("button", name="Resume messages")
+    expect(resume).to_be_hidden()
     emit(page, "user.message.complete", {"message_id": message_id, "stopped": True})
-    expect(page.locator("#message-queue-status")).to_have_text(
-        "1 queued, on hold until you send again"
-    )
+    expect(page.locator("#message-queue-status")).to_have_text("On hold")
     expect(page.locator("#message-queue-effect")).to_have_text("")
-    expect(_action(page, "Send now", "one")).to_be_enabled()
+    resume.click()
+    assert sent(page, "queue.action") == [
+        {"type": "queue.action", "action": "resume", "entry_id": "id-one"}
+    ]
     expect(page.get_by_role("button", name="Send message")).to_be_enabled()
 
 
@@ -206,7 +236,11 @@ def test_a_message_queued_behind_a_held_one_starts_with_that_one(
     _composer(page).press("Enter")
     message_id = last_request(page, "user.message")["message_id"]
     emit(page, "queue.updated", _entries("held", "continue"))
-    emit(page, "user.message.queued", {"message_id": message_id, "entry_id": "x"})
+    emit(
+        page,
+        "user.message.queued",
+        {"message_id": message_id, "entry_id": "id-continue"},
+    )
     emit(page, "queue.updated", _entries("continue"))
     emit(
         page,
@@ -219,7 +253,8 @@ def test_a_message_queued_behind_a_held_one_starts_with_that_one(
         },
     )
     expect(_composer(page)).to_have_value("")
-    expect(page.locator(".message.user")).to_have_text("Youheld")
+    expect(page.locator("#message-stream > .message.user")).to_have_text("Youheld")
+    expect(page.locator("#message-queue .message-body")).to_have_text("continue")
     expect(page.locator("#engine-state")).to_have_text("Working")
     emit(page, "user.message.complete", {"message_id": "id-held", "stopped": False})
     expect(page.locator("#engine-state")).not_to_have_text("Working")
@@ -243,6 +278,59 @@ def _send_unanswered(page: Page, message: str) -> str:
     request = last_request(page, "user.message")
     assert request["message"] == message
     return request["message_id"]
+
+
+def test_waiting_messages_keep_their_full_text_across_reordering(
+    dashboard: Page,
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": 330, "height": 580})
+    _start(page)
+    prefix = "x" * 245
+    one, two = (f"{prefix}\n<b>{name}</b>" for name in ("first", "second"))
+    bodies = page.locator("#message-stream .message.user .message-body")
+    entries = []
+    for entry_id, message in (("a", one), ("b", two)):
+        message_id = _send_unanswered(page, message)
+        entries.append({"id": entry_id, "preview": prefix[:180], "command": False})
+        emit(page, "queue.updated", {"entries": entries})
+        expect(bodies).to_have_text(["go", one, two][: len(entries) + 1])
+        emit(
+            page,
+            "user.message.queued",
+            {"message_id": message_id, "entry_id": entry_id},
+        )
+        expect(bodies).to_have_text(["go", one, two][: len(entries) + 1])
+        expect(page.locator("#message-queue-effect")).to_be_in_viewport(ratio=1)
+    expect(page.locator("#message-queue b")).to_have_count(0)
+    emit(page, "queue.updated", {"entries": entries[::-1]})
+    expect(bodies).to_have_text(["go", two, one])
+    emit(page, "queue.updated", {"entries": entries[:1]})
+    emit(page, "user.message.delivered", {"entry_id": "b", "message": two})
+    expect(page.locator("#message-queue .message-body")).to_have_text(one)
+    expect(page.locator("#message-stream > .message.user .message-body")).to_have_text(
+        ["go", two]
+    )
+    expect(bodies).to_have_count(3)
+
+
+def test_waiting_follows_the_first_entry_and_survives_a_clear(dashboard: Page) -> None:
+    page = dashboard
+    _start(page)
+    emit(page, "queue.updated", _entries("/clear", "after"))
+    expect(page.locator("#message-queue-effect")).to_have_text(
+        "Commands wait for this reply to finish."
+    )
+    emit(page, "queue.updated", _entries("after"))
+    expect(page.locator("#message-queue-effect")).to_contain_text(
+        "Waiting for this step"
+    )
+    emit(page, "session.cleared", {})
+    expect(page.locator("#message-stream .message.user .message-body")).to_have_text(
+        ["after"]
+    )
+    emit(page, "queue.updated", _entries())
+    expect(page.locator("#message-queue")).to_have_count(0)
 
 
 def test_a_late_acknowledgement_leaves_the_next_draft_alone(dashboard: Page) -> None:
@@ -280,6 +368,9 @@ def test_a_refused_message_returns_ahead_of_the_next_draft(
     if busy:
         _start(page)
     message_id = _send_unanswered(page, "refused")
+    expect(
+        page.locator("#message-stream .message.user", has_text="refused")
+    ).to_have_count(1)
     expect(_composer(page)).to_have_value("")
     _composer(page).press_sequentially(draft)
     emit(
@@ -288,14 +379,15 @@ def test_a_refused_message_returns_ahead_of_the_next_draft(
         {"message_id": message_id, "detail": "The queue is full."},
     )
     expect(_composer(page)).to_have_value(f"refused\n{draft}" if draft else "refused")
+    expect(
+        page.locator("#message-stream .message.user", has_text="refused")
+    ).to_have_count(0)
     _composer(page).press_sequentially("!")
     expect(_composer(page)).to_have_value(f"refused\n{draft}!" if draft else "refused!")
 
 
 @pytest.mark.parametrize("width", [320, 1280])
-def test_a_draft_brings_the_queue_arrow_back_beside_stop(
-    dashboard: Page, width: int
-) -> None:
+def test_a_draft_swaps_stop_for_send_in_place(dashboard: Page, width: int) -> None:
     page = dashboard
     page.set_viewport_size({"width": width, "height": 844})
     _start(page)
@@ -308,13 +400,15 @@ def test_a_draft_brings_the_queue_arrow_back_beside_stop(
     expect(send).to_be_hidden()
     _composer(page).fill("also port 80")
     expect(send).to_be_enabled()
-    expect(send).to_have_accessible_name("Queue message")
-    # Stop never moves, so a second click on the arrow cannot land on it.
+    expect(send).to_have_accessible_name("Send message")
+    expect(stop).to_be_hidden()
+    assert send.bounding_box() == place
+    _composer(page).clear()
+    expect(send).to_be_hidden()
     assert stop.bounding_box() == place
-    arrow = send.bounding_box()
-    assert arrow["x"] >= 0 and arrow["x"] + arrow["width"] <= place["x"]
 
-    send.click()
+    _composer(page).fill("also port 80")
+    send.dblclick()
     assert last_request(page, "user.message")["message"] == "also port 80"
     expect(_composer(page)).to_have_value("")
     expect(send).to_be_hidden()
@@ -344,12 +438,12 @@ def test_a_short_screen_keeps_the_approval_and_the_queue_reachable(
         },
     )
     tray = page.locator("#conversation-approval-host").bounding_box()
-    queue = page.locator("#message-queue").bounding_box()
+    stream = page.locator("#message-stream").bounding_box()
     composer = page.locator("#composer").bounding_box()
     assert tray["height"] >= 100
-    assert tray["y"] + tray["height"] <= queue["y"] + 1
-    assert queue["y"] + queue["height"] <= composer["y"] + 1
-    # Entries scroll inside the space that is left.
+    assert stream["y"] + stream["height"] <= tray["y"] + 1
+    assert tray["y"] + tray["height"] <= composer["y"] + 1
+    # Waiting messages scroll with the conversation above the approval.
     last = _action(page, "Remove", "m4")
     last.scroll_into_view_if_needed()
     last.click(trial=True)
@@ -448,7 +542,9 @@ def test_long_and_hostile_entries_stay_inert_and_fit(
     _start(page)
     hostile = '<img src=x onerror="window.queueInjected=true">' + "long " * 50
     emit(page, "queue.updated", _entries(hostile, *[f"m{n}" for n in range(8)]))
-    expect(page.locator(".message-queue-text").first).to_contain_text("<img src=x")
+    expect(page.locator("#message-queue .message-body").first).to_contain_text(
+        "<img src=x"
+    )
     assert page.evaluate("window.queueInjected === undefined")
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     assert page.evaluate(

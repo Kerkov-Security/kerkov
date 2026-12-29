@@ -239,9 +239,14 @@ session-wide teardown behavior.
 
 A `user.message` that arrives during a turn joins the session's `MessageQueue`
 and is acknowledged with `user.message.queued`. `queue.updated` carries the
-whole list after each change, with previews instead of full text. `queue.action`
-names an entry and `top`, `send_now`, `edit` or `remove`. `edit` returns the full
-text in `queue.edited`. An action on an entry that has left the queue gets
+whole list after each change, with previews instead of full text. The console
+shows an inline copy immediately, matching the submission ID to the entry ID
+on acknowledgement. Only delivery adds a message to saved history.
+`queue.action` names an entry and `top`, `resume`, `edit` or `remove`.
+`resume` releases a held queue only while idle and if the first ID still
+matches. The server still understands `send_now` for older clients.
+`edit` returns the full text in `queue.edited`. An action on an entry that
+has left the queue gets
 `queue.rejected` and changes nothing. The engine reports a message it reads
 mid-turn as `user.message.delivered`. See
 [Queued messages](conversation-loop.md#queued-messages) for the delivery rules.

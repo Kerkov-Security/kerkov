@@ -4,6 +4,7 @@ import asyncio
 import unittest
 from unittest.mock import patch
 
+from rich.text import Text
 from textual.pilot import Pilot
 from textual.widget import Widget
 
@@ -317,6 +318,29 @@ class GroupKeysTest(unittest.TestCase):
             await _settle_scroll(transcript, pilot)
             self.assertFalse(group.expanded)
             self.assertEqual(group.region.height, 1)
+
+        _run(_TranscriptApp(store), body)
+
+    def test_a_waiting_message_stays_below_calls_as_they_fold(self):
+        store = TranscriptStore()
+        turn = _Turn(store)
+
+        async def body(app: _TranscriptApp, pilot: Pilot[None]) -> None:
+            transcript = app.query_one(Transcript)
+            transcript.show_waiting(Text("and port 80"))
+            waiting = transcript.children[-1]
+            turn.sink.start_turn()
+            for _ in range(5):
+                turn.call()
+            await pilot.pause()
+            self.assertIs(transcript.children[-1], waiting)
+            turn.sink.assistant_text("Done.")
+            turn.sink.end_turn()
+            await pilot.pause()
+            (group,) = _groups(transcript)
+            self.assertEqual(len(group.rows), 5)
+            self.assertIs(transcript.children[0], group)
+            self.assertIs(transcript.children[-1], waiting)
 
         _run(_TranscriptApp(store), body)
 

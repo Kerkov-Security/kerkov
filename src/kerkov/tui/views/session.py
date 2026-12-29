@@ -66,11 +66,12 @@ class SessionView(Horizontal):
     def compose(self) -> ComposeResult:
         with Vertical(id="session-main"):
             with Vertical(id="transcript-pane"):
-                yield Transcript(self._store, id="transcript")
+                transcript = Transcript(self._store, id="transcript")
+                yield transcript
                 yield JumpToLatest("Jump to latest ↓", markup=False)
             yield ActivityDrawer()
             yield Slot(PROMPT_ABOVE)
-            yield QueuePanel()
+            yield QueuePanel(transcript)
             yield ApprovalPrompt(self._store)
             yield PromptBox(id="session-prompt")
             yield Slot(PROMPT_STATUS)

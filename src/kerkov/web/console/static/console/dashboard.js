@@ -44,6 +44,8 @@ const commandSuggestions = new CommandSuggestions({
 const queuePanel = new QueuePanel({
   send: sendSocketEvent,
   input,
+  stream,
+  bubble: (text) => messageArticle("user", "You", text),
   edit: (message) => {
     prependDraft(message);
     input.focus();
@@ -77,16 +79,16 @@ let pendingSubmission = null;
 // Sent while a turn runs. The server queues it, or accepts it if that turn ends
 // first, so it waits here for its answer.
 let unansweredSubmission = null;
-// The tool call the running turn is on, which send now would stop.
 let activeTool = null;
 let assistantStream = null;
 let replyWaitTimer = null;
 let followingLatest = true;
-const activityFeed = new ActivityFeed(stream);
+const activityFeed = new ActivityFeed({ stream, append: appendTranscriptItem, last: lastTranscriptItem });
 let deferredHistory = null;
 const inventoryPanel = new InventoryPanel({
   send: sendSocketEvent,
   requestId: createMessageId,
+  hasWaitingMessage: () => Boolean(unansweredSubmission || (!queuePanel.held && queuePanel.entries.length)),
   startWorkflow: (message, workflowRequest = null, projectRequest = null, conversationWorkflow = false) =>
     submitUserMessage(message, { showInConversation: false, preserveDraft: true, workflow: true, workflowRequest, projectRequest, conversationWorkflow }) ? pendingSubmission.id : null,
   appendComplianceCard: (title, body) => {
@@ -95,9 +97,9 @@ const inventoryPanel = new InventoryPanel({
       article,
       moveToLatest: () => {
         if (article.parentElement !== stream) return;
-        if (article !== stream.lastElementChild) {
+        if (article !== lastTranscriptItem()) {
           const focused = document.activeElement === article;
-          stream.append(article);
+          appendTranscriptItem(article);
           if (focused) article.focus({ preventScroll: true });
         }
         if (followingLatest && inventoryPanel.view === "conversation") scrollToLatest();
@@ -127,6 +129,11 @@ const inventoryPanel = new InventoryPanel({
     networkMap.setState({ connected: socketIsOpen() && sessionReady, canWrite: inventoryPanel.canWrite() });
   },
   onStatus: (detail) => networkMap.setStatus(detail),
+  draftAssessmentQuestion: (question) => {
+    if (input.value.trimStart().startsWith("/")) return "Finish or clear the slash command in Conversation first.";
+    if (!appendConversationDraft(question)) return "Shorten the conversation draft before adding this assessment.";
+    return "";
+  },
   useInConversation: (entry, instruction) => {
     const resource = entry.entry;
     const role = entry.section === "assets" ? "asset" : "target";
@@ -296,7 +303,7 @@ function renderSavedHistory(payload, prepend = false) {
     stream.prepend(fragment);
     activityFeed.join(last, next);
   } else {
-    stream.append(fragment);
+    appendTranscriptItem(fragment);
   }
   if (payload.before !== null && payload.before !== undefined) {
     const earlier = document.createElement('button');
@@ -344,9 +351,20 @@ function dismissWelcome() {
 function resetTranscript() {
   stream.replaceChildren();
   activityFeed.reset();
+  queuePanel.attach();
   deferredHistory = null;
   heldActivity = [];
   syncWelcomeNotices();
+}
+
+// Keep waiting messages after the live transcript in both reading and visual order.
+function lastTranscriptItem() {
+  const last = stream.lastElementChild;
+  return last === queuePanel.root ? last.previousElementSibling : last;
+}
+
+function appendTranscriptItem(item) {
+  stream.insertBefore(item, queuePanel.root.parentNode === stream ? queuePanel.root : null);
 }
 
 function syncWelcomeNotices() {
@@ -363,9 +381,7 @@ welcomeNotices?.addEventListener("click", () => {
   for (const group of stream.querySelectorAll(":scope > .activity-group")) group.open = true;
 });
 
-function appendMessage(kind, label, text, html) {
-  dismissWelcome();
-  activityFeed.foldFinished();
+function messageArticle(kind, label, text, html) {
   const article = document.createElement("article");
   article.className = `message ${kind}`;
 
@@ -376,7 +392,14 @@ function appendMessage(kind, label, text, html) {
     article.append(heading);
   }
   article.append(messageBody(text, html));
-  stream.append(article);
+  return article;
+}
+
+function appendMessage(kind, label, text, html) {
+  dismissWelcome();
+  activityFeed.foldFinished();
+  const article = messageArticle(kind, label, text, html);
+  appendTranscriptItem(article);
   return article;
 }
 
@@ -415,7 +438,7 @@ function appendCommandReply(title, { body = "", meta = "", failed = false } = {}
     content.classList.add("command-reply-body");
     card.append(content);
   }
-  stream.append(card);
+  appendTranscriptItem(card);
   scrollToLatest();
   return card;
 }
@@ -843,19 +866,16 @@ function syncControls() {
   const canInteract = canCompose && !busy;
   input.disabled = !canCompose;
   sendButton.disabled = !canCompose || awaitingAnswer();
-  const sendLabel = busy ? "Queue message" : "Send message";
-  sendButton.title = sendLabel;
-  sendButton.setAttribute("aria-label", sendLabel);
-  document.querySelector("#composer-send-verb").textContent = busy ? "queue" : "send";
-  const canStop = connected && busy && pendingSubmission?.canStop === true;
+  sendButton.title = busy ? "Send after the current step" : "Send message";
+  const canStop = canStopMainRun();
   const stopping = Boolean(pendingSubmission && pendingSubmission.stopping);
   if (stopping) hideReplyWait();
-  stopButton.hidden = !canStop;
-  syncSendButton();
+  syncComposerAction();
   stopButton.disabled = !canStop || stopping;
   stopButton.querySelector("span").textContent = stopping ? "Stopping…" : "Stop";
   stopButton.title = stopping ? "Stopping main run" : "Stop main run";
   stopButton.setAttribute("aria-label", stopButton.title);
+  document.querySelector("#composer-stopping").hidden = !stopping;
   const workflowStop = document.querySelector("#compliance-stop");
   workflowStop.hidden = !canStop || !workflowUsesCompliancePanel();
   workflowStop.disabled = !canStop || stopping;
@@ -1000,10 +1020,10 @@ function positionStopButton() {
   const neighbor = inComposer ? sendButton.nextElementSibling : toolbarAnchor.previousElementSibling;
   if (neighbor === stopButton) return;
   const focused = document.activeElement === stopButton;
-  // Last in the composer, so queueing a draft never moves Stop under the pointer.
   if (inComposer) sendButton.after(stopButton);
   else toolbarAnchor.before(stopButton);
-  if (focused) stopButton.focus();
+  syncComposerAction();
+  if (focused) (stopButton.hidden ? input : stopButton).focus();
 }
 
 function setConsoleExpanded(expanded) {
@@ -1035,14 +1055,19 @@ function restoreSubmissionFocus(target) {
   });
 }
 
-// Stop takes the arrow's place during a run, until there is a draft to queue.
-function syncSendButton() {
-  sendButton.hidden = !stopButton.hidden && !input.value.trim();
+function canStopMainRun() {
+  return socketIsOpen() && sessionReady && busy && pendingSubmission?.canStop === true;
+}
+
+function syncComposerAction() {
+  const inComposer = composer.contains(stopButton);
+  stopButton.hidden = !canStopMainRun() || (inComposer && !!input.value.trim());
+  sendButton.hidden = inComposer && !stopButton.hidden;
 }
 
 function draftChanged() {
   resizeInput();
-  syncSendButton();
+  syncComposerAction();
 }
 
 // Whether the server has yet to say what it did with the last submission.
@@ -1053,17 +1078,20 @@ function awaitingAnswer() {
 function syncQueuePanel() {
   queuePanel.setState({
     connected: socketIsOpen() && sessionReady,
-    canSendNow: !pendingSubmission?.workflow,
-    effect: sendNowEffect(),
+    busy,
+    effect: waitingEffect(),
   });
 }
 
-function sendNowEffect() {
+function waitingEffect() {
   if (!busy || pendingSubmission?.stopping) return "";
-  if (pendingSubmission?.workflow) return "Sent when the compliance run ends.";
-  if (pendingSubmission?.typedCommand) return "Send now waits for the command to end.";
-  if (!activeTool) return "Send now stops the reply.";
-  return `Send now ${approvalList.querySelector("[data-approval-id]") ? "withdraws" : "stops"} ${activeTool}.`;
+  if (pendingSubmission?.workflow) return inventoryPanel.compliance.hasContinuation()
+    ? "Your message goes next. Continue compliance manually after this step."
+    : "Waiting for the compliance run to finish.";
+  if (pendingSubmission?.typedCommand) return "Waiting for the command to finish.";
+  if (approvalList.querySelector("[data-approval-id]")) return "Waiting for your approval decision.";
+  if (queuePanel.entries[0]?.command) return "Commands wait for this reply to finish.";
+  return activeTool ? `Waiting for ${activeTool} to finish.` : "Waiting for this step to finish.";
 }
 
 function setActiveTool(name) {
@@ -1165,6 +1193,20 @@ function submitUserMessage(message, {
     return true;
   }
 
+  // Only the immediately preceding failed assessment can give a bare retry meaning.
+  if (canQueue && !busy && !queuePanel.entries.length && /^(?:try again|retry|restart (?:the )?assessment)[.!?]?$/i.test(normalized)) {
+    const previous = stream.querySelectorAll(":scope > .message, :scope > .command-reply");
+    const retry = previous[previous.length - 1]?.dataset.retryAssessment;
+    if (retry) {
+      commandSuggestions.close();
+      input.value = "";
+      draftChanged();
+      appendMessage("user", "You", normalized);
+      inventoryPanel.compliance.guide.show("restart", retry);
+      return true;
+    }
+  }
+
   const messageId = createMessageId();
   const submission = {
     id: messageId,
@@ -1202,6 +1244,11 @@ function submitUserMessage(message, {
     return false;
   }
   takeDraft(submission);
+  if (showInConversation) {
+    dismissWelcome();
+    queuePanel.submitted(submission);
+    scrollToLatest();
+  }
   return true;
 }
 
@@ -1233,6 +1280,12 @@ function handleSocketEvent(data) {
     if (payload.event_type === "tool.result") inventoryPanel.refresh();
     if (payload.event_type === "token.usage") showTokenUsage(payload.payload);
     if (payload.event_type === "token.cache_miss") showCacheReadDrop(payload.payload || {});
+    return;
+  }
+  if (data.type === "compliance.guide") {
+    if (answersTypedCommand(payload)) {
+      inventoryPanel.compliance.guide.show(payload.action, payload.run_prefix, payload.context_id);
+    }
     return;
   }
   inventoryPanel.compliance.handleEvent(data.type, payload);
@@ -1365,6 +1418,7 @@ function handleSocketEvent(data) {
 
   if (data.type === "user.message.accepted") {
     if (pendingSubmission && pendingSubmission.id === payload.message_id) {
+      queuePanel.answered(payload.message_id);
       pendingSubmission.answered = true;
       pendingSubmission.canStop = payload.stoppable === true;
       // Every unstoppable message is a local command; `/browser local` is one that
@@ -1380,12 +1434,18 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "user.message.queued") {
+    const follow = isFollowingLatest();
+    queuePanel.answered(payload.message_id, payload.entry_id);
     finishSubmission(payload.message_id);
+    if (follow) scrollToLatest();
     return;
   }
 
   if (data.type.startsWith("queue.") && data.type !== "queue.turn") {
+    const follow = isFollowingLatest();
     queuePanel.handleEvent(data.type, payload);
+    if (data.type === "queue.updated") syncQueuePanel();
+    if (follow) scrollToLatest();
     return;
   }
 
@@ -1418,6 +1478,7 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "user.message.rejected") {
+    queuePanel.answered(payload.message_id);
     const rejected = unansweredSubmission?.id === payload.message_id ? unansweredSubmission : pendingSubmission;
     if (!workflowUsesCompliancePanel(rejected)) appendActivity("Message rejected", true, payload.detail || "Unknown message error");
     if (rejected?.id === payload.message_id) restoreDraft(rejected);
@@ -1426,6 +1487,7 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "user.message.complete") {
+    queuePanel.answered(payload.message_id);
     const workflow = pendingSubmission?.workflow;
     const stopped = pendingSubmission && pendingSubmission.id === payload.message_id && payload.stopped;
     if (finishSubmission(payload.message_id)) {
@@ -1700,6 +1762,14 @@ composer.addEventListener("submit", (event) => {
   submitUserMessage(input.value, { canQueue: true });
 });
 
+// The second click of a double-click on Send can land on the newly visible Stop.
+// Guard it before either the workflow or the main turn handles cancellation.
+stopButton.addEventListener("click", (event) => {
+  if (event.detail > 1 && composer.contains(stopButton)) {
+    event.stopImmediatePropagation();
+    input.focus({ preventScroll: true });
+  }
+}, { capture: true });
 stopButton.addEventListener("click", stopSubmission);
 document.querySelector("#compliance-stop").addEventListener("click", stopSubmission);
 

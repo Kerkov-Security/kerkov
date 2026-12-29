@@ -58,8 +58,12 @@ def test_stop_replaces_send_in_place_until_the_turn_finishes(
     assert send.bounding_box() == position
 
 
-def test_stop_waits_for_cleanup_then_allows_another_message(dashboard: Page) -> None:
+@pytest.mark.parametrize("width", [320, 1280])
+def test_stop_waits_for_cleanup_then_allows_another_message(
+    dashboard: Page, width: int
+) -> None:
     page = dashboard
+    page.set_viewport_size({"width": width, "height": 844})
     stop = page.get_by_role("button", name="Stop main run", exact=True)
     expect(stop).to_be_hidden()
     message_id = submit(page)
@@ -74,6 +78,8 @@ def test_stop_waits_for_cleanup_then_allows_another_message(dashboard: Page) -> 
     ]
     expect(page.locator("#stop-button")).to_have_text("Stopping…")
     expect(page.locator("#stop-button")).to_be_disabled()
+    expect(page.locator("#stop-button span")).to_be_hidden()
+    expect(page.locator("#composer-stopping")).to_be_visible()
     expect(page.locator("#send-button")).to_be_hidden()
     expect(page.locator("#message-input")).to_be_enabled()
     emit(page, "user.message.stopping", {"message_id": message_id})
@@ -83,8 +89,13 @@ def test_stop_waits_for_cleanup_then_allows_another_message(dashboard: Page) -> 
     expect(page.locator("#engine-state")).to_have_text("Stopping…")
     page.locator("#stop-button").evaluate("button => button.click()")
     assert len(requests(page, "user.message.stop")) == 1
-    page.locator("#message-input").evaluate("field => field.value = 'Keep this draft'")
+    page.locator("#message-input").fill("Keep this draft")
+    expect(page.locator("#stop-button")).to_be_hidden()
+    expect(page.locator("#send-button")).to_be_visible()
+    expect(page.locator("#composer-stopping")).to_be_visible()
+    expect(page.locator("#composer-stopping")).to_be_in_viewport()
     emit(page, "user.message.complete", {"message_id": message_id, "stopped": True})
+    expect(page.locator("#composer-stopping")).to_be_hidden()
     expect(page.locator("#stop-button")).to_be_hidden()
     expect(page.locator("#send-button")).to_be_visible()
     expect(page.locator("#message-input")).to_be_enabled()
@@ -106,11 +117,15 @@ def test_a_turn_started_by_an_agent_report_can_be_stopped(dashboard: Page) -> No
     expect(composer).to_be_enabled()
     expect(page.locator("#message-stream")).to_contain_text("recon-web")
     expect(page.locator(".message.user")).to_have_count(0)
+    expect(page.locator("#stop-button")).to_be_hidden()
+    expect(page.locator("#send-button")).to_be_visible()
+    page.locator("#inventory-tab").click()
     page.get_by_role("button", name="Stop main run", exact=True).click()
     assert requests(page, "user.message.stop") == [
         {"type": "user.message.stop", "message_id": "server-1"}
     ]
     emit(page, "user.message.complete", {"message_id": "server-1", "stopped": True})
+    page.locator("#conversation-tab").click()
     expect(composer).to_be_enabled()
     expect(composer).to_have_value("Half-written")
 
@@ -153,6 +168,9 @@ def test_a_message_accepted_after_an_agent_turn_is_shown_and_stoppable(
     emit(page, "user.message.accepted", {"message_id": message_id, "stoppable": True})
     expect(page.locator(".message.user")).to_have_text("YouCheck the login form")
     expect(composer).to_have_value("And the signup form")
+    expect(stop).to_be_hidden()
+    expect(page.locator("#send-button")).to_be_enabled()
+    composer.clear()
     stop.click()
     assert requests(page, "user.message.stop") == [
         {"type": "user.message.stop", "message_id": message_id}
@@ -269,10 +287,8 @@ def test_failed_stop_send_recovers_and_disconnect_preserves_content(
     page = dashboard
     message_id = submit(page)
     emit(page, "assistant.message", {"message": "Found the authentication module."})
-    # Inventory can add a next-message draft while a main turn is still active.
-    page.locator("#message-input").evaluate(
-        "field => field.value = 'Follow up on cookies'"
-    )
+    page.locator("#message-input").fill("Follow up on cookies")
+    page.locator("#inventory-tab").click()
     page.evaluate(
         "() => { window.testSocket.send = () => { throw new Error('Connection lost'); }; }"
     )
@@ -286,6 +302,7 @@ def test_failed_stop_send_recovers_and_disconnect_preserves_content(
     stop.click()
     expect(page.locator("#stop-button")).to_have_text("Stopping…")
     page.evaluate("window.testSocket.close()")
+    page.locator("#conversation-tab").click()
     expect(page.locator("#stop-button")).to_be_hidden()
     expect(page.locator("#message-input")).to_be_disabled()
     expect(page.locator("#message-input")).to_have_value("Follow up on cookies")

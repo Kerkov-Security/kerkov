@@ -371,7 +371,7 @@ class AnsibleTool(BaseTool):
             metadata.update(host_count=summary["host_count"], totals=totals)
             task_details = {
                 key: summary.pop(key)
-                for key in ("changed_tasks", "changed_tasks_truncated")
+                for key in ("changed_tasks", "changed_tasks_truncated", "role_warnings")
                 if key in summary
             }
             metadata["status"] = "completed" if success else "failed"

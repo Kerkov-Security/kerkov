@@ -453,6 +453,10 @@ def test_assessment_never_requests_remediation(dashboard: Page, baseline):
     expect(page.locator("#message-input")).to_have_value("My unfinished draft")
     expect(page.locator(".compliance-request-details")).to_have_count(0)
     expect(page.locator("#conversation-view")).to_be_visible()
+    expect(page.locator("#send-button")).to_be_visible()
+    expect(page.locator("#stop-button")).to_be_hidden()
+    page.locator("#message-input").clear()
+    expect(page.locator("#send-button")).to_be_hidden()
     page.get_by_role("button", name="Stop main run").click()
     assert (
         last_request(page, "user.message.stop")["message_id"] == request["message_id"]
@@ -572,7 +576,7 @@ def test_preview_requests_check_mode_and_retains_connection_on_baseline_switch(
     emit(page, "user.message.complete", {"message_id": applied["message_id"]})
     expect(remediation).to_contain_text("Install managed SSH drop-in")
     expect(remediation).to_contain_text(
-        "Follow-up assessment found 5 passed, 0 failed, and 0 errored checks."
+        "Follow-up assessment found 5 passed, 0 failed, and 0 errors."
     )
     remediation.get_by_role("button", name="View remediation results").click()
     expect(page.locator("#compliance-result-title")).to_have_text("Baseline verified")
@@ -1402,6 +1406,73 @@ def test_fix_actions_follow_failed_scan_and_selected_profile(dashboard: Page):
     assert sent(page, "compliance.run") == []
 
 
+@pytest.mark.parametrize("width", [360, 1280])
+def test_discuss_the_selected_assessment_preserves_a_draft_without_sending(
+    dashboard: Page, width: int
+) -> None:
+    from kerkov.web.runtime.compliance import _console_result
+
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 780})
+    composer = page.locator("#message-input")
+    composer.fill("I saw this yesterday.")
+    open_compliance(page, configure=True)
+    connect(page)
+    record = saved_preview(page)
+    record["request"].update(action="assess", remediation=None)
+    record.update(
+        status="failed",
+        label="RHEL 9 STIG",
+        detail="Docker is installed, but its daemon is not running or is unreachable. Private log.",
+    )
+    recent = _console_result({**record, "id": "b" * 32, "label": "Other profile"})
+    selected = _console_result(record)
+    emit_socket(
+        page,
+        "compliance.snapshot",
+        {"context_id": "context-1", "runs": [recent, selected]},
+    )
+    page.locator("#compliance-history-details > summary").click()
+    page.locator("#compliance-history button").filter(has_text="RHEL 9 STIG").click()
+    button = page.get_by_role("button", name="Ask about this result")
+    expect(button).to_be_enabled()
+    button.click()
+    expect(composer).to_be_focused()
+    draft = composer.input_value()
+    assert draft == "I saw this yesterday.\n\n" + selected["assessment_question"]
+    assert "aaaaaaaaaaaa" in draft and "bbbbbbbbbbbb" not in draft
+    assert "example.com:2222" in draft and "Docker daemon" in draft
+    assert "/keys/" not in draft and "Private log" not in draft
+    assert not sent(page, "user.message") and not sent(page, "compliance.run")
+    composer.press("Enter")
+    assert len(sent(page, "user.message")) == 1
+    assert not sent(page, "compliance.run")
+
+
+@pytest.mark.parametrize("command", [True, False])
+def test_ask_about_result_leaves_an_incompatible_draft_intact(
+    dashboard: Page, command: bool
+) -> None:
+    page = dashboard
+    composer = page.locator("#message-input")
+    text = "/assess" if command else "existing draft"
+    composer.fill(text)
+    if not command:
+        composer.evaluate("node => node.maxLength = 16")
+    open_compliance(page, configure=True)
+    connect(page)
+    record = show_failed_assessment(page)
+    record["assessment_question"] = "Explain this saved assessment."
+    emit_socket(page, "compliance.updated", {"context_id": "context-1", "run": record})
+    page.get_by_role("button", name="Ask about this result").click()
+    expect(page.locator("#compliance-status")).to_contain_text(
+        "slash command" if command else "Shorten"
+    )
+    expect(page.locator("#compliance-view")).to_be_visible()
+    expect(composer).to_have_value(text)
+    assert not sent(page, "user.message") and not sent(page, "compliance.run")
+
+
 def test_result_does_not_claim_running_or_unsaved_assessments_are_saved(dashboard):
     page = dashboard
     open_compliance(page, configure=True)
@@ -1410,11 +1481,48 @@ def test_result_does_not_claim_running_or_unsaved_assessments_are_saved(dashboar
     source = page.locator("#compliance-result-source")
     expect(source).to_be_visible()
     record.update(id="b" * 32, status="running", stage="assessment")
+    record["assessment_question"] = "Should stay hidden"
     emit_socket(page, "compliance.updated", {"context_id": "context-1", "run": record})
     expect(source).to_be_hidden()
+    expect(page.locator("#compliance-ask")).to_be_hidden()
     record.update(status="blocked", stage="finished", persistence_error="Save failed")
     emit_socket(page, "compliance.updated", {"context_id": "context-1", "run": record})
     expect(source).to_be_hidden()
+    expect(page.locator("#compliance-ask")).to_be_hidden()
+
+
+@pytest.mark.parametrize("condition", ["missing", "unsaved", "changed"])
+def test_restart_does_not_scan_without_a_saved_plan_and_matching_host(
+    dashboard: Page, condition: str
+):
+    page = dashboard
+    open_compliance(page, configure=True)
+    connect(page)
+    record = saved_preview(page)
+    page.locator('[data-compliance-action="assess"]').click()
+    request = last_request(page, "compliance.run")
+    record.update(request=request["workflow_request"], status="interrupted")
+    if condition == "missing":
+        record["plan"] = {}
+    if condition == "unsaved":
+        record["persistence_error"] = "Unable to save"
+    message = {"message_id": request["message_id"]}
+    emit_socket(
+        page,
+        "compliance.updated",
+        {**message, "context_id": "context-1", "run": record},
+    )
+    emit(page, "user.message.complete", {**message, "stopped": True})
+    card = page.get_by_role("article", name="Compliance assessment")
+    restart = card.get_by_role("button", name="Restart assessment")
+    if condition == "changed":
+        snapshot(page, [])
+        restart.click()
+        expect(card).to_contain_text("saved host is unavailable")
+    else:
+        expect(restart).to_have_count(0)
+        expect(page.locator("#compliance-reassess")).to_be_disabled()
+    assert len(sent(page, "compliance.run")) == 1
 
 
 @pytest.mark.parametrize(
@@ -1530,11 +1638,7 @@ def test_saved_results_restore_with_controls_evidence_and_safe_reassessment(
     emit_socket(
         page,
         "compliance.evidence",
-        {
-            "context_id": "context-1",
-            "run_id": record["id"],
-            "body": "normalized evidence fixture",
-        },
+        {**evidence, "body": "normalized evidence fixture"},
     )
     expect(page.locator("#compliance-evidence-preview")).to_have_text(
         "normalized evidence fixture"
@@ -1754,6 +1858,40 @@ def test_adding_a_host_returns_to_compliance(dashboard: Page):
     expect(page.locator("#compliance-host")).to_have_value("9")
 
 
+@pytest.mark.parametrize("width", [360, 1280])
+def test_close_setup_restores_the_original_restart_action(
+    dashboard: Page, width: int
+) -> None:
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 820})
+    open_compliance(page, configure=True)
+    connect(page)
+    toggle = page.locator("#compliance-setup > summary")
+    expect(toggle).to_be_hidden()
+    record = saved_preview(page)
+    record["request"].update(action="assess", remediation=None)
+    record.update(status="interrupted")
+    emit_socket(
+        page, "compliance.snapshot", {"context_id": "context-1", "runs": [record]}
+    )
+    restart = page.get_by_role("button", name="Restart assessment", exact=True)
+    expect(toggle).to_contain_text("Edit setup")
+    toggle.click()
+    expect(restart).to_be_hidden()
+    expect(toggle).to_contain_text("Close setup")
+    page.locator('[data-compliance-baseline="ssh-essentials"]').click()
+    toggle.press("Enter")
+    expect(restart).to_be_enabled()
+    expect(toggle).to_contain_text("Linux account protection")
+    expect(toggle).to_contain_text("Edit setup")
+    assert not sent(page, "compliance.run")
+    restart.click()
+    request = last_request(page, "compliance.run")["workflow_request"]
+    assert request["assessment_of"] == record["id"]
+    assert request["scan"] == record["request"]["scan"]
+    assert request["baseline_id"] == record["request"]["baseline_id"]
+
+
 @pytest.mark.parametrize("width", [390, 1440])
 def test_switching_hosts_from_results_opens_the_new_host_setup(dashboard: Page, width):
     page = dashboard
@@ -1778,6 +1916,7 @@ def test_switching_hosts_from_results_opens_the_new_host_setup(dashboard: Page, 
     expect(page.locator("#compliance-host")).to_be_visible()
     page.locator("#compliance-host").select_option("9")
     expect(page.locator("#compliance-setup")).to_have_attribute("open", "")
+    expect(page.locator("#compliance-setup > summary")).to_be_hidden()
     expect(page.locator("#compliance-result")).to_be_hidden()
     expect(page.locator('[name="user"]')).to_have_value("")
     expect(page.locator('[name="private_key_file"]')).to_have_value("")

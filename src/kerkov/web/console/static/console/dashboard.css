@@ -929,66 +929,50 @@ p.command-reply-body {
   color: var(--muted);
 }
 
-/* On a short screen the queue gives up its space before a pending approval does. */
+/* Keep waiting messages below live output until delivery places them in history. */
 .message-queue {
   display: flex;
-  flex: 0 1000 auto;
+  flex: none;
   flex-direction: column;
-  min-height: 72px;
-  width: min(100%, 944px);
+  width: min(100%, 880px);
   margin-inline: auto;
-  padding: 0 var(--gutter) 10px;
 }
 
 .message-queue-heading {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 12px;
-  margin: 0 3px 6px;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 2px 10px;
+  margin: 0 4px;
+  text-align: right;
   color: var(--muted);
   font-size: 12px;
 }
 
 .message-queue[data-held="true"] #message-queue-status { color: var(--warning); }
 
-.message-queue[hidden] { display: none; }
+.message-queue-heading span:empty { display: none; }
 
 #message-queue-list {
   display: grid;
-  flex: 0 1 auto;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-  min-height: 0;
-  max-height: 156px;
+  gap: 12px;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
   list-style: none;
 }
 
 #message-queue-list li {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  padding: 5px 6px 5px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel-soft);
-}
-
-.message-queue-text {
-  flex: 1 1 180px;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex-direction: column;
+  align-items: flex-end;
 }
 
 .message-queue-actions {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 2px;
 }
 
@@ -1940,7 +1924,6 @@ p.command-reply-body {
   .shortcut-arrow, .composer-footer > span:first-child { display: none; }
   .message-stream { padding: 20px 12px; }
   .composer { padding: 0 14px 16px; }
-  .message-queue { padding-inline: 14px; }
   .message-queue-actions button { min-height: 40px; }
   .approval-tray { padding-inline: 14px; }
 }

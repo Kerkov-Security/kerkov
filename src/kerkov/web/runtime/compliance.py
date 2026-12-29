@@ -6,6 +6,7 @@ import asyncio
 import os
 import shlex
 import sys
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -28,6 +29,7 @@ from kerkov.core.compliance.review import (
     review_control,
 )
 from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore
+from kerkov.core.docker_command import SubprocessCommandRunner
 from kerkov.core.knowledge_base.models import RESOURCE_SECTIONS
 from kerkov.core.run_workspace import reset_current_workspace, set_current_workspace
 from kerkov.core.workflows.compliance import (
@@ -36,6 +38,7 @@ from kerkov.core.workflows.compliance import (
     merge_history,
 )
 from kerkov.core.workflows.compliance import read_evidence as read_artifact
+from kerkov.core.workflows.compliance_chat import assessment_question
 from kerkov.core.workflows.context import WorkflowContext, WorkflowObserver
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_notice
 from kerkov.models.basic_models import ToolCall
@@ -47,6 +50,41 @@ from kerkov.web.runtime.output import WebOutputSink
 
 if TYPE_CHECKING:
     from kerkov.web.runtime.session import WebKerkovSession
+
+# Daphne allows 1 MiB per message. One code point can take 12 bytes in
+# the JSON envelope when encoded as a pair of escaped UTF-16 surrogates.
+_EXPORT_CHUNK_CHARS = 64 * 1024
+
+
+def _console_result(projection: dict[str, Any]) -> dict[str, Any]:
+    """Derive the draft at display time, including for runs saved before blocker codes."""
+    run = projection.copy()
+    run.pop("assessment_question", None)
+    if (
+        run.get("status") == "failed"
+        and run["request"]["action"] == "assess"
+        and not run["request"]["scan"].get("openscap")
+        and not run.get("readiness_blocker")
+    ):
+        for prefix, code in (
+            (
+                "Docker is installed, but its daemon is not running or is unreachable.",
+                "docker_daemon",
+            ),
+            (
+                "Docker is installed, but this user cannot access the daemon.",
+                "docker_permission",
+            ),
+            ("Install Docker and put its CLI on the controller PATH", "docker_cli"),
+            ("Could not run the Docker CLI.", "docker_cli"),
+        ):
+            if run["detail"].startswith(prefix):
+                run["readiness_blocker"] = code
+                break
+    question = assessment_question(run)
+    if question:
+        run["assessment_question"] = question
+    return run
 
 
 class WebWorkflowObserver(WorkflowObserver):
@@ -63,7 +101,7 @@ class WebWorkflowObserver(WorkflowObserver):
             {
                 "context_id": self.context_id,
                 "message_id": self.message_id,
-                "run": projection,
+                "run": _console_result(projection),
             },
         )
 
@@ -95,6 +133,7 @@ def build_run(
         observer=WebWorkflowObserver(
             session.bus, session.inventory.context_id, message_id
         ),
+        remember=session._append_message,
     )
     return ComplianceRun(context, WorkflowRequest.model_validate(request))
 
@@ -304,7 +343,12 @@ async def list_runs(session: WebKerkovSession, content: dict[str, Any]) -> None:
     )
     session.bus.emit(
         "compliance.snapshot",
-        {"context_id": context_id, "runs": merge_history(records, projection)},
+        {
+            "context_id": context_id,
+            "runs": [
+                _console_result(run) for run in merge_history(records, projection)
+            ],
+        },
     )
 
 
@@ -312,6 +356,11 @@ async def read_evidence(session: WebKerkovSession, content: dict[str, Any]) -> N
     context_id = session.inventory.context_id
     workspace = session.workspace_path
     if content.get("context_id") != context_id or workspace is None:
+        return
+    request_id = content.get("request_id")
+    if request_id is not None and (
+        not isinstance(request_id, str) or not 1 <= len(request_id) <= 128
+    ):
         return
     try:
         body = await asyncio.to_thread(
@@ -332,10 +381,61 @@ async def read_evidence(session: WebKerkovSession, content: dict[str, Any]) -> N
             {
                 "context_id": context_id,
                 "run_id": content.get("run_id"),
+                "request_id": request_id,
                 "phase": content.get("phase"),
                 "body": body,
             },
         )
+
+
+@dataclass
+class DockerRecheck:
+    """A controller observation for the next chat turn in this engagement."""
+
+    request_id: str
+    available: bool | None = None
+
+    def prompt(self) -> str | None:
+        if self.available is None:
+            return None
+        outcome = (
+            "Docker responded."
+            if self.available
+            else "The check could not confirm Docker availability."
+        )
+        return (
+            f"Last manual Docker check on the controller. {outcome} "
+            "This did not test SSH, run an assessment, change settings or grant approval."
+        )
+
+
+async def _check_docker(session: WebKerkovSession) -> dict[str, Any]:
+    blockers = controller_blockers(session.config)
+    if blockers:
+        return {"detail": blockers[0]}
+    try:
+        result = await SubprocessCommandRunner().docker_info()
+    except (OSError, RuntimeError):
+        return {
+            "docker_available": False,
+            "detail": "Could not check Docker on the controller. Try again.",
+        }
+    if result.success:
+        return {"docker_available": True}
+    if result.timed_out:
+        return {
+            "docker_available": False,
+            "detail": "Docker did not respond within 10 seconds. Check again when it has started.",
+        }
+    if result.exit_code is None:
+        return {
+            "docker_available": False,
+            "detail": "The controller could not start the Docker CLI. Check its installation and PATH.",
+        }
+    return {
+        "docker_available": False,
+        "detail": "Docker is still unavailable. Check Docker access from the same terminal that runs Kerkov.",
+    }
 
 
 async def read_compliance_details(
@@ -346,7 +446,7 @@ async def read_compliance_details(
     """Serve local inspection and review requests for the active engagement."""
     context_id = session.inventory.context_id
     workspace = session.workspace_path
-    if content.get("context_id") != context_id or workspace is None:
+    if session._closed or content.get("context_id") != context_id or workspace is None:
         return
     request_id = content.get("request_id")
     if not isinstance(request_id, str) or not 1 <= len(request_id) <= 128:
@@ -402,8 +502,13 @@ async def read_compliance_details(
             )
         }
 
+    recheck = None
     try:
-        result = await asyncio.to_thread(read)
+        if event_type == "compliance.docker.check":
+            recheck = session.docker_recheck
+            result = await _check_docker(session)
+        else:
+            result = await asyncio.to_thread(read)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
         subject = {
             "compliance.ansible.check": "check Ansible on the controller",
@@ -415,12 +520,41 @@ async def read_compliance_details(
         and context_id == session.inventory.context_id
         and workspace == session.workspace_path
     ):
-        session.bus.emit(
-            event_type,
-            {
-                "context_id": context_id,
-                "run_id": content.get("run_id"),
-                "request_id": request_id,
-                **result,
-            },
-        )
+        if recheck is not None and recheck.request_id == request_id:
+            recheck.available = result.get("docker_available")
+        address = {
+            "context_id": context_id,
+            "run_id": content.get("run_id"),
+            "request_id": request_id,
+        }
+        if (
+            event_type == "compliance.export"
+            and len(result.get("body", "")) > _EXPORT_CHUNK_CHARS
+        ):
+            if content.get("chunked") is not True:
+                session.bus.emit(
+                    event_type,
+                    {
+                        **address,
+                        "detail": "Refresh the console and retry this large download. "
+                        "Your saved assessment is unchanged.",
+                    },
+                )
+                return
+            body = result["body"]
+            offsets = range(0, len(body), _EXPORT_CHUNK_CHARS)
+            for index, offset in enumerate(offsets):
+                session.bus.emit(
+                    "compliance.export.chunk",
+                    {
+                        **address,
+                        "index": index,
+                        "body": body[offset : offset + _EXPORT_CHUNK_CHARS],
+                    },
+                )
+            result = {
+                "mime": result["mime"],
+                "filename": result["filename"],
+                "chunk_count": len(offsets),
+            }
+        session.bus.emit(event_type, {**address, **result})
