@@ -69,15 +69,17 @@ engagement, like any the model loads itself.
 | Mode posture | `BASE_PROMPT` and the role overlay | System prompt, at engagement start |
 | Workflow objective | The definition's `overlay`, e.g. Compliance's "assess first, preview is never verification" or CTF's flag objective and lab scope | A transient prompt: for a run's turn (Compliance), or for every main turn while active (CTF) |
 | Per-run plan | Scan and remediation arguments, selected Ansible profile (`ComplianceRun.plan_message()`) | A `context_only` user message |
-| Outcome | Host, profile, action, status, readiness blocker and any fresh control counts | A `context_only` message when the run finishes |
+| Outcome | Host, profile, action, status, known failure cause and any fresh control counts | A `context_only` message when the run finishes |
 
 You can ask “Why did that fail?” in the main conversation even if readiness
 stopped before the first model call or the console ran a pinned community
 plan directly. The outcome comes from the run record and costs no extra
 provider call. It stays in the engagement history across resume and grants
-no approvals. Raw diagnostics, SSH settings and file paths stay out of this
-message. If verification failed, the previous assessment's counts are never
-presented as current results.
+no approvals. Known causes distinguish a controller readiness failure from
+a failed connection from the Cinc container. Unknown errors stay unspecified.
+Raw diagnostics, SSH settings and file paths stay out of this message.
+If verification failed, the previous assessment's counts are never presented
+as current results.
 
 The split is static versus per-run. The overlay names no host, engagement ID or
 timestamp, so it stays byte-identical and, as a trailing system message after

@@ -189,8 +189,9 @@ async def test_existing_project_plan_accepts_dependencies_without_remediation(tm
 
 @pytest.mark.asyncio
 async def test_connection_failure_is_actionable_without_inventing_evidence(tmp_path):
+    front = _create_mock_front_end(tmp_path)
     run = ComplianceRun(
-        _create_mock_front_end(tmp_path).context,
+        front.context,
         _create_mock_request(tmp_path, "assess"),
     )
     await _prepare(run)
@@ -213,6 +214,10 @@ async def test_connection_failure_is_actionable_without_inventing_evidence(tmp_p
     assert saved["detail"] == "SSH was refused."
     assert saved["scan_failure"] == "ssh_refused"
     assert saved["before"] is saved["after"] is saved["remediation"] is None
+    note = front.notes[-1]
+    assert "connection from the Cinc container was refused" in note.content
+    assert saved["detail"] not in note.content
+    assert "No new verified assessment" in note.content
 
 
 @pytest.mark.asyncio
