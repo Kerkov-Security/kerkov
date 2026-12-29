@@ -69,3 +69,4 @@ def test_exit_waits_for_process_shutdown(crashes: bool) -> None:
             assert output.getvalue() == hint + "\n"
 
     supervisor.shutdown.assert_awaited_once_with()
+    build_host.return_value.close_knowledge_base.assert_called_once_with()
