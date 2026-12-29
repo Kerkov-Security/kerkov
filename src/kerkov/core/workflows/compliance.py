@@ -957,9 +957,19 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             self.record["stage"] = (
                 "preview" if self.request.action == "preview" else "remediation"
             )
+            self.record["detail"] = (
+                "Running Ansible in check mode. Large roles can take several minutes."
+                if self.request.action == "preview"
+                else "Applying changes with Ansible. Verification follows this step."
+            )
         elif tool.name == "compliance_scan":
             self.record["stage"] = (
                 "verification" if self.remediation_attempted else "assessment"
+            )
+            self.record["detail"] = (
+                "Verifying the host after remediation."
+                if self.remediation_attempted
+                else "Running the assessment. Large profiles can take several minutes."
             )
         self.pending = tool.name if result.approved and execution else None
         self.publish()
@@ -1189,6 +1199,8 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 self.assessment_count += 1
             except (ValueError, TypeError, KeyError):
                 self.failed = True
+                if metadata.get("failure_code"):
+                    self.record["scan_failure"] = metadata["failure_code"]
                 self.record["detail"] = (
                     result.error
                     or "Assessment evidence could not be verified; review scanner artifacts"

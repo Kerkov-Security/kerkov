@@ -1406,6 +1406,45 @@ def test_result_does_not_claim_running_or_unsaved_assessments_are_saved(dashboar
     expect(source).to_be_hidden()
 
 
+@pytest.mark.parametrize(
+    "failure,field",
+    [("ssh_refused", "port"), ("ssh_trust", "known_hosts_file"), ("sudo", "sudo")],
+)
+def test_connection_failure_reopens_settings_without_resubmitting(
+    dashboard: Page, failure, field
+):
+    page = dashboard
+    open_compliance(page, configure=True)
+    connect(page)
+    record = saved_preview(page)
+    record.update(
+        status="failed",
+        stage="finished",
+        detail="Check the SSH connection.",
+        scan_failure=failure,
+        before=None,
+        after=None,
+        remediation=None,
+    )
+    record["request"]["action"] = "assess"
+    page.locator('[data-compliance-action="assess"]').click()
+    message = {"message_id": last_request(page, "compliance.run")["message_id"]}
+    emit_socket(
+        page,
+        "compliance.updated",
+        {**message, "context_id": "context-1", "run": record},
+    )
+    emit(page, "user.message.complete", message)
+    card = page.get_by_role("article", name="Compliance assessment")
+    expect(card).to_contain_text("Check the SSH connection.")
+    card.get_by_role("button", name="Review SSH settings").click()
+    expect(page.locator("#compliance-view")).to_be_visible()
+    expect(
+        page.locator(f'#compliance-connection input[name="{field}"]')
+    ).to_be_focused()
+    assert last_request(page, "compliance.run")["message_id"] == message["message_id"]
+
+
 def test_errored_scan_does_not_offer_remediation(dashboard: Page):
     page = dashboard
     open_compliance(page, configure=True)

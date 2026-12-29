@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 from kerkov.core.compliance.cinc_runtime import (
     DockerCincRuntime,
     PreparedCincProject,
+    assessment_failure,
     prepare_scan,
 )
 from kerkov.core.config_manager import ConfigManager
@@ -34,6 +35,7 @@ class _FakeDockerRunner:
         self.preflight_error = False
         self.remove_error = False
         self.endpoint = "unix:///var/run/docker.sock"
+        self.operating_system = "Linux"
         self.started_create = None
         self.finish_create = None
         self.pull_wait = None
@@ -44,7 +46,7 @@ class _FakeDockerRunner:
             return (
                 CommandResult(1, stderr="Cannot connect")
                 if self.preflight_error
-                else CommandResult(0, stdout="20.10")
+                else CommandResult(0, stdout=self.operating_system)
             )
         if args[1:3] == ["context", "inspect"]:
             return CommandResult(0, stdout=self.endpoint)
@@ -88,12 +90,13 @@ class _FakeScanRunner:
         self.calls = []
         self.result = ScanResult(0)
         self.write_report = True
+        self.log = "raw-secret-scanner-output"
         self.started = None
         self.wait = None
 
     async def run(self, args, **kwargs):
         self.calls.append((list(args), kwargs))
-        kwargs["log_path"].write_text("raw-secret-scanner-output")
+        kwargs["log_path"].write_text(self.log)
         if self.started:
             self.started.set()
             await self.wait.wait()
@@ -169,6 +172,7 @@ class ComplianceScanToolTest(unittest.TestCase):
         self.assertIn("--cap-drop=ALL", args)
         self.assertNotIn("--privileged", args)
         self.assertNotIn("--publish", args)
+        self.assertNotIn("--add-host", args)
         self.assertNotIn("docker.sock", " ".join(args))
         self.assertIn("target=/etc/ssh/ssh_known_hosts,readonly", " ".join(args))
         config = json.loads(
@@ -231,6 +235,7 @@ class ComplianceScanToolTest(unittest.TestCase):
         self.assertTrue(result.success, result.error)
         args = next(args for args, _ in self.docker.calls if args[1] == "create")
         self.assertEqual(args[args.index("--network") + 1], "host")
+        self.assertNotIn("--add-host", args)
         config = json.loads(
             (
                 Path(result.metadata["artifact_directory"]) / "config/connection.json"
@@ -250,6 +255,97 @@ class ComplianceScanToolTest(unittest.TestCase):
         self.assertFalse(
             any(args[1] in {"create", "image", "pull"} for args, _ in self.docker.calls)
         )
+
+    def test_wsl_desktop_uses_gateway_only_for_supported_local_loopback(self):
+        self.docker.operating_system = "Docker Desktop\n"
+        with (
+            patch("kerkov.core.compliance.cinc_runtime.sys.platform", "linux"),
+            patch.dict(os.environ, {"DOCKER_HOST": "", "DOCKER_CONTEXT": ""}),
+        ):
+            for host, expected, alias in (
+                ("127.0.0.1", "host.docker.internal", "[127.0.0.1]:2222"),
+                ("localhost", "host.docker.internal", "[localhost]:2222"),
+                ("192.0.2.10", "192.0.2.10", None),
+            ):
+                result = asyncio.run(
+                    self.tool.execute({**self.params, "host": host, "port": 2222})
+                )
+                self.assertTrue(result.success, result.error)
+                self.assertEqual(result.metadata["target"]["host"], host)
+                self.assertEqual(
+                    result.metadata["transport"],
+                    {
+                        "host": expected,
+                        "host_key_alias": alias,
+                        "network_mode": "bridge",
+                    },
+                )
+                directory = Path(result.metadata["artifact_directory"]) / "config"
+                config = json.loads((directory / "connection.json").read_text())
+                self.assertTrue(config["verify_host_key"])
+                self.assertEqual(config["host"], host)
+                self.assertEqual(bool(config["ssh_config_file"]), bool(alias))
+                if alias:
+                    text = (directory / "ssh_config").read_text()
+                    self.assertIn(f"HostKeyAlias {alias}", text)
+                    self.assertIn(f"HostName {expected}", text)
+            result = asyncio.run(
+                self.tool.execute({**self.params, "host": "127.0.0.2"})
+            )
+            self.assertFalse(result.success)
+            self.assertIn("explicit reachable address", result.error)
+            self.docker.endpoint = "ssh://remote.invalid"
+            result = asyncio.run(
+                self.tool.execute({**self.params, "host": "localhost"})
+            )
+            self.assertFalse(result.success)
+            self.assertIn("local Unix-socket", result.error)
+        creates = [args for args, _ in self.docker.calls if args[1] == "create"]
+        self.assertEqual(len(creates), 3)
+        for args in creates:
+            self.assertNotIn("--network", args)
+        self.assertEqual(
+            ["host.docker.internal:host-gateway" in args for args in creates],
+            [True, True, False],
+        )
+
+    def test_failed_scan_reports_only_a_bounded_structured_diagnosis(self):
+        self.docker.exit_code = 1
+        self.scanner.log = (
+            "raw-secret" * 5000 + "\n[SSH] connection failed, terminating "
+            "(#<Errno::ECONNREFUSED: Connection refused - connect(2) for private-name:22>)\n"
+            "Transport error, can't connect to 'ssh' backend: SSH session could not be established"
+        )
+        result = asyncio.run(self.tool.execute(self.params))
+        self.assertFalse(result.success)
+        self.assertEqual(result.metadata["failure_code"], "ssh_refused")
+        self.assertIn("refused", result.error)
+        self.assertIn("Docker", result.error)
+        self.assertNotIn("raw-secret", result.error + result.output)
+        self.assertNotIn("private-name", result.error + result.output)
+        path = Path(result.metadata["log_artifact"])
+        self.assertEqual(path.read_text(), self.scanner.log)
+        self.assertEqual(self.docker.calls[-1][0][1:3], ["rm", "--force"])
+        manifest = json.loads(Path(result.metadata["manifest_artifact"]).read_text())
+        self.assertEqual(manifest["failure_code"], "ssh_refused")
+
+    def test_diagnosis_ignores_unrelated_text_and_missing_or_unreadable_logs(self):
+        path = self.workspace / "scanner.log"
+        self.assertEqual(assessment_failure(path)[0], "scanner")
+        self.assertEqual(assessment_failure(self.workspace)[0], "scanner")
+        for log, code in (
+            (b"connection refused", "scanner"),
+            (b"[SSH] ECONNREFUSED" + b" " * 32769, "scanner"),
+            (b"Net::SSH::HostKeyMismatch", "ssh_trust"),
+            (b"Net::SSH::AuthenticationFailed", "ssh_auth"),
+            (b"[SSH] \xff No route to host", "ssh_unreachable"),
+            (b"[SSH] getaddrinfo: Name or service not known", "ssh_dns"),
+            (b"sudo: a password is required", "sudo"),
+            (b"'ssh' backend: SSH session could not be established", "ssh"),
+        ):
+            with self.subTest(code=code):
+                path.write_bytes(log)
+                self.assertEqual(assessment_failure(path)[0], code)
 
     def test_docker_host_override_cannot_redirect_a_loopback_scan(self):
         with patch.dict(

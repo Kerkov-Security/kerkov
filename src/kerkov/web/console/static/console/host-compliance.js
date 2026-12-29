@@ -1017,6 +1017,24 @@ class HostCompliance {
       return;
     }
     if (card.action !== "assess") this.renderRemediationSummary(card, record);
+    if (card.action === "assess" && record.status === "failed" &&
+        typeof record.scan_failure === "string" &&
+        (record.scan_failure.startsWith("ssh") || record.scan_failure === "sudo")) {
+      const edit = this.cardButton(card, "Review SSH settings", () => {
+        if (!this.savedAssetMatches(record)) {
+          card.status.textContent = "The saved host is unavailable. Refresh inventory before retrying.";
+          return;
+        }
+        this.inventory.showView("compliance", false);
+        this.showSavedRun(record);
+        this.restoreSettings(record);
+        const field = this.field(({ ssh_auth: "user", ssh_trust: "known_hosts_file", sudo: "sudo" })[record.scan_failure] || "port");
+        this.openSettings(field);
+        field.focus();
+      }, true);
+      edit.classList.add("inventory-primary");
+      card.controls.append(edit);
+    }
     const role = card.action === "assess" && this.fixes.assessmentRole(record);
     if (role) {
       this.fixes.offerRole(card, record, role);

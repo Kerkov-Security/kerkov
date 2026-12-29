@@ -182,6 +182,34 @@ async def test_existing_project_plan_accepts_dependencies_without_remediation(tm
 
 
 @pytest.mark.asyncio
+async def test_connection_failure_is_actionable_without_inventing_evidence(tmp_path):
+    run = ComplianceRun(
+        _create_mock_front_end(tmp_path).context,
+        _create_mock_request(tmp_path, "assess"),
+    )
+    await _prepare(run)
+    assert (
+        await run.approve(SimpleNamespace(name="compliance_scan"), run.scan)
+    ).approved
+    assert "Running the assessment" in run.record["detail"]
+    run.result(
+        "compliance_scan",
+        ToolResult(
+            success=False,
+            output="{}",
+            error="SSH was refused.",
+            metadata={"failure_code": "ssh_refused", "status": "failed"},
+        ),
+    )
+    await run.finish(EventInterrupt())
+    saved = WorkflowStore(tmp_path).load(run.record["id"])
+    assert saved["status"] == "failed"
+    assert saved["detail"] == "SSH was refused."
+    assert saved["scan_failure"] == "ssh_refused"
+    assert saved["before"] is saved["after"] is saved["remediation"] is None
+
+
+@pytest.mark.asyncio
 async def test_preview_apply_and_verification_are_saved_and_compared(tmp_path):
     front = _create_mock_front_end(tmp_path)
     preview = ComplianceRun(front.context, _create_mock_request(tmp_path))
@@ -190,6 +218,7 @@ async def test_preview_apply_and_verification_are_saved_and_compared(tmp_path):
     assert (
         await preview.approve(SimpleNamespace(name="ansible"), preview.remediation)
     ).approved
+    assert "check mode" in preview.record["detail"]
     preview.result(
         "ansible", ToolResult(success=True, output="", metadata={"check": True})
     )
@@ -206,6 +235,7 @@ async def test_preview_apply_and_verification_are_saved_and_compared(tmp_path):
     assert (
         await apply.approve(SimpleNamespace(name="ansible"), apply.remediation)
     ).approved
+    assert "Applying changes" in apply.record["detail"]
     apply.result(
         "ansible", ToolResult(success=True, output="", metadata={"check": False})
     )
