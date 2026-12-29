@@ -1619,6 +1619,10 @@ class HostCompliance {
     card.moveToLatest();
   }
 
+  hasContinuation() {
+    return Boolean(this.run?.autoRole || this.projects.autoScan || this.fixes.pending?.destination?.startPreview);
+  }
+
   launch(request, label, autoRole = null) {
     const { action, scan } = request;
     const assessment = action === "assess";

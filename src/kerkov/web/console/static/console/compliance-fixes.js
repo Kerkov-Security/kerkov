@@ -163,6 +163,11 @@ class ComplianceFixLibrary {
       origin.status.textContent = "Preview complete. See the preview card for the result.";
       if (current.community_fix_id !== autoRole?.id) return;
     } else return;
+    // The server admits a queued turn before the browser can submit the next step.
+    if (this.inventory.hasWaitingMessage()) {
+      card.status.textContent += " Automatic fixes stopped for your queued message. Review this result to continue manually.";
+      return;
+    }
     queueMicrotask(() => {
       if (!this.canContinue(card, record) || this.host.records.get(record.id) !== record) {
         card.status.textContent = "Automatic continuation stopped. Review the saved result and host before continuing.";
@@ -316,7 +321,9 @@ class ComplianceFixLibrary {
         : reply?.detail || (pending.cancelled ? "Preparation stopped."
           : reply?.fix?.id !== pending.fixId ? "No verified role was returned." : "");
       if (error) pending.showStatus(error + " Preview did not start.", true);
-      else {
+      else if (this.inventory.hasWaitingMessage()) {
+        pending.showStatus("The role is ready. Preview did not start because a queued message is next. Continue manually when ready.", true);
+      } else {
         if (Array.isArray(reply.available)) this.available = new Set(reply.available);
         // The dashboard releases the completed submission after dispatching this event.
         queueMicrotask(() => pending.destination.startPreview(reply.fix));

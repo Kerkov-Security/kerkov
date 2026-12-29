@@ -12,6 +12,7 @@ from tests.web.compliance_projects_browser_test import (
     URL,
     _open,
     _opt_in_to_recommended_role,
+    _preparation_result,
     _ready,
     _reply,
 )
@@ -195,6 +196,94 @@ def test_recommended_role_continues_through_verification_in_conversation(
     )
     assert [r["workflow_request"]["action"] for r in sent(page, "compliance.run")] == [
         "recommend",
+        "assess",
+        "preview",
+        "apply",
+    ]
+
+
+def _queue_during_workflow(page: Page, request: dict) -> None:
+    emit(
+        page,
+        "user.message.accepted",
+        {"message_id": request["message_id"], "stoppable": True},
+    )
+    composer = page.get_by_label("Message", exact=True)
+    composer.fill("Review first")
+    composer.press("Enter")
+    entry = last_request(page, "user.message")
+    emit(
+        page,
+        "queue.updated",
+        {"entries": [{"id": "next", "preview": entry["message"], "command": False}]},
+    )
+    emit(
+        page,
+        "user.message.queued",
+        {"message_id": entry["message_id"], "entry_id": "next"},
+    )
+    expect(page.locator("#message-queue-effect")).to_contain_text(
+        "Continue compliance manually"
+    )
+
+
+@pytest.mark.parametrize("stage", ["profile", "assessment", "import", "preview"])
+def test_queued_message_takes_priority_at_automatic_step_boundaries(
+    dashboard: Page, stage
+):
+    page = dashboard
+    if stage == "profile":
+        card = _opt_in_to_recommended_role(page, False)
+        _reply(page, "compliance.project.validate", validated=_ready(ref="main"))
+        card.get_by_role("button", name="Download, scan & fix automatically").click()
+        prepare = last_request(page, "compliance.project.prepare")
+        _queue_during_workflow(page, prepare)
+        _preparation_result(page, prepare)
+        _reply(page, "compliance.project.cached", url=URL, project=_ready())
+    elif stage == "assessment":
+        card = _opt_in_to_recommended_role(page, True)
+        record, _ = _create_mock_failed_assessment(page)
+        _reply(page, "compliance.project.cached", url=URL, project=_ready())
+        request = last_request(page, "compliance.run")
+        record["request"] = request["workflow_request"]
+        _queue_during_workflow(page, request)
+        _finish(page, request, record)
+        assert not sent(page, "compliance.project.prepare")
+    else:
+        record, role = _assessment(page, automatic=True)
+        if stage == "import":
+            card = page.get_by_role("article", name="Compliance assessment")
+            _queue_during_workflow(
+                page, last_request(page, "compliance.project.prepare")
+            )
+            _import(page, role)
+        else:
+            request, preview = _preview(page, record, role)
+            card = page.get_by_role("article", name="Compliance preview")
+            _queue_during_workflow(page, request)
+            _finish(page, request, preview)
+    expected = 1 if stage in {"profile", "import"} else 2
+    assert len(sent(page, "compliance.run")) == expected
+    expect(card).to_contain_text("queued message")
+    emit(page, "queue.updated", {"entries": []})
+    emit(page, "queue.turn", {"message_id": "next", "message": "Review first"})
+    emit(page, "user.message.complete", {"message_id": "next"})
+    expect(page.locator(".message.user").last).to_contain_text("Review first")
+    assert len(sent(page, "compliance.run")) == expected
+    if stage == "preview":
+        expect(
+            card.get_by_role("button", name="Apply whole role & verify")
+        ).to_be_enabled()
+
+
+def test_removing_a_queued_message_before_preview_finishes_keeps_auto(dashboard: Page):
+    page = dashboard
+    record, role = _assessment(page, automatic=True)
+    request, preview = _preview(page, record, role)
+    _queue_during_workflow(page, request)
+    emit(page, "queue.updated", {"entries": []})
+    _finish(page, request, preview)
+    assert [r["workflow_request"]["action"] for r in sent(page, "compliance.run")] == [
         "assess",
         "preview",
         "apply",

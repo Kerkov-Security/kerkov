@@ -394,7 +394,10 @@ queue holds up to 20 messages.
 - **Compliance runs** finish before queued messages are sent. A run that fails,
   is blocked or ends incomplete puts the queue on hold, as does a project
   preparation or fix import that fails or is denied. **Send now** is unavailable
-  during a run.
+  during a run. When **Automatic fixes** is on, a queued message takes priority
+  at the end of the current step. The next step stays off until you review
+  the result and continue manually. Queueing a message does not stop work
+  already in progress. Use **Stop** to request an interruption.
 - **Changing engagements** drops what is still queued. The exception is what you
   queued behind `/clear`, which goes to the new conversation.
 

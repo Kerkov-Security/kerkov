@@ -86,6 +86,7 @@ let deferredHistory = null;
 const inventoryPanel = new InventoryPanel({
   send: sendSocketEvent,
   requestId: createMessageId,
+  hasWaitingMessage: () => Boolean(unansweredSubmission || (!queuePanel.held && queuePanel.entries.length)),
   startWorkflow: (message, workflowRequest = null, projectRequest = null, conversationWorkflow = false) =>
     submitUserMessage(message, { showInConversation: false, preserveDraft: true, workflow: true, workflowRequest, projectRequest, conversationWorkflow }) ? pendingSubmission.id : null,
   appendComplianceCard: (title, body) => {
@@ -1144,7 +1145,9 @@ function syncQueuePanel() {
 
 function sendNowEffect() {
   if (!busy || pendingSubmission?.stopping) return "";
-  if (pendingSubmission?.workflow) return "Sent when the compliance run ends.";
+  if (pendingSubmission?.workflow) return inventoryPanel.compliance.hasContinuation()
+    ? "Your message goes next. Continue compliance manually after this step."
+    : "Sent when the compliance run ends.";
   if (pendingSubmission?.typedCommand) return "Send now waits for the command to end.";
   if (!activeTool) return "Send now stops the reply.";
   return `Send now ${approvalList.querySelector("[data-approval-id]") ? "withdraws" : "stops"} ${activeTool}.`;
