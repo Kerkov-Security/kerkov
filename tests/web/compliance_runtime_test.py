@@ -29,6 +29,7 @@ from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.compliance_scan_tool import ComplianceScanParams, ComplianceScanTool
 from kerkov.web.runtime.compliance import (
     build_run,
+    is_community_plan,
     list_runs,
     read_evidence,
     recommend_for_host,
@@ -838,14 +839,41 @@ async def test_structured_workflow_uses_shared_engine_tools_and_history(tmp_path
         await session.aclose()
 
 
+def test_local_profile_metadata_does_not_select_community_execution(tmp_path):
+    session = _create_mock_session(tmp_path)
+    request = _create_mock_request(tmp_path, "assess", baseline_id=None)
+    run = build_run(session, request.model_dump(), "local")
+    assert not is_community_plan(run)
+    run.record["plan"]["profile_bundle"] = {
+        "source": {
+            "url": "https://github.com/dev-sec/linux-baseline",
+            "verification": "unverified",
+        }
+    }
+    assert not is_community_plan(run)
+
+
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        "verified",
+        "failed_apply",
+        "denied_apply",
+        "denied_verification",
+        "passed",
+        "stop",
+        "bad_scan",
+        "missing_snapshot",
+    ],
+)
 async def test_community_role_previews_applies_and_verifies_in_web_session(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, outcome
 ):
     from kerkov.core.compliance import role_collections
     from kerkov.core.knowledge_base.models import LedgerSection
+    from kerkov.core.run_workspace import get_current_workspace
     from kerkov.core.session.approval_mode_manager import ApprovalMode
-    from kerkov.models.basic_models import LLMResponse, ToolCall
     from kerkov.web.runtime.session import WebKerkovSession
     from tests.core.compliance.community_fixes_test import _create_mock_role_archive
     from tests.core.compliance.role_collections_test import _MODULE, _PIN
@@ -878,44 +906,49 @@ async def test_community_role_previews_applies_and_verifies_in_web_session(
         }
     )
     scans = []
+    approvals = []
+    interrupt = EventInterrupt()
+    original_approval = session.approval_strategy.approve
 
-    async def complete(messages, **kwargs):
+    async def approve(tool, params):
         run = session.compliance_run
-        if not run.assessment_count:
-            name, params = "compliance_scan", run.scan
-        elif run.remediation and not run.remediation_attempted:
-            name, params = "ansible", run.remediation
-        elif run.request.action == "apply" and not run.record["after"]:
-            name, params = "compliance_scan", {
-                **run.scan,
-                "profile": run.record["before"]["artifact_directory"] + "/profile",
-            }
-        else:
-            return LLMResponse(content="Completed", model="fake-model")
-        return LLMResponse(
-            content="",
-            model="fake-model",
-            tool_calls=[
-                ToolCall(
-                    tool_name=name,
-                    parameters=params,
-                    call_id=f"call-{len(scans)}-{len(executor.calls)}",
-                )
-            ],
-        )
+        approvals.append(tool.name)
+        if run.request.action == "apply":
+            if outcome == "denied_apply" and tool.name == "ansible":
+                return ToolApprovalResult(approved=False)
+            if outcome == "denied_verification" and run.remediation_attempted:
+                return ToolApprovalResult(approved=False)
+            if outcome == "stop" and tool.name == "ansible":
+                interrupt.interrupt_requested.set()
+                await asyncio.sleep(0)
+        return await original_approval(tool, params)
 
     async def scan(tool, params):
+        assert get_current_workspace() == session.workspace_path
         run = session.compliance_run
         scans.append((run.request.action, run.remediation_attempted))
-        return _create_mock_result(
+        if run.request.action == "preview" and outcome == "bad_scan":
+            return ToolResult(
+                success=True, output="{}", metadata={"status": "completed"}
+            )
+        passed = run.remediation_attempted or (
+            outcome == "passed" and run.request.action == "preview"
+        )
+        result = _create_mock_result(
             run,
             params.model_dump(),
-            "passed" if run.remediation_attempted else "failed",
+            "passed" if passed else "failed",
         )
+        if outcome == "missing_snapshot" and run.request.action == "apply":
+            data = json.loads(result.output)
+            del data["artifact_directory"]
+            result.output = json.dumps(data)
+        return result
 
     async def submit(request):
         await session.handle_user_message(
             "Run selected compliance plan",
+            interrupt=interrupt,
             workflow_id="community-" + request["action"],
             workflow_request=request,
         )
@@ -938,7 +971,10 @@ async def test_community_role_previews_applies_and_verifies_in_web_session(
             tmp_path, "assess", baseline_id=None, resource_id=asset_id
         )
         request.scan.profile = str(profile)
-        provider.complete = AsyncMock(side_effect=complete)
+        provider.complete = AsyncMock(
+            side_effect=AssertionError("Unexpected provider request")
+        )
+        session.approval_strategy.approve = approve
         with (
             patch.dict(role_collections._COLLECTIONS, {"os_hardening": (_PIN,)}),
             patch.object(
@@ -972,11 +1008,52 @@ async def test_community_role_previews_applies_and_verifies_in_web_session(
                 "community_fix_id": "os_hardening",
             }
             preview = await submit(role)
+            if outcome in {"passed", "bad_scan"}:
+                assert preview["status"] == (
+                    "passed" if outcome == "passed" else "failed"
+                )
+                assert not executor.calls and not preview["remediation"]
+                assert approvals == ["compliance_scan", "compliance_scan"]
+                return
             assert preview["status"] == "previewed", preview["detail"]
+            if outcome == "failed_apply":
+                executor.result = CommandResult(2)
+                executor.summary["hosts"]["selected_asset"] = _recap(failures=1)
             applied = await submit(
                 {**role, "action": "apply", "preview_id": preview["id"]}
             )
-        assert applied["status"] == "verified", applied["detail"]
+        if outcome == "missing_snapshot":
+            assert applied["status"] == "failed"
+            assert "verification snapshot" in applied["detail"]
+            assert len(approvals) == 4 and len(executor.calls) == 1
+            return
+        assert approvals[:5] == [
+            "compliance_scan",
+            "compliance_scan",
+            "ansible",
+            "compliance_scan",
+            "ansible",
+        ]
+        if outcome in {"denied_apply", "stop"}:
+            assert applied["status"] == (
+                "interrupted" if outcome == "stop" else "blocked"
+            )
+            assert len(approvals) == 5 and len(executor.calls) == 1
+            assert not applied["after"] and not applied["remediation"]
+            return
+        assert approvals[5:] == ["compliance_scan"]
+        if outcome == "denied_verification":
+            assert applied["status"] == "blocked" and not applied["after"]
+            assert len(executor.calls) == 2 and len(scans) == 3
+            return
+        if outcome == "failed_apply":
+            assert (
+                applied["status"] == "failed" and not applied["remediation"]["success"]
+            )
+            assert "failed task" in applied["detail"]
+        else:
+            assert applied["status"] == "verified", applied["detail"]
+        assert applied["after"]["counts"]["passed"] == 1
         assert scans == [
             ("assess", False),
             ("preview", False),
@@ -992,6 +1069,7 @@ async def test_community_role_previews_applies_and_verifies_in_web_session(
         download.assert_awaited_once()
     finally:
         await session.aclose()
+        provider.complete.assert_not_awaited()
 
 
 @pytest.mark.asyncio

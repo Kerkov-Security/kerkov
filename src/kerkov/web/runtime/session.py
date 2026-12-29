@@ -111,7 +111,9 @@ from kerkov.web.runtime.commands import command_catalog, unsupported_command_det
 from kerkov.web.runtime.compliance import (
     build_run,
     compliance_readiness,
+    is_community_plan,
     recommend_for_host,
+    run_community_plan,
 )
 from kerkov.web.runtime.elicitation import WebElicitor
 from kerkov.web.runtime.engagements import WebEngagements
@@ -678,6 +680,10 @@ class WebKerkovSession:
                     await run.prepare(active_interrupt)
                     if run.saved_evidence_preview:
                         return
+                    if is_community_plan(run):
+                        preparing_workflow = False
+                        await run_community_plan(self, run, active_interrupt)
+                        return
                     message = run.plan_message()
                     overlay = [COMPLIANCE_WORKFLOW.overlay]
                     preparing_workflow = False
@@ -770,7 +776,10 @@ class WebKerkovSession:
                         request["fix_id"], str
                     ):
                         raise ValueError("Select a community fix from the catalog.")
-                    params = {"action": "import_fix", "fix_id": request["fix_id"]}
+                    params: dict[str, Any] = {
+                        "action": "import_fix",
+                        "fix_id": request["fix_id"],
+                    }
                 else:
                     project = ProjectPreparationRequest.model_validate(request)
                     params = {
