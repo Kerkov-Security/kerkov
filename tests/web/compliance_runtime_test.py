@@ -719,10 +719,13 @@ async def test_reconnect_projects_unknown_run_and_evidence_stays_confined(tmp_pa
     outside.write_text("do not expose")
     record["before"] = {"normalized_artifact": str(outside)}
     WorkflowStore(tmp_path).save(record)
-    await read_evidence(
-        session, {"context_id": "context", "run_id": record["id"], "phase": "before"}
-    )
-    assert "do not expose" not in session.bus.drain_nowait()[-1]["payload"]["body"]
+    request = {"context_id": "context", "run_id": record["id"], "phase": "before"}
+    await read_evidence(session, {**request, "request_id": "x" * 129})
+    assert session.bus.drain_nowait() == []
+    await read_evidence(session, {**request, "request_id": "evidence-1"})
+    reply = session.bus.drain_nowait()[-1]["payload"]
+    assert reply["request_id"] == "evidence-1"
+    assert "do not expose" not in reply["body"]
     await list_runs(session, {"context_id": "old"})
     assert session.bus.drain_nowait() == []
 

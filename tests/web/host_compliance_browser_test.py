@@ -571,7 +571,7 @@ def test_preview_requests_check_mode_and_retains_connection_on_baseline_switch(
     emit(page, "user.message.complete", {"message_id": applied["message_id"]})
     expect(remediation).to_contain_text("Install managed SSH drop-in")
     expect(remediation).to_contain_text(
-        "Follow-up assessment found 5 passed, 0 failed, and 0 errored checks."
+        "Follow-up assessment found 5 passed, 0 failed, and 0 errors."
     )
     remediation.get_by_role("button", name="View remediation results").click()
     expect(page.locator("#compliance-result-title")).to_have_text("Baseline verified")
@@ -1519,11 +1519,7 @@ def test_saved_results_restore_with_controls_evidence_and_safe_reassessment(
     emit_socket(
         page,
         "compliance.evidence",
-        {
-            "context_id": "context-1",
-            "run_id": record["id"],
-            "body": "normalized evidence fixture",
-        },
+        {**evidence, "body": "normalized evidence fixture"},
     )
     expect(page.locator("#compliance-evidence-preview")).to_have_text(
         "normalized evidence fixture"

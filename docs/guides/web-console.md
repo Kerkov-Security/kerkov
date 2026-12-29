@@ -918,9 +918,12 @@ keys stay in their existing files; normal approvals still govern execution.
   shows up to three reported task names where available, and offers **View
   Ansible log**. Long log previews keep the beginning and the final recap.
   For STIG roles that report manual warnings, **View Ansible log** is also
-  available on a successful run. The result shows the warning count separately
-  from failed checks. If the role defers a required reboot, plan the restart
-  with the host owner and use **Rescan saved profile** afterward.
+  available on a successful run. In a saved result, select **View Ansible log**
+  beside a failure or warning to jump to the log and final recap. If the
+  connection drops, reopen the saved result and retry the log without
+  repeating Apply. The result shows the warning count separately from failed
+  checks. If the role defers a required reboot, plan the restart with the host
+  owner and use **Rescan saved profile** afterward.
 - **Open saved preview** reopens a preview in Conversation. Select **Apply fixes**
   on its conversation card. The workflow validates the same endpoint, settings
   and file hashes, assesses before applying the paired playbook, then verifies

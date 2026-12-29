@@ -317,6 +317,11 @@ async def read_evidence(session: WebKerkovSession, content: dict[str, Any]) -> N
     workspace = session.workspace_path
     if content.get("context_id") != context_id or workspace is None:
         return
+    request_id = content.get("request_id")
+    if request_id is not None and (
+        not isinstance(request_id, str) or not 1 <= len(request_id) <= 128
+    ):
+        return
     try:
         body = await asyncio.to_thread(
             read_artifact,
@@ -336,6 +341,7 @@ async def read_evidence(session: WebKerkovSession, content: dict[str, Any]) -> N
             {
                 "context_id": context_id,
                 "run_id": content.get("run_id"),
+                "request_id": request_id,
                 "phase": content.get("phase"),
                 "body": body,
             },

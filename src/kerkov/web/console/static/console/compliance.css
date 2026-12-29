@@ -91,6 +91,8 @@
 .compliance-result-heading > div:first-child { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
 .compliance-result-heading .eyebrow { margin: 0 0 9px; }
 .compliance-result-heading .compliance-actions { min-width: 0; margin: 0; }
+#compliance-outcome-notice { margin-top: 10px; }
+#compliance-outcome-notice .inventory-link { min-height: 26px; font-size: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
 #compliance-result-preview-warning { margin-top: 8px; }
 .compliance-result[data-status="attention"] { border-left: 3px solid #bd8737; }
 .compliance-result[data-status="failed"], .compliance-result[data-status="blocked"] { border-left: 3px solid #c46c65; }
@@ -181,6 +183,7 @@ button.compliance-metric[aria-pressed="true"] { background: var(--bg); border-co
   .compliance-result-heading { flex-direction: column; align-items: stretch; }
   .compliance-result-heading > div:first-child { flex: none; }
   .compliance-result-heading .compliance-actions button { flex: 1 1 10rem; }
+  #compliance-outcome-notice .inventory-link { display: block; min-height: 44px; }
   .compliance-setup > summary { padding: 14px; gap: 12px; }
   .compliance-result { padding: 14px; }
   .compliance-metrics { gap: 4px; }

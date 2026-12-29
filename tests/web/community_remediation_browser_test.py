@@ -552,15 +552,89 @@ def test_failed_preview_shows_partial_estimate_and_opens_the_log(dashboard: Page
     evidence = last_request(page, "compliance.evidence")
     assert evidence["run_id"] == preview["id"] and evidence["phase"] == "remediation"
     body = "earlier tasks\n" * 100 + "TASK FAILED\nPLAY RECAP"
-    reply = {"context_id": "context-1", "run_id": preview["id"]}
-    emit(page, "compliance.evidence", {**reply, "phase": "remediation", "body": body})
-    emit(page, "compliance.evidence", {**reply, "phase": "before", "body": "stale"})
+    emit(page, "compliance.evidence", {**evidence, "phase": "before", "body": "stale"})
+    emit(page, "compliance.evidence", {**evidence, "body": body})
     log = page.locator("#compliance-evidence-preview")
     expect(log).to_be_visible()
     expect(log).to_contain_text("PLAY RECAP")
+    expect(log).to_be_in_viewport(ratio=1)
     assert log.evaluate(
         "el => el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1"
     )
+    assert len(sent(page, "compliance.run")) == 2
+
+
+@pytest.mark.parametrize("width,status", [(390, "attention"), (1366, "failed")])
+def test_saved_result_opens_its_log_without_restarting_the_role(
+    dashboard: Page, width, status
+):
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 844})
+    page.clock.install()
+    assessment, role = _assessment(page, saved=True)
+    record = _preview_record(assessment, role)
+    record["request"]["action"] = "apply"
+    warning = status == "attention"
+    record.update(
+        status=status,
+        detail="Review 3 role warnings." if warning else "Ansible failed.",
+        after={"counts": {"passed": 2, "failed": 1, "error": 1}},
+        remediation={
+            "success": warning,
+            "role_warnings": {"count": 3} if warning else None,
+            "log_artifact": "ansible.log",
+        },
+    )
+    emit(page, "compliance.updated", {"context_id": "context-1", "run": record})
+    result = page.locator("#compliance-result")
+    button = result.get_by_role("button", name="View Ansible log")
+    expect(button).to_be_visible()
+    if width == 390:
+        assert button.bounding_box()["height"] >= 44
+    expect(page.locator("#compliance-metrics [data-outcome=error] span")).to_have_text(
+        "Error"
+    )
+    expect(page.locator("#compliance-run-details")).not_to_have_attribute("open", "")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    button.click()
+    log = page.locator("#compliance-evidence-preview")
+    expect(log).to_be_focused()
+    request = last_request(page, "compliance.evidence")
+    assert request["run_id"] == record["id"] and request["phase"] == "remediation"
+    page.clock.fast_forward(31_000)
+    expect(log).to_contain_text("Retry")
+    emit(page, "compliance.evidence", {**request, "body": "late reply"})
+    expect(log).not_to_contain_text("late reply")
+    button.click()
+    retry = last_request(page, "compliance.evidence")
+    assert retry["request_id"] != request["request_id"]
+    emit(page, "compliance.evidence", {**request, "body": "late reply"})
+    expect(log).to_have_text("Loading saved evidence…")
+    emit(page, "compliance.evidence", {**retry, "body": "PLAY RECAP"})
+    page.clock.fast_forward(31_000)
+    expect(log).to_have_text("PLAY RECAP")
+    emit(page, "compliance.updated", {"context_id": "context-1", "run": assessment})
+    expect(button).to_have_count(0)
+    expect(log).to_be_hidden()
+    assert not sent(page, "compliance.run")
+
+
+def test_pending_log_on_disconnect_tells_the_operator_how_to_recover(dashboard: Page):
+    page = dashboard
+    record, role = _assessment(page, automatic=True)
+    request, preview = _preview(page, record, role)
+    preview.update(status="failed", detail="Ansible failed.")
+    preview["remediation"].update(success=False, log_artifact="ansible.log")
+    _finish(page, request, preview)
+    card = page.get_by_role("article", name="Compliance preview")
+    card.get_by_role("button", name="View Ansible log").click()
+    page.evaluate("window.testSocket.close()")
+    expect(page.locator("#compliance-evidence-preview")).to_contain_text("Reconnect")
+    expect(
+        page.locator("#compliance-result").get_by_role(
+            "button", name="View Ansible log"
+        )
+    ).to_be_disabled()
     assert len(sent(page, "compliance.run")) == 2
 
 
