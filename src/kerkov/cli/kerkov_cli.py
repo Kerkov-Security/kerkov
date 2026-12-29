@@ -975,10 +975,7 @@ Type `/help` for commands · `/q` to exit
         # Until the next turn starts a new engagement, nothing may still read
         # the old one's state, such as its active workflow.
         self.engagement_store.detach()
-        if self._knowledge_base is not None:
-            self._knowledge_base.close()
-            self._knowledge_base = None
-        self._findings_ledger = None
+        self.close_knowledge_base()
         self.console.print("[dim]Conversation history cleared[/dim]")
         self.console.print()
 
@@ -1457,6 +1454,13 @@ Type `/help` for commands · `/q` to exit
             raise ValueError("The engagement ledger is unavailable; try /resume.")
         return self._findings_ledger
 
+    def close_knowledge_base(self) -> None:
+        """Release the current store without clearing the conversation."""
+        store, self._knowledge_base = self._knowledge_base, None
+        self._findings_ledger = None
+        if store is not None:
+            store.close()
+
     def _open_knowledge_base(self, engagement_id: str) -> None:
         """Open the knowledge base for the engagement tree `engagement_id` is in.
 
@@ -1474,8 +1478,7 @@ Type `/help` for commands · `/q` to exit
                 and self._knowledge_base.root_engagement_id == root_id
             ):
                 return
-            if self._knowledge_base is not None:
-                self._knowledge_base.close()
+            self.close_knowledge_base()
             backend = (
                 resolve_embedding_backend(self.config.kb_embedding_provider)
                 if self.config.kb_embeddings

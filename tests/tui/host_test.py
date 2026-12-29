@@ -142,8 +142,7 @@ def _run_then_close_kb(host: TuiHost, scenario: Coroutine[Any, Any, None]) -> No
     try:
         asyncio.run(scenario)
     finally:
-        if host._knowledge_base is not None:
-            host._knowledge_base.close()
+        host.close_knowledge_base()
 
 
 def _run(
@@ -169,7 +168,7 @@ def _run(
                 await pilot.pause()
                 await body(app, host, pilot)
 
-        asyncio.run(scenario())
+        _run_then_close_kb(host, scenario())
         return host
 
 
