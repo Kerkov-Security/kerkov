@@ -792,6 +792,10 @@ class ProcessSession:
     screen: Optional[TerminalScreen]   # set for interactive PTY sessions
 ```
 
+`read_output_chars` holds `total_output_chars` as of the last drain and
+`last_output_at` the time of the last chunk. `output_settled()` uses both to
+decide when [a wait can end](#waiting-and-paging).
+
 `total_output_chars` counts what the process produced, not what survived
 capping, so it is what tells you whether a session's history is complete.
 
@@ -852,7 +856,8 @@ resulting *display* text.
 |---|---|---|
 | `feed(chunk)` | — | `SessionRegistry.append_output()`, on every chunk |
 | `render_full()` | Scrollback + current screen | `log`, and the finished-session snapshot |
-| `render_new()` | Everything since the previous call | `poll` |
+| `render_new()` | Everything since the previous call | `run`, `poll` |
+| `cursor_follows_text()` | Whether the cursor sits after text on its line | `SessionRegistry.output_settled()` |
 
 ### Who gets one
 
@@ -1128,10 +1133,11 @@ The LLM-facing tool that exposes session management via structured actions. This
 
 | Action | Description | Requires |
 |--------|-------------|----------|
+| `run` | Type a command, press Enter and return its new output (preferred for commands) | `session_id`, `text` |
 | `list` | Show all running + recently finished sessions | Nothing |
 | `poll` | Get new output since last poll, optionally wait | `session_id` |
 | `log` | Read full output history with pagination | `session_id` |
-| `paste` | Send text to PTY session (preferred for typing) | `session_id`, `text` |
+| `paste` | Type text into a PTY session without Enter | `session_id`, `text` |
 | `submit` | Press Enter (send `\r`) | `session_id` |
 | `write` | Send raw data to stdin (for non-PTY sessions) | `session_id`, `data` |
 | `send_keys` | Send special/control keys only | `session_id`, `keys` |
@@ -1139,11 +1145,26 @@ The LLM-facing tool that exposes session management via structured actions. This
 
 ### Waiting and Paging
 
-`poll` takes an optional `timeout` in milliseconds and waits for it in 250 ms
-slices, re-checking `session.exited` on each one, so a process that finishes
-early returns early. The value is clamped to `[0, MAX_POLL_WAIT_MS]`
-(120,000 ms): a model asking for an hour-long poll would otherwise pin a turn
-against a session that may never produce anything.
+`run` and `poll` share one wait. Every 50 ms it checks whether the process has
+exited or its output has settled, up to `timeout` milliseconds. `run` defaults to
+`DEFAULT_RUN_WAIT_MS` (10,000 ms) and `poll` does not wait unless asked. The value
+is clamped to `[0, MAX_POLL_WAIT_MS]` (120,000 ms): a model asking for an hour-long
+poll would otherwise pin a turn against a session that may never produce anything.
+
+Output has settled when all three hold:
+
+1. Something arrived after the starting point: the last drain for `poll`, or the
+   moment before typing for `run`, so older unread output cannot end the wait.
+2. Nothing more arrived for `OUTPUT_QUIET_SECONDS` (0.5 s).
+3. The cursor sits after text on its line.
+
+The third condition is what separates a prompt from a silent command. A terminal
+echoes `sleep 4` at once, so quiet alone would return the echo while the command
+runs; but Enter moved the cursor to an empty line, and it stays there until
+something prints. It is still a guess, wrong for a program that pauses after
+`Working... `, so the result always says the process is running and only suggests
+that it is at a prompt. A session without a `TerminalScreen` has no cursor and
+waits for exit or the timeout.
 
 `log` defaults to the **last `DEFAULT_LOG_TAIL_LINES` (200) lines** and appends a
 note saying so when it truncated. Passing `offset` and/or `limit` switches to
@@ -1155,26 +1176,14 @@ explicit paging from the start of the history instead.
 1. ExecTool spawns:  python3 -i  (ExecMode.SESSION → pty, backgrounded)
    → session_id = "a1b2c3d4"
 
-2. ProcessTool(action="paste", session_id="a1b2c3d4", text="import sys")
-   → "Pasted 10 chars to session a1b2c3d4."
+2. ProcessTool(action="run", session_id="a1b2c3d4", text="import sys")
+   → ">>> import sys\n>>>\n\nProcess still running. Its output settled, probably at a prompt."
 
-3. ProcessTool(action="submit", session_id="a1b2c3d4")
-   → "Submitted session a1b2c3d4 (sent CR)."
+3. ProcessTool(action="run", session_id="a1b2c3d4", text="print(sys.version)")
+   → ">>> print(sys.version)\n3.13.2 ...\n>>>\n\nProcess still running. ..."
 
-4. ProcessTool(action="poll", session_id="a1b2c3d4", timeout=2000)
-   → ">>> import sys\n\nProcess still running."
-
-5. ProcessTool(action="paste", session_id="a1b2c3d4", text="print(sys.version)")
-   ProcessTool(action="submit", session_id="a1b2c3d4")
-
-6. ProcessTool(action="poll", session_id="a1b2c3d4", timeout=2000)
-   → ">>> print(sys.version)\n3.13.2 ...\n\nProcess still running."
-
-7. ProcessTool(action="send_keys", session_id="a1b2c3d4", keys=["C-d"])
-   → EOF sent, Python exits
-
-8. ProcessTool(action="poll", session_id="a1b2c3d4")
-   → "Process exited with code 0."
+4. ProcessTool(action="run", session_id="a1b2c3d4", text="exit()")
+   → ">>> exit()\n\nProcess exited with code 0."
 ```
 
 ### Example: Running a Long Scan
@@ -1277,8 +1286,8 @@ ProcessTool.run(action="poll", session_id="a1b2c3d4", timeout=2000)
     │
     ├─▶ registry.get_session("a1b2c3d4")  →  session (running)
     │
-    ├─▶ Wait up to 2000ms (asyncio.sleep in 250ms intervals)
-    │     checking session.exited each iteration
+    ├─▶ Wait up to 2000ms (asyncio.sleep in 50ms intervals)
+    │     until the session exits or registry.output_settled()
     │
     ├─▶ registry.drain_session(session)
     │     (pending buffers cleared — but this session is emulated,
@@ -1286,7 +1295,7 @@ ProcessTool.run(action="poll", session_id="a1b2c3d4", timeout=2000)
     │
     ├─▶ session.screen.render_new()  →  "Python 3.13.2 ...\n>>> "
     │
-    └─▶ return ToolResult(output="Python 3.13.2 ...\n>>> \n\nProcess still running.")
+    └─▶ return ToolResult(output="Python 3.13.2 ...\n>>> \n\nProcess still running. Its output settled, ...")
 ```
 
 `python3 -i` was spawned as `mode=session` over a PTY, so it has a

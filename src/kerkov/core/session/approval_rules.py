@@ -466,9 +466,14 @@ class ApprovalRulesEngine:
         """Evaluate a call with omitted params filled in by their defaults.
 
         A call that fails validation is evaluated as sent; it will not run.
+        A deny for any call this one implies denies it; an allow does not carry over.
         """
         filled = with_param_defaults(tool, params)
-        return self.evaluate(tool.name, params if filled is None else filled)
+        call = params if filled is None else filled
+        for implied in tool.implied_calls(call):
+            if self.evaluate(tool.name, implied) == "deny":
+                return "deny"
+        return self.evaluate(tool.name, call)
 
     def evaluate(self, tool_name: str, params: Dict[str, Any]) -> Optional[RuleAction]:
         """Return ``'allow'``, ``'deny'``, or ``None`` (no match — caller should prompt).

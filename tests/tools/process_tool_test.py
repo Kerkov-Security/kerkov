@@ -1,12 +1,17 @@
 import asyncio
+import sys
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from kerkov.core.cancellable_task import InterruptedByUser, run_cancellable
 from kerkov.core.process.screen_renderer import TerminalScreen
 from kerkov.core.process.session_registry import ProcessSession, SessionRegistry
+from kerkov.core.process.supervisor import ProcessSupervisor
+from kerkov.tools.exec_tool import ExecMode, ExecTool, ExecToolParams
 from kerkov.tools.process_tool import (
     DEFAULT_LOG_TAIL_LINES,
     MAX_POLL_WAIT_MS,
@@ -32,6 +37,28 @@ def _create_session(
         **kwargs,
     )
     s.backgrounded = backgrounded
+    return s
+
+
+def _create_terminal_session(
+    registry: SessionRegistry, *replies: tuple[float, str], session_id: str = "term01"
+) -> ProcessSession:
+    """A session idle at `$ ` that prints each (delay, chunk) reply after Enter."""
+    s = _create_session(session_id=session_id)
+    s.screen = TerminalScreen()
+    s.stdin = MagicMock()
+    registry.add_session(s)
+    registry.append_output(s, "stdout", "$ ")
+    registry.drain_display(s)
+
+    def write(data: str) -> None:
+        if data != "\r":
+            return
+        loop = asyncio.get_running_loop()
+        for delay, chunk in replies:
+            loop.call_later(delay, registry.append_output, s, "stdout", chunk)
+
+    s.stdin.write.side_effect = write
     return s
 
 
@@ -651,3 +678,250 @@ class ProcessToolKillTest(unittest.TestCase):
         result = asyncio.run(self.tool.run(params))
         assert result.success is False
         assert "Unable to terminate" in result.error
+
+
+@patch("kerkov.tools.process_tool.OUTPUT_QUIET_SECONDS", 0.1)
+class ProcessToolSettleTest(unittest.TestCase):
+    """`run` and a waiting `poll` return at a prompt, not at a bare echo."""
+
+    def setUp(self):
+        self.registry = SessionRegistry(job_ttl_s=60)
+        self.tool = ProcessTool(registry=self.registry, supervisor=MagicMock())
+
+    def _call(self, action: str, **kwargs):
+        params = ProcessToolParams(action=action, session_id="term01", **kwargs)
+        return asyncio.wait_for(self.tool.run(params), timeout=10)
+
+    def test_poll_returns_when_a_prompt_appears(self):
+        s = _create_terminal_session(self.registry)
+
+        async def scenario():
+            asyncio.get_running_loop().call_later(
+                0.05, self.registry.append_output, s, "stdout", "id\r\nuid=0\r\n$ "
+            )
+            return await self._call("poll", timeout=MAX_POLL_WAIT_MS)
+
+        result = asyncio.run(scenario())
+
+        assert "uid=0" in result.output
+        assert "Process still running. Its output settled" in result.output
+        assert result.metadata["status"] == "running"
+
+    def test_poll_without_new_output_waits_for_its_timeout(self):
+        _create_terminal_session(self.registry)
+        started = time.monotonic()
+
+        result = asyncio.run(self._call("poll", timeout=300))
+
+        assert time.monotonic() - started >= 0.29
+        assert "(no new output)" in result.output
+        assert "Stopped waiting after 300 ms" in result.output
+
+    def test_poll_without_a_timeout_does_not_wait(self):
+        s = _create_terminal_session(self.registry)
+        self.registry.append_output(s, "stdout", "partial")
+
+        result = asyncio.run(self._call("poll"))
+
+        assert result.output.endswith("partial\n\nProcess still running.")
+
+    def test_poll_without_an_emulated_screen_waits_for_its_timeout(self):
+        """A daemon has no cursor to judge by, and may print in bursts."""
+        s = _create_session(session_id="term01")
+        self.registry.add_session(s)
+        self.registry.append_output(s, "stdout", "listening: ")
+        started = time.monotonic()
+
+        result = asyncio.run(self._call("poll", timeout=400))
+
+        assert time.monotonic() - started >= 0.39
+        assert "listening:" in result.output
+
+    def test_run_types_the_text_and_returns_its_output(self):
+        s = _create_terminal_session(self.registry, (0, "id\r\nuid=0\r\n$ "))
+
+        result = asyncio.run(self._call("run", text="id", timeout=MAX_POLL_WAIT_MS))
+
+        assert [call.args[0] for call in s.stdin.write.call_args_list] == ["id", "\r"]
+        assert result.success is True
+        assert result.output.startswith("$ id\nuid=0\n$")
+        assert result.metadata == {"status": "running", "session_id": "term01"}
+
+    def test_run_honours_the_bracketed_override(self):
+        s = _create_terminal_session(self.registry, (0, "\r\n$ "))
+
+        asyncio.run(self._call("run", text="id", bracketed=True))
+
+        assert s.stdin.write.call_args_list[0].args[0] == "\x1b[200~id\x1b[201~"
+
+    def test_run_does_not_return_only_the_echo_of_a_silent_command(self):
+        _create_terminal_session(self.registry, (0, "sleep 4\r\n"), (0.6, "woke\r\n$ "))
+
+        result = asyncio.run(self._call("run", text="sleep 4"))
+
+        assert "woke" in result.output
+
+    def test_run_ignores_output_that_was_waiting_before_it_typed(self):
+        s = _create_terminal_session(self.registry, (0.4, "id\r\nuid=0\r\n$ "))
+        self.registry.append_output(s, "stdout", "\r\nnotice\r\n$ ")
+        time.sleep(0.15)
+
+        result = asyncio.run(self._call("run", text="id"))
+
+        assert "notice" in result.output
+        assert "uid=0" in result.output
+
+    def test_a_pause_after_partial_output_loses_nothing(self):
+        for first, timeout, reason in (
+            ("working... ", 5000, "Its output settled"),
+            ("first\r\n", 250, "Stopped waiting after 250 ms"),
+        ):
+            with self.subTest(first=first):
+                self.registry.delete_session("term01")
+                _create_terminal_session(
+                    self.registry, (0, "go\r\n" + first), (0.6, "second\r\n$ ")
+                )
+
+                async def scenario():
+                    return (
+                        await self._call("run", text="go", timeout=timeout),
+                        await self._call("poll", timeout=MAX_POLL_WAIT_MS),
+                    )
+
+                run, poll = asyncio.run(scenario())
+
+                assert first.strip() in run.output
+                assert "second" not in run.output
+                assert f"Process still running. {reason}" in run.output
+                assert run.metadata["status"] == "running"
+                assert "second" in poll.output
+
+    def test_run_has_a_default_wait(self):
+        _create_terminal_session(self.registry, (0, "sleep 60\r\n"))
+
+        with patch("kerkov.tools.process_tool.DEFAULT_RUN_WAIT_MS", 200):
+            result = asyncio.run(self._call("run", text="sleep 60"))
+
+        assert "Stopped waiting after 200 ms" in result.output
+
+    def test_run_returns_when_the_process_exits(self):
+        s = _create_terminal_session(self.registry, (0, "exit 3\r\n"))
+
+        async def scenario():
+            asyncio.get_running_loop().call_later(
+                0.1, self.registry.mark_exited, s, 3, None, "failed"
+            )
+            return await self._call("run", text="exit 3", timeout=MAX_POLL_WAIT_MS)
+
+        result = asyncio.run(scenario())
+
+        assert "Process exited with code 3." in result.output
+        assert result.metadata["status"] == "failed"
+
+    def test_an_interrupt_ends_the_wait(self):
+        _create_terminal_session(self.registry, (0, "sleep 60\r\n"))
+
+        async def scenario():
+            interrupt = asyncio.Event()
+            asyncio.get_running_loop().call_later(0.1, interrupt.set)
+            await run_cancellable(
+                self._call("run", text="sleep 60", timeout=MAX_POLL_WAIT_MS), interrupt
+            )
+
+        started = time.monotonic()
+        with pytest.raises(InterruptedByUser):
+            asyncio.run(scenario())
+        assert time.monotonic() - started < 5
+        assert self.registry.get_session("term01") is not None
+
+    def test_run_rejects_a_session_it_cannot_type_into(self):
+        finished = _create_session(session_id="finished")
+        self.registry.add_session(finished)
+        self.registry.mark_exited(finished, 0, None, "completed")
+        pipe = _create_session(session_id="pipe")
+        pipe.stdin = MagicMock()
+        self.registry.add_session(pipe)
+
+        for session_id, error in (
+            ("missing", "No active session found"),
+            ("finished", "has already ended"),
+            ("pipe", "not an interactive terminal session"),
+        ):
+            with self.subTest(session_id=session_id):
+                params = ProcessToolParams(
+                    action="run", session_id=session_id, text="id"
+                )
+                result = asyncio.run(self.tool.run(params))
+                assert result.success is False
+                assert error in result.error
+        pipe.stdin.write.assert_not_called()
+
+    def test_run_without_text_sends_nothing(self):
+        s = _create_terminal_session(self.registry)
+
+        result = asyncio.run(self._call("run"))
+
+        assert result.success is False
+        s.stdin.write.assert_not_called()
+
+
+_PROMPT_PROGRAM = """
+import sys, time
+while True:
+    line = input("ready> ")
+    if line == "fast":
+        print("fast-" + "done")
+    elif line == "silent":
+        time.sleep(1.2)
+        print("silent-" + "done")
+    elif line == "paused":
+        print("first-" + "half", flush=True)
+        time.sleep(1.2)
+        print("second-" + "half")
+    elif line == "ask":
+        print("hello", input("Name: "))
+    elif line == "quit":
+        sys.exit(3)
+"""
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [("fast", "fast-done"), ("silent", "silent-done")],
+        [("paused", "second-half"), ("quit", "Process exited with code 3.")],
+        [("ask", "Name:"), ("kerkov", "hello kerkov")],
+    ],
+    ids=["silent", "paused-then-exit", "asks-for-input"],
+)
+def test_run_drives_a_real_terminal(steps, tmp_path: Path) -> None:
+    program = tmp_path / "prompt.py"
+    program.write_text(_PROMPT_PROGRAM, encoding="utf-8")
+    registry, supervisor = SessionRegistry(job_ttl_s=60), ProcessSupervisor()
+    exec_tool = ExecTool(
+        execution_enabled=True, registry=registry, supervisor=supervisor
+    )
+    tool = ProcessTool(registry=registry, supervisor=supervisor)
+
+    async def scenario() -> None:
+        started = await exec_tool.run(
+            ExecToolParams(
+                command=f'"{sys.executable}" "{program}"', mode=ExecMode.SESSION
+            )
+        )
+        session_id = started.metadata["session_id"]
+        assert "action=run" in started.output
+        try:
+            for text, expected in steps:
+                begun = time.monotonic()
+                result = await tool.run(
+                    ProcessToolParams(
+                        action="run", session_id=session_id, text=text, timeout=30_000
+                    )
+                )
+                assert expected in result.output
+                assert time.monotonic() - begun < 15
+        finally:
+            await supervisor.shutdown()
+
+    asyncio.run(scenario())

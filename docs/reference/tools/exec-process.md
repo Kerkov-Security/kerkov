@@ -121,13 +121,7 @@ An interactive session, then driving it:
 ```
 
 ```json
-{ "action": "paste", "session_id": "4f2a9c1e", "text": "id; uname -a" }
-```
-```json
-{ "action": "submit", "session_id": "4f2a9c1e" }
-```
-```json
-{ "action": "poll", "session_id": "4f2a9c1e", "timeout": 3000 }
+{ "action": "run", "session_id": "4f2a9c1e", "text": "id; uname -a" }
 ```
 
 A daemon left running for the rest of the engagement:
@@ -155,17 +149,23 @@ Manages the sessions `exec` started. Every action but `list` needs a
 
 | Action | What it does | Default approval |
 |---|---|---|
+| `run` | Type text into a terminal session, press Enter and return the new output. | Prompts |
 | `list` | Every session, running and finished. | Allowed |
 | `poll` | New output since the last read, optionally waiting for more. | Allowed |
 | `log` | Output history: the last 200 lines, or a window you page into. | Allowed |
-| `paste` | Send text into a PTY session. | Prompts |
+| `paste` | Type text into a PTY session without pressing Enter. | Prompts |
 | `submit` | Press Enter. | Prompts |
 | `write` | Send raw bytes to stdin. Pipe sessions only. | Prompts |
 | `send_keys` | Send control or special keys. | Prompts |
 | `kill` | Terminate the session's process tree. | Prompts |
 
-**Typing into a PTY session is `paste` then `submit`, not `write`.** `write`
-exists for `stdio=pipe` sessions, where there is no terminal to paste into.
+**Use `run` for commands in a terminal session.** It does what `paste`, `submit`
+and `poll` do, in one call. Use `paste` and `submit` separately for a password
+prompt or a full-screen program. `run` needs a session started with
+`mode=session` that got a terminal; a finished session, a daemon or a pipe
+session returns an error and nothing is sent.
+
+`write` exists for `stdio=pipe` sessions, where there is no terminal to type into.
 `send_keys` is only for keys that have no text form — `C-c`, `Up`, `Tab`,
 `Escape`, `F1`–`F12` — never for typing.
 
@@ -175,8 +175,8 @@ exists for `stdio=pipe` sessions, where there is no terminal to paste into.
 |---|---|---|---|
 | `action` | string | **required** | — |
 | `session_id` | string | — | Every action except `list` |
-| `text` | string | — | `paste` |
-| `bracketed` | boolean | auto-detected | `paste`. Overrides the session's tracked bracketed-paste state. If a paste fails — a password prompt is the usual case — retry with `false`. |
+| `text` | string | — | `run`, `paste` |
+| `bracketed` | boolean | auto-detected | `run`, `paste`. Overrides the session's tracked bracketed-paste state. If a paste fails — a password prompt is the usual case — retry with `false`. |
 | `data` | string | — | `write` |
 | `eof` | boolean | `false` | `write`. Close stdin afterwards. |
 | `keys` | array[string] | — | `send_keys`. Key tokens such as `["C-c"]`, `["Up"]`, `["S-Tab"]`. |
@@ -184,18 +184,45 @@ exists for `stdio=pipe` sessions, where there is no terminal to paste into.
 | `literal` | string | — | `send_keys`. A literal string, sent as-is. |
 | `offset` | integer | `0` | `log`. Zero-based first line of the window. |
 | `limit` | integer | — | `log`. Lines to return from `offset`. Omit both it and `offset` for the default tail. |
-| `timeout` | integer | — | `poll`. Milliseconds to wait for new output, clamped to 120000. |
+| `timeout` | integer | `run`: `10000`; `poll`: no wait | `run`, `poll`. The most milliseconds to wait for new output, clamped to 120000. |
+
+### When a wait ends
+
+`run`, and `poll` with a `timeout`, return as soon as one of these happens:
+
+- The process exits.
+- New output arrives, stays quiet for half a second and leaves the cursor after
+  text on its line, as it is at `$ `, `>>> ` or `Name: `.
+- The timeout passes.
+
+A command that is still working normally leaves the cursor on an empty line below
+its echo, so `sleep 4` is not reported early. This is a guess: a program that
+prints `Working... ` and then pauses looks like a prompt. A wrong guess loses
+nothing. The result says the process is still running and why the wait ended, and
+the next `poll` returns the rest.
+
+Wait for the first prompt before using `run`, for example with a `poll` while SSH
+connects. Text sent earlier still runs once the shell is ready, but the first
+`run` can return at the prompt, and its output then arrives with the next call.
+
+A shell that prints no prompt, such as a raw reverse shell behind `nc`, always
+waits for the timeout, so give those a short one. So does `poll` on a daemon,
+which has no emulated screen to check.
 
 ### Approval
 
 An approval saved from a `process` prompt widens to **the action** — `kill` and
-`log` are not the same grant. Four read-only actions ship auto-approved:
+`log` are not the same grant. Three read-only actions ship auto-approved:
 
 ```yaml
 - allow: "process({'action': 'list'})"
 - allow: "process({'action': 'poll'})"
 - allow: "process({'action': 'log'})"
 ```
+
+`run` is its own grant: a saved approval for `paste`, `submit` or `poll` does not
+cover it. Denials do carry over. A rule that denies `paste` or `submit` also denies
+a `run` it would match, so an existing deny keeps working.
 
 `process` has no capability gate of its own. It drives sessions `exec` already
 started, and making them unkillable by turning execution off mid-engagement
@@ -204,8 +231,8 @@ would be worse than the alternative.
 ### Returns
 
 `list` returns a table of sessions with `running_count` and `finished_count` in
-metadata. `poll` and `log` return output text with `status` and `session_id`;
-`poll` waits in 250 ms slices up to its timeout and returns whatever arrived.
+metadata. `run`, `poll` and `log` return output text with `status` and
+`session_id`.
 `kill` reports `status: "killed"`.
 
 `log` tails by default, and **only** by default: with `limit` unset and `offset`
