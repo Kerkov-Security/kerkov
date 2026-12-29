@@ -132,6 +132,12 @@ prefix stays identical.
 | Proxy (`zap`) | 485 | Deferred. Checked with a scripted model, not a live one |
 | Containers | 376 | Deferred. Live runs delegated Compose work to `container-operator`, which always has the tool |
 
+The `scoring` group (`cvss_calculate`) came later and was deferred from the start, because
+only some conversations score a finding. Measured against `99f3a082`, its line in
+`load_tools` adds 17 tokens to each request of the main assistant, and its definition adds
+199 once loaded. In four live tasks with the Codex provider that needed a score and did not
+name the tool, the model loaded it each time.
+
 `exec`, `process`, `read`, `search_files`, `write`, `http`, `web_search`, `read_url`, `cve_lookup`,
 `ledger`, `recall`, `skill_lookup`, `delegate` and `agent_wait` stay visible. Ordinary
 tasks use them or the system prompt refers to them, so deferring them would trade a

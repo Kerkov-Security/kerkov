@@ -75,6 +75,7 @@ what enables each one.
 | `http` | `reference/tools/http.md` |
 | `web_search`, `read_url`, SearXNG, Tavily | `reference/tools/web-search.md` |
 | `cve_lookup` | `reference/tools/cve-lookup.md` |
+| `cvss_calculate` | `reference/tools/cvss-calculate.md` |
 | `browser` | `reference/tools/browser.md` |
 | Your own Chrome or Edge | `reference/tools/local-browser.md` |
 | MCP servers | `reference/tools/mcp.md` |

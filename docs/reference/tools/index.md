@@ -11,7 +11,7 @@ worked examples, and the configuration and tools related to it.
 
 ## The suite
 
-`ToolSuite.get_tools()` (`src/kerkov/tools/tool_suite.py`) always builds seventeen
+`ToolSuite.get_tools()` (`src/kerkov/tools/tool_suite.py`) always builds eighteen
 tools. Two more are conditional, and the CLI adds six on top once the session
 exists. The main assistant also has `end_turn`.
 
@@ -25,6 +25,7 @@ exists. The main assistant also has `end_turn`.
 | `http` | [HTTP](http.md) | Always |
 | `read_url` | [Web search and page reads](web-search.md) | Always |
 | `cve_lookup` | [CVE lookup](cve-lookup.md) | Always |
+| `cvss_calculate` | [CVSS calculator](cvss-calculate.md) | Always |
 | `container_lifecycle` | [Container lifecycle](container.md) | Always |
 | `sbom_generate` | [SBOM and vulnerability scan](sbom-vulnerability-scan.md) | Always |
 | `vulnerability_scan` | [SBOM and vulnerability scan](sbom-vulnerability-scan.md) | Always |
@@ -47,7 +48,7 @@ exists. The main assistant also has `end_turn`.
 
 Registered does not mean sent. The definitions of the specialist tools — compliance
 and Ansible, SBOM, vulnerability and SAST scanning, `browser`, `zap`,
-`container_lifecycle` and large MCP servers — reach the model only once the
+`container_lifecycle`, `cvss_calculate` and large MCP servers — reach the model only once the
 conversation loads them. See [`load_tools`](load-tools.md).
 
 Six tools are registered by the front end rather than the suite because they
@@ -157,7 +158,7 @@ directory, an action, the whole tool, or nothing at all.
 
 | Breadth | Tools |
 |---|---|
-| Whole tool | `search_files`, `cve_lookup`, `web_search`, `skill_lookup`, `recall`, `ledger`, `agent_wait`, `load_tools` |
+| Whole tool | `search_files`, `cve_lookup`, `cvss_calculate`, `web_search`, `skill_lookup`, `recall`, `ledger`, `agent_wait`, `load_tools` |
 | The action | `process`, `zap`, `browser`, `container_lifecycle` |
 | The origin | `http`, `read_url` |
 | The containing directory | `read`, `write` |

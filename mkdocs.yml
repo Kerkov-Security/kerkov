@@ -115,6 +115,7 @@ nav:
           - HTTP: reference/tools/http.md
           - Web search and page reads: reference/tools/web-search.md
           - CVE lookup: reference/tools/cve-lookup.md
+          - CVSS calculator: reference/tools/cvss-calculate.md
           - Container lifecycle: reference/tools/container.md
           - SBOM and vulnerability scan: reference/tools/sbom-vulnerability-scan.md
           - SAST: reference/tools/sast.md

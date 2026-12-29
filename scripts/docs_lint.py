@@ -62,6 +62,7 @@ TOOL_PAGES = {
     "compliance_report": "reference/tools/compliance.md",
     "compliance_scan": "reference/tools/compliance.md",
     "cve_lookup": "reference/tools/cve-lookup.md",
+    "cvss_calculate": "reference/tools/cvss-calculate.md",
     "zap": "reference/tools/zap.md",
     "skill_lookup": "reference/tools/skill.md",
     "recall": "reference/tools/recall.md",
