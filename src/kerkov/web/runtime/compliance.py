@@ -37,6 +37,7 @@ from kerkov.core.workflows.compliance import (
     merge_history,
 )
 from kerkov.core.workflows.compliance import read_evidence as read_artifact
+from kerkov.core.workflows.compliance_chat import assessment_question
 from kerkov.core.workflows.context import WorkflowContext, WorkflowObserver
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_notice
 from kerkov.models.basic_models import ToolCall
@@ -54,6 +55,37 @@ if TYPE_CHECKING:
 _EXPORT_CHUNK_CHARS = 64 * 1024
 
 
+def _console_result(projection: dict[str, Any]) -> dict[str, Any]:
+    """Derive the draft at display time, including for runs saved before blocker codes."""
+    run = projection.copy()
+    run.pop("assessment_question", None)
+    if (
+        run.get("status") == "failed"
+        and run["request"]["action"] == "assess"
+        and not run["request"]["scan"].get("openscap")
+        and not run.get("readiness_blocker")
+    ):
+        for prefix, code in (
+            (
+                "Docker is installed, but its daemon is not running or is unreachable.",
+                "docker_daemon",
+            ),
+            (
+                "Docker is installed, but this user cannot access the daemon.",
+                "docker_permission",
+            ),
+            ("Install Docker and put its CLI on the controller PATH", "docker_cli"),
+            ("Could not run the Docker CLI.", "docker_cli"),
+        ):
+            if run["detail"].startswith(prefix):
+                run["readiness_blocker"] = code
+                break
+    question = assessment_question(run)
+    if question:
+        run["assessment_question"] = question
+    return run
+
+
 class WebWorkflowObserver(WorkflowObserver):
     """Publish run projections to the browser's compliance panel."""
 
@@ -68,7 +100,7 @@ class WebWorkflowObserver(WorkflowObserver):
             {
                 "context_id": self.context_id,
                 "message_id": self.message_id,
-                "run": projection,
+                "run": _console_result(projection),
             },
         )
 
@@ -310,7 +342,12 @@ async def list_runs(session: WebKerkovSession, content: dict[str, Any]) -> None:
     )
     session.bus.emit(
         "compliance.snapshot",
-        {"context_id": context_id, "runs": merge_history(records, projection)},
+        {
+            "context_id": context_id,
+            "runs": [
+                _console_result(run) for run in merge_history(records, projection)
+            ],
+        },
     )
 
 

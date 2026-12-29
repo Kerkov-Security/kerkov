@@ -338,6 +338,8 @@ def test_removing_a_queued_message_before_preview_finishes_keeps_auto(dashboard:
 def test_restart_after_docker_failure_reuses_the_scan_without_automatic_fixes(
     dashboard: Page, origin: str, failure: dict, guidance: str
 ):
+    from kerkov.web.runtime.compliance import _console_result
+
     page = dashboard
     _open(page, cached=True, configure=False)
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
@@ -353,7 +355,7 @@ def test_restart_after_docker_failure_reuses_the_scan_without_automatic_fixes(
         controls=[],
         **failure,
     )
-    _finish(page, first, record)
+    _finish(page, first, _console_result(record))
     card = page.get_by_role("article", name="Compliance assessment")
     expect(card).to_contain_text("Docker")
     draft = page.get_by_label("Message", exact=True)

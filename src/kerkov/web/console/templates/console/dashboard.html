@@ -15,14 +15,14 @@
     <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=7">
     <script src="{% static 'console/agents.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/resource-profile.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=26">
+    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=27">
     <script src="{% static 'console/compliance-projects.js' %}?v=9" defer></script>
     <script src="{% static 'console/compliance-builder.js' %}?v=1" defer></script>
     <script src="{% static 'console/compliance-fixes.js' %}?v=8" defer></script>
     <script src="{% static 'console/assessment-guide.js' %}?v=1" defer></script>
-    <script src="{% static 'console/host-compliance.js' %}?v=46" defer></script>
+    <script src="{% static 'console/host-compliance.js' %}?v=47" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
-    <script src="{% static 'console/inventory.js' %}?v=22" defer></script>
+    <script src="{% static 'console/inventory.js' %}?v=23" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=5" defer></script>
     <script src="{% static 'console/providers.js' %}?v=3" defer></script>
     <script src="{% static 'console/network-map.js' %}?v=8" defer></script>
@@ -44,7 +44,7 @@
     <script src="{% static 'console/mcp.js' %}?v=4" defer></script>
     <script src="{% static 'console/elicitation.js' %}?v=1" defer></script>
     <script src="{% static 'console/queue.js' %}?v=2" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=61" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=62" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -390,6 +390,7 @@
                     <p id="compliance-result-source" class="eyebrow" hidden></p>
                     <h3 id="compliance-result-title"></h3>
                     <p id="compliance-result-detail"></p>
+                    <button id="compliance-ask" type="button" class="inventory-link" title="Add a question to your conversation draft without sending it" hidden>Ask about this result</button>
                   </div>
                   <div class="compliance-actions">
                     <button id="compliance-reassess" type="button" class="inventory-button">Rescan saved profile</button>

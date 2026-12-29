@@ -886,6 +886,13 @@ Kerkov. Choose **Check Docker** to test the connection. It runs a read-only
 alone. When Docker is ready, choose **Restart assessment** to run the checks
 again with the saved profile and normal approvals.
 
+To revisit a specific assessment, open it in **Previous assessments** and
+choose **Ask about this result**. Kerkov adds an editable question to your
+conversation draft. It includes the run reference, host, profile, known failure
+cause and any new control counts available for that run. Raw logs and SSH
+file paths stay out of the question. Review it and press Enter when ready.
+Opening the draft makes no model call and runs no assessment.
+
 If an assessment cannot connect, choose **Review SSH settings** in the
 conversation to check the selected host's connection before starting a new run.
 This button opens the relevant field without retrying. The Cinc scanner runs
