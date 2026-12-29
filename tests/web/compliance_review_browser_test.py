@@ -137,6 +137,42 @@ def test_control_drawer_shows_evidence_safely_and_restores_keyboard_focus(
     assert page.locator("#compliance-control-detail").text_content() == ""
 
 
+@pytest.mark.parametrize("status", ["failed", "blocked", "interrupted", "incomplete"])
+def test_stopped_assessment_has_no_empty_check_filters(
+    dashboard: Page, status: str
+) -> None:
+    page = dashboard
+    open_compliance(page, configure=True)
+    connect(page)
+    record = saved_preview(page)
+    record["request"].update(action="assess", remediation=None)
+    controls = record.pop("controls")
+    record.update(
+        status=status, before=None, after=None, detail="Stopped during setup."
+    )
+
+    def show() -> None:
+        emit(page, "compliance.updated", {"context_id": "context-1", "run": record})
+
+    show()
+    expect(page.locator("#compliance-result")).to_contain_text("Stopped during setup.")
+    expect(page.get_by_role("button", name="Restart assessment")).to_be_enabled()
+    expect(page.locator("#compliance-run-review")).to_be_hidden()
+    page.locator("#compliance-run-details > summary").click()
+    expect(page.locator("#compliance-readiness-context")).to_contain_text(
+        "No assessment results"
+    )
+    assert not sent(page, "compliance.run")
+
+    record["controls"] = controls
+    show()
+    expect(page.locator("#compliance-control-search")).to_be_visible()
+    expect(page.locator("#compliance-controls")).to_contain_text("Protect account file")
+    record.update(controls=[], before={"report_artifact": "prior.json"})
+    show()
+    expect(page.locator("#compliance-control-search")).to_be_visible()
+
+
 def test_filters_use_latest_assessed_outcome_and_search_profile_title_or_id(dashboard):
     page = dashboard
     record = _show_record(page)

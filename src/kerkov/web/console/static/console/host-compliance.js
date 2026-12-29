@@ -2081,7 +2081,10 @@ class HostCompliance {
     }
     this.savedRun = record;
     this.updateSetupSummary(record);
-    this.el("compliance-run-review").hidden = false;
+    const stoppedWithoutResults = record.request.action === "assess" &&
+      ["failed", "blocked", "interrupted", "incomplete"].includes(record.status) &&
+      !record.controls?.length && !record.before && !record.after;
+    this.el("compliance-run-review").hidden = stoppedWithoutResults;
     this.el("compliance-run-details").hidden = false;
     const titles = { running: "Workflow in progress", previewed: "Preview ready for review", verified: "Baseline verified", passed: "Baseline checks passed", attention: "Baseline needs attention", interrupted: "Workflow interrupted", failed: "Workflow needs review", blocked: "Workflow blocked", incomplete: "Workflow incomplete" };
     this.result(titles[record.status] || record.status, `${this.sshEndpoint(record.request.scan)} · ${this.profileLabel(record)}`, record);
@@ -2094,7 +2097,8 @@ class HostCompliance {
       if (stage === record.stage) node.setAttribute("aria-current", "step");
       return node;
     }));
-    this.text("compliance-readiness-context", record.status === "running" ? "Checks performed before execution." : "Preflight checks recorded before execution; assessment outcomes are shown above.");
+    this.text("compliance-readiness-context", stoppedWithoutResults ? "No assessment results were recorded. Review the readiness checks below."
+      : record.status === "running" ? "Checks performed before execution." : "Preflight checks recorded before execution. Assessment outcomes are shown above.");
     this.el("compliance-readiness").replaceChildren(...(record.readiness || []).map(check => this.node("li", `compliance-check-${check.status}`, `${check.name}: ${check.detail}`)));
     const project = record.plan?.profile_bundle;
     const scapSource = record.plan?.scap_source;
