@@ -57,7 +57,7 @@ PROVIDER_REQUESTS = PROVIDER_MUTATIONS | {
     "provider.settings",
     "provider.test",
 }
-QUEUE_ACTIONS = {"top", "send_now", "edit", "remove"}
+QUEUE_ACTIONS = {"top", "send_now", "resume", "edit", "remove"}
 APPROVAL_DECISIONS = {
     "approve",
     "approve_once",
@@ -667,6 +667,16 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             )
         elif action == "send_now":
             done = queue.send_now(entry_id)
+        elif action == "resume":
+            done = (
+                not self._turn_running()
+                and not self._engagement_mutation_pending()
+                and not self._provider_mutation_pending()
+                and queue.resume(entry_id)
+            )
+            detail = (
+                "The conversation changed. Review waiting messages before resuming."
+            )
         elif action == "top":
             done = queue.move_to_top(entry_id)
         else:
@@ -684,7 +694,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                     "detail": detail,
                 },
             )
-        elif action == "send_now":
+        elif action in {"send_now", "resume"}:
             self._start_next_turn()
 
     def _turn_running(self) -> bool:

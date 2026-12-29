@@ -359,6 +359,32 @@ async def test_stop_holds_the_queue_until_the_operator_sends_again(runtime):
 
 
 @pytest.mark.asyncio
+async def test_resume_only_releases_the_held_messages_after_cleanup(runtime):
+    model = _Model("wait", "Both read.")
+    console = await _connect(runtime, model)
+    try:
+        turn = await console.send("go")
+        await _wait(model.waiting)
+        first = await console.queue("first")
+        second = await console.queue("second")
+        await console.act("resume", first)
+        await console.until("queue.rejected")
+        assert not console.web.message_queue.send_now_requested.is_set()
+        await console.stop(turn)
+        await console.until("user.message.complete")
+        await console.settle()
+        await console.act("resume", second)
+        await console.until("queue.rejected")
+        assert console.web.message_queue.held
+        await console.act("resume", first)
+        await console.until("user.message.complete")
+        assert console.said == ["go", "first", "second"]
+        assert len(model.requests) == 2
+    finally:
+        await console.communicator.disconnect()
+
+
+@pytest.mark.asyncio
 async def test_a_failed_turn_holds_the_queue_and_a_command_can_go_first(runtime):
     failure = ProviderAPIError("unavailable")
     model = _Model("wait", failure, "Answered.")

@@ -65,6 +65,19 @@ def test_a_hold_lasts_until_the_operator_sends_again():
     assert queue.take_next().text == "held"
 
 
+def test_resume_only_releases_a_held_queue_in_the_order_seen():
+    queue = MessageQueue()
+    first = queue.add("first")
+    second = queue.add("second")
+    assert not queue.resume(first.id)
+    queue.hold()
+    assert not queue.resume(second.id) and queue.held
+    assert queue.resume(first.id) and queue.ready
+    assert not queue.send_now_requested.is_set()
+    assert not queue.resume(first.id)
+    assert queue.take_next() == first and queue.take_next() == second
+
+
 def test_send_now_goes_first_releases_a_hold_and_asks_for_the_turn_to_end():
     queue = MessageQueue()
     queue.add("first")

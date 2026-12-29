@@ -371,15 +371,15 @@ restart, or confirmation dialog is required.
 
 ## Sending messages during a run
 
-The composer stays available while Kerkov is working. Press **Enter** to queue a
-message. Queued messages are listed above the composer. The assistant reads them
-as soon as its current tool calls finish, in the same run. If the run ends first,
-they start the next one. Queuing a message leaves a pending approval open. The
-queue holds up to 20 messages.
+Press **Enter** once. Your message appears immediately in Conversation.
+If a reply or tool is running, the assistant reads your follow-up after the
+current step. If the run ends first, your message starts the next one.
+Sending leaves pending approvals open. Up to 20 messages can wait at a time.
+While a message is waiting you can use these controls.
 
 | Button | Action |
 | --- | --- |
-| **Send now** | Interrupt the reply or tool that is running, or withdraw a pending approval without running the call, so the message is read next. The line above the list names what stops. |
+| **Resume messages** | Continue in order when messages are on hold and the conversation is idle |
 | **Move to top** | Send this message first, without interrupting |
 | **Edit** | Move the message back to the composer, before any draft |
 | **Remove** | Drop the message |
@@ -387,15 +387,16 @@ queue holds up to 20 messages.
 - **Commands** wait for the run to end and then run one at a time. Messages
   queued after a command wait for it unless you move them to the top. `/help`
   opens immediately.
-- **Stop** puts the queue on hold until you send something. A failed run, or one
-  that reaches the iteration limit, does the same. While the queue is on hold and
+- **Stop** puts messages on hold until you resume them or send a new message.
+  A failed run or a run that reaches the iteration limit does the same.
+  While the queue is on hold and
   nothing is running, commands run immediately, so you can change a setting
   before you send the rest.
 - **Compliance runs** finish before queued messages are sent. A run that fails,
   is blocked or ends incomplete puts the queue on hold, as does a project
-  preparation or fix import that fails or is denied. **Send now** is unavailable
-  during a run. When **Automatic fixes** is on, a queued message takes priority
-  at the end of the current step. The next step stays off until you review
+  preparation or fix import that fails or is denied. When **Automatic fixes**
+  is on, a queued message takes priority at the end of the current step.
+  The next step stays off until you review
   the result and continue manually. Queueing a message does not stop work
   already in progress. Use **Stop** to request an interruption.
 - **Changing engagements** drops what is still queued. The exception is what you
