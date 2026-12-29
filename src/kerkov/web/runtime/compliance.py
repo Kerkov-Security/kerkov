@@ -329,7 +329,12 @@ async def read_evidence(session: WebKerkovSession, content: dict[str, Any]) -> N
     ):
         session.bus.emit(
             "compliance.evidence",
-            {"context_id": context_id, "run_id": content.get("run_id"), "body": body},
+            {
+                "context_id": context_id,
+                "run_id": content.get("run_id"),
+                "phase": content.get("phase"),
+                "body": body,
+            },
         )
 
 

@@ -377,6 +377,12 @@ class AnsibleTool(BaseTool):
             metadata["status"] = "completed" if success else "failed"
             error = None
             if not success:
+                # Keep only task labels from the no_log-aware callback in saved runs.
+                task_details["failed_tasks"] = [
+                    {"kind": entry["kind"], "task": entry["task"]}
+                    for entry in summary["failed_tasks"]
+                    if entry["kind"] in {"failed", "unreachable"} and entry["task"]
+                ][:3]
                 detail = (
                     f"Ansible reported {', '.join(problems)}."
                     if problems

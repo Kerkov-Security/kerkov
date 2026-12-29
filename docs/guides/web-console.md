@@ -915,12 +915,17 @@ keys stay in their existing files; normal approvals still govern execution.
   the SSH endpoint, shows tasks that Ansible predicts will change, and lists the
   proposed settings for failed built-in checks. Check mode can still make
   changes. **View preview evidence** opens the saved run, where you can open the
-  Ansible log.
+  Ansible log. If Ansible fails, the card marks the estimates as partial,
+  shows up to three reported task names where available, and offers **View
+  Ansible log**. Long log previews keep the beginning and the final recap.
 - **Open saved preview** reopens a preview in Conversation. Select **Apply fixes**
   on its conversation card. The workflow validates the same endpoint, settings
   and file hashes, assesses before applying the paired playbook, then verifies
   against the same profile snapshot. The remediation card shows tasks Ansible
   reported changing and the follow-up assessment outcome when available.
+  If a community role stops before Ansible starts, **Review preview again**
+  returns to the current preview for a manual decision. An interrupted or
+  uncertain apply needs a fresh assessment before another attempt.
 
 **Allow installing missing Python 3 during apply** is unchecked by default.
 When enabled, remediation checks for a compatible interpreter over raw SSH before
