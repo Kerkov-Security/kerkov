@@ -17,6 +17,16 @@ BLOCKERS = {
     "controller_platform": "The controller requires Linux, macOS or WSL.",
     "ansible": "Ansible is unavailable on the controller.",
 }
+SCAN_FAILURES = {
+    "ssh_refused": "The SSH connection from the Cinc container was refused.",
+    "ssh_unreachable": "The Cinc container could not reach the SSH endpoint.",
+    "ssh_dns": "The Cinc container could not resolve the SSH hostname.",
+    "ssh_trust": "SSH host key verification failed.",
+    "ssh_auth": "SSH public-key authentication failed.",
+    "ssh": "Cinc could not start an SSH session.",
+    "sudo": "The assessment required noninteractive sudo.",
+    "scanner": "The scanner could not provide a verified result.",
+}
 OUTCOMES = ("passed", "failed", "error", "skipped", "waived", "no_tests")
 
 
@@ -59,11 +69,16 @@ def compliance_note(record: dict[str, Any]) -> Message:
         data["saved"] = False
     else:
         data["run"] = record["id"][:12]
-    blocker = BLOCKERS.get(record.get("readiness_blocker"))
+    code = record.get("readiness_blocker")
+    blocker = BLOCKERS.get(code) if isinstance(code, str) else None
     if blocker:
         data["readiness"] = blocker + " This check precedes target SSH."
     elif any(item.get("status") == "blocked" for item in record.get("readiness", [])):
         data["readiness"] = "Preparation stopped before the assessment ran."
+    elif record["status"] == "failed" and not scan.get("openscap"):
+        failure = record.get("scan_failure")
+        if isinstance(failure, str) and failure in SCAN_FAILURES:
+            data["scan_failure"] = SCAN_FAILURES[failure]
     if record["status"] == "blocked":
         if record.get("block_reason") == "plan_changed":
             data["blocked"] = (
@@ -80,6 +95,13 @@ def compliance_note(record: dict[str, Any]) -> Message:
         data["verification"] = "No new verified assessment."
     if request["action"] == "apply":
         data["remediation_attempted"] = record.get("remediation_attempted") is True
+        remediation = record.get("remediation")
+        if (
+            data["remediation_attempted"]
+            and isinstance(remediation, dict)
+            and remediation.get("success") is False
+        ):
+            data["remediation_failed"] = True
     plan = record.get("plan") or {}
     if (
         request["action"] == "assess"

@@ -1159,6 +1159,14 @@ async def test_community_role_previews_applies_and_verifies_in_web_session(
             assert not applied["after"] and not applied["remediation"]
             return
         assert approvals[5:] == ["compliance_scan"]
+        note = session.conversation_history[-1]
+        assert note.context_only and "ansible.log" not in note.content
+        facts = json.loads(note.content.split("\n", 1)[1])
+        assert facts["remediation_attempted"]
+        if applied["remediation"]["success"]:
+            assert "remediation_failed" not in facts
+        else:
+            assert facts["remediation_failed"] is True
         if outcome == "denied_verification":
             assert applied["status"] == "blocked" and not applied["after"]
             assert len(executor.calls) == 2 and len(scans) == 3
@@ -1189,6 +1197,7 @@ async def test_community_role_previews_applies_and_verifies_in_web_session(
             else:
                 assert "SSH connection timed out." in applied["detail"]
                 assert applied["scan_failure"] == "ssh_unreachable"
+                assert "could not reach the SSH endpoint" in facts["scan_failure"]
             assert len(executor.calls) == 2 and len(scans) == 4
             return
         if outcome == "failed_apply":
