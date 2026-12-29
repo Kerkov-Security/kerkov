@@ -388,7 +388,11 @@ class CopyTest(unittest.TestCase):
                 )
                 if narration:
                     sink.assistant_text(narration)
-            await pilot.pause()
+            # Calls fold only after the layout that first shows the transcript.
+            for _ in range(100):
+                await pilot.pause(0.02)
+                if app.query(ToolGroupHeader):
+                    break
             group = app.query(ToolGroupHeader).first()
             with patch(
                 "kerkov.tui.app.copy_text", side_effect=lambda a, t: copied.append(t)
