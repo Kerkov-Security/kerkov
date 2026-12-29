@@ -293,6 +293,36 @@ def test_a_refused_message_returns_ahead_of_the_next_draft(
     expect(_composer(page)).to_have_value(f"refused\n{draft}!" if draft else "refused!")
 
 
+@pytest.mark.parametrize("returned_by", ["rejection", "edit"])
+def test_enter_keeps_a_returned_message_typed_over_with_a_command(
+    dashboard: Page, returned_by: str
+) -> None:
+    page = dashboard
+    commands = [{"name": "/clear", "summary": "Start over", "args": []}]
+    emit(page, "session.ready", {"provider_ready": True, "commands": commands})
+    _start(page)
+    if returned_by == "edit":
+        emit(page, "queue.updated", _entries("kept"))
+        _action(page, "Edit", "kept").click()
+    else:
+        message_id = _send_unanswered(page, "kept")
+    _composer(page).press_sequentially("/cl")
+    expect(page.locator("#command-suggestions")).to_be_visible()
+    if returned_by == "edit":
+        emit(page, "queue.updated", _entries())
+        emit(page, "queue.edited", {"entry_id": "id-kept", "message": "kept"})
+    else:
+        emit(
+            page,
+            "user.message.rejected",
+            {"message_id": message_id, "detail": "The queue is full."},
+        )
+    expect(_composer(page)).to_have_value("kept\n/cl")
+    expect(page.locator("#command-suggestions")).to_be_hidden()
+    _composer(page).press("Enter")
+    assert last_request(page, "user.message")["message"] == "kept\n/cl"
+
+
 def test_a_disconnect_returns_only_the_unanswered_message(dashboard: Page) -> None:
     page = dashboard
     _start(page, "answered")

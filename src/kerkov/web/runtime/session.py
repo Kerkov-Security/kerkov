@@ -1401,6 +1401,9 @@ class WebKerkovSession:
             self.output.feedback_turn_id = prompt.turn_id if prompt else None
             with answered_by(self.elicitations):
                 await self.engine.run_loop(session)
+            if queue is None and session.outcome == "stuck":
+                # The engine holds only the queue it was given: none here.
+                self.message_queue.hold()
             self.compaction_warning_shown = session.compaction_warning_shown
         finally:
             self.output.feedback_turn_id = None

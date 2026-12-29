@@ -390,8 +390,9 @@ queue holds up to 20 messages.
 - **Stop** puts the queue on hold until you send something. A failed run does the
   same. While the queue is on hold and nothing is running, commands run
   immediately, so you can change a setting before you send the rest.
-- **Compliance runs** finish before queued messages are sent. **Send now** is
-  unavailable during a run.
+- **Compliance runs** finish before queued messages are sent. A run that fails
+  or stops partway puts the queue on hold. **Send now** is unavailable during a
+  run.
 - **Changing engagements** drops what is still queued. The exception is what you
   queued behind `/clear`, which goes to the new conversation.
 

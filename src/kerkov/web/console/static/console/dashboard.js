@@ -1140,6 +1140,8 @@ function prependDraft(text) {
   const added = value ? `${text}\n` : text;
   input.value = added + value;
   input.setSelectionRange(added.length + selectionStart, added.length + selectionEnd);
+  // Suggestions for the old draft would replace all of the new one on Enter.
+  commandSuggestions.close();
   resizeInput();
 }
 

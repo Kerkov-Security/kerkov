@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -519,6 +519,36 @@ async def test_a_compliance_run_finishes_before_queued_messages_go_out():
     await asyncio.sleep(0)
     await consumer._message_task
     assert handled == [("assess", False), ("later", True)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content, cut_off", [("", False), ("Partial", True)])
+async def test_an_unusable_workflow_reply_holds_the_queue(runtime, content, cut_off):
+    reply = LLMResponse(
+        content=content, model="fake-model", output_limit_reached=cut_off
+    )
+    model = _Model("wait", reply, "Unwanted.")
+    console = await _connect(runtime, model)
+    web = console.web
+    handle = web.handle_user_message
+
+    async def as_workflow(message, *, message_id=None, **options):
+        await handle(message, workflow_id=message_id, **options)
+
+    try:
+        with patch.object(web, "handle_user_message", as_workflow):
+            await console.send("assess")
+            await _wait(model.waiting)
+            await console.queue("hold me")
+            model.release.set()
+            await console.until("user.message.complete")
+            await console.settle()
+        assert len(model.requests) == 1
+        assert console.queued == ["hold me"]
+        assert web.message_queue.held
+        assert "hold me" not in console.said
+    finally:
+        await console.communicator.disconnect()
 
 
 @pytest.mark.asyncio
