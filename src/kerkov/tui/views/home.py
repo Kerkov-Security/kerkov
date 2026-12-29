@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+from functools import partial
 from time import monotonic
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -469,7 +470,9 @@ class HomeView(Vertical):
         host = getattr(self.app, "host", None)
         if host is None:
             return
-        self.run_worker(self._load_recent(host), group="home-recent", exclusive=True)
+        self.run_worker(
+            partial(self._load_recent, host), group="home-recent", exclusive=True
+        )
 
     async def _load_recent(self, host: object) -> None:
         store = getattr(host, "engagement_store", None)

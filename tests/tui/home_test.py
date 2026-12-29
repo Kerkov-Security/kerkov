@@ -530,6 +530,18 @@ class RecentEngagementsTest(unittest.TestCase):
 
             asyncio.run(scenario())
 
+    def test_superseded_home_refresh_never_starts_a_read(self) -> None:
+        async def body(app: KerkovTui, host: Any, pilot: Any) -> None:
+            home = app.query_one(HomeView)
+            with patch.object(home, "_load_recent") as load:
+                home.load_recent()
+                home.load_recent()
+                await pilot.pause()
+                load.assert_called_once_with(host)
+                load.assert_awaited_once_with(host)
+
+        self._run(body)
+
     def test_lists_saved_conversations_and_down_then_enter_resumes_one(self):
         ids: list[str] = []
 

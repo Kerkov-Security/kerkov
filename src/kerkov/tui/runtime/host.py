@@ -544,10 +544,10 @@ class TuiHost(KerkovCLI):
                     "Your next message delivers them.[/dim]",
                     level="info",
                 )
-        # Sidebar reads can outlast a turn and must not block the next one.
+        # A worker cancelled before its first tick never awaits a prebuilt coroutine.
         if self.app is not None:
             self.app.run_worker(
-                self.refresh_summary(), group="summary", exit_on_error=False
+                self.refresh_summary, group="summary", exit_on_error=False
             )
 
     async def _run_native_safely(self, message: UserMessage) -> bool:

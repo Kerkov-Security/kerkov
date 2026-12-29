@@ -381,7 +381,7 @@ class KerkovTui(App[int]):
     def _poll_ledger(self) -> None:
         if self.host is not None:
             self.run_worker(
-                self.host.refresh_ledger(), group="ledger", exit_on_error=False
+                self.host.refresh_ledger, group="ledger", exit_on_error=False
             )
 
     def show_ledger_entries(self, entries: Sequence[LedgerEntry]) -> None:
