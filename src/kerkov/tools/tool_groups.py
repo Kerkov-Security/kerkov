@@ -67,6 +67,11 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
         summary="Docker Compose startup, readiness and shutdown",
         tools=("container_lifecycle",),
     ),
+    ToolGroup(
+        name="scoring",
+        summary="CVSS score from a vector, offline",
+        tools=("cvss_calculate",),
+    ),
 )
 
 

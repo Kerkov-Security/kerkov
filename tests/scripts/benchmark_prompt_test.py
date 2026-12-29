@@ -14,7 +14,7 @@ from scripts.benchmark_prompt import benchmark, fixed_fixture
 from tests.web.web_runtime_test import _config, _FakeProvider
 
 # Raise this only after reading the per-tool counts: every request pays for it.
-PURPLE_CHARACTER_LIMIT = 25_000
+PURPLE_CHARACTER_LIMIT = 25_100
 SPECIALIST_TOOLS = {name for group in TOOL_GROUPS for name in group.tools}
 
 
