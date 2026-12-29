@@ -391,9 +391,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 raise ValueError(
                     "Install Docker and put its CLI on the controller PATH"
                 )
-            result = await SubprocessCommandRunner().run(
-                ["docker", "info", "--format", "{{.ServerVersion}}"], timeout_seconds=10
-            )
+            result = await SubprocessCommandRunner().docker_info()
             if not result.success:
                 raise ValueError(
                     docker_preflight_failure(result, action="assessing a host")

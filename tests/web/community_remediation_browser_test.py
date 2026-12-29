@@ -329,6 +329,44 @@ def test_restart_after_docker_failure_reuses_the_scan_without_automatic_fixes(
     draft.fill("My next question")
     if origin == "saved":
         card.get_by_role("button", name="View assessment results").click()
+    check = page.get_by_role("button", name="Check Docker", exact=True)
+    expect(
+        page.get_by_text("Assessment stopped before SSH.", exact=False).filter(
+            visible=True
+        )
+    ).to_have_count(1)
+    check.click()
+    expect(check).to_be_disabled()
+    request = last_request(page, "compliance.docker.check")
+    assert (
+        request["run_id"] == record["id"]
+        and request["context_id"] == first["context_id"]
+    )
+    for key in ("context_id", "run_id", "request_id"):
+        emit(
+            page,
+            "compliance.docker.check",
+            {**request, key: "stale", "docker_available": True},
+        )
+    expect(check).to_be_disabled()
+    expect(page.get_by_text("Checking Docker…").filter(visible=True)).to_have_count(1)
+    emit(
+        page,
+        "compliance.docker.check",
+        {**request, "detail": "Docker is still unavailable."},
+    )
+    expect(check).to_be_enabled()
+    expect(
+        page.get_by_text("Docker is still unavailable.").filter(visible=True)
+    ).to_have_count(1)
+    check.click()
+    retry_check = last_request(page, "compliance.docker.check")
+    assert request["request_id"] != retry_check["request_id"]
+    emit(page, "compliance.docker.check", {**retry_check, "docker_available": True})
+    expect(
+        page.get_by_text("Docker is ready.", exact=False).filter(visible=True)
+    ).to_have_count(1)
+    assert len(sent(page, "compliance.run")) == 1
     restart = page.get_by_role("button", name="Restart assessment", exact=True)
     restart.click()
     expect(card).to_have_count(2)

@@ -28,6 +28,7 @@ from kerkov.core.compliance.review import (
     review_control,
 )
 from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore
+from kerkov.core.docker_command import SubprocessCommandRunner
 from kerkov.core.knowledge_base.models import RESOURCE_SECTIONS
 from kerkov.core.run_workspace import reset_current_workspace, set_current_workspace
 from kerkov.core.workflows.compliance import (
@@ -348,6 +349,29 @@ async def read_evidence(session: WebKerkovSession, content: dict[str, Any]) -> N
         )
 
 
+async def _check_docker(session: WebKerkovSession) -> dict[str, Any]:
+    blockers = controller_blockers(session.config)
+    if blockers:
+        return {"detail": blockers[0]}
+    try:
+        result = await SubprocessCommandRunner().docker_info()
+    except (OSError, RuntimeError):
+        return {"detail": "Could not check Docker on the controller. Try again."}
+    if result.success:
+        return {"docker_available": True}
+    if result.timed_out:
+        return {
+            "detail": "Docker did not respond within 10 seconds. Check again when it has started."
+        }
+    if result.exit_code is None:
+        return {
+            "detail": "The controller could not start the Docker CLI. Check its installation and PATH."
+        }
+    return {
+        "detail": "Docker is still unavailable. Check Docker access from the same terminal that runs Kerkov."
+    }
+
+
 async def read_compliance_details(
     session: WebKerkovSession,
     content: dict[str, Any],
@@ -356,7 +380,7 @@ async def read_compliance_details(
     """Serve local inspection and review requests for the active engagement."""
     context_id = session.inventory.context_id
     workspace = session.workspace_path
-    if content.get("context_id") != context_id or workspace is None:
+    if session._closed or content.get("context_id") != context_id or workspace is None:
         return
     request_id = content.get("request_id")
     if not isinstance(request_id, str) or not 1 <= len(request_id) <= 128:
@@ -413,7 +437,10 @@ async def read_compliance_details(
         }
 
     try:
-        result = await asyncio.to_thread(read)
+        if event_type == "compliance.docker.check":
+            result = await _check_docker(session)
+        else:
+            result = await asyncio.to_thread(read)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
         subject = {
             "compliance.ansible.check": "check Ansible on the controller",
