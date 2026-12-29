@@ -42,10 +42,12 @@ the model's conversation. See [Review local training examples](engagements.md#re
   conversation's transcript.
 - **Session**: the transcript on the left and the sidebar on the right. The
   sidebar shows the engagement, token usage and cost, a ledger summary,
-  services and the workspace. By default it appears at 110 columns and
-  hides when you resize the terminal below that width. Press `ctrl+x b`
-  to save a fixed choice. To follow the terminal width again, set
-  `TUI_SIDEBAR` to `auto` in `~/.kerkov/settings.json` and restart.
+  services and the workspace. The ledger summary and an open ledger browser
+  update within about a second of a write, including writes by agents. By
+  default the sidebar appears at 110 columns and hides when you resize the
+  terminal below that width. Press `ctrl+x b` to save a fixed choice. To
+  follow the terminal width again, set `TUI_SIDEBAR` to `auto` in
+  `~/.kerkov/settings.json` and restart.
   New and resumed conversations start at the latest message. Scroll up to
   read earlier messages without losing your place when a reply arrives.
   If resizing brings the end into view, the transcript follows new replies again.

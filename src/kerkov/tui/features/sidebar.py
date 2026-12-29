@@ -12,6 +12,7 @@ from textual.widgets import Static
 from kerkov.context.token_tracker import format_session_tokens
 from kerkov.core.knowledge_base.models import LedgerSection
 from kerkov.tui.features.prompt_status import short_path
+from kerkov.tui.runtime.summary import EngagementSummary
 from kerkov.tui.slots import SIDEBAR_FOOTER, SIDEBAR_SECTIONS, SlotRegistry
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import SEVERITY_COLOURS
@@ -61,6 +62,18 @@ def context_section(status: StatusState) -> Group:
     return Group(*lines)
 
 
+def _present(
+    summary: EngagementSummary, *nouns: tuple[LedgerSection, str]
+) -> list[Text]:
+    """One line of the given sections' counts, leaving out empty sections."""
+    parts = [
+        plural(count, noun)
+        for section, noun in nouns
+        if (count := summary.count(section))
+    ]
+    return [Text(f" {' · '.join(parts)}")] if parts else []
+
+
 def ledger_section(status: StatusState) -> Optional[Group]:
     summary = status.summary
     if not summary.ledger_available:
@@ -72,6 +85,14 @@ def ledger_section(status: StatusState) -> Optional[Group]:
     flags = summary.count(LedgerSection.FLAGS)
     lines = [
         heading("Ledger"),
+        *_present(
+            summary, (LedgerSection.TARGETS, "target"), (LedgerSection.ASSETS, "asset")
+        ),
+        *_present(
+            summary,
+            (LedgerSection.CONNECTIONS, "connection"),
+            (LedgerSection.CONTAINERS, "container"),
+        ),
         Text(f" {plural(hosts, 'host')} · {plural(services, 'service')}"),
     ]
     finding_line = Text(f" {plural(findings, 'finding')}")
@@ -88,6 +109,7 @@ def ledger_section(status: StatusState) -> Optional[Group]:
     lines.append(
         Text(f" {plural(credentials, 'cred')} · {plural(flags, 'flag')}", style="dim")
     )
+    lines += _present(summary, (LedgerSection.NEXT_STEPS, "next step"))
     return Group(*lines)
 
 

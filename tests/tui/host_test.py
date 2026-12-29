@@ -19,6 +19,7 @@ from kerkov.agents.models import AgentRunReport
 from kerkov.cli.input_parser import GeneralMessage
 from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.config_manager import ConfigManager
+from kerkov.core.knowledge_base.models import LedgerSection
 from kerkov.core.run_workspace import get_current_workspace
 from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.modes import ModeType
@@ -134,6 +135,15 @@ def _create_mock_host(tmp: Path, responses: list[LLMResponse]) -> TuiHost:
     host.provder_manager.set_provider(_ScriptedProvider(responses))
     host.tools.append(_EchoTool())
     return host
+
+
+def _run_then_close_kb(host: TuiHost, scenario: Coroutine[Any, Any, None]) -> None:
+    """Close the store once the app, which keeps checking it, has exited."""
+    try:
+        asyncio.run(scenario)
+    finally:
+        if host._knowledge_base is not None:
+            host._knowledge_base.close()
 
 
 def _run(
@@ -1235,9 +1245,93 @@ class SidebarSummaryTest(unittest.TestCase):
                     self.assertTrue(summary.ledger_available)
                     self.assertIn("zap", dict(summary.services))
                     self.assertIsNone(summary.cost)
-                    host._knowledge_base.close()
 
-            asyncio.run(scenario())
+            _run_then_close_kb(host, scenario())
+
+    def test_ledger_writes_show_during_a_turn_and_while_idle(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            async def wait_for_count(section: LedgerSection, count: int) -> None:
+                for _ in range(100):
+                    if app.status.summary.count(section) == count:
+                        return
+                    await pilot.pause(0.05)
+                self.fail(f"{section.value} never reached {count}")
+
+            await _wait_idle(app, pilot)
+            host.provder_manager.provider.complete = _stalled_stream("Scanning")
+            await pilot.press(*"scan", "enter")
+            for _ in range(100):
+                await pilot.pause(0.05)
+                if host._findings_ledger is not None:
+                    break
+            ledger = host._findings_ledger
+            await ledger.add(
+                LedgerSection.TARGETS,
+                {"kind": "url", "value": "https://a.example"},
+                engagement_id="e",
+            )
+            await wait_for_count(LedgerSection.TARGETS, 1)
+            self.assertTrue(app.busy)
+
+            host.request_interrupt()
+            await _wait_idle(app, pilot)
+            await ledger.add(
+                LedgerSection.HOSTS, {"address": "10.0.0.5"}, engagement_id="agent"
+            )
+            await wait_for_count(LedgerSection.HOSTS, 1)
+            self.assertFalse(app.busy)
+
+        self._run_with_kb(body)
+
+    def test_an_unchanged_ledger_is_not_read_again(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await _wait_idle(app, pilot)
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            await host.refresh_ledger()
+            with patch.object(host._findings_ledger, "list", AsyncMock()) as read:
+                await host.refresh_ledger()
+                read.assert_not_awaited()
+
+        self._run_with_kb(body)
+
+    def test_a_ledger_check_during_clear_leaves_the_old_store_closed(self) -> None:
+        async def body(app: KerkovTui, host: TuiHost, pilot: Any) -> None:
+            await _wait_idle(app, pilot)
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            store = host._knowledge_base
+            revision = store.ledger_revision
+
+            async def cleared_first() -> str:
+                host.clear_history()
+                return await revision()
+
+            host.show_ledger_again()
+            before = app.status
+            with patch.object(store, "ledger_revision", cleared_first):
+                await host.refresh_ledger()
+            self.assertIsNone(store._conn)
+            self.assertEqual(app.status.summary, before.summary)
+            # Clearing opens home, which loads the recent engagements.
+            await _wait_idle(app, pilot)
+
+        self._run_with_kb(body)
+
+    def _run_with_kb(
+        self, body: Callable[[KerkovTui, TuiHost, Any], Coroutine[Any, Any, None]]
+    ) -> None:
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp), kb=True):
+            host = _create_mock_host(Path(tmp), [LLMResponse(content="hi", model="m")])
+
+            async def scenario() -> None:
+                app = KerkovTui(
+                    host=host, save_setting=MagicMock(), show_launch_notice=False
+                )
+                async with app.run_test(size=(150, 40)) as pilot:
+                    await body(app, host, pilot)
+
+            _run_then_close_kb(host, scenario())
 
     def test_a_late_read_from_a_cleared_engagement_is_discarded(self):
         from kerkov.tui.runtime import host as host_module
@@ -1289,10 +1383,8 @@ class SidebarSummaryTest(unittest.TestCase):
                     await _wait_idle(app, pilot)
                     self.assertEqual(app.status.summary, cleared)
                     self.assertNotIn(("hosts", 3), app.status.summary.ledger_counts)
-                    if host._knowledge_base is not None:
-                        host._knowledge_base.close()
 
-            asyncio.run(scenario())
+            _run_then_close_kb(host, scenario())
 
 
 def _stalled_stream(text: str) -> Callable[..., Coroutine[Any, Any, LLMResponse]]:
