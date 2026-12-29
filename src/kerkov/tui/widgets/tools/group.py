@@ -121,6 +121,11 @@ class ToolGroup(Vertical):
         return self._widgets.get(row_id)
 
     @property
+    def shown_rows(self) -> list[Widget]:
+        """The rows' own widgets, while the group is open."""
+        return list(self._widgets.values())
+
+    @property
     def open_calls(self) -> set[int]:
         """The calls the operator has expanded inside the group."""
         return {

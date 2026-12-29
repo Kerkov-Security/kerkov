@@ -373,6 +373,44 @@ class ScrollTest(unittest.TestCase):
 
         _run(_TranscriptApp(store), body)
 
+    def test_calls_that_join_above_the_one_being_read_do_not_move_it(self):
+        for focused in (True, False):
+            with self.subTest(focused=focused):
+                store = TranscriptStore()
+                turn = _Turn(store)
+
+                async def body(app: _TranscriptApp, pilot: Pilot[None]) -> None:
+                    transcript = app.query_one(Transcript)
+                    turn.sink.start_turn()
+                    calls = [turn.call(str(n)) for n in range(1, 10)]
+                    await pilot.pause()
+                    transcript.widget_for_row(calls[8]).focus()
+                    await pilot.pause()
+                    calls += [turn.call(str(n)) for n in range(10, 15)]
+                    await _settle_scroll(transcript, pilot)
+                    transcript.group_for_row(calls[9]).toggle()
+                    await _settle_scroll(transcript, pilot)
+                    reading = transcript.widget_for_row(calls[9])
+                    reading.focus()
+                    await pilot.press("enter")
+                    await _settle_scroll(transcript, pilot)
+                    if not focused:
+                        app.set_focus(None)
+                    transcript.scroll_to(
+                        y=transcript.scroll_y + reading.region.y - 4, animate=False
+                    )
+                    await _settle_scroll(transcript, pilot)
+                    self.assertFalse(transcript.is_following)
+                    self.assertEqual(reading.region.y, 4)
+                    turn.stream("Port 80 is open.")
+                    await _settle_scroll(transcript, pilot)
+                    await _settle_scroll(transcript, pilot)
+                    self.assertEqual(_labels(transcript), ["Ran 14 commands"])
+                    self.assertIs(transcript.widget_for_row(calls[9]), reading)
+                    self.assertEqual(reading.region.y, 4)
+
+                _run(_TranscriptApp(store), body)
+
     def test_opening_the_last_group_scrolls_its_calls_into_view(self):
         for calls, following in ((3, True), (12, False)):
             with self.subTest(calls=calls):
