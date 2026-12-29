@@ -320,16 +320,22 @@ def _save_assessment(workspace, **updates):
     return record
 
 
-def test_assess_shortcut_opens_guided_setup(tmp_path):
+@pytest.mark.parametrize(
+    "command", ["/ASSESS", "Can we start a compliance assessment?"]
+)
+def test_assess_shortcut_opens_guided_setup(tmp_path, command):
     cli = _create_mock_cli(choices=["1", builtin_baselines()[0]["id"], "0", "yes"])
-    start = _assess(cli, "/ASSESS", tmp_path)
+    start = _assess(cli, command, tmp_path)
     request = start.await_args.args[2]
     assert request.action == "assess" and request.assessment_of is None
     assert request.scan.host == "192.0.2.1"
     assert request.remediation is None
 
 
-@pytest.mark.parametrize("command", ["/assess restart", "/workflow compliance restart"])
+@pytest.mark.parametrize(
+    "command",
+    ["/assess restart", "/workflow compliance restart", "restart compliance"],
+)
 def test_restart_picker_reuses_only_the_selected_assessment(tmp_path, command):
     selected = _save_assessment(tmp_path)
     _save_assessment(tmp_path, status="running")
@@ -369,7 +375,14 @@ def test_restart_handles_missing_snapshot_and_cancel(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "line", ["/assess", "/assess restart", "/assess restart aaaaaa"]
+    "line",
+    [
+        "/assess",
+        "/assess restart",
+        "/assess restart aaaaaa",
+        "run compliance",
+        "restart compliance",
+    ],
 )
 def test_assessment_shortcuts_refuse_one_shot_auto_approval(tmp_path, line):
     cli = _create_mock_cli()

@@ -1277,6 +1277,20 @@ function submitUserMessage(message, {
     return true;
   }
 
+  // Only the immediately preceding failed assessment can give a bare retry meaning.
+  if (canQueue && !busy && !queuePanel.entries.length && /^(?:try again|retry|restart (?:the )?assessment)[.!?]?$/i.test(normalized)) {
+    const previous = stream.querySelectorAll(":scope > .message, :scope > .command-reply");
+    const retry = previous[previous.length - 1]?.dataset.retryAssessment;
+    if (retry) {
+      commandSuggestions.close();
+      input.value = "";
+      draftChanged();
+      appendMessage("user", "You", normalized);
+      inventoryPanel.compliance.guide.show("restart", retry);
+      return true;
+    }
+  }
+
   const messageId = createMessageId();
   const submission = {
     id: messageId,
@@ -1350,6 +1364,12 @@ function handleSocketEvent(data) {
     if (payload.event_type === "tool.result") inventoryPanel.refresh();
     if (payload.event_type === "token.usage") showTokenUsage(payload.payload);
     if (payload.event_type === "token.cache_miss") showCacheReadDrop(payload.payload || {});
+    return;
+  }
+  if (data.type === "compliance.guide") {
+    if (answersTypedCommand(payload)) {
+      inventoryPanel.compliance.guide.show(payload.action, payload.run_prefix, payload.context_id);
+    }
     return;
   }
   inventoryPanel.compliance.handleEvent(data.type, payload);
