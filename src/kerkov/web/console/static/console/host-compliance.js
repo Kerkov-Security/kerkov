@@ -230,8 +230,7 @@ class HostCompliance {
 
   reset() {
     this.guide.dismiss("Engagement changed.");
-    clearTimeout(this.dockerRequest?.timer);
-    this.dockerRequest = this.dockerFeedback = null;
+    this.clearDockerCheck();
     if (this.run && this.run.action !== "assess") this.finishWorkflowCard(this.run.card, "Engagement changed.");
     this.finishAssessmentCard("Assessment setup ended when the engagement changed.");
     this.previewCards.clear();
@@ -1094,7 +1093,9 @@ class HostCompliance {
     }[record.readiness_blocker];
     if (typeof guidance !== "string") return;
     const context = this.inventory.contextId;
-    const button = this.node("button", "inventory-link", "Check Docker");
+    const advice = this.node("span", "", guidance);
+    advice.dataset.dockerAdvice = record.id;
+    const button = this.node("button", "inventory-button", "Check Docker");
     button.type = "button";
     button.dataset.dockerCheck = record.id;
     button.title = "Check Docker on the controller without connecting to the host.";
@@ -1104,13 +1105,27 @@ class HostCompliance {
     const feedback = this.node("span", "", "");
     feedback.dataset.dockerResult = record.id;
     feedback.setAttribute("role", "status");
-    status.replaceChildren(`Assessment stopped before SSH. ${guidance} `, button, " ", feedback);
+    status.replaceChildren("Assessment stopped before SSH. ", advice, feedback, button);
+    this.syncDockerChecks();
+  }
+
+  clearDockerCheck() {
+    clearTimeout(this.dockerRequest?.timer);
+    this.dockerRequest = this.dockerFeedback = null;
     this.syncDockerChecks();
   }
 
   syncDockerChecks() {
     const blocked = !!this.dockerRequest || !this.inventory.canWrite() || !!this.readiness.blockers.length;
-    for (const button of document.querySelectorAll("[data-docker-check]")) button.disabled = blocked;
+    const ready = this.dockerFeedback?.ready ? this.dockerFeedback.run : null;
+    for (const advice of document.querySelectorAll("[data-docker-advice]")) {
+      advice.hidden = advice.dataset.dockerAdvice === ready;
+    }
+    for (const button of document.querySelectorAll("[data-docker-check]")) {
+      button.disabled = blocked;
+      const label = button.dataset.dockerCheck === ready ? "Check Docker again" : "Check Docker";
+      if (button.textContent !== label) button.textContent = label;
+    }
     for (const result of document.querySelectorAll("[data-docker-result]")) {
       const text = this.dockerFeedback?.run === result.dataset.dockerResult ? this.dockerFeedback.text : "";
       if (result.textContent !== text) result.textContent = text;
@@ -1131,10 +1146,10 @@ class HostCompliance {
     this.syncDockerChecks();
   }
 
-  finishDockerCheck(text) {
+  finishDockerCheck(text, ready = false) {
     if (!this.dockerRequest) return;
     clearTimeout(this.dockerRequest.timer);
-    this.dockerFeedback = { run: this.dockerRequest.run, text };
+    this.dockerFeedback = { run: this.dockerRequest.run, text, ready };
     this.dockerRequest = null;
     this.syncDockerChecks();
   }
@@ -1778,6 +1793,7 @@ class HostCompliance {
       this.text("compliance-status", detail);
       return;
     }
+    this.clearDockerCheck();
     this.savedRun = null;
     this.defaultFilterRunId = null;
     this.assessmentOf = null;
@@ -1856,9 +1872,10 @@ class HostCompliance {
     if (type === "compliance.docker.check") {
       if (this.dockerRequest && payload.context_id === this.inventory.contextId &&
           payload.request_id === this.dockerRequest.id && payload.run_id === this.dockerRequest.run) {
-        this.finishDockerCheck(payload.docker_available === true
+        const ready = payload.docker_available === true;
+        this.finishDockerCheck(ready
           ? "Docker is ready. Choose Restart assessment to try again."
-          : payload.detail || "Docker is unavailable. Check the controller and try again.");
+          : payload.detail || "Docker is unavailable. Check the controller and try again.", ready);
       }
       return;
     }
@@ -2519,7 +2536,8 @@ class HostCompliance {
   }
 
   disconnected() {
-    this.finishDockerCheck("Connection lost. Reconnect to check Docker.");
+    if (this.dockerRequest) this.finishDockerCheck("Connection lost. Reconnect to check Docker.");
+    else this.clearDockerCheck();
     this.fixes.reset();
     const detail = "Connection lost. Resume the engagement to review saved results.";
     this.guide.dismiss(detail);
