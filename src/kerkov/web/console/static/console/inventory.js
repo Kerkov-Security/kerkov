@@ -1,10 +1,11 @@
 /* The engagement ledger is authoritative; resource values are always plain text. */
 class InventoryPanel {
-  constructor({ send, requestId, useInConversation, startWorkflow, appendComplianceCard, onPendingChange, onViewChange, onSnapshot = () => {}, onStatus = () => {} }) {
+  constructor({ send, requestId, useInConversation, startWorkflow, hasWaitingMessage, appendComplianceCard, onPendingChange, onViewChange, onSnapshot = () => {}, onStatus = () => {} }) {
     this.send = send;
     this.requestId = requestId;
     this.useInConversation = useInConversation;
     this.startWorkflow = startWorkflow;
+    this.hasWaitingMessage = hasWaitingMessage;
     this.appendComplianceCard = appendComplianceCard;
     this.onPendingChange = onPendingChange;
     this.onViewChange = onViewChange;

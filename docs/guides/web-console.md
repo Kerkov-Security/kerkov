@@ -394,7 +394,10 @@ queue holds up to 20 messages.
 - **Compliance runs** finish before queued messages are sent. A run that fails,
   is blocked or ends incomplete puts the queue on hold, as does a project
   preparation or fix import that fails or is denied. **Send now** is unavailable
-  during a run.
+  during a run. When **Automatic fixes** is on, a queued message takes priority
+  at the end of the current step. The next step stays off until you review
+  the result and continue manually. Queueing a message does not stop work
+  already in progress. Use **Stop** to request an interruption.
 - **Changing engagements** drops what is still queued. The exception is what you
   queued behind `/clear`, which goes to the new conversation.
 
@@ -733,6 +736,10 @@ whole-role warning and profile guidance, then choose **Scan & fix automatically*
 This choice applies to one run and resets if you edit the SSH connection. The current approval
 mode still governs each tool call. Stopping, disconnecting or a failed
 preview cancels automatic continuation. Reopening a result never starts work.
+The console reassesses the host before preview and apply. If no checks fail
+but some are inconclusive, the role stays off. Review the latest evidence
+for skipped checks, errors or waivers.
+
 The active card shows elapsed time, including waits for approval. After
 verification, compare the failed checks before and after the change. Expand
 the task list for examples and open the result for complete evidence.

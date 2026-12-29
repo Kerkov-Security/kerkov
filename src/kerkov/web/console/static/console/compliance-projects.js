@@ -313,6 +313,9 @@ class ComplianceProjects {
         const notice = payload.stopped ? "Preparation stopped."
           : type === "user.message.rejected" ? payload.detail
           : finished.error || (finished.succeeded ? null : "No prepared copy was returned.");
+        if (!notice && this.autoScan && this.inventory.hasWaitingMessage()) {
+          this.host.finishAssessmentCard("Automatic fixes stopped for your queued message. Review the prepared profile in Compliance before scanning.");
+        }
         if (finished.refresh) {
           // A successful refresh can retire the path of the previously verified copy.
           this.validated = null;

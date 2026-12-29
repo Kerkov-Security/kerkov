@@ -1308,6 +1308,17 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 "verified" if after and self.request.action == "apply" else "passed",
                 "All selected baseline checks passed. This is not overall certification.",
             )
+        elif (
+            self.request.community_fix_id
+            and before
+            and before["counts"]["failed"] == 0
+            and not self.remediation_attempted
+        ):
+            status, detail = (
+                "attention",
+                "The latest assessment found no failed checks, but some results "
+                "are inconclusive. The role did not run. Review the assessment evidence.",
+            )
         elif self.request.action == "assess" or after:
             status, detail = (
                 "attention",

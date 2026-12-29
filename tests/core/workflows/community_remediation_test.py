@@ -199,6 +199,24 @@ def test_whole_role_requires_fresh_assessments_and_verification(
     asyncio.run(execute())
 
 
+@pytest.mark.parametrize("action", ["preview", "apply"])
+def test_inconclusive_recheck_does_not_imply_a_failed_role(assessment, action):
+    async def execute():
+        preview_id = None
+        if action == "apply":
+            preview_id = (await _preview(assessment)).record["id"]
+        run = _create_mock_preview(assessment, action=action, preview_id=preview_id)
+        await _prepare(run)
+        await _assess(run, "skipped")
+        await run.finish(EventInterrupt())
+        assert run.record["status"] == "attention", run.record["detail"]
+        assert "role did not run" in run.record["detail"]
+        assert run.record["before"]["counts"]["skipped"] == 1
+        assert not run.remediation_attempted and not run.record["remediation"]
+
+    asyncio.run(execute())
+
+
 def test_cannot_mix_role_with_other_sources_or_unprivileged_access(assessment):
     for fields in (
         {"community_fixes_of": None},

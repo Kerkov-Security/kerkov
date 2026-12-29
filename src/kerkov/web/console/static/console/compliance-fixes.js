@@ -127,6 +127,11 @@ class ComplianceFixLibrary {
       this.inventory.canWrite() && !this.host.readiness.blockers.length && this.host.savedAssetMatches(record);
   }
 
+  roleSkipped(record) {
+    return !record.remediation && !record.remediation_attempted && !record.after &&
+      (record.status === "passed" || (record.status === "attention" && record.before?.counts?.failed === 0));
+  }
+
   finishRoleRun(run, completed) {
     const { request, record, autoRole, card } = run;
     const origin = this.rolePanels.get(request.community_fixes_of);
@@ -141,8 +146,10 @@ class ComplianceFixLibrary {
     } else if (origin && run.action === "preview") {
       const sameRole = matches && current.community_fixes_of === request.community_fixes_of &&
         current.community_fix_id === request.community_fix_id;
-      if (sameRole && record.status === "passed" && !record.remediation) {
-        origin.status.textContent = "The latest assessment passed. No role changes were needed.";
+      if (sameRole && this.roleSkipped(record)) {
+        origin.status.textContent = record.status === "passed"
+          ? "The latest assessment passed. No role changes were needed."
+          : "The role did not run. Review inconclusive checks in the latest assessment.";
         return;
       }
       if (!sameRole || !this.validRolePreview(record)) {
@@ -156,6 +163,11 @@ class ComplianceFixLibrary {
       origin.status.textContent = "Preview complete. See the preview card for the result.";
       if (current.community_fix_id !== autoRole?.id) return;
     } else return;
+    // The server admits a queued turn before the browser can submit the next step.
+    if (this.inventory.hasWaitingMessage()) {
+      card.status.textContent += " Automatic fixes stopped for your queued message. Review this result to continue manually.";
+      return;
+    }
     queueMicrotask(() => {
       if (!this.canContinue(card, record) || this.host.records.get(record.id) !== record) {
         card.status.textContent = "Automatic continuation stopped. Review the saved result and host before continuing.";
@@ -302,15 +314,17 @@ class ComplianceFixLibrary {
         ["user.message.complete", "user.message.rejected"].includes(type)) {
       clearTimeout(pending.timer);
       this.pending = null;
-      this.render();
       const reply = pending.reply;
       const error = payload.stopped ? "Preparation stopped."
         : type === "user.message.rejected" ? payload.detail || "Preparation was rejected."
         : reply?.detail || (pending.cancelled ? "Preparation stopped."
           : reply?.fix?.id !== pending.fixId ? "No verified role was returned." : "");
+      if (!error && Array.isArray(reply.available)) this.available = new Set(reply.available);
+      this.render();
       if (error) pending.showStatus(error + " Preview did not start.", true);
-      else {
-        if (Array.isArray(reply.available)) this.available = new Set(reply.available);
+      else if (this.inventory.hasWaitingMessage()) {
+        pending.showStatus("The role is ready. Preview did not start because a queued message is next. Continue manually when ready.", true);
+      } else {
         // The dashboard releases the completed submission after dispatching this event.
         queueMicrotask(() => pending.destination.startPreview(reply.fix));
       }
