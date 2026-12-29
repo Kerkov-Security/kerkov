@@ -95,6 +95,13 @@ def compliance_note(record: dict[str, Any]) -> Message:
         data["verification"] = "No new verified assessment."
     if request["action"] == "apply":
         data["remediation_attempted"] = record.get("remediation_attempted") is True
+        remediation = record.get("remediation")
+        if (
+            data["remediation_attempted"]
+            and isinstance(remediation, dict)
+            and remediation.get("success") is False
+        ):
+            data["remediation_failed"] = True
     plan = record.get("plan") or {}
     if (
         request["action"] == "assess"
