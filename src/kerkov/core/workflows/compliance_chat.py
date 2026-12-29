@@ -11,7 +11,7 @@ from kerkov.models.basic_models import Message
 BLOCKERS = {
     "docker_cli": "The controller could not run the Docker CLI.",
     "docker_permission": "The controller user could not access the Docker daemon.",
-    "docker_daemon": "The controller could not reach the Docker daemon. Check Docker Desktop, WSL integration or the local Docker service.",
+    "docker_daemon": "The controller could not reach the Docker daemon.",
     "docker_timeout": "The controller timed out checking Docker.",
     "execution_disabled": "Execution is disabled on the controller.",
     "controller_platform": "The controller requires Linux, macOS or WSL.",
@@ -81,10 +81,15 @@ def _facts(record: dict[str, Any]) -> dict[str, Any]:
     code = record.get("readiness_blocker")
     blocker = BLOCKERS.get(code) if isinstance(code, str) else None
     readiness = record.get("readiness")
-    if blocker:
-        data["readiness"] = blocker + " This check precedes target SSH."
-    elif isinstance(readiness, list) and any(
-        isinstance(item, dict) and item.get("status") == "blocked" for item in readiness
+    if blocker and record["status"] == "failed":
+        data["readiness"] = blocker
+    elif (
+        record["status"] == "failed"
+        and isinstance(readiness, list)
+        and any(
+            isinstance(item, dict) and item.get("status") == "blocked"
+            for item in readiness
+        )
     ):
         data["readiness"] = "Preparation stopped before the assessment ran."
     elif record["status"] == "failed" and not scan.get("openscap"):
@@ -129,35 +134,51 @@ def assessment_question(record: dict[str, Any]) -> str | None:
     ):
         return None
     facts = _facts(record)
-    lines = [
-        "Explain this saved assessment and suggest what to check next. Please don't run anything.",
-        "",
-        f"Run {facts['run']} · {facts['engine']} · {facts['status']}",
-    ]
+    lines = [f"Run {facts['run']} · {facts['engine']} · {facts['status']}"]
+    scope = []
     if "host" in facts:
         host = facts["host"]
         if ":" in host:
             host = f"[{host}]"
-        lines.append(f"Host {host}:{facts['port']}")
+        scope.append(f"{host}:{facts['port']}")
     if "profile" in facts:
-        lines.append(f"Profile “{facts['profile']}”")
-    for name in ("readiness", "scan_failure", "blocked", "verification"):
-        if name in facts:
-            lines.append(facts[name])
+        scope.append(f"“{facts['profile']}”")
+    if scope:
+        lines.append(" · ".join(scope))
+    if "readiness" in facts:
+        lines.append(facts["readiness"] + " SSH was not tested.")
+    else:
+        for name in ("scan_failure", "blocked", "verification"):
+            if name in facts:
+                lines.append(facts[name])
     if "control_outcomes" in facts:
+        counts = facts["control_outcomes"]
+        labels = {
+            "no_tests": "without tests",
+            "error": "error" if counts["error"] == 1 else "errors",
+        }
         lines.append(
             " · ".join(
-                f"{count} {key.replace('_', ' ')}"
-                for key, count in facts["control_outcomes"].items()
+                f"{count} {labels.get(key, key)}"
+                for key, count in counts.items()
                 if count
             )
         )
+    lines.append(
+        "Explain this assessment and suggest next steps without running anything."
+    )
     return "\n".join(lines)
 
 
 def compliance_note(record: dict[str, Any]) -> Message:
     """Carry only selected data fields, never raw logs, SSH settings or file paths."""
     data = _facts(record)
+    if "readiness" in data and record.get("readiness_blocker"):
+        if record["readiness_blocker"] == "docker_daemon":
+            data[
+                "readiness"
+            ] += " Check Docker Desktop, WSL integration or the local Docker service."
+        data["readiness"] += " This check precedes target SSH."
     plan = record.get("plan") or {}
     if (
         data["action"] == "assess"
