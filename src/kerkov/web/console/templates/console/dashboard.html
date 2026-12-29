@@ -15,11 +15,11 @@
     <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=7">
     <script src="{% static 'console/agents.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/resource-profile.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=21">
-    <script src="{% static 'console/compliance-projects.js' %}?v=7" defer></script>
+    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=22">
+    <script src="{% static 'console/compliance-projects.js' %}?v=8" defer></script>
     <script src="{% static 'console/compliance-builder.js' %}?v=1" defer></script>
-    <script src="{% static 'console/compliance-fixes.js' %}?v=1" defer></script>
-    <script src="{% static 'console/host-compliance.js' %}?v=33" defer></script>
+    <script src="{% static 'console/compliance-fixes.js' %}?v=2" defer></script>
+    <script src="{% static 'console/host-compliance.js' %}?v=34" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
     <script src="{% static 'console/inventory.js' %}?v=21" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=5" defer></script>
@@ -217,7 +217,7 @@
                   <div id="compliance-baselines" class="compliance-baseline-list" role="group" aria-label="Select a baseline"></div>
                   <h4 id="compliance-custom-heading" class="compliance-source-heading" hidden>My profiles <span>Assessment only</span></h4>
                   <div id="compliance-custom-profiles" class="compliance-baseline-list" role="group" aria-label="My profiles" hidden></div>
-                  <h4 id="compliance-community-heading" class="compliance-source-heading">Community profiles <span>Assessment only</span></h4>
+                  <h4 id="compliance-community-heading" class="compliance-source-heading">Community profiles <span>Fixes vary by profile</span></h4>
                   <div id="compliance-projects" class="compliance-baseline-list" role="group" aria-label="Select an upstream project"></div>
                   <h4 id="compliance-local-heading" class="compliance-source-heading">Local profiles</h4>
                   <div id="compliance-local-profiles" class="compliance-baseline-list" role="group" aria-label="Select a local profile"></div>
@@ -233,6 +233,7 @@
                 </div>
                 <p id="compliance-selection" class="compliance-selection">Choose a Linux host to start an assessment.</p>
                 <p id="compliance-settings-status" class="compliance-caption" role="status"></p>
+                <div id="compliance-role-option"></div>
                 <label id="compliance-auto-options" class="compliance-auto-options" hidden>Assessment goal
                   <select id="compliance-auto-goal">
                     <option value="hardening">General Linux hardening</option>

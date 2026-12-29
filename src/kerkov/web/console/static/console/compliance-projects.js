@@ -34,7 +34,10 @@ class ComplianceProjects {
     this.render();
   }
 
-  status(text) { this.host.text("compliance-project-status", text); }
+  status(text) {
+    this.host.text("compliance-project-status", text);
+    if (this.autoScan) this.autoScan.card.status.textContent = text;
+  }
   reset() {
     for (const request of this.requests.values()) clearTimeout(request.timer);
     this.requests.clear();
@@ -48,6 +51,7 @@ class ComplianceProjects {
   }
 
   deselect() {
+    if (this.autoScan) this.host.finishAssessmentCard("Profile changed. Automatic fixes cancelled.");
     if (this.host.pendingAssessment?.projectSequence != null) this.host.stopAssessmentSetup("");
     this.sequence += 1;
     this.selected = null;
@@ -72,20 +76,29 @@ class ComplianceProjects {
       this.requests.delete(id);
       const detail = "Project request could not be sent. Reconnect and retry.";
       this.status(detail);
-      if (type !== "compliance.projects") this.host.stopAssessmentSetup(detail);
+      if (type !== "compliance.projects") this.stopSetup(detail);
     } else request.timer = setTimeout(() => {
       if (!this.requests.delete(id) || request.context !== this.inventory.contextId || request.sequence !== this.sequence) return;
       const detail = "Project request timed out. Retry when connected.";
       this.status(detail);
-      if (type !== "compliance.projects") this.host.stopAssessmentSetup(detail);
+      if (type !== "compliance.projects") this.stopSetup(detail);
       this.host.setState();
     }, 45000);
     this.render();
   }
 
-  select(url) {
+  stopSetup(detail) {
+    if (this.autoScan) this.host.finishAssessmentCard(detail);
+    else this.host.stopAssessmentSetup(detail);
+  }
+
+  select(url, autoScan = null) {
     if (!url || !this.inventory.connected || this.preparation) return;
     this.deselect();
+    if (autoScan) {
+      this.autoScan = { ...autoScan, url, commit: this.cache.get(url)?.commit };
+      this.host.assessmentCard = autoScan.card;
+    }
     this.selected = url;
     this.host.el("compliance-project-url").value = url;
     this.host.baselineId = "remote";
@@ -94,6 +107,41 @@ class ComplianceProjects {
     this.host.renderSelection();
     this.host.text("compliance-project-detail", "");
     this.checkSelection();
+  }
+
+  continueAutoScan(error) {
+    const pending = this.autoScan;
+    if (!pending || this.selectionPending()) return;
+    const { card, role, resourceId, scan, sameEndpoint, url } = pending;
+    const canStart = () => this.autoScan === pending && card.article.isConnected &&
+      card.context === this.inventory.contextId && this.inventory.canWrite() && !this.host.readiness.blockers.length &&
+      this.selected === url && sameEndpoint();
+    const cancel = detail => this.host.finishAssessmentCard(detail || "Automatic fixes cancelled. Review the profile in Compliance.");
+    if (error || !canStart()) return cancel(error);
+    if (this.ready) {
+      if (this.ready.url !== url || !pending.commit || this.ready.commit !== pending.commit) {
+        return cancel("The profile revision changed. Review the new copy in Compliance before scanning.");
+      }
+      this.autoScan = null;
+      card.summary.replaceChildren();
+      this.host.launch({
+        action: "assess", resource_id: resourceId, scan: { ...scan, profile: this.ready.profile },
+      }, this.selectedName(), role);
+      return;
+    }
+    if (!this.validated?.commit || this.validated.refresh || this.validated.url !== url) return cancel();
+    const commit = this.validated.commit;
+    card.status.textContent = "Review the profile revision and dependencies before downloading and scanning.";
+    card.summary.append(this.host.node("pre", "compliance-fix-source", this.host.el("compliance-project-detail").textContent));
+    const prepare = this.host.assessmentButton(card, "Download, scan & fix automatically", () => {
+      if (!canStart() || this.validated?.commit !== commit) return cancel();
+      pending.commit = commit;
+      card.controls.replaceChildren();
+      if (!this.prepare(false)) cancel();
+    });
+    prepare.classList.add("inventory-primary");
+    card.controls.replaceChildren(prepare, this.host.assessmentButton(card, "Cancel", () => cancel()));
+    card.moveToLatest();
   }
 
   selectedName() {
@@ -255,6 +303,7 @@ class ComplianceProjects {
           : "The downloaded copy is missing. Choose Check profile again to review the source."));
       }
       this.host.renderSelection();
+      this.continueAutoScan(request.notice || payload.detail);
     }
     if (["user.message.complete", "user.message.rejected"].includes(type) && payload.message_id === this.preparation?.id) {
       const finished = this.preparation;

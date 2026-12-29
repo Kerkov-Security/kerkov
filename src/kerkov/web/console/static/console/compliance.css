@@ -249,6 +249,13 @@ button.compliance-metric[aria-pressed="true"] { background: var(--bg); border-co
 .compliance-chat-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .compliance-chat-actions:not(:empty) { margin-top: 8px; }
 .compliance-chat-actions label { display: grid; gap: 4px; }
+#compliance-role-option { grid-column: 1 / -1; }
+#compliance-role-option:empty { display: none; }
+.compliance-role { padding: 12px 14px; margin-top: 10px; border: 1px solid var(--line); border-left: 3px solid var(--warning); border-radius: 6px; background: var(--bg); color: var(--text); font: 13px/1.5 var(--sans); overflow-wrap: anywhere; }
+.compliance-role p { margin: 5px 0; }
+.compliance-role .compliance-role-option { display: flex; align-items: start; gap: 8px; margin-top: 10px; font-weight: 500; cursor: pointer; }
+.compliance-role-option input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; }
+.compliance-role button { margin-top: 6px; }
 
 
 .compliance-profile-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }

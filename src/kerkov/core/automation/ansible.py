@@ -107,6 +107,8 @@ def command_environment(directory: Path) -> dict[str, str]:
     environment.update(
         {
             "ANSIBLE_CONFIG": str(config),
+            # Keep reviewed playbook and collection snapshots unchanged on import.
+            "PYTHONDONTWRITEBYTECODE": "1",
             "ANSIBLE_NOCOLOR": "1",
             "ANSIBLE_LOCAL_TEMP": str(directory / "tmp"),
             "ANSIBLE_SSH_ARGS": "-o BatchMode=yes -o ControlMaster=no -o ControlPersist=no",

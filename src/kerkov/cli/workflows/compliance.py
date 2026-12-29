@@ -126,6 +126,8 @@ def reassess_request(record: Dict[str, Any]) -> WorkflowRequest:
         preview_id=None,
         remediation=None,
         bootstrap_python=False,
+        community_fixes_of=None,
+        community_fix_id=None,
         scap_fixes_of=None,
         scap_rule_ids=None,
     )
