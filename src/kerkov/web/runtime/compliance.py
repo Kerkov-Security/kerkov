@@ -48,6 +48,10 @@ from kerkov.web.runtime.output import WebOutputSink
 if TYPE_CHECKING:
     from kerkov.web.runtime.session import WebKerkovSession
 
+# Daphne allows 1 MiB per message. One code point can take 12 bytes in
+# the JSON envelope when encoded as a pair of escaped UTF-16 surrogates.
+_EXPORT_CHUNK_CHARS = 64 * 1024
+
 
 class WebWorkflowObserver(WorkflowObserver):
     """Publish run projections to the browser's compliance panel."""
@@ -415,12 +419,39 @@ async def read_compliance_details(
         and context_id == session.inventory.context_id
         and workspace == session.workspace_path
     ):
-        session.bus.emit(
-            event_type,
-            {
-                "context_id": context_id,
-                "run_id": content.get("run_id"),
-                "request_id": request_id,
-                **result,
-            },
-        )
+        address = {
+            "context_id": context_id,
+            "run_id": content.get("run_id"),
+            "request_id": request_id,
+        }
+        if (
+            event_type == "compliance.export"
+            and len(result.get("body", "")) > _EXPORT_CHUNK_CHARS
+        ):
+            if content.get("chunked") is not True:
+                session.bus.emit(
+                    event_type,
+                    {
+                        **address,
+                        "detail": "Refresh the console and retry this large download. "
+                        "Your saved assessment is unchanged.",
+                    },
+                )
+                return
+            body = result["body"]
+            offsets = range(0, len(body), _EXPORT_CHUNK_CHARS)
+            for index, offset in enumerate(offsets):
+                session.bus.emit(
+                    "compliance.export.chunk",
+                    {
+                        **address,
+                        "index": index,
+                        "body": body[offset : offset + _EXPORT_CHUNK_CHARS],
+                    },
+                )
+            result = {
+                "mime": result["mime"],
+                "filename": result["filename"],
+                "chunk_count": len(offsets),
+            }
+        session.bus.emit(event_type, {**address, **result})

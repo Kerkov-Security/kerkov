@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -62,6 +63,53 @@ async def test_control_and_export_requests_route_without_a_model_turn(tmp_path):
     assert [event["type"] for event in events] == ["compliance.export"]
     assert events[0]["payload"]["mime"] == "application/json"
     assert '"control_count": 6' in events[0]["payload"]["body"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text,repeats",
+    [('"\\\n', 450_000), ("\U0001f680", 100_000), ("a", 16 * 1024 * 1024)],
+    ids=["json", "unicode", "size-limit"],
+)
+async def test_large_exports_fit_the_websocket_after_json_escaping(
+    tmp_path, text, repeats
+):
+    session, request = _create_mock_session(tmp_path)
+    body = text * repeats
+    report = {"filename": "report.html", "mime": "text/html", "body": body}
+    with patch("kerkov.web.runtime.compliance.export_report", return_value=report):
+        await read_compliance_details(
+            session,
+            {**request, "type": "compliance.export", "format": "html", "chunked": True},
+        )
+    events = session.bus.drain_nowait()
+    assert all(len(json.dumps(event).encode()) < 1024 * 1024 for event in events)
+    for event in events:
+        for key in ("context_id", "run_id", "request_id"):
+            assert event["payload"][key] == request[key]
+    *chunks, final = events
+    assert final["type"] == "compliance.export"
+    assert final["payload"]["chunk_count"] == len(chunks) > 1
+    assert final["payload"]["mime"] == "text/html"
+    assert "body" not in final["payload"]
+    for index, chunk in enumerate(chunks):
+        assert chunk["type"] == "compliance.export.chunk"
+        assert chunk["payload"]["index"] == index
+    assert "".join(chunk["payload"]["body"] for chunk in chunks) == body
+
+
+@pytest.mark.asyncio
+async def test_old_console_gets_refresh_hint_instead_of_an_empty_download(tmp_path):
+    session, request = _create_mock_session(tmp_path)
+    report = {"filename": "report.html", "mime": "text/html", "body": "x" * 100_000}
+    with patch("kerkov.web.runtime.compliance.export_report", return_value=report):
+        await read_compliance_details(
+            session, {**request, "type": "compliance.export", "format": "html"}
+        )
+    (event,) = session.bus.drain_nowait()
+    assert event["type"] == "compliance.export"
+    assert "Refresh the console" in event["payload"]["detail"]
+    assert "body" not in event["payload"]
 
 
 @pytest.mark.asyncio

@@ -210,6 +210,7 @@ def test_report_downloads_use_server_content_and_show_errors(dashboard, format, 
     page.get_by_role("button", name=f"Download {format.upper()} report").click()
     request = last_request(page, "compliance.export")
     assert request["format"] == format
+    assert request["chunked"] is True
     expect(page.locator("#compliance-export-html")).to_be_disabled()
     body = (
         json.dumps({"controls": [], "status": "attention"})
@@ -243,21 +244,159 @@ def test_report_downloads_use_server_content_and_show_errors(dashboard, format, 
     )
 
 
-def test_pending_download_is_discarded_on_disconnect(dashboard):
+def test_multipart_export_assembles_once_and_ignores_stale_chunks(dashboard):
     page = dashboard
     _show_record(page)
     page.locator("#compliance-run-details > summary").click()
-    page.locator("#compliance-export-json").click()
+    button = page.locator("#compliance-export-json")
+    button.click()
     request = last_request(page, "compliance.export")
-    page.evaluate("window.testSocket.close()")
+    chunks = ['{"controls":["', "RHEL \U0001f680", '"]}']
+    for key in ("context_id", "request_id", "run_id"):
+        emit(
+            page,
+            "compliance.export.chunk",
+            {**request, key: "stale", "index": 0, "body": "discard"},
+        )
+    for index, body in enumerate(chunks):
+        emit(page, "compliance.export.chunk", {**request, "index": index, "body": body})
+        expect(button).to_be_disabled()
+    final = {
+        **request,
+        "chunk_count": 3,
+        "mime": "application/json",
+        "filename": "report.json",
+    }
     downloads = []
-    page.on("download", lambda download: downloads.append(download))
+    page.on("download", lambda item: downloads.append(item))
+    with page.expect_download() as downloaded:
+        emit(page, "compliance.export", final)
+    emit(page, "compliance.export", final)
+    assert downloaded.value.path().read_bytes() == "".join(chunks).encode()
+    assert len(downloads) == 1
+    expect(button).to_be_enabled()
+    expect(
+        page.locator("#compliance-run-details #compliance-export-status")
+    ).to_contain_text("Report downloaded")
+
+
+@pytest.mark.parametrize("extra_byte", [False, True])
+def test_report_limit_counts_utf8_bytes(dashboard: Page, extra_byte: bool) -> None:
+    page = dashboard
+    _show_record(page)
+    button = page.locator("#compliance-export-html")
+    button.click()
+    request = last_request(page, "compliance.export")
+    page.evaluate(
+        """([request, extra]) => {
+          const body = "a".repeat(65536);
+          for (let index = 0; index < 256; index++) {
+            window.testSocket.emit({
+              type: "compliance.export.chunk",
+              payload: {...request, index,
+                body: extra && index === 255 ? body.slice(1) + "é" : body}
+            });
+          }
+        }""",
+        [request, extra_byte],
+    )
+    if extra_byte:
+        expect(page.locator("#compliance-export-status")).to_contain_text(
+            "Retry the download"
+        )
+    else:
+        with page.expect_download() as downloaded:
+            emit(
+                page,
+                "compliance.export",
+                {
+                    **request,
+                    "chunk_count": 256,
+                    "mime": "text/html",
+                    "filename": "large.html",
+                },
+            )
+        assert downloaded.value.path().stat().st_size == 16 * 1024 * 1024
+    expect(button).to_be_enabled()
+
+
+@pytest.mark.parametrize("failure", ["missing", "duplicate", "out_of_order", "timeout"])
+def test_incomplete_export_never_downloads_partial_evidence(dashboard, failure):
+    page = dashboard
+    page.clock.install()
+    _show_record(page)
+    button = page.locator("#compliance-export-html")
+    button.click()
+    request = last_request(page, "compliance.export")
+    chunks = "compliance.export.chunk"
+    part = {**request, "index": 0, "body": "partial report"}
+    downloads = []
+    page.on("download", lambda item: downloads.append(item))
+    emit(page, chunks, part)
+    if failure == "duplicate":
+        emit(page, chunks, part)
+    elif failure == "out_of_order":
+        emit(page, chunks, {**part, "index": 2})
+    elif failure == "timeout":
+        page.clock.fast_forward(31_000)
     emit(
         page,
         "compliance.export",
-        {**request, "body": "{}", "mime": "application/json", "filename": "stale.json"},
+        {**request, "chunk_count": 2, "mime": "text/html", "filename": "report.html"},
     )
-    expect(page.locator("#compliance-export-json")).to_be_disabled()
+    expect(page.locator("#compliance-export-status")).to_contain_text(
+        "Retry the download"
+    )
+    expect(button).to_be_enabled()
+    assert not downloads
+    button.click()
+    retry = last_request(page, "compliance.export")
+    emit(page, chunks, {**part, "index": 1})
+    with page.expect_download() as downloaded:
+        emit(
+            page,
+            "compliance.export",
+            {
+                **retry,
+                "body": "complete",
+                "mime": "text/html",
+                "filename": "report.html",
+            },
+        )
+    assert downloaded.value.path().read_text() == "complete"
+
+
+@pytest.mark.parametrize("transition", ["disconnect", "switch_run"])
+def test_pending_download_is_discarded_when_leaving_a_run(dashboard, transition):
+    page = dashboard
+    record = _show_record(page)
+    page.locator("#compliance-run-details > summary").click()
+    page.locator("#compliance-export-json").click()
+    request = last_request(page, "compliance.export")
+    emit(page, "compliance.export.chunk", {**request, "index": 0, "body": "partial"})
+    if transition == "disconnect":
+        page.evaluate("window.testSocket.close()")
+    else:
+        record["id"] = "b" * 32
+        emit(page, "compliance.updated", {"context_id": "context-1", "run": record})
+    downloads = []
+    page.on("download", lambda download: downloads.append(download))
+    emit(page, "compliance.export.chunk", {**request, "index": 1, "body": "late"})
+    emit(
+        page,
+        "compliance.export",
+        {
+            **request,
+            "chunk_count": 2,
+            "mime": "application/json",
+            "filename": "stale.json",
+        },
+    )
+    if transition == "disconnect":
+        expect(page.locator("#compliance-export-json")).to_be_disabled()
+    else:
+        expect(page.locator("#compliance-export-html")).to_be_enabled()
+        expect(page.locator("#compliance-export-status")).to_be_empty()
     assert downloads == []
 
 
