@@ -14,6 +14,7 @@ grants no permission and does not connect a server.
 | `browser` | [`browser`](browser.md) |
 | `proxy` | [`zap`](zap.md) |
 | `containers` | [`container_lifecycle`](container.md) |
+| `scoring` | [`cvss_calculate`](cvss-calculate.md) |
 | `mcp:<server>` | An [MCP server's](mcp.md#large-servers) tools, when their definitions exceed [`MCP_DEFER_SCHEMA_BYTES`](../configuration.md#mcp-servers) |
 
 Every other tool is always visible. A group lists only the tools this session has:

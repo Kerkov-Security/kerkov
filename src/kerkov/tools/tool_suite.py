@@ -17,6 +17,7 @@ from kerkov.tools.compliance_report_tool import ComplianceReportTool
 from kerkov.tools.compliance_scan_tool import ComplianceScanTool
 from kerkov.tools.container_lifecycle_tool import ContainerLifecycleTool
 from kerkov.tools.cve_lookup_tool import CveLookupTool
+from kerkov.tools.cvss_calculate_tool import CvssCalculateTool
 from kerkov.tools.exec_tool import ExecTool
 from kerkov.tools.http_profile_loader import ResolvedProfile
 from kerkov.tools.http_tool import HTTPTool
@@ -132,6 +133,7 @@ class ToolSuite:
             ComplianceProfileTool(config=config),
             ComplianceScanTool(config=config),
             CveLookupTool(),
+            CvssCalculateTool(),
             ZapTool(config=config, credentials=credentials),
         ]
         disabled: set[str] = set()
