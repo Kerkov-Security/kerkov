@@ -1178,6 +1178,8 @@ class ConversationEngine:
                             and at_cap
                             and looks_like_deferred_execution(response.content)
                         )
+                        if not finished:
+                            self._hold_queued_messages(session)
                     await self._check_compaction(session)
                     report_usage(response.usage)
                     if check_usage is not None:
@@ -1206,6 +1208,7 @@ class ConversationEngine:
             else:
                 # Every other exit breaks, so this runs only when the cap ended
                 # the loop, not when an answer arrived on its last iteration.
+                self._hold_queued_messages(session)
                 session.output.warning(
                     f"⚠ Reached maximum iterations ({session.max_iterations}). "
                     "Stopping to prevent infinite loops."
@@ -1914,7 +1917,7 @@ class ConversationEngine:
         return True
 
     def _hold_queued_messages(self, session: LoopSession) -> None:
-        """Keep queued input out of the next turn after a reply that failed.
+        """Keep queued input out of the next turn after one that did not finish.
 
         A message being sent now still goes: the operator asked for it by name.
         """

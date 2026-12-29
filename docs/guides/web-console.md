@@ -369,19 +369,54 @@ resuming it restores the mode.
 block. Select it directly in the approval picker; no environment setting,
 restart, or confirmation dialog is required.
 
+## Sending messages during a run
+
+The composer stays available while Kerkov is working. Press **Enter** to queue a
+message. Queued messages are listed above the composer. The assistant reads them
+as soon as its current tool calls finish, in the same run. If the run ends first,
+they start the next one. Queuing a message leaves a pending approval open. The
+queue holds up to 20 messages.
+
+| Button | Action |
+| --- | --- |
+| **Send now** | Interrupt the reply or tool that is running, or withdraw a pending approval without running the call, so the message is read next. The line above the list names what stops. |
+| **Move to top** | Send this message first, without interrupting |
+| **Edit** | Move the message back to the composer, before any draft |
+| **Remove** | Drop the message |
+
+- **Commands** wait for the run to end and then run one at a time. Messages
+  queued after a command wait for it unless you move them to the top. `/help`
+  opens immediately.
+- **Stop** puts the queue on hold until you send something. A failed run, or one
+  that reaches the iteration limit, does the same. While the queue is on hold and
+  nothing is running, commands run immediately, so you can change a setting
+  before you send the rest.
+- **Compliance runs** finish before queued messages are sent. A run that fails,
+  is blocked or ends incomplete puts the queue on hold, as does a project
+  preparation or fix import that fails or is denied. **Send now** is unavailable
+  during a run.
+- **Changing engagements** drops what is still queued. The exception is what you
+  queued behind `/clear`, which goes to the new conversation.
+
+Queued messages are saved to the conversation only when they are sent. Closing
+or reloading the page, or losing the connection, discards the rest. A message
+that is refused, or not yet accepted when the connection drops, returns to the
+composer.
+
 ## Stopping a run
 
 In **Conversation**, the send arrow changes to a **Stop** square while a run
 can be cancelled. Select it to cancel the current model request, tool call, or
-pending approval. The button stays disabled during cleanup. When the send arrow
-returns, you can send your next message with the arrow or Enter.
+pending approval. The button stays disabled during cleanup. If you type while
+Kerkov is working, the arrow returns beside **Stop** and queues your message.
 
 On other tabs, **Stop** appears in the workspace header or beside
 **Exit expanded console** in expanded view. It keeps keyboard focus when
 you press Escape to return.
 
 Stopping a run preserves conversation history, assets, findings, provider
-selection, and approval settings.
+selection, and approval settings. Queued messages stay on hold until you send
+another message in the same engagement.
 A model response that completes after Stop is accepted is discarded instead of
 being added to the conversation as a finished answer.
 
@@ -1129,7 +1164,7 @@ report. The first pending approval comes into view without closing the report.
 Opening a report does not consume it or prevent delivery to the main conversation.
 
 When an agent finishes and nothing else is running, Kerkov continues the
-conversation with its report. You can stop that turn like any other, and text in
+conversation with its report. If a message is queued too, one run reads both. You can stop that turn like any other, and text in
 the composer is kept. After you press **Stop**, or when you stop the agent
 yourself, its report waits for your next message.
 
