@@ -87,6 +87,23 @@ def test_a_draft_growing_as_a_reply_arrives_keeps_the_reply_visible(
     assert stream_gap_below(dashboard) < 2
 
 
+def test_draft_growth_keeps_a_reader_inside_expanded_activity(dashboard: Page) -> None:
+    fill_stream(dashboard)
+    for index in range(25):
+        emit(dashboard, "log.info", {"message": f"Notice {index}"})
+    _wait_for_resize(dashboard)
+    dashboard.locator("#message-stream details > summary").last.click()
+    stream = dashboard.locator("#message-stream")
+    position = stream.evaluate("""s => new Promise(resolve => {
+      s.addEventListener("scroll", () => resolve(s.scrollTop), { once: true });
+      s.scrollTop += 180;
+    })""")
+    assert stream_gap_below(dashboard) > 48
+    dashboard.locator("#message-input").fill("A new line\n" * 10)
+    _wait_for_resize(dashboard)
+    assert stream.evaluate("s => s.scrollTop") == position
+
+
 def test_draft_growth_keeps_a_reader_on_earlier_messages(dashboard: Page) -> None:
     fill_stream(dashboard)
     stream = dashboard.locator("#message-stream")

@@ -1883,9 +1883,9 @@ new ResizeObserver(refreshTabLayout).observe(workspaceTabs);
 window.addEventListener("resize", resizeInput);
 resizeInput();
 stream.addEventListener("scroll", () => {
-  // The event comes a frame late, when a resize may have opened a gap below. Only
-  // a reader who moved up has stopped following.
-  followingLatest = isFollowingLatest() || (followingLatest && stream.scrollTop >= latestTop);
+  // The event for scrollToLatest() comes a frame late, when a resize may have opened
+  // a gap below. Any other position is one the reader chose.
+  followingLatest = isFollowingLatest() || (followingLatest && stream.scrollTop === latestTop);
 });
 // A taller draft or a shorter window can move the bottom without a scroll event.
 new ResizeObserver(() => {
