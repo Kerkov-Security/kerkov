@@ -266,7 +266,7 @@ def test_manual_wheel_upgrade_targets_the_new_version(installed: MagicMock) -> N
 
 @pytest.mark.parametrize(
     ("installer", "expected"),
-    [("uv", "removing any version pin"), ("pip", '--upgrade "kerkov"')],
+    [("uv", "removing any version limit"), ("pip", '--upgrade "kerkov"')],
 )
 def test_pypi_install_is_never_told_to_use_a_wheel(
     installed: MagicMock, installer: str, expected: str

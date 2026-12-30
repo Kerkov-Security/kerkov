@@ -120,7 +120,7 @@ extras, it leaves the installation unchanged.
 
 | Installed with | What the command does |
 |---|---|
-| `uv tool install kerkov` from PyPI | Runs `uv tool upgrade kerkov`, keeping the recorded extras, added packages and command directory. If you pinned a version, it leaves the installation unchanged and explains how to upgrade. |
+| `uv tool install kerkov` from PyPI | Runs `uv tool upgrade kerkov`, keeping the recorded extras, added packages and command directory. If you limited the version, for example with `==0.3.0` or `<0.4`, it leaves the installation unchanged and explains how to upgrade. |
 | `pipx install kerkov` | Changes nothing. Use `pipx upgrade kerkov`. |
 | `pip install kerkov` | Runs `pip install --upgrade` with the latest PyPI release in the same Python environment. It requests `web` if the web dependencies are present. |
 | One-line installer, or `uv tool install` with a release wheel | Installs the latest release wheel with uv, keeping the recorded extras and command directory. |

@@ -50,7 +50,7 @@ def manual_upgrade_instructions(latest: str | None) -> str:
     if source == "uv-index":
         return (
             "Repeat your original uv install command with the same options and "
-            "directories, adding --upgrade and removing any version pin."
+            "directories, adding --upgrade and removing any version limit."
         )
     if source == "pipx":
         return "Run pipx upgrade kerkov."

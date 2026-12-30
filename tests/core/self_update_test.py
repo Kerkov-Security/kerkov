@@ -101,9 +101,16 @@ def test_pypi_install_is_upgraded_from_pypi(uv_tool: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("specifier", "updates"), [("==1.0.0", False), (">=1.0.0", True)]
+    ("specifier", "updates"),
+    [
+        ("==1.0.0", False),
+        ("<1.2", False),
+        ("~=1.0.0", False),
+        (">=1.0.0, <1.2", False),
+        (">=1.0.0", True),
+    ],
 )
-def test_pinned_pypi_install_is_not_reported_as_updated(
+def test_version_limited_pypi_install_is_not_reported_as_updated(
     uv_tool: Path, specifier: str, updates: bool
 ) -> None:
     _write_receipt(uv_tool, f'{{ name = "kerkov", specifier = "{specifier}" }}')

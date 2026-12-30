@@ -120,8 +120,8 @@ def _uv_tool_plan(version: str | None) -> UpdatePlan | None:
         # Only a wheel reinstall would drop packages added with --with.
         extras: list[str] = []
         if version is None:
-            # uv reports success without upgrading a pinned tool.
-            if any(_is_pinned(requirement) for requirement in requirements):
+            # uv reports success even when a version limit blocks the upgrade.
+            if any(_limits_version(requirement) for requirement in requirements):
                 return None
         else:
             if len(requirements) != 1 or not isinstance(requirements[0], dict):
@@ -163,11 +163,13 @@ def _uv_tool_plan(version: str | None) -> UpdatePlan | None:
     )
 
 
-def _is_pinned(requirement: object) -> bool:
-    return (
-        isinstance(requirement, dict)
-        and requirement.get("name") == "kerkov"
-        and "==" in str(requirement.get("specifier", ""))
+def _limits_version(requirement: object) -> bool:
+    """Whether the recorded requirement has more than a lower bound."""
+    if not isinstance(requirement, dict) or requirement.get("name") != "kerkov":
+        return False
+    specifier = str(requirement.get("specifier", ""))
+    return any(
+        not clause.strip().startswith(">") for clause in specifier.split(",") if clause
     )
 
 
