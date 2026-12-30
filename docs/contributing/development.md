@@ -143,6 +143,25 @@ Black owns whitespace and line wrapping, but two conventions are on you:
     The misspelling is deliberate for now — do not rename the file without
     coordinating, because imports and tooling reference it by that path.
 
+## Cutting a release
+
+Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`. It tests and builds
+the package, uploads it to [PyPI](https://pypi.org/project/kerkov/), then creates
+the GitHub release from the same files. PyPI goes first so an update notice
+never points to a version that PyPI does not have.
+
+1. Set `version` in `pyproject.toml`, run `uv lock` and merge the change.
+2. Tag that commit on `main` with the same version and push the tag.
+
+PyPI never accepts the same version twice. To replace a bad release, yank it on
+PyPI and publish a new version. If the PyPI job fails before uploading, fix the
+cause and rerun the failed jobs.
+
+The upload uses [Trusted Publishing](https://docs.pypi.org/trusted-publishers/),
+so the repository stores no PyPI token. The publisher on PyPI must name the
+`Kerkov-Security/kerkov` repository, the `release.yml` workflow and the `pypi`
+environment.
+
 ## Related
 
 - [Testing](testing.md) — how the test suite is laid out and run.

@@ -20,7 +20,10 @@ def installed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     monkeypatch.setattr(update_check, "web_dependencies_available", lambda: False)
     monkeypatch.setattr(update_check.metadata, "version", lambda _: "0.9.0")
     package = MagicMock()
-    package.read_text.side_effect = {"INSTALLER": "uv\n"}.get
+    package.read_text.side_effect = {
+        "INSTALLER": "uv\n",
+        "direct_url.json": '{"url":"https://example.test/kerkov.whl","archive_info":{}}',
+    }.get
     monkeypatch.setattr(update_check.metadata, "distribution", lambda _: package)
     request = MagicMock(return_value=httpx.Response(200, json={"tag_name": "v0.10.0"}))
     client = httpx.AsyncClient
@@ -252,12 +255,34 @@ def test_unreadable_source_never_suggests_switching_to_a_wheel(
 
 def test_manual_wheel_upgrade_targets_the_new_version(installed: MagicMock) -> None:
     update_check.metadata.distribution("kerkov").read_text.side_effect = {
-        "INSTALLER": "pip"
+        "INSTALLER": "pip",
+        "direct_url.json": '{"url":"https://example.test/kerkov.whl","archive_info":{}}',
     }.get
     with patch.object(update_check, "web_dependencies_available", return_value=True):
         command = update_check.manual_upgrade_instructions("1.0.0")
     assert 'pip install --upgrade "kerkov[web] @ ' in command
     assert command.endswith('/v1.0.0/kerkov-1.0.0-py3-none-any.whl"')
+
+
+@pytest.mark.parametrize(
+    ("installer", "expected"),
+    [("uv", "removing any version pin"), ("pip", '--upgrade "kerkov"')],
+)
+def test_pypi_install_is_never_told_to_use_a_wheel(
+    installed: MagicMock, installer: str, expected: str
+) -> None:
+    update_check.metadata.distribution("kerkov").read_text.side_effect = {
+        "INSTALLER": installer
+    }.get
+    command = update_check.manual_upgrade_instructions("1.0.0")
+    assert expected in command
+    assert ".whl" not in command
+
+
+def test_pipx_install_is_told_to_use_pipx(installed: MagicMock) -> None:
+    with patch.object(update_check, "update_source", return_value="pipx"):
+        command = update_check.manual_upgrade_instructions("1.0.0")
+    assert command == "Run pipx upgrade kerkov."
 
 
 def test_uv_git_install_stays_on_its_existing_source(installed: MagicMock) -> None:

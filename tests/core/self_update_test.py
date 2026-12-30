@@ -23,6 +23,12 @@ def _create_mock_distribution(installer: str, source: object = None) -> MagicMoc
     return distribution
 
 
+def _create_mock_index_distribution(installer: str) -> MagicMock:
+    distribution = MagicMock()
+    distribution.read_text.side_effect = {"INSTALLER": f"{installer}\n"}.get
+    return distribution
+
+
 @pytest.fixture
 def uv_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A uv tool environment whose commands live in a custom directory."""
@@ -79,6 +85,46 @@ def test_git_install_stays_on_its_source(uv_tool: Path, version: str | None) -> 
     assert plan.environment["UV_TOOL_BIN_DIR"] == str(
         uv_tool.parent.parent / "custom bin"
     )
+
+
+def test_pypi_install_is_upgraded_from_pypi(uv_tool: Path) -> None:
+    _write_receipt(uv_tool, '{ name = "kerkov", extras = ["web"] }, { name = "other" }')
+    with patch.object(
+        self_update.metadata,
+        "distribution",
+        return_value=_create_mock_index_distribution("uv"),
+    ):
+        plan = self_update.plan_update("1.2.3")
+    assert plan is not None
+    assert plan.argv[1:] == ["tool", "upgrade", "--no-config", "kerkov"]
+    assert plan.environment["UV_TOOL_DIR"] == str(uv_tool.parent)
+
+
+@pytest.mark.parametrize(
+    ("specifier", "updates"), [("==1.0.0", False), (">=1.0.0", True)]
+)
+def test_pinned_pypi_install_is_not_reported_as_updated(
+    uv_tool: Path, specifier: str, updates: bool
+) -> None:
+    _write_receipt(uv_tool, f'{{ name = "kerkov", specifier = "{specifier}" }}')
+    with patch.object(
+        self_update.metadata,
+        "distribution",
+        return_value=_create_mock_index_distribution("uv"),
+    ):
+        assert (self_update.plan_update("1.2.3") is not None) is updates
+
+
+@pytest.mark.parametrize("installer", ["pip", "uv"])
+def test_pipx_install_is_left_to_pipx(uv_tool: Path, installer: str) -> None:
+    (uv_tool / "pipx_metadata.json").write_text("{}", encoding="utf-8")
+    with patch.object(
+        self_update.metadata,
+        "distribution",
+        return_value=_create_mock_index_distribution(installer),
+    ):
+        assert self_update.update_source() == "pipx"
+        assert self_update.plan_update("1.2.3") is None
 
 
 def test_install_that_would_lose_packages_is_left_to_the_operator(
@@ -144,6 +190,21 @@ def test_pip_update_uses_the_running_interpreter(web: bool) -> None:
     assert plan is not None
     assert plan.argv[:4] == [self_update.sys.executable, "-P", "-m", "pip"]
     assert plan.argv[-1] == f"{'kerkov[web]' if web else 'kerkov'} @ {_WHEEL}"
+
+
+@pytest.mark.parametrize("web", [True, False])
+def test_pip_install_from_pypi_stays_on_pypi(web: bool) -> None:
+    with (
+        patch.object(
+            self_update.metadata,
+            "distribution",
+            return_value=_create_mock_index_distribution("pip"),
+        ),
+        patch.object(self_update, "web_dependencies_available", return_value=web),
+    ):
+        plan = self_update.plan_update("1.2.3")
+    assert plan is not None
+    assert plan.argv[-1] == f"{'kerkov[web]' if web else 'kerkov'}==1.2.3"
 
 
 def _plan() -> self_update.UpdatePlan:

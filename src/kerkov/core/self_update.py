@@ -65,14 +65,14 @@ def wheel_url(version: str) -> str:
 
 
 def update_source() -> str | None:
-    """Return the installer, or None when its recorded source is unreadable."""
+    """Return how Kerkov was installed, or None when the record is unreadable."""
     try:
         distribution = metadata.distribution("kerkov")
         installer = (distribution.read_text("INSTALLER") or "").strip()
-        if installer != "uv":
-            return installer
         direct = distribution.read_text("direct_url.json")
         if direct is None:
+            return _index_source(installer)
+        if installer != "uv":
             return installer
         source = json.loads(direct)
     except (metadata.PackageNotFoundError, OSError, ValueError):
@@ -85,17 +85,26 @@ def update_source() -> str | None:
     return "uv-git" if isinstance(vcs, dict) and vcs.get("vcs") == "git" else None
 
 
+def _index_source(installer: str) -> str:
+    """Name an install from PyPI, which records no direct URL."""
+    if (Path(sys.prefix) / "pipx_metadata.json").is_file():
+        return "pipx"
+    return f"{installer}-index" if installer in ("uv", "pip") else installer
+
+
 def plan_update(version: str | None) -> UpdatePlan | None:
     """Return how to update this installation, or None if Kerkov cannot do it."""
     source = update_source()
-    if source == "uv-git":
+    if source in ("uv-git", "uv-index"):
         return _uv_tool_plan(None)
     if version is None:
         return None
     if source == "uv":
         return _uv_tool_plan(version)
     if source == "pip":
-        return _pip_plan(version)
+        return _pip_plan(f" @ {wheel_url(version)}")
+    if source == "pip-index":
+        return _pip_plan(f"=={version}")
     return None
 
 
@@ -110,7 +119,11 @@ def _uv_tool_plan(version: str | None) -> UpdatePlan | None:
             return None
         # Only a wheel reinstall would drop packages added with --with.
         extras: list[str] = []
-        if version is not None:
+        if version is None:
+            # uv reports success without upgrading a pinned tool.
+            if any(_is_pinned(requirement) for requirement in requirements):
+                return None
+        else:
             if len(requirements) != 1 or not isinstance(requirements[0], dict):
                 return None
             extras = requirements[0].get("extras", [])
@@ -150,6 +163,14 @@ def _uv_tool_plan(version: str | None) -> UpdatePlan | None:
     )
 
 
+def _is_pinned(requirement: object) -> bool:
+    return (
+        isinstance(requirement, dict)
+        and requirement.get("name") == "kerkov"
+        and "==" in str(requirement.get("specifier", ""))
+    )
+
+
 def _find_uv(bin_dir: Path) -> str | None:
     """Prefer the installer's own uv, and never run one from the working directory."""
     found = shutil.which("uv", path=str(bin_dir)) or shutil.which("uv")
@@ -158,7 +179,8 @@ def _find_uv(bin_dir: Path) -> str | None:
     return str(Path(found).absolute())
 
 
-def _pip_plan(version: str) -> UpdatePlan:
+def _pip_plan(target: str) -> UpdatePlan:
+    """Plan a pip upgrade; `target` is the requirement after the package name."""
     package = "kerkov[web]" if web_dependencies_available() else "kerkov"
     scripts = Path(sys.argv[0]).absolute().parent
     return UpdatePlan(
@@ -170,7 +192,7 @@ def _pip_plan(version: str) -> UpdatePlan:
             "pip",
             "install",
             "--upgrade",
-            f"{package} @ {wheel_url(version)}",
+            f"{package}{target}",
         ],
         launchers=[scripts / f"{name}.exe" for name in _COMMANDS],
     )
