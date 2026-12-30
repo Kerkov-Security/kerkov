@@ -13,7 +13,7 @@ In the [web console](../guides/web-console.md#providers-and-models), open
 | Provider | What to enter |
 |---|---|
 | Anthropic, Gemini, NVIDIA, OpenRouter, DeepSeek | Enter the API key at the masked prompt. |
-| Codex | Sign in through the browser when prompted. |
+| Codex | Sign in through the browser when prompted, or [use your ChatGPT plan](../guides/providers.md#sign-in-with-a-chatgpt-plan). |
 | Ollama | Enter the server URL or accept the local default. |
 | [Custom](../guides/providers.md#custom-endpoints) | Supply the endpoint URL, model and context window. Enter a key only if the service needs one. |
 

@@ -27,6 +27,7 @@ from kerkov.core.custom_endpoint import (
 )
 from kerkov.providers import create_provider_from_name
 from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.codex.sign_in import CodexSignIn
 from kerkov.providers.labels import (
     PROVIDER_LABELS,
     configured_provider_id,
@@ -203,6 +204,12 @@ class WebProviderSettings:
             allowed |= {"model", "context_tokens", "caches_prompt_prefix"}
         if operation == "configure":
             allowed.add("persist")
+            if provider_id == "codex" and "sign_in" in content:
+                self._check_fields(
+                    content, {"type", "request_id", "provider", "sign_in"}
+                )
+                await self._use_sign_in(request_id, content["sign_in"], message_pending)
+                return
         self._check_fields(content, allowed)
         if provider_id == "codex" and operation == "configure":
             raise ProviderSelectionError(
@@ -263,6 +270,33 @@ class WebProviderSettings:
             api_key, {"ollama_base": normalize_ollama_url(content["base_url"])}
         )
 
+    async def _use_sign_in(
+        self, request_id: str, choice: Any, message_pending: bool
+    ) -> None:
+        """Return to a Codex sign-in that is still signed in."""
+        if choice not in list(CodexSignIn):
+            raise ProviderSelectionError("Unsupported Codex sign-in.")
+        sign_in = CodexSignIn(choice)
+        if self.providers.switching or self.session._lock.locked():
+            raise ProviderSelectionError("Wait for the current request to finish.")
+        self.guard_mutation(message_pending)
+        self.providers.switching = True
+        try:
+            async with self.session._lock:
+                if not await self._worker(self._signed_in_to_codex, sign_in):
+                    raise ProviderSelectionError("Sign in first to use this sign-in.")
+                payload = await self.providers.choose_sign_in(self, sign_in)
+                self.providers._emit(
+                    "provider.configured", {"request_id": request_id, **payload}
+                )
+        finally:
+            self.providers.switching = False
+
+    def _signed_in_to_codex(self, sign_in: CodexSignIn) -> bool:
+        return self.providers._configured(
+            "codex", self.providers._candidate_config("codex", sign_in)
+        )
+
     async def _worker(self, function: Callable[..., _T], *args: Any) -> _T:
         return await asyncio.wait_for(
             run_provider_worker(function, *args),
@@ -276,7 +310,7 @@ class WebProviderSettings:
         for provider_id in PROVIDER_LABELS:
             row: dict[str, Any] = {
                 "id": provider_id,
-                "label": provider_label(provider_id, config.custom_base_url),
+                "label": selection.catalog_label(provider_id, config),
                 "configured": self.providers._configured(
                     provider_id, self.providers._candidate_config(provider_id)
                 ),
@@ -292,6 +326,13 @@ class WebProviderSettings:
                     )
                 ),
             }
+            if provider_id == "codex":
+                row["sign_in"] = config.codex_sign_in
+                row["signed_in"] = [
+                    sign_in.value
+                    for sign_in in CodexSignIn
+                    if self._signed_in_to_codex(sign_in)
+                ]
             if provider_id == CUSTOM_PROVIDER and config.custom_base_url:
                 try:
                     row["base_url"] = normalize_custom_base_url(config.custom_base_url)

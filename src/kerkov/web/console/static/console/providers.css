@@ -88,6 +88,27 @@
 .provider-persist.provider-option { margin: 0 0 6px; }
 .provider-settings-actions { margin-top: 20px; }
 .provider-settings-default { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--soft-line); overflow-wrap: anywhere; }
+.codex-sign-in { margin-top: 20px; padding: 16px; border: 1px solid var(--soft-line); border-radius: 12px; }
+.codex-sign-in + :not(.codex-sign-in) { margin-top: 14px; }
+.codex-sign-in h3 { margin: 0; color: var(--text); font-size: 14px; font-weight: 600; }
+.codex-sign-in p { margin: 6px 0 12px; }
+.codex-sign-in .codex-sign-in-state { color: var(--text); font-weight: 500; }
+.codex-preview { margin-left: 6px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 11px; font-weight: 500; }
+.chatgpt-logo { flex: none; width: 18px; height: 18px; }
+/* OpenAI approves this button in black or white only, whatever the theme. */
+.chatgpt-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--field-height); padding: 8px 16px; border: 1px solid #000; border-radius: 999px; background: #000; color: #fff; font: 500 13px/1.5 var(--sans); }
+.chatgpt-button:hover:enabled { background: #262626; }
+.chatgpt-button:disabled { opacity: .55; }
+[data-theme="dark"] .chatgpt-button { border-color: #fff; background: #fff; color: #000; }
+[data-theme="dark"] .chatgpt-button:hover:enabled { background: #e6e6e6; }
+.chatgpt-plan-indicator { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.chatgpt-plan-indicator[hidden] { display: none; }
+.chatgpt-plan-indicator .chatgpt-logo { width: 14px; height: 14px; color: var(--text); }
+.chatgpt-plan-indicator[data-limit="true"] #chatgpt-plan-indicator-text { color: var(--danger); font-weight: 500; }
+.chatgpt-plan-indicator a { text-decoration: underline; }
+.chatgpt-plan-indicator[data-limit="true"] a { font-weight: 600; }
+.chatgpt-plan-welcome { width: min(400px, calc(100vw - 32px)); text-align: center; }
+.chatgpt-plan-welcome .chatgpt-logo { width: 36px; height: 36px; margin-bottom: 14px; }
 #provider-oauth-guidance code { font: 11px/1.6 var(--mono); color: var(--text); }
 @media (max-width: 500px) {
   .provider-dialog { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); padding: 20px 16px; }

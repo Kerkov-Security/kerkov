@@ -16,7 +16,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
-from typing import TYPE_CHECKING, Iterator, Optional
+from typing import TYPE_CHECKING, Callable, Iterator, Optional, Tuple
 
 from rich.console import RenderableType
 from rich.markup import escape
@@ -35,6 +35,7 @@ from kerkov.cli.messages.engagements_message import EngagementsMessage
 from kerkov.cli.messages.resume_message import ResumeMessage
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.cli.messages.workflow_message import WorkflowMessage
+from kerkov.core.config_manager import ConfigManager
 from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.engagement.engagement_store import Engangement
 from kerkov.core.logging.logger_factory import get_logger
@@ -564,19 +565,24 @@ class TuiHost(KerkovCLI):
             )
             return True
 
-    async def prompt_for_codex_login(self) -> bool:
+    async def _run_codex_login(
+        self,
+        login: Callable[[ConfigManager], Tuple[bool, str]],
+        action: str,
+        name: str,
+    ) -> bool:
         """Browser sign-in, with a wait dialog over the app while it runs."""
         app = self.app
         dialog: Optional[WaitDialog] = None
         if app is not None:
             dialog = WaitDialog(
-                "Sign in to Codex",
+                action,
                 "Complete sign-in in the browser window Kerkov opened, then "
                 "return here. Codex activates automatically.",
             )
             await app.push_screen(dialog)
         try:
-            return await super().prompt_for_codex_login()
+            return await super()._run_codex_login(login, action, name)
         finally:
             if dialog is not None:
                 # Help may be open above it; then it closes when uncovered.

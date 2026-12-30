@@ -595,6 +595,14 @@ a new refresh token from the authorization server. Use a browser
 on the same computer as Kerkov for the local callback to work. If the callback
 port is occupied by another sign-in, finish it first and retry.
 
+**Use your ChatGPT plan** is a second Codex sign-in, in preview. Choose
+**Continue with ChatGPT**, allow plan use, then choose a model. While it is
+active, **Using ChatGPT plan** appears by the model picker with a **Manage usage**
+link, and changes to **Usage limit reached** when OpenAI refuses a request for
+that reason. If you are signed in both ways, **Use this sign-in** changes which
+one Codex uses without signing in again. See
+[Sign in with a ChatGPT plan](providers.md#sign-in-with-a-chatgpt-plan).
+
 Switching keeps the conversation, assets, findings, token usage, and completed
 agent reports. Kerkov validates the selected model before activating it and
 updates the conversation's context budget. A failed or timed-out request leaves

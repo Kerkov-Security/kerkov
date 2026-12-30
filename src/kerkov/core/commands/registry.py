@@ -258,15 +258,17 @@ COMMAND_SPECS: List[CommandSpec] = [
         help=HelpEntry(
             category="Providers & Models",
             summary="Choose an LLM provider or switch directly by name.",
-            syntax=["/provider", "/provider <name>"],
+            syntax=["/provider", "/provider <name>", "/provider codex plan|browser"],
             details=(
                 "With no name, opens an interactive provider picker and highlights "
                 "the active provider. `/providers` is a compatibility alias. "
                 "Providers: anthropic (alias claude), gemini (aliases google, "
                 "google-gemini), nvidia, openrouter, deepseek, ollama, codex (alias "
                 "openai-codex), custom (alias openai-compatible). Selecting Codex "
-                "starts browser sign-in when needed; custom asks for the URL, key "
-                "and model of any OpenAI-compatible endpoint."
+                "starts browser sign-in when needed; `codex plan` uses OpenAI's "
+                "ChatGPT plan sign-in and `codex browser` returns to the default "
+                "one. custom asks for the URL, key and model of any "
+                "OpenAI-compatible endpoint."
             ),
             examples=[
                 "/provider",
@@ -821,7 +823,8 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "confirmation, removes the selected value from session memory and "
                 "persistent storage. If its provider is active, Kerkov disconnects "
                 "it. This removes the local credential but does not revoke the key "
-                "at the provider."
+                "at the provider, except that signing out of a ChatGPT plan "
+                "(`/logout codex plan`) also revokes that sign-in at OpenAI."
             ),
             examples=["/logout", "/logout gemini", "/logout codex"],
             related=["/auth", "/provider"],

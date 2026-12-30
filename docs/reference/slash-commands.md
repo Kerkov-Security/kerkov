@@ -38,7 +38,7 @@ and `a|b` a choice. In an interactive terminal, `/provider`, `/model` and
 
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
-| `/provider` | `/providers` | `/provider [<name>]` | Open the provider picker, or switch directly by name. Selecting Codex starts browser sign-in when needed; `custom` asks for an OpenAI-compatible endpoint. |
+| `/provider` | `/providers` | `/provider [<name>]` | Open the provider picker, or switch directly by name. Selecting Codex starts browser sign-in when needed. `/provider codex plan` uses the [ChatGPT plan sign-in](../guides/providers.md#sign-in-with-a-chatgpt-plan) and `/provider codex browser` returns to the default one. `custom` asks for an OpenAI-compatible endpoint. |
 | `/model` | `/models` | `/model [<name>]` | Open the model picker for the current provider, or switch directly by name. |
 | `/effort` | — | `/effort [low\|medium\|high\|xhigh\|max]` | Open the [reasoning effort](../guides/providers.md#reasoning-effort) picker, or set a level directly. Cancelling the picker shows the level, what the current model is sent and the level new agents use; the web console and `--message` show that without a picker. The choice is saved for future sessions. |
 | `/daybreak` | — | `/daybreak [on\|off\|auto]` | Show or set [OpenAI Daybreak](../guides/providers.md#openai-daybreak) access for the Codex provider. The choice is saved for future sessions. |
@@ -201,7 +201,7 @@ The Compliance panel also offers setup, reports and remediation.
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
 | `/auth` | `/credentials` | `/auth [set <target> [--session] \| remove <target>]` | Show, enter, or remove API credentials. `<target>` is a provider, tool, or profile env var; `--session` keeps a secret in memory only. |
-| `/logout` | `/signout` | `/logout [<target>]` | Remove a stored credential through a confirmed picker. |
+| `/logout` | `/signout` | `/logout [<target>]` | Remove a stored credential through a confirmed picker. Signing out of a ChatGPT plan (`/logout codex plan`) also revokes that sign-in at OpenAI. |
 
 !!! tip "See it in the CLI"
     `/help` lists all of the above; `/help <command>` prints one command's full

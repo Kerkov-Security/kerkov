@@ -109,6 +109,10 @@ def plan_is_signed_in(config: ConfigManager) -> bool:
         state = load_plan_state(plan_state_path(config))
     except ValueError:
         return False
+    return plan_state_is_signed_in(state)
+
+
+def plan_state_is_signed_in(state: Mapping[str, str]) -> bool:
     return bool(state.get(ACCESS_TOKEN) or state.get(REFRESH_TOKEN))
 
 
