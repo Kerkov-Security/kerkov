@@ -126,9 +126,9 @@ class ToolGroup(Vertical):
         return self._widgets.get(row_id)
 
     @property
-    def shown_rows(self) -> list[Widget]:
-        """The rows' own widgets, while the group is open."""
-        return list(self._widgets.values())
+    def shown_rows(self) -> dict[int, Widget]:
+        """The rows' own widgets by row id, while the group is open."""
+        return dict(self._widgets)
 
     @property
     def open_calls(self) -> set[int]:

@@ -343,6 +343,45 @@ def test_an_open_call_folds_only_after_it_is_closed(turn: _Turn) -> None:
     assert _groups(page).evaluate("group => group.open") is True
 
 
+@pytest.mark.parametrize("focused", [True, False])
+def test_calls_that_join_above_the_one_being_read_do_not_move_it(
+    turn: _Turn, focused: bool
+) -> None:
+    page = turn.page
+    page.set_viewport_size({"width": 800, "height": 600})
+    for index in range(10):
+        turn.call("read", file_path=f"/work/{index}.txt")
+    turn.start("read", file_path="/work/open.txt")
+    row = _open(_visible_calls(page))
+    turn.finish("read")
+    for index in range(11, 20):
+        turn.call("read", file_path=f"/work/{index}.txt")
+    expect(_groups(page)).to_have_count(2)
+    _groups(page).nth(1).locator(":scope > summary").click()
+    row.locator(".activity-title").click()
+    title = _groups(page).nth(1).locator(".tool-call .activity-title").nth(2)
+    title.click()
+    if not focused:
+        page.get_by_label("Message", exact=True).focus()
+    # Two frames, so the browser's own scroll anchoring has had its turn too.
+    settle = (
+        "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+    )
+    page.evaluate(settle)
+    stream = page.locator("#message-stream")
+    assert stream.evaluate("s => s.scrollHeight - s.scrollTop - s.clientHeight") > 48
+    text = title.text_content()
+    before = title.bounding_box()
+    turn.say("All of the files are read.")
+    page.evaluate(settle)
+    expect(_groups(page)).to_have_count(1)
+    title = page.locator(".tool-call .activity-title", has_text=text)
+    after, view = title.bounding_box(), stream.bounding_box()
+    assert abs(after["y"] - before["y"]) < 2
+    assert view["y"] <= after["y"] < view["y"] + view["height"]
+    assert title.evaluate("t => t === document.activeElement") is focused
+
+
 def test_older_calls_are_hidden_only_past_the_limit_and_counted(turn: _Turn) -> None:
     page = turn.page
     turn.call("exec", command="first")

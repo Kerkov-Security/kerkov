@@ -10,9 +10,9 @@ counts as one row of the window and is never cut by it.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import accumulate
-from typing import AbstractSet, Callable, Optional, Sequence
+from typing import AbstractSet, Callable, Iterable, Mapping, Optional, Sequence
 
 from rich.text import Text
 from textual import events
@@ -75,8 +75,17 @@ def build_row_widget(row: Row, renderers: ToolRendererRegistry) -> Widget:
     raise TypeError(f"No widget for transcript row {type(row).__name__}")
 
 
-# A widget and how far below the top of the view it is.
-_Place = tuple[Widget, float]
+@dataclass(frozen=True)
+class _Place:
+    """A widget and how far below the top of the view it is.
+
+    A row shown inside a group also has its id, which finds the row again when a
+    merge builds it a new widget.
+    """
+
+    widget: Widget
+    offset: float
+    row_id: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -87,17 +96,18 @@ class _Section:
     widget: Widget
 
 
-def _pinnable(sections: Sequence[_Section]) -> list[Widget]:
+def _pinnable(sections: Sequence[_Section]) -> dict[Widget, Optional[int]]:
     """What can hold a reader's place: a group's shown calls before its header.
 
     Calls can join a group above the ones being read, which moves them away from
-    the header.
+    the header. Those calls map to their row ids.
     """
-    widgets: list[Widget] = []
+    widgets: dict[Widget, Optional[int]] = {}
     for section in sections:
         if isinstance(section.widget, ToolGroup):
-            widgets += section.widget.shown_rows
-        widgets.append(section.widget)
+            for row_id, widget in section.widget.shown_rows.items():
+                widgets[widget] = row_id
+        widgets[section.widget] = None
     return widgets
 
 
@@ -273,7 +283,7 @@ class Transcript(VerticalScroll):
         for group in groups:
             if group.has_focus_within:
                 return group
-        seen = {widget for widget, _ in in_view}
+        seen = {place.row_id for place in in_view} - {None}
         return next(
             (group for group in groups if seen.intersection(group.shown_rows)),
             groups[0],
@@ -318,32 +328,50 @@ class Transcript(VerticalScroll):
         self, in_view: Sequence[_Place], staying: Sequence[_Section]
     ) -> None:
         """Pin a reader who scrolled up to a row that outlives the fold."""
-        kept = set(_pinnable(staying))
-        if self._pending_restore is None or self._pending_restore[0] not in kept:
-            self._pin([place for place in in_view if place[0] in kept])
+        kept = _pinnable(staying)
+        rebuilt: dict[Optional[int], Widget] = {
+            row_id: widget for widget, row_id in kept.items() if row_id is not None
+        }
+
+        def surviving(places: Iterable[_Place]) -> list[_Place]:
+            return [
+                (
+                    place
+                    if place.widget in kept
+                    else replace(place, widget=rebuilt[place.row_id])
+                )
+                for place in places
+                if place.widget in kept or place.row_id in rebuilt
+            ]
+
+        pending = surviving([self._pending_restore] if self._pending_restore else [])
+        if pending:
+            self._pending_restore = pending[0]
+        else:
+            self._pin(surviving(in_view))
 
     def _pin(self, places: Sequence[_Place]) -> None:
         """Hold the focused row where it is, or else the first of `places`."""
         if places:
             focused = self.screen.focused
             self._pending_restore = next(
-                (place for place in places if place[0] is focused), places[0]
+                (place for place in places if place.widget is focused), places[0]
             )
 
     def _view_top(self) -> float:
         """The line at the top of the view, once a pending restore is done."""
-        if self._pending_restore is None:
+        place = self._pending_restore
+        if place is None:
             return self.scroll_y
-        pinned, offset = self._pending_restore
-        return self._line_of(pinned) - offset
+        return self._line_of(place.widget) - place.offset
 
-    def _in_view(self, widgets: Sequence[Widget]) -> list[_Place]:
+    def _in_view(self, widgets: Mapping[Widget, Optional[int]]) -> list[_Place]:
         """The widgets on screen, with their distance from the top of the view."""
         top = self._view_top()
         bottom = top + self.scrollable_content_region.height
         return [
-            (widget, line - top)
-            for widget in widgets
+            _Place(widget, line - top, row_id)
+            for widget, row_id in widgets.items()
             if (height := widget.virtual_region.height)
             and (line := self._line_of(widget)) + height > top
             and line < bottom
@@ -455,8 +483,8 @@ class Transcript(VerticalScroll):
         # Until layout finishes, relative movements belong to the original row.
         if self._pending_restore is None:
             return False
-        first, offset = self._pending_restore
-        self._pending_restore = (first, offset + lines_up)
+        place = self._pending_restore
+        self._pending_restore = replace(place, offset=place.offset + lines_up)
         return True
 
     def on_mouse_scroll_up(self, event: events.MouseScrollUp) -> None:
@@ -519,7 +547,7 @@ class Transcript(VerticalScroll):
             # so prepending a batch doesn't scroll the reader by the whole batch.
             first = self._sections[0].widget
             offset = first.virtual_region.y - self.scroll_y + scroll_up
-            self._pending_restore = (first, offset)
+            self._pending_restore = _Place(first, offset)
         return self._load_older_batch()
 
     def _load_older_batch(self) -> int:
@@ -532,9 +560,9 @@ class Transcript(VerticalScroll):
     def _restore_position(self) -> None:
         if self._pending_restore is None:
             return
-        first, offset = self._pending_restore
-        if first.is_attached:
-            target = self._line_of(first) - offset
+        place = self._pending_restore
+        if place.widget.is_attached:
+            target = self._line_of(place.widget) - place.offset
             visible = bool(self.scrollable_content_region)
             if target < 0 and self._first_index > 0 and visible:
                 # One-line rows and folded calls can leave a batch shorter than the

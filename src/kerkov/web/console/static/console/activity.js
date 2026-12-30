@@ -249,10 +249,34 @@ class ActivityFeed {
   }
 
   foldFinished() {
-    for (const element of this.stream.querySelectorAll(":scope > .tool-call:not(.saved-activity)")) {
+    const finished = Array.from(this.stream.querySelectorAll(":scope > .tool-call:not(.saved-activity)")).filter((element) => {
       const call = this.calls.get(element);
-      if (call.foldable && !call.held) this.fold(element, false);
-    }
+      return call.foldable && !call.held;
+    });
+    if (finished.length) this.keepPlace(() => finished.forEach((element) => this.fold(element, false)));
+  }
+
+  // Calls that join a group above the one being read would push it down the page.
+  // Of what is in view and stays shown, hold what has focus, or else an open call,
+  // or else the first row.
+  keepPlace(change) {
+    const view = this.stream.getBoundingClientRect();
+    const rows = this.shownRows();
+    const focused = this.stream.contains(document.activeElement) ? [document.activeElement] : [];
+    const open = rows.filter((row) => row.matches(".tool-call:has(> [open])"));
+    const places = [...focused, ...open, ...rows].flatMap((element) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      return bottom > view.top && top < view.bottom ? [{ element, top }] : [];
+    });
+    change();
+    const place = places.find(({ element }) => element.checkVisibility());
+    if (place) this.stream.scrollTop += place.element.getBoundingClientRect().top - place.top;
+  }
+
+  // An open group comes after its rows, because its own top stays put as others join.
+  shownRows() {
+    return Array.from(this.stream.children).flatMap((element) =>
+      element.matches(".activity-group[open]") ? [...this.eventsIn(element).children, element] : [element]);
   }
 
   fold(element, saved) {

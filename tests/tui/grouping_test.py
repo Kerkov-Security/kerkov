@@ -451,6 +451,47 @@ class ScrollTest(unittest.TestCase):
 
                 _run(_TranscriptApp(store), body)
 
+    def test_a_merge_holds_the_call_on_screen_while_focus_is_above_it(self):
+        store = TranscriptStore()
+        turn = _Turn(store)
+
+        async def body(app: _TranscriptApp, pilot: Pilot[None]) -> None:
+            transcript = app.query_one(Transcript)
+            turn.sink.start_turn()
+            calls = [turn.call(str(n)) for n in range(1, 10)]
+            await pilot.pause()
+            transcript.widget_for_row(calls[8]).focus()
+            await pilot.pause()
+            calls += [turn.call(str(n)) for n in range(10, 15)]
+            await _settle_scroll(transcript, pilot)
+            for row_id in (calls[9], calls[0]):
+                transcript.group_for_row(row_id).toggle()
+                await _settle_scroll(transcript, pilot)
+                transcript.widget_for_row(row_id).focus()
+                await pilot.press("enter")
+                await _settle_scroll(transcript, pilot)
+            focused = transcript.widget_for_row(calls[0])
+            reading = transcript.widget_for_row(calls[9])
+            transcript.scroll_to(
+                y=transcript.scroll_y + reading.region.y - 4, animate=False
+            )
+            await _settle_scroll(transcript, pilot)
+            self.assertFalse(transcript.is_following)
+            self.assertEqual(reading.region.y, 4)
+            self.assertLess(focused.region.bottom, 0)
+            turn.stream("Port 80 is open.")
+            await _settle_scroll(transcript, pilot)
+            await _settle_scroll(transcript, pilot)
+            self.assertEqual(_labels(transcript), ["Ran 14 commands"])
+            self.assertIs(app.focused, focused)
+            self.assertIs(transcript.widget_for_row(calls[0]), focused)
+            reading = transcript.widget_for_row(calls[9])
+            self.assertTrue(reading.expanded)
+            self.assertEqual(reading.region.y, 4)
+            self.assertFalse(transcript.is_following)
+
+        _run(_TranscriptApp(store), body)
+
     def test_a_group_opens_into_view_when_the_transcript_is_short(self):
         show = Transcript._show_toggled_group
 
