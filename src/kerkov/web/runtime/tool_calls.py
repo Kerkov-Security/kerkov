@@ -22,7 +22,9 @@ MAX_NOTE_CHARS = 300
 SAVED_PARAMS_CHARS = 4_000
 
 
-def call_display(tool_name: str, params: dict[str, Any]) -> dict[str, Any]:
+def call_display(
+    tool_name: str, params: dict[str, Any], metadata: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """The call's label, and how a group counts it. The browser only counts."""
     kind = call_kind(tool_name)
     return {
@@ -30,7 +32,7 @@ def call_display(tool_name: str, params: dict[str, Any]) -> dict[str, Any]:
         "kind": kind.id,
         "singular": kind.singular,
         "plural": kind.plural,
-        "item": distinct_item(tool_name, params),
+        "item": distinct_item(tool_name, params, metadata or {}),
         "folds": call_folds(tool_name),
     }
 
@@ -55,7 +57,7 @@ def saved_call_row(content: str, call: ReplayToolCall | None) -> dict[str, Any]:
     result = read_saved_result(content)
     row = {
         "status": result.status.value,
-        "display": call_display(name, params),
+        "display": call_display(name, params, result.metadata),
         **result_display(name, result.metadata),
     }
     if name:

@@ -30,10 +30,16 @@ class SavedResultTest(unittest.TestCase):
         self.assertEqual(saved.metadata, {})
 
     def test_unreadable_metadata_is_left_out(self):
-        saved = _read(success=True, output="x", metadata={"value": object()})
-        self.assertIs(saved.status, SavedStatus.SUCCEEDED)
-        self.assertEqual(saved.metadata, {})
-        self.assertEqual(saved.output, "x")
+        content = format_tool_result(
+            "read", ToolResult(success=True, output="x", metadata={"value": 1})
+        )
+        for metadata in ("{'value': <object>}", "{[]: 1}", "{{}}", "{", "[1]"):
+            with self.subTest(metadata=metadata):
+                self.assertIn("{'value': 1}", content)
+                saved = read_saved_result(content.replace("{'value': 1}", metadata))
+                self.assertIs(saved.status, SavedStatus.SUCCEEDED)
+                self.assertEqual(saved.metadata, {})
+                self.assertEqual(saved.output, "x")
 
     def test_calls_that_never_returned_are_told_apart(self):
         call = {"type": "function_call", "call_id": "c", "name": "exec"}

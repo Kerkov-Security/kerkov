@@ -7,7 +7,7 @@ from kerkov.core.conversation_engine import format_tool_result
 from kerkov.models.basic_models import Message
 from kerkov.providers.replay import restore_missing_tool_results
 from kerkov.tools.base_tool import ToolResult
-from kerkov.tui.runtime.grouping import plan_blocks
+from kerkov.tui.runtime.grouping import block_label, plan_blocks
 from kerkov.tui.runtime.history import rows_from_history
 from kerkov.tui.runtime.store import (
     RULE_DENIAL_LABEL,
@@ -133,6 +133,28 @@ class RowsFromHistoryTest(unittest.TestCase):
         delegate = rows[1]
         self.assertEqual((delegate.name, delegate.metadata), ("delegate", {}))
         self.assertEqual([block.folded for block in plan_blocks(rows)], [False, False])
+
+    def test_pages_of_one_file_count_once_without_replay_blocks(self):
+        rows = _rows(
+            [
+                _result(
+                    f"c{index}",
+                    "read",
+                    ToolResult(success=True, output="x", metadata={"file_path": path}),
+                )
+                for index, path in enumerate(("/work/a", "/work/a", "/work/b"))
+            ]
+        )
+        self.assertEqual(block_label(rows), "Read 2 files")
+
+    def test_a_result_with_unreadable_metadata_keeps_its_output(self):
+        saved = _result("c1", "read", ToolResult(success=True, output="text"))
+        header, marker, output = saved.content.partition("Output:")
+        saved.content = f"{header}Metadata: {{[]: 1}}\n{marker}{output}"
+        (row,) = _rows([saved])
+        self.assertEqual(
+            (row.state, row.output, row.metadata), (ToolState.SUCCEEDED, "text", {})
+        )
 
     def test_denied_and_interrupted_notices(self):
         rows = _rows(

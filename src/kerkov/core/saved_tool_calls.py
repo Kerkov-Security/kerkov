@@ -84,6 +84,6 @@ def _metadata(header: str) -> Dict[str, Any]:
         return {}
     try:
         value = ast.literal_eval(line[len(METADATA_PREFIX) :])
-    except (ValueError, SyntaxError, MemoryError, RecursionError):
+    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}

@@ -83,7 +83,9 @@ answer. Approval picker changes appear in the activity feed with tool calls,
 warnings and other background events.
 
 Each tool call has one row, which shows what it does and updates as it runs.
-Select it to see the parameters, how it was approved and the output. The row says
+Select it to see the parameters, how it was approved and the output. The closed row
+shows `[redacted]` for an argument named like a credential, such as `api_key`.
+Commands and URLs appear as they were sent. The row says
 **awaiting approval** only when Kerkov is waiting for you. Once a call succeeds, it
 folds into a collapsed group with the calls around it, such as **Ran 3 commands,
 read 1 file · 14s**. Text from the model starts a new group. Calls that failed, were

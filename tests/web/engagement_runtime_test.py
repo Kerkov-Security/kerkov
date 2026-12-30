@@ -728,6 +728,31 @@ async def test_history_tool_rows_carry_name_and_status_without_html(session):
 
 
 @pytest.mark.asyncio
+async def test_resume_shows_a_result_whose_saved_metadata_is_unreadable(session):
+    content = format_tool_result(
+        "read", ToolResult(success=True, output="contents", metadata={"offset": 1})
+    )
+    _, ident = saved(
+        session,
+        messages=[
+            Message(role="system", content="context"),
+            Message(role="user", content="Read it"),
+            Message(
+                role="tool",
+                content=content.replace("{'offset': 1}", "{[]: 1}"),
+                call_id="c1",
+            ),
+        ],
+    )
+    result = await request(session, "resume", engagement_id=ident)
+    assert result["engagement_id"] == ident
+    tool = result["messages"][-1]
+    assert (tool["tool_name"], tool["status"]) == ("read", "succeeded")
+    assert "{[]: 1}" in tool["content"]
+    assert tool["content"].endswith("Output:\ncontents")
+
+
+@pytest.mark.asyncio
 async def test_saved_calls_show_their_command_and_large_ones_still_page(session):
     count = 20
     messages = [Message(role="system", content="context")]

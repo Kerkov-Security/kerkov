@@ -12,6 +12,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
+from kerkov.core.secret_arguments import secret_arguments
 from kerkov.core.session.approval_rules import (
     escape_display_controls,
     render_call_string,
@@ -21,6 +22,7 @@ MAX_VALUE_CHARS = 60
 PREVIEW_MAX_LINES = 3
 CALL_LABEL_WIDTH = 240
 _ELLIPSIS = "…"
+_REDACTED = "[redacted]"
 
 COMMAND_KEYS = ("command", "cmd")
 EXIT_CODE_KEYS = ("exit_code", "returncode", "exit_status")
@@ -87,10 +89,15 @@ def call_folds(tool_name: str) -> bool:
     )
 
 
-def distinct_item(tool_name: str, params: Dict[str, Any]) -> Optional[str]:
-    """A short key for the file a call touched, when files are what is counted."""
+def distinct_item(
+    tool_name: str, params: Dict[str, Any], metadata: Dict[str, Any]
+) -> Optional[str]:
+    """A short key for the file a call touched, when files are what is counted.
+
+    A call restored without its arguments still has the path in its metadata.
+    """
     param = call_kind(tool_name).distinct_param
-    value = params.get(param) if param else None
+    value = (params.get(param) or metadata.get(param)) if param else None
     if not isinstance(value, str) or not value:
         return None
     path = os.path.normpath(value)
@@ -105,7 +112,7 @@ def group_label(calls: Sequence[FinishedCall], notices: int = 0) -> str:
     counted: Dict[CallKind, Set[Union[int, str]]] = {}
     for index, call in enumerate(calls):
         items = counted.setdefault(call_kind(call.name), set())
-        items.add(distinct_item(call.name, call.params) or index)
+        items.add(distinct_item(call.name, call.params, call.metadata) or index)
     phrases = [
         (kind.singular if len(items) == 1 else kind.plural).format(count=len(items))
         for kind, items in counted.items()
@@ -241,11 +248,21 @@ def _join(*parts: Any) -> str:
 
 
 def summarize_call(tool_name: str, params: Dict[str, Any], width: int) -> str:
-    """Render `tool(key=value, …)` on one line no wider than `width`."""
+    """Render `tool(key=value, …)` on one line no wider than `width`.
+
+    Values of arguments that look like credentials are left out.
+    """
     if tool_name == "write":
         return _clip(render_call_string(tool_name, params), width)
+    # A list or object shows only its size, so it can keep its count.
+    secret = {
+        key
+        for key in secret_arguments(params)
+        if not isinstance(params[key], (list, tuple, dict))
+    }
     pieces = [
-        f"{escape_display_controls(str(key))}={_format_value(value)}"
+        f"{escape_display_controls(str(key))}="
+        f"{_REDACTED if key in secret else _format_value(value)}"
         for key, value in params.items()
     ]
     return _fit(f"{escape_display_controls(tool_name)}(", pieces, ")", width)

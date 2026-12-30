@@ -2,6 +2,7 @@
 
 from unittest.mock import patch
 
+from kerkov.core.approval_types import RULE_DENIAL_MESSAGE
 from kerkov.core.conversation_engine import format_tool_result
 from kerkov.providers.replay import ReplayToolCall
 from kerkov.tools.base_tool import ToolResult
@@ -45,6 +46,19 @@ def test_live_events_carry_the_label_kind_note_and_run_time() -> None:
     assert result["payload"]["elapsed_seconds"] == 4.5
 
 
+def test_a_denied_calls_title_never_shows_a_credential() -> None:
+    params = {"host": "10.0.0.5", "api_key": "hunter2", "auth": {"token": "hunter2"}}
+    bus = WebEventBus()
+    WebOutputSink(bus).tool_start("mcp__demo__status", params)
+    live = bus.drain_nowait()[0]["payload"]["display"]
+    call = ReplayToolCall("c1", "mcp__demo__status", params)
+    saved = saved_call_row(RULE_DENIAL_MESSAGE, call)
+    assert saved["status"] == "denied_by_rule"
+    for display in (live, saved["display"]):
+        assert "10.0.0.5" in display["label"]
+        assert "hunter2" not in display["label"]
+
+
 def test_a_result_without_a_measured_run_omits_its_time() -> None:
     bus = WebEventBus()
     sink = WebOutputSink(bus)
@@ -85,6 +99,18 @@ def test_a_saved_row_without_call_blocks_falls_back_to_the_tool_name() -> None:
     assert row["tool_name"] == "read"
     assert row["display"]["singular"] == "Read {count} file"
     assert "params" not in row
+
+
+def test_saved_rows_without_call_blocks_still_tell_files_apart() -> None:
+    items = []
+    for path, offset in (("/work/a.txt", 0), ("/work/a.txt", 50), ("/work/b.txt", 0)):
+        metadata = {"file_path": path, "offset": offset}
+        content = format_tool_result(
+            "read", ToolResult(success=True, output="x", metadata=metadata)
+        )
+        items.append(saved_call_row(content, None)["display"]["item"])
+    assert None not in items
+    assert items[0] == items[1] != items[2]
 
 
 def test_unreadable_saved_arguments_are_shown_as_saved() -> None:

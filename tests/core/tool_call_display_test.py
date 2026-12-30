@@ -128,6 +128,18 @@ class CallLabelTest(unittest.TestCase):
             with self.subTest(name=name, params=params):
                 self.assertEqual(call_label(name, params), label)
 
+    def test_labels_leave_out_credentials_at_any_depth(self):
+        params = {
+            "host": "10.0.0.5",
+            "api_key": "hunter2",
+            "options": {"headers": [{"Authorization": "hunter2"}]},
+        }
+        self.assertEqual(
+            call_label("mcp__demo__status", params),
+            "host='10.0.0.5', api_key=[redacted], options={1 key}",
+        )
+        self.assertNotIn("hunter2", summarize_call("mcp__demo__status", params, 200))
+
     def test_labels_are_bounded_and_escape_display_controls(self):
         label = call_label("http", {"url": "http://x/\u202e" + "a" * 500}, 80)
         self.assertEqual(len(label), 80)
@@ -181,6 +193,15 @@ class GroupLabelTest(unittest.TestCase):
             for path in ("a.py", "./a.py", "b.py")
         ]
         self.assertEqual(group_label(reads), "Read 2 files")
+
+    def test_files_are_counted_by_the_saved_path_when_the_arguments_are_missing(self):
+        for name, label in (("read", "Read 2 files"), ("write", "Wrote 2 files")):
+            with self.subTest(name=name):
+                calls = [
+                    FinishedCall(name, metadata={"file_path": path})
+                    for path in ("/work/a.txt", "/work/a.txt", "/work/b.txt")
+                ]
+                self.assertEqual(group_label(calls), label)
 
     def test_unlike_other_tools_are_counted_together(self):
         calls = [FinishedCall("recall"), FinishedCall("mcp__a__b")]

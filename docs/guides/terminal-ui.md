@@ -62,7 +62,8 @@ the model's conversation. See [Review local training examples](engagements.md#re
   waiting for approval, failed, denied or interrupted never folds. Neither do
   scans, compliance tools, `ansible` and `delegate`. A command that ran but
   exited nonzero folds, and the group says so: `Ran 3 commands · 1 nonzero exit`.
-  Resumed conversations are grouped the same way, without the time.
+  Resumed conversations are grouped the same way, without the time. An argument
+  named like a credential, such as `api_key`, shows as `[redacted]` in its row.
 - **Agent**: one delegated agent's output. Open it from the activity drawer
   (`ctrl+x a`), with `/agents <name>`, or by clicking a `delegate` row. `esc`
   goes back. Your draft in the main conversation keeps its selection,
