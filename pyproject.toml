@@ -59,6 +59,8 @@ dependencies = [
     # Keep CLI-only Google auth and every platform on a patched release.
     # Intel macOS builds from source; see the installation guide for prerequisites.
     "cryptography>=50.0.1",
+    # Verifies the ID token of the ChatGPT plan sign-in.
+    "pyjwt[crypto]>=2.10.1",
     "trafilatura>=2.0.0,<3",
     # Client-only use; the SDK also pulls its server-side stack.
     "mcp>=2.3,<3",

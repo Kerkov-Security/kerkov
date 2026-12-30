@@ -984,6 +984,8 @@ class ShippedReadRulesTest(unittest.TestCase):
             home / ".kerkov" / "settings.json",
             home / ".KERKOV" / "Credentials.json",
             Path("/opt/kerkov/data/providers/codex/auth.json"),
+            Path("/opt/kerkov/data/providers/codex/auth-plan.json"),
+            home / ".kerkov" / "providers" / "codex" / "auth-plan-host.json",
         ):
             for engine in _shipped_engines():
                 with self.subTest(path=path):

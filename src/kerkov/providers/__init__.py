@@ -155,16 +155,20 @@ def _create_provider(
         )
 
     if provider_name in ("codex", "openai-codex"):
-        has_auth = bool(config.codex_access_token or config.codex_oauth_refresh_token)
-        if not has_auth:
+        from kerkov.providers.codex.sign_in import CodexSignIn, codex_is_signed_in
+
+        sign_in = CodexSignIn(config.codex_sign_in)
+        if not codex_is_signed_in(config, sign_in):
             raise MissingCodexAuthError(
                 "Codex auth is not configured. Select Codex with /provider to "
                 "sign in with your browser."
             )
 
-        from kerkov.providers.codex import CodexProvider
+        from kerkov.providers.codex import ChatGPTPlanProvider, CodexProvider
         from kerkov.providers.codex.daybreak import DaybreakChoice
 
+        if sign_in is CodexSignIn.PLAN:
+            return ChatGPTPlanProvider(config)
         return CodexProvider(
             model=config.default_codex_model,
             base_url=config.codex_base_url or "https://chatgpt.com/backend-api",

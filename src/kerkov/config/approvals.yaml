@@ -40,9 +40,10 @@ rules:
   # The credential fallback file, saved settings and Codex OAuth state at their
   # default locations. A deny also binds delegated agents and PERMISSIVE mode,
   # which a missing allow would not. Paths moved with KERKOV_CREDENTIAL_FILE or
-  # CODEX_STATE_PATH need their own rule in ~/.kerkov/approvals.yaml.
+  # CODEX_(PLAN_)STATE_PATH need their own rule in ~/.kerkov/approvals.yaml.
   - deny: 'read({"file_path": "re:(?i)(^|/)\\.kerkov/(credentials|settings)\\.json$"})'
   - deny: 'read({"file_path": "re:(?i)(^|/)data/providers/codex/auth\\.json$"})'
+  - deny: 'read({"file_path": "re:(?i)(^|/)providers/codex/auth-plan(-host)?\\.json$"})'
 
   # --- auto-approve low-risk tools (previously NONE approval level) ---
   # `read` covers any host path the process can open, not only the workspace,

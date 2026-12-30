@@ -125,6 +125,9 @@ def persist_codex_state(
 class CodexTokenManager:
     """Handles Codex access token lifecycle (read, refresh, persist)."""
 
+    access_token_key = "CODEX_ACCESS_TOKEN"
+    refresh_token_key = "CODEX_OAUTH_REFRESH_TOKEN"
+
     def __init__(
         self,
         auth_config: CodexAuthConfig,
@@ -168,8 +171,8 @@ class CodexTokenManager:
         with self._refresh_lock:
             state = load_codex_state(self.state_path)
             changed = bool(state) and (
-                state.get("CODEX_ACCESS_TOKEN") != self.access_token
-                or state.get("CODEX_OAUTH_REFRESH_TOKEN") != self.refresh_token
+                state.get(self.access_token_key) != self.access_token
+                or state.get(self.refresh_token_key) != self.refresh_token
             )
             if changed:
                 self._adopt_state(state)
@@ -182,7 +185,9 @@ class CodexTokenManager:
             self._refresh_access_token()
         elif self._is_expiring_soon() and self.refresh_token:
             self._refresh_access_token()
+        return self._checked_access_token()
 
+    def _checked_access_token(self) -> str:
         if not self.access_token:
             raise ValueError(
                 "Missing Codex access token. Select Codex with /provider to sign in."

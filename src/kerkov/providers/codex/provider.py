@@ -44,6 +44,9 @@ if TYPE_CHECKING:
 # CODEX_MODELS_CLIENT_VERSION overrides it per deployment at the operator's risk.
 CODEX_MODELS_CLIENT_VERSION = "0.177.1"
 
+# The namespace that groups Kerkov's tools in ChatGPT plan requests.
+TOOL_NAMESPACE = "kerkov"
+
 
 class CodexResponseError(ProviderAPIError):
     """A streamed backend failure or interrupted response that cannot be executed."""
@@ -234,7 +237,7 @@ class CodexProvider(BaseLLMProvider):
             payload["prompt_cache_key"] = cache_key
 
         if tools:
-            payload["tools"] = [self._convert_tool(tool) for tool in tools]
+            payload["tools"] = self._request_tools(tools)
 
         effort = await self.resolve_reasoning_effort(reasoning_effort)
         if effort is not None:
@@ -301,6 +304,7 @@ class CodexProvider(BaseLLMProvider):
                             message,
                             status_code=response.status_code,
                             secrets=credential_values(headers),
+                            param=self._backend_error_field(response_body, "param"),
                         )
                         raise ProviderAPIError(
                             message,
@@ -358,6 +362,11 @@ class CodexProvider(BaseLLMProvider):
                             self._raise_access_error(
                                 error.get("code") if isinstance(error, dict) else None,
                                 message,
+                                param=(
+                                    error.get("param")
+                                    if isinstance(error, dict)
+                                    else None
+                                ),
                             )
                             raise CodexResponseError(message)
                         if event_type in (
@@ -489,7 +498,7 @@ class CodexProvider(BaseLLMProvider):
                 headers["accept"] = "application/json"
                 response = client.get(
                     url,
-                    params={"client_version": self.models_client_version},
+                    params=self._models_params(),
                     headers=headers,
                 )
                 if (
@@ -654,6 +663,7 @@ class CodexProvider(BaseLLMProvider):
         *,
         status_code: Optional[int] = None,
         secrets: Sequence[str] = (),
+        param: Any = None,
     ) -> None:
         """Raise with a next step when `code` is an access or cyber refusal."""
         reason = FailureReason.ACCESS
@@ -697,17 +707,23 @@ class CodexProvider(BaseLLMProvider):
             base = f"{base}/codex"
         return f"{base}/models"
 
-    def _build_headers(self, cache_key: Optional[str] = None) -> Dict[str, str]:
+    def _models_params(self) -> Dict[str, str]:
+        return {"client_version": self.models_client_version}
+
+    @staticmethod
+    def _user_agent() -> str:
         machine = platform.machine().lower() or "unknown"
         system = platform.system().lower() or "unknown"
         release = platform.release().lower() or "unknown"
-        user_agent = f"{CODEX_ORIGINATOR} ({system}/{release}/{machine})"
+        return f"{CODEX_ORIGINATOR} ({system}/{release}/{machine})"
+
+    def _build_headers(self, cache_key: Optional[str] = None) -> Dict[str, str]:
         headers = {
             "Authorization": f"Bearer {self.access_token}",
             "chatgpt-account-id": self.account_id or "",
             "OpenAI-Beta": "responses=experimental",
             "originator": CODEX_ORIGINATOR,
-            "User-Agent": user_agent,
+            "User-Agent": self._user_agent(),
             "accept": "text/event-stream",
             "content-type": "application/json",
         }
@@ -823,7 +839,19 @@ class CodexProvider(BaseLLMProvider):
                         ],
                     }
                 )
-        return items
+        return self._replayed_items(items)
+
+    def _replayed_items(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Drop the namespace of calls made through a ChatGPT plan; tools here are flat."""
+        return [
+            (
+                {key: value for key, value in item.items() if key != "namespace"}
+                if item.get("type") == "function_call"
+                and item.get("namespace") == TOOL_NAMESPACE
+                else item
+            )
+            for item in items
+        ]
 
     @staticmethod
     def _blocks_with_visible_text(message: Message) -> List[Dict[str, Any]]:
@@ -865,6 +893,9 @@ class CodexProvider(BaseLLMProvider):
                 block.get("arguments"), str
             )
         return False
+
+    def _request_tools(self, tools: Sequence["BaseTool"]) -> List[Dict[str, Any]]:
+        return [self._convert_tool(tool) for tool in tools]
 
     def _convert_tool(self, tool: "BaseTool") -> Dict[str, Any]:
         schema = tool.get_generic_schema()
@@ -1032,8 +1063,12 @@ class CodexProvider(BaseLLMProvider):
             ),
         )
 
+    @classmethod
+    def _backend_error_code(cls, body: bytes) -> Optional[str]:
+        return cls._backend_error_field(body, "code")
+
     @staticmethod
-    def _backend_error_code(body: bytes) -> Optional[str]:
+    def _backend_error_field(body: bytes, name: str) -> Optional[str]:
         try:
             payload = json.loads(body)
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
@@ -1041,9 +1076,9 @@ class CodexProvider(BaseLLMProvider):
         if not isinstance(payload, dict):
             return None
         for error in (payload.get("error"), payload.get("detail"), payload):
-            code = error.get("code") if isinstance(error, dict) else None
-            if isinstance(code, str):
-                return code
+            value = error.get(name) if isinstance(error, dict) else None
+            if isinstance(value, str):
+                return value
         return None
 
     @staticmethod

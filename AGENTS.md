@@ -409,10 +409,10 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   secrets through masked prompts, session storage, OS keyring or a protected
   fallback file — reuse the credential, private-file and subprocess-environment
   helpers, and keep provider/tool keys out of chat, logs and ordinary settings.
-- Codex static configuration is copied from `config/codex.example.json` to
-  `config/codex.json`; OAuth state defaults to `data/providers/codex/auth.json`
-  and non-secret runtime settings to `~/.kerkov/settings.json`. Keep generated
-  state and secrets out of commits.
+- Copy `config/codex.example.json` to `config/codex.json` for static Codex settings.
+  OAuth state defaults to `data/providers/codex/auth.json`; the plan sign-in
+  (`plan_auth.py`) shares no state, endpoint or token. Keep generated state and
+  secrets out of commits.
 - The web console has no user accounts: preserve loopback, host/origin/token
   checks and cleanup. OAuth tokens stay on the server; the browser receives only
   the authorize URL. See `docs/concepts/web-architecture.md` for coordination.

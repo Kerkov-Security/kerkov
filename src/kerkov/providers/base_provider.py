@@ -112,7 +112,7 @@ _PROVIDER_NAMES = {
         "openrouter": ("OpenRouterProvider", "open-router"),
         "deepseek": ("DeepSeekProvider",),
         "ollama": ("OllamaProvider",),
-        "codex": ("CodexProvider", "openai-codex"),
+        "codex": ("CodexProvider", "ChatGPTPlanProvider", "openai-codex"),
         "custom": ("openai-compatible",),
     }.items()
     for alias in (canonical, *(name.lower() for name in aliases))

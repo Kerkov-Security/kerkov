@@ -59,6 +59,7 @@ SUPPORTED_USER_SETTINGS = frozenset(
         "DEFAULT_OLLAMA_MODEL",
         "DEFAULT_CODEX_MODEL",
         "CODEX_DAYBREAK",
+        "CODEX_SIGN_IN",
         "DEFAULT_CUSTOM_MODEL",
         "CUSTOM_BASE_URL",
         "CUSTOM_CONTEXT_TOKENS",
@@ -86,6 +87,7 @@ CODEX_STATIC_FIELDS = {
     "CODEX_OAUTH_SCOPE": "codex_oauth_scope",
     "CODEX_BASE_URL": "codex_base_url",
     "CODEX_STATE_PATH": "codex_state_path",
+    "CODEX_PLAN_STATE_PATH": "codex_plan_state_path",
 }
 
 
@@ -293,6 +295,7 @@ class ConfigManager(BaseModel):
     codex_oauth_scope: Optional[str] = Field("openid profile email offline_access")
     codex_base_url: Optional[str] = Field("https://chatgpt.com/backend-api")
     codex_state_path: str = Field(DEFAULT_CODEX_STATE_PATH)
+    codex_plan_state_path: Optional[str] = Field(None)
     codex_account_id: Optional[str] = Field(None)
     codex_token_expires_at: Optional[str] = Field(None)
 
@@ -317,6 +320,7 @@ class ConfigManager(BaseModel):
         None, alias="CODEX_MODELS_CLIENT_VERSION"
     )
     codex_daybreak: str = Field("auto", alias="CODEX_DAYBREAK")
+    codex_sign_in: str = Field("browser", alias="CODEX_SIGN_IN")
     max_context_tokens: int = Field(50000, alias="MAX_CONTEXT_TOKENS")
     max_response_tokens: Optional[int] = Field(None, alias="MAX_RESPONSE_TOKENS")
     compaction_threshold_pct: float = Field(0.65, alias="COMPACTION_THRESHOLD_PCT")
@@ -594,6 +598,15 @@ class ConfigManager(BaseModel):
             raise ValueError(f"CODEX_DAYBREAK must be auto, on or off, got {v!r}")
         return choice
 
+    @field_validator("codex_sign_in", mode="before")
+    @classmethod
+    def validate_codex_sign_in(cls, v):
+        """Validate the Codex sign-in type; empty means `browser`."""
+        choice = str(v or "browser").strip().lower() or "browser"
+        if choice not in ("browser", "plan"):
+            raise ValueError(f"CODEX_SIGN_IN must be browser or plan, got {v!r}")
+        return choice
+
     @field_validator("reasoning_effort", mode="before")
     @classmethod
     def validate_reasoning_effort(cls, v):
@@ -728,6 +741,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "CODEX_EXTRA_MODELS",
             "CODEX_MODELS_CLIENT_VERSION",
             "CODEX_DAYBREAK",
+            "CODEX_SIGN_IN",
             "MAX_CONTEXT_TOKENS",
             "MAX_RESPONSE_TOKENS",
             "COMPACTION_THRESHOLD_PCT",
@@ -815,6 +829,10 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
         )
     )
     config_dict["codex_state_path"] = codex_state_path
+    plan_state_path = config_dict.get("codex_plan_state_path")
+    config_dict["codex_plan_state_path"] = (
+        str(resolve_codex_state_path(str(plan_state_path))) if plan_state_path else None
+    )
 
     codex_state = _read_codex_settings(Path(codex_state_path))
 

@@ -165,8 +165,8 @@ For [#542](https://github.com/Kerkov-Security/kerkov/issues/542), a temporary
 client tested OpenAI's [plan sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
 and [Responses API](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
 on 25 December 2026 UTC. The experiment used `gpt-6.1-sol` and synthetic
-stationery counts. Kerkov's installed Codex provider still uses its existing
-sign-in flow.
+stationery counts, before Kerkov supported this sign-in. The browser sign-in is
+still the default.
 
 To repeat the check, use a separate client registration and an account whose
 owner agrees to spend plan usage. Verify the callback state, ID token and
