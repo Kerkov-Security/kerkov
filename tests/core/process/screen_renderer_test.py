@@ -1,6 +1,7 @@
 """Tests for the pyte-backed terminal screen renderer."""
 
 import unittest
+from unittest.mock import patch
 
 from kerkov.core.process.screen_renderer import TerminalScreen
 
@@ -171,6 +172,23 @@ class TerminalScreenTest(unittest.TestCase):
                 note, *lines = screen.render_new().splitlines()
                 self.assertIn("[2 earlier lines", note)
                 self.assertEqual(lines, [f"new{i}" for i in range(2, 26)])
+                self.assertEqual(screen.render_new(), "")
+
+    def test_a_failed_render_keeps_its_output_for_the_next_poll(self):
+        lost = "[2 earlier lines exceeded the scrollback]"
+        for name, count, expected in (
+            ("held", 5, ["n0", "n1", "n2", "n3", "n4"]),
+            ("overflowed", 7, [lost, "n2", "n3", "n4", "n5", "n6"]),
+        ):
+            with self.subTest(name):
+                screen = TerminalScreen(cols=8, rows=2, history=4)
+                screen.feed("seen\r\n")
+                screen.render_new()
+                screen.feed("".join(f"n{i}\r\n" for i in range(count)))
+                with patch.object(screen, "_screen_lines", side_effect=IndexError):
+                    with self.assertRaises(IndexError):
+                        screen.render_new()
+                self.assertEqual(screen.render_new().splitlines(), expected)
                 self.assertEqual(screen.render_new(), "")
 
     def test_render_new_returns_output_repeated_after_a_clear(self):
