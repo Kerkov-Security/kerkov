@@ -83,6 +83,7 @@ let activeTool = null;
 let assistantStream = null;
 let replyWaitTimer = null;
 let followingLatest = true;
+let latestTop = 0;
 const activityFeed = new ActivityFeed({ stream, append: appendTranscriptItem, last: lastTranscriptItem });
 let deferredHistory = null;
 const inventoryPanel = new InventoryPanel({
@@ -609,6 +610,7 @@ function completeAssistantMessage(payload) {
 function scrollToLatest() {
   followingLatest = true;
   stream.scrollTop = stream.scrollHeight;
+  latestTop = stream.scrollTop;
 }
 
 function isFollowingLatest() {
@@ -1801,7 +1803,9 @@ new ResizeObserver(refreshTabLayout).observe(workspaceTabs);
 window.addEventListener("resize", resizeInput);
 resizeInput();
 stream.addEventListener("scroll", () => {
-  followingLatest = isFollowingLatest();
+  // The event for scrollToLatest() comes a frame late, when a resize may have opened
+  // a gap below. Any other position is one the reader chose.
+  followingLatest = isFollowingLatest() || (followingLatest && stream.scrollTop === latestTop);
 });
 // A taller draft or a shorter window can move the bottom without a scroll event.
 new ResizeObserver(() => {

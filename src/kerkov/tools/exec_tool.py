@@ -105,7 +105,7 @@ class ExecTool(BaseTool):
                 "- one_shot: runs, prints and exits by itself.\n"
                 "- session: anything you will send more input to or that needs a "
                 "terminal, such as SSH, REPLs, msfconsole, sudo prompts and "
-                "editors. Returns a session_id to drive with `process`. If a "
+                "editors. Returns a session_id to drive with `process` run. If a "
                 "second command will go to the same target, use one session "
                 "instead of repeated one_shots.\n"
                 "- daemon: a long-lived process that needs no input, such as a "
@@ -287,8 +287,7 @@ class ExecTool(BaseTool):
                 output=(
                     (f"{startup_output}\n\n" if startup_output else "")
                     + f"Command running in background (session {session_id}, "
-                    f"pid {session.pid or 'n/a'}). "
-                    f"Use process tool (list/poll/log/write/send_keys/paste/submit/kill) for follow-up."
+                    f"pid {session.pid or 'n/a'}). {_follow_up_hint(session)}"
                 ),
                 metadata=self._with_nudge(
                     {
@@ -521,6 +520,12 @@ async def _await_startup(
         await asyncio.wait({finalize}, timeout=min(0.1, deadline - now))
     if exited.is_set():
         await asyncio.wait({finalize})
+
+
+def _follow_up_hint(session: ProcessSession) -> str:
+    if session.screen is not None:
+        return "Send it commands with `process` action=run."
+    return "Use `process` poll, log and kill for follow-up."
 
 
 def _background_status_from_exit(run_exit: RunExit) -> str:

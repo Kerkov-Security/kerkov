@@ -63,6 +63,8 @@ rules:
   - allow: "recall({})"
   - allow: "ledger({})"
   - allow: "agent_wait({})"
+  # Arithmetic on its own arguments: no files, network or saved state.
+  - allow: "cvss_calculate({})"
 
   # `sbom_generate` and `vulnerability_scan` intentionally remain unmatched.
   # They may pull images, update Grype's vulnerability database, write report

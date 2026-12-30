@@ -5,7 +5,7 @@ Base tool interface for Kerkov tools.
 from abc import ABC, abstractmethod
 from contextvars import ContextVar
 from functools import cached_property
-from typing import Any, ClassVar, Dict, Optional, Type
+from typing import Any, ClassVar, Dict, List, Optional, Type
 
 from pydantic import BaseModel, ValidationError
 
@@ -165,6 +165,10 @@ class BaseTool(ABC):
         a grant nobody chose gets made.
         """
         pass
+
+    def implied_calls(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Calls to this tool that `params` also performs; denying one denies it."""
+        return []
 
     @abstractmethod
     def validate_params(self, toolParams: ToolParams) -> Optional[str]:

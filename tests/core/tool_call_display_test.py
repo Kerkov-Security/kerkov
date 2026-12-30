@@ -116,6 +116,16 @@ class CallLabelTest(unittest.TestCase):
         for name, params, label in (
             ("exec", {"command": "nmap  -sV\n10.0.0.5"}, "nmap -sV 10.0.0.5"),
             ("process", {"action": "poll", "session_id": "s1"}, "poll s1"),
+            (
+                "process",
+                {"action": "run", "session_id": "s1", "text": "id;\nuname  -a"},
+                "run s1 id; uname -a",
+            ),
+            (
+                "process",
+                {"action": "paste", "session_id": "s1", "text": "hunter2"},
+                "paste s1",
+            ),
             ("http", {"url": "http://x/a"}, "GET http://x/a"),
             ("http", {"method": "post", "profile": "login"}, "POST login"),
             ("write", {"file_path": "a.py", "content": "x"}, "a.py (py, 1 line)"),

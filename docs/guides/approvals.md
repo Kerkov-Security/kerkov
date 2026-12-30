@@ -114,7 +114,7 @@ The packaged defaults deny obviously destructive `exec` patterns (`rm` with a
 recursive or force flag, `sudo`, `mkfs`, `shred`) and auto-approve read-only
 calls — `read`, the read-only `process` actions (`list`, `poll`, `log`),
 read-only `zap` actions, `skill_lookup`, `recall`, `ledger`,
-`load_tools`, and agent report collection.
+`load_tools`, `cvss_calculate`, and agent report collection.
 
 The `rm` deny matches only where `rm` runs as a command, so `docker run --rm`,
 `docker rm -f` and `hydra … http-post-form … -f` are not caught. Deny rules
@@ -132,6 +132,8 @@ in the same response: each still goes through approval.
 workspace. The exception is Kerkov's own secrets at their default locations
 (`~/.kerkov/credentials.json`, `~/.kerkov/settings.json` and the Codex OAuth
 state `data/providers/codex/auth.json`), which are denied.
+
+Denying the `process` action `paste` or `submit` also denies `run`, which does both.
 
 Deny rules bind [delegated agents](../reference/tools/delegate.md) too, in every
 mode except `yolo`. An agent approves its other calls itself, without asking you:

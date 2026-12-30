@@ -163,7 +163,9 @@ def _main_argument(tool_name: str, params: Dict[str, Any]) -> str:
             if isinstance(command, str) and command.strip():
                 return " ".join(command.split())
     if tool_name == "process":
-        return _join(params.get("action"), params.get("session_id"))
+        action = params.get("action")
+        command = params.get("text") if action == "run" else None
+        return " ".join(_join(action, params.get("session_id"), command).split())
     if tool_name == "http":
         method = str(params.get("method") or "GET").upper()
         return _join(method, params.get("url") or params.get("profile"))
