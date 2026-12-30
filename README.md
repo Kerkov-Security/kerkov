@@ -28,17 +28,17 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
-  <a href="#compliance-from-chat">Compliance</a> ·
+  <a href="#compliance-assessments">Compliance</a> ·
   <a href="#features">Features</a> ·
   <a href="#providers-and-modes">Providers & modes</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#documentation">Documentation</a>
 </p>
 
-| Red team · Penetration testing | Blue team · Compliance |
+| [Red team · Pentesting](docs/assets/kerkov-demo.gif) | [Blue team · Compliance](docs/assets/kerkov-cis-blue.gif) |
 | :---: | :---: |
-| [![The operator selects Red mode and YOLO approvals, scopes one prompt to three local training apps, and opens the evidence for a finding.](docs/assets/kerkov-demo.gif)](docs/assets/kerkov-demo.gif) | [![The operator starts a compliance assessment in chat, previews and applies Ansible fixes, then compares six failed checks with six passes.](docs/assets/kerkov-cis-blue.gif)](docs/assets/kerkov-cis-blue.gif) |
-| Three agents test three local apps in parallel. Review two findings and one blocker. | Type `run compliance` in chat. Fix cron permissions and see six CIS checks pass. |
+| [![The operator selects Red mode and YOLO approvals, scopes one prompt to three local training apps, and opens the evidence for a finding.](docs/assets/kerkov-demo.gif)](docs/assets/kerkov-demo.gif) | [![Six CIS cron permission checks on Debian 12 fail before remediation and pass after the fixes are applied.](docs/assets/kerkov-cis-blue.gif)](docs/assets/kerkov-cis-blue.gif) |
+| Test three apps in parallel and trace findings to evidence. | Assess a host against CIS controls, review fixes, and verify results. |
 
 > [!IMPORTANT]
 > Use only on systems you own or have explicit permission to test. Keep testing within the agreed scope. Kerkov is alpha software. Interfaces, configuration, and stored data formats may change.
@@ -51,9 +51,9 @@ All three share engagement history and approval rules.
 - **[Coordinate specialist agents](https://kerkov-security.github.io/kerkov/guides/agents/).**
   Split a test across agents, follow their output, redirect or stop work, and
   review reports. Route tasks to different models or use one throughout.
-- **[Assess compliance and verify fixes](#compliance-from-chat).** Check hosts
-  with Cinc Auditor or OpenSCAP. Import existing reports, inspect evidence for
-  each control, and compare results before and after Ansible remediation.
+- **[Assess compliance](#compliance-assessments).** Check hosts with Cinc
+  Auditor or OpenSCAP, import existing reports, and inspect the evidence for
+  each control.
 - **Automate repeatable work.** Save host and playbook settings in an
   [Ansible profile](https://kerkov-security.github.io/kerkov/reference/tools/ansible/)
   and run reviewed playbooks across selected hosts.
@@ -125,32 +125,19 @@ uv run python -m playwright install chromium
 > [!WARNING]
 > The console has no user-account authentication and is loopback-only. Do not expose it through a LAN, tunnel, or reverse proxy.
 
-### Compliance from chat
+### Compliance assessments
 
-In **Blue** or **Purple** mode, type `run compliance` or `/assess` in the main
-conversation. For Cinc Auditor scans, start Docker where Kerkov runs
-(Linux, macOS, or WSL) and configure SSH access to the host. You also need
-[Ansible](https://kerkov-security.github.io/kerkov/reference/tools/ansible/#setup)
-to preview or apply fixes.
+In **Blue** or **Purple** mode, assess hosts against built-in baselines,
+community benchmarks, or custom profiles. Choose a profile that matches the
+host's operating system and your security requirements.
 
-1. In the web console, check the host, SSH port, and profile on the conversation
-   card. Choose **Review setup** to make changes or **Start assessment** to scan.
-2. If checks fail and the profile has a paired playbook, choose **Preview fixes**
-   in **Compliance**. Review the proposed tasks in chat. Ansible check mode
-   can still make changes.
-3. Choose **Apply fixes** in chat. Kerkov follows your approval rules, runs
-   the playbook, and checks the same profile again. Open the report to compare
-   each control's **Before** and **After** results.
+For profiles with a matching playbook, preview the proposed changes, apply
+fixes under your approval rules, and reassess the host. The report shows
+before and after results for each control.
 
-Ask `Why did that fail?` in the same conversation, or type `restart compliance`
-to repeat a saved assessment without applying fixes. See the
-[web walkthrough](https://kerkov-security.github.io/kerkov/guides/web-console/#compliance)
-or the [CLI and TUI workflow](https://kerkov-security.github.io/kerkov/reference/tools/compliance/#terminal-workflow).
-
-The [Blue team demo](docs/assets/kerkov-cis-blue.gif) uses a scripted local
-provider to coordinate real scans and fixes on a Debian 12 lab host. Its
-custom InSpec profile covers six CIS Level 1 cron permission checks
-(5.1.2–5.1.7). The bundled starter profile is a separate integration example.
+See the [compliance guide](https://kerkov-security.github.io/kerkov/reference/tools/compliance/)
+for supported profiles, scanner requirements, and setup across the web
+console, CLI, and TUI.
 
 ### Continue an engagement
 
