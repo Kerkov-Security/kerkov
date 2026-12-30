@@ -13,13 +13,16 @@ from textual.widgets import Input, OptionList, Static
 
 from kerkov.core.knowledge_base.models import LedgerEntry, LedgerSection
 from kerkov.core.session.approval_mode_manager import ApprovalMode
+from kerkov.tools.base_tool import ToolResult
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.clipboard import copy_text
 from kerkov.tui.dialogs import SelectDialog
+from kerkov.tui.runtime.output import TuiOutputSink
 from kerkov.tui.runtime.store import ToolRow, ToolState
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import THEME_SETTING
 from kerkov.tui.widgets.panels import LedgerBrowser, entry_detail, entry_title
+from kerkov.tui.widgets.tools.group import ToolGroupHeader
 from tests.tui.host_test import (
     _create_mock_host,
     _echo_turn,
@@ -374,6 +377,49 @@ class CopyTest(unittest.TestCase):
             self.assertEqual(copied, ["Done.", "echo:hi"])
 
         _run_host(_echo_turn(), body)
+
+    def test_output_keys_on_a_folded_group_act_on_its_latest_call(self):
+        copied: list[str] = []
+        app = _create_mock_app()
+        sink = TuiOutputSink(app.store)
+
+        async def body(app, pilot):
+            app.show_view("session")
+            for command, narration in (("one", ""), ("two", "Next."), ("three", "")):
+                sink.tool_start("exec", {"command": command})
+                sink.tool_succeeded(
+                    "exec", ToolResult(success=True, output=f"ran {command}")
+                )
+                if narration:
+                    sink.assistant_text(narration)
+            # Calls fold only after the layout that first shows the transcript.
+            for _ in range(100):
+                await pilot.pause(0.02)
+                if app.query(ToolGroupHeader):
+                    break
+            group = app.query(ToolGroupHeader).first()
+            with patch(
+                "kerkov.tui.app.copy_text", side_effect=lambda a, t: copied.append(t)
+            ):
+                group.focus()
+                await pilot.press("c")
+                app.set_focus(None)
+                await pilot.press("ctrl+x", "c")
+                await pilot.pause()
+            self.assertEqual(copied, ["ran two", "ran three"])
+            panel = app.session_view.panel
+            for keys, output in ((("o",), "ran two"), (("ctrl+x", "o"), "ran three")):
+                with self.subTest(keys=keys):
+                    if keys == ("o",):
+                        group.focus()
+                    else:
+                        app.set_focus(None)
+                    await pilot.press(*keys)
+                    await pilot.pause()
+                    shown = panel.query_one("#output-text", Static)
+                    self.assertIn(output, str(shown.render()))
+
+        _run_app(app, body)
 
     def test_copy_text_uses_the_terminal_clipboard(self):
         app = MagicMock()

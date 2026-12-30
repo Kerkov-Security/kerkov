@@ -165,7 +165,6 @@ def default_tool_renderers() -> ToolRendererRegistry:
     """The built-in registry; features may register more renderers on it."""
     global _default
     if _default is None:
-        from kerkov.tui.widgets.tools.exec import ExecRenderer
         from kerkov.tui.widgets.tools.generic import GenericCardRenderer
         from kerkov.tui.widgets.tools.kerkov import register_kerkov_renderers
         from kerkov.tui.widgets.tools.line import ToolLineRenderer
@@ -188,7 +187,6 @@ def default_tool_renderers() -> ToolRendererRegistry:
             ),
             ToolLineRenderer(),
         )
-        registry.register(("exec", "process"), ExecRenderer())
         register_kerkov_renderers(registry)
         _default = registry
     return _default

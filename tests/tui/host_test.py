@@ -307,7 +307,10 @@ class ConversationTurnTest(unittest.TestCase):
             tool_row = next(r for r in app.store.rows if isinstance(r, ToolRow))
             self.assertEqual(tool_row.state, ToolState.SUCCEEDED)
             self.assertEqual(tool_row.output, "echo:hi")
-            widget = app.session_view.transcript.widget_for_row(tool_row.id)
+            transcript = app.session_view.transcript
+            transcript.group_for_row(tool_row.id).toggle()
+            await pilot.pause()
+            widget = transcript.widget_for_row(tool_row.id)
             self.assertIsInstance(widget, ToolWidget)
             self.assertIn("state-succeeded", widget.classes)
 

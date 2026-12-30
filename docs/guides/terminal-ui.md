@@ -56,6 +56,14 @@ the model's conversation. See [Review local training examples](engagements.md#re
   draft, `end` moves to the end of the line. Click **Jump to latest** below
   the transcript or choose it from the command palette to scroll without
   changing your draft or its selection.
+  Finished tool calls fold into one row, such as `Ran 3 commands, read 1 file ·
+  14s`, once the reply continues or the turn ends. During a long turn without
+  any text, the three latest finished calls stay open. A row that is running,
+  waiting for approval, failed, denied or interrupted never folds. Neither do
+  scans, compliance tools, `ansible` and `delegate`. A command that ran but
+  exited nonzero folds, and the group says so: `Ran 3 commands · 1 nonzero exit`.
+  Resumed conversations are grouped the same way, without the time. An argument
+  named like a credential, such as `api_key`, shows as `[redacted]` in its row.
 - **Agent**: one delegated agent's output. Open it from the activity drawer
   (`ctrl+x a`), with `/agents <name>`, or by clicking a `delegate` row. `esc`
   goes back. Your draft in the main conversation keeps its selection,
@@ -217,7 +225,10 @@ Queued messages are saved to the conversation only when they are sent. Quitting
 discards the rest.
 
 On a focused tool row, `enter` expands it, `o` opens its full output and `c`
-copies it. Typing `/` in the prompt opens command completion. Use `tab` to
+copies it. On a folded group, `enter` or a click shows its calls, each of which
+expands by itself; `o` and `c` act on its latest call. Opening a group keeps its
+first row in view, so you may stop following new output until you press `end`. A
+call you have focused or expanded stays open until you leave it. Typing `/` in the prompt opens command completion. Use `tab` to
 complete, `↑`/`↓` to move and `esc` to close. Complete names and aliases ignore
 case, so `/Resume` and `/resume` both submit on the first `enter`. A space,
 newline or pasted tab after the command name closes suggestions so `enter`

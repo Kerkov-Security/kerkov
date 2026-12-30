@@ -182,7 +182,6 @@ def test_waiting_explains_current_step_without_interrupting_it(dashboard: Page) 
     emit(page, "queue.updated", _entries("one"))
     expect(effect).to_have_text("Waiting for this step to finish.")
     emit(page, "tool.start", {"name": "exec", "params": {}})
-    emit(page, "tool.pending_approval", {"name": "exec", "params": {}})
     emit(
         page,
         "approval.request",
@@ -197,7 +196,7 @@ def test_waiting_explains_current_step_without_interrupting_it(dashboard: Page) 
     expect(effect).to_have_text("Waiting for this step to finish.")
 
     # A denied call has no result; the next request shows it is over.
-    emit(page, "tool.pending_approval", {"name": "http", "params": {}})
+    emit(page, "tool.start", {"name": "http", "params": {}})
     expect(effect).to_have_text("Waiting for http to finish.")
     emit(page, "status.start", {"label": "Thinking... "})
     expect(effect).to_have_text("Waiting for this step to finish.")

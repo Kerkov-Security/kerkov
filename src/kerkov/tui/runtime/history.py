@@ -5,11 +5,10 @@ from __future__ import annotations
 import re
 from typing import Iterable, Optional
 
-from kerkov.core.approval_types import RULE_DENIAL_MESSAGE
-from kerkov.core.conversation_engine import formatted_tool_result_success
-from kerkov.core.tool_output import split_tool_output
+from kerkov.core.saved_tool_calls import SavedStatus, read_saved_result
+from kerkov.core.tool_output import formatted_tool_name
 from kerkov.models.basic_models import Message
-from kerkov.providers.replay import is_missing_tool_result, replay_tool_calls
+from kerkov.providers.replay import replay_tool_calls
 from kerkov.tui.runtime.console import markup_text
 from kerkov.tui.runtime.store import (
     RULE_DENIAL_LABEL,
@@ -23,8 +22,15 @@ from kerkov.tui.runtime.store import (
     UserRow,
 )
 
-ERROR_PREFIX = "Error: "
-DENIED_PREFIX = "User denied"
+SAVED_STATES = {
+    SavedStatus.SUCCEEDED: ToolState.SUCCEEDED,
+    SavedStatus.FAILED: ToolState.FAILED,
+    SavedStatus.DENIED: ToolState.DENIED,
+    SavedStatus.DENIED_BY_RULE: ToolState.DENIED,
+    SavedStatus.INTERRUPTED: ToolState.INTERRUPTED,
+    SavedStatus.SKIPPED: ToolState.INTERRUPTED,
+    SavedStatus.UNKNOWN: ToolState.UNKNOWN,
+}
 # The first line `format_report_for_injection` writes for a delivered report.
 REPORT_HEADER = re.compile(
     r"^Agent (?P<agent>.+?) \((?P<profile>[^,]+), id: (?P<id>[\w-]+).*?\) "
@@ -97,7 +103,8 @@ def rows_from_history(store: TranscriptStore, messages: Iterable[Message]) -> li
         elif message.role == "tool":
             result_row = pending.pop(message.call_id or "", None)
             if result_row is None:
-                result_row = ToolRow(store.next_id(), name="tool")
+                name = formatted_tool_name(message.content) or "tool"
+                result_row = ToolRow(store.next_id(), name=name)
                 rows.append(result_row)
             _apply_result(result_row, message.content)
     for row in rows:
@@ -107,31 +114,12 @@ def rows_from_history(store: TranscriptStore, messages: Iterable[Message]) -> li
 
 
 def _apply_result(row: ToolRow, content: str) -> None:
-    if is_missing_tool_result(content):
-        row.state = ToolState.UNKNOWN
-        return
-    success = formatted_tool_result_success(content)
-    if success is None:
-        # Denied, skipped, interrupted, unknown-tool and bad-argument notices.
-        if content.startswith(DENIED_PREFIX):
-            row.state = ToolState.DENIED
-        elif content.startswith(RULE_DENIAL_MESSAGE):
-            row.state = ToolState.DENIED
-            row.error = RULE_DENIAL_LABEL
-        elif "interrupted" in content.lower() or "skipped" in content.lower():
-            row.state = ToolState.INTERRUPTED
-        else:
-            row.state = ToolState.FAILED
-            row.error = content.strip().splitlines()[0] if content.strip() else None
-        return
-    header, output = split_tool_output(content)
-    row.output = output
-    row.error = _error_line(header)
-    row.state = ToolState.SUCCEEDED if success else ToolState.FAILED
-
-
-def _error_line(header: str) -> Optional[str]:
-    for line in header.splitlines():
-        if line.startswith(ERROR_PREFIX):
-            return line[len(ERROR_PREFIX) :]
-    return None
+    saved = read_saved_result(content)
+    row.state = SAVED_STATES[saved.status]
+    row.output = saved.output
+    row.error = saved.error
+    if saved.status is SavedStatus.DENIED_BY_RULE:
+        row.error = RULE_DENIAL_LABEL
+    if row.name != "delegate":
+        # Agent ids restart each session, so a saved one could open a new agent.
+        row.metadata = saved.metadata

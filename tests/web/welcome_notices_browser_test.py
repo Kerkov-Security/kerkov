@@ -58,6 +58,7 @@ def test_warnings_are_counted_ahead_of_plain_notices(dashboard: Page) -> None:
 
 def test_show_opens_the_held_notices(dashboard: Page) -> None:
     page = dashboard
+    emit(page, "log.info", {"message": "Workspace indexed."})
     emit(page, "log.warning", {"message": "MCP server burp: failed"})
 
     page.locator("#welcome-notices").click()
@@ -66,7 +67,11 @@ def test_show_opens_the_held_notices(dashboard: Page) -> None:
     group = page.locator("#message-stream .activity-group")
     expect(group).to_have_count(1)
     expect(group).to_have_attribute("open", "")
-    expect(group.locator(".activity-item")).to_have_text("MCP server burp: failed")
+    expect(group.locator("summary")).to_have_text("Activity · 1 event")
+    expect(group.locator(".activity-item")).to_have_text("Workspace indexed.")
+    expect(page.locator("#message-stream > .activity-item")).to_have_text(
+        "MCP server burp: failed"
+    )
 
 
 def test_held_notices_come_before_the_first_message(dashboard: Page) -> None:

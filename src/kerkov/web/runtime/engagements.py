@@ -11,7 +11,6 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, Container
 
 from kerkov.context.history_fit import saved_history_fits
-from kerkov.core.conversation_engine import formatted_tool_result_success
 from kerkov.core.engagement.engagement_restore import (
     restored_setting,
     restored_workflow,
@@ -35,7 +34,7 @@ from kerkov.core.training.review import (
     usage_path,
 )
 from kerkov.models.basic_models import Message
-from kerkov.providers.replay import is_missing_tool_result, replay_tool_calls
+from kerkov.providers.replay import ReplayToolCall, replay_tool_calls
 from kerkov.routing.measurement import load_token_snapshot
 from kerkov.tools import tool_groups as groups
 from kerkov.tools.browser.local_browser_tool import without_local_browser_tools
@@ -48,6 +47,7 @@ from kerkov.web.runtime.providers import (
     REQUEST_ID_PATTERN,
     ProviderSelectionError,
 )
+from kerkov.web.runtime.tool_calls import saved_call_row, saved_row_size
 
 if TYPE_CHECKING:
     from kerkov.web.runtime.session import WebKerkovSession
@@ -86,7 +86,7 @@ class WebEngagements:
         self._claimed: str | None = None
         self._history_messages: list[Message] = []
         self._rateable: Container[str | None] = ()
-        self._tool_names: dict[int, str] = {}
+        self._tool_calls: dict[int, ReplayToolCall] = {}
 
     def _is_closed(self) -> bool:
         """Read lifecycle state afresh after awaited disk and cleanup operations."""
@@ -114,7 +114,7 @@ class WebEngagements:
         self.release()
         self._history_messages = []
         self._rateable = ()
-        self._tool_names = {}
+        self._tool_calls = {}
         self.context_id = uuid.uuid4().hex
 
     def _emit(self, event: str, payload: dict[str, Any]) -> None:
@@ -402,7 +402,7 @@ class WebEngagements:
             session.conversation_history = engagement.messages
             self._history_messages = list(session.conversation_history)
             self._rateable = frozenset(rateable)
-            self._tool_names = _tool_call_names(self._history_messages)
+            self._tool_calls = _answered_calls(self._history_messages)
             session.token_tracker.restore(restored)
             session.compactor = None
             session.compaction_warning_shown = False
@@ -496,10 +496,8 @@ class WebEngagements:
                 "partial": message.partial,
             }
             if message.role == "tool":
-                row["status"] = _tool_status(message.content)
-                name = self._tool_names.get(cursor - 1)
-                if name is not None:
-                    row["tool_name"] = name
+                call = self._tool_calls.get(cursor - 1)
+                row.update(saved_call_row(message.content, call))
             if message.role == "assistant":
                 if message.turn_id in self._rateable:
                     row["turn_id"] = message.turn_id
@@ -508,7 +506,9 @@ class WebEngagements:
                 # row stays plain text so it still fits and the cursor advances.
                 if len(text) + len(html) <= HISTORY_PAGE_CHARS:
                     row["html"] = html
-            size = len(text) + len(row.get("html", "")) + len(row.get("tool_name", ""))
+            size = len(text) + len(row.get("html", ""))
+            if message.role == "tool":
+                size += saved_row_size(row)
             if size > remaining:
                 break
             cursor -= 1
@@ -517,29 +517,17 @@ class WebEngagements:
         return {"messages": list(reversed(rows)), "before": cursor or None}
 
 
-def _tool_call_names(history: list[Message]) -> dict[int, str]:
-    """Name each tool result by the call it answers in the preceding assistant turn."""
-    names: dict[int, str] = {}
-    batch: dict[str, str] = {}
+def _answered_calls(history: list[Message]) -> dict[int, ReplayToolCall]:
+    """The call each tool result answers in the preceding assistant turn."""
+    answered: dict[int, ReplayToolCall] = {}
+    batch: dict[str, ReplayToolCall] = {}
     for index, message in enumerate(history):
         if message.role == "assistant":
             batch = {
-                call.call_id: call.name
-                for call in replay_tool_calls(message.raw_blocks)
+                call.call_id: call for call in replay_tool_calls(message.raw_blocks)
             }
         elif message.role != "tool":
             batch = {}
         elif message.call_id in batch:
-            names[index] = batch[message.call_id]
-    return names
-
-
-def _tool_status(content: str) -> str:
-    """Classify a saved tool message for the console's activity view."""
-    if is_missing_tool_result(content):
-        return "unknown"
-    success = formatted_tool_result_success(content)
-    if success is None:
-        # Denied, skipped, interrupted, unknown-tool and bad-argument notices.
-        return "not_completed"
-    return "succeeded" if success else "failed"
+            answered[index] = batch[message.call_id]
+    return answered
