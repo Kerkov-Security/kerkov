@@ -51,9 +51,9 @@ class _Scrollback(deque):
     def __init__(self, maxlen: int, was_returned: Callable[[Any], bool]):
         super().__init__(maxlen=maxlen)
         self._was_returned = was_returned
-        self._mark_read()
+        self.mark_read()
 
-    def _mark_read(self) -> None:
+    def mark_read(self) -> None:
         self.unread = 0
         self.missed = 0
 
@@ -67,14 +67,10 @@ class _Scrollback(deque):
 
     def clear(self) -> None:
         super().clear()
-        self._mark_read()
+        self.mark_read()
 
-    def take_unread(self) -> tuple[list[Any], int]:
-        """Return the unread lines and how many more were missed."""
-        lines = [self[i] for i in range(len(self) - self.unread, len(self))]
-        missed = self.missed
-        self._mark_read()
-        return lines, missed
+    def unread_lines(self) -> list[Any]:
+        return [self[i] for i in range(len(self) - self.unread, len(self))]
 
 
 class _Screen(pyte.HistoryScreen):
@@ -135,16 +131,20 @@ class TerminalScreen:
         note when more lines scrolled past than the scrollback holds.
         """
         with self._lock:
-            unread, missed = self._scrollback.take_unread()
+            unread = self._scrollback.unread_lines()
+            missed = self._scrollback.missed
             on_screen = [self._screen.buffer[y] for y in range(self._screen.lines)]
             lines = [_render_row(row, self._cols) for row in unread]
             lines += self._screen_lines()
 
             overlap = sum(1 for _ in takewhile(self._was_returned, unread + on_screen))
+            emitted = lines[overlap:]
+
+            # Only once rendering has succeeded, so a failed poll loses nothing.
             self._returned = {
                 id(row): (row, _render_row(row, self._cols)) for row in on_screen
             }
-            emitted = lines[overlap:]
+            self._scrollback.mark_read()
         if missed > 0:
             emitted.insert(0, f"[{missed} earlier lines exceeded the scrollback]")
         return "\n".join(_trim_trailing_blank(emitted))
