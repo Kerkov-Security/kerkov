@@ -154,6 +154,12 @@ class TerminalScreen:
         returned = self._returned.get(id(row))
         return returned is not None and returned[1] == _render_row(row, self._cols)
 
+    def cursor_follows_text(self) -> bool:
+        """Whether the cursor sits after text on its line, as it does at a prompt."""
+        with self._lock:
+            cursor = self._screen.cursor
+            return bool(_render_row(self._screen.buffer[cursor.y], cursor.x).strip())
+
     def _history_lines(self) -> list[str]:
         return [_render_row(row, self._cols) for row in self._scrollback]
 

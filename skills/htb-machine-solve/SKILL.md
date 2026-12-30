@@ -132,10 +132,11 @@ exec command="ssh -tt <user>@<target_ip>" mode=session
 
 Supply the recovered password at the prompt with `process action=paste
 session_id=<id> text=<password> bracketed=false`, then `process action=submit`.
-Check the host-key prompt against the intended lab target. Drive subsequent
-commands through `paste` + `submit`, and read with `poll`/`log`. Reuse the shell
-for `sudo -l`, `su`, and other interactive commands. A one-shot file read is fine
-when it is sufficient; do not repeatedly reconnect for an interactive workflow.
+Check the host-key prompt against the intended lab target. Send subsequent
+commands with `process action=run`, and read slower ones with `poll`/`log`. Reuse
+the shell for `sudo -l`, `su`, and other interactive commands. A one-shot file
+read is fine when it is sufficient; do not repeatedly reconnect for an
+interactive workflow.
 
 ### 3. Capture and submit user.txt
 

@@ -1,7 +1,7 @@
 """
 Unified process management tool — manage running/backgrounded exec sessions.
 
-Provides list, poll, log, write, send_keys, paste, submit, and kill actions
+Provides run, list, poll, log, write, send_keys, paste, submit, and kill actions
 for interacting with backgrounded sessions started by the exec tool.
 """
 
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any, Dict, Optional, Type
+from typing import Any, Dict, List, Optional, Type
 
 from pydantic import Field
 
@@ -34,11 +34,16 @@ from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 
 DEFAULT_LOG_TAIL_LINES = 200
 MAX_POLL_WAIT_MS = 120_000
+DEFAULT_RUN_WAIT_MS = 10_000
+OUTPUT_QUIET_SECONDS = 0.5
+_WAIT_STEP_SECONDS = 0.05
+
+STILL_RUNNING = "Process still running."
 
 
 class ProcessToolParams(ToolParams):
     action: str = Field(
-        description="list, poll, log, paste, submit, write, send_keys or kill"
+        description="run, list, poll, log, paste, submit, write, send_keys or kill"
     )
     session_id: Optional[str] = Field(
         default=None, description="Required for every action except list."
@@ -60,20 +65,24 @@ class ProcessToolParams(ToolParams):
         default=None, description="send_keys: a literal string."
     )
     text: Optional[str] = Field(
-        default=None, description="paste: the text, on one or more lines."
+        default=None, description="run, paste: one or more lines of text."
     )
     bracketed: Optional[bool] = Field(
         default=None,
         description=(
-            "paste: override the detected bracketed-paste mode. Retry with false "
-            "if a prompt, such as a password prompt, rejects the paste."
+            "run, paste: override the detected bracketed-paste mode. Retry with "
+            "false if a password prompt rejects it."
         ),
     )
     eof: bool = Field(default=False, description="write: close stdin afterwards.")
     offset: Optional[int] = Field(default=None, description="log: first line.")
     limit: Optional[int] = Field(default=None, description="log: number of lines.")
     timeout: Optional[int] = Field(
-        default=None, description="poll: milliseconds to wait for the process."
+        default=None,
+        description=(
+            "run, poll: most milliseconds to wait for output to settle. "
+            f"run defaults to {DEFAULT_RUN_WAIT_MS}."
+        ),
     )
 
 
@@ -81,7 +90,7 @@ class ProcessTool(BaseTool):
     """
     Manage running/backgrounded exec sessions.
 
-    Actions: list, poll, log, write, send_keys, paste, submit, kill.
+    Actions: run, list, poll, log, write, send_keys, paste, submit, kill.
     """
 
     def __init__(
@@ -93,12 +102,12 @@ class ProcessTool(BaseTool):
         super().__init__(
             name="process",
             description=(
-                "Drive the sessions and daemons `exec` started. Actions: list; "
-                "poll (new output, optionally waiting); log (full history, "
-                "paged); paste (text into a PTY session); submit (press Enter); "
-                "write (raw stdin, pipe sessions only); send_keys (control and "
-                "special keys only, never text); kill. To run a command in a "
-                "session, paste its text and then submit."
+                "Drive the sessions and daemons `exec` started. Actions: run "
+                "(type a command, press Enter and return its output; prefer it); "
+                "list; poll (new output, optionally waiting); log (full history, "
+                "paged); paste (type text only); submit (press Enter); write (raw "
+                "stdin, pipe sessions only); send_keys (control and special keys "
+                "only, never text); kill."
             ),
         )
         self.registry = registry or get_session_registry()
@@ -109,10 +118,17 @@ class ProcessTool(BaseTool):
 
     def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
         """Widen to the action; `kill` and `log` are not the same grant."""
-        return ApprovalScope.keeping(params, ("action",))
+        return ApprovalScope.keeping(params, ("action",), volatile=("timeout",))
+
+    def implied_calls(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """`run` pastes and submits, so denying either must also stop it."""
+        if params.get("action") != "run":
+            return []
+        return [{**params, "action": action} for action in ("paste", "submit")]
 
     def validate_params(self, params: ProcessToolParams) -> Optional[str]:
         valid_actions = {
+            "run",
             "list",
             "poll",
             "log",
@@ -138,7 +154,9 @@ class ProcessTool(BaseTool):
         runningSession = self.registry.get_session(params.session_id)  # type: ignore[arg-type]
         finishedSession = self.registry.get_finished_session(params.session_id)  # type: ignore[arg-type]
 
-        if params.action == "poll":
+        if params.action == "run":
+            return await self._handle_run(params, runningSession, finishedSession)
+        elif params.action == "poll":
             return await self._handle_poll(params, runningSession, finishedSession)
         elif params.action == "log":
             return self._handle_log(params, runningSession, finishedSession)
@@ -184,6 +202,47 @@ class ProcessTool(BaseTool):
             metadata={"running_count": len(running), "finished_count": len(finished)},
         )
 
+    async def _handle_run(
+        self,
+        params: ProcessToolParams,
+        session: Optional[ProcessSession],
+        finishedSession: Optional[FinishedSession],
+    ) -> ToolResult:
+        sid = params.session_id
+        if session is None and finishedSession is not None:
+            return ToolResult(
+                success=False,
+                output="",
+                error=f"Session {sid} has already ended. Use poll or log to read it.",
+            )
+        unwritable = _resolve_writable_stdin(session, sid)
+        if unwritable is not None:
+            return unwritable
+        assert session is not None
+        if session.screen is None:
+            return ToolResult(
+                success=False,
+                output="",
+                error=(
+                    f"Session {sid} is not an interactive terminal session, so "
+                    "run cannot drive it. Use write for a pipe session."
+                ),
+            )
+
+        sent_at_chars = session.total_output_chars
+        pasted = self._handle_paste(params, session)
+        if not pasted.success:
+            return pasted
+        self._handle_submit(params, session)
+
+        wait_ms = (
+            DEFAULT_RUN_WAIT_MS
+            if params.timeout is None
+            else _resolve_poll_wait_ms(params.timeout)
+        )
+        status_line = await self._wait_for_output(session, wait_ms, sent_at_chars)
+        return self._report_new_output(session, status_line)
+
     async def _handle_poll(
         self,
         params: ProcessToolParams,
@@ -226,50 +285,66 @@ class ProcessTool(BaseTool):
                 success=False, output="", error=f"Session {sid} is not backgrounded."
             )
 
-        poll_wait_ms = _resolve_poll_wait_ms(params.timeout)
-        if poll_wait_ms > 0 and not runningSession.exited:
-            deadline = time.time() + poll_wait_ms / 1000.0
-            while not runningSession.exited and time.time() < deadline:
-                wait_time = min(0.25, max(0, deadline - time.time()))
-                await asyncio.sleep(wait_time)
+        status_line = await self._wait_for_output(
+            runningSession,
+            _resolve_poll_wait_ms(params.timeout),
+            runningSession.read_output_chars,
+        )
+        return self._report_new_output(runningSession, status_line)
 
-        output = self.registry.drain_display(runningSession)
+    async def _wait_for_output(
+        self, session: ProcessSession, wait_ms: int, since_chars: int
+    ) -> str:
+        """Wait for exit or settled output; return the line describing a live process.
 
-        exited = runningSession.exited
-        if exited:
-            exit_code = (
-                runningSession.exit_code if runningSession.exit_code is not None else 0
-            )
-            exit_signal = runningSession.exit_signal
-            status_str = (
-                "completed" if exit_code == 0 and exit_signal is None else "failed"
-            )
-            self.registry.mark_exited(
-                runningSession,
-                runningSession.exit_code,
-                runningSession.exit_signal,
-                status_str,
-            )
-            exit_label = f"signal {exit_signal}" if exit_signal else f"code {exit_code}"
+        Settling is a guess, so the line never says the command finished.
+        """
+        if wait_ms <= 0:
+            return STILL_RUNNING
+        deadline = time.monotonic() + wait_ms / 1000.0
+        while not session.exited:
+            if self.registry.output_settled(session, since_chars, OUTPUT_QUIET_SECONDS):
+                return f"{STILL_RUNNING} Its output settled, probably at a prompt."
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            await asyncio.sleep(min(_WAIT_STEP_SECONDS, remaining))
+        return (
+            f"{STILL_RUNNING} Stopped waiting after {wait_ms} ms; poll for any "
+            "further output."
+        )
+
+    def _report_new_output(
+        self, session: ProcessSession, status_line: str
+    ) -> ToolResult:
+        """Drain the session's new output and report it with its exit or status."""
+        output = self.registry.drain_display(session) or "(no new output)"
+        if not session.exited:
             return ToolResult(
                 success=True,
-                output=_with_incomplete_note(
-                    (output or "(no new output)")
-                    + f"\n\nProcess exited with {exit_label}.",
-                    runningSession.output_incomplete,
-                ),
-                metadata={
-                    "status": status_str,
-                    "session_id": sid,
-                    "exit_code": exit_code,
-                    "output_incomplete": runningSession.output_incomplete,
-                },
+                output=f"{output}\n\n{status_line}",
+                metadata={"status": "running", "session_id": session.id},
             )
 
+        exit_code = session.exit_code if session.exit_code is not None else 0
+        exit_signal = session.exit_signal
+        status_str = "completed" if exit_code == 0 and exit_signal is None else "failed"
+        self.registry.mark_exited(
+            session, session.exit_code, session.exit_signal, status_str
+        )
+        exit_label = f"signal {exit_signal}" if exit_signal else f"code {exit_code}"
         return ToolResult(
             success=True,
-            output=(output or "(no new output)") + "\n\nProcess still running.",
-            metadata={"status": "running", "session_id": sid},
+            output=_with_incomplete_note(
+                f"{output}\n\nProcess exited with {exit_label}.",
+                session.output_incomplete,
+            ),
+            metadata={
+                "status": status_str,
+                "session_id": session.id,
+                "exit_code": exit_code,
+                "output_incomplete": session.output_incomplete,
+            },
         )
 
     def _handle_log(

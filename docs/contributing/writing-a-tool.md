@@ -171,6 +171,10 @@ model varies per call (a `timeout`) or payloads that would leak into the rules
 file (a request body). Use it so a saved rule matches on what identifies the
 call, not on incidental arguments.
 
+If one call does the work of others, return those from `implied_calls(params)`. A
+rule that denies any of them then denies the call too. `process` does this so that
+denying `paste` also stops `run`. Allow rules never carry over.
+
 ## 4. Register the tool
 
 Where you register decides which conversations get the tool.

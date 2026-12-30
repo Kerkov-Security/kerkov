@@ -234,6 +234,22 @@ class TerminalScreenTest(unittest.TestCase):
         full = screen.render_full().splitlines()
         self.assertEqual(full, [f"row{i}" for i in range(10)])
 
+    def test_cursor_follows_text_at_a_prompt_but_not_below_an_echo(self):
+        cases = {
+            "": False,
+            "$ ": True,
+            "$ sleep 4\r\n": False,
+            "$ id\r\nuid=0\r\n$ ": True,
+            "Name: ": True,
+            "$ clear\x1b[H\x1b[2J": False,
+            "x" * 80: True,
+        }
+        for output, expected in cases.items():
+            with self.subTest(output=output):
+                screen = TerminalScreen(cols=80, rows=5)
+                screen.feed(output)
+                self.assertIs(screen.cursor_follows_text(), expected)
+
     def test_empty_feed_is_noop(self):
         screen = TerminalScreen()
         screen.feed("")
