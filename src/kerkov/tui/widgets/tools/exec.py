@@ -23,9 +23,10 @@ class ExecToolCard(ToolCard):
         if self.row.name == "process":
             action = params.get("action")
             session = params.get("session_id")
-            parts = [str(part) for part in (action, session) if part]
+            command = params.get("text") if action == "run" else None
+            parts = [str(part) for part in (action, session, command) if part]
             if parts:
-                return " ".join(parts)
+                return " ".join(" ".join(parts).split())
         return call_summary(self.row)
 
     def footer_note(self) -> Optional[str]:

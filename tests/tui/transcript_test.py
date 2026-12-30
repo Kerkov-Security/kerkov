@@ -467,6 +467,13 @@ class RendererTest(unittest.TestCase):
         row.metadata = {"exit_code": 0}
         self.assertIsNone(card.footer_note())
 
+    def test_process_header_shows_the_command_it_runs(self):
+        params = {"action": "run", "session_id": "s1", "text": "id;\nuname  -a"}
+        row = ToolRow(1, name="process", params=params)
+        self.assertEqual(ExecToolCard(row).main_argument(), "run s1 id; uname -a")
+        row.params = {**params, "action": "paste"}
+        self.assertEqual(ExecToolCard(row).main_argument(), "paste s1")
+
     def test_line_summary_drops_the_tool_name(self):
         row = ToolRow(1, name="recall", params={"source": "nmap"})
         self.assertEqual(call_summary(row), "source='nmap'")
