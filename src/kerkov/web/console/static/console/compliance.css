@@ -12,6 +12,12 @@
 .compliance-host-picker label, .compliance-access-choice { font-size: 12px; }
 .compliance-host-picker select, .compliance-access-choice select { width: clamp(160px, 30vw, 320px); }
 .compliance-host-picker button { flex-shrink: 0; }
+.compliance-view :is(select, input, summary, #compliance-setup-label).inventory-primary {
+  background-color: var(--panel);
+  color: var(--text);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .compliance-workspace { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "setup" "live" "result" "review" "run-details" "history"; align-items: start; gap: 14px; margin-top: 18px; }
 .compliance-setup { grid-area: setup; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
 .compliance-setup > summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 13px 18px; cursor: pointer; list-style: none; }
@@ -92,7 +98,7 @@
 .compliance-result-heading .eyebrow { margin: 0 0 9px; }
 .compliance-result-heading .compliance-actions { min-width: 0; margin: 0; }
 #compliance-outcome-notice { margin-top: 10px; }
-#compliance-outcome-notice .inventory-link, #compliance-new-failures, #compliance-ask { min-height: 26px; font-size: 12px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+#compliance-ask { min-height: 26px; font-size: 12px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
 #compliance-new-failures { margin-top: 6px; }
 #compliance-result-preview-warning { margin-top: 8px; }
 .compliance-result[data-status="attention"] { border-left: 3px solid #bd8737; }
@@ -184,7 +190,7 @@ button.compliance-metric[aria-pressed="true"] { background: var(--bg); border-co
   .compliance-result-heading { flex-direction: column; align-items: stretch; }
   .compliance-result-heading > div:first-child { flex: none; }
   .compliance-result-heading .compliance-actions button { flex: 1 1 10rem; }
-  #compliance-outcome-notice .inventory-link, #compliance-new-failures, #compliance-ask { display: block; min-height: 44px; }
+  #compliance-outcome-notice button, #compliance-new-failures, #compliance-ask { display: block; min-height: 44px; }
   .compliance-setup > summary { padding: 14px; gap: 12px; }
   .compliance-result { padding: 14px; }
   .compliance-metrics { gap: 4px; }
@@ -280,6 +286,16 @@ button[data-docker-check] { display: block; margin-top: 8px; }
 .compliance-chat-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .compliance-chat-actions:not(:empty) { margin-top: 8px; }
 .compliance-chat-actions label { display: grid; gap: 4px; }
+/* Earlier cards remain usable, but only the latest step should draw attention. */
+.command-reply:has(~ .command-reply .compliance-chat-workflow) .compliance-chat-workflow .inventory-primary {
+  background: var(--panel);
+  border-color: var(--control-line);
+  color: var(--text);
+}
+.command-reply:has(~ .command-reply .compliance-chat-workflow) .compliance-chat-workflow .inventory-primary:hover:enabled {
+  background: var(--panel-soft);
+  border-color: var(--subtle);
+}
 #compliance-role-option { grid-column: 1 / -1; }
 #compliance-role-option:empty, #compliance-role-option:has(> [hidden]), #compliance-auto-choice:empty { display: none; }
 #compliance-auto-choice { align-self: center; }

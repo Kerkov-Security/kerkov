@@ -31,6 +31,7 @@ class HostCompliance {
     this.accessSource = null;
     this.records = new Map();
     this.previewCards = new Map();
+    this.cardActions = new WeakMap();
     this.savedRun = null;
     this.defaultFilterRunId = null;
     this.autoShowHistory = true;
@@ -61,7 +62,9 @@ class HostCompliance {
     });
     this.el("compliance-advanced").addEventListener("toggle", () => {
       this.el("compliance-customize").setAttribute("aria-expanded", String(this.el("compliance-advanced").open));
+      this.updatePrimaryAction();
     });
+    this.el("compliance-openscap").addEventListener("toggle", () => this.updatePrimaryAction());
     this.el("compliance-profile-search").addEventListener("input", () => this.filterProfiles());
     this.el("compliance-profile-source").addEventListener("change", () => this.filterProfiles());
     this.el("compliance-profile-settings").addEventListener("click", event => {
@@ -752,6 +755,56 @@ class HostCompliance {
     this.el("compliance-result-preview-warning").hidden = resultPreview.hidden || !checkMode;
     if (checkMode) resultPreview.setAttribute("aria-describedby", "compliance-result-preview-warning");
     else resultPreview.removeAttribute("aria-describedby");
+    this.updatePrimaryAction();
+  }
+
+  setupAction() {
+    const project = this.projects.primaryAction();
+    if (project) return project;
+    if (!this.host()) return this.el("compliance-add-asset");
+    if (this.ansibleBlocked()) return this.el("compliance-scap-recheck");
+    const advanced = this.el("compliance-advanced").open;
+    if (this.baselineId === "remote" && !this.projects.selected) {
+      if (!advanced) return this.el("compliance-customize");
+      const imports = this.el("compliance-profile-options");
+      return imports.open ? this.el("compliance-project-url") : imports.querySelector("summary");
+    }
+    if (advanced && this.baselineId === "openscap" && this.el("compliance-openscap").open &&
+        this.fieldComplete("scap_datastream") && !this.fieldComplete("scap_sha256")) {
+      return this.el("compliance-scap-inspect");
+    }
+    const missing = !this.el("compliance-complete-settings").hidden;
+    if (advanced) return this.el(missing ? "compliance-complete-settings" : "compliance-customize-done");
+    if (!this.hasSshAccess() && this.mustChooseEndpoint()) return this.el("compliance-access-select");
+    // Scan can discover recorded access, but cannot repair manual edits or supply a local profile.
+    if (missing && (this.accessDirty || !this.hasProfileSettings())) return this.el("compliance-customize");
+    const preview = this.form.querySelector('[data-compliance-action="preview"]');
+    return preview.hidden ? this.form.querySelector('[data-compliance-action="assess"]') : preview;
+  }
+
+  resultAction() {
+    const record = this.savedRun;
+    if (!record || this.el("compliance-result").hidden || record.status === "running") return null;
+    const notice = this.el("compliance-outcome-notice");
+    const docker = notice.querySelector("[data-docker-check]");
+    if (docker && !(this.dockerFeedback?.ready && this.dockerFeedback.run === record.id)) return docker;
+    if (this.offerAnsibleLog(record)) return notice.querySelector("button");
+    if (this.needsSshReview(record) && this.savedAssetMatches(record)) return this.el("compliance-setup-label");
+    if (this.canRestartAssessment(record) && this.savedAssetMatches(record)) return this.el("compliance-reassess");
+    if (!this.el("compliance-review-apply").hidden) return this.el("compliance-review-apply");
+    if (!this.el("compliance-new-failures").hidden && this.el("compliance-control-filter").value !== "new_failure") {
+      return this.el("compliance-new-failures");
+    }
+    if (!this.el("compliance-result-preview").hidden) return this.el("compliance-result-preview");
+    if (!this.el("compliance-controls-retry").hidden) return this.el("compliance-controls-retry");
+    return record.before || record.after ? this.el("compliance-export-html") : null;
+  }
+
+  updatePrimaryAction() {
+    const action = this.el("compliance-setup").open ? this.setupAction() : this.resultAction();
+    if (this.primaryAction !== action) this.primaryAction?.classList.remove("inventory-primary");
+    this.primaryAction = action;
+    action?.classList.toggle("inventory-primary", !action.disabled && !action.hidden);
   }
 
   setState() {
@@ -805,6 +858,7 @@ class HostCompliance {
       button.disabled = !writable || !!this.readiness.blockers.length;
     }
     this.syncDockerChecks();
+    for (const article of document.querySelectorAll("#message-stream .command-reply")) this.syncCardPrimary(article);
     this.updateSettingsStatus();
     this.updateFixActions();
   }
@@ -989,7 +1043,7 @@ class HostCompliance {
     field.required = true;
     field.autocomplete = "off";
     label.append(field);
-    const submit = this.node("button", "inventory-button inventory-primary", "Use host");
+    const submit = this.node("button", "inventory-button", "Use host");
     submit.type = "submit";
     form.append(label, submit);
     const cancel = this.assessmentButton(card, "Cancel", () => this.finishAssessmentCard("Assessment cancelled."));
@@ -1022,11 +1076,13 @@ class HostCompliance {
         onError: detail => {
           card.status.textContent = detail;
           submit.disabled = cancel.disabled = field.disabled = false;
+          this.syncCardPrimary(card.article);
           field.focus();
         },
       });
     });
     card.controls.replaceChildren(form);
+    this.setCardPrimary(card, submit);
     field.focus();
   }
 
@@ -1074,6 +1130,22 @@ class HostCompliance {
     return button;
   }
 
+  setCardPrimary({ article }, ...buttons) {
+    for (const button of article.querySelectorAll("button.inventory-primary")) button.classList.remove("inventory-primary");
+    this.cardActions.set(article, buttons.filter(Boolean));
+    this.syncCardPrimary(article);
+  }
+
+  syncCardPrimary(article) {
+    const buttons = this.cardActions.get(article);
+    if (!buttons) return;
+    // A role panel can move from the assessment to a review or retry card.
+    const attached = buttons.filter(button => article.contains(button));
+    const next = attached.find(button => !button.disabled &&
+      !button.closest(".compliance-chat-workflow [hidden], .compliance-chat-workflow details:not([open])"));
+    for (const button of attached) button.classList.toggle("inventory-primary", button === next);
+  }
+
   canRepeatAssessment(record) {
     return record?.request.action === "assess" && !record.persistence_error && !!record.plan?.profile &&
       ["passed", "attention", "failed", "blocked", "interrupted", "incomplete"].includes(record.status);
@@ -1081,6 +1153,11 @@ class HostCompliance {
 
   canRestartAssessment(record) {
     return this.canRepeatAssessment(record) && !["passed", "attention"].includes(record.status);
+  }
+
+  needsSshReview(record) {
+    return record.status === "failed" && typeof record.scan_failure === "string" &&
+      (record.scan_failure.startsWith("ssh") || record.scan_failure === "sudo");
   }
 
   offerDockerCheck(record, status, restart) {
@@ -1128,12 +1205,12 @@ class HostCompliance {
     }
     for (const button of document.querySelectorAll("[data-docker-check]")) {
       button.disabled = blocked;
-      button.classList.toggle("inventory-primary", button.dataset.dockerCheck !== ready);
+      if (button.closest(".compliance-chat-workflow")) button.classList.toggle("inventory-primary", !blocked && button.dataset.dockerCheck !== ready);
       const label = button.dataset.dockerCheck === ready ? "Check Docker again" : "Check Docker";
       if (button.textContent !== label) button.textContent = label;
     }
-    for (const button of document.querySelectorAll("[data-docker-restart]")) {
-      button.classList.toggle("inventory-primary", button.dataset.dockerRestart === ready);
+    for (const button of document.querySelectorAll(".compliance-chat-workflow [data-docker-restart]")) {
+      button.classList.toggle("inventory-primary", !button.disabled && button.dataset.dockerRestart === ready);
     }
     for (const result of document.querySelectorAll("[data-docker-result]")) {
       let text = this.dockerFeedback?.run === result.dataset.dockerResult ? this.dockerFeedback.text : "";
@@ -1142,6 +1219,7 @@ class HostCompliance {
       }
       if (result.textContent !== text) result.textContent = text;
     }
+    this.updatePrimaryAction();
   }
 
   checkDocker(run) {
@@ -1196,9 +1274,7 @@ class HostCompliance {
     }
     if (card.action === "assess") this.renderAssessmentCounts(card, record);
     else this.renderRemediationSummary(card, record);
-    if (card.action === "assess" && record.status === "failed" &&
-        typeof record.scan_failure === "string" &&
-        (record.scan_failure.startsWith("ssh") || record.scan_failure === "sudo")) {
+    if (card.action === "assess" && this.needsSshReview(record)) {
       const edit = this.cardButton(card, "Review SSH settings", () => {
         if (!this.savedAssetMatches(record)) {
           card.status.textContent = "The saved host is unavailable. Refresh inventory before retrying.";
@@ -1211,13 +1287,11 @@ class HostCompliance {
         this.openSettings(field);
         field.focus();
       }, true);
-      edit.classList.add("inventory-primary");
       card.controls.append(edit);
     }
     if (card.action === "assess" && this.canRestartAssessment(record)) {
       card.article.dataset.retryAssessment = record.id;
       const restart = this.cardButton(card, "Restart assessment", () => this.restartAssessment(record, card.status), true);
-      if (!card.controls.childElementCount) restart.classList.add("inventory-primary");
       restart.title = "Scan the same host and saved profile again without applying fixes.";
       card.controls.append(restart);
       this.offerDockerCheck(record, card.status, restart);
@@ -1238,6 +1312,7 @@ class HostCompliance {
     } else if (card.action === "assess" && this.hasFailedChecks(record)) {
       card.controls.append(this.cardButton(card, "View fix guidance", () => this.reviewFixes(record)));
     }
+    let previewSelection;
     if (card.action === "preview" && record.status === "previewed" && !record.persistence_error) {
       this.previewCards.set(record.id, card);
       const fixes = record.plan?.scap_fixes;
@@ -1251,10 +1326,9 @@ class HostCompliance {
           apply.setAttribute("aria-describedby", card.summary.querySelector(".compliance-role > div").id);
         }
         card.apply = apply;
-        apply.classList.add("inventory-primary");
         card.controls.append(apply);
       }
-      if (fixes?.available.length) this.renderScapFixPicker(card, record, apply);
+      if (fixes?.available.length) previewSelection = this.renderScapFixPicker(card, record, apply);
     }
     if (card.action === "apply" && record.status === "failed" && !record.persistence_error &&
         record.remediation_attempted === false && !record.remediation && !record.after &&
@@ -1265,6 +1339,7 @@ class HostCompliance {
           saved.request.community_fix_id === record.request.community_fix_id &&
           saved.request.resource_id === record.request.resource_id && this.savedAssetMatches(saved)) {
         preview.controls.prepend(preview.apply);
+        this.syncCardPrimary(preview.article);
         this.setPreviewStatus(preview, saved, "Apply stopped before Ansible ran. Review this preview before trying again.");
         card.controls.append(this.cardButton(card, "Review preview again", () => this.reviewPreview(saved)));
       }
@@ -1277,8 +1352,11 @@ class HostCompliance {
       if (showLog) this.openEvidence(record, "remediation");
     };
     if (!hasLog || record.remediation.success !== false) card.controls.append(this.cardButton(card, link, () => openResult()));
-    if (hasLog) {
-      card.controls.append(this.cardButton(card, "View Ansible log", () => openResult(true)));
+    const log = hasLog && this.cardButton(card, "View Ansible log", () => openResult(true));
+    if (log) card.controls.append(log);
+    if (!card.status.querySelector("[data-docker-check]")) {
+      // Prefer reviewing warnings before applying a role. Docker recovery manages its own check/restart pair.
+      this.setCardPrimary(card, previewSelection, card.apply && log, ...card.controls.children);
     }
     card.moveToLatest();
   }
@@ -1442,9 +1520,13 @@ class HostCompliance {
       else status.textContent = "Select at least one check to preview.";
     }, true);
     picker.append(this.node("summary", "", "Choose fixes"), options, status, preview);
-    if (apply) picker.addEventListener("toggle", () => { apply.hidden = picker.open; });
-    else picker.open = true;
+    picker.addEventListener("toggle", () => {
+      if (apply) apply.hidden = picker.open;
+      this.syncCardPrimary(card.article);
+    });
+    if (!apply) picker.open = true;
     card.summary.append(picker);
+    return preview;
   }
 
   previewScapFixes(record, selected = null, status = null) {
@@ -1505,8 +1587,13 @@ class HostCompliance {
     }, this.profileLabel(record));
     if (started && request.community_fix_id) {
       card.apply?.remove();
+      this.syncCardPrimary(card.article);
       this.setPreviewStatus(card, record, "Apply requested. Review the remediation result before making further changes.");
     }
+  }
+
+  hasProfileSettings() {
+    return this.assessmentFields().slice(COMPLIANCE_SSH_FIELDS.length).every(name => this.fieldComplete(name));
   }
 
   scanHost() {
@@ -1517,8 +1604,7 @@ class HostCompliance {
       this.requestAssessmentHost();
       return;
     }
-    const profileReady = this.assessmentFields().slice(COMPLIANCE_SSH_FIELDS.length).every(name => this.fieldComplete(name));
-    if (!profileReady || this.readiness.blockers.length || this.ansibleBlocked()) {
+    if (!this.hasProfileSettings() || this.readiness.blockers.length || this.ansibleBlocked()) {
       this.start("assess");
       return;
     }
@@ -1780,8 +1866,8 @@ class HostCompliance {
       scanButton.textContent = auto.checked ? (this.projects.cache.has(candidate.url)
         ? "Scan & fix automatically" : "Review profile for automatic fixes") : action;
     });
-    scanButton.classList.add("inventory-primary");
     card.controls.append(scanButton);
+    this.setCardPrimary(card, scanButton);
     card.moveToLatest();
   }
 
@@ -1844,7 +1930,7 @@ class HostCompliance {
     this.offerDockerCheck(record, notice, this.el("compliance-reassess"));
     notice.hidden = !record || (!record.remediation?.role_warnings && ["attention", "passed", "verified"].includes(record.status));
     if (this.offerAnsibleLog(record) && record.status !== "running") {
-      const log = this.node("button", "inventory-link", "View Ansible log");
+      const log = this.node("button", "inventory-button", "View Ansible log");
       log.type = "button";
       log.addEventListener("click", () => this.openEvidence(record, "remediation"));
       notice.hidden = false;
@@ -2366,6 +2452,7 @@ class HostCompliance {
       }
     }
     for (const metric of this.el("compliance-metrics").querySelectorAll("[data-outcome]")) metric.setAttribute("aria-pressed", String(metric.dataset.outcome === filter));
+    this.updatePrimaryAction();
   }
 
   closeReviewRequests() {

@@ -297,10 +297,10 @@ def test_observer_narrates_each_stage_once_and_escapes_markup():
     ]
 
 
-def _handle(cli, line, workspace=None):
+def _handle(cli, line, workspace=None, *, styles=False):
     with patch.object(compliance, "get_current_workspace", return_value=workspace):
         asyncio.run(handle(cli, COMPLIANCE_WORKFLOW, line.split()))
-    return cli.console.export_text()
+    return cli.console.export_text(styles=styles)
 
 
 def test_runs_are_refused_under_one_shot_auto_approval():
@@ -331,6 +331,27 @@ def _save_assessment(workspace, **updates):
     record.update(updates)
     WorkflowStore(workspace).save(record)
     return record
+
+
+def test_history_highlights_the_next_command_and_uses_full_ids(tmp_path):
+    cli = _create_mock_cli()
+    assert "\x1b[1m/assess\x1b[0m" in _handle(cli, "runs", tmp_path, styles=True)
+    record = _save_assessment(tmp_path, id="a" * 32)
+    _save_assessment(tmp_path, id="a" * 31 + "b")
+    listing = _handle(cli, "runs", tmp_path, styles=True)
+    assert "\x1b[1m/workflow compliance show <run-id>\x1b[0m" in listing
+    shown = _handle(cli, f"show {record['id']}", tmp_path, styles=True)
+    assert f"\x1b[1m/assess restart {record['id']}\x1b[0m" in shown
+    cli.run_workflow_turn.assert_not_awaited()
+
+
+def test_attention_recommends_review_and_a_scan_only_recheck(tmp_path):
+    record = _save_assessment(tmp_path, status="attention")
+    text = _handle(_create_mock_cli(), f"show {record['id']}", tmp_path)
+    assert "Review the evidence" in text
+    assert f"/workflow compliance reassess {record['id']}" in text
+    assert "/workflow compliance preview" not in text
+    assert "/workflow compliance apply" not in text
 
 
 @pytest.mark.parametrize(
@@ -586,7 +607,17 @@ def test_previewed_run_suggests_the_matching_apply(tmp_path):
 
     async def scenario():
         async def finish(run, interrupt):
-            run.record.update(status="previewed", stage="finished")
+            run.record.update(
+                status="previewed",
+                stage="finished",
+                plan={
+                    "profile": "/ws/profile",
+                    "files": {"profile_sha256": "abc"},
+                    "remediation": {"check": True},
+                },
+            )
+            run.publish()
+            await run.flush()
 
         with (
             patch.object(compliance, "get_current_workspace", return_value=tmp_path),
@@ -596,4 +627,12 @@ def test_previewed_run_suggests_the_matching_apply(tmp_path):
             await start_run(cli, COMPLIANCE_WORKFLOW, _create_mock_request())
 
     asyncio.run(scenario())
-    assert "/workflow compliance apply " in cli.console.export_text()
+    record = WorkflowStore(tmp_path).list()[0]
+    command = f"/workflow compliance apply {record['id']}"
+    assert command in cli.console.export_text()
+    assert command in _handle(cli, f"show {record['id']}", tmp_path)
+    compliance._show_run(cli, {**record, "persistence_error": "Could not save."})
+    assert command not in cli.console.export_text()
+    record["plan"]["remediation"] = None
+    WorkflowStore(tmp_path).save(record)
+    assert command not in _handle(cli, f"show {record['id']}", tmp_path)

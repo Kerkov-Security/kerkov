@@ -738,6 +738,14 @@ and Ubuntu. For a RHEL 9 STIG assessment, select **RHEL 9 STIG**.
 Use **Search profiles** to find a benchmark by platform,
 version, or service. The source filter shows built-in, community, or local
 profiles and keeps your current selection and connection details.
+
+The highlighted action follows your current step. For example, after a failed
+STIG check, choose **Review source & failed checks** in Conversation to inspect
+the role and evidence before previewing changes. **View assessment results**
+opens the full report. A failed Ansible task highlights **View Ansible log**
+when a log is available. Earlier cards stay available for reference.
+Highlighting never starts a task or grants approval.
+
 **Customize** opens the SSH key-file references, profile settings, remediation
 options, and **Profile imports** for GitHub URLs. **Done** closes it while
 preserving your edits. **Complete missing settings** opens and focuses the first

@@ -57,6 +57,12 @@ def _open(page, cached=False, configure=True):
     page.locator('[data-compliance-project="devsec-linux"]').click()
 
 
+def _expect_setup_action(page: Page, label: str) -> None:
+    expect(
+        page.locator("#compliance-setup button.inventory-primary:visible")
+    ).to_have_text(label)
+
+
 def _review_and_prepare(page: Page, url: str = URL):
     scan = page.get_by_role("button", name="Scan host", exact=True)
     prepare = page.get_by_role("button", name="Download & prepare", exact=True)
@@ -71,6 +77,7 @@ def _review_and_prepare(page: Page, url: str = URL):
     expect(detail).to_contain_text(url)
     expect(detail).to_contain_text(COMMIT)
     expect(scan).to_be_hidden()
+    _expect_setup_action(page, "Download & prepare")
     assert sent(page, "compliance.project.prepare") == []
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     prepare.click()
@@ -155,6 +162,7 @@ def test_catalog_first_use_requires_explicit_preparation_before_assessment(
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
     expect(page.locator("#compliance-project-status")).to_contain_text("reused until")
     expect(page.locator("#compliance-project-prepare")).to_be_hidden()
+    _expect_setup_action(page, "Scan host")
     expect(page.locator('[data-compliance-action="preview"]')).to_be_disabled()
     expect(page.get_by_role("button", name="Apply fixes", exact=True)).to_be_hidden()
     expect(page.locator("#compliance-local-profile")).to_be_hidden()
@@ -476,22 +484,27 @@ def test_community_fix_library_import_opens_verified_review(dashboard: Page):
     page.get_by_role("button", name="Community fixes", exact=True).click()
     dialog = page.get_by_role("dialog", name="Community fixes")
     _reply(page, "compliance.fixes", available=[])
+    primary = dialog.locator("button.inventory-primary:visible")
+    expect(primary).to_have_count(0)
     dialog.get_by_label("Benchmark family").select_option("PCI DSS")
     dialog.get_by_label("Search fixes").fill("rhel 9")
     fix = dialog.get_by_role("article", name="PCI DSS v4.0.1 · RHEL 9")
     expect(fix).to_contain_text("Whole profile")
     expect(dialog.get_by_role("article")).to_have_count(1)
+    expect(primary).to_have_text("Import")
     fix.get_by_role("button", name="Import", exact=True).click()
     expect(dialog).to_be_hidden()
     _fix_import_reply(page, available=["pci-dss-rhel9"], fix=_mock_pci_playbook())
     expect(dialog.get_by_label("Playbook source")).to_have_text("hosts: all")
     expect(dialog.get_by_text("Playbook SHA-256")).to_be_visible()
+    expect(primary).to_have_text("Back to fixes")
     assert sent(page, "compliance.fix.review") == []
     assert sent(page, "compliance.run") == []
     assert sent(page, "user.message") == []
 
     dialog.get_by_role("button", name="Back to fixes").click()
     dialog.get_by_label("Show").select_option("imported")
+    expect(primary).to_have_text("Review playbook")
     fix.get_by_role("button", name="Review playbook").click()
     _reply(
         page,
@@ -500,6 +513,7 @@ def test_community_fix_library_import_opens_verified_review(dashboard: Page):
     )
     expect(dialog.get_by_label("Show")).to_have_value("all")
     expect(fix.get_by_role("button", name="Import", exact=True)).to_be_enabled()
+    expect(primary).to_have_text("Import")
 
 
 @pytest.mark.parametrize("related", [False, True])
@@ -711,12 +725,14 @@ def test_community_scan_stops_when_approved_preparation_cannot_be_used(
     )
     expect(page.get_by_role("button", name="Scan host", exact=True)).to_be_hidden()
     expect(page.get_by_role("button", name="Check profile again")).to_be_enabled()
+    _expect_setup_action(page, "Check profile again")
     assert not page.locator('#compliance-form [name="profile"]').input_value()
     if outcome == "replaced":
         page.get_by_role("button", name="Check profile again").click()
         _reply(page, "compliance.project.validate", validated=_ready(ref="main"))
         expect(page.locator("#compliance-project-detail")).to_contain_text(COMMIT)
         assert sent(page, "compliance.project.prepare") == [request]
+        _expect_setup_action(page, "Replace cached profile")
         page.get_by_role("button", name="Replace cached profile").click()
         replacement = last_request(page, "compliance.project.prepare")
         assert replacement["project_request"] == {
@@ -845,6 +861,7 @@ def test_invalid_custom_url_and_stale_validation_cannot_enable_preparation(
     _open(page)
     old = last_request(page, "compliance.project.validate")
     page.locator("#compliance-project-url").fill("https://example.com/profile")
+    _expect_setup_action(page, "Validate URL")
     emit_socket(
         page,
         "compliance.project.validate",
@@ -863,6 +880,7 @@ def test_invalid_custom_url_and_stale_validation_cannot_enable_preparation(
         detail="Use an https://github.com repository URL",
     )
     expect(page.locator("#compliance-project-status")).to_contain_text("github.com")
+    _expect_setup_action(page, "Check profile again")
     expect(page.locator("#compliance-project-prepare")).to_be_hidden()
     expect(page.locator("#compliance-project-prepare")).to_be_disabled()
     assert sent(page, "compliance.project.prepare") == []
@@ -906,6 +924,11 @@ def test_refresh_requires_review_and_rechecks_the_available_copy_before_scanning
     update = page.get_by_role("button", name="Update to ccccccc")
     expect(update).to_be_visible()
     expect(refresh).to_be_hidden()
+    _expect_setup_action(page, "Update to ccccccc")
+    page.locator("#compliance-customize-done").click()
+    _expect_setup_action(page, "Scan host")
+    page.locator("#compliance-customize").click()
+    _expect_setup_action(page, "Update to ccccccc")
     update.click()
     request = last_request(page, "compliance.project.prepare")
     assert request["project_request"] == {
