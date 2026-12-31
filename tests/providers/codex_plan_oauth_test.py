@@ -65,7 +65,7 @@ def test_registration_sends_only_the_documented_parameters(tmp_path):
     assert sent.pop("state") and sent.pop("nonce") and sent.pop("code_challenge")
     assert sent == {
         "client_id": "dynamic_agent_client",
-        "agent_name_hint": "Kerkov",
+        "agent_name_hint": "kerkov",
         "ext_agent_host_id": plan_host_id(plan_state_path(config)),
         "response_type": "code",
         "redirect_uri": "http://127.0.0.1:1455/auth/callback",
@@ -213,6 +213,55 @@ def test_declined_plan_use_asks_for_consent_next_time(tmp_path, openai):
     retry = query(ChatGPTPlanLoginFlow(config).authorize_url)
     assert retry["client_id"] == ISSUED_CLIENT
     assert retry["prompt"] == "consent"
+
+
+def test_a_declined_renewed_consent_ends_the_earlier_grant(tmp_path, openai):
+    config = plan_config(tmp_path)
+    path = save_signed_in(config)
+    live = ChatGPTPlanTokenManager(path, 5)
+    assert live.ensure_valid_token() == "access-1"
+    flow = ChatGPTPlanLoginFlow(config)
+    _reply_with(flow, openai, scope="openid profile email")
+
+    with pytest.raises(PlanSignInError, match="not allowed"):
+        flow.exchange("bare-code")
+
+    assert not plan_auth.plan_is_signed_in(config)
+    for manager in (live, ChatGPTPlanTokenManager(path, 5)):
+        with pytest.raises(PlanSignInError):
+            manager.ensure_valid_token()
+    assert query(ChatGPTPlanLoginFlow(config).authorize_url)["prompt"] == "consent"
+
+
+def test_the_usage_notice_waits_for_the_first_grant(tmp_path, openai):
+    config = plan_config(tmp_path)
+    declined = ChatGPTPlanLoginFlow(config)
+    code = declined.manual_code(_pasted(declined))
+    _reply_with(declined, openai, scope="openid profile email")
+    with pytest.raises(PlanSignInError):
+        declined.exchange(code)
+
+    allowed = ChatGPTPlanLoginFlow(config)
+    assert allowed.first_sign_in
+    _reply_with(allowed, openai)
+    allowed.install(allowed.exchange("bare-code"))
+    assert not ChatGPTPlanLoginFlow(config).first_sign_in
+
+
+def test_a_stale_first_sign_in_cannot_replace_the_registration(tmp_path, openai):
+    config = plan_config(tmp_path)
+    winner, stale = ChatGPTPlanLoginFlow(config), ChatGPTPlanLoginFlow(config)
+    code = winner.manual_code(_pasted(winner))
+    stale_code = stale.manual_code(_pasted(stale, client_id="oaiapp_stale"))
+    _reply_with(winner, openai)
+    winner.install(winner.exchange(code))
+    before = load_plan_state(winner.state_path)
+
+    with pytest.raises(PlanSignInError, match="Another sign-in registered"):
+        stale.exchange(stale_code)
+
+    assert load_plan_state(winner.state_path) == before
+    assert len(openai.forms("/token")) == 1
 
 
 def test_a_rejected_code_reports_openai_reason_without_secrets(tmp_path, openai):

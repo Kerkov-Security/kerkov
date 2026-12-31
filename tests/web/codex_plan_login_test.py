@@ -11,6 +11,7 @@ import pytest
 
 from kerkov.core.config_manager import load_user_setting
 from kerkov.providers.codex.auth import CodexTokenManager, persist_codex_state
+from kerkov.providers.codex.oauth import CodexLoginFlow
 from kerkov.providers.codex.plan_auth import (
     CLIENT_ID,
     PLAN_API_URL,
@@ -158,6 +159,29 @@ async def test_returning_to_a_saved_sign_in_keeps_the_token_managers_apart(
     assert type(again.token_manager) is CodexTokenManager
     assert again.token_manager is browser.token_manager
     assert again.access_token == "browser-access"
+
+
+@pytest.mark.asyncio
+async def test_a_browser_manager_never_reaches_the_plan_endpoint(login_session, openai):
+    session = login_session
+    save_signed_in(session.config)
+    browser_state = {
+        "CODEX_ACCESS_TOKEN": "browser-access",
+        "CODEX_OAUTH_REFRESH_TOKEN": "browser-refresh",
+        "CODEX_ACCOUNT_ID": "account",
+        "CODEX_TOKEN_EXPIRES_AT": "",
+    }
+    flow = CodexLoginFlow(session.config)
+    session.config = session.config.model_copy(update={"codex_sign_in": "plan"})
+    session.providers._keep_manager(flow.install(browser_state, None))
+
+    models, _, _ = session.providers._load_models("codex")
+
+    assert models
+    assert {
+        (str(request.url), request.headers["authorization"])
+        for request in openai.requests
+    } == {("https://api.openai.com/v1/models", "Bearer access-1")}
 
 
 @pytest.mark.asyncio

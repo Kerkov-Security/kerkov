@@ -17,8 +17,8 @@ from kerkov.providers.base_provider import BaseLLMProvider, provider_name
 from kerkov.providers.codex.auth import (
     CodexTokenManager,
     load_codex_state,
-    normalize_codex_state_path,
 )
+from kerkov.providers.codex.oauth import CodexLoginFlow, OAuthLoginFlow
 from kerkov.providers.codex.plan_auth import PLAN_API_URL, ChatGPTPlanTokenManager
 from kerkov.providers.codex.plan_oauth import ChatGPTPlanLoginFlow
 from kerkov.providers.codex.plan_provider import ChatGPTPlanProvider
@@ -39,7 +39,6 @@ from kerkov.providers.workers import ProviderWorkersBusy, run_provider_worker
 from kerkov.web.runtime.provider_history import prepare_history
 
 if TYPE_CHECKING:
-    from kerkov.providers.codex.oauth import OAuthLoginFlow
     from kerkov.web.runtime.provider_settings import WebProviderSettings
     from kerkov.web.runtime.session import WebKerkovSession
 
@@ -236,15 +235,16 @@ class WebProviders:
     def _session_manager(self, sign_in: CodexSignIn) -> Optional[CodexTokenManager]:
         """This session's token manager for a sign-in, never the other one's."""
         plan = sign_in is CodexSignIn.PLAN
+        flow = ChatGPTPlanLoginFlow if plan else CodexLoginFlow
+        path = flow.configured_state_path(self.session.config)
         kept = self._plan_token_manager if plan else self._codex_token_manager
-        if kept is not None:
-            return kept
-        active = getattr(self.session.provider, "token_manager", None)
-        if (
-            isinstance(active, CodexTokenManager)
-            and isinstance(active, ChatGPTPlanTokenManager) == plan
-        ):
-            return active
+        for manager in (kept, getattr(self.session.provider, "token_manager", None)):
+            if (
+                isinstance(manager, CodexTokenManager)
+                and isinstance(manager, ChatGPTPlanTokenManager) == plan
+                and manager.state_path == path
+            ):
+                return manager
         return None
 
     def _keep_manager(self, manager: CodexTokenManager) -> None:
@@ -446,10 +446,10 @@ class WebProviders:
                     self._keep_manager(manager)
             candidate = self._new_candidate(provider_id)
             if isinstance(candidate, CodexProvider):
-                if manager is None:
-                    self._keep_manager(candidate.token_manager)
-                else:
+                if manager is not None:
                     candidate.token_manager = manager
+                elif candidate.token_manager is not None:
+                    self._keep_manager(candidate.token_manager)
             return candidate
 
     def _new_candidate(self, provider_id: str) -> BaseLLMProvider:

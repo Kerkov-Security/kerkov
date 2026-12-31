@@ -107,12 +107,17 @@ class ChatGPTPlanProvider(CodexProvider):
         return {}
 
     def _build_headers(self, cache_key: Optional[str] = None) -> Dict[str, str]:
-        return {
+        headers = {
             "Authorization": f"Bearer {self.access_token}",
             "User-Agent": self._user_agent(),
             "accept": "text/event-stream",
             "content-type": "application/json",
         }
+        if cache_key:
+            # Without it the API rarely finds this conversation's cached prefix,
+            # even with the same `prompt_cache_key` (measured 2026-12-30).
+            headers["session_id"] = cache_key
+        return headers
 
     def _request_tools(self, tools: Sequence["BaseTool"]) -> List[Dict[str, Any]]:
         return [
