@@ -220,20 +220,25 @@ async def test_connection_failure_is_actionable_without_inventing_evidence(tmp_p
     assert "No new verified assessment" in note.content
 
 
-@pytest.mark.asyncio
-async def test_preview_apply_and_verification_are_saved_and_compared(tmp_path):
-    front = _create_mock_front_end(tmp_path)
-    preview = ComplianceRun(front.context, _create_mock_request(tmp_path))
+async def _finish_preview(front, tmp_path, *, bootstrap=False, **metadata):
+    preview = ComplianceRun(
+        front.context, _create_mock_request(tmp_path, bootstrap_python=bootstrap)
+    )
     await _prepare(preview)
     await _assess(preview)
     assert (
         await preview.approve(SimpleNamespace(name="ansible"), preview.remediation)
     ).approved
     assert "check mode" in preview.record["detail"]
-    preview.result(
-        "ansible", ToolResult(success=True, output="", metadata={"check": True})
-    )
+    preview.result("ansible", ToolResult(success=True, output="", metadata=metadata))
     await preview.finish(EventInterrupt())
+    return preview
+
+
+@pytest.mark.asyncio
+async def test_preview_apply_and_verification_are_saved_and_compared(tmp_path):
+    front = _create_mock_front_end(tmp_path)
+    preview = await _finish_preview(front, tmp_path, check=True)
     assert WorkflowStore(tmp_path).load(preview.record["id"])["status"] == "previewed"
 
     apply = ComplianceRun(
@@ -261,6 +266,69 @@ async def test_preview_apply_and_verification_are_saved_and_compared(tmp_path):
     )
     assert front.approval_strategy.approve.await_count == 5
     assert front.sink.assistant == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {},
+        {"check": False},
+        {"check": True, "playbook_sha256": "f" * 64},
+        {"check": True, "bootstrap": True},
+    ],
+)
+async def test_unconfirmed_check_mode_never_produces_a_preview(tmp_path, metadata):
+    preview = await _finish_preview(
+        _create_mock_front_end(tmp_path), tmp_path, **metadata
+    )
+    saved = preview.store.load(preview.record["id"])
+    assert saved["status"] == "incomplete"
+    assert "check mode" in saved["detail"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [
+        "action",
+        "settings",
+        "missing_result",
+        "failed",
+        "not_check_mode",
+        "digest",
+        "plan",
+    ],
+)
+async def test_apply_requires_an_intact_successful_preview(tmp_path, change):
+    front = _create_mock_front_end(tmp_path)
+    preview = await _finish_preview(front, tmp_path, check=True)
+    saved = preview.store.load(preview.record["id"])
+    assert saved["status"] == "previewed"
+    if change == "action":
+        saved["request"]["action"] = "assess"
+    elif change == "settings":
+        saved["request"]["scan"]["port"] = 2222
+    elif change == "missing_result":
+        saved["remediation"] = None
+    elif change == "failed":
+        saved["remediation"]["success"] = False
+    elif change == "digest":
+        saved["remediation"]["playbook_sha256"] = "f" * 64
+    elif change == "plan":
+        saved["plan"]["files"]["playbook"] = "f" * 64
+    else:
+        saved["remediation"]["check"] = False
+    preview.store.save(saved)
+
+    apply = ComplianceRun(
+        front.context, _create_mock_request(tmp_path, "apply", preview_id=saved["id"])
+    )
+    front.approval_strategy.approve.reset_mock()
+    with pytest.raises(ValueError, match="preview"):
+        await _prepare(apply)
+    front.approval_strategy.approve.assert_not_awaited()
+    assert not apply.remediation_attempted
 
 
 @pytest.mark.asyncio
@@ -741,7 +809,9 @@ async def test_harmless_denials_allow_planned_remediation(tmp_path, denial):
     assert (
         await run.approve(SimpleNamespace(name="ansible"), run.remediation)
     ).approved
-    run.result("ansible", ToolResult(success=True, output="{}"))
+    run.result(
+        "ansible", ToolResult(success=True, output="{}", metadata={"check": True})
+    )
     await run.finish(EventInterrupt())
     assert run.record["status"] == "previewed"
 
@@ -790,6 +860,21 @@ async def test_rejected_read_after_verification_does_not_replace_verified_outcom
     ).approved
     await run.finish(EventInterrupt())
     assert run.record["status"] == "verified"
+
+
+@pytest.mark.asyncio
+async def test_oversized_update_keeps_last_readable_record_and_warns(tmp_path):
+    front = _create_mock_front_end(tmp_path)
+    run = ComplianceRun(front.context, _create_mock_request(tmp_path))
+    await _prepare(run)
+    await run.flush()
+    saved = run.store.load(run.record["id"])
+    run.record["detail"] = "x" * (2 * 1024 * 1024)
+    run.publish()
+    await run.flush()
+    assert run.blocked
+    assert front.sink.warnings == [PERSISTENCE_FAILURE]
+    assert run.store.load(saved["id"]) == saved
 
 
 @pytest.mark.asyncio
@@ -933,8 +1018,19 @@ async def test_python_bootstrap_requires_explicit_matching_preview(tmp_path, ena
     assert (
         await run.approve(SimpleNamespace(name="ansible"), run.remediation)
     ).approved
-    run.result("ansible", ToolResult(success=True, output="{}"))
+    run.result(
+        "ansible",
+        ToolResult(
+            success=True,
+            output="{}",
+            metadata={
+                "check": True,
+                "playbook_sha256": run.record["plan"]["files"]["playbook"],
+            },
+        ),
+    )
     await run.finish(EventInterrupt())
+    assert run.record["status"] == "previewed"
     apply_request = request.model_copy(
         update={
             "action": "apply",

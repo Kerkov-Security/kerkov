@@ -562,7 +562,17 @@ def test_prerequisite_apply_leads_to_a_fresh_full_preview(tmp_path):
         await runs._assess(preview)
         tool = SimpleNamespace(name="ansible")
         assert (await preview.approve(tool, preview.remediation)).approved
-        preview.result("ansible", ToolResult(success=True, output="{}"))
+        preview.result(
+            "ansible",
+            ToolResult(
+                success=True,
+                output="{}",
+                metadata={
+                    "check": True,
+                    "playbook_sha256": preview.record["plan"]["files"]["playbook"],
+                },
+            ),
+        )
         await preview.finish(EventInterrupt())
         assert preview.record["status"] == "previewed"
         assert not preview.record["remediation"]["prerequisites_only"]
