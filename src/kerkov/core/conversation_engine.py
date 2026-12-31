@@ -1286,7 +1286,11 @@ class ConversationEngine:
             logger.warning(f"Completion check failed ({type(exc).__name__})")
             return None, None
         remaining, status = split_end_turn(response)
-        if remaining.tool_calls or remaining.content.strip():
+        if (
+            remaining.output_limit_reached
+            or remaining.tool_calls
+            or remaining.content.strip()
+        ):
             return response, None
         state.status = status
         logger.info(f"Completion check ended the turn: {status or 'no answer'}")
@@ -1345,6 +1349,12 @@ class ConversationEngine:
                 "[bold cyan]Thinking... [dim](Esc to interrupt)[/dim]"
             ):
                 response = await self._await_interruptible(session, complete())
+                if response.output_limit_reached and response.tool_calls:
+                    # SDKs can decode partial arguments into a valid dictionary.
+                    # Neither execute the batch nor replay it on the next turn.
+                    response = response.model_copy(
+                        update={"tool_calls": None, "raw_response": None}
+                    )
                 # Completion can beat the polling watcher after Stop is set.
                 # Keep any streamed text partial instead of committing this
                 # late response as a completed answer or a new tool batch.

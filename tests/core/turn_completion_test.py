@@ -94,6 +94,17 @@ def test_an_unmarked_stop_after_tools_carries_on():
     assert [m.call_id for m in session.history if m.role == "tool"] == ["c-a", "c-b"]
 
 
+def test_a_cut_off_completion_check_cannot_mark_the_turn_done() -> None:
+    check = _end()
+    check.output_limit_reached = True
+    session = _run([_say(STOPPED), check])
+    assert _calls(session) == 2
+    assert session.completion.status is None
+    assert session.outcome == "stuck"
+    assert not session.output.finals
+    assert [m.content for m in session.history if m.role == "assistant"] == [STOPPED]
+
+
 def test_a_confirmed_stop_leaves_no_trace_of_the_check():
     session = _run([_echo(), _say("Port 80 is open."), _end("done")])
     assert session.output.finals == ["Port 80 is open."]

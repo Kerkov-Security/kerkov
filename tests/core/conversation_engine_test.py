@@ -196,6 +196,45 @@ class FinalResponseTest(unittest.TestCase):
         assert "output token limit" in sink.warning_calls[-1]
         provider.complete.assert_awaited_once()
 
+    def test_output_limit_skips_tool_calls_and_their_replay_blocks(self) -> None:
+        for text in ("", "Let me check"):
+            with self.subTest(text=text):
+                response = _tool_response("echo", {})
+                response.content = text
+                response.raw_response = {
+                    "output": [
+                        {"type": "tool_use", "name": "echo", "id": "c1", "input": {}}
+                    ]
+                }
+                response.usage = TokenUsage(
+                    prompt_tokens=5, completion_tokens=2, total_tokens=7
+                )
+                response.output_limit_reached = True
+                provider = _make_provider([response])
+                tracker = TokenTracker()
+                sink = _RecordingSink()
+                session = _make_session(
+                    provider,
+                    tools=[_EchoTool()],
+                    token_tracker=tracker,
+                    output=sink,
+                    max_iterations=1,
+                )
+
+                result = _run(ConversationEngine().run_loop(session))
+
+                assert not sink.tool_succeeded_calls
+                assert not sink.tool_failed_calls
+                assert not result.tool_calls
+                assert "output token limit" in sink.warning_calls[-1]
+                assert tracker.cumulative_tokens == 7
+                if text:
+                    [reply] = session.history
+                    assert reply.partial and reply.content == text
+                    assert reply.raw_blocks is None
+                else:
+                    assert not session.history
+
     def test_empty_response_warns_without_recording_a_fake_answer(self):
         provider = _make_provider([LLMResponse(content="", model="test")])
         sink = _RecordingSink()

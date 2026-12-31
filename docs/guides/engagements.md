@@ -87,7 +87,9 @@ Kerkov excludes tool runs, agent transcripts, interrupted turns, hidden
 context and summaries. Feedback requires a saved outcome confirming that a
 single model call completed the turn. If the provider reaches its output
 token limit, the reply stays marked as partial when you resume. The reported tokens still
-count toward usage, and the reply is ineligible for feedback.
+count toward usage, and the reply is ineligible for feedback. Kerkov skips
+all tool calls in a reply cut short by the output limit because their
+arguments may be incomplete.
 
 If an Anthropic or Gemini stream ends before the provider signals completion,
 Kerkov saves any text already shown as a partial reply. It skips all tool calls
