@@ -1164,6 +1164,67 @@ def test_failed_lookup_review_expires_on_host_change(dashboard: Page):
     assert sent(page, "compliance.run") == []
 
 
+@pytest.mark.parametrize("change_host", [False, True])
+def test_resume_loads_history_after_the_workspace_opens(dashboard: Page, change_host):
+    from tests.web.engagement_panel_browser_test import resumed, select
+
+    page = dashboard
+    initial = last_request(page, "inventory.list")
+    snapshot(page, [], request_id=initial["request_id"])
+    page.locator("#engagement-tab").click()
+    select(page)
+    page.get_by_role("button", name="Resume engagement", exact=True).click()
+
+    # Retirement publishes the new inventory context before attaching a workspace.
+    context = "new-inventory"
+    inventory = {"context_id": context, "available": True}
+    emit_socket(
+        page,
+        "inventory.snapshot",
+        {**inventory, "engagement_id": None, "request_id": "", "entries": []},
+    )
+    resumed(page, messages=[])
+    page.wait_for_function(
+        "id => testSocket.sent.some(m => m.type === 'inventory.list' && m.request_id !== id)",
+        arg=initial["request_id"],
+    )
+    requests = sent(page, "compliance.list")
+    entries, _ = profile_fixture()
+    entries.append(
+        {
+            **entries[0],
+            "id": 9,
+            "entry": {"kind": "domain", "value": "other.example.com"},
+        }
+    )
+    active = {**inventory, "engagement_id": "saved-one", "entries": entries}
+    emit_socket(
+        page,
+        "inventory.snapshot",
+        {**active, "request_id": last_request(page, "inventory.list")["request_id"]},
+    )
+    assert sent(page, "compliance.list")[len(requests) :] == [
+        {"type": "compliance.list", "context_id": context}
+    ]
+    assert not any(request["context_id"] == context for request in requests)
+    page.locator("#compliance-tab").click()
+    if change_host:
+        page.locator("#compliance-host").select_option("9")
+    record = saved_preview(page)
+    record.update(label="RHEL 9 STIG", status="attention")
+    record["request"].update(action="assess", remediation=None)
+    emit_socket(page, "compliance.snapshot", {"context_id": context, "runs": [record]})
+    emit_socket(page, "compliance.snapshot", {"context_id": "context-1", "runs": []})
+    emit_socket(page, "inventory.snapshot", {**active, "request_id": ""})
+    expect(page.locator("#compliance-history")).to_contain_text("RHEL 9 STIG")
+    expect(page.locator("#compliance-host")).to_have_value("9" if change_host else "1")
+    if change_host:
+        expect(page.locator("#compliance-result")).to_be_hidden()
+    else:
+        expect(page.locator("#compliance-result-detail")).to_contain_text("RHEL 9 STIG")
+    assert len(sent(page, "compliance.list")) == len(requests) + 1
+
+
 def test_switching_hosts_cancels_a_pending_one_click_assessment(dashboard: Page):
     page = dashboard
     entries, _ = open_compliance(page)

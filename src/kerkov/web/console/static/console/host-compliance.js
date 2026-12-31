@@ -371,9 +371,10 @@ class HostCompliance {
     return !!record && record.request.scan.host === this.host()?.entry.value;
   }
 
-  snapshot() {
+  snapshot(engagementId) {
     this.projects.sync();
-    if (this.historyContext !== this.inventory.contextId) {
+    // Resume clears inventory under its new context before the workspace opens.
+    if (engagementId && this.historyContext !== this.inventory.contextId) {
       this.historyContext = this.inventory.contextId;
       this.refreshHistory();
     }

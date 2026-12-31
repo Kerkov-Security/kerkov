@@ -265,7 +265,7 @@ class InventoryPanel {
     if (isList) this.finishList();
     this.onSnapshot(payload);
     this.profile.snapshot();
-    this.compliance.snapshot();
+    this.compliance.snapshot(payload.engagement_id);
     this.provingGround.snapshot();
     if (save?.entryId) save.onSaved?.(save.entryId);
   }
