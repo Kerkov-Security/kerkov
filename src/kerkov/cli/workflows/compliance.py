@@ -303,16 +303,11 @@ async def collect_request(cli: "KerkovCLI", action: str) -> WorkflowRequest:
         if inputs:
             scan["inputs_file"] = inputs
 
-    bootstrap = False
-    if action != "assess":
-        bootstrap = (
-            await _choose(
-                cli,
-                "Install Python 3 on the target first if it is missing?",
-                [("no", "No"), ("yes", "Yes (Debian, Ubuntu or Alpine)")],
-                default="no",
-            )
-            == "yes"
+    if action == "preview":
+        cli.console.print(
+            "[dim]Preview checks for Python 3 without installing it. "
+            "Apply can install missing Python 3 on supported hosts. "
+            "Tool approvals still apply.[/dim]"
         )
         if not baseline:
             profile = await _text(cli, "Saved Ansible profile")
@@ -326,8 +321,8 @@ async def collect_request(cli: "KerkovCLI", action: str) -> WorkflowRequest:
                 "profile": profile,
                 "playbook": playbook,
                 "limit": alias,
-                "check": action == "preview",
-                "bootstrap_python": bootstrap,
+                "check": True,
+                "bootstrap_python": True,
                 "vars_files": [vars_file] if vars_file else [],
             }
 
@@ -338,7 +333,7 @@ async def collect_request(cli: "KerkovCLI", action: str) -> WorkflowRequest:
             "baseline_id": baseline["id"] if baseline else None,
             "scan": scan,
             "remediation": remediation,
-            "bootstrap_python": bootstrap,
+            "bootstrap_python": action == "preview",
         }
     )
 
@@ -413,7 +408,9 @@ def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
     status = record["status"]
     action = record["request"]["action"]
     stopped = status in {"failed", "blocked", "interrupted", "incomplete"}
-    if status == "attention":
+    if status == "attention" and not (record.get("remediation") or {}).get(
+        "prerequisites_only"
+    ):
         cli.console.print(
             "Review the evidence for failed, errored or inconclusive checks."
         )
@@ -430,10 +427,19 @@ def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
         and record["plan"].get("remediation")
     ):
         label = "Apply only after reviewing the plan and evidence"
+        if (record.get("remediation") or {}).get("prerequisites_only"):
+            label = "Install prerequisites only, then preview the fixes again"
         command = f"/workflow compliance apply {run_id}"
     elif stopped and action == "assess":
         label = "Restart assessment"
         command = f"/assess restart {run_id}"
+    elif (
+        status == "attention"
+        and action == "apply"
+        and (record.get("remediation") or {}).get("prerequisites_only")
+    ):
+        label = "Preview the fixes again"
+        command = "/workflow compliance preview"
     elif status == "attention" or stopped:
         label = "Recheck the host without applying fixes"
         command = f"/workflow compliance reassess {run_id}"

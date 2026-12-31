@@ -1,5 +1,6 @@
 /* Compliance actions use the shared conversation, execution and approval loop. */
 const COMPLIANCE_SSH_FIELDS = ["user", "port", "private_key_file", "known_hosts_file"];
+const COMPLIANCE_PYTHON_NOTICE = "Apply can install missing Python 3 on supported hosts.";
 const COMPLIANCE_EXPORT_MAX_BYTES = 16 * 1024 * 1024;
 // The server slices every 64 Ki code points. ASCII produces the most parts.
 const COMPLIANCE_EXPORT_MAX_PARTS = COMPLIANCE_EXPORT_MAX_BYTES / (64 * 1024);
@@ -647,10 +648,9 @@ class HostCompliance {
     this.el("compliance-local-profile").hidden = remote;
     this.text("compliance-project-settings-title", remote ? "Profile inputs (optional)" : "Existing project settings");
     this.text("compliance-project-help", remote ? "Kerkov downloads and prepares this project. Supply an inputs file when the upstream profile needs settings for your environment." : "Select a local InSpec project containing inspec.yml. Prepare its dependencies with inspec vendor before scanning. Assess asset does not require an Ansible playbook.");
-    const bootstrap = this.field("bootstrap_python").closest("label");
-    bootstrap.hidden = remote || openscap || !!custom || auto;
-    bootstrap.nextElementSibling.hidden = bootstrap.hidden;
-    this.text("compliance-action-help", openscap || custom || auto ? "" : remote ? "Scanning alone does not apply fixes. Matching community roles require root or noninteractive sudo. Tool approvals still apply." : "Applies the selected baseline, then checks it again. Missing Python 3 is installed only when you enable the option above. Tool calls use your current approval mode. Preview does not install Python; other Ansible tasks can still make changes in check mode.");
+    this.text("compliance-action-help", openscap || custom || auto ? "" : remote
+      ? "Scanning alone does not apply fixes. Matching community roles require root or noninteractive sudo. Tool approvals still apply."
+      : `Preview checks for Python 3 without installing it. Other Ansible tasks can still make changes in check mode. ${COMPLIANCE_PYTHON_NOTICE} Apply runs the fixes and checks the host again. Tool approvals still apply.`);
     for (const field of this.el("compliance-custom").querySelectorAll(".compliance-custom-fix")) field.hidden = remote;
     if (remote) this.field("profile").value = this.projects.ready?.profile || "";
     const profileLabel = custom?.name || (auto ? "Profile recommendation" : preset?.name) || (openscap ? "SCAP datastream" : remote ? this.projects.selectedName() : "Existing InSpec project");
@@ -814,8 +814,6 @@ class HostCompliance {
       const needsHost = control.name || (control.dataset.complianceAction && control.dataset.complianceAction !== "assess");
       control.disabled = !writable || (!!needsHost && !this.host());
     }
-    const assessmentOnly = this.baselineId === "remote" || this.isOpenScap() || !!this.customProfile() || this.baselineId === "auto";
-    if (assessmentOnly) this.field("bootstrap_python").disabled = true;
     this.fixes.syncScanOption();
     const assess = this.form.querySelector('[data-compliance-action="assess"]');
     assess.hidden = this.baselineId === "remote" && !this.projects.ready;
@@ -1322,7 +1320,8 @@ class HostCompliance {
       if (record.request.community_fix_id && !this.fixes.validRolePreview(record)) {
         this.setPreviewStatus(card, record, "The saved role or check-mode result could not be verified. Preview the whole role again before applying.");
       } else if (!fixes || record.request.scap_rule_ids?.length) {
-        const action = record.request.community_fix_id ? "Apply whole role & verify" : "Apply fixes";
+        const action = record.remediation?.prerequisites_only ? "Apply prerequisites & verify" :
+          record.request.community_fix_id ? "Apply whole role & verify" : "Apply fixes";
         apply = this.cardButton(card, action, () => this.applyPreview(card, record), true);
         if (record.request.community_fix_id) {
           apply.setAttribute("aria-describedby", card.summary.querySelector(".compliance-role > div").id);
@@ -1345,6 +1344,21 @@ class HostCompliance {
         this.setPreviewStatus(preview, saved, "Apply stopped before Ansible ran. Review this preview before trying again.");
         card.controls.append(this.cardButton(card, "Review preview again", () => this.reviewPreview(saved)));
       }
+    }
+    if (card.action === "apply" && record.status === "attention" &&
+        record.remediation?.prerequisites_only && record.after && !record.persistence_error) {
+      const preview = this.cardButton(card, "Preview fixes again", () => {
+        if (!this.savedAssetMatches(record)) {
+          card.status.textContent = "The saved host is unavailable. Refresh inventory before retrying.";
+          return;
+        }
+        const { request } = record;
+        this.launch({
+          ...request, action: "preview", preview_id: null,
+          remediation: request.remediation ? { ...request.remediation, check: true } : null,
+        }, this.profileLabel(record));
+      }, true);
+      card.controls.append(preview);
     }
     const hasLog = this.offerAnsibleLog(record);
     const link = { assess: "View assessment results", preview: "View preview evidence", apply: "View remediation results" }[card.action];
@@ -1427,6 +1441,15 @@ class HostCompliance {
       }
       container.append(tasks);
       if (recap.changed_tasks_truncated) container.append(this.node("p", "", "More changes are recorded in the Ansible evidence."));
+    }
+    if (recap?.prerequisites_only && !failed) {
+      card.summary.append(this.node("p", "", preview
+        ? "Only prerequisites were previewed. Apply installs them, then checks the host again. Preview the fixes separately."
+        : "Only prerequisites ran. Preview the fixes again to review the full changes."));
+      return;
+    }
+    if (preview && record.status === "previewed" && !record.persistence_error && record.request.bootstrap_python) {
+      card.summary.append(this.node("p", "", COMPLIANCE_PYTHON_NOTICE));
     }
     if (preview && recap && !failed) {
       const mapping = record.plan?.baseline?.remediation || {};
@@ -1780,7 +1803,7 @@ class HostCompliance {
     if (!baseline && values.inputs_file) scan.inputs_file = values.inputs_file;
     const remediation = baseline || action === "assess" ? null : {
       action: "run", profile: values.automation_profile, playbook: values.playbook,
-      limit: values.host_alias, check: true, bootstrap_python: this.field("bootstrap_python").checked,
+      limit: values.host_alias, check: true, bootstrap_python: true,
       vars_files: values.vars_file ? [values.vars_file] : [],
     };
     const label = custom?.name || baseline?.name || preset?.name || (openscap ? values.scap_profile_id : this.baselineId === "remote" ? this.projects.selectedName() : "Custom baseline");
@@ -1790,7 +1813,7 @@ class HostCompliance {
       action, resource_id: host.id, baseline_id: baseline?.id || null, scan,
       ...(preset ? { scap_preset_id: preset.id } : {}),
       ...(custom ? { custom_profile: { id: custom.id, revision: custom.revision } } : {}),
-      remediation, bootstrap_python: action === "preview" && this.field("bootstrap_python").checked,
+      remediation, bootstrap_python: action === "preview",
       assessment_of: action === "assess" ? assessmentOf : null,
     }, label, autoRole);
   }
@@ -2619,7 +2642,6 @@ class HostCompliance {
       this.field("scap_version").value = version;
       this.text("compliance-scap-status", "Using the saved digest and profile. Inspect again to load the current profiles.");
     }
-    this.field("bootstrap_python").checked = request.bootstrap_python ?? false;
     if (request.remediation) {
       for (const [field, key] of [["automation_profile", "profile"], ["playbook", "playbook"], ["host_alias", "limit"]]) this.field(field).value = request.remediation[key] || "";
       this.field("vars_file").value = request.remediation.vars_files?.[0] || "";

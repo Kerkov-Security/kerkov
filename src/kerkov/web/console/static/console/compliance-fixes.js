@@ -55,11 +55,14 @@ class ComplianceFixLibrary {
     const role = record.plan?.community_fix;
     const expected = this.roleFor(role?.profile_url);
     const result = record.remediation;
+    const files = record.plan?.files;
     return record.status === "previewed" && !record.persistence_error &&
       !!expected && expected.id === record.request.community_fix_id &&
       expected.id === role.id && expected.revision === role.revision &&
       result?.success === true && result.check === true && !!role.playbook_sha256 &&
-      result.playbook_sha256 === role.playbook_sha256;
+      (record.plan.prerequisites
+        ? !!files?.playbook && files.source_playbook === role.playbook_sha256 && result.playbook_sha256 === files.playbook
+        : result.playbook_sha256 === role.playbook_sha256);
   }
 
   roleNotice(role) {

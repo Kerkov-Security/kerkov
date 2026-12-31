@@ -17,7 +17,13 @@ from typing import Any
 from pydantic import ValidationError
 
 from kerkov.core.approval_types import ToolApprovalResult
-from kerkov.core.automation.ansible import ansible_binary, ssh_inventory_host
+from kerkov.core.automation.ansible import (
+    PYTHON_PREVIEW_TASK,
+    ansible_binary,
+    bundled_playbook,
+    compliance_python_bootstrap,
+    ssh_inventory_host,
+)
 from kerkov.core.automation.profiles import (
     ProfileStore,
     file_digest,
@@ -74,6 +80,17 @@ from kerkov.tools.compliance_scan_tool import ComplianceScanParams, ComplianceSc
 
 logger = get_logger(__name__)
 PERSISTENCE_FAILURE = "Run history could not be saved. Review local evidence and storage availability before starting further changes."
+_PACKAGE_PREVIEW_TASK = "Kerkov | Preview requires package installation first"
+_PREREQUISITES_ONLY = (
+    "Install missing prerequisites only. Preview again before applying fixes."
+)
+
+
+def _prerequisites_only(result: dict[str, Any]) -> bool:
+    return any(
+        task.get("task") in {PYTHON_PREVIEW_TASK, _PACKAGE_PREVIEW_TASK}
+        for task in result.get("changed_tasks", [])
+    )
 
 
 def controller_blockers(config: ConfigManager) -> list[str]:
@@ -187,6 +204,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         self.scan = request.scan.model_dump()
         self.scan["max_controls"] = 200
         self.remediation: dict[str, Any] | None = None
+        self._plan_paths: dict[str, Path] = {}
         self.pending: str | None = None
         self.remediation_attempted = False
         self.failed = False
@@ -546,6 +564,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             if previous["plan"].get("profile_bundle", {}).get("source") == verified:
                 bundle["source"] = verified
         community_fix = None
+        prerequisites = None
         if self.request.action != "assess":
             alias = "selected_asset"
             groups: dict[str, Any] = {}
@@ -590,7 +609,28 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 variables = [
                     str(local_file(v, self.workspace)) for v in params.vars_files
                 ]
-            files["playbook"] = file_digest(playbook)
+            if (
+                self.request.bootstrap_python
+                or self.request.community_fix_id == "rhel9-stig"
+            ):
+                prerequisites = self._stage_prerequisites(directory, playbook, preview)
+                files.update(
+                    {name: file_digest(path) for name, path in self._plan_paths.items()}
+                )
+                if community_fix:
+                    community_fix["wrapper_sha256"] = files["playbook"]
+                elif not self.baseline and (playbook.parent / "collections").exists():
+                    files["project_collections"] = snapshot_profile(
+                        playbook.parent / "collections",
+                        directory / "collections",
+                        self.workspace,
+                        set(),
+                    )
+                playbook = self._plan_paths[
+                    "prerequisites" if prerequisites["only"] else "playbook"
+                ]
+            else:
+                files["playbook"] = file_digest(playbook)
             for variable in variables:
                 files[variable] = file_digest(Path(variable))
             host = ssh_inventory_host(
@@ -613,7 +653,6 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 limit=alias,
                 vars_files=variables,
                 check=self.request.action == "preview",
-                bootstrap_python=self.request.bootstrap_python,
             ).model_dump()
             if community_fix:
                 self.remediation["timeout_seconds"] = 1800
@@ -673,6 +712,70 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 changes="The entire community role runs and may change settings beyond the failed checks. Check mode can also make changes.",
                 coverage="Review the role's OS support and configuration before approval.",
             )
+        if prerequisites:
+            plan = self.record["plan"]
+            plan["prerequisites"] = prerequisites
+            if prerequisites["only"]:
+                plan["changes"] = _PREREQUISITES_ONLY
+            else:
+                plan["changes"] = (
+                    f"Apply installs missing {prerequisites['name']} first. "
+                    + plan["changes"]
+                )
+
+    def _stage_prerequisites(
+        self, directory: Path, source: Path, preview: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        if self.request.bootstrap_python:
+            prep = compliance_python_bootstrap(directory)
+            guard = "kerkov_python_preview is skipped"
+            name = "Python 3"
+        else:
+            prep = directory / "rhel9_stig_prerequisites.yml"
+            shutil.copyfile(bundled_playbook(prep.stem), prep)
+            guard = "kerkov_stig_package_preview is skipped"
+            name = "RHEL 9 STIG packages"
+        # Ansible resolves pinned collections relative to the entry playbook.
+        root = source.parent if self.request.community_fix_id else directory
+        # Stable relative imports keep the plan identical across fresh run directories.
+        entry = (
+            str(source.relative_to(root))
+            if source.is_relative_to(root)
+            else str(source)
+        )
+        if any(token in entry for token in ("{{", "{%", "{#")):
+            raise ValueError("The reviewed playbook path cannot contain a template")
+        wrapper = root / "remediation.yml"
+        if wrapper.exists() or wrapper.is_symlink():
+            raise ValueError("Unexpected file at the remediation wrapper path")
+        wrapper.write_text(
+            json.dumps(
+                [
+                    {"ansible.builtin.import_playbook": os.path.relpath(prep, root)},
+                    {"ansible.builtin.import_playbook": entry, "when": guard},
+                ]
+            ),
+            encoding="utf-8",
+        )
+        self._plan_paths = {
+            "prerequisites": prep,
+            "source_playbook": source,
+            "playbook": wrapper,
+        }
+        only = False
+        if preview:
+            result = preview.get("remediation") or {}
+            only = _prerequisites_only(result)
+            if (
+                result.get("success") is not True
+                or result.get("check") is not True
+                or result.get("playbook_sha256") != file_digest(wrapper)
+                or result.get("prerequisites_only") is not only
+            ):
+                raise ValueError(
+                    "Preview the current prerequisites and playbook again before applying"
+                )
+        return {"name": name, "only": only, "source_playbook": str(source)}
 
     def _prepare_community_role(
         self,
@@ -708,7 +811,11 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 != preview["signature"]
                 or result.get("success") is not True
                 or result.get("check") is not True
-                or result.get("playbook_sha256") != reviewed.get("playbook_sha256")
+                or result.get("playbook_sha256") != preview["plan"]["files"]["playbook"]
+                or reviewed.get("playbook_sha256")
+                != preview["plan"]["files"].get(
+                    "source_playbook", preview["plan"]["files"]["playbook"]
+                )
                 or reviewed.get("id") != self.request.community_fix_id
                 or reviewed.get("source_report_sha256") != assessment["report_sha256"]
             ):
@@ -1124,7 +1231,14 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         for name, digest in plan["files"].items():
             if name == "profile_sha256":
                 continue
-            if name in {"known_hosts_file", "inputs_file"}:
+            if name == "project_collections":
+                root = self.store.root / self.record["id"] / "collections"
+                if snapshot_profile(root, None, self.workspace, set()) != digest:
+                    raise ValueError("The reviewed playbook collections changed")
+                continue
+            if name in self._plan_paths:
+                path = str(self._plan_paths[name])
+            elif name in {"known_hosts_file", "inputs_file"}:
                 path = self.scan[name]
             elif name in {"playbook", "inventory"}:
                 path = self.remediation[name] if self.remediation else ""
@@ -1249,6 +1363,16 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 self.record["detail"] = self._failure_detail = detail
         elif name == "ansible":
             self.record["remediation"] = {**metadata, "success": result.success}
+            prerequisites = self.record["plan"].get("prerequisites")
+            if prerequisites:
+                if (
+                    result.success
+                    and self.request.action == "preview"
+                    and _prerequisites_only(metadata)
+                ):
+                    prerequisites["only"] = True
+                    self.record["plan"]["changes"] = _PREREQUISITES_ONLY
+                self.record["remediation"]["prerequisites_only"] = prerequisites["only"]
             if not result.success:
                 self.failed = True
                 self.record["detail"] = (
@@ -1310,10 +1434,18 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 "previewed",
                 "Preview completed. Review the plan and control outcomes before applying. Check mode may have made changes.",
             )
+            if record["remediation"].get("prerequisites_only"):
+                name = record["plan"]["prerequisites"]["name"]
+                detail = f"Missing {name}. Apply installs prerequisites only. Preview again to review the fixes."
         elif self.request.action == "apply" and record["remediation"] and not after:
             status, detail = (
                 "incomplete",
                 "Remediation ran, but follow-up verification is missing. Reassess before further changes.",
+            )
+        elif after and (record["remediation"] or {}).get("prerequisites_only"):
+            status, detail = (
+                "attention",
+                "Prerequisites are ready. Preview the fixes again before applying them.",
             )
         elif self.request.scan.openscap and openscap_passed:
             status, detail = (

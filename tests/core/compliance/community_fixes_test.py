@@ -1,6 +1,7 @@
 """Community fix imports verify provenance and keep review local."""
 
 import asyncio
+import hashlib
 import io
 import json
 import tarfile
@@ -110,6 +111,15 @@ def test_rhel9_stig_requires_review_of_the_check_mode_update(store):
     }
     with pytest.raises(ValueError, match="metadata changed"):
         verify_community_fix(destination, previous)
+    wrapper = destination / "remediation.yml"
+    wrapper.write_bytes(b"[]")
+    with pytest.raises(ValueError, match="bundle changed"):
+        verify_community_fix(destination, role)
+    role["wrapper_sha256"] = hashlib.sha256(wrapper.read_bytes()).hexdigest()
+    verify_community_fix(destination, role)
+    wrapper.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="wrapper changed"):
+        verify_community_fix(destination, role)
 
 
 def test_only_rhel9_stig_activates_the_existing_ssh_service_at_runtime(store):

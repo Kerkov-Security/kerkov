@@ -1020,15 +1020,16 @@ keys stay in their existing files; normal approvals still govern execution.
   returns to the current preview for a manual decision. An interrupted or
   uncertain apply needs a fresh assessment before another attempt.
 
-**Allow installing missing Python 3 during apply** is unchecked by default.
-When enabled, remediation checks for a compatible interpreter over raw SSH before
-Ansible gathers facts. An approved apply installs missing
-Python 3 on Debian/Ubuntu/Alpine from the target repositories, then continues with the
-selected playbook. Preview reports missing Python without installing it;
-assessment-only actions do not bootstrap. Root or noninteractive sudo is required
-for installation. Existing incompatible interpreters, unsupported systems and
-unavailable repositories stop the workflow with diagnostics. This prerequisite step installs only Python and its required packages, never
-Ansible itself, roles or collections.
+Preview checks Python 3 for built-in and custom Ansible fixes. The RHEL 9
+STIG role also checks its RPMs and service units. Preview leaves missing
+packages uninstalled. Only an approved Apply can install them, using the
+host's configured sources. There is no additional setup question.
+
+If a missing prerequisite prevents the playbook preview, **Apply prerequisites
+& verify** installs only what is needed. Choose **Preview fixes again** to
+review the actual changes before applying them. The host needs root or
+noninteractive sudo access. If a package cannot be resolved, check the
+host's trusted repositories and repeat the preview.
 
 The account baseline applies `root:root` / `0644` to passwd/group and
 `root:shadow` / `0640` to shadow/gshadow. It refuses missing, linked or non-regular

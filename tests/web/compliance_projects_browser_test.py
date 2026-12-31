@@ -166,7 +166,7 @@ def test_catalog_first_use_requires_explicit_preparation_before_assessment(
     expect(page.locator('[data-compliance-action="preview"]')).to_be_disabled()
     expect(page.get_by_role("button", name="Apply fixes", exact=True)).to_be_hidden()
     expect(page.locator("#compliance-local-profile")).to_be_hidden()
-    expect(page.locator('#compliance-form [name="bootstrap_python"]')).to_be_hidden()
+    expect(page.locator('[name="bootstrap_python"]')).to_have_count(0)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert sent(page, "compliance.run") == []
     page.get_by_role("button", name="Scan host", exact=True).click()
