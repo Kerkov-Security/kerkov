@@ -120,9 +120,12 @@ extras, it leaves the installation unchanged.
 
 | Installed with | What the command does |
 |---|---|
+| `uv tool install kerkov` from PyPI | Upgrades to the latest release with `uv tool upgrade`, keeping the recorded extras, added packages and command directory. If you limited the Kerkov version, for example with `==0.3.0`, `<0.4`, a constraints file or an overrides file, it leaves the installation unchanged and explains how to upgrade. |
+| `pipx install kerkov` | Changes nothing. Use `pipx upgrade kerkov`. |
+| `pip install kerkov` | Runs `pip install --upgrade` with the latest PyPI release in the same Python environment. It requests `web` if the web dependencies are present. |
 | One-line installer, or `uv tool install` with a release wheel | Installs the latest release wheel with uv, keeping the recorded extras and command directory. |
 | `uv tool install git+https://…` | Runs `uv tool upgrade kerkov`, which follows that git source instead of releases. |
-| `pip` | Runs `pip install --upgrade` with the latest release wheel in the same Python environment. It requests `web` if the web dependencies are present. For other extras such as `automation`, repeat your pip install with `--upgrade`, the original extras and the new wheel. |
+| `pip` with a release wheel | Runs `pip install --upgrade` with the latest release wheel in the same Python environment. It requests `web` if the web dependencies are present. For other extras such as `automation`, repeat your pip install with `--upgrade`, the original extras and the new wheel. |
 | Source checkout | Changes nothing. Use `git pull`, then `uv sync`. |
 
 For a uv release install with extra packages added through `--with`, repeat your

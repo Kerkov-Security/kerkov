@@ -40,6 +40,7 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile("$PWD/install.ps1", [ref]$null, [ref]$errors) | Out-Null
           if ($errors) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }
       - run: uv build
+      - run: uvx twine@6.2.0 check --strict dist/*
       - run: uv run --no-sync python .github/scripts/package-smoke.py dist/*.whl
       - name: Prepare release artifacts
         run: |
@@ -52,8 +53,29 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  publish:
+  # PyPI goes first: the GitHub release triggers update notices, and those
+  # must not name a version that PyPI cannot install yet.
+  pypi:
     needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/kerkov/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist
+      - name: Keep only the Python packages
+        run: mkdir pypi && cp dist/*.whl dist/*.tar.gz pypi/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: pypi/
+
+  publish:
+    needs: [build, pypi]
     runs-on: ubuntu-latest
     permissions:
       contents: write

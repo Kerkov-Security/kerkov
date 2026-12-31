@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/kerkov-readme-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/kerkov-readme-light.png">
-    <img src="docs/assets/kerkov-readme-light.png" alt="Kerkov" width="480">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kerkov-Security/kerkov/main/docs/assets/kerkov-readme-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kerkov-Security/kerkov/main/docs/assets/kerkov-readme-light.png">
+    <img src="https://raw.githubusercontent.com/Kerkov-Security/kerkov/main/docs/assets/kerkov-readme-light.png" alt="Kerkov" width="480">
   </picture>
 </p>
 
@@ -21,23 +21,23 @@
   <a href="https://github.com/Kerkov-Security/kerkov/actions/workflows/unit-tests.yml"><img src="https://github.com/Kerkov-Security/kerkov/actions/workflows/unit-tests.yml/badge.svg" alt="Unit tests"></a>
   <img src="https://img.shields.io/badge/Python-3.11.5--3.14-3776AB?logo=python&logoColor=white" alt="Python 3.11.5 through 3.14">
   <a href="https://kerkov-security.github.io/kerkov/"><img src="https://img.shields.io/badge/docs-kerkov--security.github.io-0A7E8C" alt="Documentation"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-D22128" alt="Apache License 2.0"></a>
+  <a href="https://github.com/Kerkov-Security/kerkov/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-D22128" alt="Apache License 2.0"></a>
   <img src="https://img.shields.io/badge/status-alpha-F97316" alt="Project status: alpha">
   <a href="https://github.com/Kerkov-Security/kerkov/stargazers"><img src="https://img.shields.io/github/stars/Kerkov-Security/kerkov?style=flat&logo=github" alt="GitHub stars"></a>
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#compliance-assessments">Compliance</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#providers-and-modes">Providers & modes</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#documentation">Documentation</a>
+  <a href="https://github.com/Kerkov-Security/kerkov#quick-start">Quick start</a> ·
+  <a href="https://github.com/Kerkov-Security/kerkov#compliance-assessments">Compliance</a> ·
+  <a href="https://github.com/Kerkov-Security/kerkov#features">Features</a> ·
+  <a href="https://github.com/Kerkov-Security/kerkov#providers-and-modes">Providers & modes</a> ·
+  <a href="https://github.com/Kerkov-Security/kerkov#how-it-works">How it works</a> ·
+  <a href="https://github.com/Kerkov-Security/kerkov#documentation">Documentation</a>
 </p>
 
-| [Red team · Pentesting](docs/assets/kerkov-demo.gif) | [Blue team · Compliance](docs/assets/kerkov-cis-blue.gif) |
+| [Red team · Pentesting](https://github.com/Kerkov-Security/kerkov/blob/main/docs/assets/kerkov-demo.gif) | [Blue team · Compliance](https://github.com/Kerkov-Security/kerkov/blob/main/docs/assets/kerkov-cis-blue.gif) |
 | :---: | :---: |
-| [![The operator selects Red mode and YOLO approvals, scopes one prompt to three local training apps, and opens the evidence for a finding.](docs/assets/kerkov-demo.gif)](docs/assets/kerkov-demo.gif) | [![Six CIS cron permission checks on Debian 12 fail before remediation and pass after the fixes are applied.](docs/assets/kerkov-cis-blue.gif)](docs/assets/kerkov-cis-blue.gif) |
+| [![The operator selects Red mode and YOLO approvals, scopes one prompt to three local training apps, and opens the evidence for a finding.](https://raw.githubusercontent.com/Kerkov-Security/kerkov/main/docs/assets/kerkov-demo.gif)](https://github.com/Kerkov-Security/kerkov/blob/main/docs/assets/kerkov-demo.gif) | [![Six CIS cron permission checks on Debian 12 fail before remediation and pass after the fixes are applied.](https://raw.githubusercontent.com/Kerkov-Security/kerkov/main/docs/assets/kerkov-cis-blue.gif)](https://github.com/Kerkov-Security/kerkov/blob/main/docs/assets/kerkov-cis-blue.gif) |
 | Test three apps in parallel and trace findings to evidence. | Assess a host against CIS controls, review fixes, and verify results. |
 
 > [!IMPORTANT]
@@ -51,7 +51,7 @@ All three share engagement history and approval rules.
 - **[Coordinate specialist agents](https://kerkov-security.github.io/kerkov/guides/agents/).**
   Split a test across agents, follow their output, redirect or stop work, and
   review reports. Route tasks to different models or use one throughout.
-- **[Assess compliance](#compliance-assessments).** Check hosts with Cinc
+- **[Assess compliance](https://github.com/Kerkov-Security/kerkov#compliance-assessments).** Check hosts with Cinc
   Auditor or OpenSCAP, import existing reports, and inspect the evidence for
   each control.
 - **Automate repeatable work.** Save host and playbook settings in an
@@ -72,21 +72,19 @@ All three share engagement history and approval rules.
 
 ## Quick start
 
-You need [uv](https://docs.astral.sh/uv/), Python 3.11.5–3.14, and access to a
-[supported provider](#providers-and-modes). On Intel Macs, install the
+You need [uv](https://docs.astral.sh/uv/) and access to a
+[supported provider](https://github.com/Kerkov-Security/kerkov#providers-and-modes). On Intel Macs, install the
 [native build prerequisites](https://kerkov-security.github.io/kerkov/get-started/install/#intel-macos-build-prerequisites)
 first.
 
 ```bash
-git clone https://github.com/Kerkov-Security/kerkov.git
-cd kerkov
-uv sync --locked
-uv run kerkov --interface cli
+uv tool install --python 3.13 kerkov
+kerkov
 ```
 
-Run `uv run kerkov` without an interface flag to use your saved choice.
-If you haven't saved one, Kerkov asks which interface to use in an interactive
-terminal. The `--interface` flag selects an interface for one run.
+uv downloads Python 3.13 if you don't have it. On first launch, Kerkov asks which
+interface to use and can remember your choice. The `--interface` flag selects one
+for a single run. Upgrade later with `kerkov update`.
 
 Choose a provider and follow setup. API keys use a masked prompt and are saved
 through the OS keyring or a protected local-file fallback. Codex uses browser
@@ -99,28 +97,39 @@ Review this local application for authentication and access-control flaws.
 Do not test anything outside http://127.0.0.1:3000.
 ```
 
+### Run from source
+
+```bash
+git clone https://github.com/Kerkov-Security/kerkov.git
+cd kerkov
+uv sync --locked
+uv run kerkov
+```
+
+The rest of this page uses the installed command names. From a checkout, prefix
+them with `uv run`.
+
 ### Try the full-screen terminal
 
-Run `uv run kerkov --interface tui` in an interactive terminal. The
+Run `kerkov --interface tui` in an interactive terminal. The
 [experimental terminal UI](https://kerkov-security.github.io/kerkov/guides/terminal-ui/)
 is included in the base install. Press `F1` for keyboard shortcuts.
 
 ### Launch the web console
 
-Run these commands from the same checkout.
+Add the `web` extra, then start the console.
 
 ```bash
-uv sync --locked --extra web
-uv run kerkov --interface web
+uv tool install --python 3.13 "kerkov[web]"
+kerkov --interface web
 ```
+
+From a checkout, run `uv sync --locked --extra web` instead.
 
 The console opens at `http://127.0.0.1:8764/`. Use the sidebar to switch
 between **Conversation**, **Compliance**, and the rest of your workspace.
-Install Chromium if you want Kerkov to automate a browser.
-
-```bash
-uv run python -m playwright install chromium
-```
+[Install Chromium](https://kerkov-security.github.io/kerkov/get-started/install/#chromium)
+if you want Kerkov to automate a browser.
 
 > [!WARNING]
 > The console has no user-account authentication and is loopback-only. Do not expose it through a LAN, tunnel, or reverse proxy.
@@ -140,9 +149,6 @@ for supported profiles, scanner requirements, and setup across the web
 console, CLI, and TUI.
 
 ### Continue an engagement
-
-The examples below use installed command names. From a checkout, prefix them with
-`uv run`.
 
 ```bash
 kerkov --continue                # resume the most recent engagement
@@ -188,9 +194,9 @@ The CLI, terminal UI, web console, and delegated agents all use
 for each requested tool, and adds the result or denial to the conversation.
 The next model call can then use that information.
 
-[![Kerkov component map showing the shared conversation engine, provider, approval strategy, tools, output, and memory.](docs/assets/component-map.svg)](docs/assets/component-map.svg)
+[![Kerkov component map showing the shared conversation engine, provider, approval strategy, tools, output, and memory.](https://raw.githubusercontent.com/Kerkov-Security/kerkov/main/docs/assets/component-map.svg)](https://github.com/Kerkov-Security/kerkov/blob/main/docs/assets/component-map.svg)
 
-Explore the [architecture diagrams](docs/concepts/architecture-diagrams.md)
+Explore the [architecture diagrams](https://github.com/Kerkov-Security/kerkov/blob/main/docs/concepts/architecture-diagrams.md)
 to follow a file read, see how agents report back, and trace how Kerkov
 stores results and decides when to ask for approval.
 
@@ -217,4 +223,4 @@ Issues and pull requests are welcome. See the
 [development guide](https://kerkov-security.github.io/kerkov/contributing/development/)
 for setup and contribution details.
 
-Licensed under [Apache 2.0](LICENSE). See [SECURITY.md](SECURITY.md) to report a vulnerability.
+Licensed under [Apache 2.0](https://github.com/Kerkov-Security/kerkov/blob/main/LICENSE). See [SECURITY.md](https://github.com/Kerkov-Security/kerkov/blob/main/SECURITY.md) to report a vulnerability.
