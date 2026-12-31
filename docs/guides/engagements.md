@@ -89,6 +89,12 @@ single model call completed the turn. If the provider reaches its output
 token limit, the reply stays marked as partial when you resume. The reported tokens still
 count toward usage, and the reply is ineligible for feedback.
 
+If an Anthropic or Gemini stream ends before the provider signals completion,
+Kerkov saves any text already shown as a partial reply. It skips all tool calls
+from the interrupted response. If Gemini returns `CONTINUATION` without
+resuming generation, Kerkov treats the reply as a token limit cutoff and
+keeps the reported usage.
+
 New turns carry a local `turn_id` in the saved messages
 and the corresponding model calls and outcomes under `usage/`. Older turns
 without this ID or a completed outcome cannot be rated. The ID, usage,

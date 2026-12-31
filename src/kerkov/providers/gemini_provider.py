@@ -11,7 +11,7 @@ from google.genai import errors, types
 
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.models.reasoning_effort import COMMON_EFFORTS, ReasoningEffort
-from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.base_provider import BaseLLMProvider, IncompleteStreamError
 from kerkov.providers.replay import replay_tool_calls
 from kerkov.providers.workers import ProviderWorkersBusy, run_provider_worker
 from kerkov.tools.schema import transform_schema
@@ -273,7 +273,7 @@ class GeminiProvider(BaseLLMProvider):
         """
         parts: List[Any] = []
         usage: Optional[TokenUsage] = None
-        output_limit_reached = False
+        finish_reason = None
         try:
             if on_delta is not None:
                 stream = await self.client.aio.models.generate_content_stream(
@@ -281,14 +281,24 @@ class GeminiProvider(BaseLLMProvider):
                     contents=gemini_messages,
                     config=generation_config,
                 )
+                blocked = False
                 async for chunk in stream:
                     usage = self._usage_from(chunk) or usage
-                    output_limit_reached |= self._hit_output_limit(chunk)
+                    finish_reason = self._finish_reason(chunk) or finish_reason
+                    feedback = getattr(chunk, "prompt_feedback", None)
+                    block_reason = getattr(feedback, "block_reason", None)
+                    if block_reason and block_reason != "BLOCKED_REASON_UNSPECIFIED":
+                        blocked = True
                     for part in self._parts_of(chunk):
                         parts.append(part)
                         text = getattr(part, "text", "")
                         if text:
                             on_delta(text)
+                # Blocked prompts return feedback instead of a candidate.
+                if not finish_reason and (parts or not blocked):
+                    raise IncompleteStreamError(
+                        "Gemini stream ended before the response completed"
+                    )
             else:
                 response = await self.client.aio.models.generate_content(
                     model=self.model,
@@ -296,7 +306,7 @@ class GeminiProvider(BaseLLMProvider):
                     config=generation_config,
                 )
                 usage = self._usage_from(response)
-                output_limit_reached = self._hit_output_limit(response)
+                finish_reason = self._finish_reason(response)
                 parts = list(self._parts_of(response))
         except asyncio.CancelledError:
             self.logger.info("Gemini request cancelled by user")
@@ -304,14 +314,21 @@ class GeminiProvider(BaseLLMProvider):
         except Exception as e:
             self.logger.error(f"Gemini API call failed: {e}")
             raise
-        return parts, usage, output_limit_reached
+        # Older SDKs lack the CONTINUATION enum. Newer ones clear it when
+        # they automatically resume a generation across requests.
+        cut_off = finish_reason in (types.FinishReason.MAX_TOKENS, "CONTINUATION")
+        return parts, usage, cut_off
 
     @staticmethod
-    def _hit_output_limit(response: Any) -> bool:
+    def _finish_reason(response: Any) -> Optional[types.FinishReason]:
         if not response.candidates:
-            return False
-        reason = getattr(response.candidates[0], "finish_reason", None)
-        return reason is types.FinishReason.MAX_TOKENS
+            return None
+        reason: Optional[types.FinishReason] = getattr(
+            response.candidates[0], "finish_reason", None
+        )
+        if reason == types.FinishReason.FINISH_REASON_UNSPECIFIED:
+            return None
+        return reason
 
     @staticmethod
     def _usage_from(response: Any) -> Optional[TokenUsage]:

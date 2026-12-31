@@ -47,6 +47,7 @@ class _FakeStream:
     async def get_final_message(self):
         return types.SimpleNamespace(
             content=[types.SimpleNamespace(type="text", text="ok")],
+            stop_reason="end_turn",
             usage=types.SimpleNamespace(input_tokens=10, output_tokens=2),
         )
 

@@ -14,6 +14,7 @@ from kerkov.core.approval_scope import ApprovalScope
 from kerkov.core.conversation_engine import extract_raw_blocks
 from kerkov.core.engagement.engagement_store import EngagementStore
 from kerkov.models.basic_models import Message
+from kerkov.providers.base_provider import IncompleteStreamError
 from kerkov.providers.gemini_provider import GeminiProvider
 from kerkov.routing.measurement import summarize_engagement
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
@@ -35,6 +36,73 @@ def test_empty_response_keeps_content_empty():
     ):
         response = asyncio.run(provider.complete([Message(role="user", content="go")]))
     assert response.content == ""
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        [],
+        [types.Part(text="partial")],
+        [types.Part(function_call=types.FunctionCall(name="echo", args={}))],
+    ],
+)
+def test_stream_closed_before_finish_reason_raises(parts: List[types.Part]) -> None:
+    provider = _make_provider()
+    chunk = types.GenerateContentResponse(
+        candidates=[types.Candidate(content=types.Content(parts=parts))]
+    )
+    provider.client.aio.models.generate_content_stream = AsyncMock(
+        return_value=_aiter([chunk])
+    )
+    deltas = []
+    with pytest.raises(IncompleteStreamError):
+        asyncio.run(
+            provider.complete(
+                [Message(role="user", content="go")], on_delta=deltas.append
+            )
+        )
+    assert deltas == [part.text for part in parts if part.text]
+
+
+@pytest.mark.parametrize(
+    "reason", [None, types.BlockedReason.BLOCKED_REASON_UNSPECIFIED]
+)
+def test_prompt_feedback_alone_cannot_complete_a_stream(
+    reason: Optional[types.BlockedReason],
+) -> None:
+    provider = _make_provider()
+    chunk = types.GenerateContentResponse(
+        prompt_feedback=types.GenerateContentResponsePromptFeedback(block_reason=reason)
+    )
+    provider.client.aio.models.generate_content_stream = AsyncMock(
+        return_value=_aiter([chunk])
+    )
+    with pytest.raises(IncompleteStreamError):
+        asyncio.run(
+            provider.complete(
+                [Message(role="user", content="go")], on_delta=lambda _: None
+            )
+        )
+
+
+def test_blocked_prompt_without_candidates_keeps_usage() -> None:
+    provider = _make_provider()
+    chunk = types.GenerateContentResponse(
+        prompt_feedback=types.GenerateContentResponsePromptFeedback(
+            block_reason=types.BlockedReason.SAFETY
+        ),
+        usage_metadata=types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=7, total_token_count=7
+        ),
+    )
+    provider.client.aio.models.generate_content_stream = AsyncMock(
+        return_value=_aiter([chunk])
+    )
+    response = asyncio.run(
+        provider.complete([Message(role="user", content="go")], on_delta=lambda _: None)
+    )
+    assert not response.content and not response.tool_calls
+    assert response.usage.total_tokens == 7
 
 
 class ModelTokenLimitsTest(unittest.IsolatedAsyncioTestCase):
@@ -84,9 +152,10 @@ class CredentialIsolationTest(unittest.IsolatedAsyncioTestCase):
         response = SimpleNamespace(
             candidates=[
                 SimpleNamespace(
+                    finish_reason=types.FinishReason.STOP,
                     content=SimpleNamespace(
                         parts=[SimpleNamespace(text="still live", function_call=None)]
-                    )
+                    ),
                 )
             ],
             usage_metadata=None,
@@ -184,7 +253,13 @@ class ModelCatalogTest(unittest.TestCase):
 
 
 @pytest.mark.parametrize("streaming", [False, True])
-def test_thinking_and_cached_usage_can_be_priced(tmp_path, streaming):
+@pytest.mark.parametrize(
+    ("finish_reason", "cut_off"),
+    [(types.FinishReason.STOP, False), ("CONTINUATION", True)],
+)
+def test_thinking_and_cached_usage_can_be_priced(
+    tmp_path, streaming, finish_reason, cut_off
+):
     metadata = SimpleNamespace(
         prompt_token_count=100,
         candidates_token_count=20,
@@ -194,9 +269,10 @@ def test_thinking_and_cached_usage_can_be_priced(tmp_path, streaming):
     )
     provider = _make_provider()
     candidate = SimpleNamespace(
+        finish_reason=finish_reason,
         content=SimpleNamespace(
             parts=[SimpleNamespace(text="Answer", function_call=None)]
-        )
+        ),
     )
     final = SimpleNamespace(candidates=[candidate], usage_metadata=metadata)
 
@@ -220,6 +296,7 @@ def test_thinking_and_cached_usage_can_be_priced(tmp_path, streaming):
     )
 
     assert response.content == "Answer"
+    assert response.output_limit_reached is cut_off
     assert deltas == (["Answer"] if streaming else [])
     assert response.usage.model_dump() == {
         "prompt_tokens": 100,
@@ -510,7 +587,12 @@ def _signed_call_response() -> Any:
         types.Part(function_call=types.FunctionCall(name="echo", args={"text": "Yo"})),
     ]
     return SimpleNamespace(
-        candidates=[SimpleNamespace(content=SimpleNamespace(parts=parts))],
+        candidates=[
+            SimpleNamespace(
+                content=SimpleNamespace(parts=parts),
+                finish_reason=types.FinishReason.STOP,
+            )
+        ],
         usage_metadata=None,
     )
 
