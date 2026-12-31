@@ -39,6 +39,7 @@ from kerkov.providers.codex.plan_auth import (
     SUBJECT,
     ChatGPTPlanTokenManager,
     PlanSignInError,
+    grant_version,
     load_plan_state,
     oauth_error_code,
     plan_host_id,
@@ -77,6 +78,7 @@ class ChatGPTPlanLoginFlow(OAuthLoginFlow):
         self._registering = self._client_id is None
         self._subject = saved.get(SUBJECT)
         self.first_sign_in = GRANTED not in saved
+        self._grant_version = grant_version(self.state_path)
         self._verifier = _generate_code_verifier()
         self._state = secrets.token_urlsafe(24)
         self._nonce = secrets.token_urlsafe(24)
@@ -169,6 +171,8 @@ class ChatGPTPlanLoginFlow(OAuthLoginFlow):
         if self._registering:
             # Kept even if the rest fails, so a retry does not register again.
             save_registration(self.state_path, client_id)
+        # Signing out from here on is newer than this sign-in and must win.
+        self._grant_version = (client_id, grant_version(self.state_path)[1])
         with httpx.Client(timeout=self._timeout_seconds) as client:
             response = client.post(
                 PLAN_TOKEN_URL,
@@ -223,7 +227,7 @@ class ChatGPTPlanLoginFlow(OAuthLoginFlow):
             and existing.state_path == self.state_path
             else ChatGPTPlanTokenManager(self.state_path, self._timeout_seconds)
         )
-        manager.install_login(updates)
+        manager.install_grant(updates, self._grant_version)
         return manager
 
 

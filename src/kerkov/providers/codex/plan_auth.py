@@ -9,7 +9,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, Mapping, Optional, Set
+from typing import Any, Dict, Iterator, Mapping, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 import httpx
@@ -23,6 +23,7 @@ from kerkov.core.private_files import (
 )
 from kerkov.providers.codex.auth import (
     CodexAuthConfig,
+    CodexSignInError,
     CodexTokenManager,
     _state_lock,
     load_codex_state,
@@ -47,6 +48,7 @@ ACCESS_TOKEN = "CHATGPT_PLAN_ACCESS_TOKEN"
 REFRESH_TOKEN = "CHATGPT_PLAN_REFRESH_TOKEN"
 TOKEN_EXPIRES_AT = "CHATGPT_PLAN_TOKEN_EXPIRES_AT"
 GRANTED = "CHATGPT_PLAN_GRANTED"  # plan use was allowed at least once
+ENDED_ID = "CHATGPT_PLAN_ENDED_ID"  # replaced by every sign-out or refusal
 HOST_ID = "CHATGPT_PLAN_HOST_ID"
 _TOKEN_KEYS = (ACCESS_TOKEN, REFRESH_TOKEN, TOKEN_EXPIRES_AT)
 
@@ -71,7 +73,7 @@ _LOCK_RETRY_SECONDS = 0.05
 _HELD_LOCKS: Set[Path] = set()
 
 
-class PlanSignInError(ValueError):
+class PlanSignInError(CodexSignInError):
     """A plan sign-in that failed; the message is safe to show in the browser."""
 
 
@@ -165,9 +167,19 @@ def save_registration(state_path: Path, client_id: str) -> None:
         update_plan_state(state_path, {CLIENT_ID: client_id})
 
 
+def _ended_grant() -> Dict[str, Optional[str]]:
+    return {**dict.fromkeys(_TOKEN_KEYS), ENDED_ID: uuid.uuid4().hex}
+
+
 def save_declined_grant(state_path: Path, identity: Mapping[str, str]) -> None:
     """Record an account that no longer allows plan use, dropping earlier tokens."""
-    update_plan_state(state_path, {**dict.fromkeys(_TOKEN_KEYS), **identity})
+    update_plan_state(state_path, {**_ended_grant(), **identity})
+
+
+def grant_version(state_path: Path) -> Tuple[Optional[str], Optional[str]]:
+    """Changes when a sign-out, a refusal or a deleted file ends earlier grants."""
+    state = load_plan_state(state_path)
+    return state.get(CLIENT_ID), state.get(ENDED_ID)
 
 
 def plan_is_signed_in(config: ConfigManager) -> bool:
@@ -244,7 +256,20 @@ class ChatGPTPlanTokenManager(CodexTokenManager):
     def install_login(self, updates: Dict[str, str]) -> None:
         with self._refresh_lock:
             update_plan_state(self.state_path, updates)
+            self._was_saved = True
             self._adopt_state(load_plan_state(self.state_path))
+
+    def install_grant(
+        self, updates: Dict[str, str], version: Tuple[Optional[str], Optional[str]]
+    ) -> None:
+        """Save a new sign-in unless earlier grants were ended since `version`."""
+        with _plan_lock(self.state_path):
+            if grant_version(self.state_path) != version:
+                raise PlanSignInError(
+                    "The ChatGPT plan was signed out or plan use was declined while "
+                    "this sign-in was finishing. Sign in again to use the plan."
+                )
+            self.install_login(updates)
 
     def _adopt_state(self, state: Dict[str, str]) -> None:
         self.access_token = state.get(ACCESS_TOKEN)
@@ -254,12 +279,13 @@ class ChatGPTPlanTokenManager(CodexTokenManager):
         self.scope = state.get(SCOPE, "")
 
     def _checked_access_token(self) -> str:
-        if not self.access_token:
+        allowed = PLAN_USE_SCOPE in self.scope.split()
+        if not self.access_token and (allowed or not self.scope):
             raise PlanSignInRequired(
                 "The ChatGPT plan sign-in is missing or has ended. Select the "
                 "ChatGPT plan with /provider to sign in again."
             )
-        if PLAN_USE_SCOPE not in self.scope.split():
+        if not self.access_token or not allowed:
             raise PlanSignInRequired(
                 "This sign-in does not allow Kerkov to use your ChatGPT plan. Sign "
                 "in again and allow plan use, or choose another provider."
@@ -318,6 +344,10 @@ class ChatGPTPlanTokenManager(CodexTokenManager):
                 "OpenAI returned an unusable response while renewing the ChatGPT "
                 "plan sign-in. The sign-in is kept; try again."
             ) from exc
+        if SCOPE in updates and PLAN_USE_SCOPE not in updates[SCOPE].split():
+            save_declined_grant(self.state_path, {SCOPE: updates[SCOPE]})
+            self._adopt_state(load_plan_state(self.state_path))
+            return
         self.install_login(updates)
 
     def _end_session(self, sent: Optional[str]) -> None:
@@ -341,7 +371,7 @@ def sign_out_of_plan(state_path: Path) -> bool:
         confirmed = bool(
             refresh_token and client_id and _revoke(refresh_token, client_id)
         )
-        update_plan_state(state_path, dict.fromkeys((*_TOKEN_KEYS, EMAIL, SCOPE)))
+        update_plan_state(state_path, {**_ended_grant(), EMAIL: None, SCOPE: None})
         return confirmed
 
 

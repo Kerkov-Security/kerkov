@@ -255,6 +255,7 @@ class WebProviders:
                 isinstance(manager, CodexTokenManager)
                 and isinstance(manager, ChatGPTPlanTokenManager) == plan
                 and manager.state_path == path
+                and not manager.signed_out()
             ):
                 return manager
         return None
@@ -379,12 +380,7 @@ class WebProviders:
         if provider_id == "codex":
             if config.codex_sign_in == CodexSignIn.PLAN:
                 return codex_is_signed_in(config, CodexSignIn.PLAN)
-            manager = self._codex_token_manager
-            return bool(
-                config.codex_access_token
-                or config.codex_oauth_refresh_token
-                or (manager and (manager.access_token or manager.refresh_token))
-            )
+            return codex_is_signed_in(config, CodexSignIn.BROWSER)
         spec = provider_credential_spec(provider_id)
         return bool(
             spec is not None
@@ -416,8 +412,8 @@ class WebProviders:
         config = config.model_copy()
         if provider_id == "codex" and config.codex_sign_in != CodexSignIn.PLAN:
             manager = self._codex_token_manager
-            # Reuse live auth after a picker/turn refresh. Only bootstrap from
-            # disk when this session has not acquired a Codex manager yet.
+            # Reuse live auth after a picker/turn refresh. Read the disk when this
+            # session has no manager yet or another session removed the sign-in.
             state = (
                 {
                     "CODEX_ACCESS_TOKEN": manager.access_token,
@@ -429,7 +425,7 @@ class WebProviders:
                         else None
                     ),
                 }
-                if manager is not None
+                if manager is not None and not manager.signed_out()
                 else saved_browser_state(config)
             )
             fields = {
@@ -438,10 +434,9 @@ class WebProviders:
                 "CODEX_ACCOUNT_ID": "codex_account_id",
                 "CODEX_TOKEN_EXPIRES_AT": "codex_token_expires_at",
             }
+            # Startup tokens left in `config` may have been removed since.
             config = config.model_copy(
-                update={
-                    field: state[key] for key, field in fields.items() if state.get(key)
-                }
+                update={field: state.get(key) or None for key, field in fields.items()}
             )
         return config
 

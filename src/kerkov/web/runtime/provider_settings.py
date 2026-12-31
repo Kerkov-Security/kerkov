@@ -147,6 +147,17 @@ def _with_sign_in(config: ConfigManager, sign_in: CodexSignIn) -> ConfigManager:
     return config.model_copy(update={"codex_sign_in": sign_in.value})
 
 
+def _default_selection(
+    provider_id: str, model: str, config: ConfigManager
+) -> dict[str, str]:
+    """The default to show; for Codex, labelled with the sign-in a restart uses."""
+    default = {"provider": provider_id, "model": model}
+    if provider_id == "codex":
+        startup = config.model_copy(update={"codex_sign_in": startup_sign_in()})
+        default["label"] = selection.catalog_label(provider_id, startup)
+    return default
+
+
 def _environment_warning(values: dict[str, str]) -> Optional[str]:
     for name, value in values.items():
         override = os.environ.get(name)
@@ -385,10 +396,11 @@ class WebProviderSettings:
         )
         payload = {
             "providers": rows,
-            "default": {
-                "provider": provider_id if provider_id in PROVIDER_LABELS else "",
-                "model": model if self.providers._valid_model_id(model) else "",
-            },
+            "default": _default_selection(
+                provider_id if provider_id in PROVIDER_LABELS else "",
+                model if self.providers._valid_model_id(model) else "",
+                config,
+            ),
         }
         if warning:
             payload["warning"] = warning
@@ -737,7 +749,7 @@ class WebProviderSettings:
         )
         payload = {
             "request_id": request_id,
-            "default": {"provider": provider_id, "model": model},
+            "default": _default_selection(provider_id, model, self.session.config),
         }
         warning = _environment_warning(values)
         if warning:

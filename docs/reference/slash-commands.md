@@ -201,7 +201,7 @@ The Compliance panel also offers setup, reports and remediation.
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
 | `/auth` | `/credentials` | `/auth [set <target> [--session] \| remove <target>]` | Show, enter, or remove API credentials. `<target>` is a provider, tool, or profile env var; `--session` keeps a secret in memory only. |
-| `/logout` | `/signout` | `/logout [<target>]` | Remove a stored credential through a confirmed picker. Signing out of a ChatGPT plan (`/logout codex plan`) also revokes that sign-in at OpenAI. |
+| `/logout` | `/signout` | `/logout [<target>]` | Remove a stored credential through a confirmed picker. Signing out of a ChatGPT plan (`/logout codex plan`) also revokes that sign-in at OpenAI. Other running sessions stop using a removed Codex sign-in at their next request. |
 
 !!! tip "See it in the CLI"
     `/help` lists all of the above; `/help <command>` prints one command's full

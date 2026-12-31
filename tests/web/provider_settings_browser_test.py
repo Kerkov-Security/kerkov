@@ -43,7 +43,11 @@ PROVIDERS = [
 ]
 
 
-def settings(page: Page, providers: list[dict[str, Any]] | None = None) -> None:
+def settings(
+    page: Page,
+    providers: list[dict[str, Any]] | None = None,
+    default: dict[str, Any] | None = None,
+) -> None:
     request = last_request(page, "provider.settings")
     emit(
         page,
@@ -51,7 +55,7 @@ def settings(page: Page, providers: list[dict[str, Any]] | None = None) -> None:
         {
             "request_id": request["request_id"],
             "providers": PROVIDERS if providers is None else providers,
-            "default": ACTIVE,
+            "default": default or ACTIVE,
         },
     )
 
@@ -807,3 +811,15 @@ def test_selection_names_a_newly_set_up_endpoint_before_switching(
     expect(page.locator("#provider-apply")).to_be_enabled()
     page.locator("#provider-apply").click()
     assert last_request(page, "provider.switch")["model"] == configured_model
+
+
+def test_the_default_keeps_its_own_label(dashboard: Page) -> None:
+    page = dashboard
+    catalog(page)
+    open_picker(page)
+    page.locator("#provider-manage").click()
+    default = {**ACTIVE, "label": "The startup sign-in"}
+    settings(page, default=default)
+    expect(page.locator("#provider-default-summary")).to_have_text(
+        f"Default: The startup sign-in / {ACTIVE['model']}"
+    )

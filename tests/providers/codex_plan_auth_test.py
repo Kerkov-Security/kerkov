@@ -20,6 +20,7 @@ from kerkov.providers.codex.plan_auth import (
     PlanSignInRequired,
     load_plan_state,
     plan_host_id,
+    plan_is_signed_in,
     plan_state_path,
     sign_out_of_plan,
     update_plan_state,
@@ -316,6 +317,49 @@ def test_tokens_without_plan_use_are_never_handed_out(tmp_path, openai):
     assert openai.requests == []
 
 
+@pytest.mark.parametrize(
+    "tokens",
+    [{}, {"access_token": "access-1", "refresh_token": "refresh-1"}],
+    ids=["rotated", "unchanged"],
+)
+def test_a_renewal_that_loses_plan_use_ends_the_sign_in(tmp_path, openai, tokens):
+    config = plan_config(tmp_path)
+    path = save_signed_in(config)
+    renewing, other = _manager(path), _manager(path)
+    assert other.ensure_valid_token() == "access-1"
+    reply = token_response(scope="openid profile email", **tokens)
+    openai.token_replies = [httpx.Response(200, json=reply)]
+
+    with pytest.raises(PlanSignInRequired, match="does not allow"):
+        renewing.ensure_valid_token(force_refresh=True)
+
+    for manager in (other, _manager(path)):
+        with pytest.raises(PlanSignInRequired, match="does not allow"):
+            manager.ensure_valid_token()
+    assert not plan_is_signed_in(config)
+    assert len(openai.forms("/token")) == 1
+
+
+def test_a_renewal_that_omits_the_scope_keeps_the_saved_one(tmp_path, openai):
+    path = save_signed_in(plan_config(tmp_path))
+    reply = token_response()
+    del reply["scope"]
+    openai.token_replies = [httpx.Response(200, json=reply)]
+
+    assert _manager(path).ensure_valid_token(force_refresh=True) == "access-2"
+    assert load_plan_state(path)[plan_auth.SCOPE] == plan_auth.PLAN_SCOPE
+
+
+def test_a_deleted_file_stops_a_live_manager(tmp_path, openai):
+    path = save_signed_in(plan_config(tmp_path))
+    manager = _manager(path)
+    path.unlink()
+
+    with pytest.raises(PlanSignInRequired):
+        manager.ensure_valid_token()
+    assert openai.requests == []
+
+
 def test_a_sign_out_elsewhere_stops_a_live_manager(tmp_path, openai):
     path = save_signed_in(plan_config(tmp_path))
     manager = _manager(path)
@@ -340,7 +384,9 @@ def test_sign_out_revokes_and_keeps_only_the_registration(tmp_path, openai):
         "token_type_hint": "refresh_token",
         "client_id": ISSUED_CLIENT,
     }
-    assert json.loads(path.read_text(encoding="utf-8")) == {
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved.pop(plan_auth.ENDED_ID)
+    assert saved == {
         plan_auth.CLIENT_ID: ISSUED_CLIENT,
         plan_auth.SUBJECT: SUBJECT,
         plan_auth.GRANTED: "1",

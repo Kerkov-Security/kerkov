@@ -11,14 +11,22 @@ import httpx
 import pytest
 
 from kerkov.core.config_manager import load_user_setting, save_user_setting
-from kerkov.providers.codex.auth import CodexTokenManager, persist_codex_state
+from kerkov.providers.codex.auth import (
+    CodexTokenManager,
+    clear_codex_auth_state,
+    persist_codex_state,
+)
 from kerkov.providers.codex.oauth import CodexLoginFlow
 from kerkov.providers.codex.plan_auth import (
     CLIENT_ID,
     PLAN_API_URL,
+    SCOPE,
     ChatGPTPlanTokenManager,
     load_plan_state,
+    plan_is_signed_in,
     plan_state_path,
+    save_declined_grant,
+    sign_out_of_plan,
 )
 from kerkov.providers.codex.plan_provider import ChatGPTPlanProvider
 from kerkov.providers.codex.provider import CodexProvider
@@ -40,8 +48,8 @@ def openai(monkeypatch) -> FakeOpenAI:
     return FakeOpenAI(monkeypatch)
 
 
-async def _sign_in(session, openai, *, callback=None, **claims):
-    """Run a plan sign-in to its last event; returns the authorize URL's query."""
+async def _authorize(session, openai, *, callback=None, **claims):
+    """Finish a plan sign-in's browser part; returns its task and URL query."""
     session.bus.drain_nowait()
     task = asyncio.create_task(
         session.handle_provider_message(
@@ -62,6 +70,12 @@ async def _sign_in(session, openai, *, callback=None, **claims):
     params = {"code": "auth-code", "state": sent["state"], "client_id": ISSUED_CLIENT}
     async with httpx.AsyncClient(trust_env=False) as client:
         await client.get(sent["redirect_uri"], params={**params, **(callback or {})})
+    return task, sent
+
+
+async def _sign_in(session, openai, **claims):
+    """Run a plan sign-in to its last event; returns the authorize URL's query."""
+    task, sent = await _authorize(session, openai, **claims)
     await asyncio.wait_for(task, 5)
     events = session.bus.drain_nowait()
     return sent, events
@@ -329,3 +343,109 @@ async def test_a_sign_in_must_exist_before_it_can_be_used(login_session, openai)
     event = await request(login_session, "configure", provider="codex", sign_in="plan")
     assert event["payload"]["detail"] == "Sign in first to use this sign-in."
     assert login_session.config.codex_sign_in == "browser"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["sign out", "decline"])
+async def test_a_queued_sign_in_cannot_undo_a_sign_out_elsewhere(
+    login_session, openai, ending
+):
+    session = login_session
+    path = save_signed_in(session.config)
+    await session._lock.acquire()
+    try:
+        login, _ = await _authorize(session, openai)
+        assert (await _next(session))["type"] == "provider.login_waiting"
+        if ending == "sign out":
+            openai.revoke_replies = [httpx.Response(200)]
+            assert await asyncio.to_thread(sign_out_of_plan, path)
+        else:
+            save_declined_grant(path, {SCOPE: "openid"})
+        after = load_plan_state(path)
+    finally:
+        session._lock.release()
+    await asyncio.wait_for(login, 5)
+    events = session.bus.drain_nowait()
+
+    assert [event["type"] for event in events] == [
+        "provider.login_committing",
+        "provider.selection_error",
+    ]
+    assert "Sign in again" in events[-1]["payload"]["detail"]
+    assert load_plan_state(path) == after
+    assert not plan_is_signed_in(session.config)
+    assert load_user_setting("CODEX_SIGN_IN") is None
+    assert not session.providers.switching
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["model list", "startup"])
+async def test_a_browser_sign_in_removed_elsewhere_cannot_be_chosen(
+    login_session, openai, source
+):
+    session = login_session
+    _save_browser_sign_in(session)
+    save_signed_in(session.config)
+    if source == "model list":
+        listed = await request(session, "models", provider="codex")
+        assert listed["type"] == "provider.models"
+    else:
+        session.config = session.config.model_copy(
+            update={"codex_access_token": "browser-access"}
+        )
+    await request(session, "configure", provider="codex", sign_in="plan")
+    panel = await request(session, "settings")
+    assert _codex(panel["payload"]["providers"])["signed_in"] == ["browser", "plan"]
+    openai.requests.clear()
+    state_path = Path(session.config.codex_state_path)
+    clear_codex_auth_state(state_path)
+
+    event = await request(session, "configure", provider="codex", sign_in="browser")
+
+    assert event["type"] == "provider.selection_error"
+    assert event["payload"]["detail"] == "Sign in first to use this sign-in."
+    assert session.config.codex_sign_in == "plan"
+    assert load_user_setting("CODEX_SIGN_IN") == "plan"
+    panel = await request(session, "settings")
+    assert _codex(panel["payload"]["providers"])["signed_in"] == ["plan"]
+    assert openai.requests == []
+    assert not state_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_a_browser_sign_in_removed_elsewhere_stops_model_lookups(
+    login_session, openai
+):
+    session = login_session
+    _save_browser_sign_in(session)
+    await request(session, "models", provider="codex")
+    openai.requests.clear()
+    clear_codex_auth_state(Path(session.config.codex_state_path))
+
+    catalog = await request(session, "catalog")
+    assert _codex(catalog["payload"]["providers"])["configured"] is False
+    listed = await request(session, "models", provider="codex")
+    assert "not configured" in listed["payload"]["detail"]
+    assert openai.requests == []
+
+
+@pytest.mark.asyncio
+async def test_the_default_names_the_sign_in_a_restart_uses(
+    login_session, openai, monkeypatch
+):
+    session = login_session
+    _save_browser_sign_in(session)
+    save_signed_in(session.config)
+    monkeypatch.setenv("LLM_PROVIDER", "codex")
+    monkeypatch.setenv("CODEX_SIGN_IN", "browser")
+
+    chosen = await request(session, "configure", provider="codex", sign_in="plan")
+    assert chosen["payload"]["persisted"] is False
+    panel = await request(session, "settings")
+    row = _codex(panel["payload"]["providers"])
+    assert row["label"] == "Codex (ChatGPT plan)"
+    assert panel["payload"]["default"]["label"] == "Codex"
+
+    monkeypatch.delenv("CODEX_SIGN_IN")
+    panel = await request(session, "settings")
+    assert panel["payload"]["default"]["label"] == "Codex (ChatGPT plan)"
