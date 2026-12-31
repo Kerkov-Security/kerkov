@@ -225,12 +225,12 @@ def test_multiple_container_ports_are_selectable_in_conversation(
     assert request["scan"]["port"] == 2233
 
 
-@pytest.mark.parametrize("openscap", [False, True])
-def test_assessment_records_a_new_host_from_conversation(dashboard: Page, openscap):
+@pytest.mark.parametrize("setup", ["recorded", "manual", "openscap"])
+def test_assessment_records_a_new_host_from_conversation(dashboard: Page, setup):
     page = dashboard
     snapshot(page, [])
     page.locator("#compliance-tab").click()
-    if openscap:
+    if setup == "openscap":
         page.locator("#compliance-customize").click()
         page.locator("#compliance-profile-options > summary").click()
         page.locator('[data-compliance-baseline="openscap"]').click()
@@ -259,7 +259,7 @@ def test_assessment_records_a_new_host_from_conversation(dashboard: Page, opensc
             "entries": [new_host],
         },
     )
-    if openscap:
+    if setup == "openscap":
         expect(page.locator("#compliance-view")).to_be_visible()
         expect(page.locator("#compliance-status")).to_contain_text(
             "Inspect the datastream before scanning."
@@ -276,14 +276,45 @@ def test_assessment_records_a_new_host_from_conversation(dashboard: Page, opensc
         {
             **lookup,
             "resource": save["resource"],
-            "candidates": [_create_mock_access()],
+            "candidates": [] if setup == "manual" else [_create_mock_access()],
         },
     )
+    if setup == "manual":
+        discovery = last_request(page, "compliance.run")
+        assert "workflow_request" not in discovery
+        emit(page, "user.message.complete", {"message_id": discovery["message_id"]})
+        emit_socket(
+            page,
+            "inventory.ssh_access",
+            {
+                **last_request(page, "inventory.ssh_access"),
+                "resource": save["resource"],
+                "candidates": [],
+            },
+        )
+        review = card.locator("button.inventory-primary")
+        expect(review).to_have_text("Review SSH settings")
+        review.click()
+        expect(page.get_by_label("SSH user")).to_be_focused()
+        primary = page.locator("#compliance-view .inventory-primary:visible")
+        expect(primary).to_have_id("compliance-complete-settings")
+        connect(page)
+        expect(page.locator("#compliance-status")).to_be_empty()
+        expect(page.locator("#compliance-access-status")).to_contain_text(
+            "Connection details entered"
+        )
+        expect(primary).to_have_text("Done")
+        primary.click()
+        expect(primary).to_have_text("Scan host")
+        assert len(sent(page, "compliance.run")) == 1
+        primary.click()
+        expect(card.first).to_contain_text("SSH details available")
+        expect(review).to_have_count(0)
     run = last_request(page, "compliance.run")["workflow_request"]
     assert run["resource_id"] == 9
     assert run["scan"]["host"] == "192.0.2.40"
     expect(page.locator("#conversation-view")).to_be_visible()
-    expect(card).to_contain_text("192.0.2.40:2222")
+    expect(card.last).to_contain_text("192.0.2.40:2222")
 
 
 def test_assessment_prompts_in_conversation_when_multiple_hosts_exist(dashboard: Page):
@@ -1064,6 +1095,47 @@ def test_scan_host_stops_after_unsuccessful_access_lookup(dashboard: Page, stopp
         "Workflow stopped" if stopped else "No complete SSH access was recovered"
     )
     assert len(sent(page, "compliance.run")) == 1
+
+
+def test_incomplete_ssh_endpoint_focuses_the_missing_file(dashboard: Page):
+    page = dashboard
+    open_compliance(page)
+    partial = _create_mock_access(port=2223, entry_id=42, known_hosts_file="")
+    partial["complete"] = False
+    emit_access(page, [_create_mock_access(), partial])
+    page.get_by_role("button", name="Scan host", exact=True).click()
+    card = page.get_by_role("article", name="Compliance assessment")
+    card.get_by_role("button", name="example.com:2223 · root").click()
+    review = card.locator("button.inventory-primary")
+    expect(review).to_have_text("Review SSH settings")
+    review.click()
+    trust = page.get_by_label("Trusted known_hosts file")
+    expect(trust).to_be_focused()
+    port = page.get_by_label("SSH port")
+    port.fill("70000")
+    trust.fill("/keys/host-2223")
+    expect(page.locator("#compliance-status")).to_contain_text("incomplete SSH")
+    expect(page.locator("#compliance-connection-summary")).to_have_text("Set up access")
+    port.fill("2223")
+    expect(page.locator("#compliance-status")).to_be_empty()
+    assert sent(page, "compliance.run") == []
+
+
+def test_failed_lookup_review_expires_on_host_change(dashboard: Page):
+    page = dashboard
+    entries, _ = open_compliance(page)
+    page.get_by_role("button", name="Scan host", exact=True).click()
+    lookup = last_request(page, "inventory.ssh_access")
+    emit(page, "inventory.error", {**lookup, "detail": "Access unavailable"})
+    card = page.get_by_role("article", name="Compliance assessment")
+    review = card.locator("button.inventory-primary")
+    expect(review).to_have_text("Review SSH settings")
+    other = dict(
+        entries[0], id=9, entry={"kind": "domain", "value": "other.example.com"}
+    )
+    snapshot(page, [other])
+    expect(review).to_have_count(0)
+    assert sent(page, "compliance.run") == []
 
 
 def test_switching_hosts_cancels_a_pending_one_click_assessment(dashboard: Page):

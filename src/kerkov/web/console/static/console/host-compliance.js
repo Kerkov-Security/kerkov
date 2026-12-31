@@ -28,6 +28,7 @@ class HostCompliance {
     this.pendingAssessment = null;
     this.accessDirty = false;
     this.accessSource = null;
+    this.sshReview = null;
     this.records = new Map();
     this.previewCards = new Map();
     this.cardActions = new WeakMap();
@@ -168,6 +169,9 @@ class HostCompliance {
         this.stopAssessmentSetup("");
         this.accessDirty = true;
         this.accessSource = null;
+        this.text("compliance-access-status", this.hasSshAccess()
+          ? "Connection details entered. Authentication is checked when the workflow runs."
+          : "Complete the missing connection details.");
         this.el("compliance-access-choice").hidden = !this.accessCandidates.length;
         this.setState();
       }
@@ -488,8 +492,8 @@ class HostCompliance {
       : this.workflowId && !this.run && !this.projects?.preparation ? "Finding recorded access in this engagement…"
       : blocked ? (this.scapRequest?.type === "compliance.ansible.check" ? "Checking Ansible on the controller…"
         : this.ansibleCheckError || this.ansibleUnavailableMessage())
-      : missingAccess && this.mustChooseEndpoint() ? "Choose an SSH endpoint next to Host."
-      : missingAccess && !this.accessDirty ? `${action} looks up SSH access recorded in this engagement.`
+      : missingAccess && !this.accessDirty && this.mustChooseEndpoint() ? "Choose an SSH endpoint next to Host."
+      : missingAccess && !this.accessDirty && !this.sshReview ? `${action} looks up SSH access recorded in this engagement.`
       : missing.length ? "Review the missing details in Customize."
       : this.baselineId === "auto" ? "Check the Linux release over SSH to get a recommendation before scanning."
       : this.fixes.scanOption?.input.checked ? "If checks fail, preview the whole role. Apply after a successful preview, then verify."
@@ -688,9 +692,10 @@ class HostCompliance {
   }
 
   connectionSummary() {
-    const ready = ["user", "private_key_file", "known_hosts_file"].every(name => this.field(name).value.trim());
+    const ready = this.hasSshAccess();
+    if (ready) this.clearSshReview("SSH details available. Continue in Compliance.");
     const host = this.host()?.entry;
-    const endpoint = host && this.hasSshAccess()
+    const endpoint = host && ready
       ? `${this.field("user").value.trim()}@${this.sshEndpoint({ host: host.value, port: this.field("port").value })}`
       : host?.value;
     this.text("compliance-selection", host
@@ -775,9 +780,9 @@ class HostCompliance {
     }
     const missing = !this.el("compliance-complete-settings").hidden;
     if (advanced) return this.el(missing ? "compliance-complete-settings" : "compliance-customize-done");
-    if (!this.hasSshAccess() && this.mustChooseEndpoint()) return this.el("compliance-access-select");
+    if (!this.hasSshAccess() && !this.accessDirty && this.mustChooseEndpoint()) return this.el("compliance-access-select");
     // Scan can discover recorded access, but cannot repair manual edits or supply a local profile.
-    if (missing && (this.accessDirty || !this.hasProfileSettings())) return this.el("compliance-customize");
+    if (missing && (this.sshReview || this.accessDirty || !this.hasProfileSettings())) return this.el("compliance-customize");
     const preview = this.form.querySelector('[data-compliance-action="preview"]');
     return preview.hidden ? this.form.querySelector('[data-compliance-action="assess"]') : preview;
   }
@@ -866,6 +871,7 @@ class HostCompliance {
   }
 
   resetAccess() {
+    this.clearSshReview();
     clearTimeout(this.accessTimer);
     this.accessRequest = null;
     this.accessRefreshAgain = false;
@@ -890,12 +896,12 @@ class HostCompliance {
     if (!this.inventory.send({ type: "inventory.ssh_access", request_id: request.id,
       context_id: this.inventory.contextId, entry_id: host.id })) {
       this.accessRequest = null;
-      this.stopAssessmentSetup(`Could not read recorded SSH access. Try ${this.assessmentAction()} again.`);
+      this.stopAssessmentSetup("Could not read recorded SSH access. Review the connection details.", true);
       this.text("compliance-access-status", "Recorded access could not be retrieved. Enter details or try Refresh.");
     } else this.accessTimer = window.setTimeout(() => {
       if (this.accessRequest !== request) return;
       this.accessRequest = null;
-      this.stopAssessmentSetup(`The SSH access lookup did not respond. Try ${this.assessmentAction()} again.`);
+      this.stopAssessmentSetup("The SSH access lookup did not respond. Review the connection details.", true);
       this.text("compliance-access-status", "Access lookup did not respond. Enter details or try Refresh.");
       this.setState();
     }, 15000);
@@ -947,14 +953,14 @@ class HostCompliance {
       queueMicrotask(() => { if (this.selectedIdentity === request.identity) this.requestAccess(); });
     }
     if (type === "inventory.error") {
-      this.stopAssessmentSetup(payload.detail || "Recorded SSH access could not be retrieved.");
+      this.stopAssessmentSetup(payload.detail || "Recorded SSH access could not be retrieved.", true);
       this.text("compliance-access-status", payload.detail || "Recorded access could not be retrieved.");
       this.setState();
       return;
     }
     const host = this.host();
     if (!host || payload.entry_id !== host.id || payload.resource?.kind !== host.entry.kind || payload.resource?.value !== host.entry.value) {
-      this.stopAssessmentSetup(`The SSH access lookup no longer matches this host. Try ${this.assessmentAction()} again.`);
+      this.stopAssessmentSetup("The SSH access lookup no longer matches this host. Review the connection details.", true);
       this.setState();
       return;
     }
@@ -977,6 +983,8 @@ class HostCompliance {
     this.el("compliance-access-choice").hidden = !this.accessCandidates.length || (this.accessCandidates.length === 1 && !this.accessDirty && !payload.truncated);
     if (!this.accessDirty && !payload.truncated && this.accessCandidates.length === 1) {
       this.applyAccess(this.accessCandidates[0]);
+    } else if (this.accessDirty && this.hasSshAccess()) {
+      this.text("compliance-access-status", "Your connection details were kept. Authentication is checked when the workflow runs.");
     } else this.text("compliance-access-status", this.accessCandidates.length
       ? (this.accessDirty ? "Recorded access is available. Your connection edits were kept." : "Multiple SSH connections are recorded. Choose the intended endpoint.")
       : "No recorded SSH file references found. Use Find known access to recover details from this engagement, or enter them here.");
@@ -1133,7 +1141,7 @@ class HostCompliance {
   }
 
   setCardPrimary({ article }, ...buttons) {
-    for (const button of article.querySelectorAll("button.inventory-primary")) button.classList.remove("inventory-primary");
+    for (const button of article.querySelectorAll(".inventory-primary")) button.classList.remove("inventory-primary");
     this.cardActions.set(article, buttons.filter(Boolean));
     this.syncCardPrimary(article);
   }
@@ -1314,7 +1322,7 @@ class HostCompliance {
     } else if (card.action === "assess" && this.hasFailedChecks(record)) {
       card.controls.append(this.cardButton(card, "View fix guidance", () => this.reviewFixes(record)));
     }
-    let previewSelection;
+    let previewSelection = [];
     if (card.action === "preview" && record.status === "previewed" && !record.persistence_error) {
       this.previewCards.set(record.id, card);
       const fixes = record.plan?.scap_fixes;
@@ -1358,7 +1366,7 @@ class HostCompliance {
     if (log) card.controls.append(log);
     if (!card.status.querySelector("[data-docker-check]")) {
       // Prefer reviewing warnings before applying a role. Docker recovery manages its own check/restart pair.
-      this.setCardPrimary(card, previewSelection, card.apply && log, ...card.controls.children);
+      this.setCardPrimary(card, ...previewSelection, card.apply && log, ...card.controls.children);
     }
     card.moveToLatest();
   }
@@ -1500,7 +1508,9 @@ class HostCompliance {
     const fixes = record.plan.scap_fixes;
     const picker = this.node("details", "", "");
     const options = this.node("fieldset", "compliance-fix-picker compliance-fix-scroll", "");
-    options.append(this.node("legend", "", "Checks to fix"));
+    options.append(this.node("legend", "", "Select checks to fix"));
+    options.dataset.complianceWrite = "";
+    options.disabled = !this.inventory.canWrite() || !!this.readiness.blockers.length;
     const selected = new Set(record.request.scap_rule_ids || []);
     for (const fix of fixes.available) {
       const label = this.node("label", "", "");
@@ -1516,8 +1526,13 @@ class HostCompliance {
     const preview = this.cardButton(card, "Preview selected fixes", () => {
       const ids = Array.from(options.querySelectorAll("input:checked"), input => input.value);
       if (ids.length) this.previewScapFixes(record, ids, status);
-      else status.textContent = "Select at least one check to preview.";
     }, true);
+    preview.hidden = !selected.size;
+    options.addEventListener("change", () => {
+      preview.hidden = !options.querySelector("input:checked");
+      status.textContent = "";
+      this.syncCardPrimary(card.article);
+    });
     picker.append(this.node("summary", "", "Choose fixes"), options, status, preview);
     picker.addEventListener("toggle", () => {
       if (apply) apply.hidden = picker.open;
@@ -1525,7 +1540,7 @@ class HostCompliance {
     });
     if (!apply) picker.open = true;
     card.summary.append(picker);
-    return preview;
+    return [preview, options];
   }
 
   previewScapFixes(record, selected = null, status = null) {
@@ -1559,6 +1574,9 @@ class HostCompliance {
     const existing = this.previewCards.get(record.id);
     if (existing?.article.isConnected) {
       this.inventory.showView("conversation", false);
+      existing.moveToLatest();
+      const picker = existing.summary.querySelector(".compliance-fix-picker");
+      if (picker && !existing.apply) picker.closest("details").open = true;
       existing.article.focus();
       return;
     }
@@ -1632,11 +1650,44 @@ class HostCompliance {
     this.setState();
   }
 
-  stopAssessmentSetup(detail) {
+  stopAssessmentSetup(detail, reviewSsh = false) {
     if (!this.pendingAssessment) return;
     this.pendingAssessment = null;
+    if (reviewSsh) return this.offerSshReview(detail);
     this.text("compliance-status", detail);
     this.finishAssessmentCard(detail || `Assessment setup changed. Choose ${this.assessmentAction()} again.`);
+  }
+
+  clearSshReview(detail) {
+    const card = this.sshReview;
+    if (!card) return;
+    if (this.el("compliance-status").textContent === card.status.textContent) this.text("compliance-status", "");
+    if (detail) card.status.textContent = detail;
+    card.controls.replaceChildren();
+    this.cardActions.delete(card.article);
+    this.sshReview = null;
+  }
+
+  offerSshReview(detail) {
+    this.clearSshReview();
+    this.text("compliance-status", detail);
+    const card = this.assessmentCard;
+    if (!card) return;
+    this.finishAssessmentCard(detail);
+    this.sshReview = card;
+    const review = this.cardButton(card, "Review SSH settings", () => {
+      if (this.sshReview !== card || !this.host()) return;
+      const missing = COMPLIANCE_SSH_FIELDS.find(name => !this.fieldComplete(name));
+      if (!missing) return;
+      if (this.savedRun) this.openHostSetup();
+      this.inventory.showView("compliance", false);
+      this.openSettings(this.field(missing));
+      this.field(missing).focus();
+    }, true);
+    card.controls.append(review);
+    this.setCardPrimary(card, review);
+    this.updateSettingsStatus();
+    this.updatePrimaryAction();
   }
 
   continueAssessmentSetup() {
@@ -1673,14 +1724,14 @@ class HostCompliance {
           }
           this.selectEndpoint(current);
           if (this.hasSshAccess()) this.scanHost();
-          else this.finishAssessmentCard("This endpoint has incomplete SSH access. Review its settings in Compliance → Customize.");
+          else this.offerSshReview("This endpoint has incomplete SSH access. Review its connection details.");
         },
       })));
     } else if (pending.attemptedLookup) {
-      this.stopAssessmentSetup("No complete SSH access was recovered. Review the missing access in Customize.");
+      this.stopAssessmentSetup("No complete SSH access was recovered. Review the missing access in Customize.", true);
     } else {
       pending.attemptedLookup = true;
-      if (!this.findAccess()) this.stopAssessmentSetup(`Could not look up SSH access. Try ${this.assessmentAction()} again.`);
+      if (!this.findAccess()) this.stopAssessmentSetup("Could not look up SSH access. Review the connection details.", true);
     }
   }
 
@@ -1918,8 +1969,8 @@ class HostCompliance {
     const labels = { assess: "Saved assessment", preview: "Saved preview", apply: "Saved remediation" };
     this.el("compliance-result-source").hidden = !saved;
     this.text("compliance-result-source", saved ? labels[record.request.action] : "");
-    this.el("compliance-review-apply").hidden = record?.status !== "previewed" ||
-      (this.isPciFixSource(record) && !record.request.scap_rule_ids?.length);
+    this.el("compliance-review-apply").hidden = record?.status !== "previewed" || !!record.persistence_error ||
+      (this.isPciFixSource(record) && !record.request.scap_rule_ids?.length && !record.plan?.scap_fixes?.available?.length);
     this.text("compliance-review-apply", saved ? "Open saved preview" : "Open preview");
     this.text("compliance-result-title", title);
     this.text("compliance-result-detail", detail);
@@ -2079,7 +2130,7 @@ class HostCompliance {
       this.workflowId = null;
       if (accessDiscovery) {
         if (payload.stopped || type === "user.message.rejected" || this.workflowError) {
-          this.stopAssessmentSetup(this.completionStatus(type, payload, null));
+          this.stopAssessmentSetup(this.completionStatus(type, payload, null), !payload.stopped);
         }
         this.requestAccess(true);
       }

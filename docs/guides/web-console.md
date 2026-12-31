@@ -716,7 +716,12 @@ Conversation with the assessment. Kerkov uses the sole recorded host when
 available. If there are multiple hosts or SSH endpoints, choose one in
 Conversation. If the engagement has no host, enter its hostname or IP address
 there and Kerkov records it for you. SSH access lookup, scan approvals,
-progress and Stop stay in Conversation. When the assessment ends, choose
+progress and Stop stay in Conversation.
+
+If the lookup fails or an endpoint is missing details, choose **Review SSH
+settings** on the card. Compliance opens **Customize** at the first missing
+field. Complete the connection, choose **Done**, then select **Scan host**.
+Entering the details alone does not start a scan. When the assessment ends, choose
 **View assessment results** to open the saved report in Compliance.
 
 If a scan failed, stopped, or was blocked after the profile was saved, choose
@@ -811,7 +816,8 @@ assessment errors and available publisher guidance in Conversation.
 
 The catalog PCI DSS profiles for RHEL 8, 9, and 10 also offer **Preview fixes**
 directly on a saved assessment with root or sudo access. The first preview
-lists eligible failed checks. Select checks under **Choose fixes**, then choose
+lists eligible failed checks. To return to the list later, choose **Open saved
+preview** in Compliance. Select checks under **Choose fixes** to reveal
 **Preview selected fixes**. Kerkov generates a per-run playbook that keeps the
 publisher's package and service fact-gathering tasks in their original order.
 Conversation shows

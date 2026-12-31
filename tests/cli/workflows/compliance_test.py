@@ -341,6 +341,21 @@ def test_attention_recommends_review_and_a_scan_only_recheck(tmp_path):
     assert "/workflow compliance apply" not in text
 
 
+def test_pci_preview_requires_explicit_checks_before_recommending_apply(tmp_path):
+    cli = _create_mock_cli()
+    record = _save_assessment(tmp_path, status="previewed")
+    record["plan"]["remediation"] = {"check": True}
+    record["request"].update(action="preview", scap_fixes_of="b" * 32)
+    WorkflowStore(tmp_path).save(record)
+    shown = _handle(cli, f"show {record['id']}", tmp_path)
+    assert "Preview selected fixes" in shown
+    assert "/workflow compliance apply" not in shown
+    record["request"]["scap_rule_ids"] = ["rule-1"]
+    WorkflowStore(tmp_path).save(record)
+    shown = _handle(cli, f"show {record['id']}", tmp_path)
+    assert f"/workflow compliance apply {record['id']}" in shown
+
+
 @pytest.mark.parametrize(
     "command", ["/ASSESS", "Can we start a compliance assessment?"]
 )

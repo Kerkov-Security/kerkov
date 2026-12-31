@@ -96,7 +96,7 @@ class AssessmentGuide {
         : c.el("compliance-settings-status").textContent || "Review the profile settings before starting.";
       return;
     }
-    const needsReview = !choose && (!c.hasProfileSettings() || (c.accessDirty && !c.hasSshAccess()));
+    const needsReview = !choose && (!c.hasProfileSettings() || ((c.accessDirty || c.sshReview) && !c.hasSshAccess()));
     card.status.textContent = needsReview ? "Review the missing settings in Compliance before starting."
       : choose ? "Choose a host to assess with this profile."
       : c.baselineId === "auto" ? "Check the host platform to find a matching profile."

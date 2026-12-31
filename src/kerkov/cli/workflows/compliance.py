@@ -411,7 +411,8 @@ def _next_command(label: str, command: str) -> Text:
 def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
     cli.console.print(run_view(record))
     status = record["status"]
-    action = record["request"]["action"]
+    request = record["request"]
+    action = request["action"]
     stopped = status in {"failed", "blocked", "interrupted", "incomplete"}
     if status == "attention":
         cli.console.print(
@@ -429,6 +430,12 @@ def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
         and action == "preview"
         and record["plan"].get("remediation")
     ):
+        if request.get("scap_fixes_of") and not request.get("scap_rule_ids"):
+            cli.console.print(
+                "Open the saved preview in the web console. "
+                "Select individual PCI DSS checks and [bold]Preview selected fixes[/bold]."
+            )
+            return
         label = "Apply only after reviewing the plan and evidence"
         command = f"/workflow compliance apply {run_id}"
     elif stopped and action == "assess":
