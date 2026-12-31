@@ -820,7 +820,9 @@ choose **Preview fixes**. This works for **CIS Level 1 Server** on RHEL 9 and 10
 For **RHEL 9 STIG**, use the [whole-role workflow](#preview-and-apply-community-roles).
 
 The first preview lists eligible failed checks. You can return to it through
-**Open saved preview**. Select checks under **Choose fixes** to reveal
+**Open saved preview**. Under **Choose fixes**, filter by title or rule ID
+and select individual checks. The counter includes selections outside the
+current filter. Clear the filter to review them before choosing
 **Preview selected fixes**. Kerkov generates a per-run playbook that keeps the
 publisher's package and service fact-gathering tasks in their original order.
 Conversation shows

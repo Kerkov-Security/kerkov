@@ -1538,29 +1538,54 @@ class HostCompliance {
   renderScapFixPicker(card, record, apply) {
     const fixes = record.plan.scap_fixes;
     const picker = this.node("details", "", "");
-    const options = this.node("fieldset", "compliance-fix-picker compliance-fix-scroll", "");
+    const options = this.node("fieldset", "compliance-fix-picker", "");
     options.append(this.node("legend", "", "Select checks to fix"));
     options.dataset.complianceWrite = "";
     options.disabled = !this.inventory.canWrite() || !!this.readiness.blockers.length;
+    const search = this.node("input", "", "");
+    search.type = "search";
+    search.placeholder = "Filter by title or rule ID";
+    search.setAttribute("aria-label", "Filter checks to fix");
+    const count = this.node("p", "compliance-caption", "");
+    count.setAttribute("role", "status");
+    const list = this.node("div", "compliance-fix-scroll", "");
+    options.append(search, count, list);
     const selected = new Set(record.request.scap_rule_ids || []);
-    for (const fix of fixes.available) {
+    const rows = fixes.available.map(fix => {
       const label = this.node("label", "", "");
       const input = this.node("input", "", "");
       input.type = "checkbox";
       input.value = fix.id;
       input.checked = selected.has(fix.id);
       label.append(input, this.node("span", "", fix.title));
-      options.append(label);
-    }
+      list.append(label);
+      return { label, input, text: `${fix.title} ${fix.id}`.toLowerCase() };
+    });
     const status = this.node("p", "compliance-caption", "");
     status.setAttribute("role", "status");
     const preview = this.cardButton(card, "Preview selected fixes", () => {
       const ids = Array.from(options.querySelectorAll("input:checked"), input => input.value);
       if (ids.length) this.previewScapFixes(record, ids, status);
     }, true);
-    preview.hidden = !selected.size;
-    options.addEventListener("change", () => {
-      preview.hidden = !options.querySelector("input:checked");
+    const update = () => {
+      const query = search.value.trim().toLowerCase();
+      let matches = 0, checked = 0, hidden = 0;
+      for (const row of rows) {
+        row.label.hidden = !row.text.includes(query);
+        if (!row.label.hidden) matches++;
+        if (row.input.checked) {
+          checked++;
+          if (row.label.hidden) hidden++;
+        }
+      }
+      const shown = matches ? `${matches} of ${rows.length} shown` : "No matching checks";
+      count.textContent = `${shown} · ${checked} selected` + (hidden ? ` (${hidden} outside filter)` : "");
+      preview.hidden = !checked;
+    };
+    update();
+    search.addEventListener("input", update);
+    list.addEventListener("change", () => {
+      update();
       status.textContent = "";
       this.syncCardPrimary(card.article);
     });
