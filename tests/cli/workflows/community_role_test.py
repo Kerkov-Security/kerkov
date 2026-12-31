@@ -50,6 +50,7 @@ def test_stig_preview_uses_the_matching_imported_role_and_original_access(
         assert command in text and "/workflow compliance apply" not in text
         assert "Whole role" in text and "Ansible-Lockdown" in text
         assert "interrupt access" in text and "firewall zone" in text
+        assert "user namespaces" in text and "irqbalance" in text
         request = _assess(cli, command, tmp_path).await_args.args[2]
         importing.assert_not_called()
     assert request.action == "preview"

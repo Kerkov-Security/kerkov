@@ -1548,6 +1548,11 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     if self.request.action == "preview"
                     else " The role deferred a required reboot. Rescan after the planned reboot."
                 )
+                if (
+                    self.request.action == "apply"
+                    and self.request.community_fix_id == "rhel9-stig"
+                ):
+                    notice += " Run systemctl --failed after reboot to check for failures such as irqbalance."
             record["remediation"]["role_warnings"] = {**warnings, "notice": notice}
             detail = f"{detail} {notice}"
         record.update(status=status, stage="finished", detail=detail)

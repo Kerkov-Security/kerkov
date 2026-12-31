@@ -372,6 +372,13 @@ is a prediction. If the role defers a required reboot during apply, the
 immediate verification reflects the host before restart. After the planned
 restart, rescan to verify the active settings.
 
+On RHEL 9, review services that use systemd user namespaces before applying
+the STIG role. RHEL-09-213105 sets `user.max_user_namespaces` to zero.
+On a RHEL 9.9 test VM this prevented `irqbalance.service` from starting
+with `PrivateUsers=yes`. Review `systemctl --failed` before and after
+restart. If a service fails, check its journal and review the conflict with
+the system owner. The benchmark scan alone does not verify service health.
+
 **Apply whole role & verify** requires a matching successful preview. The
 workflow checks the saved evidence, profile, host identity, access settings,
 playbook and collection contents again. It uses the same approval path for
