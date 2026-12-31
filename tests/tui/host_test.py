@@ -1416,14 +1416,19 @@ class SidebarSummaryTest(unittest.TestCase):
 
             host.show_ledger_again()
             before = app.status
-            with patch.object(store, "ledger_revision", cleared_first):
+            with patch.object(
+                store, "ledger_revision", side_effect=cleared_first
+            ) as read:
                 await host.refresh_ledger()
+                read.assert_awaited_once()
             self.assertIsNone(store._conn)
             self.assertEqual(app.status.summary, before.summary)
             # Clearing opens home, which loads the recent engagements.
             await _wait_idle(app, pilot)
 
-        self._run_with_kb(body)
+        # A timer read can claim the single refresh slot after _wait_idle.
+        with patch.object(KerkovTui, "_poll_ledger", return_value=None):
+            self._run_with_kb(body)
 
     def _run_with_kb(
         self, body: Callable[[KerkovTui, TuiHost, Any], Coroutine[Any, Any, None]]
