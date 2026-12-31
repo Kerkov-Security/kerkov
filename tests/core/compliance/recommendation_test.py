@@ -2,7 +2,7 @@
 
 import pytest
 
-from kerkov.core.compliance.recommendation import recommend_profile
+from kerkov.core.compliance.recommendation import NoMatchingProfile, recommend_profile
 
 
 @pytest.mark.parametrize(
@@ -28,7 +28,7 @@ def test_auto_matches_verified_distro_release_and_goal(distro, version, goal, ex
 
 
 def test_auto_requires_a_match_and_never_uses_other_framework_as_fallback():
-    with pytest.raises(ValueError, match="No PCI DSS"):
+    with pytest.raises(NoMatchingProfile, match="No PCI DSS"):
         recommend_profile("KERKOV_OS_RELEASE=Linux\nID=ubuntu\nVERSION_ID=24.04", "pci")
     with pytest.raises(ValueError, match="confirm a Linux host"):
         recommend_profile(

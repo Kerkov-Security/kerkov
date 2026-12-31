@@ -1965,7 +1965,8 @@ class HostCompliance {
     const review = this.cardButton(card, "Review assessment setup", () => {
       this.el("compliance-setup").open = true;
       this.inventory.showView("compliance", false);
-      this.el(this.baselineId === "auto" ? "compliance-auto-goal" : "compliance-profile-search").focus();
+      const target = this.baselineId === "auto" ? this.setupAction() : this.el("compliance-profile-search");
+      target?.focus();
     });
     card.controls.replaceChildren(review);
     this.setCardPrimary(card, review);
@@ -1973,7 +1974,7 @@ class HostCompliance {
   }
 
   finishRecommendation(type, payload) {
-    const { card, scan, result, resourceId, goal } = this.recommendation;
+    const { card, scan, result, resourceId, goal, unmatched } = this.recommendation;
     this.recommendation = null;
     this.workflowId = null;
     this.assessmentCard = null;
@@ -1983,7 +1984,8 @@ class HostCompliance {
     card.status.textContent = detail || (candidate ? `Recommended profile · ${candidate.name}`
       : "No profile recommendation was received. Choose a profile manually or request another recommendation.");
     this.text("compliance-status", card.status.textContent);
-    this.recommendationOutcome = candidate && !detail ? "matched" : "missing";
+    const missing = !payload.stopped && type !== "user.message.rejected" && !candidate && (!detail || unmatched);
+    this.recommendationOutcome = missing ? "missing" : detail ? "failed" : "matched";
     this.updateSettingsStatus();
     this.updatePrimaryAction();
     if (!candidate || detail) return this.offerProfileReview(card);
@@ -2124,7 +2126,10 @@ class HostCompliance {
       output.textContent += `\n${payload.success ? "Finished" : "Failed"}: ${payload.name}\n${payload.error || payload.output || ""}\n`;
       output.textContent = output.textContent.slice(-32000);
     }
-    if (["error", "provider.error"].includes(type)) this.workflowError = payload.detail || null;
+    if (["error", "provider.error"].includes(type)) {
+      this.workflowError = payload.detail || null;
+      if (this.recommendation) this.recommendation.unmatched = payload.code === "no_matching_profile";
+    }
     if (conversation && this.workflowError && ["error", "provider.error"].includes(type)) {
       this.text("compliance-status", this.workflowError);
     }

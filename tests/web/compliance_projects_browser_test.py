@@ -665,7 +665,7 @@ def test_unmatched_recommendation_highlights_goal_and_clears_stale_status(
         {
             "message_id": request["message_id"],
             "event_type": "error",
-            "payload": {"detail": detail},
+            "payload": {"detail": detail, "code": "no_matching_profile"},
         },
     )
     emit(page, "user.message.complete", {"message_id": request["message_id"]})
@@ -685,6 +685,44 @@ def test_unmatched_recommendation_highlights_goal_and_clears_stale_status(
     retry = last_request(page, "compliance.run")["workflow_request"]
     assert retry["goal"] == "stig"
     assert retry["scan"] == request["workflow_request"]["scan"]
+
+
+@pytest.mark.parametrize("outcome", ["ssh_error", "stopped", "rejected"])
+def test_detection_failure_offers_retry_without_redirecting_to_goal(
+    dashboard: Page, outcome: str
+):
+    page = dashboard
+    open_compliance(page)
+    emit_access(page, [_create_mock_access()])
+    _reply(page, "compliance.projects", projects=[])
+    page.get_by_role("button", name="Recommend a profile", exact=True).click()
+    retry = page.get_by_role("button", name="Find matching profile")
+    retry.click()
+    message_id = last_request(page, "compliance.run")["message_id"]
+    if outcome == "ssh_error":
+        emit_socket(
+            page,
+            "compliance.event",
+            {
+                "message_id": message_id,
+                "event_type": "error",
+                "payload": {"detail": "Could not read the host platform over SSH."},
+            },
+        )
+    if outcome == "rejected":
+        emit(
+            page, "user.message.rejected", {"message_id": message_id, "detail": "Busy"}
+        )
+    else:
+        emit(
+            page,
+            "user.message.complete",
+            {"message_id": message_id, "stopped": outcome == "stopped"},
+        )
+    page.get_by_role("button", name="Review assessment setup").click()
+    _expect_setup_action(page, "Find matching profile")
+    expect(retry).to_be_focused()
+    assert len(sent(page, "compliance.run")) == 1
 
 
 def test_recommendation_cannot_scan_after_the_goal_changes(dashboard: Page):

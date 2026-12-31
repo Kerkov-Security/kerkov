@@ -29,6 +29,7 @@ from kerkov.core.cancellable_task import (
 )
 from kerkov.core.commands import Intent, parse
 from kerkov.core.compliance.profile_sources import ProfileSource
+from kerkov.core.compliance.recommendation import NoMatchingProfile
 from kerkov.core.config_manager import ConfigManager, get_config
 from kerkov.core.conversation_engine import ConversationEngine
 from kerkov.core.credentials import get_credential_manager
@@ -782,7 +783,10 @@ class WebKerkovSession:
                 else:
                     logger.exception(f"Web message failed: {exc}")
                     detail = "The request failed. Check the server logs for details."
-                event_bus.emit("error", {"detail": detail})
+                error = {"detail": detail}
+                if isinstance(exc, NoMatchingProfile):
+                    error["code"] = "no_matching_profile"
+                event_bus.emit("error", error)
             finally:
                 if run is not None:
                     try:
