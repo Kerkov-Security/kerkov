@@ -859,6 +859,9 @@ saved scans retain the checks from the revision they assessed.
 
 #### Choose a profile automatically
 
+To enter a new host, choose **+ Add host** and fill in the resource form.
+**Add resource** saves the host and returns to Compliance.
+
 Select **Recommend a profile** and choose an **Assessment goal** if you need a
 specific benchmark such as DISA STIG, CIS Linux, or PCI DSS. The default is
 general Linux hardening. **Find matching profile** uses the selected SSH endpoint and its
@@ -871,8 +874,9 @@ for a recommendation only. Choose **Review recommended profile** to return to
 Compliance, prepare the profile if needed, then choose **Scan host**.
 For an OpenSCAP recommendation,
 choose **Scan with recommended profile**. If the catalog lacks
-a matching profile for the chosen goal, the card explains which platform was
-detected so you can choose a profile manually.
+a matching profile for the chosen goal, choose **Review assessment setup**.
+Change the highlighted **Assessment goal** or select a compatible profile
+manually. Reviewing setup does not run another probe or start a scan.
 
 The recommendation depends on both the RHEL version and the assessment goal.
 

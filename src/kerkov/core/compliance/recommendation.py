@@ -28,6 +28,10 @@ _GOALS = {
 }
 
 
+class NoMatchingProfile(ValueError):
+    """The identified platform has no catalog entry for this goal."""
+
+
 def recommend_profile(output: str, goal: AssessmentGoal) -> dict[str, str]:
     """Use fixed Linux detection output and compatible catalog entries."""
 
@@ -93,7 +97,7 @@ def recommend_profile(output: str, goal: AssessmentGoal) -> dict[str, str]:
     elif not profile_id and goal in {"cis", "hardening"}:
         profile_id = "devsec-cis-linux" if goal == "cis" else "devsec-linux"
     if not profile_id:
-        raise ValueError(
+        raise NoMatchingProfile(
             f"No {_GOALS[goal]} profile in the catalog matches {platform}. Choose a profile manually."
         )
     return {

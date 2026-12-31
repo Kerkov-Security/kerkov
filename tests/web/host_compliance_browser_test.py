@@ -2021,8 +2021,14 @@ def test_adding_a_host_returns_to_compliance(dashboard: Page):
     entries, _ = open_compliance(page)
     page.get_by_role("button", name="+ Add host").click()
     expect(page.locator("#inventory-kind")).to_have_value("ip")
+    expect(page.locator("#inventory-add")).to_be_hidden()
+    expect(page.get_by_role("button", name="Add resource", exact=True)).to_be_visible()
+    page.locator("#inventory-cancel").click()
+    expect(page.locator("#inventory-add")).to_be_visible()
+    page.locator("#compliance-tab").click()
+    page.get_by_role("button", name="+ Add host").click()
     page.locator("#inventory-value").fill("192.0.2.12")
-    page.locator("#inventory-save").click()
+    page.get_by_role("button", name="Add resource", exact=True).click()
     request = last_request(page, "inventory.save")
     emit_socket(
         page,

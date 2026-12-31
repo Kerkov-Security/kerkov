@@ -375,6 +375,7 @@ class InventoryPanel {
 
   renderDetails() {
     const entry = this.entries.get(this.selectedId);
+    this.el("inventory-add").hidden = !!this.editing;
     this.el("inventory-form").hidden = !this.editing;
     this.el("inventory-detail").hidden = !entry || !!this.editing;
     this.el("inventory-selection-empty").hidden = !!entry || !!this.editing;
