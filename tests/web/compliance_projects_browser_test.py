@@ -865,6 +865,9 @@ def test_recommended_scap_fixes_require_individual_selection_to_apply(
         },
     }
     complete(subset, launch["message_id"])
+    history = page.locator("#compliance-history")
+    expect(history).to_contain_text(f"Choose fixes · {auto['id'][:8]}")
+    expect(history).to_contain_text(f"1 selected · {subset['id'][:8]}")
     card = page.get_by_role("article", name="Compliance preview").last
     expect(card).to_contain_text("Selected fixes · 1 failed check")
     expect(card.locator("button.inventory-primary:visible")).to_have_text("Apply fixes")

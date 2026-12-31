@@ -2295,8 +2295,14 @@ class HostCompliance {
     this.el("compliance-history").replaceChildren(...records.map(record => {
       const button = this.node("button", "compliance-history-item", "");
       button.type = "button";
+      let status = record.status;
+      if (status === "previewed" && record.plan?.scap_fixes?.available?.length) {
+        const selected = record.request.scap_rule_ids?.length;
+        status += selected ? ` · ${selected} selected` : " · Choose fixes";
+        status += ` · ${record.id.slice(0, 8)}`;
+      }
       button.append(this.node("strong", "", `${this.sshEndpoint(record.request.scan)} · ${this.profileLabel(record)}`),
-        this.node("span", "", `${record.status} · ${new Date(record.updated_at).toLocaleString()}`));
+        this.node("span", "", `${status} · ${new Date(record.updated_at).toLocaleString()}`));
       button.addEventListener("click", () => this.openSavedRun(record));
       return button;
     }));

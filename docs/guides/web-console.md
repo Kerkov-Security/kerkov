@@ -824,7 +824,10 @@ choose **Preview fixes**. This works for **CIS Level 1 Server** on RHEL 9 and 10
 **DISA STIG** on RHEL 10 and **PCI DSS v4.0.1** on RHEL 8, 9 and 10.
 For **RHEL 9 STIG**, use the [whole-role workflow](#preview-and-apply-community-roles).
 
-The first preview lists eligible failed checks. You can return to it through
+The first preview lists eligible failed checks. **Previous assessments** shows
+**Choose fixes** for that list and the number of selected checks for later
+previews. The short run ID distinguishes previews of the same size.
+You can return to a preview through
 **Open saved preview**. Under **Choose fixes**, filter by title or rule ID
 and select individual checks. The counter includes selections outside the
 current filter. Clear the filter to review them before choosing
