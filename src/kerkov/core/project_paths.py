@@ -31,7 +31,8 @@ def resolve_project_dir(name: str, start_dir: Optional[Path] = None) -> Path:
     ``name`` may also be a relative file path, allowing per-file config fallback.
     """
     relative = Path(name)
-    if relative.is_absolute() or ".." in relative.parts:
+    # Windows does not call `/name` or `D:name` absolute, but joining one escapes.
+    if relative.anchor or ".." in relative.parts:
         raise ValueError("Asset paths must be relative to the Kerkov data directory")
     root = _find_project_root(start_dir or Path(__file__))
     if root is not None and (root / relative).exists():
