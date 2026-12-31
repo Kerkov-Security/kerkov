@@ -197,6 +197,32 @@ async def test_no_turn_starts_without_a_provider_or_after_disconnect(runtime):
 
 
 @pytest.mark.asyncio
+async def test_report_during_disconnect_does_not_start_a_turn(runtime, monkeypatch):
+    communicator, web, provider = await _connect(runtime)
+    cleaning, cleaned = asyncio.Event(), asyncio.Event()
+
+    async def close() -> None:
+        cleaning.set()
+        await cleaned.wait()
+
+    monkeypatch.setattr(web.lab_controls.catalogs, "close", close)
+    monkeypatch.setattr(web.lab_controls.catalogs, "request", lambda content: None)
+    await communicator.send_json_to({"type": "vulnhub.search"})
+    finish = asyncio.Event()
+    agent = _agent(web, finish)
+    disconnect = asyncio.create_task(communicator.disconnect())
+    try:
+        await asyncio.wait_for(cleaning.wait(), 2)
+        finish.set()
+        await asyncio.wait_for(agent.task_handle, 2)
+        await _settled(provider, 0)
+        assert not agent.report_delivered
+    finally:
+        cleaned.set()
+        await disconnect
+
+
+@pytest.mark.asyncio
 async def test_a_turn_that_fails_before_delivery_is_not_retried(runtime, monkeypatch):
     communicator, web, provider = await _connect(runtime)
 

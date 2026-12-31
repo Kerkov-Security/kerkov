@@ -34,6 +34,7 @@ def _consumer(handle_message):
     consumer._message_task = None
     consumer._active_message_id = None
     consumer._message_interrupt = None
+    consumer._disconnecting = False
     consumer._reports_paused = False
     consumer._provider_mutation_task = None
     consumer._engagement_mutation_task = None

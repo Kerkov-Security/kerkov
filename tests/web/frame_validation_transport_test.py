@@ -51,9 +51,18 @@ async def test_binary_frame_emits_error_without_closing():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "event_type", ["bogus.unknown", "compliance.summary", "compliance.summary.cancel"]
+    "event_type",
+    [
+        "bogus.unknown",
+        "compliance.summary",
+        "compliance.summary.cancel",
+        [],
+        {},
+        None,
+        1,
+    ],
 )
-async def test_valid_json_frame_rejects_unsupported_events(event_type: str) -> None:
+async def test_valid_json_frame_rejects_unsupported_events(event_type: object) -> None:
     consumer = _consumer()
     await consumer.receive(text_data=json.dumps({"type": event_type}))
     events = consumer.bus.drain_nowait()
