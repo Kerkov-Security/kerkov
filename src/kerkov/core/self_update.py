@@ -95,12 +95,12 @@ def _index_source(installer: str) -> str:
 def plan_update(version: str | None) -> UpdatePlan | None:
     """Return how to update this installation, or None if Kerkov cannot do it."""
     source = update_source()
-    if source in ("uv-git", "uv-index"):
-        return _uv_tool_plan(None)
+    if source == "uv-git":
+        return _uv_tool_plan(source, None)
     if version is None:
         return None
-    if source == "uv":
-        return _uv_tool_plan(version)
+    if source in ("uv", "uv-index"):
+        return _uv_tool_plan(source, version)
     if source == "pip":
         return _pip_plan(f" @ {wheel_url(version)}")
     if source == "pip-index":
@@ -108,7 +108,7 @@ def plan_update(version: str | None) -> UpdatePlan | None:
     return None
 
 
-def _uv_tool_plan(version: str | None) -> UpdatePlan | None:
+def _uv_tool_plan(source: str, version: str | None) -> UpdatePlan | None:
     environment = Path(sys.prefix)
     try:
         receipt = tomllib.loads(
@@ -117,13 +117,15 @@ def _uv_tool_plan(version: str | None) -> UpdatePlan | None:
         requirements = receipt["requirements"]
         if not isinstance(requirements, list) or not requirements:
             return None
+        if source == "uv-index" and any(
+            _limits_version(requirement)
+            for field in ("requirements", "constraints", "overrides")
+            for requirement in receipt.get(field, [])
+        ):
+            return None
         # Only a wheel reinstall would drop packages added with --with.
         extras: list[str] = []
-        if version is None:
-            # uv reports success even when a version limit blocks the upgrade.
-            if any(_limits_version(requirement) for requirement in requirements):
-                return None
-        else:
+        if source == "uv":
             if len(requirements) != 1 or not isinstance(requirements[0], dict):
                 return None
             extras = requirements[0].get("extras", [])
@@ -144,6 +146,9 @@ def _uv_tool_plan(version: str | None) -> UpdatePlan | None:
         return None
     if version is None:
         action = ["upgrade", "--no-config", "kerkov"]
+    elif source == "uv-index":
+        # Without a target, uv exits 0 even when it upgrades nothing.
+        action = ["upgrade", "--no-config", f"kerkov=={version}"]
     else:
         package = f"kerkov[{','.join(extras)}]" if extras else "kerkov"
         action = [

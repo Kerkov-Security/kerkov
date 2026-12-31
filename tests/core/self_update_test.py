@@ -1,6 +1,12 @@
 """Updates reinstall what the operator had, from the place they had it."""
 
 import json
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -96,7 +102,7 @@ def test_pypi_install_is_upgraded_from_pypi(uv_tool: Path) -> None:
     ):
         plan = self_update.plan_update("1.2.3")
     assert plan is not None
-    assert plan.argv[1:] == ["tool", "upgrade", "--no-config", "kerkov"]
+    assert plan.argv[1:] == ["tool", "upgrade", "--no-config", "kerkov==1.2.3"]
     assert plan.environment["UV_TOOL_DIR"] == str(uv_tool.parent)
 
 
@@ -120,6 +126,91 @@ def test_version_limited_pypi_install_is_not_reported_as_updated(
         return_value=_create_mock_index_distribution("uv"),
     ):
         assert (self_update.plan_update("1.2.3") is not None) is updates
+
+
+@pytest.mark.parametrize("field", ["constraints", "overrides"])
+@pytest.mark.parametrize(("package", "updates"), [("kerkov", False), ("other", True)])
+def test_limits_from_constraint_and_override_files_are_respected(
+    uv_tool: Path, field: str, package: str, updates: bool
+) -> None:
+    _write_receipt(uv_tool, '{ name = "kerkov" }')
+    with (uv_tool / "uv-receipt.toml").open("a", encoding="utf-8") as receipt:
+        receipt.write(f'{field} = [{{ name = "{package}", specifier = "==1.0.0" }}]\n')
+    with patch.object(
+        self_update.metadata,
+        "distribution",
+        return_value=_create_mock_index_distribution("uv"),
+    ):
+        assert (self_update.plan_update("1.2.3") is not None) is updates
+
+
+def _write_wheel(index: Path, version: str) -> None:
+    info = f"kerkov-{version}.dist-info"
+    files = {
+        "kerkov/__init__.py": "",
+        f"{info}/METADATA": (
+            f"Metadata-Version: 2.1\nName: kerkov\nVersion: {version}\n"
+            "Provides-Extra: web\n"
+        ),
+        f"{info}/WHEEL": (
+            "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+        ),
+        f"{info}/entry_points.txt": "[console_scripts]\nkerkov = kerkov:main\n",
+    }
+    files[f"{info}/RECORD"] = "".join(
+        f"{path},,\n" for path in [*files, f"{info}/RECORD"]
+    )
+    with zipfile.ZipFile(index / f"kerkov-{version}-py3-none-any.whl", "w") as wheel:
+        for path, content in files.items():
+            wheel.writestr(path, content)
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="requires uv")
+@pytest.mark.parametrize(
+    ("target", "installed"), [("1.1.0", "1.1.0"), ("1.3.0", "1.0.0")]
+)
+def test_uv_installs_the_announced_release_or_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str, installed: str
+) -> None:
+    index = tmp_path / "index"
+    index.mkdir()
+    tool = tmp_path / "tools" / "kerkov"
+    environment = {
+        **os.environ,
+        "UV_CACHE_DIR": str(tmp_path / "cache"),
+        "UV_OFFLINE": "1",
+        "UV_TOOL_DIR": str(tool.parent),
+        "UV_TOOL_BIN_DIR": str(tmp_path / "bin"),
+    }
+    install = ["uv", "tool", "install", "--no-config", "--no-index"]
+    _write_wheel(index, "1.0.0")
+    subprocess.run(
+        [*install, f"--find-links={index}", "--python", sys.executable, "kerkov[web]"],
+        env=environment,
+        check=True,
+        capture_output=True,
+    )
+    _write_wheel(index, "1.1.0")
+    _write_wheel(index, "1.2.0")
+
+    monkeypatch.setattr(self_update.sys, "prefix", str(tool))
+    monkeypatch.setattr(
+        self_update.metadata,
+        "distribution",
+        lambda _: _create_mock_index_distribution("uv"),
+    )
+    plan = self_update.plan_update(target)
+    assert plan is not None
+    result = subprocess.run(
+        plan.argv, env={**environment, **plan.environment}, capture_output=True
+    )
+
+    assert (result.returncode == 0) is (installed == target), result.stderr
+    assert [path.name for path in tool.rglob("kerkov-*.dist-info")] == [
+        f"kerkov-{installed}.dist-info"
+    ]
+    receipt = tomllib.loads((tool / "uv-receipt.toml").read_text(encoding="utf-8"))
+    assert receipt["tool"]["requirements"] == [{"name": "kerkov", "extras": ["web"]}]
 
 
 @pytest.mark.parametrize("installer", ["pip", "uv"])
