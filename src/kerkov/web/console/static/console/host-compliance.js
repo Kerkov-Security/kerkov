@@ -518,8 +518,8 @@ class HostCompliance {
     if (this.builder.entries.has(id)) this.selectLocalChoice(id);
   }
 
-  scapPreset() {
-    return this.projects?.catalog.find(item => item.openscap && item.id === this.baselineId);
+  scapPreset(id = this.baselineId) {
+    return this.projects?.catalog.find(item => item.openscap && item.id === id);
   }
 
   selectScapPreset(id) { this.selectLocalChoice(id); }
@@ -707,16 +707,19 @@ class HostCompliance {
       (control.after && control.after !== "unassessed" ? control.after : control.before) === "failed");
   }
 
-  isPciFixSource(record) {
+  isScapFixSource(record) {
     const request = record?.request;
-    return !!request?.scap_preset_id && request.scan.openscap?.profile_id === "xccdf_org.ssgproject.content_profile_pci-dss";
+    const preset = request?.scap_preset_id && this.scapPreset(request.scap_preset_id);
+    // Benchmarks for the same release share a datastream and digest.
+    return !!preset && request.scan.profile === preset.filename &&
+      Object.entries(preset.openscap).every(([key, value]) => request.scan.openscap?.[key] === value);
   }
 
   canPreviewFixes(record) {
     const remediation = record?.request.remediation;
     if (!this.hasFailedChecks(record)) return false;
-    if (this.isPciFixSource(record)) {
-      return record.request.scan.user === "root" || !!record.request.scan.sudo;
+    if (record.request.scan.openscap || record.request.scap_preset_id) {
+      return this.isScapFixSource(record) && (record.request.scan.user === "root" || !!record.request.scan.sudo);
     }
     return !!(record.request.baseline_id ||
       (remediation?.profile && remediation.playbook && remediation.limit));
@@ -751,7 +754,7 @@ class HostCompliance {
       (this.el("compliance-setup").open && available);
     resultPreview.disabled = !this.inventory.connected || (canPreview && (!this.inventory.canWrite() || !!this.readiness.blockers.length));
     this.el("compliance-preview-warning").hidden = preview.hidden;
-    const checkMode = canPreview && !this.isPciFixSource(record);
+    const checkMode = canPreview && !this.isScapFixSource(record);
     this.el("compliance-result-preview-warning").hidden = resultPreview.hidden || !checkMode;
     if (checkMode) resultPreview.setAttribute("aria-describedby", "compliance-result-preview-warning");
     else resultPreview.removeAttribute("aria-describedby");
@@ -1304,7 +1307,7 @@ class HostCompliance {
       card.controls.append(this.cardButton(card, "Review source & failed checks", () => this.reviewFixes(record)));
     } else if (card.action === "assess" && this.canPreviewFixes(record)) {
       const preview = this.cardButton(card, "Preview fixes", () => this.previewSavedRun(record, card.status), true);
-      if (!this.isPciFixSource(record)) {
+      if (!this.isScapFixSource(record)) {
         const warning = this.node("p", "compliance-caption", this.el("compliance-result-preview-warning").textContent);
         warning.id = `compliance-chat-preview-warning-${record.id}`;
         card.summary.append(warning);
@@ -1318,8 +1321,12 @@ class HostCompliance {
     if (card.action === "preview" && record.status === "previewed" && !record.persistence_error) {
       this.previewCards.set(record.id, card);
       const fixes = record.plan?.scap_fixes;
+      const invalidScap = (record.request.scan.openscap || record.request.scap_preset_id || fixes) &&
+        (!this.isScapFixSource(record) || !fixes || !record.request.scap_fixes_of);
       let apply = null;
-      if (record.request.community_fix_id && !this.fixes.validRolePreview(record)) {
+      if (invalidScap) {
+        this.setPreviewStatus(card, record, "The saved preview does not match a catalog profile. Scan the host again before choosing fixes.");
+      } else if (record.request.community_fix_id && !this.fixes.validRolePreview(record)) {
         this.setPreviewStatus(card, record, "The saved role or check-mode result could not be verified. Preview the whole role again before applying.");
       } else if (!fixes || record.request.scap_rule_ids?.length) {
         const action = record.request.community_fix_id ? "Apply whole role & verify" : "Apply fixes";
@@ -1330,7 +1337,7 @@ class HostCompliance {
         card.apply = apply;
         card.controls.append(apply);
       }
-      if (fixes?.available.length) previewSelection = this.renderScapFixPicker(card, record, apply);
+      if (!invalidScap && fixes?.available.length) previewSelection = this.renderScapFixPicker(card, record, apply);
     }
     if (card.action === "apply" && record.status === "failed" && !record.persistence_error &&
         record.remediation_attempted === false && !record.remediation && !record.after &&
@@ -1464,7 +1471,7 @@ class HostCompliance {
   renderScapFixSummary(card, record) {
     const fixes = record.plan.scap_fixes;
     const selected = new Set(fixes.selected);
-    const mode = record.request.scap_rule_ids ? "Selected fixes" : "Auto fixes";
+    const mode = record.request.scap_rule_ids ? "Selected fixes" : "Available fixes";
     card.summary.append(this.node("p", "", `${mode} · ${selected.size} failed ${selected.size === 1 ? "check" : "checks"} · ${fixes.task_count} planned ${fixes.task_count === 1 ? "task" : "tasks"}.`));
     if (selected.size) {
       const planned = this.node("details", "", "");
@@ -1550,7 +1557,7 @@ class HostCompliance {
 
   previewSavedRun(record, status = null) {
     if (!this.canPreviewFixes(record)) return;
-    if (this.isPciFixSource(record)) this.previewScapFixes(record, null, status);
+    if (this.isScapFixSource(record)) this.previewScapFixes(record, null, status);
     else if (this.restoreSettings(record)) this.start("preview");
   }
 
@@ -1808,13 +1815,13 @@ class HostCompliance {
       return;
     }
     this.workflowId = id;
-    this.recommendation = { id, card, scan, resourceId, result: null };
+    this.recommendation = { id, card, scan, resourceId, goal, result: null };
     this.text("compliance-status", "Checking the selected host's Linux release…");
     this.updateSettingsStatus();
   }
 
   finishRecommendation(type, payload) {
-    const { card, scan, result, resourceId } = this.recommendation;
+    const { card, scan, result, resourceId, goal } = this.recommendation;
     this.recommendation = null;
     this.workflowId = null;
     this.assessmentCard = null;
@@ -1827,6 +1834,9 @@ class HostCompliance {
     this.updateSettingsStatus();
     if (!candidate || detail) return;
     card.summary.append(this.node("p", "", result.reason));
+    if (candidate.openscap) {
+      card.summary.append(this.node("p", "compliance-caption", "Scan with root or noninteractive sudo to preview individual fixes for failed checks."));
+    }
     const sameEndpoint = () => {
       const current = this.host();
       return current?.id === resourceId && current.entry.value === scan.host &&
@@ -1842,6 +1852,11 @@ class HostCompliance {
     }
     const action = candidate.openscap ? "Scan with recommended profile" : "Review recommended profile";
     const scanButton = this.cardButton(card, action, () => {
+      if (this.el("compliance-auto-goal").value !== goal) {
+        card.status.textContent = "The assessment goal changed. Request a new recommendation for the current goal.";
+        card.controls.replaceChildren();
+        return;
+      }
       if (!sameEndpoint() || this.baselineId !== "auto" || this.assessmentCard) {
         card.status.textContent = "The selected SSH endpoint changed. Request a new recommendation for the current host.";
         card.controls.replaceChildren();
@@ -1918,8 +1933,7 @@ class HostCompliance {
     const labels = { assess: "Saved assessment", preview: "Saved preview", apply: "Saved remediation" };
     this.el("compliance-result-source").hidden = !saved;
     this.text("compliance-result-source", saved ? labels[record.request.action] : "");
-    this.el("compliance-review-apply").hidden = record?.status !== "previewed" ||
-      (this.isPciFixSource(record) && !record.request.scap_rule_ids?.length);
+    this.el("compliance-review-apply").hidden = record?.status !== "previewed";
     this.text("compliance-review-apply", saved ? "Open saved preview" : "Open preview");
     this.text("compliance-result-title", title);
     this.text("compliance-result-detail", detail);

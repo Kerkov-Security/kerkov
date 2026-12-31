@@ -34,8 +34,10 @@ class ComplianceFixLibrary {
 
   matches(item, record) {
     if (!record) return false;
-    return record.request.scap_preset_id === item.profile_id ||
-      (!!item.profile_url && item.profile_url === record.plan?.profile_bundle?.source?.url);
+    if (record.request.scan.openscap || record.request.scap_preset_id) {
+      return record.request.scap_preset_id === item.profile_id && this.host.isScapFixSource(record);
+    }
+    return !!item.profile_url && item.profile_url === record.plan?.profile_bundle?.source?.url;
   }
 
   roleFor(url) {
@@ -455,6 +457,8 @@ class ComplianceFixLibrary {
         : "This profile has no paired playbook. Use the failed checks below to plan changes for this host."));
       if (related?.scope === "Whole role" && !record.request.scan.sudo && record.request.scan.user !== "root") {
         card.summary.append(node("p", "", "To preview this role, assess the host with root access or noninteractive sudo."));
+      } else if (related && record.request.scan.openscap && !record.request.scan.sudo && record.request.scan.user !== "root") {
+        card.summary.append(node("p", "", "To preview individual fixes, scan the host with root access or noninteractive sudo."));
       }
     }
     if (checks.length) {

@@ -5,7 +5,8 @@ import hashlib
 import json
 import shlex
 import sys
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -17,7 +18,7 @@ from kerkov.core.cancellable_task import EventInterrupt, InterruptedByUser
 from kerkov.core.compliance.baselines import builtin_baselines
 from kerkov.core.compliance.custom_profiles import CustomProfile, CustomProfileStore
 from kerkov.core.compliance.recommendation import OS_RELEASE_PROBE
-from kerkov.core.compliance.scap_catalog import ScapPreset
+from kerkov.core.compliance.scap_catalog import ScapPreset, scap_preset
 from kerkov.core.compliance.scap_modules import SCAP_MODULES, ScapModule
 from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore
 from kerkov.core.docker_command import CommandResult
@@ -165,6 +166,7 @@ async def test_scap_plan_requires_only_ansible_and_rejects_changed_content(tmp_p
     snapshot = Path(run.scan["profile"])
     assert snapshot != datastream and snapshot.read_bytes() == raw
     assert run.record["plan"]["engine"] == "openscap"
+    assert not is_community_plan(run)
     assert "compliance_scan" in run.plan_message()
     snapshot.write_bytes(b"changed")
     result = await run.approve(ComplianceScanTool(config=session.config), run.scan)
@@ -371,21 +373,18 @@ async def test_pci_catalog_plan_matches_pin_and_reuses_saved_snapshot(tmp_path):
         await retry.flush()
 
 
-@pytest.mark.asyncio
-async def test_pci_saved_preview_binds_selected_tasks_and_verifies_after_apply(
-    tmp_path, monkeypatch
-):
-    session = _create_mock_session(tmp_path)
+@contextmanager
+def _create_mock_scap_plan(tmp_path, session, monkeypatch, preset_id):
     fixture = Path(__file__).parents[1] / "core/compliance/fixtures"
-    pci_profile = ScapPreset(9, "0" * 64).settings()["profile_id"]
-    source = tmp_path / "ssg-rhel9-ds.xml"
+    preset = scap_preset(preset_id)
+    source = tmp_path / preset.filename
     raw = (
         (fixture / "openscap-datastream.xml")
         .read_bytes()
-        .replace(b"xccdf_example_profile_server", pci_profile.encode())
+        .replace(b"xccdf_example_profile_server", preset.profile_id.encode())
     )
     source.write_bytes(raw)
-    preset = ScapPreset(9, hashlib.sha256(raw).hexdigest())
+    preset = replace(preset, sha256=hashlib.sha256(raw).hexdigest())
     request = _create_mock_request(
         tmp_path, action="assess", baseline_id=None
     ).model_dump()
@@ -399,10 +398,10 @@ async def test_pci_saved_preview_binds_selected_tasks_and_verifies_after_apply(
         SCAP_MODULES, module, ScapModule("1.0.0", "a" * 40, module_sha256)
     )
     cache = Path(session.config.compliance_projects_dir) / "scap/remediation-modules"
-    cache.mkdir(parents=True)
+    cache.mkdir(parents=True, exist_ok=True)
     (cache / f"{module_sha256}.py").write_bytes(module_bytes)
     signed_tasks = b"""
-- name: Pinned PCI fixture
+- name: Pinned SCAP fixture
   hosts: all
   vars: {}
   tasks:
@@ -432,19 +431,21 @@ async def test_pci_saved_preview_binds_selected_tasks_and_verifies_after_apply(
       ansible.builtin.service_facts:
       tags: [always]
 """
-    source_evidence = tmp_path / "artifacts/compliance/source.xml"
-    source_evidence.parent.mkdir(parents=True)
+    source_evidence = session.workspace_path / "artifacts/compliance/source.xml"
+    source_evidence.parent.mkdir(parents=True, exist_ok=True)
     evidence = (
         (fixture / "openscap-arf.xml")
         .read_bytes()
-        .replace(b"xccdf_org.ssgproject.content_profile_standard", pci_profile.encode())
+        .replace(
+            b"xccdf_org.ssgproject.content_profile_standard", preset.profile_id.encode()
+        )
     )
     evidence = evidence.replace(b"<result>pass", b"<result>fail")
     source_evidence.write_bytes(evidence)
     assessment = {
         "engine": "openscap",
         "evidence_status": "scanned",
-        "profile_name": pci_profile,
+        "profile_name": preset.profile_id,
         "profile_sha256": preset.sha256,
         "report_artifact": str(source_evidence),
         "report_sha256": hashlib.sha256(evidence).hexdigest(),
@@ -475,12 +476,34 @@ async def test_pci_saved_preview_binds_selected_tasks_and_verifies_after_apply(
         patch(
             "kerkov.core.workflows.compliance.prepare_scap_playbook",
             new=AsyncMock(return_value=source),
-        ),
+        ) as prepare_playbook,
         patch(
             "kerkov.core.workflows.compliance.read_scap_playbook",
             return_value=signed_tasks,
         ),
     ):
+        yield request, assessment, rule, prepare_playbook
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "preset_id",
+    [
+        "pci-dss-rhel9-ssg-0.1.82",
+        "cis-server-l1-rhel9-ssg-0.1.82",
+        "cis-server-l1-rhel10-ssg-0.1.82",
+        "stig-rhel10-ssg-0.1.82",
+    ],
+)
+async def test_scap_saved_preview_binds_selected_tasks_and_verifies_after_apply(
+    tmp_path, monkeypatch, preset_id
+):
+    session = _create_mock_session(tmp_path)
+    with _create_mock_scap_plan(tmp_path, session, monkeypatch, preset_id) as plan:
+        request, assessment, rule, prepare_playbook = plan
+        source_evidence = Path(assessment["report_artifact"])
+        evidence = source_evidence.read_bytes()
+        module = "community.general.ini_file"
         scan = build_run(session, request, "scan")
         await scan.prepare()
         scan.record.update(status="attention", before=assessment)
@@ -493,14 +516,31 @@ async def test_pci_saved_preview_binds_selected_tasks_and_verifies_after_apply(
             "scap_fixes_of": scan.record["id"],
             "scap_rule_ids": [rule],
         }
+        # A different profile from the same RHEL stream has the same SHA-256.
+        scan.store.save(
+            {
+                **scan.record,
+                "before": {
+                    **assessment,
+                    "profile_name": "xccdf_org.ssgproject.content_profile_other",
+                },
+            }
+        )
+        mismatched = build_run(session, preview_request, "mismatched")
+        with pytest.raises(ValueError, match="host and profile"):
+            await mismatched.prepare()
+        await mismatched.flush()
+        prepare_playbook.assert_not_awaited()
+        scan.store.save(scan.record)
         preview = build_run(session, preview_request, "preview")
         await preview.prepare()
+        assert prepare_playbook.await_args.args[1] == preview.scap_preset
         await preview.finish(EventInterrupt())
         assert preview.record["status"] == "previewed"
         assert preview.assessment_count == 0 and preview.record["remediation"] is None
         assert preview.record["plan"]["scap_fixes"]["selected"] == [rule]
         assert preview.record["plan"]["scap_fixes"]["modules"] == {
-            module: {"version": "1.0.0", "sha256": module_sha256}
+            module: {"version": "1.0.0", "sha256": SCAP_MODULES[module].sha256}
         }
         playbook = Path(preview.remediation["playbook"]).read_text()
         assert "hosts: selected_asset" in playbook
@@ -519,7 +559,7 @@ async def test_pci_saved_preview_binds_selected_tasks_and_verifies_after_apply(
             "action": "apply",
             "preview_id": preview.record["id"],
         }
-        with pytest.raises(ValueError, match="Select individual PCI DSS checks"):
+        with pytest.raises(ValueError, match="Select individual OpenSCAP checks"):
             build_run(session, {**apply_request, "scap_rule_ids": None}, "different")
         apply = build_run(session, apply_request, "apply")
         await apply.prepare()
@@ -589,6 +629,137 @@ async def test_pci_saved_preview_binds_selected_tasks_and_verifies_after_apply(
         assert "findings" in denied.user_message
         await stale.finish(EventInterrupt())
         assert stale.record["status"] == "blocked"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "preset_id,outcome",
+    [
+        ("pci-dss-rhel8-ssg-0.1.82", "verified"),
+        ("pci-dss-rhel9-ssg-0.1.82", "denied"),
+        ("pci-dss-rhel10-ssg-0.1.82", "failed_apply"),
+        ("cis-server-l1-rhel9-ssg-0.1.82", "passed"),
+        ("cis-server-l1-rhel10-ssg-0.1.82", "inconclusive"),
+        ("stig-rhel10-ssg-0.1.82", "verified"),
+    ],
+)
+async def test_catalog_scap_uses_only_approved_tools_in_web_session(
+    tmp_path, monkeypatch, preset_id, outcome
+):
+    from kerkov.core.knowledge_base.models import LedgerSection
+    from kerkov.tools.ansible_tool import AnsibleTool
+    from kerkov.web.runtime.session import WebKerkovSession
+    from tests.web.web_runtime_test import _config, _FakeProvider
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    bus = WebEventBus()
+    provider = _FakeProvider([])
+    config = _config(tmp_path, execution_enabled=True).model_copy(
+        update={"compliance_projects_dir": str(tmp_path / "cache")}
+    )
+    session = WebKerkovSession(bus, config=config, provider=provider)
+    with patch("kerkov.web.runtime.session.start_update_check"):
+        await session.initialize()
+    session.engagement_workspace()
+    provider.complete = AsyncMock(
+        side_effect=AssertionError("Unexpected provider request")
+    )
+    approvals = []
+
+    async def approve(tool, params):
+        approvals.append(tool.name)
+        return ToolApprovalResult(
+            approved=not (outcome == "denied" and tool.name == "ansible")
+        )
+
+    async def submit(request):
+        await session.handle_user_message(
+            "Run selected compliance plan",
+            workflow_id="scap-" + request["action"],
+            workflow_request=request,
+        )
+        updates = [
+            event["payload"]["run"]
+            for event in bus.drain_nowait()
+            if event["type"] == "compliance.updated"
+        ]
+        return WorkflowStore(session.workspace_path).load(updates[-1]["id"])
+
+    async def scan(tool, params):
+        run = session.compliance_run
+        assert params.openscap.profile_id == assessment["profile_name"]
+        data = dict(assessment)
+        if run.request.action == "apply" and (
+            run.remediation_attempted or outcome in {"passed", "inconclusive"}
+        ):
+            skipped = outcome == "inconclusive"
+            data.update(
+                counts={
+                    **assessment["counts"],
+                    "failed": 0,
+                    "skipped": int(skipped),
+                    "passed": int(not skipped),
+                },
+                xccdf_counts={"notchecked" if skipped else "pass": 1},
+                has_inconclusive_results=skipped,
+            )
+        return ToolResult(
+            success=True, output=json.dumps(data), metadata={"status": "completed"}
+        )
+
+    apply = AsyncMock(
+        return_value=ToolResult(success=outcome != "failed_apply", output="")
+    )
+    try:
+        asset = await session.findings_ledger.add(
+            LedgerSection.ASSETS,
+            {"kind": "ip", "value": "192.0.2.1"},
+            engagement_id=session.engagement_store.engagement_id,
+        )
+        session.approval_strategy.approve = approve
+        with (
+            _create_mock_scap_plan(tmp_path, session, monkeypatch, preset_id) as plan,
+            patch.object(ComplianceScanTool, "run", scan),
+            patch.object(AnsibleTool, "run", apply),
+        ):
+            request, assessment, rule, _ = plan
+            request["resource_id"] = asset
+            assessed = await submit(request)
+            assert assessed["status"] == "attention", assessed["detail"]
+            fixes = {
+                **request,
+                "action": "preview",
+                "scap_fixes_of": assessed["id"],
+                "scap_rule_ids": [rule],
+            }
+            preview = await submit(fixes)
+            assert preview["status"] == "previewed", preview["detail"]
+            assert approvals == ["compliance_scan"]
+            result = await submit(
+                {**fixes, "action": "apply", "preview_id": preview["id"]}
+            )
+        assert approvals[:2] == ["compliance_scan", "compliance_scan"]
+        if outcome in {"passed", "inconclusive", "denied"}:
+            assert (
+                result["status"]
+                == {
+                    "passed": "passed",
+                    "inconclusive": "attention",
+                    "denied": "blocked",
+                }[outcome]
+            )
+            assert approvals[2:] == (["ansible"] if outcome == "denied" else [])
+            apply.assert_not_awaited()
+        else:
+            assert result["status"] == (
+                "failed" if outcome == "failed_apply" else "verified"
+            ), result["detail"]
+            assert approvals[2:] == ["ansible", "compliance_scan"]
+            apply.assert_awaited_once()
+            assert result["after"]["counts"]["passed"] == 1
+    finally:
+        await session.aclose()
+        provider.complete.assert_not_awaited()
 
 
 @pytest.mark.asyncio

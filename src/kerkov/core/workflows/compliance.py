@@ -110,7 +110,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             or request.bootstrap_python
         ):
             raise ValueError(
-                "A SCAP datastream supports assessment only without a saved PCI DSS fix plan"
+                "A SCAP datastream supports assessment only without a saved catalog fix plan"
             )
         if request.custom_profile and (
             request.action != "assess"
@@ -142,7 +142,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             or (request.scan.user != "root" and not request.scan.sudo)
         ):
             raise ValueError(
-                "PCI DSS fixes require a saved catalog assessment and root or sudo access"
+                "OpenSCAP fixes require a saved catalog assessment and root or sudo access"
             )
         if (
             request.scap_fixes_of
@@ -150,10 +150,10 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             and not request.scap_rule_ids
         ):
             raise ValueError(
-                "Select individual PCI DSS checks and preview them before applying fixes"
+                "Select individual OpenSCAP checks and preview them before applying fixes"
             )
         if request.scap_rule_ids is not None and not request.scap_fixes_of:
-            raise ValueError("Choose PCI DSS rules from a saved catalog assessment")
+            raise ValueError("Choose OpenSCAP rules from a saved catalog assessment")
         if (
             request.community_fix_id is not None
             or request.community_fixes_of is not None
@@ -308,10 +308,13 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 self.baseline = plan["baseline"]
             if self.request.scap_fixes_of and previous["status"] != "attention":
                 raise ValueError(
-                    "Choose a completed PCI DSS assessment with failed checks"
+                    "Choose a completed OpenSCAP assessment with failed checks"
                 )
+            saved = previous.get("after") or previous.get("before")
+            if self.scap_preset and (self.request.scap_fixes_of or saved):
+                self._check_scap_evidence(saved or {})
             if self.request.assessment_of or self.saved_evidence_preview:
-                self.record["before"] = previous.get("after") or previous.get("before")
+                self.record["before"] = saved
         scap_source = None
         if self.scap_preset and previous is None:
             if not ansible_binary():
@@ -336,7 +339,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             assert self.scap_preset is not None
             prepare_fixes = prepare_scap_playbook(
                 Path(self.context.config.compliance_projects_dir),
-                self.scap_preset.major,
+                self.scap_preset,
             )
             scap_playbook = (
                 await run_cancellable(prepare_fixes, interrupt.interrupt_requested)
@@ -444,7 +447,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         self.record.update(
             stage="preview" if self.saved_evidence_preview else "assessment",
             detail=(
-                "Prepared the plan from saved PCI DSS evidence."
+                "Prepared the plan from saved OpenSCAP evidence."
                 if self.saved_evidence_preview
                 else "Ready for approved assessment. Target authentication, privileges and applicability remain unverified."
             ),
@@ -791,7 +794,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         files["profile_sha256"] = settings.sha256
         self.record["plan"] = {
             "fingerprint": hashlib.sha256(
-                json.dumps(files, sort_keys=True).encode()
+                json.dumps([files, settings.profile_id], sort_keys=True).encode()
             ).hexdigest(),
             "files": files,
             "engine": "openscap",
@@ -803,6 +806,20 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         if self.scap_preset:
             self.record["plan"]["scap_source"] = self.scap_preset.source()
 
+    def _check_scap_evidence(self, assessment: dict[str, Any]) -> None:
+        assert self.scap_preset is not None
+        # Several benchmarks share the same datastream and therefore its digest.
+        if (
+            assessment.get("profile_sha256") != self.scap_preset.sha256
+            or assessment.get("profile_name") != self.scap_preset.profile_id
+            or assessment.get("target")
+            != {name: self.scan[name] for name in ("host", "user", "port")}
+            or assessment.get("sudo") != self.request.scan.sudo
+        ):
+            raise ValueError(
+                "The saved OpenSCAP evidence does not match this host and profile"
+            )
+
     def _prepare_scap_remediation(
         self,
         directory: Path,
@@ -813,22 +830,13 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         assert self.scap_preset is not None
         scan = self.request.scan
         before = source.get("after") or source.get("before") or {}
-        if (
-            before.get("profile_sha256") != self.scap_preset.sha256
-            or before.get("target")
-            != {name: self.scan[name] for name in ("host", "user", "port")}
-            or before.get("sudo") != scan.sudo
-        ):
-            raise ValueError(
-                "The saved PCI DSS evidence does not match this host and profile"
-            )
         playbook = directory / "remediate.yml"
         uses_sudo = scan.sudo and scan.user != "root"
         fixes = plan_scap_fixes(
             workspace=self.workspace,
             evidence=self._evidence,
             assessment=before,
-            pinned_playbook=read_scap_playbook(pinned_playbook, self.scap_preset.major),
+            pinned_playbook=read_scap_playbook(pinned_playbook, self.scap_preset),
             destination=playbook,
             selected=self.request.scap_rule_ids,
             ssh_user=scan.user,
@@ -858,14 +866,18 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 timeout_seconds=1800,
             ).model_dump()
         elif self.request.action == "apply":
-            raise ValueError("No reviewed PCI DSS fixes are available to apply")
-        fingerprint_parts: list[Any] = [files, fixes["source_sha256"]]
+            raise ValueError("No reviewed OpenSCAP fixes are available to apply")
+        fingerprint_parts: list[Any] = [
+            files,
+            self.scap_preset.profile_id,
+            fixes["source_sha256"],
+        ]
         if fixes["modules"]:
             fingerprint_parts.append(fixes["modules"])
         self.record["plan"].update(
             scap_fixes=fixes,
             remediation=self.remediation,
-            changes="Pinned PCI DSS tasks for the selected failed checks.",
+            changes=f"Pinned {self.scap_preset.name} tasks for the selected failed checks.",
             fingerprint=hashlib.sha256(
                 json.dumps(fingerprint_parts, sort_keys=True).encode()
             ).hexdigest(),
@@ -1015,7 +1027,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
 
     def _check_call(self, tool: BaseTool, params: dict) -> str | None:
         if self.saved_evidence_preview:
-            return "This PCI DSS preview uses saved evidence without executing tools"
+            return "This OpenSCAP preview uses saved evidence without executing tools"
         if tool.name in {"ledger", "recall"}:
             return None
         if tool.name == "read":
@@ -1142,6 +1154,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 plan["files"]["profile_sha256"],
             )
         if self.request.scap_fixes_of and scan_profile is None:
+            self._check_scap_evidence(self.record["before"])
             fixes = plan["scap_fixes"]
             verify_scap_modules(self.store.root / self.record["id"], fixes["modules"])
             selected = set(fixes["selected"])
@@ -1149,7 +1162,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 self._evidence, self.workspace, self.record["before"]
             )
             if not selected or not selected <= current:
-                raise ValueError("The selected PCI DSS findings have changed")
+                raise ValueError("The selected OpenSCAP findings have changed")
 
     def result(self, name: str, result: ToolResult) -> None:
         if self.pending != name:
@@ -1298,7 +1311,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         elif self.saved_evidence_preview and "scap_fixes" in record["plan"]:
             status, detail = (
                 "previewed",
-                "PCI DSS fix plan ready. Review the selected changes before applying.",
+                "OpenSCAP fix plan ready. Review the selected changes before applying.",
             )
         elif not self.assessment_count:
             status, detail = (
@@ -1331,15 +1344,16 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 "All selected baseline checks passed. This is not overall certification.",
             )
         elif (
-            self.request.community_fix_id
+            (self.request.community_fix_id or self.request.scap_fixes_of)
             and before
             and before["counts"]["failed"] == 0
             and not self.remediation_attempted
         ):
+            source = "role" if self.request.community_fix_id else "playbook"
             status, detail = (
                 "attention",
                 "The latest assessment found no failed checks, but some results "
-                "are inconclusive. The role did not run. Review the assessment evidence.",
+                f"are inconclusive. The {source} did not run. Review the assessment evidence.",
             )
         elif self.request.action == "assess" or after:
             status, detail = (

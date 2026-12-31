@@ -807,11 +807,15 @@ the task list for examples and open the result for complete evidence.
 For profiles without a paired role, **View fix guidance** shows failed checks,
 assessment errors and available publisher guidance in Conversation.
 
-#### Select PCI DSS fixes
+#### Select OpenSCAP fixes
 
-The catalog PCI DSS profiles for RHEL 8, 9, and 10 also offer **Preview fixes**
-directly on a saved assessment with root or sudo access. The first preview
-lists eligible failed checks. Select checks under **Choose fixes**, then choose
+Run a catalog assessment as root or with noninteractive sudo. If checks fail,
+choose **Preview fixes**. This works for **CIS Level 1 Server** on RHEL 9 and 10,
+**DISA STIG** on RHEL 10 and **PCI DSS v4.0.1** on RHEL 8, 9 and 10.
+For **RHEL 9 STIG**, use the [whole-role workflow](#preview-and-apply-community-roles).
+
+The first preview lists eligible failed checks. You can return to it through
+**Open saved preview**. Select checks under **Choose fixes**, then choose
 **Preview selected fixes**. Kerkov generates a per-run playbook that keeps the
 publisher's package and service fact-gathering tasks in their original order.
 Conversation shows
@@ -855,13 +859,20 @@ choose **Scan with recommended profile**. If the catalog lacks
 a matching profile for the chosen goal, the card explains which platform was
 detected so you can choose a profile manually.
 
-For **PCI DSS v4.0.1**, choose the matching **RHEL 8**, **RHEL 9**, or **RHEL
-10** community profile, then select **Scan host**. The controller downloads and
-verifies the pinned SCAP Security Guide release on first use (about 175 MB). It
-reuses the verified datastreams for subsequent scans. The approved assessment
-checks the target's RHEL major release and uses its installed OpenSCAP scanner.
-The report records host configuration evidence for your PCI DSS assessment.
-See [PCI DSS community profiles](../reference/tools/compliance.md#pci-dss-community-profiles).
+The recommendation depends on both the RHEL version and the assessment goal.
+
+| Assessment goal | RHEL 9 | RHEL 10 |
+|---|---|---|
+| CIS Linux | CIS Level 1 Server | CIS Level 1 Server |
+| DISA STIG | RHEL 9 STIG with the Ansible-Lockdown role | DISA STIG with individually selectable fixes |
+| PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS v4.0.1 |
+
+You can also search for a benchmark and release, such as **CIS RHEL 10**, and
+select **Scan host**. For [catalog OpenSCAP profiles](../reference/tools/compliance.md#rhel-openscap-community-profiles),
+the controller downloads and verifies the pinned SCAP Security Guide release on
+first use (about 175 MB). The approved scan checks the target's RHEL major
+release and uses its installed OpenSCAP scanner. Use
+[individual fix selection](#select-openscap-fixes) to review the changes.
 
 For a reviewed SCAP benchmark, select **SCAP datastream**, enter its local path,
 and choose **Inspect datastream**. The controller computes the SHA-256, lists
@@ -1051,12 +1062,14 @@ Selecting a saved preview restores its original profile source path. The reviewe
 snapshot remains evidence; substituting that snapshot path would change the plan
 signature and prevent applying the preview.
 
-Workflows use the current approval mode. The console runs prepared, verified
-community profiles and their pinned roles directly from your selections. These
-steps show tool activity and results in Conversation without sending the plan
-or results to a model. If an apply reports an error after starting, the console
-still requests verification once because the host may have changed. Stop or a
-denied approval prevents the next operation.
+Workflows use the current approval mode. The console runs OpenSCAP catalog
+assessments and selected fixes, verified community profiles and their pinned
+roles directly from your selections. Conversation shows tool activity and
+results without waiting for a model response. OpenSCAP previews use saved
+evidence and run no tools. Apply starts with a fresh assessment and checks
+that the selected rules still fail before running Ansible. If an apply reports
+an error after starting, the console still requests verification once because
+the host may have changed. Stop or a denied approval prevents the next operation.
 
 For model-driven workflows, assistant replies are visible during the run.
 Their internal prompts and replies are saved as context for the model and are

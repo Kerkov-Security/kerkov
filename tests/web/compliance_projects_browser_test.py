@@ -7,12 +7,15 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
+from kerkov.core.compliance.recommendation import recommend_profile
+from kerkov.core.compliance.scap_catalog import scap_preset
 from tests.web.host_compliance_browser_test import (
     _create_mock_access,
     connect,
     emit,
     emit_access,
     open_compliance,
+    saved_preview,
     show_failed_assessment,
 )
 from tests.web.resource_profile_browser_test import emit as emit_socket
@@ -220,18 +223,27 @@ def test_search_finds_the_platform_and_prepares_the_selected_benchmark(
     }
 
 
-@pytest.mark.parametrize("width, major", [(390, 9), (1440, 10)])
-def test_pci_profile_launches_openscap_without_manual_datastream_fields(
-    dashboard: Page, width, major
+@pytest.mark.parametrize(
+    "width, major, query, title, profile",
+    [
+        (390, 9, "pci dss", "PCI DSS v4.0.1", "pci-dss"),
+        (1440, 10, "pci dss", "PCI DSS v4.0.1", "pci-dss"),
+        (390, 9, "cis", "CIS Level 1 Server", "cis_server_l1"),
+        (1440, 10, "cis", "CIS Level 1 Server", "cis_server_l1"),
+        (390, 10, "stig", "DISA STIG", "stig"),
+    ],
+)
+def test_catalog_profile_launches_openscap_without_manual_datastream_fields(
+    dashboard: Page, width, major, query, title, profile
 ):
     page = dashboard
     page.set_viewport_size({"width": width, "height": 1000})
     open_compliance(page)
     emit_access(page, [_create_mock_access()])
-    page.get_by_role("searchbox", name="Search profiles").fill(f"pci dss rhel {major}")
+    page.get_by_role("searchbox", name="Search profiles").fill(f"{query} rhel {major}")
     match = page.locator("#compliance-projects button:visible")
     expect(match).to_have_count(1)
-    expect(match).to_contain_text(f"PCI DSS v4.0.1 · RHEL {major}")
+    expect(match).to_contain_text(f"{title} · RHEL {major}")
     match.click()
     expect(page.locator("#compliance-project-status")).to_contain_text(
         "pinned SCAP release"
@@ -241,15 +253,21 @@ def test_pci_profile_launches_openscap_without_manual_datastream_fields(
     page.get_by_role("button", name="Scan host", exact=True).click()
     request = last_request(page, "compliance.run")["workflow_request"]
     assert request["action"] == "assess"
-    assert request["scap_preset_id"].startswith(f"pci-dss-rhel{major}-")
+    assert (
+        request["scap_preset_id"]
+        == f"{profile.replace('_', '-')}-rhel{major}-ssg-0.1.82"
+    )
     assert request["scan"]["profile"] == f"ssg-rhel{major}-ds.xml"
     assert request["scan"]["openscap"]["distribution"] == "RedHat"
     assert request["scan"]["openscap"]["version"] == f"{major}.*"
-    assert request["scan"]["openscap"]["profile_id"].endswith("_pci-dss")
+    assert (
+        request["scan"]["openscap"]["profile_id"]
+        == f"xccdf_org.ssgproject.content_profile_{profile}"
+    )
     assert request["remediation"] is None
     assert sent(page, "compliance.project.prepare") == []
     expect(page.get_by_role("article", name="Compliance assessment")).to_contain_text(
-        f"PCI DSS v4.0.1 · RHEL {major}"
+        f"{title} · RHEL {major}"
     )
 
 
@@ -529,12 +547,10 @@ def test_failed_community_scan_opens_evidence_review_directly(dashboard: Page, r
     )
     record["request"]["scan"]["profile"] = "local-profile"
     if related:
+        preset = scap_preset(record["request"]["scap_preset_id"])
         record["request"]["scan"]["sudo"] = False
-        record["request"]["scan"]["openscap"] = {
-            "profile_id": "xccdf_org.ssgproject.content_profile_pci-dss",
-            "distribution": "rhel",
-            "version": "9",
-        }
+        record["request"]["scan"]["profile"] = preset.filename
+        record["request"]["scan"]["openscap"] = preset.settings()
     emit_socket(
         page, "compliance.snapshot", {"context_id": "context-1", "runs": [record]}
     )
@@ -569,6 +585,9 @@ def test_failed_community_scan_opens_evidence_review_directly(dashboard: Page, r
     import_button = card.get_by_role("button", name="Import pinned playbook")
     assert sent(page, "compliance.project.prepare") == []
     if related:
+        expect(card).to_contain_text(
+            "scan the host with root access or noninteractive sudo"
+        )
         expect(import_button).to_be_visible()
         import_button.click()
         expect(import_button).to_be_hidden()
@@ -588,26 +607,170 @@ def test_failed_community_scan_opens_evidence_review_directly(dashboard: Page, r
     expect(card.get_by_role("button", name="Apply fixes")).to_have_count(0)
 
 
-def test_pci_preview_requires_individual_selection_to_apply(dashboard: Page):
-    page = dashboard
-    entries, _ = open_compliance(page, configure=True)
-    connect(page)
-    assessment = show_failed_assessment(page)
-    assessment["label"] = "PCI DSS v4.0.1 · RHEL 9"
-    assessment["request"].update(
-        baseline_id=None, scap_preset_id="pci-dss-rhel9-ssg-0.1.82"
-    )
-    assessment["request"]["scan"].update(
-        sudo=True,
-        openscap={"profile_id": "xccdf_org.ssgproject.content_profile_pci-dss"},
+def _recommend_rhel(page, goal, major, *, projects=None):
+    _reply(page, "compliance.projects", projects=projects or [])
+    page.get_by_role("button", name="Recommend a profile", exact=True).click()
+    page.get_by_label("Assessment goal").select_option(goal)
+    _expect_setup_action(page, "Find matching profile")
+    page.get_by_role("button", name="Find matching profile", exact=True).click()
+    detection = last_request(page, "compliance.run")
+    assert detection["workflow_request"]["goal"] == goal
+    recommendation = recommend_profile(
+        f"KERKOV_OS_RELEASE=Linux\nID=rhel\nVERSION_ID={major}.1", goal
     )
     emit_socket(
-        page, "compliance.snapshot", {"context_id": "context-1", "runs": [assessment]}
+        page,
+        "compliance.event",
+        {
+            "message_id": detection["message_id"],
+            "event_type": "compliance.recommended",
+            "payload": recommendation,
+        },
     )
-    page.get_by_role("button", name="Preview fixes", exact=True).click()
+    emit(page, "user.message.complete", {"message_id": detection["message_id"]})
+    return recommendation["id"]
+
+
+def test_recommendation_cannot_scan_after_the_goal_changes(dashboard: Page):
+    page = dashboard
+    open_compliance(page)
+    emit_access(page, [_create_mock_access()])
+    _recommend_rhel(page, "cis", 10)
+    page.locator("#compliance-tab").click()
+    page.get_by_label("Assessment goal").select_option("stig")
+    page.locator("#conversation-tab").click()
+    card = page.get_by_role("article", name="Compliance assessment")
+    card.get_by_role("button", name="Scan with recommended profile").click()
+    expect(card).to_contain_text("The assessment goal changed")
+    assert len(sent(page, "compliance.run")) == 1
+
+
+@pytest.mark.parametrize("preview", [False, True])
+def test_same_datastream_wrong_profile_cannot_offer_fixes(dashboard: Page, preview):
+    page = dashboard
+    open_compliance(page, configure=True)
+    connect(page)
+    record = show_failed_assessment(page)
+    cis = scap_preset("cis-server-l1-rhel10-ssg-0.1.82")
+    stig = scap_preset("stig-rhel10-ssg-0.1.82")
+    record["request"].update(baseline_id=None, scap_preset_id=cis.id)
+    record["request"]["scan"].update(
+        profile=cis.filename, openscap=stig.settings(), sudo=True
+    )
+    if preview:
+        record["status"] = "previewed"
+        record["request"].update(
+            action="preview", scap_fixes_of="b" * 32, scap_rule_ids=["rule-1"]
+        )
+        record["plan"]["scap_fixes"] = {
+            "selected": ["rule-1"],
+            "available": [{"id": "rule-1", "title": "File permissions", "tasks": []}],
+            "manual": [],
+            "task_count": 1,
+        }
+    emit_socket(
+        page, "compliance.snapshot", {"context_id": "context-1", "runs": [record]}
+    )
+    if preview:
+        page.get_by_role("button", name="Open saved preview", exact=True).click()
+        card = page.get_by_role("article", name="Compliance preview")
+        expect(card).to_contain_text("does not match a catalog profile")
+        expect(card.get_by_role("button", name="Apply fixes")).to_have_count(0)
+        expect(card.get_by_text("Choose fixes", exact=True)).to_have_count(0)
+    else:
+        page.get_by_role("button", name="View fix guidance", exact=True).click()
+        _reply(
+            page,
+            "compliance.fix.plan",
+            run_id=record["id"],
+            failed=1,
+            errors=0,
+            checks=[],
+        )
+        card = page.get_by_role("article", name="Compliance fix review")
+        expect(card).to_contain_text("This profile has no paired playbook")
+        expect(card.get_by_role("button", name="Import pinned playbook")).to_have_count(
+            0
+        )
+    assert not sent(page, "compliance.run")
+
+
+def test_fix_library_filters_each_rhel10_benchmark(dashboard: Page):
+    page = dashboard
+    open_compliance(page)
+    page.get_by_role("button", name="Community fixes", exact=True).click()
+    dialog = page.get_by_role("dialog", name="Community fixes")
+    _reply(page, "compliance.fixes", available=[])
+    dialog.get_by_label("Search fixes").fill("rhel 10")
+    for family, title in (
+        ("CIS", "CIS Level 1 Server"),
+        ("DISA STIG", "DISA STIG"),
+        ("PCI DSS", "PCI DSS v4.0.1"),
+    ):
+        dialog.get_by_label("Benchmark family").select_option(family)
+        expect(dialog.get_by_role("article")).to_have_count(1)
+        expect(dialog.get_by_role("article")).to_contain_text(f"{title} · RHEL 10")
+
+
+@pytest.mark.parametrize(
+    "goal, major, profile",
+    [
+        ("cis", 9, "cis_server_l1"),
+        ("cis", 10, "cis_server_l1"),
+        ("stig", 10, "stig"),
+        ("pci", 9, "pci-dss"),
+        ("pci", 10, "pci-dss"),
+    ],
+)
+def test_recommended_scap_fixes_require_individual_selection_to_apply(
+    dashboard: Page, goal, major, profile
+):
+    page = dashboard
+    entries, _ = open_compliance(page)
+    emit_access(page, [_create_mock_access()])
+    assessment = saved_preview(page)
+    preset_id = _recommend_rhel(page, goal, major)
+    preset = scap_preset(preset_id)
+    assert preset.profile_id == f"xccdf_org.ssgproject.content_profile_{profile}"
+    assert preset.major == major
+    card = page.get_by_role("article", name="Compliance assessment").last
+    expect(card).to_contain_text(preset.name)
+    action = card.locator("button.inventory-primary:visible")
+    expect(action).to_have_text("Scan with recommended profile")
+    action.click()
+    scan = last_request(page, "compliance.run")
+    request = scan["workflow_request"]
+    assert request["action"] == "assess"
+    assert request["scap_preset_id"] == preset.id
+    assert request["scan"]["openscap"] == preset.settings()
+    assert request["scan"]["profile"] == preset.filename
+    assessment.update(
+        label=preset.name,
+        status="attention",
+        request=request,
+        before={"counts": {"passed": 3, "failed": 2}},
+    )
+
+    def complete(run, message_id):
+        emit_socket(
+            page,
+            "compliance.updated",
+            {
+                "context_id": "context-1",
+                "message_id": message_id,
+                "run": run,
+            },
+        )
+        emit_socket(page, "user.message.complete", {"message_id": message_id})
+
+    complete(assessment, scan["message_id"])
+    expect(action).to_have_text("Preview fixes")
+    action.click()
     launch = last_request(page, "compliance.run")
     auto_request = launch["workflow_request"]
     assert auto_request["scap_fixes_of"] == assessment["id"]
+    assert auto_request["scap_preset_id"] == preset.id
+    assert auto_request["scan"] == request["scan"]
     assert auto_request["scap_rule_ids"] is None
     assert auto_request["scan"]["port"] == 2222
     auto = {
@@ -643,33 +806,27 @@ def test_pci_preview_requires_individual_selection_to_apply(dashboard: Page):
         },
     }
 
-    def complete(run, message_id):
-        emit_socket(
-            page,
-            "compliance.updated",
-            {
-                "context_id": "context-1",
-                "message_id": message_id,
-                "run": run,
-            },
-        )
-        emit_socket(page, "user.message.complete", {"message_id": message_id})
-
     complete(auto, launch["message_id"])
     card = page.get_by_role("article", name="Compliance preview").last
-    expect(card).to_contain_text("Auto fixes · 2 failed checks")
+    expect(card).to_contain_text("Available fixes · 2 failed checks")
+    expect(card.locator("button.inventory-primary:visible")).to_have_text(
+        "Preview selected fixes"
+    )
     card.get_by_text("Planned changes", exact=True).click()
     expect(
         card.get_by_text("Pinned Ansible modules · ansible.posix.sysctl 2.1.0")
     ).to_be_visible()
     expect(card.get_by_role("button", name="Apply fixes")).to_have_count(0)
     expect(card.get_by_text("Choose fixes", exact=True)).to_be_visible()
+    card.get_by_role("button", name="View preview evidence").click()
+    page.get_by_role("button", name="Open saved preview", exact=True).click()
+    expect(card.get_by_role("button", name="Apply fixes")).to_have_count(0)
     card.get_by_role("checkbox", name="Protect configuration file").check()
     preview_selected = card.get_by_role("button", name="Preview selected fixes")
     snapshot(page, [])
     preview_selected.click()
     expect(card).to_contain_text("The saved host is unavailable")
-    assert len(sent(page, "compliance.run")) == 1
+    assert len(sent(page, "compliance.run")) == 3
     snapshot(page, entries)
     preview_selected.click()
     launch = last_request(page, "compliance.run")
@@ -691,12 +848,30 @@ def test_pci_preview_requires_individual_selection_to_apply(dashboard: Page):
     complete(subset, launch["message_id"])
     card = page.get_by_role("article", name="Compliance preview").last
     expect(card).to_contain_text("Selected fixes · 1 failed check")
+    expect(card.locator("button.inventory-primary:visible")).to_have_text("Apply fixes")
     card.get_by_role("button", name="Apply fixes").click()
     apply = last_request(page, "compliance.run")["workflow_request"]
     assert apply["preview_id"] == subset["id"]
     assert apply["scap_fixes_of"] == assessment["id"]
     assert apply["scap_rule_ids"] == ["rule-1"]
+    assert apply["scap_preset_id"] == preset.id
+    assert apply["scan"] == request["scan"]
     assert apply["scan"]["port"] == 2222
+    complete(
+        {
+            **subset,
+            "id": "d" * 32,
+            "request": apply,
+            "status": "attention",
+            "detail": "One failed check remains.",
+            "after": {"counts": {"passed": 4, "failed": 1, "error": 0}},
+            "remediation": {"check": False, "totals": {"changed": 1}},
+        },
+        last_request(page, "compliance.run")["message_id"],
+    )
+    remediation = page.get_by_role("article", name="Compliance remediation")
+    expect(remediation).to_contain_text(preset.name)
+    expect(remediation).to_contain_text("Failed checks · 2 before, 1 after.")
 
 
 @pytest.mark.parametrize("outcome", ["denied", "stopped", "replaced"])
