@@ -1106,6 +1106,12 @@ skipped, waived, empty, and unassessed checks. Select **Outside profile** to see
 OpenSCAP rules the assessment did not select. If the evidence is unavailable,
 the table can show the bounded saved summary.
 
+After applying catalog OpenSCAP fixes, the console and terminal show how
+many selected checks passed, still failed or could not be confirmed. They
+show up to three selected checks and three new failures with their before and
+after results. This can explain why the total number of failures stayed the
+same even when a selected check passed.
+
 After Apply, **Review new failures** filters the table to checks that failed
 during verification and had a different result before Apply. Check the
 **Before** column to distinguish a previous pass from a skip, error, waiver or

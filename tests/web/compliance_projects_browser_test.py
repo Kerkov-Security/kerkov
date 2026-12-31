@@ -863,15 +863,25 @@ def test_recommended_scap_fixes_require_individual_selection_to_apply(
             "id": "d" * 32,
             "request": apply,
             "status": "attention",
-            "detail": "One failed check remains.",
-            "after": {"counts": {"passed": 4, "failed": 1, "error": 0}},
+            "detail": "Review the remaining checks.",
+            "after": {"counts": {"passed": 4, "failed": 2, "error": 0}},
+            "scap_verification": [
+                "Selected checks · 1 passed, 0 still failed, 0 unconfirmed.",
+                "rule-1 · fail → pass",
+                "New failures · 1",
+                "socket_disabled · notapplicable → fail",
+            ],
             "remediation": {"check": False, "totals": {"changed": 1}},
         },
         last_request(page, "compliance.run")["message_id"],
     )
     remediation = page.get_by_role("article", name="Compliance remediation")
     expect(remediation).to_contain_text(preset.name)
-    expect(remediation).to_contain_text("Failed checks · 2 before, 1 after.")
+    expect(remediation).to_contain_text("Failed checks · 2 before, 2 after.")
+    expect(remediation).to_contain_text("rule-1 · fail → pass")
+    expect(remediation).to_contain_text("socket_disabled · notapplicable → fail")
+    remediation.get_by_role("button", name="View remediation results").click()
+    expect(page.locator("#compliance-run-detail")).to_contain_text("New failures · 1")
 
 
 @pytest.mark.parametrize("outcome", ["denied", "stopped", "replaced"])

@@ -161,6 +161,8 @@ def run_view(record: Dict[str, Any]) -> RenderableType:
     if changes:
         parts.append(Text(f"Plan: {changes}", style="dim"))
 
+    for line in record.get("scap_verification", []):
+        parts.append(Text(strip_ansi(line)))
     report = record.get("after") or record.get("before")
     if report and report.get("counts"):
         parts.append(

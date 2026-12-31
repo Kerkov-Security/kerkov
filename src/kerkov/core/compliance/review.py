@@ -198,19 +198,23 @@ def _control_priority(control: dict[str, Any]) -> float | None:
     return control.get("impact")
 
 
+def _comparable_apply(record: dict[str, Any]) -> bool:
+    before, after = record.get("before") or {}, record.get("after") or {}
+    return (
+        record["request"]["action"] == "apply"
+        and bool(before.get("profile_sha256"))
+        and before["profile_sha256"] == after.get("profile_sha256")
+        and before.get("profile_name") == after.get("profile_name")
+        and bool(before.get("target"))
+        and before["target"] == after.get("target")
+        and before.get("engine") == after.get("engine")
+    )
+
+
 def _new_failures(
     record: dict[str, Any], controls: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    before, after = record.get("before") or {}, record.get("after") or {}
-    if (
-        record["request"]["action"] != "apply"
-        or not before.get("profile_sha256")
-        or before["profile_sha256"] != after.get("profile_sha256")
-        or before.get("profile_name") != after.get("profile_name")
-        or not before.get("target")
-        or before["target"] != after.get("target")
-        or before.get("engine") != after.get("engine")
-    ):
+    if not _comparable_apply(record):
         return []
     return [
         control
@@ -218,6 +222,54 @@ def _new_failures(
         if control["after"] == "failed"
         and control["before"] not in {"failed", "unassessed"}
         and control.get("before_xccdf_result") != "notselected"
+    ]
+
+
+def scap_verification_summary(
+    workspace: Path, record: dict[str, Any], evidence: ReviewEvidence
+) -> list[str]:
+    """Compare complete reports before limiting the examples shown in the run."""
+    if (
+        not _comparable_apply(record)
+        or record["before"].get("engine") != "openscap"
+        or record["before"].get("sudo") != record["after"].get("sudo")
+    ):
+        raise ValueError("Verification requires the same host and profile")
+    reports = {}
+    for phase in ("before", "after"):
+        saved = record[phase]
+        report, _ = evidence.load(workspace, saved)
+        if report["counts"] != saved["counts"]:
+            raise ValueError("OpenSCAP counts do not match the saved evidence")
+        reports[phase] = report
+    controls = control_comparison(reports)
+    selected = set(record["plan"]["scap_fixes"]["selected"])
+    reviewed = [c for c in controls if c["control_id"] in selected]
+    if len(reviewed) != len(selected) or any(
+        c.get("before_xccdf_result") != "fail" for c in reviewed
+    ):
+        raise ValueError("Selected checks do not match the pre-apply assessment")
+    passed = sum(c.get("after_xccdf_result") == "pass" for c in reviewed)
+    failed = sum(c.get("after_xccdf_result") == "fail" for c in reviewed)
+    unconfirmed = len(reviewed) - passed - failed
+    new = _new_failures(record, controls)
+
+    def examples(rows: list[dict[str, Any]]) -> list[str]:
+        lines = []
+        for row in rows[:3]:
+            name = row["control_id"].removeprefix("xccdf_org.ssgproject.content_rule_")
+            before = row["before_xccdf_result"]
+            after = row.get("after_xccdf_result", "unassessed")
+            lines.append(f"{name[:160]} · {before} → {after}")
+        if len(rows) > 3:
+            lines.append(f"Plus {len(rows) - 3} more in the full results.")
+        return lines
+
+    return [
+        f"Selected checks · {passed} passed, {failed} still failed, {unconfirmed} unconfirmed.",
+        *examples(reviewed),
+        f"New failures · {len(new)}",
+        *examples(new),
     ]
 
 
