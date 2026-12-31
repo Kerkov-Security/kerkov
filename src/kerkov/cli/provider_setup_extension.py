@@ -335,11 +335,15 @@ class ProviderSetupExtension(ABC):
                 codex_login_performed = True
 
         def build_candidate() -> BaseLLMProvider:
-            if chosen_sign_in is None:
+            # Another session can save the other sign-in at any time; building with
+            # it would charge a different account than the one selected here.
+            if not is_codex or (
+                chosen_sign_in is None
+                and get_config(reload=True).codex_sign_in == sign_in
+            ):
                 return self.provder_manager.build_provider(provider_name)
             return self.provder_manager.build_provider(
-                provider_name,
-                config_overrides={"codex_sign_in": chosen_sign_in.value},
+                provider_name, config_overrides={"codex_sign_in": sign_in.value}
             )
 
         ollama_base: Optional[str] = None
@@ -608,7 +612,8 @@ class ProviderSetupExtension(ABC):
     ) -> Optional[str]:
         """Choose a provider, highlighting the active one when present.
 
-        Codex has a row per sign-in, returned as `codex` or `codex plan`.
+        Codex has a row per sign-in. The active one is returned as `codex`; the
+        others name their sign-in where both could apply.
         """
 
         provider = self.provder_manager.provider
@@ -673,10 +678,13 @@ class ProviderSetupExtension(ABC):
             return None
         if selected == CODEX_PLAN_CHOICE and plan_active:
             return current_provider
-        if selected == "codex" and (
-            plan_active or config.codex_sign_in == CodexSignIn.PLAN
-        ):
-            return f"codex {CodexSignIn.BROWSER.value}"
+        if selected == "codex" and (plan_active or current_provider != "codex"):
+            # Another session can have saved the plan while the picker was open.
+            latest = get_config(reload=True)
+            if latest.codex_sign_in == CodexSignIn.PLAN or codex_is_signed_in(
+                latest, CodexSignIn.PLAN
+            ):
+                return f"codex {CodexSignIn.BROWSER.value}"
         return selected
 
     def _plan_choice_label(

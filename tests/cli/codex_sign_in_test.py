@@ -131,8 +131,56 @@ def test_the_picker_offers_both_sign_ins(config):
     assert "Continue with ChatGPT" in _options(cli)["codex plan"]
 
     save_signed_in(config)
-    assert _pick(cli, "codex") == "codex"
+    assert _pick(cli, "codex") == "codex browser"
     assert "signed in" in _options(cli)["codex plan"]
+
+
+def test_the_active_browser_row_is_not_activated_again(config):
+    cli = _create_mock_cli(config, provider=_browser_provider())
+    assert _pick(cli, "codex") == "codex"
+
+
+def test_the_picked_sign_in_survives_a_change_saved_meanwhile(config):
+    """Another session's choice must not change which account pays."""
+    save_signed_in(config)
+    cli = _create_mock_cli(config)
+    cli._codex_auth_is_configured.return_value = True
+    cli.provder_manager.build_provider.side_effect = [_candidate(False), _candidate()]
+
+    async def choose(*args, **kwargs):
+        save_user_setting("CODEX_SIGN_IN", "plan")
+        return "codex"
+
+    cli.input_manager.choose = choose
+
+    async def pick_and_activate() -> bool:
+        selected = await cli.select_provider_interactive(allow_setup_later=True)
+        return await cli.activate_provider_interactive(selected)
+
+    assert asyncio.run(pick_and_activate())
+    cli.prompt_for_plan_login.assert_not_awaited()
+    assert [
+        call.kwargs["config_overrides"]
+        for call in cli.provder_manager.build_provider.call_args_list
+    ] == [{"codex_sign_in": "browser"}] * 2
+    assert load_user_setting("CODEX_SIGN_IN") == "browser"
+
+
+def test_the_saved_sign_in_is_kept_if_it_changes_during_a_login(config):
+    save_user_setting("CODEX_SIGN_IN", "plan")
+    cli = _create_mock_cli(config)
+    cli.provder_manager.build_provider.return_value = _candidate()
+
+    async def login() -> bool:
+        save_user_setting("CODEX_SIGN_IN", "browser")
+        return True
+
+    cli.prompt_for_plan_login = login
+
+    assert asyncio.run(cli.activate_provider_interactive("codex"))
+    cli.provder_manager.build_provider.assert_called_once_with(
+        "codex", config_overrides={"codex_sign_in": "plan"}
+    )
 
 
 def test_the_picker_marks_the_active_sign_in(config):

@@ -75,6 +75,33 @@ def test_first_plan_sign_in_is_confirmed_once(dashboard: Page) -> None:
     expect(welcome).to_be_hidden()
 
 
+def test_the_provider_label_follows_the_sign_in_both_ways(dashboard: Page) -> None:
+    page = dashboard
+    labels = {"browser": "Codex", "plan": "Codex (ChatGPT plan)"}
+    _manage_codex(
+        page,
+        label=labels["plan"],
+        sign_in="plan",
+        signed_in=["browser", "plan"],
+        sign_in_labels=labels,
+    )
+    selected = page.locator("#provider-settings-select option:checked")
+    expect(selected).to_have_text("Codex (ChatGPT plan) · Configured")
+    for sign_in in ("browser", "plan"):
+        page.locator(f"#codex-{sign_in}-use").click()
+        request = last_request(page, "provider.configure")
+        emit(
+            page,
+            "provider.configured",
+            {
+                "request_id": request["request_id"],
+                "provider": "codex",
+                "persisted": True,
+            },
+        )
+        expect(selected).to_have_text(f"{labels[sign_in]} · Configured")
+
+
 def test_a_saved_sign_in_can_be_used_again_without_signing_in(dashboard: Page) -> None:
     page = dashboard
     _manage_codex(page, sign_in="plan", signed_in=["browser", "plan"])

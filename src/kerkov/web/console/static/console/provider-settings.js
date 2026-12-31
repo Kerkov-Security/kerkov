@@ -315,6 +315,7 @@ class ProviderSettings {
           provider.configured = true;
           if (provider.auth_kind === "oauth") {
             provider.sign_in = signIn;
+            provider.label = provider.sign_in_labels?.[signIn] || provider.label;
             provider.signed_in = [...new Set([...(provider.signed_in || []), signIn])];
           }
           if (provider.auth_kind === "local") {
