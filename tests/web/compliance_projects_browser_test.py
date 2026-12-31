@@ -826,8 +826,18 @@ def test_recommended_scap_fixes_require_individual_selection_to_apply(
     expect(picker).to_be_visible()
     assert len(sent(page, "compliance.run")) == 3
     checkbox = card.get_by_role("checkbox", name="Protect configuration file")
+    search = picker.get_by_role("searchbox", name="Filter checks to fix")
+    search.fill("RULE-1")
+    expect(picker.get_by_role("checkbox")).to_have_count(1)
     checkbox.check()
+    search.fill("audit policy")
+    expect(checkbox).to_have_count(0)
+    expect(picker).to_contain_text("1 of 2 shown · 1 selected (1 outside filter)")
+    search.fill("no such check")
+    expect(picker).to_contain_text("No matching checks · 1 selected (1 outside filter)")
     expect(card.locator(".inventory-primary")).to_have_text("Preview selected fixes")
+    search.clear()
+    expect(checkbox).to_be_checked()
     checkbox.uncheck()
     expect(card.locator(".inventory-primary")).to_contain_text("Select checks to fix")
     checkbox.check()
@@ -855,6 +865,9 @@ def test_recommended_scap_fixes_require_individual_selection_to_apply(
         },
     }
     complete(subset, launch["message_id"])
+    history = page.locator("#compliance-history")
+    expect(history).to_contain_text(f"Choose fixes · {auto['id'][:8]}")
+    expect(history).to_contain_text(f"1 selected · {subset['id'][:8]}")
     card = page.get_by_role("article", name="Compliance preview").last
     expect(card).to_contain_text("Selected fixes · 1 failed check")
     expect(card.locator("button.inventory-primary:visible")).to_have_text("Apply fixes")

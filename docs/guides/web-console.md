@@ -786,9 +786,14 @@ tasks do not support it.
    required collections, reassesses the same host, and runs the role in check
    mode if failures remain. **Review source & failed checks** shows the
    evidence and lets you inspect the source separately.
-2. Review the predicted changes in Conversation. Choose **Apply whole role &
-   verify** to recheck the host and the reviewed files, run the role, and
-   assess the same profile again. The final assessment shows remaining
+2. Review the predicted changes in Conversation. If a manual preview shows
+   role warnings, choose **View Ansible log**. The preview omits the middle
+   of long logs. Check the full saved log if needed. After reviewing the warnings,
+   choose **I’ve reviewed the warnings · Back to preview**. This highlights
+   the next action on that preview without approving or applying changes.
+3. Choose **Apply whole role & verify** to recheck the host and reviewed
+   files, run the role, and assess the same profile again.
+   The final assessment shows remaining
    failures and inconclusive results. If verification is interrupted, check
    the host before retrying.
 
@@ -819,8 +824,13 @@ choose **Preview fixes**. This works for **CIS Level 1 Server** on RHEL 9 and 10
 **DISA STIG** on RHEL 10 and **PCI DSS v4.0.1** on RHEL 8, 9 and 10.
 For **RHEL 9 STIG**, use the [whole-role workflow](#preview-and-apply-community-roles).
 
-The first preview lists eligible failed checks. You can return to it through
-**Open saved preview**. Select checks under **Choose fixes** to reveal
+The first preview lists eligible failed checks. **Previous assessments** shows
+**Choose fixes** for that list and the number of selected checks for later
+previews. The short run ID distinguishes previews of the same size.
+You can return to a preview through
+**Open saved preview**. Under **Choose fixes**, filter by title or rule ID
+and select individual checks. The counter includes selections outside the
+current filter. Clear the filter to review them before choosing
 **Preview selected fixes**. Kerkov generates a per-run playbook that keeps the
 publisher's package and service fact-gathering tasks in their original order.
 Conversation shows

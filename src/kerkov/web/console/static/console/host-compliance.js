@@ -45,6 +45,7 @@ class HostCompliance {
     this.controlRequest = null;
     this.evidenceRequest = null;
     this.evidenceTimer = null;
+    this.warningLogId = null;
     this.exportRequest = null;
     this.exportTimer = null;
     this.controlTimer = null;
@@ -208,7 +209,17 @@ class HostCompliance {
       });
     });
     this.el("compliance-welcome").addEventListener("click", () => this.inventory.showView("compliance"));
-    this.el("compliance-open-conversation").addEventListener("click", () => this.inventory.showView("conversation"));
+    this.el("compliance-run-details").addEventListener("toggle", () => this.updatePrimaryAction());
+    this.el("compliance-open-conversation").addEventListener("click", () => {
+      if (!this.canReviewWarnings()) return this.inventory.showView("conversation");
+      const record = this.savedRun;
+      this.reviewPreview(record);
+      const card = this.previewCards.get(record.id);
+      if (!card?.apply?.isConnected) return;
+      card.warningsReviewed = true;
+      this.setCardPrimary(card, ...card.controls.children);
+      this.updatePrimaryAction();
+    });
     this.builder = new ComplianceProfileBuilder(this);
     this.fixes = new ComplianceFixLibrary(this);
     this.el("compliance-auto").addEventListener("click", () => this.selectLocalChoice("auto"));
@@ -796,7 +807,10 @@ class HostCompliance {
     const notice = this.el("compliance-outcome-notice");
     const docker = notice.querySelector("[data-docker-check]");
     if (docker && !(this.dockerFeedback?.ready && this.dockerFeedback.run === record.id)) return docker;
-    if (this.offerAnsibleLog(record)) return notice.querySelector("button");
+    if (this.offerAnsibleLog(record) && !this.previewCards.get(record.id)?.warningsReviewed) {
+      if (this.canReviewWarnings() && this.el("compliance-run-details").open) return this.el("compliance-open-conversation");
+      return notice.querySelector("button");
+    }
     if (this.needsSshReview(record) && this.savedAssetMatches(record)) return this.el("compliance-setup-label");
     if (this.canRestartAssessment(record) && this.savedAssetMatches(record)) return this.el("compliance-reassess");
     if (!this.el("compliance-review-apply").hidden) return this.el("compliance-review-apply");
@@ -809,6 +823,11 @@ class HostCompliance {
   }
 
   updatePrimaryAction() {
+    const back = this.el("compliance-open-conversation");
+    const review = this.canReviewWarnings();
+    back.textContent = review ? "I’ve reviewed the warnings · Back to preview" : "Open conversation →";
+    back.classList.toggle("inventory-link", !review);
+    back.classList.toggle("inventory-button", review);
     const action = this.el("compliance-setup").open ? this.setupAction() : this.resultAction();
     if (this.primaryAction !== action) this.primaryAction?.classList.remove("inventory-primary");
     this.primaryAction = action;
@@ -1397,6 +1416,15 @@ class HostCompliance {
     return !!recap?.log_artifact && (recap.success === false || !!recap.role_warnings);
   }
 
+  canReviewWarnings() {
+    const record = this.savedRun;
+    if (!this.warningLogId || this.warningLogId !== record?.id || record.request.action !== "preview" ||
+        !record.remediation?.role_warnings || !this.fixes.validRolePreview(record) ||
+        !this.inventory.canWrite() || !this.savedAssetMatches(record)) return false;
+    const card = this.previewCards.get(record.id);
+    return !card?.article.isConnected || (!card.warningsReviewed && !!card.apply?.isConnected);
+  }
+
   renderAssessmentCounts(card, record) {
     const counts = record[this.assessmentPhase(record)]?.counts;
     if (!counts || !["passed", "attention"].includes(record.status)) return;
@@ -1538,29 +1566,54 @@ class HostCompliance {
   renderScapFixPicker(card, record, apply) {
     const fixes = record.plan.scap_fixes;
     const picker = this.node("details", "", "");
-    const options = this.node("fieldset", "compliance-fix-picker compliance-fix-scroll", "");
+    const options = this.node("fieldset", "compliance-fix-picker", "");
     options.append(this.node("legend", "", "Select checks to fix"));
     options.dataset.complianceWrite = "";
     options.disabled = !this.inventory.canWrite() || !!this.readiness.blockers.length;
+    const search = this.node("input", "", "");
+    search.type = "search";
+    search.placeholder = "Filter by title or rule ID";
+    search.setAttribute("aria-label", "Filter checks to fix");
+    const count = this.node("p", "compliance-caption", "");
+    count.setAttribute("role", "status");
+    const list = this.node("div", "compliance-fix-scroll", "");
+    options.append(search, count, list);
     const selected = new Set(record.request.scap_rule_ids || []);
-    for (const fix of fixes.available) {
+    const rows = fixes.available.map(fix => {
       const label = this.node("label", "", "");
       const input = this.node("input", "", "");
       input.type = "checkbox";
       input.value = fix.id;
       input.checked = selected.has(fix.id);
       label.append(input, this.node("span", "", fix.title));
-      options.append(label);
-    }
+      list.append(label);
+      return { label, input, text: `${fix.title} ${fix.id}`.toLowerCase() };
+    });
     const status = this.node("p", "compliance-caption", "");
     status.setAttribute("role", "status");
     const preview = this.cardButton(card, "Preview selected fixes", () => {
       const ids = Array.from(options.querySelectorAll("input:checked"), input => input.value);
       if (ids.length) this.previewScapFixes(record, ids, status);
     }, true);
-    preview.hidden = !selected.size;
-    options.addEventListener("change", () => {
-      preview.hidden = !options.querySelector("input:checked");
+    const update = () => {
+      const query = search.value.trim().toLowerCase();
+      let matches = 0, checked = 0, hidden = 0;
+      for (const row of rows) {
+        row.label.hidden = !row.text.includes(query);
+        if (!row.label.hidden) matches++;
+        if (row.input.checked) {
+          checked++;
+          if (row.label.hidden) hidden++;
+        }
+      }
+      const shown = matches ? `${matches} of ${rows.length} shown` : "No matching checks";
+      count.textContent = `${shown} · ${checked} selected` + (hidden ? ` (${hidden} outside filter)` : "");
+      preview.hidden = !checked;
+    };
+    update();
+    search.addEventListener("input", update);
+    list.addEventListener("change", () => {
+      update();
       status.textContent = "";
       this.syncCardPrimary(card.article);
     });
@@ -2153,6 +2206,10 @@ class HostCompliance {
       this.clearEvidenceRequest();
       evidence.hidden = false;
       this.text("compliance-evidence-preview", payload.body || payload.detail || "No evidence available.");
+      if (payload.phase === "remediation" && payload.success === true && payload.body?.trim()) {
+        this.warningLogId = payload.run_id;
+        this.updatePrimaryAction();
+      }
       evidence.scrollTop = payload.phase === "remediation" ? evidence.scrollHeight : 0;
       if (document.activeElement === evidence) evidence.scrollIntoView({ block: "center" });
       return;
@@ -2238,8 +2295,14 @@ class HostCompliance {
     this.el("compliance-history").replaceChildren(...records.map(record => {
       const button = this.node("button", "compliance-history-item", "");
       button.type = "button";
+      let status = record.status;
+      if (status === "previewed" && record.plan?.scap_fixes?.available?.length) {
+        const selected = record.request.scap_rule_ids?.length;
+        status += selected ? ` · ${selected} selected` : " · Choose fixes";
+        status += ` · ${record.id.slice(0, 8)}`;
+      }
       button.append(this.node("strong", "", `${this.sshEndpoint(record.request.scan)} · ${this.profileLabel(record)}`),
-        this.node("span", "", `${record.status} · ${new Date(record.updated_at).toLocaleString()}`));
+        this.node("span", "", `${status} · ${new Date(record.updated_at).toLocaleString()}`));
       button.addEventListener("click", () => this.openSavedRun(record));
       return button;
     }));
@@ -2249,6 +2312,10 @@ class HostCompliance {
   clearEvidenceRequest() {
     clearTimeout(this.evidenceTimer);
     this.evidenceRequest = null;
+    if (this.warningLogId) {
+      this.warningLogId = null;
+      this.updatePrimaryAction();
+    }
   }
 
   openEvidence(record, phase) {
