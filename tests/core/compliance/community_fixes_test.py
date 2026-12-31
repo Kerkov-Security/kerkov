@@ -152,10 +152,14 @@ def test_only_rhel9_stig_activates_the_existing_ssh_service_at_runtime(store):
         _import_role(store, fix_id)
         reviewed = store.review(fix_id)
         play = json.loads(reviewed["preview"])[0]
+        assert ("RHEL-09-213105" in reviewed["note"]) is (fix_id == "rhel9-stig")
         if fix_id != "rhel9-stig":
             assert "module_defaults" not in play
             continue
         assert "firewall zone" in reviewed["note"]
+        assert (
+            "PrivateUsers=yes" in reviewed["note"] and "irqbalance" in reviewed["note"]
+        )
         defaults = play["module_defaults"]
         assert set(defaults) == {"ansible.posix.firewalld"}
         options = defaults["ansible.posix.firewalld"]

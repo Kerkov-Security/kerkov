@@ -93,8 +93,12 @@ def _create_mock_profile(cache: Path, fix_id: str = "os_hardening") -> Path:
 
 @pytest.fixture
 def assessment(tmp_path):
+    return _create_mock_assessment(tmp_path, "os_hardening")
+
+
+def _create_mock_assessment(tmp_path: Path, fix_id: str) -> ComplianceRun:
     front = _create_mock_front_end(tmp_path)
-    profile = _create_mock_profile(tmp_path / "cache")
+    profile = _create_mock_profile(tmp_path / "cache", fix_id)
     request = _create_mock_request(tmp_path, "assess", baseline_id=None)
     request.scan.profile = str(profile)
     request.scan.user = "operator"
@@ -219,11 +223,14 @@ def test_inconclusive_recheck_does_not_imply_a_failed_role(assessment, action):
 
 
 @pytest.mark.parametrize("reboot", [True, False])
+@pytest.mark.parametrize("fix_id", ["os_hardening", "rhel9-stig"])
 def test_role_warnings_distinguish_predictions_from_deferred_reboots(
-    assessment, reboot
+    tmp_path, reboot, fix_id
 ):
+    assessment = _create_mock_assessment(tmp_path, fix_id)
+
     async def execute():
-        preview = _create_mock_preview(assessment)
+        preview = _create_mock_preview(assessment, community_fix_id=fix_id)
         await _prepare(preview)
         await _assess(preview)
         await _remediate(preview, role_warnings={"count": 1, "reboot_required": reboot})
@@ -235,8 +242,12 @@ def test_role_warnings_distinguish_predictions_from_deferred_reboots(
         assert preview.record["detail"].endswith(notice)
         assert ("may require a reboot" in preview.record["detail"]) is reboot
         assert "deferred" not in preview.record["detail"]
+        assert "systemctl --failed" not in notice
         apply = _create_mock_preview(
-            assessment, action="apply", preview_id=preview.record["id"]
+            assessment,
+            action="apply",
+            preview_id=preview.record["id"],
+            community_fix_id=fix_id,
         )
         await _prepare(apply)
         await _assess(apply)
@@ -247,6 +258,8 @@ def test_role_warnings_distinguish_predictions_from_deferred_reboots(
         assert "Review 31 role warnings in the Ansible log" in apply.record["detail"]
         assert ("deferred a required reboot" in apply.record["detail"]) is reboot
         assert "may require" not in apply.record["detail"]
+        notice = apply.record["remediation"]["role_warnings"]["notice"]
+        assert ("systemctl --failed" in notice) is (reboot and fix_id == "rhel9-stig")
 
     asyncio.run(execute())
 
