@@ -13,6 +13,10 @@ from rich.text import Text
 from kerkov.cli.workflows.render import SHORT_ID, run_view, runs_table
 from kerkov.core.cancellable_task import InterruptedByUser, run_interruptible
 from kerkov.core.compliance.baselines import builtin_baselines
+from kerkov.core.compliance.community_fixes import (
+    CommunityFixStore,
+    community_fix_catalog,
+)
 from kerkov.core.compliance.profile_sources import COMMIT_PATTERN, profile_catalog
 from kerkov.core.compliance.projects import ProfileProjects
 from kerkov.core.compliance.scap_catalog import scap_catalog, scap_preset
@@ -28,6 +32,7 @@ from kerkov.core.logging.logger_factory import get_logger
 from kerkov.core.process.ansi_strip import strip_ansi
 from kerkov.core.run_workspace import get_current_workspace
 from kerkov.core.workflows.compliance import ComplianceRun, merge_history
+from kerkov.core.workflows.compliance_plan import is_community_plan, run_community_plan
 from kerkov.core.workflows.context import WorkflowContext, WorkflowObserver
 from kerkov.core.workflows.registry import WorkflowDefinition, mode_mismatch_notice
 
@@ -442,7 +447,17 @@ async def start_run(
         # The engine only watches for Escape/Ctrl-C inside its turn; without the
         # watcher here, Ctrl-C during readiness would exit the whole CLI.
         await run_interruptible(run.prepare(), cli.input_manager)
-        if not run.saved_evidence_preview:
+        if is_community_plan(run):
+            async with cli.terminal_turn():
+                # End the terminal turn even when Stop interrupts a pending tool row.
+                run.output.start_turn()
+                try:
+                    await run_community_plan(
+                        run, cli.engine, cli.tools, cli.input_manager
+                    )
+                finally:
+                    run.output.end_turn()
+        elif not run.saved_evidence_preview:
             await cli.run_workflow_turn(
                 run.plan_message(),
                 approval=run,
@@ -476,8 +491,95 @@ async def start_run(
     if run.fell_short:
         cli._hold_queued_messages()
     record = run.projection()
-    _show_run(cli, record)
+    await _show_run(cli, record)
     return record
+
+
+def _catalog_role(**match: object) -> Optional[dict]:
+    for role in community_fix_catalog():
+        if role["scope"] == "Whole role" and all(
+            role[key] == value for key, value in match.items()
+        ):
+            return role
+    return None
+
+
+async def _assessment_role(cli: "KerkovCLI", record: Dict[str, Any]) -> Optional[dict]:
+    if record["status"] != "attention" or not _restartable(record):
+        return None
+    request = WorkflowRequest.model_validate(record["request"])
+    scan = request.scan
+    plan = record["plan"]
+    source = (plan.get("profile_bundle") or {}).get("source") or {}
+    evidence = record.get("after") or record.get("before") or {}
+    root = getattr(cli.config, "compliance_projects_dir", None)
+    if not (
+        root
+        and not (request.baseline_id or plan.get("baseline") or request.custom_profile)
+        and not (request.remediation or scan.openscap or request.scap_preset_id)
+        and (scan.user == "root" or scan.sudo)
+        and source.get("verification") == "cache-verified"
+        and evidence.get("engine") == "cinc"
+        and evidence.get("status") == "completed"
+        and evidence.get("evidence_status") == "scanned"
+        and evidence.get("profile_error_count") == 0
+        and evidence.get("counts", {}).get("failed")
+        and evidence.get("target")
+        == {"host": scan.host, "user": scan.user, "port": scan.port}
+        and evidence.get("sudo") == scan.sudo
+        and request.signature() == record.get("signature")
+    ):
+        return None
+
+    def resolve() -> Optional[dict]:
+        role = _catalog_role(profile_url=source.get("url"))
+        if not role:
+            return None
+        try:
+            return CommunityFixStore(Path(root)).resolve_role(
+                role["id"], role["profile_url"]
+            )
+        except (OSError, ValueError):
+            return None
+
+    return await asyncio.to_thread(resolve)
+
+
+def _role_notice(cli: "KerkovCLI", role: dict) -> None:
+    cli.console.print(
+        Text.assemble(
+            (
+                f"Whole role · {role['name']} · {role['publisher']} {role['version']}\n",
+                "bold yellow",
+            ),
+            f"{role['url']} · revision {role['revision']}\n",
+            "The role can change settings beyond failed checks and interrupt access. "
+            "Even a check-mode preview can make changes. Tool approvals still apply.\n",
+            role["note"],
+        )
+    )
+
+
+def _reviewed_role(record: Dict[str, Any]) -> Optional[dict]:
+    plan = record["plan"]
+    reviewed = plan.get("community_fix") or {}
+    files = plan["files"]
+    result = record.get("remediation") or {}
+    if not (
+        reviewed.get("id") == record["request"]["community_fix_id"]
+        and result.get("success") is True
+        and result.get("check") is True
+        and files.get("playbook")
+        and result.get("playbook_sha256") == files["playbook"]
+        and reviewed.get("playbook_sha256")
+        == files.get("source_playbook", files["playbook"])
+    ):
+        return None
+    return _catalog_role(
+        id=reviewed["id"],
+        revision=reviewed.get("revision"),
+        profile_url=reviewed.get("profile_url"),
+    )
 
 
 def _can_preview_scap(record: Dict[str, Any]) -> bool:
@@ -597,7 +699,26 @@ async def _preview_saved(
         if data.get("remediation"):
             data["remediation"]["check"] = True
         return validated(data)
+    role = await _assessment_role(cli, record)
+    if role:
+        request = record["request"]
+        return validated(
+            {
+                "action": "preview",
+                "resource_id": request["resource_id"],
+                "scan": request["scan"],
+                "community_fixes_of": record["id"],
+                "community_fix_id": role["id"],
+            }
+        )
     if not _can_preview_scap(record):
+        if (record.get("plan") or {}).get("profile_bundle") and not record["request"][
+            "scan"
+        ].get("openscap"):
+            raise ValueError(
+                "Review the Cinc findings manually. Preview requires failed checks on a "
+                "cache-verified profile, root or sudo, and an imported matching role."
+            )
         raise ValueError(
             "Choose a saved OpenSCAP catalog assessment with failed checks and "
             "root or sudo access, a preview with available fixes, or a verified "
@@ -630,7 +751,7 @@ def _next_command(label: str, command: str) -> Text:
     return Text.assemble(label, "\n", (command, "bold"))
 
 
-def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
+async def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
     cli.console.print(run_view(record))
     status = record["status"]
     request = record["request"]
@@ -649,7 +770,11 @@ def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
 
     # Full IDs also address older runs outside the recent prefix lookup.
     run_id = record["id"]
-    if _after_prerequisites(record):
+    if role := await _assessment_role(cli, record):
+        _role_notice(cli, role)
+        label = "Preview the whole role after reviewing its scope"
+        command = f"/workflow compliance preview {run_id}"
+    elif _after_prerequisites(record):
         label = "Prerequisites are ready. Preview the full fixes"
         command = f"/workflow compliance preview {run_id}"
     elif _reviewed_selection(record):
@@ -665,6 +790,15 @@ def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
         and not request.get("scap_fixes_of")
     ):
         label = "Apply only after reviewing the plan and evidence"
+        if request.get("community_fix_id"):
+            role = _reviewed_role(record)
+            if not role:
+                cli.console.print(
+                    "Review the role manually. Its preview no longer matches the catalog or playbook."
+                )
+                return
+            _role_notice(cli, role)
+            label = "After review, apply the whole role and verify"
         if (record.get("remediation") or {}).get("prerequisites_only"):
             label = "Install prerequisites only, then preview the fixes again"
         command = f"/workflow compliance apply {run_id}"
@@ -679,6 +813,14 @@ def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
         label = "Preview the fixes again"
         command = "/workflow compliance preview"
     elif status == "attention" or stopped:
+        if (
+            status == "attention"
+            and action == "assess"
+            and (record["plan"].get("profile_bundle") or {}).get("source")
+        ):
+            cli.console.print(
+                "No verified role is ready for this assessment. Review failed checks manually."
+            )
         label = "Recheck the host without applying fixes"
         command = f"/workflow compliance reassess {run_id}"
     else:
@@ -708,7 +850,7 @@ async def handle(
     if action == "show" and len(args) == 2:
         workspace = engagement_workspace()
         record = await asyncio.to_thread(load_run, workspace, args[1])
-        _show_run(cli, merge_history([record])[0])
+        await _show_run(cli, merge_history([record])[0])
         return
 
     runs = {"assess": 1, "preview": 1, "restart": 1, "apply": 2, "reassess": 2}
@@ -746,4 +888,8 @@ async def handle(
         except SetupCancelled:
             cli.console.print("[dim]Compliance setup cancelled.[/dim]")
             return
+    if request.community_fix_id:
+        role = _catalog_role(id=request.community_fix_id)
+        if role:
+            _role_notice(cli, role)
     await start_run(cli, definition, request)

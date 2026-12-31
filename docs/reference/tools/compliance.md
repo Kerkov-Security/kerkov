@@ -111,6 +111,11 @@ workflow command.
 /workflow compliance show 3f9c2a    # stages, readiness, controls, evidence paths
 ```
 
+The terminal and web console run OpenSCAP catalog plans, verified community
+Cinc scans and pinned community roles without a model call. The usual tool
+approvals still apply to each scan, change and verification. You can stop a
+run while it waits for approval or during tool execution.
+
 The CLI and TUI highlight the next command in **bold**. A failed assessment
 offers a restart when the saved profile is available. If checks need attention,
 review the evidence before using `/workflow compliance reassess <run-id>` to
@@ -133,6 +138,18 @@ noninteractive sudo access, choose fixes as follows.
    `/workflow compliance apply <selected-preview-id>` only if you want those
    changes. The initial list cannot be applied. Kerkov checks the host again
    before applying and verifies the result afterward under the usual approvals.
+
+When a [community Cinc assessment](#community-remediation-library) such
+as RHEL 9 STIG completes with failed checks, run
+`/workflow compliance preview <assessment-id>` to preview the **whole role**.
+This option is available when the profile was cache-verified, the scan
+used root or noninteractive sudo, and the matching pinned role was already
+imported. Check the publisher, revision and warnings before approval.
+The role can affect settings beyond failed checks and interrupt access.
+Even check mode can change the host. Use `/workflow compliance apply <preview-id>`
+only after reviewing the successful preview. If the matching role is
+unavailable, review the findings manually. The terminal never imports a
+role automatically.
 
 If an apply installed only prerequisites, use
 `/workflow compliance preview <apply-id>` to preview the full fixes with

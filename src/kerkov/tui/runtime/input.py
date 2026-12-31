@@ -97,7 +97,7 @@ class TuiInputManager(InterruptHandle):
         yield
 
     @contextlib.asynccontextmanager
-    async def takeover(self) -> AsyncIterator[None]:
+    async def takeover(self, *, interruptible: bool = False) -> AsyncIterator[None]:
         yield
 
     # Questions ------------------------------------------------------------

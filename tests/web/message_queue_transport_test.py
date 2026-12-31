@@ -734,8 +734,9 @@ async def test_a_compliance_run_that_falls_short_holds_the_queue(
     run.prepare = AsyncMock()
     run.plan_message = MagicMock(return_value="plan")
 
-    async def direct(_session, selected, _interrupt):
+    async def direct(selected, engine, tools, _interrupt):
         assert selected is run and community
+        assert engine is web.engine and tools is web.tools
         model.waiting.set()
         await model.release.wait()
 

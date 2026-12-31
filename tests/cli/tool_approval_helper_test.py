@@ -575,6 +575,18 @@ class PromptRenderingTest(unittest.TestCase):
             self._verdict("1", requester="scout"), "  ✓ approved · scout\n"
         )
 
+    def test_attached_agent_already_holds_the_terminal(self):
+        self._patch_console()
+        helper = _create_helper()
+        self._mock_answers(helper, "1")
+        result = asyncio.run(
+            helper.get_tool_usage_approval(
+                _create_mock_tool("exec"), {}, ApprovalMode.STRICT, requester="scout"
+            )
+        )
+        self.assertTrue(result.approved)
+        helper.input_manager.takeover.assert_not_called()
+
     def test_saved_rule_verdict_shows_the_rule_not_the_call(self):
         verdict = self._verdict("3")
         self.assertTrue(verdict.startswith("  ✓ approved · allow rule: exec("))

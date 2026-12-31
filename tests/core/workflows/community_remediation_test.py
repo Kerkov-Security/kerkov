@@ -75,8 +75,8 @@ def _create_mock_result(
     return ToolResult(success=True, output=json.dumps(data), metadata=data)
 
 
-def _create_mock_profile(cache: Path) -> Path:
-    url = _import_role(CommunityFixStore(cache), "os_hardening")
+def _create_mock_profile(cache: Path, fix_id: str = "os_hardening") -> Path:
+    url = _import_role(CommunityFixStore(cache), fix_id)
     item = cache / ProfileSource.parse(url).key
     generation = "a" * 32
     profile = item / "versions" / generation / "profile"

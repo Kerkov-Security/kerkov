@@ -924,16 +924,20 @@ def test_previewed_run_suggests_the_matching_apply(tmp_path):
     command = f"/workflow compliance apply {record['id']}"
     assert command in cli.console.export_text()
     assert command in _handle(cli, f"show {record['id']}", tmp_path)
-    compliance._show_run(cli, {**record, "persistence_error": "Could not save."})
+    asyncio.run(
+        compliance._show_run(cli, {**record, "persistence_error": "Could not save."})
+    )
     assert command not in cli.console.export_text()
-    compliance._show_run(
-        cli,
-        {
-            **record,
-            "request": {**record["request"], "action": "apply"},
-            "remediation": {"success": True, "prerequisites_only": True},
-            "status": "attention",
-        },
+    asyncio.run(
+        compliance._show_run(
+            cli,
+            {
+                **record,
+                "request": {**record["request"], "action": "apply"},
+                "remediation": {"success": True, "prerequisites_only": True},
+                "status": "attention",
+            },
+        )
     )
     output = cli.console.export_text()
     assert "/workflow compliance preview" in output
