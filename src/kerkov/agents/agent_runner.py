@@ -29,6 +29,7 @@ from kerkov.context.context_compactor import ContextCompactor
 from kerkov.context.token_tracker import TokenTracker
 from kerkov.core.config_manager import ConfigManager, get_config
 from kerkov.core.conversation_engine import (
+    OUTPUT_LIMIT_NOTICE,
     ApprovalStrategy,
     ConversationEngine,
     LoopSession,
@@ -474,6 +475,12 @@ class AgentRunner:
             if msg.role == "assistant" and msg.content:
                 last_text = msg.content
                 break
+
+        if last_response is not None and last_response.output_limit_reached:
+            last_text = (
+                f"{last_text}\n\n{OUTPUT_LIMIT_NOTICE} "
+                "No tool calls from the final reply ran."
+            ).strip()
 
         return AgentRunReport(
             status="stuck",

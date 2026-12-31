@@ -89,7 +89,8 @@ single model call completed the turn. If the provider reaches its output
 token limit, the reply stays marked as partial when you resume. The reported tokens still
 count toward usage, and the reply is ineligible for feedback. Kerkov skips
 all tool calls in a reply cut short by the output limit because their
-arguments may be incomplete.
+arguments may be incomplete. If a background agent hits that limit without
+returning any text, its parent receives a `stuck` report explaining the cutoff.
 
 If an Anthropic or Gemini stream ends before the provider signals completion,
 Kerkov saves any text already shown as a partial reply. It skips all tool calls

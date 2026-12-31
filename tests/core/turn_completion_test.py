@@ -102,7 +102,9 @@ def test_a_cut_off_completion_check_cannot_mark_the_turn_done() -> None:
     assert session.completion.status is None
     assert session.outcome == "stuck"
     assert not session.output.finals
-    assert [m.content for m in session.history if m.role == "assistant"] == [STOPPED]
+    assert session.history[-1].role == "assistant"
+    assert session.history[-1].content == STOPPED
+    assert not any(m.content == COMPLETION_CHECK_PROMPT for m in session.history)
 
 
 def test_a_confirmed_stop_leaves_no_trace_of_the_check():

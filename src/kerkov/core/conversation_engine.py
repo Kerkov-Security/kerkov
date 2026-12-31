@@ -1147,14 +1147,6 @@ class ConversationEngine:
                         queued, check_usage = await self._check_completion(session)
                         if queued is not None:
                             iteration -= 1
-                            self._append(
-                                session,
-                                Message(
-                                    role="user",
-                                    content=COMPLETION_CHECK_PROMPT,
-                                    context_only=True,
-                                ),
-                            )
                             session.output.assistant_text(response.content)
                             report_usage(response.usage)
                             continue
@@ -1286,11 +1278,16 @@ class ConversationEngine:
             logger.warning(f"Completion check failed ({type(exc).__name__})")
             return None, None
         remaining, status = split_end_turn(response)
-        if (
-            remaining.output_limit_reached
-            or remaining.tool_calls
-            or remaining.content.strip()
-        ):
+        if remaining.tool_calls or remaining.content.strip():
+            self._append(
+                session,
+                Message(
+                    role="user", content=COMPLETION_CHECK_PROMPT, context_only=True
+                ),
+            )
+            return response, None
+        if remaining.output_limit_reached:
+            # Let the loop report the cutoff without saving an unanswered prompt.
             return response, None
         state.status = status
         logger.info(f"Completion check ended the turn: {status or 'no answer'}")
