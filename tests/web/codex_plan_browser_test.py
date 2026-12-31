@@ -28,13 +28,45 @@ def _codex(**values: Any) -> list[dict[str, Any]]:
     return [*PROVIDERS[:-1], {**row, **values}]
 
 
-def _manage_codex(page: Page, **values: Any) -> None:
+LABELS = {"browser": "Codex", "plan": PLAN["label"]}
+BOTH_SIGN_INS = {
+    "label": LABELS["plan"],
+    "sign_in": "plan",
+    "signed_in": ["browser", "plan"],
+    "sign_in_labels": LABELS,
+}
+
+
+def _manage_codex(
+    page: Page, *, default: dict[str, Any] | None = None, **values: Any
+) -> None:
     catalog(page)
     page.locator("#provider-picker").click()
     models(page, ["claude-existing"], selected="claude-existing")
     page.locator("#provider-manage").click()
-    settings(page, _codex(**values))
+    settings(page, _codex(**values), default)
     page.locator("#provider-settings-select").select_option("codex")
+
+
+def _use(page: Page, sign_in: str, **result: Any) -> dict[str, Any]:
+    """Switch to a saved sign-in; returns the catalog request that follows."""
+    page.locator(f"#codex-{sign_in}-use").click()
+    request = last_request(page, "provider.configure")
+    assert request["sign_in"] == sign_in
+    payload = {"request_id": request["request_id"], "provider": "codex"}
+    emit(page, "provider.configured", {**payload, "persisted": True, **result})
+    expect(page.locator(f"#codex-{sign_in}-state")).to_contain_text("Used for Codex")
+    return last_request(page, "provider.catalog")
+
+
+def _reply_with_catalog(page: Page, request: dict[str, Any], sign_in: str) -> None:
+    endpoint = PLAN["endpoint"] if sign_in == "plan" else None
+    providers = _codex(label=LABELS[sign_in], endpoint=endpoint)
+    emit(
+        page,
+        "provider.catalog",
+        {"request_id": request["request_id"], "providers": providers, "active": PLAN},
+    )
 
 
 def test_first_plan_sign_in_is_confirmed_once(dashboard: Page) -> None:
@@ -77,29 +109,58 @@ def test_first_plan_sign_in_is_confirmed_once(dashboard: Page) -> None:
 
 def test_the_provider_label_follows_the_sign_in_both_ways(dashboard: Page) -> None:
     page = dashboard
-    labels = {"browser": "Codex", "plan": "Codex (ChatGPT plan)"}
-    _manage_codex(
-        page,
-        label=labels["plan"],
-        sign_in="plan",
-        signed_in=["browser", "plan"],
-        sign_in_labels=labels,
-    )
+    _manage_codex(page, **BOTH_SIGN_INS)
     selected = page.locator("#provider-settings-select option:checked")
     expect(selected).to_have_text("Codex (ChatGPT plan) · Configured")
     for sign_in in ("browser", "plan"):
-        page.locator(f"#codex-{sign_in}-use").click()
-        request = last_request(page, "provider.configure")
-        emit(
-            page,
-            "provider.configured",
-            {
-                "request_id": request["request_id"],
-                "provider": "codex",
-                "persisted": True,
-            },
-        )
-        expect(selected).to_have_text(f"{labels[sign_in]} · Configured")
+        _use(page, sign_in)
+        expect(selected).to_have_text(f"{LABELS[sign_in]} · Configured")
+
+
+def test_a_delayed_catalog_cannot_label_the_wrong_sign_in(dashboard: Page) -> None:
+    page = dashboard
+    _manage_codex(page, **BOTH_SIGN_INS)
+    delayed = _use(page, "browser")
+    latest = _use(page, "plan")
+    assert latest["request_id"] != delayed["request_id"]
+    page.locator("#provider-settings-back").click()
+    apply = page.locator("#provider-apply")
+
+    _reply_with_catalog(page, delayed, "browser")
+    expect(page.locator("#provider-status")).to_have_text("Loading providers…")
+    expect(apply).to_be_disabled()
+
+    _reply_with_catalog(page, latest, "plan")
+    models(page, [PLAN["model"]], selected=PLAN["model"])
+    expect(page.locator("#provider-select option:checked")).to_have_text(LABELS["plan"])
+    expect(page.locator("#provider-selection")).to_have_text(
+        f"{LABELS['plan']} / {PLAN['model']}"
+    )
+    # Shown only when the catalog's endpoint is the running plan's.
+    expect(page.locator(".provider-model-active")).to_be_visible()
+    expect(apply).to_be_enabled()
+
+
+def test_a_session_only_switch_keeps_the_default_label(dashboard: Page) -> None:
+    page = dashboard
+    default = {"provider": "codex", "model": PLAN["model"], "label": "Codex"}
+    rows = {**BOTH_SIGN_INS, "label": "Codex", "sign_in": "browser"}
+    _manage_codex(page, default=default, **rows)
+    selected = page.locator("#provider-settings-select option:checked")
+    summary = page.locator("#provider-default-summary")
+
+    request = _use(page, "plan", persisted=False, warning="This session only.")
+    _reply_with_catalog(page, request, "plan")
+    page.locator("#provider-settings-back").click()
+    page.locator("#provider-manage").click()
+    settings(page, _codex(**BOTH_SIGN_INS), default)
+    page.locator("#provider-settings-select").select_option("codex")
+    expect(selected).to_have_text(f"{LABELS['plan']} · Configured")
+    expect(summary).to_have_text(f"Default: Codex / {PLAN['model']}")
+
+    _use(page, "browser")
+    _use(page, "plan")
+    expect(summary).to_have_text(f"Default: {LABELS['plan']} / {PLAN['model']}")
 
 
 def test_a_saved_sign_in_can_be_used_again_without_signing_in(dashboard: Page) -> None:

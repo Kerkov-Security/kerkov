@@ -141,8 +141,9 @@ class ProviderPanel {
     this.el("provider-error").hidden = false;
   }
 
-  loadCatalog() {
-    if (!this.connected || this.catalogRequest || this.switching) return;
+  loadCatalog({ supersede = false } = {}) {
+    if (!this.connected || (this.catalogRequest && !supersede) || this.switching) return;
+    clearTimeout(this.catalogTimer);
     clearTimeout(this.modelsTimer);
     this.modelsRequest = null;
     this.models = [];

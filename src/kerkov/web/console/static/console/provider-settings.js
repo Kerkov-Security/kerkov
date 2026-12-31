@@ -317,6 +317,7 @@ class ProviderSettings {
             provider.sign_in = signIn;
             provider.label = provider.sign_in_labels?.[signIn] || provider.label;
             provider.signed_in = [...new Set([...(provider.signed_in || []), signIn])];
+            if (payload.persisted && this.defaultSelection?.provider === provider.id) this.defaultSelection.label = provider.label;
           }
           if (provider.auth_kind === "local") {
             provider.base_url = payload.base_url || this.el("provider-base-url").value.trim();
@@ -337,7 +338,8 @@ class ProviderSettings {
           : "Setup saved for this session. Choose a model to use it here.";
         if (payload.first_sign_in) this.el("chatgpt-plan-welcome").showModal();
         this.panel.resultText = "Provider setup saved";
-        this.panel.loadCatalog();
+        // A catalog still on its way describes the setup this one replaced.
+        this.panel.loadCatalog({ supersede: true });
       } else {
         this.defaultSelection = payload.default;
         this.notice = "Default saved for future sessions.";

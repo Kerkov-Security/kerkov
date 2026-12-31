@@ -49,6 +49,9 @@ from kerkov.providers.codex import (
     run_codex_oauth_browser_login,
     run_plan_browser_login,
 )
+from kerkov.providers.codex.oauth import CodexLoginFlow
+from kerkov.providers.codex.plan_oauth import ChatGPTPlanLoginFlow
+from kerkov.providers.codex.provider import CodexProvider
 from kerkov.providers.codex.sign_in import (
     CodexSignIn,
     codex_is_signed_in,
@@ -90,6 +93,19 @@ def _normalize_ollama_base_url(value: str) -> str:
         )
 
     return parsed._replace(scheme=parsed.scheme.lower(), path="").geturl()
+
+
+def _uses_sign_in(
+    provider: BaseLLMProvider, config: ConfigManager, sign_in: CodexSignIn
+) -> bool:
+    """Whether a Codex provider has the sign-in and state file `config` names."""
+    if not isinstance(provider, CodexProvider) or provider.token_manager is None:
+        return True
+    plan = sign_in is CodexSignIn.PLAN
+    flow = ChatGPTPlanLoginFlow if plan else CodexLoginFlow
+    if isinstance(provider, ChatGPTPlanProvider) != plan:
+        return False
+    return provider.token_manager.state_path == flow.configured_state_path(config)
 
 
 class ProviderSetupExtension(ABC):
@@ -324,9 +340,11 @@ class ProviderSetupExtension(ABC):
         codex_login_performed = False
         sign_in = chosen_sign_in or CodexSignIn.BROWSER
         codex_login = self.prompt_for_codex_login
+        codex_config: Optional[ConfigManager] = None
         if is_codex:
+            codex_config = get_config(reload=True)
             if chosen_sign_in is None:
-                sign_in = CodexSignIn(get_config(reload=True).codex_sign_in)
+                sign_in = CodexSignIn(codex_config.codex_sign_in)
             if sign_in is CodexSignIn.PLAN:
                 codex_login = self.prompt_for_plan_login
             if not self._signed_in_to_codex(sign_in):
@@ -335,16 +353,23 @@ class ProviderSetupExtension(ABC):
                 codex_login_performed = True
 
         def build_candidate() -> BaseLLMProvider:
-            # Another session can save the other sign-in at any time; building with
-            # it would charge a different account than the one selected here.
-            if not is_codex or (
+            if codex_config is None or (
                 chosen_sign_in is None
                 and get_config(reload=True).codex_sign_in == sign_in
             ):
-                return self.provder_manager.build_provider(provider_name)
-            return self.provder_manager.build_provider(
-                provider_name, config_overrides={"codex_sign_in": sign_in.value}
-            )
+                candidate = self.provder_manager.build_provider(provider_name)
+            else:
+                candidate = self.provder_manager.build_provider(
+                    provider_name, config_overrides={"codex_sign_in": sign_in.value}
+                )
+            # The builder reloads settings, which another session can change at any
+            # time; the new ones may name a different account to charge.
+            if codex_config and not _uses_sign_in(candidate, codex_config, sign_in):
+                raise ValueError(
+                    "Codex sign-in settings changed during setup, so the provider "
+                    "was not switched. Select Codex again to use the new settings."
+                )
+            return candidate
 
         ollama_base: Optional[str] = None
         if normalized_provider == "ollama":
@@ -678,7 +703,9 @@ class ProviderSetupExtension(ABC):
             return None
         if selected == CODEX_PLAN_CHOICE and plan_active:
             return current_provider
-        if selected == "codex" and (plan_active or current_provider != "codex"):
+        if selected == "codex" and plan_active:
+            return f"codex {CodexSignIn.BROWSER.value}"
+        if selected == "codex" and current_provider != "codex":
             # Another session can have saved the plan while the picker was open.
             latest = get_config(reload=True)
             if latest.codex_sign_in == CodexSignIn.PLAN or codex_is_signed_in(
