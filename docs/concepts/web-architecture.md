@@ -320,7 +320,7 @@ membership and connectivity, and resolves context limits before committing the
 selection. Switching holds the session lock and is refused during parent turns
 or active agents. It preserves the engagement, inventory, and usage; oversized
 history is summarized with the old provider before a smaller model is installed.
-Codex candidates share the session's token manager, with serialized token
+Codex candidates share the session's token manager for that sign-in, with serialized token
 refresh, so catalog requests do not leave the active provider with stale auth.
 Provider requests run in bounded background tasks so catalogs and validation
 cannot block approval responses. Blocking provider work uses a separate pool
@@ -368,6 +368,18 @@ CLI and web share URL validation, PKCE, exchange and installation. Managers for
 the same normalized state-file path share a refresh/install lock and reload saved
 authentication before use, so another tab cannot restore an old account or reuse
 a rotated refresh token. A manager for another path is never reused.
+
+With `sign_in: "plan"`, `provider.login` runs `ChatGPTPlanLoginFlow` instead,
+through the same listener, lock and events. The two sign-ins keep separate state
+files and token managers, and a session never gives one's manager to the other.
+A sign-out in another session holds here too: the removed sign-in cannot be chosen
+or renewed, and a login that finished before the sign-out is not saved after it.
+A completed login selects its sign-in as `codex_sign_in`, for this session and in
+the user settings; `provider.configure` with `sign_in` selects one that is already
+signed in. Saving Codex as the default is refused while new sessions would start
+with the other sign-in. The `label` of a Codex default names the sign-in new
+sessions start with, which can differ from this session's. A plan provider reports its API URL as `endpoint` and sets
+`chatgpt_plan`, so the picker can tell the two apart.
 
 Callback binding defaults to loopback. An explicit `0.0.0.0` bind supports the
 Compose container's callback port, published on host `127.0.0.1:1455`; arbitrary

@@ -27,6 +27,11 @@ from kerkov.core.custom_endpoint import (
 )
 from kerkov.providers import create_provider_from_name
 from kerkov.providers.base_provider import BaseLLMProvider
+from kerkov.providers.codex.sign_in import (
+    SIGN_IN_LABELS,
+    CodexSignIn,
+    startup_sign_in,
+)
 from kerkov.providers.labels import (
     PROVIDER_LABELS,
     configured_provider_id,
@@ -138,6 +143,21 @@ def _ollama_endpoint(value: Any) -> tuple[str, str, int, str]:
     return parsed.scheme, hostname, port, parsed.path
 
 
+def _with_sign_in(config: ConfigManager, sign_in: CodexSignIn) -> ConfigManager:
+    return config.model_copy(update={"codex_sign_in": sign_in.value})
+
+
+def _default_selection(
+    provider_id: str, model: str, config: ConfigManager
+) -> dict[str, str]:
+    """The default to show; for Codex, labelled with the sign-in a restart uses."""
+    default = {"provider": provider_id, "model": model}
+    if provider_id == "codex":
+        startup = config.model_copy(update={"codex_sign_in": startup_sign_in()})
+        default["label"] = selection.catalog_label(provider_id, startup)
+    return default
+
+
 def _environment_warning(values: dict[str, str]) -> Optional[str]:
     for name, value in values.items():
         override = os.environ.get(name)
@@ -203,6 +223,12 @@ class WebProviderSettings:
             allowed |= {"model", "context_tokens", "caches_prompt_prefix"}
         if operation == "configure":
             allowed.add("persist")
+            if provider_id == "codex" and "sign_in" in content:
+                self._check_fields(
+                    content, {"type", "request_id", "provider", "sign_in"}
+                )
+                await self._use_sign_in(request_id, content["sign_in"], message_pending)
+                return
         self._check_fields(content, allowed)
         if provider_id == "codex" and operation == "configure":
             raise ProviderSelectionError(
@@ -263,6 +289,34 @@ class WebProviderSettings:
             api_key, {"ollama_base": normalize_ollama_url(content["base_url"])}
         )
 
+    async def _use_sign_in(
+        self, request_id: str, choice: Any, message_pending: bool
+    ) -> None:
+        """Return to a Codex sign-in that is still signed in."""
+        if choice not in list(CodexSignIn):
+            raise ProviderSelectionError("Unsupported Codex sign-in.")
+        sign_in = CodexSignIn(choice)
+        if self.providers.switching or self.session._lock.locked():
+            raise ProviderSelectionError("Wait for the current request to finish.")
+        self.guard_mutation(message_pending)
+        self.providers.switching = True
+        try:
+            async with self.session._lock:
+                if not await self._worker(self._signed_in_to_codex, sign_in):
+                    raise ProviderSelectionError("Sign in first to use this sign-in.")
+                payload = await self.providers.choose_sign_in(self, sign_in)
+                self.providers._emit(
+                    "provider.configured", {"request_id": request_id, **payload}
+                )
+        finally:
+            self.providers.switching = False
+
+    def _signed_in_to_codex(self, sign_in: CodexSignIn) -> bool:
+        config = _with_sign_in(self.session.config, sign_in)
+        return self.providers._configured(
+            "codex", self.providers._candidate_config("codex", config)
+        )
+
     async def _worker(self, function: Callable[..., _T], *args: Any) -> _T:
         return await asyncio.wait_for(
             run_provider_worker(function, *args),
@@ -276,9 +330,9 @@ class WebProviderSettings:
         for provider_id in PROVIDER_LABELS:
             row: dict[str, Any] = {
                 "id": provider_id,
-                "label": provider_label(provider_id, config.custom_base_url),
+                "label": selection.catalog_label(provider_id, config),
                 "configured": self.providers._configured(
-                    provider_id, self.providers._candidate_config(provider_id)
+                    provider_id, self.providers._candidate_config(provider_id, config)
                 ),
                 "auth_kind": (
                     "local"
@@ -292,6 +346,19 @@ class WebProviderSettings:
                     )
                 ),
             }
+            if provider_id == "codex":
+                row["sign_in"] = config.codex_sign_in
+                row["signed_in"] = [
+                    sign_in.value
+                    for sign_in in CodexSignIn
+                    if self._signed_in_to_codex(sign_in)
+                ]
+                row["sign_in_labels"] = {
+                    sign_in.value: selection.catalog_label(
+                        provider_id, _with_sign_in(config, sign_in)
+                    )
+                    for sign_in in CodexSignIn
+                }
             if provider_id == CUSTOM_PROVIDER and config.custom_base_url:
                 try:
                     row["base_url"] = normalize_custom_base_url(config.custom_base_url)
@@ -329,10 +396,11 @@ class WebProviderSettings:
         )
         payload = {
             "providers": rows,
-            "default": {
-                "provider": provider_id if provider_id in PROVIDER_LABELS else "",
-                "model": model if self.providers._valid_model_id(model) else "",
-            },
+            "default": _default_selection(
+                provider_id if provider_id in PROVIDER_LABELS else "",
+                model if self.providers._valid_model_id(model) else "",
+                config,
+            ),
         }
         if warning:
             payload["warning"] = warning
@@ -485,7 +553,17 @@ class WebProviderSettings:
             except ProviderSelectionError:
                 matches = False
         else:
-            # Codex OAuth sign-in always persists its tokens.
+            # Both Codex sign-ins save their tokens, but a new session may use
+            # the other one.
+            used = CodexSignIn(self.session.config.codex_sign_in)
+            startup = startup_sign_in()
+            if startup != used:
+                raise ProviderSelectionError(
+                    f"New sessions use Codex's {SIGN_IN_LABELS.get(startup, startup)}, "
+                    f"not the {SIGN_IN_LABELS[used]} tested here. Choose the sign-in "
+                    "again in Manage providers before saving a default. If "
+                    "CODEX_SIGN_IN is set in the environment, update it first."
+                )
             matches = True
         if not matches:
             raise ProviderSelectionError(
@@ -671,7 +749,7 @@ class WebProviderSettings:
         )
         payload = {
             "request_id": request_id,
-            "default": {"provider": provider_id, "model": model},
+            "default": _default_selection(provider_id, model, self.session.config),
         }
         warning = _environment_warning(values)
         if warning:

@@ -12,7 +12,9 @@ from kerkov.core import config_manager
 from kerkov.core.config_manager import ConfigManager
 from kerkov.providers.codex.auth import (
     CodexAuthConfig,
+    CodexSignInError,
     CodexTokenManager,
+    clear_codex_auth_state,
     load_codex_state,
     persist_codex_state,
 )
@@ -135,6 +137,72 @@ def test_install_waits_for_old_refresh_and_prevents_later_reversion(
             release.set()
     assert refreshing.ensure_valid_token(force_refresh=True) == "new-access"
     assert load_codex_state(path) == _credentials("new")
+
+
+def test_a_sign_out_elsewhere_stops_a_live_manager(tmp_path, monkeypatch):
+    path = tmp_path / "auth.json"
+    persist_codex_state(path, _credentials("old"))
+    manager = _create_mock_manager(path)
+    monkeypatch.setattr(
+        "kerkov.providers.codex.auth.httpx.Client",
+        lambda **kwargs: pytest.fail("a removed sign-in was renewed"),
+    )
+    clear_codex_auth_state(path)
+
+    for force_refresh in (False, True):
+        with pytest.raises(ValueError, match="Select Codex with /provider"):
+            manager.ensure_valid_token(force_refresh)
+    assert not path.exists()
+
+    persist_codex_state(path, _credentials("new"))
+    assert manager.ensure_valid_token() == "new-access"
+
+
+def test_a_renewal_in_progress_cannot_undo_a_sign_out(tmp_path, monkeypatch):
+    path = tmp_path / "auth.json"
+    persist_codex_state(path, {**_credentials("old"), "CODEX_TOKEN_EXPIRES_AT": "1"})
+    manager = _create_mock_manager(path)
+    client = MagicMock()
+    client.__enter__.return_value = client
+
+    def post(*args, **kwargs):
+        clear_codex_auth_state(path)
+        return MagicMock(json=lambda: {"access_token": "rotated-access"})
+
+    client.post.side_effect = post
+    monkeypatch.setattr(
+        "kerkov.providers.codex.auth.httpx.Client", lambda **kwargs: client
+    )
+
+    with pytest.raises(ValueError, match="Missing Codex access token"):
+        manager.ensure_valid_token()
+    assert not path.exists()
+
+
+def test_an_unreadable_file_is_not_a_sign_out(tmp_path):
+    path = tmp_path / "auth.json"
+    persist_codex_state(path, _credentials("old"))
+    manager = _create_mock_manager(path)
+    path.write_text("{", encoding="utf-8")
+    assert not manager.signed_out()
+    path.write_text("{}", encoding="utf-8")
+    assert manager.signed_out()
+
+
+def test_a_finished_sign_in_cannot_undo_a_later_sign_out(tmp_path, monkeypatch):
+    path = tmp_path / "auth.json"
+    persist_codex_state(path, _credentials("old"))
+    monkeypatch.setattr(
+        "kerkov.providers.codex.oauth.exchange_codex_oauth_code",
+        lambda *args: _credentials("new"),
+    )
+    flow = CodexLoginFlow(ConfigManager(codex_state_path=str(path)))
+    updates = flow.exchange("code")
+    clear_codex_auth_state(path)
+
+    with pytest.raises(CodexSignInError, match="Sign in again"):
+        flow.install(updates)
+    assert not path.exists()
 
 
 def test_login_does_not_reuse_manager_for_a_different_state_path(tmp_path):

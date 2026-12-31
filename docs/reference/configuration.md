@@ -127,6 +127,7 @@ startup warns and skips the affected file. Repair the file before using Codex.
 | `CODEX_OAUTH_SCOPE` | `openid profile email offline_access` | Requested OAuth scopes. |
 | `CODEX_BASE_URL` | `https://chatgpt.com/backend-api` | Codex API endpoint. |
 | `CODEX_STATE_PATH` | `data/providers/codex/auth.json` | Where runtime OAuth tokens are persisted. A relative path resolves against the Kerkov checkout, or `~/.kerkov` when Kerkov is installed, never the working directory. |
+| `CODEX_PLAN_STATE_PATH` | _(unset)_ | Where the [ChatGPT plan sign-in](#chatgpt-plan-sign-in) is saved. When unset, `auth-plan.json` beside `CODEX_STATE_PATH`. Relative paths resolve as for `CODEX_STATE_PATH`. It must be a different file. |
 | `CODEX_ACCOUNT_ID` | _(unset)_ | Account ID sent with Codex requests. |
 | `CODEX_TOKEN_EXPIRES_AT` | _(unset)_ | Cached token expiry timestamp. |
 
@@ -134,6 +135,31 @@ Interactive Codex sign-in in both the CLI and web console requires a new access
 token containing a ChatGPT account ID and a new refresh token from the token
 endpoint. Custom OAuth endpoints must return both; sign-in does not fall back
 to a previously configured refresh token or `CODEX_ACCOUNT_ID`.
+
+#### ChatGPT plan sign-in
+
+The `codex` provider has two sign-ins. `browser`, the default, uses the settings
+above. `plan` uses
+[OpenAI's documented flow](https://developers.openai.com/siwc/token-sharing-open-source)
+for locally hosted apps, which is in preview. Each keeps its own file, so you can
+be signed in to both.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `CODEX_SIGN_IN` | `browser` | Sign-in to start with: `browser` or `plan`. Kerkov saves your last choice in `~/.kerkov/settings.json`; environment and `.env` values override it. |
+
+The plan sign-in always talks to `auth.openai.com` and `api.openai.com`. It
+ignores `CODEX_BASE_URL`, `CODEX_MODELS_CLIENT_VERSION`, `CODEX_ACCESS_TOKEN`,
+`CODEX_ACCOUNT_ID` and the `CODEX_OAUTH_*` settings, except two: it takes the
+callback port from `CODEX_OAUTH_REDIRECT_URI` and honors
+`CODEX_OAUTH_CALLBACK_BIND_HOST`. The callback address is always
+`http://127.0.0.1:<port>/auth/callback`.
+
+Beside the sign-in, `auth-plan-host.json` holds a random ID for this Kerkov
+install, which OpenAI requires. It is not a credential. Do not copy it to another
+machine.
+
+#### Codex models
 
 The Codex model picker shows models the service lists for your account and
 the client version Kerkov supports. If models are missing after sign-in,
