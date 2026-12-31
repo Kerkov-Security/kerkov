@@ -14,6 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+import yaml
 from pydantic import ValidationError
 
 from kerkov.core.approval_types import ToolApprovalResult
@@ -725,6 +726,11 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     f"Apply installs missing {prerequisites['name']} first. "
                     + plan["changes"]
                 )
+                if self.request.community_fix_id == "rhel9-stig":
+                    plan["changes"] += (
+                        " On GNOME hosts, Kerkov writes the role's login banner to "
+                        "the text key and repairs stray paragraphs from version 2.9.1."
+                    )
 
     def _stage_prerequisites(
         self, directory: Path, source: Path, preview: dict[str, Any] | None
@@ -751,15 +757,18 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         wrapper = root / "remediation.yml"
         if wrapper.exists() or wrapper.is_symlink():
             raise ValueError("Unexpected file at the remediation wrapper path")
-        wrapper.write_text(
-            json.dumps(
-                [
-                    {"ansible.builtin.import_playbook": os.path.relpath(prep, root)},
-                    {"ansible.builtin.import_playbook": entry, "when": guard},
-                ]
-            ),
-            encoding="utf-8",
-        )
+        plays: list[dict[str, Any]] = [
+            {"ansible.builtin.import_playbook": os.path.relpath(prep, root)}
+        ]
+        role: dict[str, Any] = {"ansible.builtin.import_playbook": entry, "when": guard}
+        if self.request.community_fix_id == "rhel9-stig":
+            # The pinned 2.9.1 task writes multiline text to the boolean enable
+            # key. Replace that task only, leaving 271010 to enable the banner.
+            role["vars"] = {"rhel_09_171011": False}
+            banner = bundled_playbook("rhel9_stig_banner")
+            plays.extend(yaml.safe_load(banner.read_text(encoding="utf-8")))
+        plays.append(role)
+        wrapper.write_text(json.dumps(plays), encoding="utf-8")
         self._plan_paths = {
             "prerequisites": prep,
             "source_playbook": source,

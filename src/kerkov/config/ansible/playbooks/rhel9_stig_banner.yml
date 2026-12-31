@@ -1,0 +1,58 @@
+- name: Kerkov | RHEL-09-171011 | Configure the graphical login banner
+  hosts: all
+  gather_facts: false
+  become: true
+  vars:
+    kerkov_banner_file: /etc/dconf/db/local.d/01-banner-message
+    kerkov_role_defaults: "{{ playbook_dir }}/roles/lockdown_stig/defaults/main/main.yml"
+    kerkov_banner: "{{ (lookup('ansible.builtin.file', kerkov_role_defaults) | from_yaml).rhel9stig_logon_banner_nice }}"
+    kerkov_linebreak: "\n"
+    kerkov_paragraph: "\n\n"
+    kerkov_orphaned_lines: >-
+      {{ kerkov_banner.strip().split(kerkov_paragraph)[1:]
+         | map('replace', kerkov_linebreak, ' ') | join(kerkov_paragraph) }}
+  tasks:
+    - name: Kerkov | Check for the same GNOME marker as the pinned role
+      ansible.builtin.stat:
+        path: /usr/share/gnome/gnome-version.xml
+      register: kerkov_gnome
+      when: kerkov_stig_package_preview is skipped
+
+    - name: Kerkov | Keep login-screen text separate from banner-message-enable
+      when:
+        - kerkov_stig_package_preview is skipped
+        - kerkov_gnome.stat.exists
+      block:
+        - name: Kerkov | Inspect the existing login banner
+          ansible.builtin.stat:
+            path: "{{ kerkov_banner_file }}"
+          register: kerkov_banner_stat
+
+        - name: Kerkov | Require a regular banner file
+          ansible.builtin.assert:
+            that: not kerkov_banner_stat.stat.exists or kerkov_banner_stat.stat.isreg
+
+        # In 2.9.1, 271010 replaces the first line with true and leaves all
+        # subsequent banner paragraphs as bare lines. Match only that residue.
+        - name: Kerkov | Repair the exact leftover paragraphs from a partial 2.9.1 run
+          ansible.builtin.replace:
+            path: "{{ kerkov_banner_file }}"
+            regexp: >-
+              ^(banner-message-enable[ \t]*=[ \t]*true)\n\n{{ kerkov_orphaned_lines | regex_escape }}$
+            replace: '\1'
+          when: kerkov_banner_stat.stat.exists and kerkov_orphaned_lines | length > 0
+          notify: Kerkov | Refresh the login database
+
+        - name: Kerkov | Write the pinned banner as one quoted dconf value
+          community.general.ini_file:
+            path: "{{ kerkov_banner_file }}"
+            section: org/gnome/login-screen
+            option: banner-message-text
+            value: "{{ kerkov_banner.split() | join(' ') | to_json }}"
+            mode: u-x,go-wx
+          notify: Kerkov | Refresh the login database
+
+  handlers:
+    - name: Kerkov | Refresh the login database
+      ansible.builtin.command: dconf update
+      when: not ansible_check_mode and 'dconf' in ansible_facts.packages
