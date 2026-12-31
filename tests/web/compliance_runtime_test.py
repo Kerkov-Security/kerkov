@@ -5,6 +5,7 @@ import hashlib
 import json
 import shlex
 import sys
+import threading
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -799,6 +800,50 @@ async def test_stop_skips_scap_apply_evidence_comparison(tmp_path, monkeypatch):
             compare.assert_not_called()
         assert run.record["status"] == "interrupted"
         assert "scap_verification" not in run.record
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_scap_comparison_persists_interrupted_apply(
+    tmp_path, monkeypatch
+):
+    session = _create_mock_session(tmp_path)
+    preset = "cis-server-l1-rhel9-ssg-0.1.82"
+    with _create_mock_scap_plan(tmp_path, session, monkeypatch, preset) as plan:
+        request, assessment, rule, _ = plan
+        request.update(
+            action="apply",
+            scap_fixes_of="a" * 32,
+            preview_id="b" * 32,
+            scap_rule_ids=[rule],
+        )
+        run = build_run(session, request, "disconnecting")
+        run.remediation_attempted = True
+        run.record.update(before=assessment, after=assessment)
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        release = threading.Event()
+
+        def compare(*args):
+            loop.call_soon_threadsafe(started.set)
+            release.wait(timeout=5)
+            return ["Late summary"]
+
+        with patch(
+            "kerkov.core.workflows.compliance.scap_verification_summary", compare
+        ):
+            task = asyncio.create_task(run.finish(EventInterrupt()))
+            try:
+                await asyncio.wait_for(started.wait(), timeout=5)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            finally:
+                release.set()
+        saved = run.store.load(run.record["id"])
+        assert saved["status"] == "interrupted"
+        assert saved["stage"] == "finished"
+        assert saved["remediation_attempted"]
+        assert "scap_verification" not in saved
 
 
 @pytest.mark.asyncio

@@ -1419,10 +1419,12 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             )
         )
         task = asyncio.current_task()
+        cancelled: asyncio.CancelledError | None = None
 
         def stopping() -> bool:
             return (
-                interrupt.interrupt_requested.is_set()
+                cancelled is not None
+                or interrupt.interrupt_requested.is_set()
                 or self.context.closed()
                 or bool(task and task.cancelling())
             )
@@ -1439,12 +1441,17 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 summary = await asyncio.to_thread(
                     scap_verification_summary, self.workspace, record, self._evidence
                 )
+            except asyncio.CancelledError as exc:
+                # Persist the interrupted Apply before propagating a disconnect.
+                cancelled = exc
             except (OSError, ValueError):
-                summary = [
-                    "Rule comparison unavailable. Check the saved assessment evidence."
-                ]
-            if not stopping():
-                record["scap_verification"] = summary
+                if not stopping():
+                    record["scap_verification"] = [
+                        "Rule comparison unavailable. Check the saved assessment evidence."
+                    ]
+            else:
+                if not stopping():
+                    record["scap_verification"] = summary
         if stopping():
             status, detail = (
                 "interrupted",
@@ -1552,6 +1559,8 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     "The compliance result could not be saved to conversation history. "
                     "Check the run record before relying on it after resume."
                 )
+        if cancelled is not None:
+            raise cancelled
 
 
 def merge_history(
