@@ -1703,6 +1703,8 @@ function handleSocketEvent(data) {
 }
 
 function connectSocket() {
+  // The server has one ordered writer. Only complete events reach the panels.
+  let pendingChunks = null;
   const protocol = window.location.protocol === "https:" ? "wss" : "ws";
   const url = `${protocol}://${window.location.host}/ws/console/`;
   try {
@@ -1726,6 +1728,7 @@ function connectSocket() {
   });
 
   socket.addEventListener("close", () => {
+    pendingChunks = null;
     finishAssistantStream();
     activityFeed.disconnected();
     agentsPanel.setConnected(false);
@@ -1749,7 +1752,21 @@ function connectSocket() {
     let data;
     try {
       data = JSON.parse(event.data);
+      if (data?.type === "transport.chunk") {
+        const { id, index, count, data: part } = data.payload;
+        if (typeof id !== "string" || !id || !Number.isSafeInteger(count) || count < 2 ||
+            typeof part !== "string" || !part) throw new Error("Invalid event chunk");
+        if (index === 0) pendingChunks = { id, count, parts: [] };
+        if (pendingChunks?.id !== id || count !== pendingChunks.count || index !== pendingChunks.parts.length) {
+          throw new Error("Out-of-order event chunk");
+        }
+        pendingChunks.parts.push(part);
+        if (pendingChunks.parts.length < count) return;
+        data = JSON.parse(pendingChunks.parts.join(""));
+      }
+      pendingChunks = null;
     } catch (_error) {
+      pendingChunks = null;
       appendActivity("Malformed WebSocket event", true);
       return;
     }

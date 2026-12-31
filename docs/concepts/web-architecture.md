@@ -88,6 +88,13 @@ Browser events use this envelope:
 }
 ```
 
+The console sends events up to 1 MiB as a single WebSocket message. Larger
+events, including assessment histories and report exports, arrive as consecutive
+`transport.chunk` envelopes. Each payload has a shared `id`, a zero-based
+`index`, a total `count` and a slice of the JSON string in `data`. The browser
+joins the slices on that socket before dispatching the original event. An
+interrupted sequence is discarded. Incoming requests and their limits are unchanged.
+
 Initial event families:
 
 - `session.ready`, `session.cleared`
