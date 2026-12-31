@@ -98,16 +98,17 @@ class AnsibleToolTest(unittest.TestCase):
             self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
 
     def test_invalid_optional_role_warnings_do_not_leak_into_recap(self):
-        for value in (None, "private", True, -1, 0, 3):
+        marker = "private-role-warning"
+        for value in (None, marker, True, -1, 0, 3):
             self.executor.summary["role_warnings"] = {
                 "count": value,
                 "reboot_required": True,
-                "message": "private",
+                "message": marker,
             }
             result = asyncio.run(self.tool.execute(self.params))
             self.assertTrue(result.success)
             self.assertNotIn("role_warnings", result.metadata)
-            self.assertNotIn("private", result.output)
+            self.assertNotIn(marker, result.output)
 
     def test_local_role_counts_only_completed_visible_warning_tasks(self):
         binary = ansible_binary()
