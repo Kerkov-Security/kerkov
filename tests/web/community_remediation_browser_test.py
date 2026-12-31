@@ -463,6 +463,44 @@ def test_saved_preview_never_resumes_auto_apply(dashboard: Page):
     assert not sent(page, "compliance.project.prepare")
 
 
+def test_prerequisite_preview_limits_apply_and_offers_new_preview(dashboard: Page):
+    page = dashboard
+    record, role = _assessment(page)
+    page.get_by_role("button", name="Preview whole role").click()
+    request, preview = _preview(page, record, role)
+    preview["plan"].update(
+        prerequisites={"name": "RHEL 9 STIG packages", "only": False},
+        files={"playbook": "c" * 64, "source_playbook": "a" * 64},
+    )
+    preview["remediation"].update(playbook_sha256="c" * 64, prerequisites_only=True)
+    _finish(page, request, preview)
+    card = page.get_by_role("article", name="Compliance preview")
+    expect(card.locator("button.inventory-primary:visible")).to_have_text(
+        "Apply prerequisites & verify"
+    )
+    expect(card.get_by_role("button", name="Apply whole role & verify")).to_have_count(
+        0
+    )
+    card.get_by_role("button", name="Apply prerequisites & verify").click()
+    request = last_request(page, "compliance.run")
+    assert request["workflow_request"]["preview_id"] == preview["id"]
+    applied = dict(
+        preview,
+        id="d" * 32,
+        request=request["workflow_request"],
+        status="attention",
+        after=record["before"],
+        remediation={"prerequisites_only": True, "success": True, "check": False},
+    )
+    _finish(page, request, applied)
+    again = page.get_by_role("button", name="Preview fixes again")
+    expect(again).to_have_class(re.compile("inventory-primary"))
+    again.click()
+    retry = last_request(page, "compliance.run")["workflow_request"]
+    assert retry["action"] == "preview" and retry["preview_id"] is None
+    assert retry["community_fixes_of"] == record["id"]
+
+
 def test_manual_role_preview_from_conversation_waits_for_apply(dashboard: Page):
     page = dashboard
     record, role = _assessment(page)

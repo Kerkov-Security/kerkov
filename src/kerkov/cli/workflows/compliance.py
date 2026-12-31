@@ -425,6 +425,8 @@ def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
         and record["plan"].get("remediation")
     ):
         label = "Apply only after reviewing the plan and evidence"
+        if (record.get("remediation") or {}).get("prerequisites_only"):
+            label = "Install prerequisites only, then preview the fixes again"
         command = f"/workflow compliance apply {run_id}"
     elif stopped and action == "assess":
         label = "Restart assessment"

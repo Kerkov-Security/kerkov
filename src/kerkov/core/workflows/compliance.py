@@ -608,10 +608,17 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 variables = [
                     str(local_file(v, self.workspace)) for v in params.vars_files
                 ]
-            if self.request.bootstrap_python or self.request.community_fix_id == "rhel9-stig":
+            if (
+                self.request.bootstrap_python
+                or self.request.community_fix_id == "rhel9-stig"
+            ):
                 prerequisites = self._stage_prerequisites(directory, playbook, preview)
-                files.update({name: file_digest(path) for name, path in self._plan_paths.items()})
-                playbook = self._plan_paths["prerequisites" if prerequisites["only"] else "playbook"]
+                files.update(
+                    {name: file_digest(path) for name, path in self._plan_paths.items()}
+                )
+                playbook = self._plan_paths[
+                    "prerequisites" if prerequisites["only"] else "playbook"
+                ]
             else:
                 files["playbook"] = file_digest(playbook)
             for variable in variables:
@@ -699,9 +706,14 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             plan = self.record["plan"]
             plan["prerequisites"] = prerequisites
             if prerequisites["only"]:
-                plan["changes"] = "Install missing prerequisites only. Preview again before applying fixes."
+                plan["changes"] = (
+                    "Install missing prerequisites only. Preview again before applying fixes."
+                )
             else:
-                plan["changes"] = f"Apply installs missing {prerequisites['name']} first. " + plan["changes"]
+                plan["changes"] = (
+                    f"Apply installs missing {prerequisites['name']} first. "
+                    + plan["changes"]
+                )
 
     def _stage_prerequisites(
         self, directory: Path, source: Path, preview: dict[str, Any] | None
@@ -716,15 +728,22 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             guard = "kerkov_stig_package_preview is skipped"
             name = "RHEL 9 STIG packages"
         # Stable relative imports keep the plan identical across fresh run directories.
-        entry = str(source.relative_to(directory)) if source.is_relative_to(directory) else str(source)
+        entry = (
+            str(source.relative_to(directory))
+            if source.is_relative_to(directory)
+            else str(source)
+        )
         if any(token in entry for token in ("{{", "{%", "{#")):
             raise ValueError("The reviewed playbook path cannot contain a template")
         wrapper = directory / "remediation.yml"
         wrapper.write_text(
-            json.dumps([
-                {"ansible.builtin.import_playbook": prep.name},
-                {"ansible.builtin.import_playbook": entry, "when": guard},
-            ]), encoding="utf-8"
+            json.dumps(
+                [
+                    {"ansible.builtin.import_playbook": prep.name},
+                    {"ansible.builtin.import_playbook": entry, "when": guard},
+                ]
+            ),
+            encoding="utf-8",
         )
         self._plan_paths = {
             "prerequisites": prep,
@@ -741,7 +760,9 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 or result.get("playbook_sha256") != file_digest(wrapper)
                 or result.get("prerequisites_only") is not only
             ):
-                raise ValueError("Preview the current prerequisites and playbook again before applying")
+                raise ValueError(
+                    "Preview the current prerequisites and playbook again before applying"
+                )
         return {"name": name, "only": only, "source_playbook": str(source)}
 
     def _prepare_community_role(
@@ -779,7 +800,8 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 or result.get("success") is not True
                 or result.get("check") is not True
                 or result.get("playbook_sha256") != preview["plan"]["files"]["playbook"]
-                or reviewed.get("playbook_sha256") != preview["plan"]["files"].get(
+                or reviewed.get("playbook_sha256")
+                != preview["plan"]["files"].get(
                     "source_playbook", preview["plan"]["files"]["playbook"]
                 )
                 or reviewed.get("id") != self.request.community_fix_id
@@ -1327,7 +1349,9 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             prerequisites = self.record["plan"].get("prerequisites")
             if prerequisites:
                 self.record["remediation"]["prerequisites_only"] = (
-                    _prerequisites_only(metadata) if self.request.action == "preview" else prerequisites["only"]
+                    _prerequisites_only(metadata)
+                    if self.request.action == "preview"
+                    else prerequisites["only"]
                 )
             if not result.success:
                 self.failed = True

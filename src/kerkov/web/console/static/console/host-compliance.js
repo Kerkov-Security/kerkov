@@ -1320,7 +1320,8 @@ class HostCompliance {
       if (record.request.community_fix_id && !this.fixes.validRolePreview(record)) {
         this.setPreviewStatus(card, record, "The saved role or check-mode result could not be verified. Preview the whole role again before applying.");
       } else if (!fixes || record.request.scap_rule_ids?.length) {
-        const action = record.request.community_fix_id ? "Apply whole role & verify" : "Apply fixes";
+        const action = record.remediation?.prerequisites_only ? "Apply prerequisites & verify" :
+          record.request.community_fix_id ? "Apply whole role & verify" : "Apply fixes";
         apply = this.cardButton(card, action, () => this.applyPreview(card, record), true);
         if (record.request.community_fix_id) {
           apply.setAttribute("aria-describedby", card.summary.querySelector(".compliance-role > div").id);
@@ -1343,6 +1344,21 @@ class HostCompliance {
         this.setPreviewStatus(preview, saved, "Apply stopped before Ansible ran. Review this preview before trying again.");
         card.controls.append(this.cardButton(card, "Review preview again", () => this.reviewPreview(saved)));
       }
+    }
+    if (card.action === "apply" && record.status === "attention" &&
+        record.remediation?.prerequisites_only && record.after && !record.persistence_error) {
+      const preview = this.cardButton(card, "Preview fixes again", () => {
+        if (!this.savedAssetMatches(record)) {
+          card.status.textContent = "The saved host is unavailable. Refresh inventory before retrying.";
+          return;
+        }
+        const { request } = record;
+        this.launch({
+          ...request, action: "preview", preview_id: null,
+          remediation: request.remediation ? { ...request.remediation, check: true } : null,
+        }, this.profileLabel(record));
+      }, true);
+      card.controls.append(preview);
     }
     const hasLog = this.offerAnsibleLog(record);
     const link = { assess: "View assessment results", preview: "View preview evidence", apply: "View remediation results" }[card.action];
@@ -1425,6 +1441,12 @@ class HostCompliance {
       }
       container.append(tasks);
       if (recap.changed_tasks_truncated) container.append(this.node("p", "", "More changes are recorded in the Ansible evidence."));
+    }
+    if (recap?.prerequisites_only && !failed) {
+      card.summary.append(this.node("p", "", preview
+        ? "Only prerequisites were previewed. Apply installs them, then checks the host again. Preview the fixes separately."
+        : "Only prerequisites ran. Preview the fixes again to review the full changes."));
+      return;
     }
     if (preview && record.status === "previewed" && !record.persistence_error && record.request.bootstrap_python) {
       card.summary.append(this.node("p", "", COMPLIANCE_PYTHON_NOTICE));

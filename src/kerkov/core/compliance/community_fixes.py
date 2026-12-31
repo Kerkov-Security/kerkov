@@ -150,7 +150,7 @@ def _catalog() -> dict[str, CommunityFix]:
     for profile, platform, repository, version, commit, benchmark in _STIG_FIXES:
         note = "Compare the benchmark release with your assessment. Upstream does not guarantee check mode."
         if repository == "RHEL9-STIG":
-            note += " Check that USBGuard is installed before preview. Apply changes the firewall zone and assumes standard SSH on the host. Confirm console access before applying."
+            note += " Preview checks package availability and USBGuard. Apply installs missing prerequisites from configured repositories. The role changes the firewall zone and assumes standard SSH on the host. Confirm console access before applying."
         source = Release(
             repository.lower(),
             f"https://github.com/ansible-lockdown/{repository}",

@@ -45,10 +45,12 @@ These do not authenticate to the target or establish target OS compatibility or
 sudo privileges; the approved scan and remediation check those prerequisites.
 Kerkov does not install controller dependencies from this screen. Preview does
 not install target Python, though other check-mode tasks can still mutate.
-**Allow installing missing Python 3 during apply** is unchecked by default. When
-enabled, apply may install Python from target repositories on Debian/Ubuntu/Alpine
-using privilege escalation before running the selected playbook. Changing this
-option requires a new matching preview.
+New built-in and custom Ansible previews check for a compatible Python 3 over
+SSH. There is no separate install prompt. If Python is missing, **Apply
+prerequisites & verify** covers installation only. Use **Preview fixes again**
+to review the actual playbook before applying it. Root or noninteractive sudo
+and a supported package manager are required. Tool approvals still apply.
+Existing previews with different inputs must be reviewed again.
 
 The panel shows saved stages, readiness failures, a remediation plan, and
 control-level before/after outcomes. Failed, errored, skipped, waived and empty
@@ -224,8 +226,8 @@ snapshot. Reassessment must use the same profile hash and connection settings;
 playbook success alone is not a verified baseline result.
 
 Both baselines require elevated target access and normal existing target
-utilities. GUI remediation enables the Ansible Python bootstrap: if Python 3 is
-missing, an approved apply installs it on Debian/Ubuntu before gathering facts.
+utilities. When Python 3 is missing, an approved prerequisite step installs
+it on supported hosts before the next playbook preview.
 Preview reports a missing interpreter without installing it. Assessment itself
 does not need target-side Python and never installs it. Only Python and its required packages are
 installed by the bootstrap; host-key verification stays enabled. These are focused, versioned technical
@@ -266,11 +268,17 @@ change the host. Review the generated playbook as well as the pinned source.
 The RHEL 9 STIG role uses [Ansible-Lockdown 2.9.1](https://github.com/ansible-lockdown/RHEL9-STIG/releases/tag/2.9.1).
 It discovers the audit log path in check mode and handles a missing default
 IPv4 route. Import and preview the new revision before applying it. A preview
-from 2.9.0 cannot authorize the new source. If the preview stops at
-`RHEL-09-291020`, check whether the host already has the USBGuard service.
-Check mode predicts package installation, so the service may still be absent
-when the next task tries to enable it. Review the prerequisite with the host
-administrator before retrying. A failed preview blocks apply.
+from 2.9.0 cannot authorize the new source. Preview checks installed RPMs,
+systemd units and DNF availability before running the role. If packages such
+as `openssl-pkcs11` cannot be resolved, make trusted BaseOS and AppStream
+repositories available and retry. Kerkov never registers the host or adds
+repositories. Apply installs missing requirements from configured sources.
+
+If a service such as USBGuard is absent, Ansible cannot preview its settings
+until the package is installed. The first preview then covers prerequisites
+only. After **Apply prerequisites & verify**, choose **Preview fixes again**
+to review the role. A failed preview blocks Apply. A successful package
+installation alone does not verify the baseline.
 
 During apply, [RHEL-09-251020](https://github.com/ansible-lockdown/RHEL9-STIG/blob/d01963d8216a156078a9dbcec7220b60d9eb955a/tasks/Cat2/RHEL-09-251xxx.yml#L44-L117)
 can move the host interface into the drop zone before the role reloads
