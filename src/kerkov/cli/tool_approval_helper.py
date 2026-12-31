@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -154,7 +155,14 @@ class ToolApprovalCliHelper:
         requester: Optional[str] = None,
     ) -> ToolApprovalResult:
         """Display approval box and get user response."""
-        async with self._prompt_lock:
+        # AttachedAgentReview already owns the terminal. Always claim it before
+        # the prompt lock so an agent and the main turn cannot deadlock.
+        terminal = (
+            self.input_manager.takeover(interruptible=True)
+            if requester is None
+            else nullcontext()
+        )
+        async with terminal, self._prompt_lock:
             return await self._ask(tool, parameters, requester)
 
     async def _ask(

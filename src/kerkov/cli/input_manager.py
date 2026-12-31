@@ -38,7 +38,7 @@ from rich.console import Console
 
 from kerkov.cli.choice_styles import CHOICE_INPUT_STYLE
 from kerkov.cli.filtered_choice import filtered_choice
-from kerkov.core.cancellable_task import InterruptHandle
+from kerkov.core.cancellable_task import InterruptedByUser, InterruptHandle
 
 CTRL_C_EXIT_WINDOW_SECONDS = 3.0
 CTRL_C_EXIT_SENTINEL = "\0KERKOV_CTRL_C_EXIT\0"
@@ -452,16 +452,21 @@ class InputManager(InterruptHandle):
         return self._takeover_active
 
     @contextlib.asynccontextmanager
-    async def takeover(self) -> AsyncIterator[None]:
+    async def takeover(self, *, interruptible: bool = False) -> AsyncIterator[None]:
         """Claim stdin for a prompt that outranks the chat prompt."""
         async with self._terminal_lock:
             self._takeover_active = True
             self._terminal_free.clear()
             self._suspend_watching_for_interrupt()
+            bindings = self._transient_session.key_bindings
             try:
                 await self._yield_chat_prompt()
+                if interruptible and self._watch_requested:
+                    # Keep workflow cancellation on the sole reader of stdin.
+                    self._transient_session.key_bindings = self._interrupt_bindings()
                 yield
             finally:
+                self._transient_session.key_bindings = bindings
                 self._takeover_active = False
                 self._release_terminal()
                 if self._watch_requested:
@@ -662,6 +667,17 @@ class InputManager(InterruptHandle):
         finally:
             if manage_termios and old_settings is not None:
                 termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+
+    def _interrupt_bindings(self) -> KeyBindings:
+        kb = KeyBindings()
+
+        @kb.add("escape")
+        @kb.add("c-c")
+        def _(event) -> None:
+            self._request_interrupt()
+            event.app.exit(exception=InterruptedByUser())
+
+        return kb
 
     def _build_key_bindings(self) -> KeyBindings:
         """Register custom key bindings."""
