@@ -11,6 +11,7 @@ import pytest
 
 from kerkov.core import config_manager
 from kerkov.core.config_manager import USER_SETTINGS_FILE_ENV_VAR, load_config
+from kerkov.core.private_files import FileLease, is_lease_busy
 from kerkov.providers import MissingCodexAuthError, create_provider_from_name
 from kerkov.providers.codex import plan_auth
 from kerkov.providers.codex.auth import load_codex_state, persist_codex_state
@@ -168,10 +169,84 @@ def test_concurrent_renewals_spend_the_refresh_token_once(tmp_path, openai):
     assert len(openai.forms("/token")) == 1
 
 
+def _wait_until(condition) -> None:
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+def test_a_renewal_waits_for_another_process_and_uses_its_token(
+    tmp_path, openai, monkeypatch
+):
+    path = save_signed_in(plan_config(tmp_path), **{plan_auth.TOKEN_EXPIRES_AT: "1"})
+    renewed = {
+        **load_plan_state(path),
+        plan_auth.ACCESS_TOKEN: "their-access",
+        plan_auth.REFRESH_TOKEN: "their-refresh",
+        plan_auth.TOKEN_EXPIRES_AT: str(int(time.time()) + 3600),
+    }
+    waits = []
+    monkeypatch.setattr(
+        plan_auth.time,
+        "sleep",
+        lambda delay, real=time.sleep: (waits.append(1), real(delay)),
+    )
+    # A lease from another descriptor conflicts exactly as another process's does.
+    other_process = FileLease(path.with_name(f".{path.name}.lock"))
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            token = pool.submit(_manager(path).ensure_valid_token)
+            _wait_until(lambda: waits)
+            path.write_text(json.dumps(renewed), encoding="utf-8")
+        finally:
+            other_process.close()
+        assert token.result(timeout=5) == "their-access"
+    assert openai.requests == []
+
+
+def test_other_processes_cannot_change_the_sign_in_during_a_renewal(tmp_path, openai):
+    path = save_signed_in(plan_config(tmp_path), **{plan_auth.TOKEN_EXPIRES_AT: "1"})
+
+    def reply_while_locked(request):
+        # A sign-out elsewhere needs this lease, so it runs after the renewal is
+        # saved and removes the renewed tokens instead of being undone by them.
+        with pytest.raises(OSError) as busy:
+            FileLease(path.with_name(f".{path.name}.lock"))
+        assert is_lease_busy(busy.value)
+        return httpx.Response(200, json=token_response())
+
+    openai.token_replies = [reply_while_locked]
+    openai.revoke_replies = [reply_while_locked]
+    manager = _manager(path)
+
+    assert manager.ensure_valid_token() == "access-2"
+    assert sign_out_of_plan(path)
+    assert openai.forms("/revoke")[0]["token"] == "refresh-2"
+    with pytest.raises(PlanSignInRequired):
+        manager.ensure_valid_token()
+
+
+def test_a_stuck_process_does_not_cost_the_sign_in(tmp_path, openai, monkeypatch):
+    path = save_signed_in(plan_config(tmp_path), **{plan_auth.TOKEN_EXPIRES_AT: "1"})
+    before = load_plan_state(path)
+    monkeypatch.setattr(plan_auth, "_LOCK_TIMEOUT_SECONDS", 0)
+    other_process = FileLease(path.with_name(f".{path.name}.lock"))
+    try:
+        with pytest.raises(ValueError, match="sign-in is kept"):
+            _manager(path).ensure_valid_token()
+    finally:
+        other_process.close()
+    assert load_plan_state(path) == before
+    assert openai.requests == []
+
+
 @pytest.mark.parametrize(
     "reply",
     [
         httpx.Response(503),
+        httpx.Response(503, json={"error": "invalid_grant"}),
+        httpx.Response(429, json={"error": "invalid_grant"}),
         httpx.Response(429, json={"error": "rate_limited"}),
         httpx.Response(200, text="<html>"),
         httpx.Response(200, json={"access_token": ""}),
@@ -268,6 +343,7 @@ def test_sign_out_revokes_and_keeps_only_the_registration(tmp_path, openai):
     assert json.loads(path.read_text(encoding="utf-8")) == {
         plan_auth.CLIENT_ID: ISSUED_CLIENT,
         plan_auth.SUBJECT: SUBJECT,
+        plan_auth.GRANTED: "1",
     }
     assert plan_host_id(path) == host_id
 

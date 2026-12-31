@@ -25,6 +25,7 @@ from kerkov.providers.codex.oauth import (
 from kerkov.providers.codex.plan_auth import (
     CLIENT_ID,
     EMAIL,
+    GRANTED,
     PLAN_API_URL,
     PLAN_AUTHORIZE_URL,
     PLAN_ISSUER,
@@ -42,12 +43,13 @@ from kerkov.providers.codex.plan_auth import (
     oauth_error_code,
     plan_host_id,
     plan_state_path,
+    save_declined_grant,
+    save_registration,
     token_updates,
-    update_plan_state,
 )
 
 REGISTRATION_CLIENT_ID = "dynamic_agent_client"
-AGENT_NAME = "Kerkov"
+AGENT_NAME = "kerkov"
 CALLBACK_HOST = "127.0.0.1"
 # Registered with the first sign-in; OpenAI lets only the port change later.
 CALLBACK_PATH = "/auth/callback"
@@ -74,7 +76,7 @@ class ChatGPTPlanLoginFlow(OAuthLoginFlow):
         self._client_id = saved.get(CLIENT_ID)
         self._registering = self._client_id is None
         self._subject = saved.get(SUBJECT)
-        self.first_sign_in = self._subject is None
+        self.first_sign_in = GRANTED not in saved
         self._verifier = _generate_code_verifier()
         self._state = secrets.token_urlsafe(24)
         self._nonce = secrets.token_urlsafe(24)
@@ -166,7 +168,7 @@ class ChatGPTPlanLoginFlow(OAuthLoginFlow):
             raise PlanSignInError("The sign-in did not return a client ID.")
         if self._registering:
             # Kept even if the rest fails, so a retry does not register again.
-            update_plan_state(self.state_path, {CLIENT_ID: client_id})
+            save_registration(self.state_path, client_id)
         with httpx.Client(timeout=self._timeout_seconds) as client:
             response = client.post(
                 PLAN_TOKEN_URL,
@@ -201,14 +203,14 @@ class ChatGPTPlanLoginFlow(OAuthLoginFlow):
         if isinstance(email, str) and email:
             identity[EMAIL] = email
         if PLAN_USE_SCOPE not in identity[SCOPE].split():
-            update_plan_state(self.state_path, identity)
+            save_declined_grant(self.state_path, identity)
             raise PlanSignInError(
                 "ChatGPT plan use was not allowed for Kerkov. Sign in again and allow "
                 "it, or choose another provider."
             )
         if REFRESH_TOKEN not in updates:
             raise PlanSignInError("OpenAI did not return a refresh token.")
-        return {**updates, **identity, CLIENT_ID: client_id}
+        return {**updates, **identity, CLIENT_ID: client_id, GRANTED: "1"}
 
     def install(
         self,

@@ -3,7 +3,6 @@ Configuration management for Kerkov
 """
 
 import asyncio
-import errno
 import json
 import logging
 import os
@@ -28,6 +27,7 @@ from pydantic import (
 from kerkov.core.json_state import load_json_file
 from kerkov.core.private_files import (
     FileLease,
+    is_lease_busy,
     prepare_private_parent,
     write_private_json,
 )
@@ -1035,12 +1035,8 @@ def _locked_settings(path: Path) -> Iterator[None]:
             try:
                 lease = FileLease(lock)
             except OSError as exc:
-                # msvcrt.locking reports a busy byte range as EACCES.
-                busy = isinstance(exc, BlockingIOError) or (
-                    os.name == "nt" and exc.errno == errno.EACCES
-                )
                 remaining = deadline - time.monotonic()
-                if not busy or remaining <= 0:
+                if not is_lease_busy(exc) or remaining <= 0:
                     raise OSError(
                         exc.errno, "Could not lock user settings for writing", str(path)
                     ) from exc

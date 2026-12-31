@@ -821,7 +821,8 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "confirmation, removes the selected value from session memory and "
                 "persistent storage. If its provider is active, Kerkov disconnects "
                 "it. This removes the local credential but does not revoke the key "
-                "at the provider."
+                "at the provider, except that signing out of a ChatGPT plan "
+                "(`/logout codex plan`) also revokes that sign-in at OpenAI."
             ),
             examples=["/logout", "/logout gemini", "/logout codex"],
             related=["/auth", "/provider"],

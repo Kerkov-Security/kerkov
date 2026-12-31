@@ -7,14 +7,20 @@ so neither flow can load, overwrite or send the other's tokens.
 import re
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Iterator, Mapping, Optional, Set
 from urllib.parse import urlsplit
 
 import httpx
 
 from kerkov.core.config_manager import ConfigManager, resolve_codex_state_path
-from kerkov.core.private_files import write_private_json
+from kerkov.core.private_files import (
+    FileLease,
+    is_lease_busy,
+    prepare_private_parent,
+    write_private_json,
+)
 from kerkov.providers.codex.auth import (
     CodexAuthConfig,
     CodexTokenManager,
@@ -40,6 +46,7 @@ SCOPE = "CHATGPT_PLAN_SCOPE"
 ACCESS_TOKEN = "CHATGPT_PLAN_ACCESS_TOKEN"
 REFRESH_TOKEN = "CHATGPT_PLAN_REFRESH_TOKEN"
 TOKEN_EXPIRES_AT = "CHATGPT_PLAN_TOKEN_EXPIRES_AT"
+GRANTED = "CHATGPT_PLAN_GRANTED"  # plan use was allowed at least once
 HOST_ID = "CHATGPT_PLAN_HOST_ID"
 _TOKEN_KEYS = (ACCESS_TOKEN, REFRESH_TOKEN, TOKEN_EXPIRES_AT)
 
@@ -58,6 +65,10 @@ _ENDED_SESSION_ERRORS = frozenset(
 )
 _REVOCATION_DELAYS_SECONDS = (0.5, 1.0)
 _REVOCATION_TIMEOUT_SECONDS = 10
+_LOCK_TIMEOUT_SECONDS = 60.0
+_LOCK_RETRY_SECONDS = 0.05
+# Files whose lease the holder of their thread lock already has.
+_HELD_LOCKS: Set[Path] = set()
 
 
 class PlanSignInError(ValueError):
@@ -92,9 +103,47 @@ def load_plan_state(state_path: Path) -> Dict[str, str]:
         return {}
 
 
+@contextmanager
+def _plan_lock(state_path: Path) -> Iterator[None]:
+    """Serialize changes to a saved sign-in between threads and processes.
+
+    OpenAI replaces the refresh token on use, so only one process may renew it.
+    """
+    state_path = normalize_codex_state_path(state_path)
+    # The state file is replaced on every write, so lock a stable sibling.
+    lock = state_path.with_name(f".{state_path.name}.lock")
+    with _state_lock(state_path):
+        if state_path in _HELD_LOCKS:
+            yield
+            return
+        prepare_private_parent(
+            lock.parent, managed_parent=resolve_codex_state_path().parent
+        )
+        deadline = time.monotonic() + _LOCK_TIMEOUT_SECONDS
+        while True:
+            try:
+                lease = FileLease(lock)
+                break
+            except OSError as exc:
+                if not is_lease_busy(exc):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise ValueError(
+                        "Another Kerkov process is still changing the ChatGPT plan "
+                        "sign-in. The sign-in is kept; try again."
+                    ) from exc
+            time.sleep(_LOCK_RETRY_SECONDS)
+        _HELD_LOCKS.add(state_path)
+        try:
+            yield
+        finally:
+            _HELD_LOCKS.discard(state_path)
+            lease.close()
+
+
 def update_plan_state(state_path: Path, updates: Mapping[str, Optional[str]]) -> None:
     """Merge into the saved state; a None value removes its key."""
-    with _state_lock(state_path):
+    with _plan_lock(state_path):
         merged = {**load_plan_state(state_path), **updates}
         write_private_json(
             state_path,
@@ -104,11 +153,32 @@ def update_plan_state(state_path: Path, updates: Mapping[str, Optional[str]]) ->
         )
 
 
+def save_registration(state_path: Path, client_id: str) -> None:
+    """Keep a newly issued client ID, unless another sign-in registered first."""
+    with _plan_lock(state_path):
+        saved = load_plan_state(state_path).get(CLIENT_ID)
+        if saved not in {None, client_id}:
+            raise PlanSignInError(
+                "Another sign-in registered Kerkov while this one was open. Sign in "
+                "again to use that registration."
+            )
+        update_plan_state(state_path, {CLIENT_ID: client_id})
+
+
+def save_declined_grant(state_path: Path, identity: Mapping[str, str]) -> None:
+    """Record an account that no longer allows plan use, dropping earlier tokens."""
+    update_plan_state(state_path, {**dict.fromkeys(_TOKEN_KEYS), **identity})
+
+
 def plan_is_signed_in(config: ConfigManager) -> bool:
     try:
         state = load_plan_state(plan_state_path(config))
     except ValueError:
         return False
+    return plan_state_is_signed_in(state)
+
+
+def plan_state_is_signed_in(state: Mapping[str, str]) -> bool:
     return bool(state.get(ACCESS_TOKEN) or state.get(REFRESH_TOKEN))
 
 
@@ -119,7 +189,7 @@ def plan_host_id(state_path: Path) -> str:
     copy the identity of the machine it came from.
     """
     path = state_path.with_name(f"{state_path.stem}-host.json")
-    with _state_lock(path):
+    with _plan_lock(path):
         host_id = load_plan_state(path).get(HOST_ID, "")
         if not _HOST_ID_PATTERN.fullmatch(host_id):
             host_id = f"urn:uuid:{uuid.uuid4()}"
@@ -197,6 +267,19 @@ class ChatGPTPlanTokenManager(CodexTokenManager):
         return self.access_token
 
     def _refresh_access_token(self) -> None:
+        with _plan_lock(self.state_path):
+            state = load_plan_state(self.state_path)
+            if (state.get(ACCESS_TOKEN), state.get(REFRESH_TOKEN)) != (
+                self.access_token,
+                self.refresh_token,
+            ):
+                # Another process changed the sign-in while this one waited.
+                self._adopt_state(state)
+                if self.access_token and not self._is_expiring_soon():
+                    return
+            self._renew_locked()
+
+    def _renew_locked(self) -> None:
         sent = self.refresh_token
         if not sent or not self.client_id:
             self._end_session(sent)
@@ -219,7 +302,8 @@ class ChatGPTPlanTokenManager(CodexTokenManager):
             ) from exc
         if response.status_code >= 400:
             code = oauth_error_code(response)
-            if code in _ENDED_SESSION_ERRORS:
+            transient = response.status_code == 429 or response.status_code >= 500
+            if code in _ENDED_SESSION_ERRORS and not transient:
                 self._end_session(sent)
                 return
             raise ValueError(
@@ -251,7 +335,7 @@ def sign_out_of_plan(state_path: Path) -> bool:
     The client ID and account subject stay, so the next sign-in reuses the
     registration instead of adding another one to the ChatGPT account.
     """
-    with _state_lock(state_path):
+    with _plan_lock(state_path):
         state = load_plan_state(state_path)
         refresh_token, client_id = state.get(REFRESH_TOKEN), state.get(CLIENT_ID)
         confirmed = bool(

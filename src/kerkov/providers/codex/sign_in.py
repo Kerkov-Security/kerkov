@@ -2,6 +2,7 @@
 
 import os
 from enum import StrEnum
+from typing import Optional
 
 from kerkov.core.config_manager import (
     ConfigManager,
@@ -25,6 +26,14 @@ SIGN_IN_LABELS = {
     CodexSignIn.BROWSER: "browser sign-in",
     CodexSignIn.PLAN: "ChatGPT plan sign-in",
 }
+
+
+def split_sign_in(name: str) -> tuple[str, Optional[CodexSignIn]]:
+    """Read `codex plan` as the provider and its sign-in; other names are unchanged."""
+    provider, _, choice = name.strip().lower().partition(" ")
+    if provider in {"codex", "openai-codex"} and choice.strip() in list(CodexSignIn):
+        return "codex", CodexSignIn(choice.strip())
+    return name, None
 
 
 def codex_is_signed_in(config: ConfigManager, sign_in: CodexSignIn) -> bool:

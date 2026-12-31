@@ -6,7 +6,10 @@ import asyncio
 import threading
 from typing import TYPE_CHECKING, Any
 
-from kerkov.providers.codex.oauth import CodexLoginFlow
+from kerkov.providers.codex.oauth import CodexLoginFlow, OAuthLoginFlow
+from kerkov.providers.codex.plan_auth import PlanSignInError
+from kerkov.providers.codex.plan_oauth import ChatGPTPlanLoginFlow
+from kerkov.providers.codex.sign_in import CodexSignIn
 from kerkov.providers.workers import run_provider_worker
 from kerkov.web.runtime.providers import (
     PROVIDER_REQUEST_TIMEOUT_SECONDS,
@@ -37,10 +40,12 @@ class WebCodexLogin:
 
     @staticmethod
     def _validate(content: dict[str, Any]) -> None:
-        if set(content) - {"type", "request_id", "provider"}:
+        if set(content) - {"type", "request_id", "provider", "sign_in"}:
             raise ProviderSelectionError("Unsupported provider sign-in field.")
         if content.get("provider") != "codex":
             raise ProviderSelectionError("Browser sign-in is only available for Codex.")
+        if content.get("sign_in", CodexSignIn.BROWSER) not in list(CodexSignIn):
+            raise ProviderSelectionError("Unsupported Codex sign-in.")
         request_id = content.get("request_id")
         if not isinstance(request_id, str) or not REQUEST_ID_PATTERN.fullmatch(
             request_id
@@ -77,8 +82,13 @@ class WebCodexLogin:
             from kerkov.web.runtime.provider_settings import WebProviderSettings
 
             WebProviderSettings(self.providers).guard_mutation(message_pending)
+            config = self.providers.session.config
+            flow: OAuthLoginFlow
             try:
-                flow = CodexLoginFlow(self.providers.session.config)
+                if content.get("sign_in") == CodexSignIn.PLAN:
+                    flow = await run_provider_worker(ChatGPTPlanLoginFlow, config)
+                else:
+                    flow = CodexLoginFlow(config)
             except ValueError as exc:
                 raise ProviderSelectionError(str(exc)) from exc
             await self._login(flow, request_id)
@@ -91,7 +101,7 @@ class WebCodexLogin:
             self.request_id = None
             self._task = None
 
-    async def _login(self, flow: CodexLoginFlow, request_id: str) -> None:
+    async def _login(self, flow: OAuthLoginFlow, request_id: str) -> None:
         loop = asyncio.get_running_loop()
 
         def ready() -> None:
@@ -129,10 +139,13 @@ class WebCodexLogin:
             raise ProviderSelectionError("Codex sign-in timed out. Try again.")
         if error or not result["code"]:
             raise ProviderSelectionError("Codex sign-in was not completed. Try again.")
-        updates = await asyncio.wait_for(
-            run_provider_worker(flow.exchange, result["code"]),
-            timeout=PROVIDER_REQUEST_TIMEOUT_SECONDS,
-        )
+        try:
+            updates = await asyncio.wait_for(
+                run_provider_worker(flow.exchange, result["code"]),
+                timeout=PROVIDER_REQUEST_TIMEOUT_SECONDS,
+            )
+        except PlanSignInError as exc:
+            raise ProviderSelectionError(str(exc)) from exc
         await self.providers.commit_codex_login(flow, updates, request_id)
 
     def _ready(self, request_id: str, url: str) -> None:

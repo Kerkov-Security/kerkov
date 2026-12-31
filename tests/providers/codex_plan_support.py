@@ -34,6 +34,7 @@ def save_signed_in(config: ConfigManager, **overrides) -> Path:
         {
             plan_auth.CLIENT_ID: ISSUED_CLIENT,
             plan_auth.SUBJECT: SUBJECT,
+            plan_auth.GRANTED: "1",
             plan_auth.EMAIL: "user@example.com",
             plan_auth.SCOPE: plan_auth.PLAN_SCOPE,
             plan_auth.ACCESS_TOKEN: "access-1",
@@ -115,6 +116,10 @@ class FakeOpenAI:
             return httpx.Response(200, json=self.discovery)
         if url == plan_auth.PLAN_TOKEN_URL:
             return self._reply(self.token_replies.pop(0), request)
+        if request.url.path == "/v1/models" and request.url.host == "api.openai.com":
+            return httpx.Response(
+                200, json={"models": [{"slug": "gpt-6.1-sol", "visibility": "list"}]}
+            )
         if url == self.discovery["revocation_endpoint"]:
             return self._reply(self.revoke_replies.pop(0), request)
         raise AssertionError(f"Unexpected request to {url}")

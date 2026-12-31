@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
+from rich.markup import escape
+
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.core.config_manager import get_config
 from kerkov.core.credentials import (
@@ -27,7 +29,15 @@ from kerkov.core.custom_endpoint import (
     environment_key_applies,
     is_custom_provider,
 )
+from kerkov.providers.codex import ChatGPTPlanProvider
 from kerkov.providers.codex.auth import codex_auth_state_is_configured
+from kerkov.providers.codex.plan_auth import (
+    EMAIL,
+    load_plan_state,
+    plan_state_is_signed_in,
+    resolve_plan_state_path,
+)
+from kerkov.providers.codex.sign_in import SIGN_IN_LABELS, CodexSignIn
 
 DISPLAY_CREDENTIALS = [
     ("anthropic", ANTHROPIC_API_KEY),
@@ -123,10 +133,46 @@ def canonical_credential_target(spec: CredentialSpec, fallback: str) -> str:
     return fallback
 
 
-async def disconnect_active_provider(cli: Any, target: str) -> bool:
-    """Disconnect an active provider after its local credential is removed."""
+def codex_sign_in_paths(cli: Any) -> dict[CodexSignIn, Path]:
+    """The saved file of each Codex sign-in that is signed in."""
+
+    config = getattr(cli, "config", None)
+    configured = getattr(config, "codex_state_path", None)
+    if not configured:
+        return {}
+    paths = {}
+    if codex_auth_state_is_configured(Path(configured)):
+        paths[CodexSignIn.BROWSER] = Path(configured)
+    try:
+        plan_path = resolve_plan_state_path(
+            configured, getattr(config, "codex_plan_state_path", None)
+        )
+        if plan_state_is_signed_in(load_plan_state(plan_path)):
+            paths[CodexSignIn.PLAN] = plan_path
+    except (OSError, ValueError):
+        pass
+    return paths
+
+
+def active_codex_sign_in(cli: Any) -> Optional[CodexSignIn]:
+    if cli.current_provider_name() != "codex":
+        return None
+    if isinstance(cli.provder_manager.provider, ChatGPTPlanProvider):
+        return CodexSignIn.PLAN
+    return CodexSignIn.BROWSER
+
+
+async def disconnect_active_provider(
+    cli: Any, target: str, sign_in: Optional[CodexSignIn] = None
+) -> bool:
+    """Disconnect an active provider after its local credential is removed.
+
+    With `sign_in`, Codex stays connected if it uses the other sign-in.
+    """
 
     if cli.current_provider_name() != target:
+        return False
+    if sign_in is not None and active_codex_sign_in(cli) is not sign_in:
         return False
     cli.provder_manager.clear_provider()
     await cli._reconfigure_context_for_provider()
@@ -229,16 +275,15 @@ class CredentialsMessage(UserMessage):
             source = targets.source(name, spec)
             status = f"configured ({source})" if source else "not configured"
             cli.console.print(f"  - {name}: {status}")
-        codex_state_path = getattr(
-            getattr(cli, "config", None),
-            "codex_state_path",
-            None,
-        )
-        codex_configured = bool(
-            codex_state_path and codex_auth_state_is_configured(Path(codex_state_path))
-        )
-        codex_status = (
-            "configured (browser sign-in)" if codex_configured else "not configured"
-        )
-        cli.console.print(f"  - codex: {codex_status}")
+        sign_ins = codex_sign_in_paths(cli)
+        active = active_codex_sign_in(cli) if len(sign_ins) > 1 else None
+        if not sign_ins:
+            cli.console.print("  - codex: not configured")
+        for sign_in, path in sign_ins.items():
+            detail = SIGN_IN_LABELS[sign_in]
+            if sign_in is CodexSignIn.PLAN:
+                email = load_plan_state(path).get(EMAIL)
+                detail += f", {escape(email)}" if email else ""
+            suffix = " — in use" if sign_in is active else ""
+            cli.console.print(f"  - codex: configured ({detail}){suffix}")
         cli.console.print()

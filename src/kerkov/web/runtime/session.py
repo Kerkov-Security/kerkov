@@ -94,7 +94,6 @@ from kerkov.providers.base_provider import (
 )
 from kerkov.providers.daybreak_command import run_daybreak_command
 from kerkov.providers.effort_command import run_effort_command
-from kerkov.providers.labels import active_provider_label
 from kerkov.tools import tool_groups as groups
 from kerkov.tools.base_tool import BaseTool, ToolResult
 from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
@@ -134,7 +133,7 @@ from kerkov.web.runtime.mcp import (
 )
 from kerkov.web.runtime.output import WebOutputSink
 from kerkov.web.runtime.projects import ProjectPreparationRequest
-from kerkov.web.runtime.providers import WebProviders, provider_endpoint
+from kerkov.web.runtime.providers import WebProviders, active_details
 from kerkov.web.runtime.scripts import WebScripts
 from kerkov.web.runtime.skills import run_skill_command
 from kerkov.web.runtime.workflows import run_workflow_command
@@ -1609,8 +1608,7 @@ class WebKerkovSession:
                 "provider": (
                     {
                         **provider.get_model_info(),
-                        "label": active_provider_label(provider),
-                        "endpoint": provider_endpoint(provider),
+                        **active_details(provider),
                     }
                     if provider
                     else None
