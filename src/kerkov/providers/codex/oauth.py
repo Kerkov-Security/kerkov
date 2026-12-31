@@ -24,7 +24,10 @@ from kerkov.providers.codex.auth import (
     DEFAULT_CODEX_SCOPE,
     DEFAULT_CODEX_TOKEN_URL,
     CodexAuthConfig,
+    CodexSignInError,
     CodexTokenManager,
+    _state_lock,
+    codex_auth_state_is_configured,
     extract_account_id_from_jwt,
     normalize_codex_state_path,
     validate_codex_login,
@@ -140,6 +143,7 @@ class CodexLoginFlow(OAuthLoginFlow):
             update={"codex_oauth_redirect_uri": redirect.geturl()}
         )
         self._redirect = redirect
+        self._was_signed_in = False
         self._verifier = _generate_code_verifier()
         self._state = secrets.token_urlsafe(24)
         self.authorize_url = _build_authorize_url(
@@ -163,7 +167,14 @@ class CodexLoginFlow(OAuthLoginFlow):
             raise ValueError("Pasted callback state did not match expected state.")
         return code
 
+    def _is_signed_in(self) -> bool:
+        try:
+            return codex_auth_state_is_configured(self.state_path)
+        except UnicodeDecodeError:
+            return False
+
     def exchange(self, code: str) -> Dict[str, str]:
+        self._was_signed_in = self._is_signed_in()
         return validate_codex_login(
             exchange_codex_oauth_code(self.config, code, self._verifier)
         )
@@ -186,7 +197,13 @@ class CodexLoginFlow(OAuthLoginFlow):
                 )
             )
         )
-        manager.install_login(updates)
+        with _state_lock(self.state_path):
+            if self._was_signed_in and not self._is_signed_in():
+                raise CodexSignInError(
+                    "Codex was signed out while this sign-in was finishing. Sign in "
+                    "again to use it."
+                )
+            manager.install_login(updates)
         return manager
 
 

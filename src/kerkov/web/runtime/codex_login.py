@@ -6,8 +6,8 @@ import asyncio
 import threading
 from typing import TYPE_CHECKING, Any
 
+from kerkov.providers.codex.auth import CodexSignInError
 from kerkov.providers.codex.oauth import CodexLoginFlow, OAuthLoginFlow
-from kerkov.providers.codex.plan_auth import PlanSignInError
 from kerkov.providers.codex.plan_oauth import ChatGPTPlanLoginFlow
 from kerkov.providers.codex.sign_in import CodexSignIn
 from kerkov.providers.workers import run_provider_worker
@@ -144,9 +144,9 @@ class WebCodexLogin:
                 run_provider_worker(flow.exchange, result["code"]),
                 timeout=PROVIDER_REQUEST_TIMEOUT_SECONDS,
             )
-        except PlanSignInError as exc:
+            await self.providers.commit_codex_login(flow, updates, request_id)
+        except CodexSignInError as exc:
             raise ProviderSelectionError(str(exc)) from exc
-        await self.providers.commit_codex_login(flow, updates, request_id)
 
     def _ready(self, request_id: str, url: str) -> None:
         if request_id == self.request_id and not self.cancelled.is_set():

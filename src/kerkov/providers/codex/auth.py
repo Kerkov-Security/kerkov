@@ -27,6 +27,10 @@ _STATE_LOCKS: WeakValueDictionary[str, threading.RLock] = WeakValueDictionary()
 _STATE_LOCKS_GUARD = threading.Lock()
 
 
+class CodexSignInError(ValueError):
+    """A sign-in that failed; the message is safe to show in the browser."""
+
+
 def normalize_codex_state_path(path: Path) -> Path:
     return Path(os.path.abspath(path.expanduser()))
 
@@ -146,16 +150,34 @@ class CodexTokenManager:
             self.account_id = extract_account_id_from_jwt(self.access_token)
         self.expires_at = self._parse_unix_ts(expires_at)
         self._refresh_lock = _state_lock(self._auth_config.state_path)
+        self._was_saved = bool(self._has_saved_tokens())
 
     @property
     def state_path(self) -> Path:
         return normalize_codex_state_path(self._auth_config.state_path)
+
+    def _has_saved_tokens(self) -> Optional[bool]:
+        """Whether the state file holds tokens, or None if it cannot be read."""
+        if not self.state_path.exists():
+            return False
+        try:
+            state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return isinstance(state, dict) and bool(
+            state.get(self.access_token_key) or state.get(self.refresh_token_key)
+        )
+
+    def signed_out(self) -> bool:
+        """Whether the saved sign-in this manager was using has been removed."""
+        return self._was_saved and self._has_saved_tokens() is False
 
     def install_login(self, updates: Dict[str, str]) -> None:
         """Save validated credentials under the lock shared by this state file."""
         validated = validate_codex_login(updates)
         with self._refresh_lock:
             persist_codex_state(self.state_path, validated)
+            self._was_saved = True
             self._adopt_state(validated)
 
     def _adopt_state(self, state: Dict[str, str]) -> None:
@@ -167,10 +189,11 @@ class CodexTokenManager:
         self.expires_at = self._parse_unix_ts(state.get("CODEX_TOKEN_EXPIRES_AT"))
 
     def ensure_valid_token(self, force_refresh: bool = False) -> str:
-        # Other tabs can install a login or rotate this file's refresh token.
+        # Other sessions can sign in, sign out or rotate this file's refresh token.
         with self._refresh_lock:
             state = load_codex_state(self.state_path)
-            changed = bool(state) and (
+            self._was_saved = self._was_saved or bool(state)
+            changed = (bool(state) or self.signed_out()) and (
                 state.get(self.access_token_key) != self.access_token
                 or state.get(self.refresh_token_key) != self.refresh_token
             )
@@ -238,6 +261,11 @@ class CodexTokenManager:
             response.raise_for_status()
             token_data = response.json()
 
+        if self.signed_out():
+            # Saving the renewed tokens would undo a sign-out made meanwhile.
+            self._adopt_state({})
+            return
+
         access_token = token_data.get("access_token")
         if not access_token:
             raise ValueError("Refresh response did not return access_token.")
@@ -261,6 +289,7 @@ class CodexTokenManager:
             updates["CODEX_TOKEN_EXPIRES_AT"] = str(self.expires_at)
 
         persist_codex_state(self._auth_config.state_path, updates)
+        self._was_saved = True
 
     @staticmethod
     def _parse_unix_ts(raw: Optional[str]) -> Optional[int]:

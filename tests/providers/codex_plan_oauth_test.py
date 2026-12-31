@@ -264,6 +264,42 @@ def test_a_stale_first_sign_in_cannot_replace_the_registration(tmp_path, openai)
     assert len(openai.forms("/token")) == 1
 
 
+@pytest.mark.parametrize("ending", ["sign out", "decline", "delete"])
+def test_a_finished_sign_in_cannot_undo_a_later_sign_out(tmp_path, openai, ending):
+    config = plan_config(tmp_path)
+    path = save_signed_in(config)
+    flow = ChatGPTPlanLoginFlow(config)
+    _reply_with(flow, openai)
+    updates = flow.exchange("bare-code")
+    if ending == "sign out":
+        openai.revoke_replies = [httpx.Response(200)]
+        assert plan_auth.sign_out_of_plan(path)
+    elif ending == "decline":
+        plan_auth.save_declined_grant(path, {plan_auth.SCOPE: "openid"})
+    else:
+        path.unlink()
+    before = load_plan_state(path)
+
+    with pytest.raises(PlanSignInError, match="Sign in again"):
+        flow.install(updates, ChatGPTPlanTokenManager(path, 5))
+
+    assert load_plan_state(path) == before
+    assert not plan_auth.plan_is_signed_in(config)
+
+
+def test_a_sign_in_replaces_a_session_that_openai_ended_meanwhile(tmp_path, openai):
+    config = plan_config(tmp_path)
+    path = save_signed_in(config)
+    flow = ChatGPTPlanLoginFlow(config)
+    _reply_with(flow, openai)
+    updates = flow.exchange("bare-code")
+    openai.token_replies = [httpx.Response(400, json={"error": "invalid_grant"})]
+    with pytest.raises(PlanSignInError):
+        ChatGPTPlanTokenManager(path, 5).ensure_valid_token(force_refresh=True)
+
+    assert flow.install(updates).ensure_valid_token() == "access-2"
+
+
 def test_a_rejected_code_reports_openai_reason_without_secrets(tmp_path, openai):
     flow = ChatGPTPlanLoginFlow(plan_config(tmp_path))
     code = flow.manual_code(_pasted(flow))
