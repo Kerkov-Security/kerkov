@@ -330,6 +330,16 @@ only. After **Apply prerequisites & verify**, choose **Preview fixes again**
 to review the role. A failed preview blocks Apply. A successful package
 installation alone does not verify the baseline.
 
+The generated playbook handles the graphical login banner for RHEL-09-171011.
+On GNOME hosts it writes the pinned role's text as a quoted, single-line
+`banner-message-text` value. The upstream 2.9.1 task writes that text into
+the boolean `banner-message-enable` key, which can stop `dconf update`.
+Kerkov replaces that task and keeps the role's separate enable step.
+If an earlier Apply stopped at RHEL-09-271090, review the partial result
+and start a fresh preview. The correction removes only the exact stray
+banner paragraphs left by this version. Other malformed entries need
+manual review. The change leaves the cached source intact.
+
 During apply, [RHEL-09-251020](https://github.com/ansible-lockdown/RHEL9-STIG/blob/d01963d8216a156078a9dbcec7220b60d9eb955a/tasks/Cat2/RHEL-09-251xxx.yml#L44-L117)
 can move the host interface into the drop zone before the role reloads
 the permanent service list. The generated RHEL 9 playbook activates the
