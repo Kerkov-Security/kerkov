@@ -591,7 +591,8 @@ COMMAND_SPECS: List[CommandSpec] = [
             summary="Start a guided compliance assessment or restart a saved one.",
             syntax=["/assess", "/assess restart [run-id]"],
             details=(
-                "Choose a recorded host, a profile and SSH settings. "
+                "Choose a recorded host, a built-in, OpenSCAP or prepared "
+                "profile, and SSH settings. "
                 "Use /assess restart to pick a saved assessment in this engagement "
                 "or supply its ID (a unique prefix of at least 6 characters works). "
                 "A restart checks the original settings and asks for approvals "
@@ -612,7 +613,8 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "/workflow list",
                 "/workflow compliance runs",
                 "/workflow compliance show <run-id>",
-                "/workflow compliance assess|preview",
+                "/workflow compliance assess",
+                "/workflow compliance preview [run-id]",
                 "/workflow compliance apply <run-id>",
                 "/workflow compliance reassess <run-id>",
                 "/workflow compliance restart [run-id]",
@@ -624,7 +626,10 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "different mode only warns. `assess` and `preview` prompt for a "
                 "recorded asset, a baseline and SSH settings (prefilled from "
                 "recorded SSH "
-                "access). `apply` re-issues a completed preview's exact plan, and "
+                "access). Give `preview` a saved OpenSCAP catalog run ID to "
+                "select individual failed checks without changing the host, or "
+                "an ID from a prerequisite installation to preview the full fixes. "
+                "`apply` re-issues a completed preview's exact plan, and "
                 "`reassess` repeats a run's assessment with its original "
                 "settings. `restart` offers the /assess restart picker for saved "
                 "assessments when no ID is given. Tool calls outside the plan are refused and the rest "

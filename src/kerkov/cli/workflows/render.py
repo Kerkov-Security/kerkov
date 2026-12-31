@@ -6,6 +6,8 @@ from rich.console import Group, RenderableType
 from rich.table import Table
 from rich.text import Text
 
+from kerkov.core.process.ansi_strip import strip_ansi
+
 # Mirrors the browser panel's titles and stage sequence (host-compliance.js) so
 # both front ends describe the same record the same way.
 STATUS_TITLES: Dict[str, str] = {
@@ -130,6 +132,40 @@ def evidence_paths(record: Dict[str, Any]) -> List[str]:
     return paths
 
 
+def _scap_review(record: Dict[str, Any]) -> Text:
+    request = record["request"]
+    scan = request["scan"]
+    fixes = record["plan"]["scap_fixes"]
+    available = fixes.get("available", [])
+    selected = set(request.get("scap_rule_ids") or [])
+    review = Text.assemble(
+        ("OpenSCAP fix review", "bold"),
+        f" · {scan['user']}@{scan['host']}:{scan.get('port', 22)}",
+        f"\n{len(selected)} selected out of {len(available)} eligible failed checks.",
+    )
+    for fix in fixes.get("manual", []):
+        review.append(
+            f"\nManual review · {strip_ansi(fix['title'])} · {strip_ansi(fix['reason'])}",
+            style="dim",
+        )
+    for fix in available:
+        if fix["id"] in selected:
+            review.append(f"\n{strip_ansi(fix['title'])} · {fix['id']}", style="cyan")
+            for task in fix["tasks"]:
+                review.append(f"\n  • {strip_ansi(task)}")
+    if selected:
+        for module, source in fixes.get("modules", {}).items():
+            review.append(
+                f"\nPinned module · {module} {source['version']}", style="dim"
+            )
+        review.append(
+            "\nApplying can change authentication, network and system settings. "
+            "Kerkov checks the host again before applying and verifies afterward.",
+            style="yellow",
+        )
+    return review
+
+
 def run_view(record: Dict[str, Any]) -> RenderableType:
     """One run: outcome, stage progress, readiness, controls and evidence."""
     status = str(record.get("status", ""))
@@ -141,7 +177,16 @@ def run_view(record: Dict[str, Any]) -> RenderableType:
     heading.append(f" · {request.get('scan', {}).get('host', '')}", style="")
     heading.append(f" · {record.get('label', '')}", style="")
     parts.append(heading)
-    parts.append(Text(str(record.get("detail", ""))))
+    scap_preview = status == "previewed" and (record.get("plan") or {}).get(
+        "scap_fixes"
+    )
+    parts.append(
+        Text(
+            "Preview from saved evidence. No tasks ran on the host."
+            if scap_preview
+            else str(record.get("detail", ""))
+        )
+    )
     parts.append(
         Text(
             f"Run {record.get('id', '')} · {request.get('action', '')} · "
@@ -188,4 +233,6 @@ def run_view(record: Dict[str, Any]) -> RenderableType:
     if paths:
         parts.append(Text("Evidence:", style="bold"))
         parts.extend(Text(f"  {path}") for path in paths)
+    if scap_preview:
+        parts.append(_scap_review(record))
     return Group(*parts)

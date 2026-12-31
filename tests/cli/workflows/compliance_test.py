@@ -25,6 +25,8 @@ from kerkov.cli.workflows.compliance import (
     start_run,
 )
 from kerkov.core.compliance.baselines import builtin_baselines
+from kerkov.core.compliance.profile_sources import profile_catalog
+from kerkov.core.compliance.scap_catalog import scap_catalog
 from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore, new_record
 from kerkov.core.knowledge_base.models import LedgerEntry, LedgerSection
 from kerkov.core.session.mode_manager import ModeManager
@@ -168,6 +170,49 @@ def test_collect_custom_profile_assess_skips_remediation_prompts():
     assert request.scan.inputs_file is None
     assert request.scan.port == 22
     assert "Saved Ansible profile" not in cli.asked
+
+
+@pytest.mark.parametrize("preset", scap_catalog(), ids=lambda preset: preset["id"])
+def test_assess_offers_every_pinned_scap_profile(tmp_path, preset):
+    cli = _create_mock_cli(choices=["1", preset["id"], "0", "yes"])
+    start = _assess(cli, "/assess", tmp_path)
+    options = dict(cli.input_manager.choose.await_args_list[1].args[1])
+    assert preset["name"] in options[preset["id"]]
+    request = start.await_args.args[2]
+    assert request.scap_preset_id == preset["id"]
+    assert request.scan.profile == preset["filename"]
+    assert request.scan.openscap.model_dump() == preset["openscap"]
+    assert request.scan.user == "audit" and request.scan.port == 2222
+    assert request.baseline_id is request.remediation is None
+    assert not request.bootstrap_python
+    assert "Profile project directory" not in cli.asked
+
+
+def test_assess_rechecks_the_selected_prepared_stig_project(tmp_path):
+    entry = next(
+        item for item in profile_catalog() if item["id"] == "mitre-rhel-9-stig"
+    )
+    project = {
+        "url": entry["url"],
+        "commit": "a" * 40,
+        "profile": str(tmp_path / "prepared"),
+    }
+    cli = _create_mock_cli(choices=["1", entry["id"], "0", "yes"] * 2)
+    cli.config.compliance_projects_dir = tmp_path
+    with patch.object(compliance, "ProfileProjects") as projects:
+        cache = projects.return_value
+        cache.list.return_value = [project]
+        cache.get.return_value = project
+        request = asyncio.run(collect_request(cli, "assess"))
+        cache.get.assert_called_once_with(entry["url"], verify=True)
+        options = dict(cli.input_manager.choose.await_args_list[1].args[1])
+        assert entry["name"] in options[entry["id"]]
+        assert request.scan.profile == project["profile"]
+        assert request.baseline_id is request.scan.openscap is None
+        assert "Profile project directory" not in cli.asked
+        cache.get.return_value = {**project, "commit": "b" * 40}
+        with pytest.raises(ValueError, match="prepared profile changed"):
+            asyncio.run(collect_request(cli, "assess"))
 
 
 def test_collect_custom_profile_preview_asks_for_the_ansible_plan():
@@ -339,6 +384,170 @@ def test_attention_recommends_review_and_a_scan_only_recheck(tmp_path):
     assert f"/workflow compliance reassess {record['id']}" in text
     assert "/workflow compliance preview" not in text
     assert "/workflow compliance apply" not in text
+
+
+def _save_scap_assessment(workspace, preset=None):
+    preset = preset or scap_catalog()[0]
+    request = _create_mock_request(
+        "assess",
+        baseline_id=None,
+        scap_preset_id=preset["id"],
+        scan={
+            **_create_mock_request().scan.model_dump(),
+            "profile": preset["filename"],
+            "openscap": preset["openscap"],
+        },
+    )
+    record = new_record(request, preset["name"])
+    record.update(
+        status="attention",
+        plan={"profile": "/ws/scan.xml", "files": {"profile_sha256": "abc"}},
+        before={
+            "engine": "openscap",
+            "evidence_status": "scanned",
+            "xccdf_counts": {"fail": 3},
+        },
+    )
+    WorkflowStore(workspace).save(record)
+    return record
+
+
+@pytest.mark.parametrize("preset", scap_catalog(), ids=lambda preset: preset["id"])
+def test_scap_preview_only_offers_apply_after_individual_selection(tmp_path, preset):
+    assessment = _save_scap_assessment(tmp_path, preset)
+    cli = _create_mock_cli(choices=["0", "1", "0", "preview"])
+    shown = _handle(cli, f"show {assessment['id']}", tmp_path)
+    assert f"/workflow compliance preview {assessment['id']}" in shown
+    assert "/workflow compliance apply" not in shown
+
+    async def prepare(run):
+        assert run.saved_evidence_preview
+        assert run.request.scap_fixes_of == assessment["id"]
+        run.record["plan"] = {
+            **assessment["plan"],
+            "remediation": {"check": True},
+            "scap_fixes": {
+                "available": [
+                    {"id": "first", "title": "First", "tasks": ["Other change"]},
+                    {
+                        "id": "last",
+                        "title": "Last",
+                        "tasks": ["[red]Selected change[/red]"],
+                    },
+                ],
+                "manual": [{"id": "skip", "title": "SSH", "reason": "Manual only"}],
+                "selected": run.request.scap_rule_ids or ["first", "last"],
+            },
+        }
+
+    with patch.object(compliance.ComplianceRun, "prepare", new=prepare):
+        text = _handle(cli, f"preview {assessment['id'][:12]}", tmp_path)
+    cli.run_workflow_turn.assert_not_awaited()
+    first_options = cli.input_manager.choose.await_args_list[0].args[1]
+    assert [key for key, _ in first_options] == ["0", "1"]
+    assert "Manual only" in text and "Other change" not in text
+    assert "[red]Selected change[/red]" in text
+    previews = [
+        record
+        for record in WorkflowStore(tmp_path).list()
+        if record["status"] == "previewed"
+    ]
+    assert len(previews) == 2
+    auto = next(r for r in previews if not r["request"]["scap_rule_ids"])
+    subset = next(r for r in previews if r["request"]["scap_rule_ids"])
+    assert f"/workflow compliance apply {auto['id']}" not in text
+    assert f"/workflow compliance apply {subset['id']}" in text
+    with pytest.raises(ValueError, match="Select individual checks"):
+        apply_request(auto)
+    apply = apply_request(subset)
+    assert apply.scap_rule_ids == ["last"]
+    assert apply.scap_fixes_of == assessment["id"]
+    assert apply.signature() == subset["signature"]
+    assert apply.preview_id == subset["id"]
+    subset["plan"]["scap_fixes"]["selected"] = ["first"]
+    with pytest.raises(ValueError, match="Select individual checks"):
+        apply_request(subset)
+    cancel = _create_mock_cli(choices=[None])
+    text = _handle(cancel, f"preview {auto['id']}", tmp_path)
+    assert "cancelled" in text
+    assert len(WorkflowStore(tmp_path).list()) == 3
+
+
+@pytest.mark.parametrize("kind", ["builtin", "custom", "community"])
+def test_preview_after_prerequisites_reuses_only_the_original_request(tmp_path, kind):
+    settings = {"preview_id": "a" * 32}
+    if kind == "custom":
+        settings.update(
+            baseline_id=None,
+            remediation={
+                "profile": "lab",
+                "playbook": "harden",
+                "limit": "web1",
+                "check": False,
+            },
+        )
+    elif kind == "community":
+        settings.update(
+            baseline_id=None, community_fixes_of="b" * 32, community_fix_id="rhel9_stig"
+        )
+    request = _create_mock_request("apply", **settings)
+    record = new_record(request, "Prerequisites")
+    record.update(
+        status="attention",
+        plan={
+            "profile": "/ws/plan/profile",
+            "files": {"playbook": "sha"},
+            "remediation": {"playbook": "/generated/wrapper.yml"},
+        },
+        remediation={"success": True, "prerequisites_only": True},
+        after={
+            "target": {"host": "192.0.2.1", "port": 22, "user": "root"},
+            "sudo": False,
+        },
+    )
+    WorkflowStore(tmp_path).save(record)
+    cli = _create_mock_cli()
+    command = f"/workflow compliance preview {record['id']}"
+    assert command in _handle(cli, f"show {record['id']}", tmp_path)
+    preview = _assess(cli, command, tmp_path).await_args.args[2]
+    assert preview.action == "preview" and preview.preview_id is None
+    assert preview.signature() == request.signature()
+    if kind == "custom":
+        assert preview.remediation.check and preview.remediation.playbook == "harden"
+    else:
+        assert preview.remediation is None
+    record["after"]["target"]["port"] = 2222
+    WorkflowStore(tmp_path).save(record)
+    assert command not in _handle(cli, f"show {record['id']}", tmp_path)
+    _assess(cli, command, tmp_path).assert_not_awaited()
+    if kind == "custom":
+        record["after"]["target"]["port"] = 22
+        request.remediation.playbook = "/generated/wrapper.yml"
+        record.update(request=request.model_dump(), signature=request.signature())
+        WorkflowStore(tmp_path).save(record)
+        _assess(cli, command, tmp_path).assert_not_awaited()
+
+
+@pytest.mark.parametrize("invalid", ["platform", "sudo", "no_failed", "imported"])
+def test_scap_preview_requires_matching_scanned_failures(tmp_path, invalid):
+    record = _save_scap_assessment(tmp_path)
+    if invalid == "platform":
+        record["request"]["scan"]["openscap"]["version"] = "11.*"
+    elif invalid == "sudo":
+        record["request"]["scan"].update(user="audit", sudo=False)
+    elif invalid == "no_failed":
+        record["before"]["xccdf_counts"] = {"error": 1}
+    else:
+        record["before"]["evidence_status"] = "imported"
+    WorkflowStore(tmp_path).save(record)
+    cli = _create_mock_cli()
+    assert "/workflow compliance preview" not in _handle(
+        cli, f"show {record['id']}", tmp_path
+    )
+    with pytest.raises(ValueError, match="OpenSCAP catalog assessment"):
+        _handle(cli, f"preview {record['id']}", tmp_path)
+    cli.input_manager.choose.assert_not_awaited()
+    cli.run_workflow_turn.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
