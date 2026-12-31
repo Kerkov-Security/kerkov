@@ -237,7 +237,7 @@ def test_assessment_records_a_new_host_from_conversation(dashboard: Page, opensc
     page.get_by_role("button", name="Scan host", exact=True).click()
     card = page.get_by_role("article", name="Compliance assessment")
     expect(card).to_contain_text("Which host should I assess?")
-    expect(card.locator("button.inventory-primary")).to_have_count(0)
+    expect(card.locator("button.inventory-primary")).to_have_text("Use host")
     card.get_by_label("Hostname or IP address").fill("192.0.2.40")
     card.get_by_role("button", name="Use host").click()
     save = last_request(page, "inventory.save")
