@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from pydantic import ValidationError
 from rich.markup import escape
+from rich.text import Text
 
 from kerkov.cli.workflows.render import SHORT_ID, run_view, runs_table
 from kerkov.core.cancellable_task import InterruptedByUser, run_interruptible
@@ -143,15 +144,18 @@ async def _choose(
     return selected
 
 
-def _restartable(record: Dict[str, Any]) -> bool:
+def _has_snapshot(record: Dict[str, Any]) -> bool:
     plan = record.get("plan")
     return bool(
-        record["request"]["action"] == "assess"
-        and not record.get("persistence_error")
+        not record.get("persistence_error")
         and isinstance(plan, dict)
         and plan.get("profile")
         and plan.get("files")
     )
+
+
+def _restartable(record: Dict[str, Any]) -> bool:
+    return record["request"]["action"] == "assess" and _has_snapshot(record)
 
 
 async def restart_request(cli: "KerkovCLI", token: Optional[str]) -> WorkflowRequest:
@@ -397,22 +401,45 @@ async def start_run(
         cli.input_manager.reset_interrupt()
     if run.fell_short:
         cli._hold_queued_messages()
-    cli.console.print(run_view(run.projection()))
-    if run.record["status"] == "previewed":
+    _show_run(cli, run.projection())
+
+
+def _next_command(label: str, command: str) -> Text:
+    return Text.assemble(label, "\n", (command, "bold"))
+
+
+def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
+    cli.console.print(run_view(record))
+    status = record["status"]
+    action = record["request"]["action"]
+    stopped = status in {"failed", "blocked", "interrupted", "incomplete"}
+    if status == "attention":
         cli.console.print(
-            "[dim]Review the outcomes above, then apply exactly this plan with "
-            f"/workflow compliance apply {run.record['id'][:SHORT_ID]}.[/dim]"
+            "Review the evidence for failed, errored or inconclusive checks."
         )
-    elif (
-        run.record["status"] in {"failed", "blocked", "interrupted", "incomplete"}
-        and request.action == "assess"
+    if not _has_snapshot(record):
+        if stopped and action == "assess":
+            cli.console.print(_next_command("Start a new assessment", "/assess"))
+        return
+
+    # Full IDs also address older runs outside the recent prefix lookup.
+    run_id = record["id"]
+    if (
+        status == "previewed"
+        and action == "preview"
+        and record["plan"].get("remediation")
     ):
-        if _restartable(run.record):
-            cli.console.print(
-                f"[bold]Restart assessment[/bold]  /assess restart {run.record['id'][:SHORT_ID]}"
-            )
-        else:
-            cli.console.print("[bold]Start a new assessment[/bold]  /assess")
+        label = "Apply only after reviewing the plan and evidence"
+        command = f"/workflow compliance apply {run_id}"
+    elif stopped and action == "assess":
+        label = "Restart assessment"
+        command = f"/assess restart {run_id}"
+    elif status == "attention" or stopped:
+        label = "Recheck the host without applying fixes"
+        command = f"/workflow compliance reassess {run_id}"
+    else:
+        return
+    cli.console.print(_next_command(label, command))
 
 
 async def handle(
@@ -423,18 +450,21 @@ async def handle(
         workspace = engagement_workspace()
         records = merge_history(await asyncio.to_thread(WorkflowStore(workspace).list))
         if not records:
-            cli.console.print("[dim]No compliance runs in this engagement.[/dim]")
+            cli.console.print(
+                _next_command("No compliance runs in this engagement.", "/assess")
+            )
             return
         cli.console.print(runs_table(records))
         cli.console.print(
-            "[dim]Use /workflow compliance show <run-id> for controls and "
-            "evidence.[/dim]"
+            _next_command(
+                "Review controls and evidence", "/workflow compliance show <run-id>"
+            )
         )
         return
     if action == "show" and len(args) == 2:
         workspace = engagement_workspace()
         record = await asyncio.to_thread(load_run, workspace, args[1])
-        cli.console.print(run_view(merge_history([record])[0]))
+        _show_run(cli, merge_history([record])[0])
         return
 
     runs = {"assess": 1, "preview": 1, "apply": 2, "reassess": 2}

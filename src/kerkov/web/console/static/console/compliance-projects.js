@@ -9,6 +9,7 @@ class ComplianceProjects {
     this.sequence = 0;
     this.context = null;
     this.selected = null;
+    this.urlEdited = false;
     this.validated = null;
     this.ready = null;
     this.cacheError = false;
@@ -23,8 +24,10 @@ class ComplianceProjects {
       this.showReady();
       this.render();
     });
+    host.el("compliance-profile-options").addEventListener("toggle", () => host.updatePrimaryAction());
     host.el("compliance-project-url").addEventListener("input", () => {
       this.deselect();
+      this.urlEdited = true;
       if (host.baselineId === "remote") host.field("profile").value = "";
       host.renderSelection();
     });
@@ -55,6 +58,7 @@ class ComplianceProjects {
     if (this.host.pendingAssessment?.projectSequence != null) this.host.stopAssessmentSetup("");
     this.sequence += 1;
     this.selected = null;
+    this.urlEdited = false;
     this.validated = null;
     this.ready = null;
     this.cacheError = false;
@@ -139,8 +143,8 @@ class ComplianceProjects {
       card.controls.replaceChildren();
       if (!this.prepare(false)) cancel();
     });
-    prepare.classList.add("inventory-primary");
     card.controls.replaceChildren(prepare, this.host.assessmentButton(card, "Cancel", () => cancel()));
+    this.host.setCardPrimary(card, prepare);
     card.moveToLatest();
   }
 
@@ -331,6 +335,17 @@ class ComplianceProjects {
     }
   }
 
+  primaryAction() {
+    const action = name => this.host.el("compliance-project-" + name);
+    if (!action("retry").hidden) return action("retry");
+    if (!action("prepare").hidden) return action("prepare");
+    if (this.host.el("compliance-advanced").open && this.host.el("compliance-profile-options").open) {
+      if (this.urlEdited && action("url").value.trim()) return action("validate");
+      if (!action("update").hidden) return action("update");
+    }
+    return null;
+  }
+
   render() {
     this.host.el("compliance-projects").replaceChildren(...this.catalog.map(item => {
       const button = this.host.node("button", "compliance-baseline", "");
@@ -381,5 +396,6 @@ class ComplianceProjects {
     update.hidden = cancel.hidden = !updateAvailable;
     update.disabled = cancel.disabled = checking.disabled;
     if (updateAvailable) update.textContent = `Update to ${this.validated.commit.slice(0, 7)}`;
+    if (this.host.projects) this.host.updatePrimaryAction();
   }
 }

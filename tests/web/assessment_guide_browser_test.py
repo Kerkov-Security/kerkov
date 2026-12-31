@@ -87,6 +87,7 @@ def test_start_from_chat_waits_for_a_click_on_the_shown_setup(dashboard: Page, w
     expect(page.get_by_role("article", name="Compliance assessment")).to_have_count(1)
     expect(card).to_contain_text("example.com:2222")
     expect(card).to_contain_text("Linux account protection")
+    expect(card.locator("button.inventory-primary")).to_have_text("Start assessment")
     expect(card).not_to_contain_text("/keys/")
     assert not sent(page, "compliance.run")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -151,8 +152,40 @@ def test_new_host_can_be_chosen_in_chat(dashboard: Page):
     page = dashboard
     snapshot(page, [])
     card = _guide(page)
+    expect(card.locator("button.inventory-primary")).to_have_text("Choose host")
     card.get_by_role("button", name="Choose host").click()
-    expect(card.get_by_label("Hostname or IP address")).to_be_focused()
+    field = card.get_by_label("Hostname or IP address")
+    expect(field).to_be_focused()
+    primary = card.locator("button.inventory-primary")
+    expect(primary).to_have_text("Use host")
+    field.fill("example.com")
+    primary.click()
+    expect(primary).to_have_count(0)
+    request = last_request(page, "inventory.save")
+    emit(
+        page,
+        "inventory.error",
+        {"request_id": request["request_id"], "detail": "Could not save."},
+    )
+    expect(primary).to_have_text("Use host")
+    expect(field).to_be_focused()
+    assert not sent(page, "compliance.run")
+
+
+@pytest.mark.parametrize("missing", ["profile", "ssh"])
+def test_incomplete_settings_highlight_review_before_start(dashboard: Page, missing):
+    page = dashboard
+    _setup(page)
+    page.locator("#compliance-tab").click()
+    if missing == "profile":
+        page.locator('[data-compliance-baseline="custom"]').click()
+    else:
+        page.locator("#compliance-customize").click()
+        page.get_by_label("SSH user", exact=True).fill("")
+    page.locator("#conversation-tab").click()
+    card = _guide(page)
+    expect(card.locator("button.inventory-primary")).to_have_text("Review setup")
+    expect(card.get_by_role("button", name="Start assessment")).to_be_enabled()
     assert not sent(page, "compliance.run")
 
 
@@ -264,6 +297,7 @@ def test_restart_never_guesses_on_an_ambiguous_prefix_or_missing_host(dashboard:
     snapshot(page, [])
     card.get_by_role("button", name="Restart assessment").click()
     expect(card).to_contain_text("unavailable")
+    expect(card.locator("button.inventory-primary")).to_have_text("View result")
     assert not sent(page, "compliance.run")
 
 
@@ -277,20 +311,23 @@ def test_guide_actions_wait_for_an_active_turn_and_still_work_afterwards(
     card = _guide(
         page, "Restart compliance" if restart else "Start compliance", restart=restart
     )
-    button = card.get_by_role(
-        "button", name="Restart assessment" if restart else "Start assessment"
-    )
+    label = "Restart assessment" if restart else "Start assessment"
+    button = card.get_by_role("button", name=label)
+    primary = card.locator("button.inventory-primary")
     expect(button).to_be_enabled()
+    expect(primary).to_have_text(label)
     _send(page, "Explain the previous result first.")
     mid = last_request(page, "user.message")["message_id"]
     emit(page, "user.message.accepted", {"message_id": mid, "stoppable": True})
     expect(button).to_be_disabled()
+    expect(primary).to_have_text("View result" if restart else "Review setup")
     # Simulate a late click even though the browser disables the control.
     button.dispatch_event("click")
     expect(button).to_be_disabled()
     assert not sent(page, "compliance.run")
     emit(page, "user.message.complete", {"message_id": mid, "stopped": False})
     expect(button).to_be_enabled()
+    expect(primary).to_have_text(label)
     button.click()
     assert len(sent(page, "compliance.run")) == 1
     expect(page.get_by_role("article", name="Compliance assessment")).to_have_count(1)

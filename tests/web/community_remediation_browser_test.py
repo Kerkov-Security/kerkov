@@ -482,6 +482,9 @@ def test_manual_role_preview_from_conversation_waits_for_apply(dashboard: Page):
     card = page.get_by_role("article", name="Compliance preview")
     expect(card).to_contain_text(role["name"])
     expect(card).to_contain_text("31 task changes")
+    expect(card.locator("button.inventory-primary:visible")).to_have_text(
+        "Apply whole role & verify"
+    )
     expect(card.get_by_text("Example task 11")).to_be_hidden()
     card.get_by_text("Task examples (12)").click()
     expect(card.get_by_text("Example task 11")).to_be_visible()
@@ -686,6 +689,9 @@ def test_failed_preview_shows_partial_estimate_and_opens_the_log(dashboard: Page
     card = page.get_by_role("article", name="Compliance preview")
     expect(card).to_contain_text("Change estimates are partial")
     expect(card).to_contain_text("Failed task · Review <settings>")
+    expect(card.locator("button.inventory-primary:visible")).to_have_text(
+        "View Ansible log"
+    )
     expect(card).to_contain_text("Task name hidden by the playbook")
     expect(card).not_to_contain_text("[no_log]")
     expect(card).not_to_contain_text("Ansible check mode predicts")
@@ -822,18 +828,32 @@ def test_manual_apply_recovery_requires_confirmed_no_attempt(
 
 def test_role_review_reuses_preparation_and_keeps_manual_preview(dashboard: Page):
     page = dashboard
+    page.emulate_media(reduced_motion="reduce")
     page.set_viewport_size({"width": 390, "height": 844})
     record, role = _assessment(page)
+    assessment = page.get_by_role("article", name="Compliance assessment")
+    primary = assessment.locator("button.inventory-primary:visible")
+    expect(primary).to_have_text("Review source & failed checks")
+    secondary = assessment.get_by_role("button", name="View assessment results")
+    secondary_color = secondary.evaluate("el => getComputedStyle(el).backgroundColor")
+    expect(primary).not_to_have_css("background-color", secondary_color)
     page.get_by_role("button", name="Review source & failed checks").click()
     _reply(
         page, "compliance.fix.plan", run_id=record["id"], failed=1, errors=0, checks=[]
     )
     review = page.get_by_role("article", name="Compliance fix review")
+    expect(primary).to_have_css("background-color", secondary_color)
+    expect(review.locator("button.inventory-primary:visible")).to_have_text(
+        "Import for source review"
+    )
     expect(page.get_by_role("button", name="Preview whole role")).to_have_count(1)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     review.get_by_role("button", name="Import for source review").click()
     _import(page, {**role, "preview": "Example role playbook"})
     expect(review.get_by_text("Playbook source")).to_be_visible()
+    expect(review.locator("button.inventory-primary:visible")).to_have_text(
+        "Preview whole role"
+    )
     assert len(sent(page, "compliance.run")) == 1
     review.get_by_role("button", name="Preview whole role").click()
     assert len(sent(page, "compliance.project.prepare")) == 1

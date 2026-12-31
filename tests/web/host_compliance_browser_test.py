@@ -205,6 +205,9 @@ def test_multiple_container_ports_are_selectable_in_conversation(
     expect(page.locator('#compliance-form [name="user"]')).to_have_value("")
     picker = page.get_by_label("SSH endpoint")
     expect(picker).to_be_visible()
+    expect(page.locator("#compliance-view .inventory-primary:visible")).to_have_id(
+        "compliance-access-select"
+    )
     expect(page.locator("#compliance-customize")).to_have_attribute(
         "aria-expanded", "false"
     )
@@ -212,6 +215,7 @@ def test_multiple_container_ports_are_selectable_in_conversation(
     scan.click()
     card = page.get_by_role("article", name="Compliance assessment")
     expect(card).to_contain_text("Which SSH endpoint should I assess?")
+    expect(card.locator("button.inventory-primary")).to_have_count(0)
     assert sent(page, "compliance.run") == []
     option = card.get_by_role("button", name="example.com:2233 · root")
     option.click()
@@ -233,6 +237,7 @@ def test_assessment_records_a_new_host_from_conversation(dashboard: Page, opensc
     page.get_by_role("button", name="Scan host", exact=True).click()
     card = page.get_by_role("article", name="Compliance assessment")
     expect(card).to_contain_text("Which host should I assess?")
+    expect(card.locator("button.inventory-primary")).to_have_count(0)
     card.get_by_label("Hostname or IP address").fill("192.0.2.40")
     card.get_by_role("button", name="Use host").click()
     save = last_request(page, "inventory.save")
@@ -1144,6 +1149,8 @@ def test_profile_filters_preserve_selection_and_connection(
 def test_setup_status_opens_first_missing_assessment_setting(dashboard: Page):
     page = dashboard
     open_compliance(page, configure=True)
+    primary = page.locator("#compliance-view button.inventory-primary:visible")
+    expect(primary).to_have_text("Complete missing settings →")
     expect(page.locator("#compliance-settings-status")).to_contain_text(
         "Scan host looks up SSH access"
     )
@@ -1160,7 +1167,9 @@ def test_setup_status_opens_first_missing_assessment_setting(dashboard: Page):
         "Ready to assess"
     )
     expect(page.locator("#compliance-complete-settings")).to_be_hidden()
+    expect(primary).to_have_text("Done")
     page.locator('[name="port"]').fill("0")
+    expect(primary).to_have_text("Complete missing settings →")
     expect(page.locator("#compliance-settings-status")).to_contain_text(
         "Review the missing details"
     )
@@ -1291,6 +1300,9 @@ def test_failed_assessment_offers_preview_in_conversation(dashboard: Page):
     emit(page, "user.message.complete", {"message_id": message_id})
     assessment = page.get_by_role("article", name="Compliance assessment")
     preview = assessment.get_by_role("button", name="Preview fixes")
+    expect(assessment.locator("button.inventory-primary:visible")).to_have_text(
+        "Preview fixes"
+    )
     expect(preview).to_have_accessible_description(
         "Preview fixes uses Ansible check mode, which can still make changes. Tool approvals still apply."
     )
@@ -1388,10 +1400,16 @@ def test_fix_actions_follow_failed_scan_and_selected_profile(dashboard: Page):
     record = show_failed_assessment(page)
     result = page.locator("#compliance-result")
     expect(result.get_by_role("button", name="Preview fixes")).to_be_visible()
+    primary = page.locator("#compliance-view button.inventory-primary:visible")
+    expect(primary).to_have_text("Preview fixes")
     expect(apply).to_be_hidden()
     page.locator("#compliance-setup > summary").click()
     expect(preview).to_be_visible()
+    expect(primary).to_have_text("Done")
+    page.locator("#compliance-customize-done").click()
+    expect(primary).to_have_text("Preview fixes")
     page.locator('[data-compliance-baseline="ssh-essentials"]').click()
+    expect(primary).to_have_text("Scan host")
     expect(preview).to_be_hidden()
     expect(result.get_by_text("Saved assessment", exact=True)).to_be_visible()
     expect(result).to_contain_text("example.com:2222 · Linux account protection")
@@ -1556,6 +1574,9 @@ def test_connection_failure_reopens_settings_without_resubmitting(
     emit(page, "user.message.complete", message)
     card = page.get_by_role("article", name="Compliance assessment")
     expect(card).to_contain_text("Check the SSH connection.")
+    expect(card.locator(".inventory-primary:visible")).to_have_text(
+        "Review SSH settings"
+    )
     card.get_by_role("button", name="Review SSH settings").click()
     expect(page.locator("#compliance-view")).to_be_visible()
     expect(
@@ -1882,6 +1903,9 @@ def test_close_setup_restores_the_original_restart_action(
     page.locator('[data-compliance-baseline="ssh-essentials"]').click()
     toggle.press("Enter")
     expect(restart).to_be_enabled()
+    expect(
+        page.locator("#compliance-view button.inventory-primary:visible")
+    ).to_have_text("Restart assessment")
     expect(toggle).to_contain_text("Linux account protection")
     expect(toggle).to_contain_text("Edit setup")
     assert not sent(page, "compliance.run")
