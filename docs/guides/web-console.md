@@ -786,9 +786,14 @@ tasks do not support it.
    required collections, reassesses the same host, and runs the role in check
    mode if failures remain. **Review source & failed checks** shows the
    evidence and lets you inspect the source separately.
-2. Review the predicted changes in Conversation. Choose **Apply whole role &
-   verify** to recheck the host and the reviewed files, run the role, and
-   assess the same profile again. The final assessment shows remaining
+2. Review the predicted changes in Conversation. If a manual preview shows
+   role warnings, choose **View Ansible log**. The preview omits the middle
+   of long logs. Check the full saved log if needed. After reviewing the warnings,
+   choose **I’ve reviewed the warnings · Back to preview**. This highlights
+   the next action on that preview without approving or applying changes.
+3. Choose **Apply whole role & verify** to recheck the host and reviewed
+   files, run the role, and assess the same profile again.
+   The final assessment shows remaining
    failures and inconclusive results. If verification is interrupted, check
    the host before retrying.
 

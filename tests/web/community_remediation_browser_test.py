@@ -615,6 +615,69 @@ def test_long_preview_shows_elapsed_time_until_completion(dashboard: Page):
     assert len(sent(page, "compliance.run")) == 2
 
 
+@pytest.mark.parametrize("saved", [False, True])
+def test_warning_review_returns_to_the_same_preview_without_applying(
+    dashboard: Page, saved
+):
+    page = dashboard
+    if saved:
+        record, role = _assessment(page, saved=True)
+        preview = _preview_record(record, role)
+    else:
+        page.set_viewport_size({"width": 390, "height": 844})
+        record, role = _recommended_rhel9_stig_assessment(page)
+        page.get_by_role("button", name="Preview whole role").click()
+        request, preview = _preview(page, record, role)
+    notice = "Review 26 role warnings in the Ansible log. Applying these changes may require a reboot."
+    preview["detail"] += " " + notice
+    preview["remediation"].update(
+        role_warnings={"count": 26, "reboot_required": True, "notice": notice},
+        log_artifact="ansible.log",
+    )
+    card = page.get_by_role("article", name="Compliance preview")
+    primary = card.locator("button.inventory-primary:visible")
+    if saved:
+        emit(page, "compliance.updated", {"context_id": "context-1", "run": preview})
+        page.locator("#compliance-outcome-notice").get_by_role("button").click()
+    else:
+        _finish(page, request, preview)
+        expect(primary).to_have_text("View Ansible log")
+        primary.click()
+    runs = sent(page, "compliance.run")
+    back = page.locator("#compliance-open-conversation")
+    log = page.locator("#compliance-outcome-notice").get_by_role("button")
+    evidence = last_request(page, "compliance.evidence")
+    expect(back).to_have_text("Open conversation →")
+    emit(
+        page,
+        "compliance.evidence",
+        {**evidence, "success": False, "body": "Read failed."},
+    )
+    expect(log).to_have_class(re.compile("inventory-primary"))
+    expect(back).to_have_text("Open conversation →")
+    log.click()
+    reply = {**evidence, "success": True, "body": "26 warnings\nPLAY RECAP"}
+    emit(page, "compliance.evidence", reply)
+    expect(back).to_have_text("Open conversation →")
+    current = last_request(page, "compliance.evidence")
+    emit(page, "compliance.evidence", {**reply, **current})
+    expect(back).to_have_text("I’ve reviewed the warnings · Back to preview")
+    expect(back).to_have_class(re.compile("inventory-primary"))
+    expect(log).not_to_have_class(re.compile("inventory-primary"))
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    back.click()
+    expect(card).to_have_count(1)
+    expect(card).to_contain_text(notice)
+    expect(card).to_contain_text("can change settings beyond failed checks")
+    expect(primary).to_have_text("Apply whole role & verify")
+    expect(card.get_by_role("button", name="View Ansible log")).to_be_visible()
+    assert sent(page, "compliance.run") == runs
+    primary.click()
+    apply = last_request(page, "compliance.run")["workflow_request"]
+    assert apply["action"] == "apply" and apply["preview_id"] == preview["id"]
+    assert len(sent(page, "compliance.run")) == len(runs) + 1
+
+
 def test_passing_reassessment_ends_auto_without_retry_or_apply(dashboard: Page):
     page = dashboard
     record, role = _assessment(page, automatic=True)
@@ -750,8 +813,11 @@ def test_failed_preview_shows_partial_estimate_and_opens_the_log(dashboard: Page
     assert evidence["run_id"] == preview["id"] and evidence["phase"] == "remediation"
     body = "earlier tasks\n" * 100 + "TASK FAILED\nPLAY RECAP"
     emit(page, "compliance.evidence", {**evidence, "phase": "before", "body": "stale"})
-    emit(page, "compliance.evidence", {**evidence, "body": body})
+    emit(page, "compliance.evidence", {**evidence, "success": True, "body": body})
     log = page.locator("#compliance-evidence-preview")
+    expect(page.locator("#compliance-open-conversation")).to_have_text(
+        "Open conversation →"
+    )
     expect(log).to_be_visible()
     expect(log).to_contain_text("PLAY RECAP")
     expect(log).to_be_in_viewport(ratio=1)

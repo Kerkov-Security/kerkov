@@ -45,6 +45,7 @@ class HostCompliance {
     this.controlRequest = null;
     this.evidenceRequest = null;
     this.evidenceTimer = null;
+    this.warningLogId = null;
     this.exportRequest = null;
     this.exportTimer = null;
     this.controlTimer = null;
@@ -208,7 +209,17 @@ class HostCompliance {
       });
     });
     this.el("compliance-welcome").addEventListener("click", () => this.inventory.showView("compliance"));
-    this.el("compliance-open-conversation").addEventListener("click", () => this.inventory.showView("conversation"));
+    this.el("compliance-run-details").addEventListener("toggle", () => this.updatePrimaryAction());
+    this.el("compliance-open-conversation").addEventListener("click", () => {
+      if (!this.canReviewWarnings()) return this.inventory.showView("conversation");
+      const record = this.savedRun;
+      this.reviewPreview(record);
+      const card = this.previewCards.get(record.id);
+      if (!card?.apply?.isConnected) return;
+      card.warningsReviewed = true;
+      this.setCardPrimary(card, ...card.controls.children);
+      this.updatePrimaryAction();
+    });
     this.builder = new ComplianceProfileBuilder(this);
     this.fixes = new ComplianceFixLibrary(this);
     this.el("compliance-auto").addEventListener("click", () => this.selectLocalChoice("auto"));
@@ -796,7 +807,10 @@ class HostCompliance {
     const notice = this.el("compliance-outcome-notice");
     const docker = notice.querySelector("[data-docker-check]");
     if (docker && !(this.dockerFeedback?.ready && this.dockerFeedback.run === record.id)) return docker;
-    if (this.offerAnsibleLog(record)) return notice.querySelector("button");
+    if (this.offerAnsibleLog(record) && !this.previewCards.get(record.id)?.warningsReviewed) {
+      if (this.canReviewWarnings() && this.el("compliance-run-details").open) return this.el("compliance-open-conversation");
+      return notice.querySelector("button");
+    }
     if (this.needsSshReview(record) && this.savedAssetMatches(record)) return this.el("compliance-setup-label");
     if (this.canRestartAssessment(record) && this.savedAssetMatches(record)) return this.el("compliance-reassess");
     if (!this.el("compliance-review-apply").hidden) return this.el("compliance-review-apply");
@@ -809,6 +823,11 @@ class HostCompliance {
   }
 
   updatePrimaryAction() {
+    const back = this.el("compliance-open-conversation");
+    const review = this.canReviewWarnings();
+    back.textContent = review ? "I’ve reviewed the warnings · Back to preview" : "Open conversation →";
+    back.classList.toggle("inventory-link", !review);
+    back.classList.toggle("inventory-button", review);
     const action = this.el("compliance-setup").open ? this.setupAction() : this.resultAction();
     if (this.primaryAction !== action) this.primaryAction?.classList.remove("inventory-primary");
     this.primaryAction = action;
@@ -1395,6 +1414,15 @@ class HostCompliance {
   offerAnsibleLog(record) {
     const recap = record?.remediation;
     return !!recap?.log_artifact && (recap.success === false || !!recap.role_warnings);
+  }
+
+  canReviewWarnings() {
+    const record = this.savedRun;
+    if (!this.warningLogId || this.warningLogId !== record?.id || record.request.action !== "preview" ||
+        !record.remediation?.role_warnings || !this.fixes.validRolePreview(record) ||
+        !this.inventory.canWrite() || !this.savedAssetMatches(record)) return false;
+    const card = this.previewCards.get(record.id);
+    return !card?.article.isConnected || (!card.warningsReviewed && !!card.apply?.isConnected);
   }
 
   renderAssessmentCounts(card, record) {
@@ -2178,6 +2206,10 @@ class HostCompliance {
       this.clearEvidenceRequest();
       evidence.hidden = false;
       this.text("compliance-evidence-preview", payload.body || payload.detail || "No evidence available.");
+      if (payload.phase === "remediation" && payload.success === true && payload.body?.trim()) {
+        this.warningLogId = payload.run_id;
+        this.updatePrimaryAction();
+      }
       evidence.scrollTop = payload.phase === "remediation" ? evidence.scrollHeight : 0;
       if (document.activeElement === evidence) evidence.scrollIntoView({ block: "center" });
       return;
@@ -2274,6 +2306,10 @@ class HostCompliance {
   clearEvidenceRequest() {
     clearTimeout(this.evidenceTimer);
     this.evidenceRequest = null;
+    if (this.warningLogId) {
+      this.warningLogId = null;
+      this.updatePrimaryAction();
+    }
   }
 
   openEvidence(record, phase) {

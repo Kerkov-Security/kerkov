@@ -1029,7 +1029,18 @@ async def test_reconnect_projects_unknown_run_and_evidence_stays_confined(tmp_pa
     await read_evidence(session, {**request, "request_id": "evidence-1"})
     reply = session.bus.drain_nowait()[-1]["payload"]
     assert reply["request_id"] == "evidence-1"
+    assert reply["success"] is False
     assert "do not expose" not in reply["body"]
+    log = tmp_path / "artifacts/ansible.log"
+    log.parent.mkdir(exist_ok=True)
+    log.write_text("PLAY RECAP")
+    record["remediation"] = {"log_artifact": str(log)}
+    WorkflowStore(tmp_path).save(record)
+    await read_evidence(
+        session, {**request, "phase": "remediation", "request_id": "evidence-2"}
+    )
+    reply = session.bus.drain_nowait()[-1]["payload"]
+    assert reply["success"] is True and reply["body"] == "PLAY RECAP"
     await list_runs(session, {"context_id": "old"})
     assert session.bus.drain_nowait() == []
 

@@ -371,7 +371,9 @@ async def read_evidence(session: WebKerkovSession, content: dict[str, Any]) -> N
             content.get("run_id", ""),
             content.get("phase", ""),
         )
+        success = True
     except (OSError, ValueError, TypeError):
+        success = False
         body = "Evidence could not be read. Inspect the saved artifact references and refresh the assessment history."
     if (
         not session._closed
@@ -385,6 +387,7 @@ async def read_evidence(session: WebKerkovSession, content: dict[str, Any]) -> N
                 "run_id": content.get("run_id"),
                 "request_id": request_id,
                 "phase": content.get("phase"),
+                "success": success,
                 "body": body,
             },
         )
