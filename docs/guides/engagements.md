@@ -106,8 +106,10 @@ provider data and private reasoning stay out of the export.
 ### Privacy and removal
 
 Kerkov checks for common credentials, addresses, local paths and hidden
-markup before saving a candidate and again before exporting it. It rejects
-the entire pair on a match. Each message can contain up to 8,192 characters.
+markup before saving a candidate and again before exporting it. A match in
+either message excludes the whole pair. Examples include private key blocks,
+JSON Web Tokens and assignments to access keys or passphrases.
+Each message can contain up to 8,192 characters.
 These checks can miss sensitive details. Always review both messages yourself.
 
 Under `~/.kerkov/engagements/training/`, `<id>.json` stores local ratings

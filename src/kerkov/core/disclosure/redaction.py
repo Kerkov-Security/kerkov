@@ -27,7 +27,9 @@ _SAFE_P_PREFIX = re.compile(
 _PATTERNS = {
     "authorization": re.compile(rf"\bauthorization\b{_ASSIGNMENT}|\bbearer\s+\S", re.I),
     "cookie": re.compile(rf"\bcookie\b{_ASSIGNMENT}", re.I),
-    "secret field": re.compile(_SECRET_NAME + _ASSIGNMENT, re.I),
+    "secret field": re.compile(
+        rf"(?:{_SECRET_NAME}|passphrase|private[-_ ]?key){_ASSIGNMENT}", re.I
+    ),
     "command credential": re.compile(
         rf"(?<!\S)(?:--(?:[\w-]+[-_])?(?:{_SECRET_NAME}|pass|passphrase)(?:\s+|=)\S"
         r"""|(?:-u(?!(?:\s+|=)['"]?https?://[^\s/])|--user)"""
