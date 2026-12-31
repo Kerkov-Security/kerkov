@@ -806,6 +806,23 @@ class ResumeTest(unittest.TestCase):
 
             asyncio.run(scenario())
 
+    def test_resuming_by_path_keeps_the_recorded_workspace(self) -> None:
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+            host = _create_mock_host(Path(tmp), [])
+            store = host.engagement_store
+            eid = store.start_engagement(
+                mode="purple", model="m", verbosity="normal", approval_mode="normal"
+            )
+            store.append_message(Message(role="user", content="hello"))
+            full_path = str(store.store_dir / eid)
+
+            self.assertTrue(asyncio.run(host.resume_at_start(full_path)))
+            self.assertEqual(store.engagement_id, full_path)
+            self.assertEqual(
+                host.engagement_workspace_path(),
+                host.workspace_manager.path_for_engagement(eid),
+            )
+
     def test_slash_resume_replaces_the_transcript(self):
         with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
             engagement_id = self._record_engagement(Path(tmp))

@@ -160,12 +160,14 @@ kerkov › /engagements agents
 
 ## Agent sub-runs are read-only
 
-A delegated agent gets its own engagement id, recorded under its parent. These
-appear in `/engagements agents`, and you can open one to inspect it — but it
-opens **read-only**: resuming an agent run and continuing it would detach it
-from the report its parent is waiting on. Use it to review what an agent did,
-not to keep it going. For live agents, see the
-[agent subsystem](../concepts/agent-subsystem.md).
+A delegated agent gets its own engagement ID under its parent. Resuming a
+conversation by its local path keeps its agents in the same workspace and
+includes their calls in `/usage`. Deleting the conversation also removes its
+agent transcripts and usage records.
+
+Open a run from `/engagements agents` to inspect it **read-only**. Continuing
+an agent run would detach it from the report its parent is waiting on. For
+live agents, see the [agent subsystem](../concepts/agent-subsystem.md).
 
 ## What resuming restores
 

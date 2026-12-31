@@ -195,11 +195,19 @@ class SpawnTest(unittest.TestCase):
                 )
                 await supervisor.wait()
 
-            _run(scenario())
-
+            original = store.store_dir / f"{root_id}.jsonl"
+            renamed = store.store_dir / "renamed.jsonl"
+            renamed.write_bytes(original.read_bytes())
             expected = (workspace_root / root_id).resolve()
-            self.assertEqual([r.workspace for r in runners], [expected, expected])
-            self.assertTrue(expected.is_dir())
+            for name in (root_id, str(original.with_suffix("")), renamed.stem):
+                with self.subTest(name=name):
+                    self.assertIsNotNone(store.load_engagement(name))
+                    runners.clear()
+                    _run(scenario())
+                    self.assertEqual(
+                        [r.workspace for r in runners], [expected, expected]
+                    )
+                    self.assertTrue(expected.is_dir())
 
 
 class UnstartedOutcomeTest(unittest.TestCase):
