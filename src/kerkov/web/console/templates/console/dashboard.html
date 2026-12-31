@@ -316,8 +316,6 @@
                     <p class="compliance-caption"><strong>Controller checks</strong> cover the datastream and Ansible. Scan preparation checks the local SSH files and rechecks the digest before approval.</p>
                     <p class="compliance-caption"><strong>The approved scan</strong> checks SSH access, the Linux distribution and version, Python, privileges and OpenSCAP on the target. Installing a missing scanner requires separate approval.</p>
                   </details>
-                  <label class="compliance-sudo"><input name="bootstrap_python" type="checkbox"> Allow installing missing Python 3 during apply</label>
-                  <p class="compliance-caption">Optional: install from target repositories on Debian/Ubuntu/Alpine using privilege escalation. Preview reports missing Python without installing it.</p>
                   <p id="compliance-changes" class="compliance-caption"></p>
                   <p id="compliance-action-help" class="compliance-caption">Preview fixes before applying fixes. Tool approvals still apply.</p>
                   <details id="compliance-profile-options" class="compliance-connection"><summary>Profile imports</summary>

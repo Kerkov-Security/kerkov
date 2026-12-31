@@ -104,7 +104,7 @@ def saved_preview(page: Page):
             "baseline_id": baseline_id if baseline else None,
             "scan": scan,
             "remediation": remediation,
-            "bootstrap_python": "bootstrap_python" in values,
+            "bootstrap_python": False,
         },
         "detail": "Review the saved plan before applying.",
         "plan": {
@@ -445,6 +445,7 @@ def test_assessment_never_requests_remediation(dashboard: Page, baseline):
     request = last_request(page, "compliance.run")
     assert request["workflow_request"]["action"] == "assess"
     assert request["workflow_request"]["remediation"] is None
+    assert request["workflow_request"]["bootstrap_python"] is False
     emit(
         page,
         "user.message.accepted",
@@ -477,6 +478,7 @@ def test_preview_requests_check_mode_and_retains_connection_on_baseline_switch(
     request = last_request(page, "compliance.run")["workflow_request"]
     assert request["action"] == "preview"
     assert request["baseline_id"] == "ssh-essentials"
+    assert request["bootstrap_python"] is True
     assert request["scan"]["user"] == "audit"
     preview = page.get_by_role("article", name="Compliance preview")
     expect(preview).to_contain_text("example.com:2222")
@@ -540,6 +542,7 @@ def test_preview_requests_check_mode_and_retains_connection_on_baseline_switch(
     )
     emit(page, "user.message.complete", {"message_id": message_id})
     expect(preview).to_contain_text("Ansible check mode predicts 1 task change.")
+    expect(preview).to_contain_text("Apply can install missing Python 3")
     expect(preview).to_contain_text("Install managed SSH drop-in")
     expect(preview).to_contain_text("Set global X11Forwarding to no.")
     expect(page.locator("#message-stream > :last-child")).to_have_attribute(
@@ -552,6 +555,7 @@ def test_preview_requests_check_mode_and_retains_connection_on_baseline_switch(
     applied = last_request(page, "compliance.run")
     assert applied["workflow_request"]["preview_id"] == record["id"]
     assert applied["workflow_request"]["scan"] == request["scan"]
+    assert applied["workflow_request"]["bootstrap_python"] is True
     remediation = page.get_by_role("article", name="Compliance remediation")
     expect(remediation).to_contain_text("example.com:2222")
     emit(page, "tool.start", {"name": "ansible", "params": {"check": False}})
@@ -610,6 +614,28 @@ def test_custom_remediation_requires_a_single_host_alias(dashboard: Page):
     page.get_by_role("button", name="Apply fixes", exact=True).click()
     run = last_request(page, "compliance.run")["workflow_request"]["remediation"]
     assert run["profile"] == "linux_lab" and run["limit"] == "server_one"
+
+
+def test_custom_preview_checks_python_without_installing_it(dashboard: Page):
+    page = dashboard
+    open_compliance(page, configure=True)
+    connect(page)
+    page.locator('[data-compliance-baseline="custom"]').click()
+    page.locator("#compliance-custom summary").click()
+    for name, value in {
+        "profile": "profiles/custom",
+        "automation_profile": "linux_lab",
+        "playbook": "hardening",
+        "host_alias": "server_one",
+    }.items():
+        page.locator(f'#compliance-form [name="{name}"]').fill(value)
+    show_failed_assessment(page)
+    page.get_by_role("button", name="Preview fixes", exact=True).click()
+    request = last_request(page, "compliance.run")["workflow_request"]
+    assert request["action"] == "preview"
+    assert request["bootstrap_python"] is True
+    assert request["remediation"]["check"] is True
+    assert request["remediation"]["bootstrap_python"] is True
 
 
 def test_connection_clears_on_identity_change_and_results_clear_on_engagement_reset(
@@ -1703,17 +1729,30 @@ def test_reassessment_is_disabled_without_prepared_profile(dashboard: Page):
     expect(page.locator("#compliance-reassess")).to_be_disabled()
 
 
-def test_python_installation_is_an_explicit_restored_option(dashboard: Page):
+@pytest.mark.parametrize("bootstrap", [False, True])
+def test_apply_preserves_the_saved_python_setting(dashboard: Page, bootstrap):
     page = dashboard
     open_compliance(page, configure=True)
     connect(page)
-    option = page.locator('#compliance-form [name="bootstrap_python"]')
-    expect(option).not_to_be_checked()
-    option.check()
-    review_saved_preview(page)
+    notice = "Apply can install missing Python 3"
+    expect(page.locator('[name="bootstrap_python"]')).to_have_count(0)
+    expect(page.locator("#compliance-action-help")).to_contain_text(notice)
+    record = saved_preview(page)
+    record["request"]["bootstrap_python"] = bootstrap
+    emit_socket(
+        page,
+        "compliance.snapshot",
+        {"context_id": "context-1", "runs": [record]},
+    )
+    page.get_by_role("button", name="Open saved preview", exact=True).click()
+    preview = page.get_by_role("article", name="Compliance preview")
+    if bootstrap:
+        expect(preview).to_contain_text(notice)
+    else:
+        expect(preview).not_to_contain_text(notice)
     page.get_by_role("button", name="Apply fixes", exact=True).click()
     request = last_request(page, "compliance.run")["workflow_request"]
-    assert request["bootstrap_python"] is True
+    assert request["bootstrap_python"] is bootstrap
 
 
 @pytest.mark.parametrize(

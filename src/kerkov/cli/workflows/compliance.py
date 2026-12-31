@@ -299,16 +299,11 @@ async def collect_request(cli: "KerkovCLI", action: str) -> WorkflowRequest:
         if inputs:
             scan["inputs_file"] = inputs
 
-    bootstrap = False
-    if action != "assess":
-        bootstrap = (
-            await _choose(
-                cli,
-                "Install Python 3 on the target first if it is missing?",
-                [("no", "No"), ("yes", "Yes (Debian, Ubuntu or Alpine)")],
-                default="no",
-            )
-            == "yes"
+    if action == "preview":
+        cli.console.print(
+            "[dim]Preview checks for Python 3 without installing it. "
+            "Apply can install missing Python 3 on supported hosts. "
+            "Tool approvals still apply.[/dim]"
         )
         if not baseline:
             profile = await _text(cli, "Saved Ansible profile")
@@ -322,8 +317,8 @@ async def collect_request(cli: "KerkovCLI", action: str) -> WorkflowRequest:
                 "profile": profile,
                 "playbook": playbook,
                 "limit": alias,
-                "check": action == "preview",
-                "bootstrap_python": bootstrap,
+                "check": True,
+                "bootstrap_python": True,
                 "vars_files": [vars_file] if vars_file else [],
             }
 
@@ -334,7 +329,7 @@ async def collect_request(cli: "KerkovCLI", action: str) -> WorkflowRequest:
             "baseline_id": baseline["id"] if baseline else None,
             "scan": scan,
             "remediation": remediation,
-            "bootstrap_python": bootstrap,
+            "bootstrap_python": action == "preview",
         }
     )
 

@@ -4,6 +4,7 @@
   become: false
   any_errors_fatal: true
   vars:
+    kerkov_python_compliance: false
     kerkov_python_command: "{{ 'python3' if (ansible_python_interpreter | default('auto')) in ['auto', 'auto_silent', 'auto_legacy', 'auto_legacy_silent'] else ansible_python_interpreter }}"
     kerkov_python_min_minor: "{{ 9 if ansible_version.full is version('2.20', '>=') else 8 }}"
     kerkov_python_check: "{{ kerkov_python_command | quote }} -c 'import sys; sys.exit(sys.version_info < (3, {{ kerkov_python_min_minor }}))'"
@@ -33,9 +34,53 @@
       ansible.builtin.raw: |
         printf 'Python 3 is missing. Preview does not install packages; apply with bootstrap_python enabled first.\n' >&2
         exit 1
-      when: kerkov_python_probe.rc == 3 and ansible_check_mode
+      when: kerkov_python_probe.rc == 3 and ansible_check_mode and not kerkov_python_compliance
       changed_when: false
       check_mode: false
+
+    - name: Check package manager support for missing Python 3
+      ansible.builtin.raw: |
+        set -eu
+        if [ ! -r /etc/os-release ]; then
+          printf 'Cannot identify the target OS for Python installation.\n' >&2
+          exit 1
+        fi
+        . /etc/os-release
+        manager=
+        version=${VERSION_ID:-}
+        case "${ID:-}" in
+          debian|ubuntu) manager=apt-get ;;
+          alpine) manager=apk ;;
+          rhel|rocky|almalinux|ol)
+            case "{{ kerkov_python_compliance | ternary('yes', 'no') }}:${version%%.*}" in
+              yes:9|yes:10) manager=dnf ;;
+            esac
+            ;;
+        esac
+        if [ -z "$manager" ]; then
+          printf 'Automatic Python installation is unsupported on this OS.\n' >&2
+          exit 1
+        fi
+        if ! command -v "$manager" >/dev/null 2>&1; then
+          printf 'Missing package manager %s. Provision Python 3 separately.\n' "$manager" >&2
+          exit 1
+        fi
+        if [ "$manager" = dnf ] && ! dnf --version >/dev/null; then
+          printf 'DNF is unavailable. Provision Python 3 separately.\n' >&2
+          exit 1
+        fi
+        printf '%s\n' "$manager"
+      when: kerkov_python_probe.rc == 3
+      register: kerkov_python_manager
+      changed_when: false
+      check_mode: false
+
+    - name: Kerkov | Preview requires Python installation first
+      ansible.builtin.debug:
+        msg: Apply to install Python 3, then preview the fixes again.
+      when: kerkov_python_compliance and kerkov_python_probe.rc == 3 and ansible_check_mode
+      changed_when: true
+      register: kerkov_python_preview
 
     - name: Install missing Python 3 from the target repositories
       become: true
@@ -46,24 +91,21 @@
           printf 'KERKOV_PYTHON_PRESENT\n'
           exit 0
         fi
-        if [ ! -r /etc/os-release ]; then
-          printf 'Python bootstrap requires a Debian, Ubuntu or Alpine target.\n' >&2
-          exit 1
-        fi
-        . /etc/os-release
-        case "${ID:-}" in
-          debian|ubuntu)
+        case {{ kerkov_python_manager.stdout | trim | quote }} in
+          apt-get)
             apt-get update
             DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3
             ;;
-          alpine)
+          apk)
             apk add --no-cache python3
             ;;
-          *) printf 'Automatic Python bootstrap supports Debian, Ubuntu and Alpine only.\n' >&2; exit 1 ;;
+          dnf)
+            dnf -y install python3
+            ;;
+          *) printf 'Unrecognized Python package manager.\n' >&2; exit 1 ;;
         esac
         {{ kerkov_python_check }}
         printf 'KERKOV_PYTHON_INSTALLED\n'
       when: kerkov_python_probe.rc == 3 and not ansible_check_mode
       register: kerkov_python_install
       changed_when: "'KERKOV_PYTHON_INSTALLED' in kerkov_python_install.stdout"
-      check_mode: false

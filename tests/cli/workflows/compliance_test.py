@@ -137,7 +137,7 @@ def _create_mock_request(action="preview", **updates):
 
 def test_collect_prefills_recorded_ssh_access_for_a_baseline_preview():
     baseline = builtin_baselines()[0]
-    cli = _create_mock_cli(choices=["1", baseline["id"], "0", "no", "no"])
+    cli = _create_mock_cli(choices=["1", baseline["id"], "0", "no"])
     request = asyncio.run(collect_request(cli, "preview"))
     hosts = cli.input_manager.choose.await_args_list[0].args[1]
     # A URL resource cannot be assessed over SSH, so it is not offered.
@@ -148,7 +148,8 @@ def test_collect_prefills_recorded_ssh_access_for_a_baseline_preview():
     assert request.scan.private_key_file == "/keys/audit"
     assert request.scan.sudo is False
     assert request.scan.profile == baseline["profile"]
-    assert request.remediation is None and request.bootstrap_python is False
+    assert request.remediation is None and request.bootstrap_python is True
+    assert "Apply can install missing Python 3" in cli.console.export_text()
 
 
 def test_collect_custom_profile_assess_skips_remediation_prompts():
@@ -168,11 +169,13 @@ def test_collect_custom_profile_assess_skips_remediation_prompts():
     assert request.scan.inputs_file is None
     assert request.scan.port == 22
     assert "Saved Ansible profile" not in cli.asked
+    assert request.bootstrap_python is False
+    assert "Apply can install" not in cli.console.export_text()
 
 
 def test_collect_custom_profile_preview_asks_for_the_ansible_plan():
     cli = _create_mock_cli(
-        choices=["1", compliance.CUSTOM, compliance.MANUAL, "yes", "yes"],
+        choices=["1", compliance.CUSTOM, compliance.MANUAL, "yes"],
         texts={
             "SSH user": "root",
             "Private key file": "/k",
@@ -193,12 +196,13 @@ def test_collect_custom_profile_preview_asks_for_the_ansible_plan():
     assert request.remediation.profile == "lab"
     assert request.remediation.limit == "web1"
     assert request.remediation.check is True
+    assert request.remediation.bootstrap_python is True
     assert request.bootstrap_python is True
 
 
 def test_collect_refuses_inventory_groups_and_needs_a_recorded_host():
     cli = _create_mock_cli(
-        choices=["1", compliance.CUSTOM, compliance.MANUAL, "yes", "no"],
+        choices=["1", compliance.CUSTOM, compliance.MANUAL, "yes"],
         texts={
             "SSH user": "root",
             "Private key file": "/k",
@@ -223,11 +227,18 @@ def test_escape_at_a_picker_cancels_setup():
         asyncio.run(collect_request(cli, "assess"))
 
 
-def test_apply_reissues_the_preview_with_a_matching_signature():
+@pytest.mark.parametrize("bootstrap", [False, True])
+def test_apply_reissues_the_preview_with_a_matching_signature(bootstrap):
     preview = _create_mock_request(
         "preview",
         baseline_id=None,
-        remediation={"profile": "lab", "playbook": "harden", "limit": "web1"},
+        bootstrap_python=bootstrap,
+        remediation={
+            "profile": "lab",
+            "playbook": "harden",
+            "limit": "web1",
+            "bootstrap_python": bootstrap,
+        },
     )
     preview.remediation.check = True
     record = new_record(preview, "Custom")
@@ -236,6 +247,8 @@ def test_apply_reissues_the_preview_with_a_matching_signature():
     assert request.action == "apply"
     assert request.preview_id == record["id"]
     assert request.remediation.check is False
+    assert request.bootstrap_python is bootstrap
+    assert request.remediation.bootstrap_python is bootstrap
     assert request.signature() == record["signature"]
     record["status"] = "attention"
     with pytest.raises(ValueError, match="Only a completed preview"):
