@@ -16,11 +16,11 @@
     <script src="{% static 'console/agents.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/resource-profile.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=31">
-    <script src="{% static 'console/compliance-projects.js' %}?v=10" defer></script>
+    <script src="{% static 'console/compliance-projects.js' %}?v=11" defer></script>
     <script src="{% static 'console/compliance-builder.js' %}?v=1" defer></script>
-    <script src="{% static 'console/compliance-fixes.js' %}?v=9" defer></script>
+    <script src="{% static 'console/compliance-fixes.js' %}?v=11" defer></script>
     <script src="{% static 'console/assessment-guide.js' %}?v=3" defer></script>
-    <script src="{% static 'console/host-compliance.js' %}?v=52" defer></script>
+    <script src="{% static 'console/host-compliance.js' %}?v=54" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
     <script src="{% static 'console/inventory.js' %}?v=23" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=6" defer></script>
@@ -316,8 +316,6 @@
                     <p class="compliance-caption"><strong>Controller checks</strong> cover the datastream and Ansible. Scan preparation checks the local SSH files and rechecks the digest before approval.</p>
                     <p class="compliance-caption"><strong>The approved scan</strong> checks SSH access, the Linux distribution and version, Python, privileges and OpenSCAP on the target. Installing a missing scanner requires separate approval.</p>
                   </details>
-                  <label class="compliance-sudo"><input name="bootstrap_python" type="checkbox"> Allow installing missing Python 3 during apply</label>
-                  <p class="compliance-caption">Optional: install from target repositories on Debian/Ubuntu/Alpine using privilege escalation. Preview reports missing Python without installing it.</p>
                   <p id="compliance-changes" class="compliance-caption"></p>
                   <p id="compliance-action-help" class="compliance-caption">Preview fixes before applying fixes. Tool approvals still apply.</p>
                   <details id="compliance-profile-options" class="compliance-connection"><summary>Profile imports</summary>
@@ -348,7 +346,7 @@
                   <div class="compliance-fix-filters">
                     <label>Search fixes<input id="compliance-fix-search" type="search" maxlength="120" placeholder="Benchmark, platform, or publisher"></label>
                     <label>Benchmark family<select id="compliance-fix-family">
-                      <option value="all">All families</option><option>Hardening</option><option>DISA STIG</option><option>PCI DSS</option>
+                      <option value="all">All families</option><option>Hardening</option><option>CIS</option><option>DISA STIG</option><option>PCI DSS</option>
                     </select></label>
                     <label>Show<select id="compliance-fix-filter">
                       <option value="all">All sources</option><option value="imported">Available locally</option>

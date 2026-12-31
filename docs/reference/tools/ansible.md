@@ -159,19 +159,26 @@ runs work without it. The profile is separate from an agent's role/tool profile.
 
 ## Parameters
 
-For a Debian/Ubuntu/Alpine target without Python, set `bootstrap_python: true` on a
-`run` call. Kerkov snapshots its packaged bootstrap playbook and imports it before
-the selected playbook, so its raw SSH probe works before fact gathering. Existing
-compatible Python is left alone. If Python is missing, apply installs `python3`
-from the target's configured repositories using privilege escalation. When installation is needed, unsupported
-systems stop with diagnostics. Incompatible existing interpreters and missing custom
-interpreter paths also stop rather than being replaced or silently retargeted.
+For a Debian, Ubuntu or Alpine target without Python, set `bootstrap_python: true`
+on an Ansible `run` call. Kerkov imports its packaged bootstrap playbook before
+the selected playbook, so the raw SSH probe works before fact gathering.
+The probe leaves compatible Python installations alone. If Python is missing,
+apply checks for APT or APK and installs `python3` from the target's configured
+repositories using privilege escalation. Unsupported systems, unavailable package
+managers, incompatible interpreters and missing custom interpreter paths stop the
+run with a diagnostic.
 
-Check mode probes only: missing Python stops the preview before the main playbook
+In check mode, missing Python stops a standalone preview before the main playbook
 without installing packages. Both plays share the same inventory, host limit,
-fork cap, approval and timeout. Bootstrap tasks run even with task tags;
-`skip_tags: [always]` is rejected while bootstrap is enabled. The bootstrap never installs Ansible itself, roles or collections. The flag records requested bootstrap behavior;
-inspect the task log to distinguish installation from an already-present interpreter.
+fork cap, approval and timeout. Bootstrap tasks run even with task tags.
+Kerkov rejects `skip_tags: [always]` while bootstrap is enabled. The bootstrap
+never installs Ansible itself, roles or collections. Inspect the task log to see
+whether the target already had a compatible interpreter.
+
+The [compliance workflow](compliance.md) can also use the target's working
+`dnf` on RHEL, Rocky Linux, AlmaLinux and Oracle Linux 9 or 10. When Python is
+missing, its first preview covers Python installation alone. After applying
+that step, preview the fixes again.
 
 | Parameter | Default | Description |
 |---|---|---|

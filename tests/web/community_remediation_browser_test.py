@@ -15,9 +15,15 @@ from tests.web.compliance_projects_browser_test import (
     _opt_in_to_recommended_role,
     _preparation_result,
     _ready,
+    _recommend_rhel,
     _reply,
 )
-from tests.web.host_compliance_browser_test import saved_preview
+from tests.web.host_compliance_browser_test import (
+    _create_mock_access,
+    emit_access,
+    open_compliance,
+    saved_preview,
+)
 from tests.web.resource_profile_browser_test import emit, last_request, sent
 
 
@@ -31,9 +37,9 @@ def _finish(page, request, record, *, stopped=False):
     emit(page, "user.message.complete", {**message, "stopped": stopped})
 
 
-def _create_mock_failed_assessment(page):
+def _create_mock_failed_assessment(page, url=URL):
     catalog = json.loads(page.locator("#compliance-fix-catalog").text_content())
-    role = next(item for item in catalog if item.get("profile_url") == URL)
+    role = next(item for item in catalog if item.get("profile_url") == url)
     record = saved_preview(page)
     record.update(
         label="linux-baseline",
@@ -46,7 +52,7 @@ def _create_mock_failed_assessment(page):
         "name": "linux-baseline",
         "version": "2.11.0",
         "dependencies": [],
-        "source": {"url": URL, "commit": COMMIT, "verification": "cache-verified"},
+        "source": {"url": url, "commit": COMMIT, "verification": "cache-verified"},
     }
     return record, role
 
@@ -463,6 +469,44 @@ def test_saved_preview_never_resumes_auto_apply(dashboard: Page):
     assert not sent(page, "compliance.project.prepare")
 
 
+def test_prerequisite_preview_limits_apply_and_offers_new_preview(dashboard: Page):
+    page = dashboard
+    record, role = _assessment(page)
+    page.get_by_role("button", name="Preview whole role").click()
+    request, preview = _preview(page, record, role)
+    preview["plan"].update(
+        prerequisites={"name": "RHEL 9 STIG packages", "only": False},
+        files={"playbook": "c" * 64, "source_playbook": "a" * 64},
+    )
+    preview["remediation"].update(playbook_sha256="c" * 64, prerequisites_only=True)
+    _finish(page, request, preview)
+    card = page.get_by_role("article", name="Compliance preview")
+    expect(card.locator("button.inventory-primary:visible")).to_have_text(
+        "Apply prerequisites & verify"
+    )
+    expect(card.get_by_role("button", name="Apply whole role & verify")).to_have_count(
+        0
+    )
+    card.get_by_role("button", name="Apply prerequisites & verify").click()
+    request = last_request(page, "compliance.run")
+    assert request["workflow_request"]["preview_id"] == preview["id"]
+    applied = dict(
+        preview,
+        id="d" * 32,
+        request=request["workflow_request"],
+        status="attention",
+        after=record["before"],
+        remediation={"prerequisites_only": True, "success": True, "check": False},
+    )
+    _finish(page, request, applied)
+    again = page.get_by_role("button", name="Preview fixes again")
+    expect(again).to_have_class(re.compile("inventory-primary"))
+    again.click()
+    retry = last_request(page, "compliance.run")["workflow_request"]
+    assert retry["action"] == "preview" and retry["preview_id"] is None
+    assert retry["community_fixes_of"] == record["id"]
+
+
 def test_manual_role_preview_from_conversation_waits_for_apply(dashboard: Page):
     page = dashboard
     record, role = _assessment(page)
@@ -826,12 +870,42 @@ def test_manual_apply_recovery_requires_confirmed_no_attempt(
     assert len(sent(page, "compliance.run")) == 3
 
 
-def test_role_review_reuses_preparation_and_keeps_manual_preview(dashboard: Page):
+def _recommended_rhel9_stig_assessment(page: Page):
+    url = "https://github.com/mitre/redhat-enterprise-linux-9-stig-baseline"
+    project = _ready(url=url, name="RHEL 9 STIG")
+    open_compliance(page)
+    emit_access(page, [_create_mock_access()])
+    record, role = _create_mock_failed_assessment(page, url)
+    assert _recommend_rhel(page, "stig", 9, projects=[project]) == "mitre-rhel-9-stig"
+    card = page.get_by_role("article", name="Compliance assessment")
+    action = card.locator("button.inventory-primary:visible")
+    expect(action).to_have_text("Review recommended profile")
+    action.click()
+    _reply(page, "compliance.project.cached", url=url, project=project)
+    scan = page.locator("#compliance-setup button.inventory-primary:visible")
+    expect(scan).to_have_text("Scan host")
+    scan.click()
+    launch = last_request(page, "compliance.run")
+    record.update(label=project["name"], request=launch["workflow_request"])
+    record["plan"]["profile_bundle"]["name"] = project["name"]
+    assert record["request"]["scan"]["profile"] == project["profile"]
+    assert "openscap" not in record["request"]["scan"]
+    assert role["id"] == "rhel9-stig"
+    _finish(page, launch, record)
+    return record, role
+
+
+@pytest.mark.parametrize("recommended", [False, True])
+def test_role_review_reuses_preparation_and_keeps_manual_preview(
+    dashboard: Page, recommended
+):
     page = dashboard
     page.emulate_media(reduced_motion="reduce")
     page.set_viewport_size({"width": 390, "height": 844})
-    record, role = _assessment(page)
-    assessment = page.get_by_role("article", name="Compliance assessment")
+    record, role = (
+        _recommended_rhel9_stig_assessment(page) if recommended else _assessment(page)
+    )
+    assessment = page.get_by_role("article", name="Compliance assessment").last
     primary = assessment.locator("button.inventory-primary:visible")
     expect(primary).to_have_text("Review source & failed checks")
     secondary = assessment.get_by_role("button", name="View assessment results")
@@ -854,12 +928,20 @@ def test_role_review_reuses_preparation_and_keeps_manual_preview(dashboard: Page
     expect(review.locator("button.inventory-primary:visible")).to_have_text(
         "Preview whole role"
     )
-    assert len(sent(page, "compliance.run")) == 1
+    assert len(sent(page, "compliance.run")) == (2 if recommended else 1)
     review.get_by_role("button", name="Preview whole role").click()
     assert len(sent(page, "compliance.project.prepare")) == 1
-    assert (
-        last_request(page, "compliance.run")["workflow_request"]["action"] == "preview"
-    )
+    launch = last_request(page, "compliance.run")
+    preview = _preview_record(record, role)
+    assert launch["workflow_request"] == preview["request"]
+    _finish(page, launch, preview)
+    card = page.get_by_role("article", name="Compliance preview")
+    apply = card.locator("button.inventory-primary:visible")
+    expect(apply).to_have_text("Apply whole role & verify")
+    apply.click()
+    request = last_request(page, "compliance.run")["workflow_request"]
+    assert request["preview_id"] == preview["id"]
+    assert request["community_fix_id"] == role["id"]
 
 
 @pytest.mark.parametrize("reason", ["stop", "denied", "disconnect", "stale"])

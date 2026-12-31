@@ -45,10 +45,12 @@ These do not authenticate to the target or establish target OS compatibility or
 sudo privileges; the approved scan and remediation check those prerequisites.
 Kerkov does not install controller dependencies from this screen. Preview does
 not install target Python, though other check-mode tasks can still mutate.
-**Allow installing missing Python 3 during apply** is unchecked by default. When
-enabled, apply may install Python from target repositories on Debian/Ubuntu/Alpine
-using privilege escalation before running the selected playbook. Changing this
-option requires a new matching preview.
+New built-in and custom Ansible previews check for a compatible Python 3 over
+SSH. There is no separate install prompt. If Python is missing, **Apply
+prerequisites & verify** covers installation only. Use **Preview fixes again**
+to review the actual playbook before applying it. Root or noninteractive sudo
+and a supported package manager are required. Tool approvals still apply.
+Existing previews with different inputs must be reviewed again.
 
 The panel shows saved stages, readiness failures, a remediation plan, and
 control-level before/after outcomes. Failed, errored, skipped, waived and empty
@@ -85,9 +87,8 @@ The CLI and TUI highlight the next command in **bold**. A failed assessment
 offers a restart when the saved profile is available. If checks need attention,
 review the evidence before using `/workflow compliance reassess <run-id>` to
 check the host again without applying fixes. A completed preview with a
-remediation plan offers `apply` for that specific run. For PCI DSS, first
-select individual checks in the web console and choose **Preview selected
-fixes**. Review the plan and evidence before running `apply`.
+remediation plan offers `apply` for that specific run. Review the plan and
+evidence before running it.
 
 `assess` and `preview` prompt for the asset, a built-in baseline or an existing
 profile project, and SSH settings prefilled from SSH access recorded in the
@@ -225,8 +226,8 @@ snapshot. Reassessment must use the same profile hash and connection settings;
 playbook success alone is not a verified baseline result.
 
 Both baselines require elevated target access and normal existing target
-utilities. GUI remediation enables the Ansible Python bootstrap: if Python 3 is
-missing, an approved apply installs it on Debian/Ubuntu before gathering facts.
+utilities. When Python 3 is missing, an approved prerequisite step installs
+it on supported hosts before the next playbook preview.
 Preview reports a missing interpreter without installing it. Assessment itself
 does not need target-side Python and never installs it. Only Python and its required packages are
 installed by the bootstrap; host-key verification stays enabled. These are focused, versioned technical
@@ -243,7 +244,8 @@ uv run python -c 'from kerkov.core.compliance.baselines import builtin_baselines
 
 The GUI library imports pinned DevSec roles for Linux, SSH, and NGINX,
 Ansible-Lockdown roles for Ubuntu 22.04 and 24.04 and RHEL 8 and 9 STIG,
-and ComplianceAsCode PCI DSS playbooks for RHEL 8, 9, and 10. It groups entries
+and [ComplianceAsCode playbooks](#rhel-openscap-community-profiles) for
+CIS, DISA STIG and PCI DSS. It groups entries
 by benchmark family and identifies the platform, release, and breadth of each
 import. Importing a playbook only prepares its source for review. Imports
 require Linux, macOS or WSL and `EXECUTION_ENABLED`. They use the current
@@ -252,7 +254,7 @@ tool approval mode.
 GitHub role imports are cached beneath `COMPLIANCE_PROJECTS_DIR/fixes/`
 and use the same bounded archive extraction as community assessment profiles.
 The import creates an Ansible playbook entry point with its local role or collection.
-The library verifies the cached bundle before opening its playbook. PCI DSS
+The library verifies the cached bundle before opening its playbook. ComplianceAsCode
 playbooks share the pinned SCAP release cache and are verified against their
 published-release content digests.
 
@@ -267,11 +269,17 @@ change the host. Review the generated playbook as well as the pinned source.
 The RHEL 9 STIG role uses [Ansible-Lockdown 2.9.1](https://github.com/ansible-lockdown/RHEL9-STIG/releases/tag/2.9.1).
 It discovers the audit log path in check mode and handles a missing default
 IPv4 route. Import and preview the new revision before applying it. A preview
-from 2.9.0 cannot authorize the new source. If the preview stops at
-`RHEL-09-291020`, check whether the host already has the USBGuard service.
-Check mode predicts package installation, so the service may still be absent
-when the next task tries to enable it. Review the prerequisite with the host
-administrator before retrying. A failed preview blocks apply.
+from 2.9.0 cannot authorize the new source. Preview checks installed RPMs,
+systemd units and DNF availability before running the role. If packages such
+as `openssl-pkcs11` cannot be resolved, make trusted BaseOS and AppStream
+repositories available and retry. Kerkov never registers the host or adds
+repositories. Apply installs missing requirements from configured sources.
+
+If a service such as USBGuard is absent, Ansible cannot preview its settings
+until the package is installed. The first preview then covers prerequisites
+only. After **Apply prerequisites & verify**, choose **Preview fixes again**
+to review the role. A failed preview blocks Apply. A successful package
+installation alone does not verify the baseline.
 
 During apply, [RHEL-09-251020](https://github.com/ansible-lockdown/RHEL9-STIG/blob/d01963d8216a156078a9dbcec7220b60d9eb955a/tasks/Cat2/RHEL-09-251xxx.yml#L44-L117)
 can move the host interface into the drop zone before the role reloads
@@ -295,7 +303,7 @@ manual and automatic runs. It reassesses before making changes and after
 Ansible runs. A successful playbook alone cannot establish compliance.
 See [community role controls](../../guides/web-console.md#preview-and-apply-community-roles).
 
-For PCI DSS **Preview fixes**, Kerkov includes the pinned
+For catalog OpenSCAP **Preview fixes**, Kerkov includes the pinned
 [community.general.ini_file](https://github.com/ansible-collections/community.general/blob/049524674b13ad9782849c427266935c8ec61954/plugins/modules/ini_file.py)
 and [ansible.posix.sysctl](https://github.com/ansible-collections/ansible.posix/blob/e54b8bf68f583f2324861a8cb113d4f1bb20f3de/plugins/modules/sysctl.py)
 modules when the selected checks need them. The controller caches their
@@ -739,13 +747,24 @@ its path is returned as `run_manifest_artifact`. SSH known-hosts paths must not
 contain double quotes, `%`, `$`, or control characters, which can change SSH's
 interpretation of the selected trust file.
 
-### PCI DSS community profiles
+### RHEL OpenSCAP community profiles
 
-The profile picker includes the [ComplianceAsCode
-PCI DSS v4.0.1 baseline](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html)
-for RHEL 8, 9, and 10. Choose the card for the target's RHEL major release and
-select **Scan host**. The card supplies the datastream and profile selection.
-Expand **Profile source and dependencies** to see the source release and stream digest.
+Choose the benchmark for the target's RHEL major release and select **Scan host**.
+The profile card supplies both the datastream and the exact XCCDF profile.
+Expand **Profile source and dependencies** to see the release, profile ID
+and datastream digest.
+
+| ComplianceAsCode benchmark | RHEL releases | XCCDF profile suffix |
+|---|---|---|
+| CIS Level 1 Server | 9, 10 | `cis_server_l1` |
+| DISA STIG | 10 | `stig` |
+| [PCI DSS v4.0.1](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html) | 8, 9, 10 | `pci-dss` |
+
+These profiles support [individual fix selection](../../guides/web-console.md#select-openscap-fixes)
+from a saved scan with root or noninteractive sudo access. The assessment and
+preview must use the same benchmark even when two profiles share a datastream.
+The RHEL 9 STIG assessment still uses MITRE InSpec and the
+[Ansible-Lockdown role](#community-remediation-library).
 
 The first scan downloads the [pinned SCAP Security Guide
 release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82) to the
