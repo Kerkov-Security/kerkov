@@ -139,8 +139,10 @@ def build_run(
 
 
 def is_community_plan(run: ComplianceRun) -> bool:
-    """Match verified community assessments and pinned role operations."""
+    """Match prepared catalog scans, selected SCAP fixes and verified community roles."""
     request = run.request
+    if run.scap_preset is not None:
+        return request.action in {"assess", "apply"}
     if request.community_fix_id:
         return True
     bundle = run.record["plan"].get("profile_bundle") or {}

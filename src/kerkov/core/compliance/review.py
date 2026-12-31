@@ -206,6 +206,7 @@ def _new_failures(
         record["request"]["action"] != "apply"
         or not before.get("profile_sha256")
         or before["profile_sha256"] != after.get("profile_sha256")
+        or before.get("profile_name") != after.get("profile_name")
         or not before.get("target")
         or before["target"] != after.get("target")
         or before.get("engine") != after.get("engine")

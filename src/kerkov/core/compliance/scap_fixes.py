@@ -1,4 +1,4 @@
-"""Select remediation for failed rules from a pinned PCI DSS playbook."""
+"""Select remediation for failed rules from a pinned OpenSCAP playbook."""
 
 from __future__ import annotations
 
@@ -106,6 +106,62 @@ def _review_reason(task: dict[str, Any], modules: set[str]) -> str | None:
     return None
 
 
+def _access_risk(rule: str, ssh_user: str, uses_sudo: bool) -> str | None:
+    if ssh_user == "root" and rule == "sshd_disable_root_login":
+        return "This fix would disable the SSH login used by the workflow."
+    if uses_sudo and rule in {
+        "sudo_require_authentication",
+        "sudo_require_reauthentication",
+        "sudo_remove_no_authenticate",
+        "sudo_remove_nopasswd",
+        "sudoers_validate_passwd",
+        "disallow_bypass_password_sudo",
+        "sudo_restrict_privilege_elevation_to_authorized",
+    }:
+        return "Changing sudo authorization could prevent the workflow from running as root."
+    if rule in {
+        "accounts_password_set_max_life_existing",
+        "account_disable_post_pw_expiration",
+        "accounts_set_post_pw_existing",
+        "accounts_no_uid_except_zero",
+        "no_empty_passwords_etc_shadow",
+        "no_password_auth_for_systemaccounts",
+        "no_shelllogin_for_systemaccounts",
+        "no_invalid_shell_accounts_unlocked",
+    }:
+        return "This fix could expire or lock the account used by the workflow."
+    if rule.startswith(
+        ("account_password_pam_faillock_", "accounts_passwords_pam_faillock_", "sssd_")
+    ) or rule in {
+        "enable_authselect",
+        "sshd_enable_pam",
+        "sshd_limit_user_access",
+        "configure_crypto_policy",
+        "configure_custom_crypto_policy_cis",
+    }:
+        return (
+            "Changing authentication or cryptographic policy could prevent SSH access."
+        )
+    # Some loopback and SSH exception groups install firewalld themselves.
+    if rule.startswith("firewalld_") or rule in {
+        "firewalld-backend",
+        "package_firewalld_installed",
+        "service_firewalld_enabled",
+        "configured_firewalld_default_deny",
+        "configure_firewalld_ports",
+    }:
+        return "Installing or changing firewalld could interrupt the workflow's SSH connection."
+    if rule in {
+        "service_fapolicyd_enabled",
+        "service_usbguard_enabled",
+        "usbguard_generate_policy",
+        "auditd_data_retention_admin_space_left_action",
+        "auditd_overflow_action",
+    }:
+        return "This policy could interrupt access or block the remaining remediation tasks."
+    return None
+
+
 def plan_scap_fixes(
     *,
     workspace: Path,
@@ -130,11 +186,11 @@ def plan_scap_fixes(
         if control["xccdf_result"] == "fail"
     }
     if not failed:
-        raise ValueError("The saved PCI DSS assessment has no failed checks")
+        raise ValueError("The saved OpenSCAP assessment has no failed checks")
     try:
         source = yaml.safe_load(pinned_playbook)
     except yaml.YAMLError as exc:
-        raise ValueError("The pinned PCI DSS playbook is invalid") from exc
+        raise ValueError("The pinned OpenSCAP playbook is invalid") from exc
     if (
         not isinstance(source, list)
         or len(source) != 1
@@ -144,7 +200,7 @@ def plan_scap_fixes(
         or not isinstance(source[0]["vars"], dict)
         or not isinstance(source[0]["tasks"], list)
     ):
-        raise ValueError("The pinned PCI DSS playbook has an unsupported structure")
+        raise ValueError("The pinned OpenSCAP playbook has an unsupported structure")
     play = source[0]
     reasons: dict[str, str] = {}
     rule_modules: dict[str, set[str]] = defaultdict(set)
@@ -157,7 +213,7 @@ def plan_scap_fixes(
             modules = task.keys() - {"name", "tags"}
             if len(modules) != 1 or not modules <= _SHARED_FACT_MODULES:
                 raise ValueError(
-                    "The pinned PCI DSS playbook contains an unsupported shared task"
+                    "The pinned OpenSCAP playbook contains an unsupported shared task"
                 )
             shared_facts.append((index, task))
             continue
@@ -167,39 +223,13 @@ def plan_scap_fixes(
                 reasons[rule_id] = "This task is shared with another rule."
             elif reason := _review_reason(task, rule_modules[rule_id]):
                 reasons[rule_id] = reason
-    root_login = f"{_RULE_PREFIX}sshd_disable_root_login"
-    if ssh_user == "root" and root_login in failed:
-        reasons[root_login] = (
-            "This fix would disable the SSH login used by the workflow."
-        )
-    sudo_auth = f"{_RULE_PREFIX}sudo_require_authentication"
-    if uses_sudo and sudo_auth in failed:
-        reasons[sudo_auth] = (
-            "This fix would require a sudo password for the workflow's SSH account."
-        )
-    for rule in (
-        "accounts_password_set_max_life_existing",
-        "account_disable_post_pw_expiration",
-    ):
-        rule_id = f"{_RULE_PREFIX}{rule}"
-        if rule_id in failed:
-            reasons[rule_id] = "This fix could expire the account used by the workflow."
-
-    firewall_package = f"{_RULE_PREFIX}package_firewalld_installed"
-    if firewall_package in failed:
-        reasons[firewall_package] = (
-            "Installing firewalld can enable it at boot and interrupt SSH after a restart."
-        )
-    firewall_service = f"{_RULE_PREFIX}service_firewalld_enabled"
-    if firewall_service in failed:
-        reasons[firewall_service] = (
-            "Starting the firewall could interrupt the workflow's SSH connection."
-        )
 
     available = []
     manual = []
     for rule_id, title in sorted(failed.items()):
-        reason = reasons.get(rule_id)
+        reason = _access_risk(
+            rule_id.removeprefix(_RULE_PREFIX), ssh_user, uses_sudo
+        ) or reasons.get(rule_id)
         if reason or not groups[rule_id]:
             manual.append(
                 {
@@ -221,7 +251,7 @@ def plan_scap_fixes(
     if selected is not None and (
         len(selection) != len(selected) or not selection <= allowed
     ):
-        raise ValueError("Choose distinct PCI DSS checks with available fixes")
+        raise ValueError("Choose distinct OpenSCAP checks with available fixes")
     tasks = (
         sorted([*shared_facts, *(item for rule in selection for item in groups[rule])])
         if selection

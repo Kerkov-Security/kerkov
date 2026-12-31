@@ -4,7 +4,7 @@ import re
 import shlex
 from typing import Literal
 
-from kerkov.core.compliance.scap_catalog import scap_catalog
+from kerkov.core.compliance.scap_catalog import scap_presets
 
 AssessmentGoal = Literal["hardening", "cis", "stig", "pci"]
 
@@ -78,18 +78,19 @@ def recommend_profile(output: str, goal: AssessmentGoal) -> dict[str, str]:
         )
     )
     major = version.partition(".")[0]
-    if goal == "stig":
+    profile_id = next(
+        (
+            preset.id
+            for preset in scap_presets()
+            if distro == "rhel"
+            and major == str(preset.major)
+            and goal == preset.benchmark.goal
+        ),
+        None,
+    )
+    if not profile_id and goal == "stig":
         profile_id = _STIG.get((distro, major if distro == "rhel" else version))
-    elif goal == "pci":
-        profile_id = next(
-            (
-                item["id"]
-                for item in scap_catalog()
-                if distro == "rhel" and item["openscap"]["version"] == f"{major}.*"
-            ),
-            None,
-        )
-    else:
+    elif not profile_id and goal in {"cis", "hardening"}:
         profile_id = "devsec-cis-linux" if goal == "cis" else "devsec-linux"
     if not profile_id:
         raise ValueError(

@@ -244,7 +244,8 @@ uv run python -c 'from kerkov.core.compliance.baselines import builtin_baselines
 
 The GUI library imports pinned DevSec roles for Linux, SSH, and NGINX,
 Ansible-Lockdown roles for Ubuntu 22.04 and 24.04 and RHEL 8 and 9 STIG,
-and ComplianceAsCode PCI DSS playbooks for RHEL 8, 9, and 10. It groups entries
+and [ComplianceAsCode playbooks](#rhel-openscap-community-profiles) for
+CIS, DISA STIG and PCI DSS. It groups entries
 by benchmark family and identifies the platform, release, and breadth of each
 import. Importing a playbook only prepares its source for review. Imports
 require Linux, macOS or WSL and `EXECUTION_ENABLED`. They use the current
@@ -253,7 +254,7 @@ tool approval mode.
 GitHub role imports are cached beneath `COMPLIANCE_PROJECTS_DIR/fixes/`
 and use the same bounded archive extraction as community assessment profiles.
 The import creates an Ansible playbook entry point with its local role or collection.
-The library verifies the cached bundle before opening its playbook. PCI DSS
+The library verifies the cached bundle before opening its playbook. ComplianceAsCode
 playbooks share the pinned SCAP release cache and are verified against their
 published-release content digests.
 
@@ -302,7 +303,7 @@ manual and automatic runs. It reassesses before making changes and after
 Ansible runs. A successful playbook alone cannot establish compliance.
 See [community role controls](../../guides/web-console.md#preview-and-apply-community-roles).
 
-For PCI DSS **Preview fixes**, Kerkov includes the pinned
+For catalog OpenSCAP **Preview fixes**, Kerkov includes the pinned
 [community.general.ini_file](https://github.com/ansible-collections/community.general/blob/049524674b13ad9782849c427266935c8ec61954/plugins/modules/ini_file.py)
 and [ansible.posix.sysctl](https://github.com/ansible-collections/ansible.posix/blob/e54b8bf68f583f2324861a8cb113d4f1bb20f3de/plugins/modules/sysctl.py)
 modules when the selected checks need them. The controller caches their
@@ -746,13 +747,24 @@ its path is returned as `run_manifest_artifact`. SSH known-hosts paths must not
 contain double quotes, `%`, `$`, or control characters, which can change SSH's
 interpretation of the selected trust file.
 
-### PCI DSS community profiles
+### RHEL OpenSCAP community profiles
 
-The profile picker includes the [ComplianceAsCode
-PCI DSS v4.0.1 baseline](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html)
-for RHEL 8, 9, and 10. Choose the card for the target's RHEL major release and
-select **Scan host**. The card supplies the datastream and profile selection.
-Expand **Profile source and dependencies** to see the source release and stream digest.
+Choose the benchmark for the target's RHEL major release and select **Scan host**.
+The profile card supplies both the datastream and the exact XCCDF profile.
+Expand **Profile source and dependencies** to see the release, profile ID
+and datastream digest.
+
+| ComplianceAsCode benchmark | RHEL releases | XCCDF profile suffix |
+|---|---|---|
+| CIS Level 1 Server | 9, 10 | `cis_server_l1` |
+| DISA STIG | 10 | `stig` |
+| [PCI DSS v4.0.1](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html) | 8, 9, 10 | `pci-dss` |
+
+These profiles support [individual fix selection](../../guides/web-console.md#select-openscap-fixes)
+from a saved scan with root or noninteractive sudo access. The assessment and
+preview must use the same benchmark even when two profiles share a datastream.
+The RHEL 9 STIG assessment still uses MITRE InSpec and the
+[Ansible-Lockdown role](#community-remediation-library).
 
 The first scan downloads the [pinned SCAP Security Guide
 release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82) to the

@@ -366,11 +366,12 @@ class ComplianceProjects {
     const preset = this.catalog.find(item => item.openscap && item.id === this.host.baselineId);
     this.host.el("compliance-project-summary").hidden = !preset && (this.host.baselineId !== "remote" || !this.selected);
     if (preset) {
-      this.status("The first scan downloads the pinned SCAP release (about 175 MB). Later scans reuse verified content.");
+      this.status("The first scan downloads the pinned SCAP release (about 175 MB). Later scans reuse verified content. Scan with root or noninteractive sudo to preview individual fixes.");
       this.host.text("compliance-project-detail", [
         `${preset.publisher} · SCAP Security Guide ${preset.release}`,
         preset.url,
         preset.filename,
+        preset.openscap.profile_id,
         "Datastream SHA-256 " + preset.openscap.sha256,
       ].join("\n"));
     }
