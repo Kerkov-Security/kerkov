@@ -108,7 +108,7 @@ Common variations:
 
 ```bash
 # Pin a release
-curl -fsSL .../install.sh | VERSION=0.2.0 bash
+curl -fsSL .../install.sh | VERSION=0.3.0 bash
 # Include the web console and download Chromium
 curl -fsSL .../install.sh | bash -s -- --web --chromium
 # Unattended: no Chromium, no shell-profile edits
@@ -144,7 +144,7 @@ Options are environment variables, plus flags passed through a script block:
 
 ```powershell
 # Pin a release
-$env:VERSION = '0.2.0'; irm .../install.ps1 | iex
+$env:VERSION = '0.3.0'; irm .../install.ps1 | iex
 # Include the web console and download Chromium
 & ([scriptblock]::Create((irm .../install.ps1))) --web --chromium
 # From a downloaded copy
