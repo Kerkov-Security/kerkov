@@ -45,6 +45,7 @@ class SelectDialog(Dialog[str]):
         margin-bottom: 1;
     }
     SelectDialog.-short .dialog-frame {
+        max-height: 100%;
         padding: 0 1;
     }
     SelectDialog.-short .dialog-header, SelectDialog.-short .dialog-title,

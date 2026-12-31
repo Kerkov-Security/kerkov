@@ -60,9 +60,9 @@ in both the web console and CLI; delegated agents do not stream.
 
 Completed responses are rendered as Markdown: headings, lists, tables, code
 blocks and links. While a response streams, it shows as raw text. Links open in
-a new tab. Raw HTML in a response is shown as text, and images are shown as
-links rather than loaded, so text steered by a target cannot run scripts in the
-console or send data out through an image request.
+a new tab. The console displays raw HTML as text and never loads Markdown
+images automatically. Image links show the alternative text or, if that is
+blank, the image URL. An image with no destination appears as plain text.
 
 Stopping during generation keeps the text already received and saves it as a
 partial assistant message in the engagement. The console labels unfinished text
@@ -1130,8 +1130,9 @@ same even when a selected check passed.
 After Apply, **Review new failures** filters the table to checks that failed
 during verification and had a different result before Apply. Check the
 **Before** column to distinguish a previous pass from a skip, error, waiver or
-empty check. This comparison requires both complete evidence files. It excludes
-checks missing from either report and rules outside the selected profile.
+empty check. This comparison requires both complete evidence files and matching
+target, scanner, profile and sudo settings. It excludes checks missing from
+either report and rules outside the selected profile.
 The comparison shows what changed without assuming a cause.
 
 **Download HTML report** and
