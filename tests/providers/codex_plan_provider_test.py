@@ -92,7 +92,8 @@ def test_requests_use_only_the_public_api_and_plan_token(plan):
     request = plan.requests[0]
     assert str(request.url) == "https://api.openai.com/v1/responses"
     assert request.headers["authorization"] == "Bearer access-1"
-    for name in ("chatgpt-account-id", "openai-beta", "originator", "session_id"):
+    assert request.headers["session_id"] == "engagement-1"
+    for name in ("chatgpt-account-id", "openai-beta", "originator"):
         assert name not in request.headers
     body = json.loads(request.content)
     assert body["store"] is False and body["stream"] is True
