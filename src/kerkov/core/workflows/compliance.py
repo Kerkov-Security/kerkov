@@ -79,7 +79,11 @@ from kerkov.tools.base_tool import BaseTool, ToolResult
 from kerkov.tools.compliance_scan_tool import ComplianceScanParams, ComplianceScanTool
 
 logger = get_logger(__name__)
+PERSISTENCE_FAILURE = "Run history could not be saved. Review local evidence and storage availability before starting further changes."
 _PACKAGE_PREVIEW_TASK = "Kerkov | Preview requires package installation first"
+_PREREQUISITES_ONLY = (
+    "Install missing prerequisites only. Preview again before applying fixes."
+)
 
 
 def _prerequisites_only(result: dict[str, Any]) -> bool:
@@ -87,9 +91,6 @@ def _prerequisites_only(result: dict[str, Any]) -> bool:
         task.get("task") in {PYTHON_PREVIEW_TASK, _PACKAGE_PREVIEW_TASK}
         for task in result.get("changed_tasks", [])
     )
-
-
-PERSISTENCE_FAILURE = "Run history could not be saved. Review local evidence and storage availability before starting further changes."
 
 
 def controller_blockers(config: ConfigManager) -> list[str]:
@@ -616,6 +617,15 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 files.update(
                     {name: file_digest(path) for name, path in self._plan_paths.items()}
                 )
+                if community_fix:
+                    community_fix["wrapper_sha256"] = files["playbook"]
+                elif not self.baseline and (playbook.parent / "collections").exists():
+                    files["project_collections"] = snapshot_profile(
+                        playbook.parent / "collections",
+                        directory / "collections",
+                        self.workspace,
+                        set(),
+                    )
                 playbook = self._plan_paths[
                     "prerequisites" if prerequisites["only"] else "playbook"
                 ]
@@ -641,7 +651,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 playbook=str(playbook),
                 inventory=str(inventory_path),
                 limit=alias,
-                vars_files=[] if prerequisites and prerequisites["only"] else variables,
+                vars_files=variables,
                 check=self.request.action == "preview",
             ).model_dump()
             if community_fix:
@@ -706,9 +716,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             plan = self.record["plan"]
             plan["prerequisites"] = prerequisites
             if prerequisites["only"]:
-                plan["changes"] = (
-                    "Install missing prerequisites only. Preview again before applying fixes."
-                )
+                plan["changes"] = _PREREQUISITES_ONLY
             else:
                 plan["changes"] = (
                     f"Apply installs missing {prerequisites['name']} first. "
@@ -727,19 +735,23 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             shutil.copyfile(bundled_playbook(prep.stem), prep)
             guard = "kerkov_stig_package_preview is skipped"
             name = "RHEL 9 STIG packages"
+        # Ansible resolves pinned collections relative to the entry playbook.
+        root = source.parent if self.request.community_fix_id else directory
         # Stable relative imports keep the plan identical across fresh run directories.
         entry = (
-            str(source.relative_to(directory))
-            if source.is_relative_to(directory)
+            str(source.relative_to(root))
+            if source.is_relative_to(root)
             else str(source)
         )
         if any(token in entry for token in ("{{", "{%", "{#")):
             raise ValueError("The reviewed playbook path cannot contain a template")
-        wrapper = directory / "remediation.yml"
+        wrapper = root / "remediation.yml"
+        if wrapper.exists() or wrapper.is_symlink():
+            raise ValueError("Unexpected file at the remediation wrapper path")
         wrapper.write_text(
             json.dumps(
                 [
-                    {"ansible.builtin.import_playbook": prep.name},
+                    {"ansible.builtin.import_playbook": os.path.relpath(prep, root)},
                     {"ansible.builtin.import_playbook": entry, "when": guard},
                 ]
             ),
@@ -1219,6 +1231,11 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         for name, digest in plan["files"].items():
             if name == "profile_sha256":
                 continue
+            if name == "project_collections":
+                root = self.store.root / self.record["id"] / "collections"
+                if snapshot_profile(root, None, self.workspace, set()) != digest:
+                    raise ValueError("The reviewed playbook collections changed")
+                continue
             if name in self._plan_paths:
                 path = str(self._plan_paths[name])
             elif name in {"known_hosts_file", "inputs_file"}:
@@ -1348,11 +1365,14 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             self.record["remediation"] = {**metadata, "success": result.success}
             prerequisites = self.record["plan"].get("prerequisites")
             if prerequisites:
-                self.record["remediation"]["prerequisites_only"] = (
-                    _prerequisites_only(metadata)
-                    if self.request.action == "preview"
-                    else prerequisites["only"]
-                )
+                if (
+                    result.success
+                    and self.request.action == "preview"
+                    and _prerequisites_only(metadata)
+                ):
+                    prerequisites["only"] = True
+                    self.record["plan"]["changes"] = _PREREQUISITES_ONLY
+                self.record["remediation"]["prerequisites_only"] = prerequisites["only"]
             if not result.success:
                 self.failed = True
                 self.record["detail"] = (

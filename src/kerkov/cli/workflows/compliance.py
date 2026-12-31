@@ -408,7 +408,9 @@ def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
     status = record["status"]
     action = record["request"]["action"]
     stopped = status in {"failed", "blocked", "interrupted", "incomplete"}
-    if status == "attention":
+    if status == "attention" and not (record.get("remediation") or {}).get(
+        "prerequisites_only"
+    ):
         cli.console.print(
             "Review the evidence for failed, errored or inconclusive checks."
         )
@@ -431,6 +433,13 @@ def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
     elif stopped and action == "assess":
         label = "Restart assessment"
         command = f"/assess restart {run_id}"
+    elif (
+        status == "attention"
+        and action == "apply"
+        and (record.get("remediation") or {}).get("prerequisites_only")
+    ):
+        label = "Preview the fixes again"
+        command = "/workflow compliance preview"
     elif status == "attention" or stopped:
         label = "Recheck the host without applying fixes"
         command = f"/workflow compliance reassess {run_id}"

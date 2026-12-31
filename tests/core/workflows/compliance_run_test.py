@@ -572,12 +572,19 @@ async def test_only_matching_scanned_evidence_can_complete_an_assessment(
 
 
 @pytest.mark.asyncio
-async def test_custom_remediation_keeps_selected_alias_and_groups(tmp_path):
+@pytest.mark.parametrize("bootstrap", [True, False])
+async def test_custom_remediation_keeps_selected_alias_and_groups(tmp_path, bootstrap):
     front = _create_mock_front_end(tmp_path)
     request = _create_mock_request(tmp_path)
     request.baseline_id = None
     playbook = tmp_path / "remediate.yml"
     playbook.write_text("- hosts: webservers\n  tasks: []\n")
+    request.bootstrap_python = bootstrap
+    module = Path(
+        "collections/ansible_collections/lab/fixture/plugins/modules/check.py"
+    )
+    (tmp_path / module).parent.mkdir(parents=True)
+    (tmp_path / module).write_text("# fixture")
     template = tmp_path / "profile.json"
     template.write_text(
         json.dumps(
@@ -617,6 +624,14 @@ async def test_custom_remediation_keeps_selected_alias_and_groups(tmp_path):
     run = ComplianceRun(front.context, request)
     await _prepare(run)
     assert 'Saved Ansible profile for inspection: "custom"' in run.plan_message()
+    if bootstrap:
+        staged = Path(run.remediation["playbook"]).parent / module
+        assert staged != tmp_path / module and staged.read_text() == "# fixture"
+        run._check_files()
+        staged.write_text("# changed")
+        with pytest.raises(ValueError, match="collections changed"):
+            run._check_files()
+        staged.write_text("# fixture")
     inspection = AnsibleParams(action="profile", profile="custom").model_dump()
     assert (await run.approve(SimpleNamespace(name="ansible"), inspection)).approved
     run.result(
@@ -959,6 +974,8 @@ async def test_matching_preview_limits_apply_to_reviewed_steps(tmp_path, missing
     )
     await preview.finish(EventInterrupt())
     assert preview.record["remediation"]["prerequisites_only"] is missing
+    assert preview.record["plan"]["prerequisites"]["only"] is missing
+    assert ("prerequisites only" in preview.record["plan"]["changes"]) is missing
     request = _create_mock_request(
         tmp_path, "apply", bootstrap_python=True, preview_id=preview.record["id"]
     )

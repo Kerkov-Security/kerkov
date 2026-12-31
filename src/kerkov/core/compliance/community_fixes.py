@@ -282,6 +282,15 @@ def verify_community_fix(directory: Path, fix: dict[str, Any]) -> None:
         raise ValueError("The community fix directory must not use symlinks")
     # verify_role_collections checks the separately pinned dependency trees.
     dependencies: set[Path | None] = set()
+    if role.id == "rhel9-stig" and "wrapper_sha256" in fix:
+        wrapper = directory / "remediation.yml"
+        if (
+            wrapper.is_symlink()
+            or not wrapper.is_file()
+            or file_digest(wrapper) != fix["wrapper_sha256"]
+        ):
+            raise ValueError("The reviewed community wrapper changed")
+        dependencies.add(wrapper)
     for namespace in ("ansible", "community"):
         root = directory / "collections/ansible_collections" / namespace
         if root.resolve() != root:
