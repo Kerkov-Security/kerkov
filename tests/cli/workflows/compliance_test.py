@@ -412,6 +412,52 @@ def _save_scap_assessment(workspace, preset=None):
     return record
 
 
+def _pick_failed_checks(*keys):
+    checks = [
+        {
+            "id": f"rule-{index}",
+            "title": "Restrict access" if index in (64, 91) else "Other",
+        }
+        for index in range(103)
+    ]
+    with (
+        create_pipe_input() as pipe,
+        create_app_session(input=pipe, output=DummyOutput()),
+    ):
+        cli = _create_mock_cli()
+        cli.input_manager = InputManager(cli.console)
+        choose = cli.input_manager.choose
+        prompts = iter(keys)
+
+        async def send_keys(*args, **kwargs):
+            pipe.send_text(next(prompts))
+            return await choose(*args, **kwargs)
+
+        with patch.object(cli.input_manager, "choose", new=send_keys):
+            try:
+                return asyncio.run(
+                    asyncio.wait_for(compliance._choose_fixes(cli, checks), 4)
+                )
+            finally:
+                assert not cli.input_manager.is_switcher_active
+
+
+def test_failed_check_picker_filters_by_title_and_id_and_keeps_selections():
+    assert _pick_failed_checks("RESTRICT access\x1b[B\r", "rule-64\r", "\r") == [
+        "rule-64",
+        "rule-91",
+    ]
+
+
+def test_failed_check_picker_ignores_enter_with_no_match_and_allows_correction():
+    assert _pick_failed_checks("rule-64x\r\x7f\r", "\r") == ["rule-64"]
+
+
+def test_failed_check_picker_escape_discards_selections_during_search():
+    with pytest.raises(SetupCancelled):
+        _pick_failed_checks("rule-64\r", "restrict\x1b")
+
+
 @pytest.mark.parametrize("preset", scap_catalog(), ids=lambda preset: preset["id"])
 def test_scap_preview_only_offers_apply_after_individual_selection(tmp_path, preset):
     assessment = _save_scap_assessment(tmp_path, preset)

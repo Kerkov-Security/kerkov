@@ -37,6 +37,7 @@ from prompt_toolkit.validation import ValidationError
 from rich.console import Console
 
 from kerkov.cli.choice_styles import CHOICE_INPUT_STYLE
+from kerkov.cli.filtered_choice import filtered_choice
 from kerkov.core.cancellable_task import InterruptHandle
 
 CTRL_C_EXIT_WINDOW_SECONDS = 3.0
@@ -256,8 +257,9 @@ class InputManager(InterruptHandle):
         options: list[tuple[str, AnyFormattedText]],
         *,
         default: Optional[str] = None,
+        filter_hint: Optional[str] = None,
     ) -> Optional[str]:
-        """Select one option with arrow keys, Enter, mouse input, or Escape."""
+        """Select an option, optionally filtering the list as the operator types."""
 
         cancel_bindings = KeyBindings()
 
@@ -265,26 +267,28 @@ class InputManager(InterruptHandle):
         def _cancel(event) -> None:
             event.app.exit(result=None, style="class:aborting")
 
-        selector = ChoiceInput(
-            message=message,
-            options=options,
-            default=default,
-            mouse_support=True,
-            style=CHOICE_INPUT_STYLE,
-            symbol="›",
-            bottom_toolbar="↑/↓ move · Enter select · Esc cancel",
-            show_frame=True,
-            key_bindings=cancel_bindings,
-        )
         async with self.picker_ownership():
             try:
                 with self._prompting():
-                    result = await selector.prompt_async()
+                    if filter_hint:
+                        return await filtered_choice(
+                            message, options, default, filter_hint
+                        )
+                    return await ChoiceInput(
+                        message=message,
+                        options=options,
+                        default=default,
+                        mouse_support=True,
+                        style=CHOICE_INPUT_STYLE,
+                        symbol="›",
+                        bottom_toolbar="↑/↓ move · Enter select · Esc cancel",
+                        show_frame=True,
+                        key_bindings=cancel_bindings,
+                    ).prompt_async()
             except (KeyboardInterrupt, EOFError):
                 return None
             finally:
                 self.reset_ctrl_c_exit_state()
-        return result
 
     @contextlib.asynccontextmanager
     async def picker_ownership(self) -> AsyncIterator[None]:

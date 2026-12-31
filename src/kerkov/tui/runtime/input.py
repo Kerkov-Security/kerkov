@@ -133,11 +133,13 @@ class TuiInputManager(InterruptHandle):
         options: list[tuple[str, AnyFormattedText]],
         *,
         default: Optional[str] = None,
+        filter_hint: Optional[str] = None,
     ) -> Optional[str]:
         return await self._require_app().dialogs.open(
             SelectDialog(
                 plain_text(message),
                 [SelectOption(value, plain_text(label)) for value, label in options],
                 default=default,
+                placeholder=filter_hint or "Type to filter",
             )
         )

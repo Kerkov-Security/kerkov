@@ -145,9 +145,16 @@ def reassess_request(record: Dict[str, Any]) -> WorkflowRequest:
 
 
 async def _choose(
-    cli: "KerkovCLI", message: str, options: List[tuple], default: Optional[str] = None
+    cli: "KerkovCLI",
+    message: str,
+    options: List[tuple],
+    default: Optional[str] = None,
+    *,
+    filter_hint: Optional[str] = None,
 ) -> str:
-    selected = await cli.input_manager.choose(message, options, default=default)
+    selected = await cli.input_manager.choose(
+        message, options, default=default, filter_hint=filter_hint
+    )
     if selected is None:
         raise SetupCancelled()
     return selected
@@ -569,7 +576,12 @@ async def _choose_fixes(cli: "KerkovCLI", available: List[dict]) -> List[str]:
             mark = "✓" if index in selected else "○"
             label = " ".join(strip_ansi(f"{fix['title']} · {fix['id']}").split())
             options.append((str(index), f"{mark} {label}"))
-        choice = await _choose(cli, "Toggle failed checks to preview", options)
+        choice = await _choose(
+            cli,
+            "Toggle failed checks to preview",
+            options,
+            filter_hint="Filter by title or rule ID",
+        )
         if choice == "preview" and selected:
             return [available[i]["id"] for i in sorted(selected)]
         index = int(choice)

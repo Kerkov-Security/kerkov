@@ -122,10 +122,11 @@ noninteractive sudo access, choose fixes as follows.
 1. Run `/workflow compliance preview <assessment-id>`. Kerkov uses the saved
    evidence to list eligible checks and explain which need manual review.
    No host tasks run during these previews.
-2. The picker starts with no checks selected. Select a check to add it, or
-   select it again to remove it. Choose **Preview selected fixes** to save
-   that selection. Esc cancels the picker. Use the same command with the initial preview ID to
-   reopen it.
+2. The picker starts with no checks selected. Type part of a title or rule ID
+   to filter the list. Use ↑/↓ and Enter to add or remove a check. The filter
+   clears after each choice and your selections stay marked. Choose
+   **Preview selected fixes** to save them, or press Esc to cancel.
+   Use the same command with the initial preview ID to reopen the picker.
 3. Review the SSH endpoint, selected checks, tasks and pinned modules. Run
    `/workflow compliance apply <selected-preview-id>` only if you want those
    changes. The initial list cannot be applied. Kerkov checks the host again
