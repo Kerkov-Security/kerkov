@@ -93,6 +93,14 @@ def endpoint_url(provider_id: str, base_url: Optional[str]) -> Optional[str]:
     return base_url.rstrip("/")
 
 
+def saved_browser_state(config: ConfigManager) -> dict[str, str]:
+    """The saved browser sign-in; a damaged file must not hide the plan's."""
+    try:
+        return load_codex_state(Path(config.codex_state_path))
+    except UnicodeDecodeError:
+        return {}
+
+
 def catalog_endpoint(provider_id: str, config: ConfigManager) -> Optional[str]:
     """What `provider_endpoint` would return once `provider_id` is running."""
     if provider_id == "codex" and config.codex_sign_in == CodexSignIn.PLAN:
@@ -204,7 +212,9 @@ class WebProviders:
             def commit() -> None:
                 with self._candidate_lock:
                     self._keep_manager(
-                        flow.install(updates, self._session_manager(sign_in))
+                        flow.install(
+                            updates, self._session_manager(sign_in, self.session.config)
+                        )
                     )
 
             await settings.commit_worker(commit)
@@ -232,11 +242,13 @@ class WebProviders:
             payload["warning"] = warning
         return payload
 
-    def _session_manager(self, sign_in: CodexSignIn) -> Optional[CodexTokenManager]:
+    def _session_manager(
+        self, sign_in: CodexSignIn, config: ConfigManager
+    ) -> Optional[CodexTokenManager]:
         """This session's token manager for a sign-in, never the other one's."""
         plan = sign_in is CodexSignIn.PLAN
         flow = ChatGPTPlanLoginFlow if plan else CodexLoginFlow
-        path = flow.configured_state_path(self.session.config)
+        path = flow.configured_state_path(config)
         kept = self._plan_token_manager if plan else self._codex_token_manager
         for manager in (kept, getattr(self.session.provider, "token_manager", None)):
             if (
@@ -389,18 +401,19 @@ class WebProviders:
                 "id": provider_id,
                 "label": catalog_label(provider_id, config),
                 "endpoint": catalog_endpoint(provider_id, config),
-                "configured": self._configured(provider_id, config),
+                "configured": self._configured(
+                    provider_id, self._candidate_config(provider_id, config)
+                ),
                 "any_model": provider_id == CUSTOM_PROVIDER,
             }
             for provider_id in list_providers()
         ]
 
     def _candidate_config(
-        self, provider_id: str, sign_in: Optional[CodexSignIn] = None
+        self, provider_id: str, config: ConfigManager
     ) -> ConfigManager:
-        config = self.session.config.model_copy(
-            update={"codex_sign_in": sign_in.value} if sign_in else None
-        )
+        """`config` with this session's current browser sign-in filled in."""
+        config = config.model_copy()
         if provider_id == "codex" and config.codex_sign_in != CodexSignIn.PLAN:
             manager = self._codex_token_manager
             # Reuse live auth after a picker/turn refresh. Only bootstrap from
@@ -417,7 +430,7 @@ class WebProviders:
                     ),
                 }
                 if manager is not None
-                else load_codex_state(Path(config.codex_state_path))
+                else saved_browser_state(config)
             )
             fields = {
                 "CODEX_ACCESS_TOKEN": "codex_access_token",
@@ -437,14 +450,17 @@ class WebProviders:
         # single session must adopt exactly one Codex auth manager: independent
         # managers would reuse stale refresh tokens after another request rotates.
         with self._candidate_lock:
+            # Another sign-in can be chosen meanwhile, which replaces the session's
+            # config. One read keeps the manager and the provider on the same one.
+            config = self.session.config
             manager = None
             if provider_id == "codex":
                 manager = self._session_manager(
-                    CodexSignIn(self.session.config.codex_sign_in)
+                    CodexSignIn(config.codex_sign_in), config
                 )
                 if manager is not None:
                     self._keep_manager(manager)
-            candidate = self._new_candidate(provider_id)
+            candidate = self._new_candidate(provider_id, config)
             if isinstance(candidate, CodexProvider):
                 if manager is not None:
                     candidate.token_manager = manager
@@ -452,10 +468,12 @@ class WebProviders:
                     self._keep_manager(candidate.token_manager)
             return candidate
 
-    def _new_candidate(self, provider_id: str) -> BaseLLMProvider:
+    def _new_candidate(
+        self, provider_id: str, config: ConfigManager
+    ) -> BaseLLMProvider:
         # Do not reload global config or mutate ProviderManager from a worker.
         # A timed-out worker may finish later, but only owns this candidate.
-        config = self._candidate_config(provider_id)
+        config = self._candidate_config(provider_id, config)
         if not self._configured(provider_id, config):
             raise ProviderSelectionError(
                 "This provider is not configured. Configure it on the server first."

@@ -107,7 +107,7 @@ class LogoutMessage(UserMessage):
             )
             cli.console.print()
             return
-        if not await self._confirm(cli, label):
+        if not await self._confirm(cli, label, sign_in is CodexSignIn.PLAN):
             return
 
         warning = None
@@ -126,11 +126,19 @@ class LogoutMessage(UserMessage):
         self._print_removed(cli, label, warning, disconnected)
 
     @staticmethod
-    async def _confirm(cli, label: str) -> bool:
+    async def _confirm(cli, label: str, revokes: bool = False) -> bool:
+        question = f"Remove local {label} credential?"
+        action = f"Remove {label} credential"
+        if revokes:
+            question = (
+                f"Remove local {label} credential and revoke it at OpenAI? "
+                "Copies of this sign-in on other machines stop working too."
+            )
+            action = f"Remove and revoke {label} credential"
         confirmed = await cli.input_manager.choose(
-            f"Remove local {label} credential?",
+            question,
             [
-                ("remove", f"Remove {label} credential"),
+                ("remove", action),
                 ("cancel", "Cancel"),
             ],
             default="cancel",

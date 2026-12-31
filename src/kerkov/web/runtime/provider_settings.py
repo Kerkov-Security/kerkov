@@ -27,7 +27,11 @@ from kerkov.core.custom_endpoint import (
 )
 from kerkov.providers import create_provider_from_name
 from kerkov.providers.base_provider import BaseLLMProvider
-from kerkov.providers.codex.sign_in import CodexSignIn
+from kerkov.providers.codex.sign_in import (
+    SIGN_IN_LABELS,
+    CodexSignIn,
+    startup_sign_in,
+)
 from kerkov.providers.labels import (
     PROVIDER_LABELS,
     configured_provider_id,
@@ -137,6 +141,10 @@ def _ollama_endpoint(value: Any) -> tuple[str, str, int, str]:
         port = 443 if parsed.scheme == "https" else 80
     # urlsplit lowercases DNS/IPv6 hostnames while preserving IPv6 zone case.
     return parsed.scheme, hostname, port, parsed.path
+
+
+def _with_sign_in(config: ConfigManager, sign_in: CodexSignIn) -> ConfigManager:
+    return config.model_copy(update={"codex_sign_in": sign_in.value})
 
 
 def _environment_warning(values: dict[str, str]) -> Optional[str]:
@@ -293,8 +301,9 @@ class WebProviderSettings:
             self.providers.switching = False
 
     def _signed_in_to_codex(self, sign_in: CodexSignIn) -> bool:
+        config = _with_sign_in(self.session.config, sign_in)
         return self.providers._configured(
-            "codex", self.providers._candidate_config("codex", sign_in)
+            "codex", self.providers._candidate_config("codex", config)
         )
 
     async def _worker(self, function: Callable[..., _T], *args: Any) -> _T:
@@ -312,7 +321,7 @@ class WebProviderSettings:
                 "id": provider_id,
                 "label": selection.catalog_label(provider_id, config),
                 "configured": self.providers._configured(
-                    provider_id, self.providers._candidate_config(provider_id)
+                    provider_id, self.providers._candidate_config(provider_id, config)
                 ),
                 "auth_kind": (
                     "local"
@@ -333,6 +342,12 @@ class WebProviderSettings:
                     for sign_in in CodexSignIn
                     if self._signed_in_to_codex(sign_in)
                 ]
+                row["sign_in_labels"] = {
+                    sign_in.value: selection.catalog_label(
+                        provider_id, _with_sign_in(config, sign_in)
+                    )
+                    for sign_in in CodexSignIn
+                }
             if provider_id == CUSTOM_PROVIDER and config.custom_base_url:
                 try:
                     row["base_url"] = normalize_custom_base_url(config.custom_base_url)
@@ -526,7 +541,17 @@ class WebProviderSettings:
             except ProviderSelectionError:
                 matches = False
         else:
-            # Codex OAuth sign-in always persists its tokens.
+            # Both Codex sign-ins save their tokens, but a new session may use
+            # the other one.
+            used = CodexSignIn(self.session.config.codex_sign_in)
+            startup = startup_sign_in()
+            if startup != used:
+                raise ProviderSelectionError(
+                    f"New sessions use Codex's {SIGN_IN_LABELS.get(startup, startup)}, "
+                    f"not the {SIGN_IN_LABELS[used]} tested here. Choose the sign-in "
+                    "again in Manage providers before saving a default. If "
+                    "CODEX_SIGN_IN is set in the environment, update it first."
+                )
             matches = True
         if not matches:
             raise ProviderSelectionError(
