@@ -209,6 +209,11 @@ def test_search_finds_the_platform_and_prepares_the_selected_benchmark(
     _reply(page, "compliance.projects", projects=[])
     page.get_by_role("searchbox", name="Search profiles").fill(query)
     match = page.locator("#compliance-projects button:visible")
+    if title == "Ubuntu 24.04 STIG":
+        expect(match).to_have_count(3)
+        expect(match.filter(has_text="CIS Level 1 Server · Ubuntu 24.04 LTS")).to_be_visible()
+        expect(match.filter(has_text="DISA STIG · Ubuntu 24.04 LTS")).to_be_visible()
+        page.get_by_role("searchbox", name="Search profiles").fill(f"{query} mitre")
     expect(match).to_have_count(1)
     expect(match).to_contain_text(title)
     match.click()
@@ -622,7 +627,7 @@ def test_failed_community_scan_opens_evidence_review_directly(dashboard: Page, r
     expect(card.get_by_role("button", name="Apply fixes")).to_have_count(0)
 
 
-def _recommend_rhel(page, goal, major, *, projects=None):
+def _recommend_linux(page, goal, major, *, distro="rhel", projects=None):
     _reply(page, "compliance.projects", projects=projects or [])
     page.get_by_role("button", name="Recommend a profile", exact=True).click()
     page.get_by_label("Assessment goal").select_option(goal)
@@ -630,8 +635,10 @@ def _recommend_rhel(page, goal, major, *, projects=None):
     page.get_by_role("button", name="Find matching profile", exact=True).click()
     detection = last_request(page, "compliance.run")
     assert detection["workflow_request"]["goal"] == goal
+    version = f"{major}.04" if distro == "ubuntu" else f"{major}.1"
     recommendation = recommend_profile(
-        f"KERKOV_OS_RELEASE=Linux\nID=rhel\nVERSION_ID={major}.1", goal
+        f"KERKOV_OS_RELEASE=Linux\nKERKOV_OSCAP_READY=1\nID={distro}\nVERSION_ID={version}",
+        goal,
     )
     emit_socket(
         page,
@@ -729,7 +736,7 @@ def test_recommendation_cannot_scan_after_the_goal_changes(dashboard: Page):
     page = dashboard
     open_compliance(page)
     emit_access(page, [_create_mock_access()])
-    _recommend_rhel(page, "cis", 10)
+    _recommend_linux(page, "cis", 10)
     page.locator("#compliance-tab").click()
     page.get_by_label("Assessment goal").select_option("stig")
     page.locator("#conversation-tab").click()
@@ -810,26 +817,29 @@ def test_fix_library_filters_each_rhel10_benchmark(dashboard: Page):
 
 
 @pytest.mark.parametrize(
-    "goal, major, profile",
+    "goal, distro, major, profile",
     [
-        ("cis", 9, "cis_server_l1"),
-        ("cis", 10, "cis_server_l1"),
-        ("stig", 10, "stig"),
-        ("pci", 9, "pci-dss"),
-        ("pci", 10, "pci-dss"),
+        ("cis", "rhel", 9, "cis_server_l1"),
+        ("cis", "rhel", 10, "cis_server_l1"),
+        ("stig", "rhel", 10, "stig"),
+        ("pci", "rhel", 9, "pci-dss"),
+        ("pci", "rhel", 10, "pci-dss"),
+        ("cis", "ubuntu", 24, "cis_level1_server"),
+        ("stig", "ubuntu", 24, "stig"),
     ],
 )
 def test_recommended_scap_fixes_require_individual_selection_to_apply(
-    dashboard: Page, goal, major, profile
+    dashboard: Page, goal, distro, major, profile
 ):
     page = dashboard
     entries, _ = open_compliance(page)
     emit_access(page, [_create_mock_access()])
     assessment = saved_preview(page)
-    preset_id = _recommend_rhel(page, goal, major)
+    preset_id = _recommend_linux(page, goal, major, distro=distro)
     preset = scap_preset(preset_id)
     assert preset.profile_id == f"xccdf_org.ssgproject.content_profile_{profile}"
     assert preset.major == major
+    assert preset.os_id == distro
     card = page.get_by_role("article", name="Compliance assessment").last
     expect(card).to_contain_text(preset.name)
     action = card.locator("button.inventory-primary:visible")

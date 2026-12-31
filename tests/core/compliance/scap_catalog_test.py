@@ -43,7 +43,9 @@ def test_concurrent_profiles_share_one_release_and_cache_is_reverified(
         scap_catalog,
         "_FIX_FILES",
         {
-            (preset.major, preset.benchmark): hashlib.sha256(body).hexdigest()
+            (preset.os_id, preset.major, preset.benchmark): hashlib.sha256(
+                body
+            ).hexdigest()
             for preset, body in playbooks.items()
         },
     )
@@ -97,7 +99,7 @@ def test_concurrent_profiles_share_one_release_and_cache_is_reverified(
 
 def test_each_catalog_preset_binds_an_exact_datastream_and_playbook():
     files = scap_catalog._release_files()
-    assert len(files) == 9
+    assert len(files) == 12
     for major, profile in [
         (8, "pci-dss"),
         (9, "pci-dss"),
@@ -120,6 +122,30 @@ def test_each_catalog_preset_binds_an_exact_datastream_and_playbook():
             f"ansible/{preset.playbook}",
             preset.playbook_sha256,
         )
+
+
+@pytest.mark.parametrize("profile", ["cis_level1_server", "stig"])
+def test_ubuntu_catalog_requires_exact_lts_release_and_ubuntu_playbook(profile):
+    files = scap_catalog._release_files()
+    preset = scap_catalog.scap_preset(
+        f"{profile.replace('_', '-')}-ubuntu2404-ssg-0.1.82"
+    )
+    assert preset.settings() == {
+        "distribution": "Ubuntu",
+        "version": "24.04",
+        "profile_id": f"xccdf_org.ssgproject.content_profile_{profile}",
+        "sha256": "e311189ac70ff73be54121311fca324d6188f8c12ab53416090f595ff00e070c",
+    }
+    assert preset.matches("ubuntu", "24.04")
+    assert not preset.matches("ubuntu", "24.10")
+    assert not preset.matches("rhel", "24.04")
+    assert preset.filename == "ssg-ubuntu2404-ds.xml"
+    assert preset.playbook == f"ubuntu2404-playbook-{profile}.yml"
+    assert files[preset.filename] == (preset.filename, preset.sha256)
+    assert files[preset.playbook] == (
+        f"ansible/{preset.playbook}",
+        preset.playbook_sha256,
+    )
 
 
 def test_wrong_release_digest_never_publishes_a_datastream(tmp_path, monkeypatch):
