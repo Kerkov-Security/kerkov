@@ -6,6 +6,8 @@ from rich.console import Group, RenderableType
 from rich.table import Table
 from rich.text import Text
 
+from kerkov.core.process.ansi_strip import strip_ansi
+
 # Mirrors the browser panel's titles and stage sequence (host-compliance.js) so
 # both front ends describe the same record the same way.
 STATUS_TITLES: Dict[str, str] = {
