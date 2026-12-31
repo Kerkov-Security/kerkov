@@ -498,8 +498,10 @@ class ComplianceFixLibrary {
     const imported = this.available.has(related.id);
     const label = related.scope === "Whole role" ? "Import for source review" : "Import pinned playbook";
     const button = this.host.cardButton(card, imported ? "Review playbook" : label, load);
-    const updatePrimary = () => this.host.setCardPrimary(card,
-      button.isConnected ? button : previewRole, card.failedChecks);
+    const updatePrimary = () => {
+      if (button.isConnected) this.host.setCardPrimary(card, button);
+      else this.host.setCardPrimary(card, previewRole, card.failedChecks);
+    };
     card.summary.append(status, preview);
     card.controls.prepend(button);
     updatePrimary();

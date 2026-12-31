@@ -168,6 +168,7 @@ class HostCompliance {
       }
       if (event.target.name === "inputs_file") this.setState();
       if (COMPLIANCE_SSH_FIELDS.includes(event.target.name) || event.target.name === "sudo") {
+        this.clearRecommendationStatus();
         this.stopAssessmentSetup("");
         this.accessDirty = true;
         this.accessSource = null;
@@ -223,6 +224,10 @@ class HostCompliance {
     this.builder = new ComplianceProfileBuilder(this);
     this.fixes = new ComplianceFixLibrary(this);
     this.el("compliance-auto").addEventListener("click", () => this.selectLocalChoice("auto"));
+    this.el("compliance-auto-goal").addEventListener("change", () => {
+      this.clearRecommendationStatus();
+      this.updatePrimaryAction();
+    });
     this.projects = new ComplianceProjects(this);
     this.guide = new AssessmentGuide(this);
     this.renderBaselines();
@@ -238,6 +243,7 @@ class HostCompliance {
   baseline() { return this.baselines.find(item => item.id === this.baselineId); }
   text(id, value) {
     this.el(id).textContent = value;
+    if (id === "compliance-status") this.recommendationOutcome = null;
     const card = this.run?.card || this.assessmentCard;
     if (id === "compliance-status" && value && card) card.status.textContent = value;
   }
@@ -655,6 +661,7 @@ class HostCompliance {
     const preset = this.scapPreset();
     const custom = this.customProfile();
     const auto = this.baselineId === "auto";
+    if (!auto) this.clearRecommendationStatus();
     this.el("compliance-auto").setAttribute("aria-pressed", String(auto));
     this.el("compliance-auto-options").hidden = !auto;
     this.el("compliance-custom").hidden = !!baseline || openscap || !!custom || auto;
@@ -798,6 +805,7 @@ class HostCompliance {
     if (!this.hasSshAccess() && !this.accessDirty && this.mustChooseEndpoint()) return this.el("compliance-access-select");
     // Scan can discover recorded access, but cannot repair manual edits or supply a local profile.
     if (missing && (this.sshReview || this.accessDirty || !this.hasProfileSettings())) return this.el("compliance-customize");
+    if (this.baselineId === "auto" && this.recommendationOutcome === "missing") return this.el("compliance-auto-goal");
     const preview = this.form.querySelector('[data-compliance-action="preview"]');
     return preview.hidden ? this.form.querySelector('[data-compliance-action="assess"]') : preview;
   }
@@ -1949,6 +1957,21 @@ class HostCompliance {
     this.updateSettingsStatus();
   }
 
+  clearRecommendationStatus() {
+    if (this.recommendationOutcome) this.text("compliance-status", "");
+  }
+
+  offerProfileReview(card) {
+    const review = this.cardButton(card, "Review assessment setup", () => {
+      this.el("compliance-setup").open = true;
+      this.inventory.showView("compliance", false);
+      this.el(this.baselineId === "auto" ? "compliance-auto-goal" : "compliance-profile-search").focus();
+    });
+    card.controls.replaceChildren(review);
+    this.setCardPrimary(card, review);
+    card.moveToLatest();
+  }
+
   finishRecommendation(type, payload) {
     const { card, scan, result, resourceId, goal } = this.recommendation;
     this.recommendation = null;
@@ -1960,8 +1983,10 @@ class HostCompliance {
     card.status.textContent = detail || (candidate ? `Recommended profile · ${candidate.name}`
       : "No profile recommendation was received. Choose a profile manually or request another recommendation.");
     this.text("compliance-status", card.status.textContent);
+    this.recommendationOutcome = candidate && !detail ? "matched" : "missing";
     this.updateSettingsStatus();
-    if (!candidate || detail) return;
+    this.updatePrimaryAction();
+    if (!candidate || detail) return this.offerProfileReview(card);
     card.summary.append(this.node("p", "", result.reason));
     if (candidate.openscap) {
       card.summary.append(this.node("p", "compliance-caption", "Scan with root or noninteractive sudo to preview individual fixes for failed checks."));
@@ -1983,13 +2008,11 @@ class HostCompliance {
     const scanButton = this.cardButton(card, action, () => {
       if (this.el("compliance-auto-goal").value !== goal) {
         card.status.textContent = "The assessment goal changed. Request a new recommendation for the current goal.";
-        card.controls.replaceChildren();
-        return;
+        return this.offerProfileReview(card);
       }
       if (!sameEndpoint() || this.baselineId !== "auto" || this.assessmentCard) {
         card.status.textContent = "The selected SSH endpoint changed. Request a new recommendation for the current host.";
-        card.controls.replaceChildren();
-        return;
+        return this.offerProfileReview(card);
       }
       card.controls.replaceChildren();
       if (auto) auto.disabled = true;
@@ -2090,7 +2113,7 @@ class HostCompliance {
     }
     this.el("compliance-workflow-details").hidden = false;
     this.el("compliance-run-details").hidden = false;
-    if (type === "tool.start") {
+    if (type === "tool.start" && this.fixes.pending?.type !== "compliance.fix.import") {
       const stages = { exec: this.recommendation ? "Reading the host Linux release…" : "Working…", compliance_scan: this.savedRun?.stage === "verification" ? "Verifying baseline…" : "Assessing baseline…",
         ansible: this.run?.action === "preview" ? "Previewing changes…" : "Applying baseline…",
         write: "Preparing configuration…", ledger: "Updating engagement context…", recall: "Retrieving known context…" };

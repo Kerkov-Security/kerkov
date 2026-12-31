@@ -591,12 +591,27 @@ def test_failed_community_scan_opens_evidence_review_directly(dashboard: Page, r
         expect(import_button).to_be_visible()
         import_button.click()
         expect(import_button).to_be_hidden()
+        primary = card.locator("button.inventory-primary:visible")
+        expect(primary).to_have_count(0)
+        prepare = last_request(page, "compliance.project.prepare")
+        emit_socket(
+            page,
+            "compliance.event",
+            {
+                "message_id": prepare["message_id"],
+                "event_type": "tool.start",
+                "payload": {"name": "compliance_profile"},
+            },
+        )
+        expect(page.locator("#compliance-status")).not_to_have_text("Working…")
         _fix_import_reply(page, detail="The download failed. Try again.")
         expect(import_button).to_be_visible()
+        expect(primary).to_have_text("Import pinned playbook")
         import_button.click()
         assert len(sent(page, "compliance.project.prepare")) == 2
         _fix_import_reply(page, available=["pci-dss-rhel9"], fix=_mock_pci_playbook())
         expect(card.get_by_text("Playbook source")).to_be_visible()
+        expect(primary).to_have_text("View failed checks")
         expect(page.get_by_role("dialog", name="Community fixes")).to_be_hidden()
     else:
         expect(import_button).to_have_count(0)
@@ -631,6 +646,47 @@ def _recommend_rhel(page, goal, major, *, projects=None):
     return recommendation["id"]
 
 
+def test_unmatched_recommendation_highlights_goal_and_clears_stale_status(
+    dashboard: Page,
+):
+    page = dashboard
+    open_compliance(page)
+    emit_access(page, [_create_mock_access()])
+    _reply(page, "compliance.projects", projects=[])
+    page.get_by_role("button", name="Recommend a profile", exact=True).click()
+    goal = page.get_by_label("Assessment goal")
+    goal.select_option("pci")
+    page.get_by_role("button", name="Find matching profile").click()
+    request = last_request(page, "compliance.run")
+    detail = "No PCI DSS v4.0.1 profile in the catalog matches Ubuntu 24.04."
+    emit_socket(
+        page,
+        "compliance.event",
+        {
+            "message_id": request["message_id"],
+            "event_type": "error",
+            "payload": {"detail": detail},
+        },
+    )
+    emit(page, "user.message.complete", {"message_id": request["message_id"]})
+    card = page.get_by_role("article", name="Compliance assessment")
+    expect(card).to_contain_text(detail)
+    review = card.locator("button.inventory-primary")
+    expect(review).to_have_text("Review assessment setup")
+    review.click()
+    expect(goal).to_be_focused()
+    expect(page.locator("#compliance-auto-goal.inventory-primary")).to_be_visible()
+    expect(page.locator("#compliance-status")).to_have_text(detail)
+    goal.select_option("stig")
+    expect(page.locator("#compliance-status")).to_be_empty()
+    _expect_setup_action(page, "Find matching profile")
+    assert len(sent(page, "compliance.run")) == 1
+    page.get_by_role("button", name="Find matching profile").click()
+    retry = last_request(page, "compliance.run")["workflow_request"]
+    assert retry["goal"] == "stig"
+    assert retry["scan"] == request["workflow_request"]["scan"]
+
+
 def test_recommendation_cannot_scan_after_the_goal_changes(dashboard: Page):
     page = dashboard
     open_compliance(page)
@@ -642,6 +698,9 @@ def test_recommendation_cannot_scan_after_the_goal_changes(dashboard: Page):
     card = page.get_by_role("article", name="Compliance assessment")
     card.get_by_role("button", name="Scan with recommended profile").click()
     expect(card).to_contain_text("The assessment goal changed")
+    card.get_by_role("button", name="Review assessment setup").click()
+    expect(page.get_by_label("Assessment goal")).to_have_value("stig")
+    _expect_setup_action(page, "Find matching profile")
     assert len(sent(page, "compliance.run")) == 1
 
 
