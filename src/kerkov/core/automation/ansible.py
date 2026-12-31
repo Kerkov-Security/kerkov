@@ -12,6 +12,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from kerkov.core.automation.profiles import confined_path
 from kerkov.core.credentials import sanitized_subprocess_environment
 from kerkov.core.process.command_runner import (
@@ -19,6 +21,8 @@ from kerkov.core.process.command_runner import (
     CommandRunner,
     SubprocessCommandRunner,
 )
+
+PYTHON_PREVIEW_TASK = "Kerkov | Preview requires Python installation first"
 
 
 def callback_directory() -> Path:
@@ -78,6 +82,18 @@ def bootstrap_playbook(playbook: Path, directory: Path) -> tuple[Path, str]:
         encoding="utf-8",
     )
     return wrapper, hashlib.sha256(content).hexdigest()
+
+
+def compliance_python_bootstrap(directory: Path) -> Path:
+    """Snapshot the bootstrap with a prerequisite-only preview for compliance."""
+    source = bundled_playbook("bootstrap_python")
+    [play] = yaml.safe_load(source.read_text(encoding="utf-8"))
+    # Standalone Ansible must still stop before its unguarded playbook. Only the
+    # compliance wrapper gates subsequent plays on this registered result.
+    play["vars"]["kerkov_python_compliance"] = True
+    snapshot = directory / "bootstrap_python.yml"
+    snapshot.write_text(json.dumps([play]), encoding="utf-8")
+    return snapshot
 
 
 def run_directory(workspace: Path) -> Path:

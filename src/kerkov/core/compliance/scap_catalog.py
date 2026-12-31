@@ -26,31 +26,60 @@ _RELEASE_URL = f"{_REPOSITORY}/tag/v{_RELEASE}"
 _ARCHIVE_URL = f"{_REPOSITORY}/download/v{_RELEASE}/{_RELEASE_NAME}.zip"
 _ARCHIVE_SHA256 = "765e84bdce7f9055f9b9c2dd0ee2b713d4255f8eec94eac6d35ea4973c28919c"
 _MAX_ARCHIVE_BYTES = 190 * 1024 * 1024
-_PCI_PROFILE = "xccdf_org.ssgproject.content_profile_pci-dss"
+
+
+@dataclass(frozen=True)
+class ScapBenchmark:
+    profile: str
+    goal: str
+    family: str
+    title: str
+
+
+_PCI = ScapBenchmark("pci-dss", "pci", "PCI DSS", "PCI DSS v4.0.1")
+_CIS = ScapBenchmark("cis_server_l1", "cis", "CIS", "CIS Level 1 Server")
+_STIG = ScapBenchmark("stig", "stig", "DISA STIG", "DISA STIG")
 
 
 @dataclass(frozen=True)
 class ScapPreset:
     major: int
     sha256: str
+    benchmark: ScapBenchmark = _PCI
+
+    @property
+    def fix_id(self) -> str:
+        return f"{self.benchmark.profile.replace('_', '-')}-rhel{self.major}"
 
     @property
     def id(self) -> str:
-        return f"pci-dss-rhel{self.major}-ssg-{_RELEASE}"
+        return f"{self.fix_id}-ssg-{_RELEASE}"
 
     @property
     def name(self) -> str:
-        return f"PCI DSS v4.0.1 · RHEL {self.major}"
+        return f"{self.benchmark.title} · RHEL {self.major}"
 
     @property
     def filename(self) -> str:
         return f"ssg-rhel{self.major}-ds.xml"
 
+    @property
+    def profile_id(self) -> str:
+        return f"xccdf_org.ssgproject.content_profile_{self.benchmark.profile}"
+
+    @property
+    def playbook(self) -> str:
+        return f"rhel{self.major}-playbook-{self.benchmark.profile}.yml"
+
+    @property
+    def playbook_sha256(self) -> str:
+        return _FIX_FILES[self.major, self.benchmark]
+
     def settings(self) -> dict[str, str]:
         return {
             "distribution": "RedHat",
             "version": f"{self.major}.*",
-            "profile_id": _PCI_PROFILE,
+            "profile_id": self.profile_id,
             "sha256": self.sha256,
         }
 
@@ -64,24 +93,34 @@ class ScapPreset:
         }
 
 
+_DATASTREAMS = {
+    8: "82592d3cff74a82ce652a65ba67cd755cf57550269798d4c449c2069417c1028",
+    9: "92204daafbf4f38011671ef034fae4cffb48f708516186710346a9ec702a1f8f",
+    10: "3a22f1f747ef7b895268b2da838f680b6a7ea421c5132d6ac4141d858afc60c6",
+}
+_FIX_FILES = {
+    (8, _PCI): "41f1910c702786ae9939d32768d19af8f0ac21ff5b28ad9044bc274252c68885",
+    (9, _PCI): "e221f28c61516997eb6aeb0bf55dac086ae2aaab11065659dacc768557188a46",
+    (10, _PCI): "a89e524ff6e6ea363c82b0750a8929d885527b3685848cf1db98b03e3664d111",
+    (9, _CIS): "344e4c633c6d73da036f8f5ad3c383ee6c08de51bba3a13d382ce98c703f52d5",
+    (10, _CIS): "0996994284789794fd454fdaeaa7891beb00211e08e3c5d7fa0e89630e46de91",
+    (10, _STIG): "7c449b41af4307fe901a93877d52f3573e4eabddc6de0ecb7723f0d6bca60287",
+}
 _PRESETS = {
     preset.id: preset
     for preset in (
-        ScapPreset(
-            8, "82592d3cff74a82ce652a65ba67cd755cf57550269798d4c449c2069417c1028"
-        ),
-        ScapPreset(
-            9, "92204daafbf4f38011671ef034fae4cffb48f708516186710346a9ec702a1f8f"
-        ),
-        ScapPreset(
-            10, "3a22f1f747ef7b895268b2da838f680b6a7ea421c5132d6ac4141d858afc60c6"
-        ),
+        ScapPreset(major, _DATASTREAMS[major], benchmark)
+        for major, benchmark in _FIX_FILES
     )
 }
 
 
 def scap_preset(preset_id: str | None) -> ScapPreset | None:
     return _PRESETS.get(preset_id) if preset_id else None
+
+
+def scap_presets() -> tuple[ScapPreset, ...]:
+    return tuple(_PRESETS.values())
 
 
 def scap_catalog() -> list[dict[str, Any]]:
@@ -91,7 +130,7 @@ def scap_catalog() -> list[dict[str, Any]]:
             "id": preset.id,
             "name": preset.name,
             "platform": f"Red Hat Enterprise Linux {preset.major}",
-            "description": "Assess host settings mapped to PCI DSS v4.0.1.",
+            "description": f"Assess host settings mapped to {preset.benchmark.title}.",
             "openscap": preset.settings(),
         }
         for preset in _PRESETS.values()
@@ -122,17 +161,6 @@ async def _download_archive(path: Path) -> None:
         raise ValueError("Downloaded SCAP release does not match the reviewed SHA-256")
 
 
-_FIX_FILES = {
-    8: "41f1910c702786ae9939d32768d19af8f0ac21ff5b28ad9044bc274252c68885",
-    9: "e221f28c61516997eb6aeb0bf55dac086ae2aaab11065659dacc768557188a46",
-    10: "a89e524ff6e6ea363c82b0750a8929d885527b3685848cf1db98b03e3664d111",
-}
-
-
-def scap_playbook_name(major: int) -> str:
-    return f"rhel{major}-playbook-pci-dss.yml"
-
-
 def _release_files() -> dict[str, tuple[str, str]]:
     return {
         **{
@@ -140,8 +168,8 @@ def _release_files() -> dict[str, tuple[str, str]]:
             for preset in _PRESETS.values()
         },
         **{
-            scap_playbook_name(major): (f"ansible/{scap_playbook_name(major)}", digest)
-            for major, digest in _FIX_FILES.items()
+            preset.playbook: (f"ansible/{preset.playbook}", preset.playbook_sha256)
+            for preset in _PRESETS.values()
         },
     }
 
@@ -187,30 +215,28 @@ async def prepare_scap_preset(root: Path, preset: ScapPreset) -> Path:
     return await _prepare_release_file(root, preset.filename, preset.sha256)
 
 
-async def prepare_scap_playbook(root: Path, major: int) -> Path:
-    return await _prepare_release_file(
-        root, scap_playbook_name(major), _FIX_FILES[major]
-    )
+async def prepare_scap_playbook(root: Path, preset: ScapPreset) -> Path:
+    return await _prepare_release_file(root, preset.playbook, preset.playbook_sha256)
 
 
-def read_scap_playbook(path: Path, major: int) -> bytes:
-    """Read exactly the PCI DSS Ansible content pinned for this release."""
+def read_scap_playbook(path: Path, preset: ScapPreset) -> bytes:
+    """Read exactly the Ansible content pinned for this profile and release."""
     with path.open("rb") as handle:
         body = handle.read(MAX_REPORT_BYTES + 1)
     if (
         len(body) > MAX_REPORT_BYTES
-        or hashlib.sha256(body).hexdigest() != _FIX_FILES[major]
+        or hashlib.sha256(body).hexdigest() != preset.playbook_sha256
     ):
-        raise ValueError("The PCI DSS playbook does not match its pinned SHA-256")
+        raise ValueError("The SCAP playbook does not match its pinned SHA-256")
     return body
 
 
 def cached_scap_playbook(
-    root: Path, major: int, *, verify: bool = False
+    root: Path, preset: ScapPreset, *, verify: bool = False
 ) -> Path | None:
-    path = _scap_cache(root) / scap_playbook_name(major)
+    path = _scap_cache(root) / preset.playbook
     if verify:
-        return path if _cached_match(path, _FIX_FILES[major]) else None
+        return path if _cached_match(path, preset.playbook_sha256) else None
     return path if path.is_file() and not path.is_symlink() else None
 
 

@@ -572,12 +572,19 @@ async def test_only_matching_scanned_evidence_can_complete_an_assessment(
 
 
 @pytest.mark.asyncio
-async def test_custom_remediation_keeps_selected_alias_and_groups(tmp_path):
+@pytest.mark.parametrize("bootstrap", [True, False])
+async def test_custom_remediation_keeps_selected_alias_and_groups(tmp_path, bootstrap):
     front = _create_mock_front_end(tmp_path)
     request = _create_mock_request(tmp_path)
     request.baseline_id = None
     playbook = tmp_path / "remediate.yml"
     playbook.write_text("- hosts: webservers\n  tasks: []\n")
+    request.bootstrap_python = bootstrap
+    module = Path(
+        "collections/ansible_collections/lab/fixture/plugins/modules/check.py"
+    )
+    (tmp_path / module).parent.mkdir(parents=True)
+    (tmp_path / module).write_text("# fixture")
     template = tmp_path / "profile.json"
     template.write_text(
         json.dumps(
@@ -617,6 +624,14 @@ async def test_custom_remediation_keeps_selected_alias_and_groups(tmp_path):
     run = ComplianceRun(front.context, request)
     await _prepare(run)
     assert 'Saved Ansible profile for inspection: "custom"' in run.plan_message()
+    if bootstrap:
+        staged = Path(run.remediation["playbook"]).parent / module
+        assert staged != tmp_path / module and staged.read_text() == "# fixture"
+        run._check_files()
+        staged.write_text("# changed")
+        with pytest.raises(ValueError, match="collections changed"):
+            run._check_files()
+        staged.write_text("# fixture")
     inspection = AnsibleParams(action="profile", profile="custom").model_dump()
     assert (await run.approve(SimpleNamespace(name="ansible"), inspection)).approved
     run.result(
@@ -912,7 +927,8 @@ async def test_python_bootstrap_requires_explicit_matching_preview(tmp_path, ena
     request = _create_mock_request(tmp_path, bootstrap_python=enabled)
     run = ComplianceRun(front.context, request)
     await _prepare(run)
-    assert run.remediation["bootstrap_python"] is enabled
+    assert run.remediation["bootstrap_python"] is False
+    assert ("prerequisites" in run.record["plan"]) is enabled
     await _assess(run)
     assert (
         await run.approve(SimpleNamespace(name="ansible"), run.remediation)
@@ -929,3 +945,72 @@ async def test_python_bootstrap_requires_explicit_matching_preview(tmp_path, ena
     apply = ComplianceRun(front.context, apply_request)
     with pytest.raises(ValueError, match="preview does not match"):
         await _prepare(apply)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing", [True, False])
+async def test_matching_preview_limits_apply_to_reviewed_steps(tmp_path, missing):
+    front = _create_mock_front_end(tmp_path)
+    preview = ComplianceRun(
+        front.context, _create_mock_request(tmp_path, bootstrap_python=True)
+    )
+    await _prepare(preview)
+    await _assess(preview)
+    tool = SimpleNamespace(name="ansible")
+    assert (await preview.approve(tool, preview.remediation)).approved
+    files = preview.record["plan"]["files"]
+    marker = {"task": "Kerkov | Preview requires Python installation first"}
+    preview.result(
+        "ansible",
+        ToolResult(
+            success=True,
+            output="",
+            metadata={
+                "check": True,
+                "playbook_sha256": files["playbook"],
+                "changed_tasks": [marker] if missing else [],
+            },
+        ),
+    )
+    await preview.finish(EventInterrupt())
+    assert preview.record["remediation"]["prerequisites_only"] is missing
+    assert preview.record["plan"]["prerequisites"]["only"] is missing
+    assert ("prerequisites only" in preview.record["plan"]["changes"]) is missing
+    request = _create_mock_request(
+        tmp_path, "apply", bootstrap_python=True, preview_id=preview.record["id"]
+    )
+    apply = ComplianceRun(front.context, request)
+    await _prepare(apply)
+    assert apply.record["plan"]["fingerprint"] == preview.record["plan"]["fingerprint"]
+    entry = Path(apply.remediation["playbook"])
+    assert entry.name == ("bootstrap_python.yml" if missing else "remediation.yml")
+    assert ("remediate.yml" in entry.read_text()) is not missing
+    await _assess(apply)
+    assert (await apply.approve(tool, apply.remediation)).approved
+    apply.result(
+        "ansible", ToolResult(success=True, output="", metadata={"check": False})
+    )
+    await _assess(apply, "passed")
+    await apply.finish(EventInterrupt())
+    assert apply.record["status"] == ("attention" if missing else "verified")
+    if missing:
+        assert "Preview the fixes again" in apply.record["detail"]
+
+
+@pytest.mark.asyncio
+async def test_changed_prerequisites_block_execution(tmp_path):
+    front = _create_mock_front_end(tmp_path)
+    preview = ComplianceRun(
+        front.context, _create_mock_request(tmp_path, bootstrap_python=True)
+    )
+    await _prepare(preview)
+    await _assess(preview)
+    Path(preview.remediation["playbook"]).with_name("bootstrap_python.yml").write_text(
+        "[]"
+    )
+    decision = await preview.approve(
+        SimpleNamespace(name="ansible"), preview.remediation
+    )
+    assert not decision.approved
+    assert not preview.remediation_attempted
+    await preview.finish(EventInterrupt())

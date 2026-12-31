@@ -1,0 +1,126 @@
+- name: Check the pinned RHEL 9 STIG role's package prerequisites
+  hosts: all
+  gather_facts: true
+  become: true
+  vars:
+    # Keep these in sync with the enabled controls in Ansible-Lockdown RHEL9-STIG.
+    kerkov_stig_container: >-
+      {{ (ansible_connection | default('ssh')) in ['docker', 'community.docker.docker'] or
+         ansible_facts['virtualization_type'] in ['docker', 'lxc', 'openvz', 'podman', 'container'] }}
+    kerkov_stig_host_packages:
+      - aide
+      - audit
+      - audispd-plugins
+      - chrony
+      - fapolicyd
+      - firewalld
+      - gnutls-utils
+      - libreswan
+      - nss-tools
+      - openssh-clients
+      - openssh-server
+      - openssl-pkcs11
+      - policycoreutils
+      - policycoreutils-python-utils
+      - python3-libselinux
+      - rng-tools
+      - rsyslog
+      - rsyslog-gnutls
+      - s-nail
+      - sudo
+      - usbguard
+    kerkov_stig_distribution_packages:
+      RedHat: [subscription-manager]
+      AlmaLinux: [almalinux-gpg-keys]
+      Rocky: [rocky-gpg-keys]
+      OracleLinux: []
+    kerkov_stig_service_packages:
+      auditd.service: audit
+      chronyd.service: chrony
+      firewalld.service: firewalld
+      rsyslog.service: rsyslog
+      sshd.service: openssh-server
+      systemd-journald.service: systemd
+      usbguard.service: usbguard
+    kerkov_stig_missing_packages: >-
+      {{ (['crypto-policies', 'postfix']
+          + ([] if kerkov_stig_container else kerkov_stig_host_packages)
+          + kerkov_stig_distribution_packages[ansible_facts['distribution']])
+         | difference(ansible_facts['packages'].keys() | list) | sort }}
+    kerkov_stig_missing_units: >-
+      {{ [] if kerkov_stig_container else kerkov_stig_service_packages.keys() | list
+         | difference(ansible_facts['services'].values()
+                      | selectattr('source', 'equalto', 'systemd')
+                      | rejectattr('status', 'in', ['not-found', 'masked'])
+                      | map(attribute='name') | list) | sort }}
+
+  tasks:
+    - name: Kerkov | Require a supported RHEL 9 family target
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['distribution'] in kerkov_stig_distribution_packages
+          - ansible_facts['distribution_major_version'] == '9'
+          - ansible_facts['os_family'] in ['RedHat', 'Rocky']
+        fail_msg: Select a supported RHEL 9 family host for this STIG role.
+
+    - name: Kerkov | Read installed RPMs
+      ansible.builtin.package_facts:
+        manager: rpm
+
+    - name: Kerkov | Resolve missing packages without installing them
+      when: kerkov_stig_missing_packages | length > 0
+      block:
+        - name: Kerkov | Check DNF repository access and metadata
+          ansible.builtin.dnf:
+            list: repos
+            use_backend: dnf4
+          check_mode: true
+          register: kerkov_stig_repositories
+
+        - name: Kerkov | Enable trusted RHEL repositories before retrying preview
+          ansible.builtin.assert:
+            that: kerkov_stig_repositories.results | length > 0
+            fail_msg: >-
+              No DNF repositories are enabled. Have an administrator provide trusted
+              BaseOS and AppStream repositories or provision these packages separately,
+              then retry preview: {{ kerkov_stig_missing_packages | join(', ') }}.
+
+        - name: Kerkov | Check package availability in BaseOS and AppStream
+          ansible.builtin.dnf:
+            name: "{{ kerkov_stig_missing_packages }}"
+            state: present
+            use_backend: dnf4
+          check_mode: true
+          changed_when: false
+
+    - name: Kerkov | Read systemd service units
+      ansible.builtin.service_facts:
+      when: not kerkov_stig_container
+
+    - name: Kerkov | Repair missing systemd units for installed packages
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['service_mgr'] == 'systemd'
+          - ansible_facts['services'].get(item, {}).get('status') != 'masked'
+          - kerkov_stig_service_packages[item] in kerkov_stig_missing_packages
+        fail_msg: >-
+          Check systemd and restore {{ item }} ({{ kerkov_stig_service_packages[item] }})
+          before retrying preview. Installing missing packages cannot repair this unit.
+      loop: "{{ kerkov_stig_missing_units }}"
+
+    - name: Kerkov | Preview requires package installation first
+      ansible.builtin.debug:
+        msg: >-
+          Check mode cannot start missing units: {{ kerkov_stig_missing_units | join(', ') }}.
+          This preview covers only package installation. Install the prerequisites
+          and run preview again to review the full role.
+      when: ansible_check_mode and kerkov_stig_missing_units | length > 0
+      changed_when: true
+      register: kerkov_stig_package_preview
+
+    - name: Kerkov | Install missing RHEL 9 STIG packages
+      ansible.builtin.dnf:
+        name: "{{ kerkov_stig_missing_packages }}"
+        state: present
+        use_backend: dnf4
+      when: not ansible_check_mode and kerkov_stig_missing_packages | length > 0

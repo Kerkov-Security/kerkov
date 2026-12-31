@@ -1,4 +1,4 @@
-"""Verify automatic PCI DSS fixes preserve the workflow's SSH access."""
+"""Verify automatic OpenSCAP fixes preserve the workflow's SSH access."""
 
 from unittest.mock import Mock
 
@@ -19,7 +19,32 @@ from kerkov.core.compliance.scap_fixes import _review_reason, plan_scap_fixes
 def test_access_changes_require_manual_review(
     tmp_path, ssh_user, uses_sudo, access_rule
 ):
+    sensitive = {
+        "no_empty_passwords_etc_shadow",
+        "accounts_set_post_pw_existing",
+        "no_shelllogin_for_systemaccounts",
+        "accounts_passwords_pam_faillock_deny_root",
+        "enable_authselect",
+        "sssd_enable_smartcards",
+        "configure_crypto_policy",
+        "firewalld_loopback_traffic_trusted",
+        "firewalld_sshd_port_enabled",
+        "service_fapolicyd_enabled",
+        "service_usbguard_enabled",
+        "usbguard_generate_policy",
+    }
+    if uses_sudo:
+        sensitive.update(
+            {
+                "sudo_remove_nopasswd",
+                "sudo_remove_no_authenticate",
+                "sudo_require_reauthentication",
+                "disallow_bypass_password_sudo",
+                "sudoers_validate_passwd",
+            }
+        )
     rules = (
+        *sorted(sensitive),
         "sshd_disable_root_login",
         "sudo_require_authentication",
         "accounts_password_set_max_life_existing",
@@ -67,6 +92,7 @@ def test_access_changes_require_manual_review(
         "uses_sudo": uses_sudo,
     }
     manual = {
+        *(rule_ids[rule] for rule in sensitive),
         rule_ids[access_rule],
         rule_ids["accounts_password_set_max_life_existing"],
         rule_ids["account_disable_post_pw_expiration"],

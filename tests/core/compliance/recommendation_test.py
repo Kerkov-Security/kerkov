@@ -10,6 +10,10 @@ from kerkov.core.compliance.recommendation import recommend_profile
     [
         ("ubuntu", "24.04", "stig", "mitre-ubuntu-2404-stig"),
         ("rhel", "9.6", "stig", "mitre-rhel-9-stig"),
+        ("rhel", "10.1", "stig", "stig-rhel10-ssg-"),
+        ("rhel", "9.6", "cis", "cis-server-l1-rhel9-ssg-"),
+        ("rhel", "10.0", "cis", "cis-server-l1-rhel10-ssg-"),
+        ("rhel", "8.9", "cis", "devsec-cis-linux"),
         ("rhel", "10.1", "pci", "pci-dss-rhel10-"),
         ("debian", "13", "cis", "devsec-cis-linux"),
         ("fedora", "43", "hardening", "devsec-linux"),

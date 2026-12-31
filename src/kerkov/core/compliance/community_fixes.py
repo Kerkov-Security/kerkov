@@ -23,10 +23,11 @@ from kerkov.core.compliance.profile_sources import (
 )
 from kerkov.core.compliance.projects import GitHubProfiles, extract_project
 from kerkov.core.compliance.scap_catalog import (
+    ScapPreset,
     cached_scap_playbook,
     prepare_scap_playbook,
     read_scap_playbook,
-    scap_catalog,
+    scap_presets,
 )
 from kerkov.core.private_files import prepare_private_parent, write_private_json
 
@@ -51,7 +52,7 @@ class CommunityFix:
     note: str
     release: Release
     role: str = ""
-    rhel_major: int = 0
+    scap: ScapPreset | None = None
 
     def summary(self) -> dict[str, str]:
         return {
@@ -150,7 +151,7 @@ def _catalog() -> dict[str, CommunityFix]:
     for profile, platform, repository, version, commit, benchmark in _STIG_FIXES:
         note = "Compare the benchmark release with your assessment. Upstream does not guarantee check mode."
         if repository == "RHEL9-STIG":
-            note += " Check that USBGuard is installed before preview. Apply changes the firewall zone and assumes standard SSH on the host. Confirm console access before applying."
+            note += " Preview checks package availability and USBGuard. Apply installs missing prerequisites from configured repositories. The role changes the firewall zone and assumes standard SSH on the host. Confirm console access before applying."
         source = Release(
             repository.lower(),
             f"https://github.com/ansible-lockdown/{repository}",
@@ -171,30 +172,25 @@ def _catalog() -> dict[str, CommunityFix]:
                 "lockdown_stig",
             )
         )
-    for preset in scap_catalog():
-        settings = preset["openscap"]
-        if settings["distribution"] != "RedHat" or not settings["profile_id"].endswith(
-            "_pci-dss"
-        ):
-            continue
-        major = int(settings["version"].split(".", 1)[0])
+    for preset in scap_presets():
+        release = preset.source()
         fixes.append(
             CommunityFix(
-                f"pci-dss-rhel{major}",
-                preset["id"],
-                preset["name"],
-                "PCI DSS",
+                preset.fix_id,
+                preset.id,
+                preset.name,
+                preset.benchmark.family,
                 "ComplianceAsCode",
-                f"RHEL {major}",
+                f"RHEL {preset.major}",
                 "Whole profile",
                 "Published profile-wide playbook. Review applicable rules and collection dependencies before running.",
                 Release(
                     "scap-security-guide",
-                    preset["url"],
-                    preset["release"],
-                    preset["archive_sha256"],
+                    release["url"],
+                    release["release"],
+                    release["archive_sha256"],
                 ),
-                rhel_major=major,
+                scap=preset,
             )
         )
     return {item.id: item for item in fixes}
@@ -282,6 +278,15 @@ def verify_community_fix(directory: Path, fix: dict[str, Any]) -> None:
         raise ValueError("The community fix directory must not use symlinks")
     # verify_role_collections checks the separately pinned dependency trees.
     dependencies: set[Path | None] = set()
+    if role.id == "rhel9-stig" and "wrapper_sha256" in fix:
+        wrapper = directory / "remediation.yml"
+        if (
+            wrapper.is_symlink()
+            or not wrapper.is_file()
+            or file_digest(wrapper) != fix["wrapper_sha256"]
+        ):
+            raise ValueError("The reviewed community wrapper changed")
+        dependencies.add(wrapper)
     for namespace in ("ansible", "community"):
         root = directory / "collections/ansible_collections" / namespace
         if root.resolve() != root:
@@ -315,10 +320,8 @@ class CommunityFixStore:
     def _entry(
         self, fix: CommunityFix, *, verify: bool = False
     ) -> dict[str, Any] | None:
-        if fix.rhel_major:
-            path = cached_scap_playbook(
-                self.projects_root, fix.rhel_major, verify=verify
-            )
+        if fix.scap:
+            path = cached_scap_playbook(self.projects_root, fix.scap, verify=verify)
             return {"id": fix.id, "playbook": str(path)} if path else None
 
         bundle = self._bundle_path(fix.release)
@@ -411,8 +414,8 @@ class CommunityFixStore:
 
     async def import_fix(self, fix_id: object) -> List[str]:
         fix = _fix(fix_id)
-        if fix.rhel_major:
-            await prepare_scap_playbook(self.projects_root, fix.rhel_major)
+        if fix.scap:
+            await prepare_scap_playbook(self.projects_root, fix.scap)
         else:
             async with asyncio.timeout(120):
                 await self._import_repository(fix)
@@ -497,18 +500,18 @@ class CommunityFixStore:
         bundle = self._bundle_path(fix.release)
         with (
             cache_generation_lock(bundle)
-            if not fix.rhel_major and bundle.is_dir()
+            if not fix.scap and bundle.is_dir()
             else nullcontext()
         ):
             return self._read_review(fix)
 
     def _read_review(self, fix: CommunityFix) -> dict[str, Any]:
-        entry = self._entry(fix, verify=not fix.rhel_major)
+        entry = self._entry(fix, verify=not fix.scap)
         if not entry:
             raise ValueError("Import the pinned source before reviewing the playbook.")
         path = Path(entry["playbook"])
-        if fix.rhel_major:
-            raw = read_scap_playbook(path, fix.rhel_major)
+        if fix.scap:
+            raw = read_scap_playbook(path, fix.scap)
             sha256 = hashlib.sha256(raw).hexdigest()
         else:
             with path.open("rb") as handle:
