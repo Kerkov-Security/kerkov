@@ -1523,6 +1523,7 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "assistant.message") {
+    providerPanel.setPlanLimit(false);
     completeAssistantMessage(payload);
     return;
   }
@@ -1680,6 +1681,7 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "provider.error") {
+    providerPanel.setPlanLimit(!!payload.detail?.includes(CHATGPT_USAGE_URL));
     appendActivity("Provider error", true, payload.detail);
     return;
   }

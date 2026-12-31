@@ -28,9 +28,12 @@ _TRY_LATER = (
     "ChatGPT plan usage is unavailable at the moment. Your sign-in is kept; try "
     "again in a few minutes."
 )
+_SIGN_IN_AGAIN = (
+    "Sign in again, with Manage providers in the web console or with "
+    "/logout codex plan and then /provider codex plan elsewhere."
+)
 _NOT_AUTHORIZED = (
-    "Kerkov's registration may not use this ChatGPT plan. Select the ChatGPT plan "
-    "with /provider to sign in again, or choose another provider."
+    f"Kerkov's registration may not use this ChatGPT plan. {_SIGN_IN_AGAIN}"
 )
 _PLAN_ERROR_STEPS = {
     "subscription_sharing_usage_limit_exceeded": (
@@ -52,8 +55,7 @@ _PLAN_ERROR_STEPS = {
         "another provider with /provider."
     ),
     "subscription_sharing_invalid_user": (
-        "OpenAI could not validate your ChatGPT account. Select the ChatGPT plan "
-        "with /provider to sign in again."
+        f"OpenAI could not validate your ChatGPT account. {_SIGN_IN_AGAIN}"
     ),
     "chatpass_v2_scope_not_authorized": _NOT_AUTHORIZED,
     "chatpass_v2_invalid_authorization_context": _NOT_AUTHORIZED,

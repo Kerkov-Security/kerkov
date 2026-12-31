@@ -258,15 +258,17 @@ COMMAND_SPECS: List[CommandSpec] = [
         help=HelpEntry(
             category="Providers & Models",
             summary="Choose an LLM provider or switch directly by name.",
-            syntax=["/provider", "/provider <name>"],
+            syntax=["/provider", "/provider <name>", "/provider codex plan|browser"],
             details=(
                 "With no name, opens an interactive provider picker and highlights "
                 "the active provider. `/providers` is a compatibility alias. "
                 "Providers: anthropic (alias claude), gemini (aliases google, "
                 "google-gemini), nvidia, openrouter, deepseek, ollama, codex (alias "
                 "openai-codex), custom (alias openai-compatible). Selecting Codex "
-                "starts browser sign-in when needed; custom asks for the URL, key "
-                "and model of any OpenAI-compatible endpoint."
+                "starts browser sign-in when needed; `codex plan` uses OpenAI's "
+                "ChatGPT plan sign-in and `codex browser` returns to the default "
+                "one. custom asks for the URL, key and model of any "
+                "OpenAI-compatible endpoint."
             ),
             examples=[
                 "/provider",

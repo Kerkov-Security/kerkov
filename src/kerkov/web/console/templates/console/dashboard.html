@@ -10,7 +10,7 @@
     <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=21">
     <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=6">
+    <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=7">
     <link rel="stylesheet" href="{% static 'console/agents.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=7">
     <script src="{% static 'console/agents.js' %}?v=2" defer></script>
@@ -23,8 +23,8 @@
     <script src="{% static 'console/host-compliance.js' %}?v=50" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
     <script src="{% static 'console/inventory.js' %}?v=23" defer></script>
-    <script src="{% static 'console/provider-settings.js' %}?v=5" defer></script>
-    <script src="{% static 'console/providers.js' %}?v=3" defer></script>
+    <script src="{% static 'console/provider-settings.js' %}?v=6" defer></script>
+    <script src="{% static 'console/providers.js' %}?v=4" defer></script>
     <script src="{% static 'console/network-map.js' %}?v=8" defer></script>
     <link rel="stylesheet" href="{% static 'console/engagements.css' %}?v=6">
     <link rel="stylesheet" href="{% static 'console/training.css' %}?v=2">
@@ -45,7 +45,7 @@
     <script src="{% static 'console/elicitation.js' %}?v=1" defer></script>
     <script src="{% static 'console/activity.js' %}?v=1" defer></script>
     <script src="{% static 'console/queue.js' %}?v=2" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=65" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=66" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -541,6 +541,11 @@
                           </select>
                         </label>
                         </div>
+                        <span id="chatgpt-plan-indicator" class="chatgpt-plan-indicator" hidden>
+                          <svg class="chatgpt-logo" aria-hidden="true"><use href="#icon-chatgpt"/></svg>
+                          <span id="chatgpt-plan-indicator-text" role="status">Using ChatGPT plan</span>
+                          <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a>
+                        </span>
                         <span id="provider-picker-status" role="status" aria-live="polite"></span>
                       </div>
                       <button id="send-button" type="submit" disabled aria-label="Send message" title="Send message">
@@ -988,8 +993,20 @@
           </div>
         </div>
         <div id="provider-oauth-guidance" class="provider-status" hidden>
-          <p>Sign in with your ChatGPT account. Your login is saved securely on the computer running Kerkov.</p>
-          <button id="provider-login" class="provider-primary" type="button">Sign in with ChatGPT</button>
+          <section class="codex-sign-in" aria-labelledby="codex-browser-heading">
+            <h3 id="codex-browser-heading">Codex sign-in</h3>
+            <p>Sign in with your ChatGPT account. Your login is saved securely on the computer running Kerkov.</p>
+            <p id="codex-browser-state" class="codex-sign-in-state" hidden></p>
+            <button id="provider-login" class="provider-primary" type="button">Sign in with ChatGPT</button>
+            <button id="codex-browser-use" class="provider-secondary" type="button" hidden>Use this sign-in</button>
+          </section>
+          <section class="codex-sign-in" aria-labelledby="codex-plan-heading">
+            <h3 id="codex-plan-heading">Use your ChatGPT plan <span class="codex-preview">Preview</span></h3>
+            <p>Complete eligible AI requests in Kerkov with the usage included in your ChatGPT plan or credits balance. Kerkov charges nothing itself.</p>
+            <p id="codex-plan-state" class="codex-sign-in-state" hidden></p>
+            <button id="codex-plan-login" class="chatgpt-button" type="button"><svg class="chatgpt-logo" aria-hidden="true"><use href="#icon-chatgpt"/></svg>Continue with ChatGPT</button>
+            <button id="codex-plan-use" class="provider-secondary" type="button" hidden>Use this sign-in</button>
+          </section>
           <a id="provider-login-link" target="_blank" rel="noopener noreferrer" hidden>Continue to ChatGPT ↗</a>
           <button id="provider-login-cancel" class="provider-secondary" type="button" hidden>Cancel sign-in</button>
           <p>Use a browser on the same computer as Kerkov so the local sign-in callback can complete.</p>
@@ -1001,6 +1018,12 @@
         <p class="provider-status">Connection checks may use a small amount of provider tokens.</p>
         <p id="provider-default-summary" class="provider-settings-default provider-status"></p>
       </section>
+    </dialog>
+    <dialog id="chatgpt-plan-welcome" class="provider-dialog chatgpt-plan-welcome" aria-labelledby="chatgpt-plan-welcome-heading" aria-describedby="chatgpt-plan-welcome-text">
+      <svg class="chatgpt-logo" aria-hidden="true"><use href="#icon-chatgpt"/></svg>
+      <h2 id="chatgpt-plan-welcome-heading">You're using your ChatGPT plan</h2>
+      <p id="chatgpt-plan-welcome-text" class="provider-description">Eligible AI requests in Kerkov use your ChatGPT plan. You can manage usage in <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">ChatGPT settings</a>. Choose a model to start.</p>
+      <form method="dialog"><button class="provider-primary" type="submit" autofocus>Got it</button></form>
     </dialog>
     <dialog id="htb-dialog" class="provider-dialog" aria-labelledby="htb-heading">
       <header class="provider-dialog-header">

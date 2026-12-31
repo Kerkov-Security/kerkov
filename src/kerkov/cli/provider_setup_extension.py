@@ -6,7 +6,7 @@ import os
 import sys
 from abc import ABC, abstractmethod
 from html import escape as escape_html
-from typing import Iterator, Mapping, Optional
+from typing import Callable, Iterator, Mapping, Optional, Tuple
 from urllib.parse import urlsplit
 
 from prompt_toolkit.formatted_text import AnyFormattedText
@@ -42,8 +42,22 @@ from kerkov.providers import (
     MissingCredentialError,
     list_providers,
 )
+from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.providers.base_provider import provider_name as get_provider_name
-from kerkov.providers.codex import run_codex_oauth_browser_login
+from kerkov.providers.codex import (
+    ChatGPTPlanProvider,
+    run_codex_oauth_browser_login,
+    run_plan_browser_login,
+)
+from kerkov.providers.codex.oauth import CodexLoginFlow
+from kerkov.providers.codex.plan_oauth import ChatGPTPlanLoginFlow
+from kerkov.providers.codex.provider import CodexProvider
+from kerkov.providers.codex.sign_in import (
+    CodexSignIn,
+    codex_is_signed_in,
+    remember_sign_in,
+    split_sign_in,
+)
 from kerkov.providers.labels import (
     active_provider_label,
     configured_provider_id,
@@ -55,6 +69,7 @@ from kerkov.providers.provider_manager import ProviderManager
 logger = get_logger("KerkovCLI")
 
 SETUP_LATER_PROVIDER = "__setup_later__"
+CODEX_PLAN_CHOICE = "codex plan"
 DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
 
 
@@ -78,6 +93,28 @@ def _normalize_ollama_base_url(value: str) -> str:
         )
 
     return parsed._replace(scheme=parsed.scheme.lower(), path="").geturl()
+
+
+def _uses_sign_in(
+    provider: BaseLLMProvider, config: ConfigManager, sign_in: CodexSignIn
+) -> bool:
+    """Whether a Codex provider has the sign-in and state file `config` names."""
+    if not isinstance(provider, CodexProvider) or provider.token_manager is None:
+        return True
+    plan = sign_in is CodexSignIn.PLAN
+    flow = ChatGPTPlanLoginFlow if plan else CodexLoginFlow
+    if isinstance(provider, ChatGPTPlanProvider) != plan:
+        return False
+    return provider.token_manager.state_path == flow.configured_state_path(config)
+
+
+def _sign_in_ended(provider: Optional[BaseLLMProvider]) -> bool:
+    """Whether a Codex provider is active but its saved sign-in is gone."""
+    return (
+        isinstance(provider, CodexProvider)
+        and provider.token_manager is not None
+        and provider.token_manager.signed_out()
+    )
 
 
 class ProviderSetupExtension(ABC):
@@ -221,9 +258,35 @@ class ProviderSetupExtension(ABC):
         config = get_config(reload=True)
         return bool(config.codex_access_token or config.codex_oauth_refresh_token)
 
+    def _signed_in_to_codex(self, sign_in: CodexSignIn) -> bool:
+        if sign_in is CodexSignIn.PLAN:
+            return codex_is_signed_in(get_config(reload=True), sign_in)
+        return self._codex_auth_is_configured()
+
     async def prompt_for_codex_login(self) -> bool:
         """Run browser OAuth as part of interactive Codex provider setup."""
 
+        return await self._run_codex_login(
+            run_codex_oauth_browser_login,
+            "Sign in to Codex with your browser",
+            "Codex sign-in",
+        )
+
+    async def prompt_for_plan_login(self) -> bool:
+        """Sign in to Codex with the documented ChatGPT plan flow."""
+
+        return await self._run_codex_login(
+            run_plan_browser_login,
+            "Continue with ChatGPT",
+            "ChatGPT plan sign-in",
+        )
+
+    async def _run_codex_login(
+        self,
+        login: Callable[[ConfigManager], Tuple[bool, str]],
+        action: str,
+        name: str,
+    ) -> bool:
         output_sink = getattr(self, "output_sink", None)
         status_suspension = (
             output_sink.suspend_status()
@@ -236,9 +299,7 @@ class ProviderSetupExtension(ABC):
                 self.input_manager.stop_watching_for_interrupt()
 
             self.console.print()
-            self.console.print(
-                "[bold cyan]Sign in to Codex with your browser[/bold cyan]"
-            )
+            self.console.print(f"[bold cyan]{action}[/bold cyan]")
             self.console.print(
                 "[dim]Complete sign-in in the browser, then return here. "
                 "Kerkov will activate Codex automatically.[/dim]"
@@ -248,16 +309,16 @@ class ProviderSetupExtension(ABC):
             try:
                 config = get_config(reload=True)
                 success, message = await asyncio.to_thread(
-                    run_codex_oauth_browser_login,
+                    login,
                     config,
                 )
             except (KeyboardInterrupt, EOFError):
-                self.console.print("[yellow]Codex sign-in cancelled.[/yellow]")
+                self.console.print(f"[yellow]{name} cancelled.[/yellow]")
                 self.console.print()
                 return False
             except Exception as exc:
                 logger.error("Codex browser sign-in failed: %s", exc)
-                self.console.print(f"[bold red]Codex sign-in failed:[/bold red] {exc}")
+                self.console.print(f"[bold red]{name} failed:[/bold red] {exc}")
                 self.console.print()
                 return False
             finally:
@@ -266,7 +327,7 @@ class ProviderSetupExtension(ABC):
                     self.input_manager.start_watching_for_interrupt()
 
         if not success:
-            self.console.print(f"[bold red]Codex sign-in failed:[/bold red] {message}")
+            self.console.print(f"[bold red]{name} failed:[/bold red] {message}")
             self.console.print()
             return False
 
@@ -282,13 +343,42 @@ class ProviderSetupExtension(ABC):
     ) -> bool:
         """Prompt for a missing key, validate it, and activate the provider."""
 
+        provider_name, chosen_sign_in = split_sign_in(provider_name)
         normalized_provider = provider_name.strip().lower()
         is_codex = normalized_provider in {"codex", "openai-codex"}
         codex_login_performed = False
-        if is_codex and not self._codex_auth_is_configured():
-            if not await self.prompt_for_codex_login():
-                return False
-            codex_login_performed = True
+        sign_in = chosen_sign_in or CodexSignIn.BROWSER
+        codex_login = self.prompt_for_codex_login
+        codex_config: Optional[ConfigManager] = None
+        if is_codex:
+            codex_config = get_config(reload=True)
+            if chosen_sign_in is None:
+                sign_in = CodexSignIn(codex_config.codex_sign_in)
+            if sign_in is CodexSignIn.PLAN:
+                codex_login = self.prompt_for_plan_login
+            if not self._signed_in_to_codex(sign_in):
+                if not await codex_login():
+                    return False
+                codex_login_performed = True
+
+        def build_candidate() -> BaseLLMProvider:
+            if codex_config is None or (
+                chosen_sign_in is None
+                and get_config(reload=True).codex_sign_in == sign_in
+            ):
+                candidate = self.provder_manager.build_provider(provider_name)
+            else:
+                candidate = self.provder_manager.build_provider(
+                    provider_name, config_overrides={"codex_sign_in": sign_in.value}
+                )
+            # The builder reloads settings, which another session can change at any
+            # time; the new ones may name a different account to charge.
+            if codex_config and not _uses_sign_in(candidate, codex_config, sign_in):
+                raise ValueError(
+                    "Codex sign-in settings changed during setup, so the provider "
+                    "was not switched. Select Codex again to use the new settings."
+                )
+            return candidate
 
         ollama_base: Optional[str] = None
         if normalized_provider == "ollama":
@@ -327,7 +417,7 @@ class ProviderSetupExtension(ABC):
                 if isinstance(candidate, OpenAICompatibleProvider):
                     candidate.remember_context_windows(custom.context_windows)
             else:
-                candidate = self.provder_manager.build_provider(provider_name)
+                candidate = build_candidate()
         except Exception as exc:
             if prompted is not None and spec is not None:
                 self.credentials.forget_session(spec)
@@ -356,12 +446,12 @@ class ProviderSetupExtension(ABC):
                     "[yellow]Stored Codex sign-in could not be validated. "
                     "Starting browser sign-in again.[/yellow]"
                 )
-                if not await self.prompt_for_codex_login():
+                if not await codex_login():
                     return False
                 codex_login_performed = True
 
                 try:
-                    candidate = self.provder_manager.build_provider(provider_name)
+                    candidate = build_candidate()
                 except Exception as exc:
                     self.console.print(f"[bold red]Error:[/bold red] {exc}")
                     self.console.print()
@@ -417,6 +507,10 @@ class ProviderSetupExtension(ABC):
         model_selection_notice = getattr(candidate, "model_selection_notice", None)
         if isinstance(model_selection_notice, str) and model_selection_notice:
             self.console.print(f"[yellow]{model_selection_notice}[/yellow]")
+        if is_codex:
+            sign_in_warning = remember_sign_in(sign_in)
+            if sign_in_warning:
+                self.console.print(f"[yellow]{sign_in_warning}[/yellow]")
         selected_provider = get_provider_name(candidate)
         try:
             save_user_setting("LLM_PROVIDER", selected_provider)
@@ -550,9 +644,19 @@ class ProviderSetupExtension(ABC):
         *,
         allow_setup_later: bool = False,
     ) -> Optional[str]:
-        """Choose a provider, highlighting the active one when present."""
+        """Choose a provider, highlighting the active one when present.
+
+        Codex has a row per sign-in. The active one is returned as `codex`, unless
+        it has ended and needs a new login; the others name their sign-in where
+        both could apply.
+        """
 
         provider = self.provder_manager.provider
+        plan_active = isinstance(provider, ChatGPTPlanProvider)
+        config = get_config(reload=True)
+        plan_selected = plan_active or (
+            provider is None and config.codex_sign_in == CodexSignIn.PLAN
+        )
         current_provider = self.current_provider_name()
         current_model = None
         if current_provider is not None and provider is not None:
@@ -560,12 +664,13 @@ class ProviderSetupExtension(ABC):
         options: list[tuple[str, AnyFormattedText]] = []
         for provider_name in list_providers():
             label: AnyFormattedText
-            if provider_name == current_provider and provider is not None:
+            is_active = provider_name == current_provider and not plan_active
+            if is_active and provider is not None:
                 label = active_choice_label(
                     f"{active_provider_label(provider)} — {current_model}"
                 )
             elif provider_name == CUSTOM_PROVIDER:
-                base_url = get_config(reload=True).custom_base_url
+                base_url = config.custom_base_url
                 status = "configured" if base_url else "any OpenAI-compatible URL"
                 label = f"{provider_label(provider_name, base_url)} — {status}"
             else:
@@ -584,6 +689,10 @@ class ProviderSetupExtension(ABC):
                     status = "no API key"
                 label = f"{provider_label(provider_name)} — {status}"
             options.append((provider_name, label))
+            if provider_name == "codex":
+                options.append(
+                    (CODEX_PLAN_CHOICE, self._plan_choice_label(config, current_model))
+                )
 
         if allow_setup_later:
             options.append(
@@ -592,15 +701,43 @@ class ProviderSetupExtension(ABC):
                     "Continue without a provider — setup mode",
                 )
             )
+        default = current_provider or configured_provider_id(self.config.llm_provider)
         selected = await self.input_manager.choose(
             "Select an LLM provider",
             options,
-            default=current_provider
-            or configured_provider_id(self.config.llm_provider),
+            default=(
+                CODEX_PLAN_CHOICE if default == "codex" and plan_selected else default
+            ),
         )
         if selected in {None, SETUP_LATER_PROVIDER}:
             return None
+        if selected == CODEX_PLAN_CHOICE and plan_active:
+            return selected if _sign_in_ended(provider) else current_provider
+        if selected == "codex" and (plan_active or _sign_in_ended(provider)):
+            return f"codex {CodexSignIn.BROWSER.value}"
+        if selected == "codex" and current_provider != "codex":
+            # Another session can have saved the plan while the picker was open.
+            latest = get_config(reload=True)
+            if latest.codex_sign_in == CodexSignIn.PLAN or codex_is_signed_in(
+                latest, CodexSignIn.PLAN
+            ):
+                return f"codex {CodexSignIn.BROWSER.value}"
         return selected
+
+    def _plan_choice_label(
+        self, config: ConfigManager, current_model: Optional[str]
+    ) -> AnyFormattedText:
+        provider = self.provder_manager.provider
+        if isinstance(provider, ChatGPTPlanProvider):
+            return active_choice_label(
+                f"{active_provider_label(provider)} — {current_model}"
+            )
+        status = (
+            "signed in"
+            if codex_is_signed_in(config, CodexSignIn.PLAN)
+            else "Continue with ChatGPT"
+        )
+        return f"Codex (ChatGPT plan, preview) — {status}"
 
     async def _select_startup_provider(self) -> Optional[str]:
         """Offer provider onboarding when startup has no usable default."""

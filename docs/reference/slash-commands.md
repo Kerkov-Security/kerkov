@@ -38,7 +38,7 @@ and `a|b` a choice. In an interactive terminal, `/provider`, `/model` and
 
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
-| `/provider` | `/providers` | `/provider [<name>]` | Open the provider picker, or switch directly by name. Selecting Codex starts browser sign-in when needed; `custom` asks for an OpenAI-compatible endpoint. |
+| `/provider` | `/providers` | `/provider [<name>]` | Open the provider picker, or switch directly by name. Selecting Codex starts browser sign-in when needed. `/provider codex plan` uses the [ChatGPT plan sign-in](../guides/providers.md#sign-in-with-a-chatgpt-plan) and `/provider codex browser` returns to the default one. `custom` asks for an OpenAI-compatible endpoint. |
 | `/model` | `/models` | `/model [<name>]` | Open the model picker for the current provider, or switch directly by name. |
 | `/effort` | — | `/effort [low\|medium\|high\|xhigh\|max]` | Open the [reasoning effort](../guides/providers.md#reasoning-effort) picker, or set a level directly. Cancelling the picker shows the level, what the current model is sent and the level new agents use; the web console and `--message` show that without a picker. The choice is saved for future sessions. |
 | `/daybreak` | — | `/daybreak [on\|off\|auto]` | Show or set [OpenAI Daybreak](../guides/providers.md#openai-daybreak) access for the Codex provider. The choice is saved for future sessions. |

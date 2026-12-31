@@ -12,7 +12,7 @@ changing anything else about the workflow.
 | `openrouter` | `open-router` | API key |
 | `deepseek` | — | API key |
 | `ollama` | — | Local server URL; no key by default |
-| `codex` | `openai-codex` | Browser-based OAuth sign-in |
+| `codex` | `openai-codex` | Browser-based OAuth sign-in, or [your ChatGPT plan](#sign-in-with-a-chatgpt-plan) |
 | `custom` | `openai-compatible` | Your endpoint's URL; API key if it needs one |
 
 ## Choosing a provider
@@ -39,7 +39,8 @@ is an unknown provider. Model IDs remain case-sensitive.
 
 Selecting **codex** starts browser
 sign-in when it's needed; the resulting tokens are stored under
-`CODEX_STATE_PATH` and refreshed automatically.
+`CODEX_STATE_PATH` and refreshed automatically. The picker's second Codex row
+[signs in with your ChatGPT plan](#sign-in-with-a-chatgpt-plan) instead.
 
 ## Choosing a model
 
@@ -96,6 +97,57 @@ tasks use `low` and medium tasks use `medium`. Compaction summaries always use
 Reasoning counts toward `MAX_RESPONSE_TOKENS`, so a low cap can cut off replies
 at high levels. On Anthropic, changing the level invalidates cached conversation
 history, and the next turn writes the cache again.
+
+## Sign in with a ChatGPT plan
+
+The `codex` provider has two sign-ins. The default one uses the Codex CLI's
+client. The other is
+[OpenAI's documented flow](https://developers.openai.com/siwc/token-sharing-open-source)
+for apps you run yourself, which OpenAI offers as a preview. Requests then use
+your ChatGPT plan or credits balance. Kerkov itself charges nothing.
+
+```text
+kerkov › /provider codex plan
+kerkov › /provider codex browser
+```
+
+`/provider codex plan` opens your browser. Allow Kerkov to use your plan, and the
+page returns you to Kerkov. The first sign-in registers Kerkov with your ChatGPT
+account; later ones reuse that registration. In the web console, choose
+**Continue with ChatGPT** under **Manage providers**.
+
+You can be signed in to both. Each keeps its own tokens, and Kerkov never sends
+one sign-in's token to the other's service. Your last choice is saved for future
+sessions, and [`/auth`](../reference/slash-commands.md#auth) lists both. Kerkov
+never moves to another sign-in or API key when a request fails.
+
+Review or limit usage in
+[ChatGPT usage settings](https://chatgpt.com/settings/usage). When you reach a
+limit, Kerkov shows that link and stops the turn.
+
+`/logout codex plan` revokes the sign-in at OpenAI and removes the tokens. If
+OpenAI does not confirm it, Kerkov removes them anyway and tells you.
+
+### Sign in on a remote machine
+
+The browser must reach Kerkov's callback on `127.0.0.1:1455`. If Kerkov runs on a
+VM or server, use one of these:
+
+- **Forward the port.** Connect with
+  `ssh -L 1455:127.0.0.1:1455 <user>@<host>`, run `/provider codex plan` there,
+  and open the printed link in your own browser. For the web console, forward its
+  port as well.
+- **Paste the callback.** In the terminal CLI, open the printed link in any
+  browser and sign in. The last page fails to load. Once Kerkov stops waiting,
+  after five minutes, paste the full URL from the address bar. A bare code is not
+  enough for a first sign-in, because the URL also carries Kerkov's client ID.
+- **Move a sign-in.** Sign in on your own computer, then move `auth-plan.json` to
+  the same place on the other machine and keep it readable only by you. Do not
+  copy `auth-plan-host.json`, which identifies one machine. Use a sign-in on one
+  machine at a time: renewing it on one ends it on the other.
+
+[Configuration](../reference/configuration.md#chatgpt-plan-sign-in) lists the
+file locations and settings.
 
 ## OpenAI Daybreak
 
@@ -224,7 +276,8 @@ Remove a stored credential with [`/logout`](../reference/slash-commands.md#auth)
 In the [web console](web-console.md#providers-and-models), **Manage providers**
 offers API-key entry, connection testing, and Ollama and custom endpoint settings. Use
 **Save as default** in the model picker to persist a startup provider/model.
-For Codex, choose **Sign in with ChatGPT** and follow **Continue to ChatGPT**.
+For Codex, choose **Sign in with ChatGPT**, or **Continue with ChatGPT** to
+[use your plan](#sign-in-with-a-chatgpt-plan), and follow **Continue to ChatGPT**.
 Use a browser on the same computer as Kerkov to receive the local callback.
 
 ## Provider notes
