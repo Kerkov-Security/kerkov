@@ -597,6 +597,25 @@ class ConversationTurnTest(unittest.TestCase):
 
         _run([LLMResponse(content="hi", model="m")], body)
 
+    def test_mode_switch_keeps_workspace_rules_and_the_save_scope(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            helper = host.tool_approval_helper
+            workspace = host.engagement_workspace_path()
+            (workspace / "approvals.yaml").write_text(
+                'rules:\n  - deny: "echo({})"\n', encoding="utf-8"
+            )
+            helper.set_workspace(workspace)
+
+            await pilot.press(*"/mode blue", "enter")
+            await _wait_idle(app, pilot)
+            self.assertEqual(app.status.mode, ModeType.BLUE)
+            self.assertTrue(helper.denied_by_rule("echo", {}, ApprovalMode.NORMAL))
+            self.assertEqual(helper.save_scope, "workspace")
+
+        _run([LLMResponse(content="hi", model="m")], body)
+
     def test_mode_switch_keeps_the_conversation(self):
         async def body(app, host, pilot):
             await pilot.press(*"hello", "enter")
