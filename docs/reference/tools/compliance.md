@@ -81,6 +81,13 @@ workflow command.
 /workflow compliance show 3f9c2a    # stages, readiness, controls, evidence paths
 ```
 
+The CLI and TUI highlight the next command in **bold**. A failed assessment
+offers a restart when the saved profile is available. If checks need attention,
+review the evidence before using `/workflow compliance reassess <run-id>` to
+check the host again without applying fixes. A completed preview with a
+remediation plan offers `apply` for that specific run. Review the plan and
+evidence before running it.
+
 `assess` and `preview` prompt for the asset, a built-in baseline or an existing
 profile project, and SSH settings prefilled from SSH access recorded in the
 ledger; custom remediation also asks for the saved Ansible profile, playbook and

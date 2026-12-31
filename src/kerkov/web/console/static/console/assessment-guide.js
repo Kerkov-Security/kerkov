@@ -49,10 +49,11 @@ class AssessmentGuide {
     card.controls.replaceChildren();
     card.summary.replaceChildren();
     card.target.hidden = true;
+    let start;
     if (c.readiness.blockers.length) card.status.textContent = c.readiness.blockers.join(" ");
     else if (!c.inventory.available) card.status.textContent = c.inventory.availabilityDetail || "Waiting for inventory.";
     else if (this.action === "restart") this.savedAssessment(card);
-    else this.newAssessment(card);
+    else start = this.newAssessment(card);
     if (this.action !== "restart" || !card.controls.childElementCount) {
       const review = c.cardButton(card, "Review setup", () => {
         this.dismiss("Continue in Compliance.");
@@ -60,21 +61,21 @@ class AssessmentGuide {
         c.el("compliance-setup").open = true;
         c.el("compliance-launch-heading").focus();
       });
-      if (!card.controls.childElementCount) review.classList.add("inventory-primary");
       card.controls.append(review);
+      c.setCardPrimary(card, start, review);
     }
     card.controls.append(c.cardButton(card, "Cancel", () => this.dismiss("Assessment cancelled.")));
     card.moveToLatest();
   }
 
-  primary(card, label, action) {
+  startButton(card, label, action) {
     const c = this.compliance;
     const button = c.cardButton(card, label, () => {
       if (this.card !== card || c.readiness.blockers.length || c.workflowId || c.pendingAssessment || c.assessmentCard) return;
       action();
     }, true);
-    button.classList.add("inventory-primary");
     card.controls.append(button);
+    return button;
   }
 
   newAssessment(card) {
@@ -95,7 +96,9 @@ class AssessmentGuide {
         : c.el("compliance-settings-status").textContent || "Review the profile settings before starting.";
       return;
     }
-    card.status.textContent = choose ? "Choose a host to assess with this profile."
+    const needsReview = !choose && (!c.hasProfileSettings() || (c.accessDirty && !c.hasSshAccess()));
+    card.status.textContent = needsReview ? "Review the missing settings in Compliance before starting."
+      : choose ? "Choose a host to assess with this profile."
       : c.baselineId === "auto" ? "Check the host platform to find a matching profile."
       : "This assessment checks the host without applying fixes.";
     const settings = () => JSON.stringify([
@@ -104,7 +107,8 @@ class AssessmentGuide {
       ...c.assessmentFields().map(name => c.field(name).value),
     ]);
     const offered = settings();
-    this.primary(card, choose ? "Choose host" : c.baselineId === "auto" ? "Find matching profile" : "Start assessment", () => {
+    const label = choose ? "Choose host" : c.baselineId === "auto" ? "Find matching profile" : "Start assessment";
+    const start = this.startButton(card, label, () => {
       if (scan.disabled || scan.hidden || c.fixes.scanOption?.input.checked || offered !== settings()) {
         this.render();
         card.status.prepend("The setup changed. Review it again. ");
@@ -115,6 +119,7 @@ class AssessmentGuide {
       card.controls.replaceChildren();
       c.scanHost();
     });
+    return needsReview ? null : start;
   }
 
   savedAssessment(card) {
@@ -139,28 +144,33 @@ class AssessmentGuide {
       select.add(new Option(name.join(" · "), run.id));
     }
     if (options.length > 1) card.summary.append(select);
-    const showTarget = () => {
-      const run = options[select.selectedIndex];
-      c.setCardTarget(card, run.request.scan, c.profileLabel(run));
-    };
-    select.addEventListener("change", showTarget);
-    showTarget();
-    card.status.textContent = "Use the original settings without applying fixes.";
-    this.primary(card, "Restart assessment", () => {
+    const selected = () => {
       const record = c.records.get(select.value);
-      if (!c.canRepeatAssessment(record) || !c.savedAssetMatches(record)) {
-        card.status.textContent = "The saved assessment or host is unavailable. Review the setup before restarting.";
-        return;
-      }
+      return c.canRepeatAssessment(record) && c.savedAssetMatches(record) ? record : null;
+    };
+    const restart = this.startButton(card, "Restart assessment", () => {
+      const record = selected();
+      if (!record) return showTarget();
       this.card = null;
       card.summary.replaceChildren();
       c.restartAssessment(record, card.status, card);
     });
-    card.controls.append(c.cardButton(card, "View result", () => {
+    const view = c.cardButton(card, "View result", () => {
       const record = c.records.get(select.value);
       if (!record) return this.render();
       c.inventory.showView("compliance");
       c.openSavedRun(record);
-    }));
+    });
+    card.controls.append(view);
+    const showTarget = () => {
+      const run = options[select.selectedIndex];
+      const available = selected();
+      c.setCardTarget(card, run.request.scan, c.profileLabel(run));
+      card.status.textContent = available ? "Use the original settings without applying fixes."
+        : "The saved assessment or host is unavailable. Review the setup before restarting.";
+      c.setCardPrimary(card, available && restart, c.records.has(select.value) && view);
+    };
+    select.addEventListener("change", showTarget);
+    showTarget();
   }
 }

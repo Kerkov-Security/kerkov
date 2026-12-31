@@ -158,6 +158,7 @@ class ComplianceFixLibrary {
         card.summary.append(origin.box);
         this.reviewedRoles.delete(request.community_fix_id);
         origin.retry("Preview did not finish successfully. Check the run details before retrying.");
+        this.host.setCardPrimary(card, ...card.controls.children, origin.button);
         return;
       }
       origin.status.textContent = "Preview complete. See the preview card for the result.";
@@ -182,7 +183,7 @@ class ComplianceFixLibrary {
     const existing = this.rolePanels.get(record.id);
     if (existing) {
       card.summary.append(existing.box);
-      return;
+      return existing.button;
     }
     const box = this.roleNotice(role);
     const auto = this.autoOption(box, "Automatically apply the whole role after a successful preview, then verify.");
@@ -190,7 +191,6 @@ class ComplianceFixLibrary {
     status.setAttribute("role", "status");
     const button = this.host.cardButton(card, "Preview whole role", () => start(auto.checked), true);
     button.setAttribute("aria-describedby", box.firstElementChild.id);
-    button.classList.add("inventory-primary");
     auto.addEventListener("change", () => {
       button.textContent = auto.checked ? "Preview & apply whole role" : "Preview whole role";
     });
@@ -231,7 +231,8 @@ class ComplianceFixLibrary {
     };
     box.append(status, button);
     card.summary.append(box);
-    this.rolePanels.set(record.id, { box, start, retry, status });
+    this.rolePanels.set(record.id, { box, button, start, retry, status });
+    return button;
   }
 
   reset() {
@@ -277,6 +278,7 @@ class ComplianceFixLibrary {
         destination.status.textContent = detail;
         destination.button.hidden = !failed;
         if (failed) destination.onFailure?.();
+        destination.updatePrimary?.();
       } else this.status(detail);
     };
     if (!this.inventory.connected || this.pending || (type === "compliance.fix.import" && !this.inventory.canWrite())) {
@@ -381,12 +383,13 @@ class ComplianceFixLibrary {
     const card = this.host.newWorkflowCard("review");
     this.reviewCards.set(record.id, card);
     this.host.setCardTarget(card, record.request.scan, this.host.profileLabel(record));
-    card.controls.append(this.host.cardButton(card, "View failed checks", () => {
+    card.failedChecks = this.host.cardButton(card, "View failed checks", () => {
       this.host.openSavedRun(this.host.records.get(record.id) || record);
       this.host.el("compliance-control-filter").value = "failed";
       this.host.renderControlRows();
       this.inventory.showView("compliance");
-    }));
+    });
+    card.controls.append(card.failedChecks);
     this.readPlan(card, record, Date.now() + 15000);
   }
 
@@ -416,6 +419,7 @@ class ComplianceFixLibrary {
       this.readPlan(card, record, Date.now() + 15000);
     });
     card.controls.prepend(retry);
+    this.host.setCardPrimary(card, retry, card.failedChecks);
   }
 
   receivePlan(payload) {
@@ -444,8 +448,8 @@ class ComplianceFixLibrary {
       (errors ? " · " + errors + " assessment " + (errors === 1 ? "error" : "errors") + " to investigate" : "") + ".";
     const related = this.catalog.find(fix => this.matches(fix, record));
     const role = this.assessmentRole(record);
-    if (role) this.offerRole(card, record, role);
-    else {
+    const previewRole = role ? this.offerRole(card, record, role) : null;
+    if (!role) {
       card.summary.append(node("p", "", related
         ? "Related community playbook · " + related.name + " (" + related.scope.toLowerCase() + "). Review its scope before using it."
         : "This profile has no paired playbook. Use the failed checks below to plan changes for this host."));
@@ -471,23 +475,27 @@ class ComplianceFixLibrary {
       card.summary.append(node("p", "", failed > checks.length
         ? "Showing " + checks.length + " of " + failed + " failed checks by " + priorityLabel + "." : "Failed checks by " + priorityLabel), list);
     }
-    if (related) this.loadCommunitySource(card, related);
+    if (related) this.loadCommunitySource(card, related, previewRole);
+    else this.host.setCardPrimary(card, card.failedChecks);
     card.moveToLatest();
   }
 
-  loadCommunitySource(card, related) {
+  loadCommunitySource(card, related, previewRole) {
     const status = this.host.node("p", "compliance-caption", "");
     status.setAttribute("role", "status");
     const preview = this.host.node("div", "", "");
     const load = () => {
       const type = this.available.has(related.id) ? "compliance.fix.review" : "compliance.fix.import";
-      this.request(type, related.id, { status, preview, button });
+      this.request(type, related.id, { status, preview, button, updatePrimary });
     };
     const imported = this.available.has(related.id);
     const label = related.scope === "Whole role" ? "Import for source review" : "Import pinned playbook";
     const button = this.host.cardButton(card, imported ? "Review playbook" : label, load);
+    const updatePrimary = () => this.host.setCardPrimary(card,
+      button.isConnected ? button : previewRole, card.failedChecks);
     card.summary.append(status, preview);
     card.controls.prepend(button);
+    updatePrimary();
     if (!imported) status.textContent = `Source revision ${related.revision}. Import to review the playbook.`;
   }
 
@@ -572,5 +580,7 @@ class ComplianceFixLibrary {
     }
     this.el("list").replaceChildren(...(groups.size ? groups.values() :
       [node("p", "compliance-caption", "No fixes match these filters.")]));
+    const matches = this.el("list").querySelectorAll("button");
+    if (matches.length === 1 && !matches[0].disabled) matches[0].classList.add("inventory-primary");
   }
 }

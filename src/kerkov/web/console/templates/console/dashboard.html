@@ -15,12 +15,12 @@
     <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=7">
     <script src="{% static 'console/agents.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/resource-profile.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=29">
-    <script src="{% static 'console/compliance-projects.js' %}?v=9" defer></script>
+    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=30">
+    <script src="{% static 'console/compliance-projects.js' %}?v=10" defer></script>
     <script src="{% static 'console/compliance-builder.js' %}?v=1" defer></script>
-    <script src="{% static 'console/compliance-fixes.js' %}?v=8" defer></script>
-    <script src="{% static 'console/assessment-guide.js' %}?v=1" defer></script>
-    <script src="{% static 'console/host-compliance.js' %}?v=50" defer></script>
+    <script src="{% static 'console/compliance-fixes.js' %}?v=9" defer></script>
+    <script src="{% static 'console/assessment-guide.js' %}?v=2" defer></script>
+    <script src="{% static 'console/host-compliance.js' %}?v=51" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
     <script src="{% static 'console/inventory.js' %}?v=23" defer></script>
     <script src="{% static 'console/provider-settings.js' %}?v=6" defer></script>
@@ -195,7 +195,7 @@
                 <div class="compliance-host-picker">
                   <label for="compliance-host">Host</label>
                   <select id="compliance-host" disabled></select>
-                  <button id="compliance-add-asset" type="button" class="inventory-link">+ Add host</button>
+                  <button id="compliance-add-asset" type="button" class="inventory-button">+ Add host</button>
                 </div>
                 <label id="compliance-access-choice" class="compliance-access-choice" hidden>SSH endpoint<select id="compliance-access-select"></select></label>
               </div>
@@ -252,9 +252,9 @@
                     <button type="button" id="compliance-scap-recheck" class="inventory-button" hidden>Recheck Ansible</button>
                     <button id="compliance-customize" type="button" class="inventory-button" aria-expanded="false" aria-controls="compliance-advanced">Customize</button>
                     <button id="compliance-project-retry" type="button" class="inventory-button" hidden>Check profile again</button>
-                    <button id="compliance-project-prepare" type="button" class="inventory-button inventory-primary" aria-describedby="compliance-project-status" hidden disabled>Download &amp; prepare</button>
+                    <button id="compliance-project-prepare" type="button" class="inventory-button" aria-describedby="compliance-project-status" hidden disabled>Download &amp; prepare</button>
                     <div id="compliance-auto-choice"></div>
-                    <button type="button" class="inventory-button inventory-primary" data-compliance-action="assess">Scan host</button>
+                    <button type="button" class="inventory-button" data-compliance-action="assess">Scan host</button>
                     <button type="button" class="inventory-button" data-compliance-action="preview" aria-describedby="compliance-preview-warning" hidden>Preview fixes</button>
                   </div>
                   <p id="compliance-preview-warning" class="compliance-caption" hidden>Preview fixes uses Ansible check mode, which can still make changes. Tool approvals still apply.</p>
@@ -269,7 +269,7 @@
                   <details id="compliance-advanced" class="compliance-advanced">
                     <summary>Customize assessment</summary>
                     <div class="compliance-customize-heading"><h3 id="compliance-customize-heading" tabindex="-1">Customize assessment</h3><button id="compliance-customize-done" type="button" class="inventory-button">Done</button></div>
-                    <button id="compliance-complete-settings" type="button" class="inventory-link">Complete missing settings →</button>
+                    <button id="compliance-complete-settings" type="button" class="inventory-button">Complete missing settings →</button>
                   <details id="compliance-connection" class="compliance-connection">
                     <summary><span>SSH connection</span><span id="compliance-connection-summary">Set up access</span></summary>
                     <p id="compliance-access-status" class="compliance-caption" role="status" aria-live="polite">Recorded access is retrieved from this engagement.</p>
@@ -359,7 +359,7 @@
                 <p id="compliance-fix-status" class="compliance-caption" role="status"></p>
                 <section id="compliance-fix-review" hidden aria-labelledby="compliance-fix-review-title">
                   <div class="compliance-fix-header"><h4 id="compliance-fix-review-title"></h4>
-                    <button type="button" id="compliance-fix-back" class="inventory-button">Back to fixes</button>
+                    <button type="button" id="compliance-fix-back" class="inventory-button inventory-primary">Back to fixes</button>
                   </div>
                   <dl id="compliance-fix-facts"></dl>
                   <p id="compliance-fix-text" class="compliance-caption"></p>
@@ -399,15 +399,15 @@
                   <div class="compliance-actions">
                     <button id="compliance-reassess" type="button" class="inventory-button">Rescan saved profile</button>
                     <button id="compliance-export-html" type="button" class="inventory-button">Download HTML report</button>
-                    <button id="compliance-result-preview" type="button" class="inventory-button inventory-primary" hidden>View fix guidance</button>
-                    <button id="compliance-review-apply" type="button" class="inventory-button inventory-primary" hidden>Open saved preview</button>
+                    <button id="compliance-result-preview" type="button" class="inventory-button" hidden>View fix guidance</button>
+                    <button id="compliance-review-apply" type="button" class="inventory-button" hidden>Open saved preview</button>
                   </div>
                 </div>
                 <p id="compliance-result-preview-warning" class="compliance-caption" hidden>Preview fixes uses Ansible check mode, which can still make changes. Tool approvals still apply.</p>
                 <p id="compliance-outcome-notice" class="compliance-caption" hidden></p>
                 <div id="compliance-metrics" class="compliance-metrics" aria-label="Assessment counts" hidden></div>
                 <p id="compliance-coverage-note" class="compliance-caption"></p>
-                <button id="compliance-new-failures" type="button" class="inventory-link" aria-controls="compliance-controls" hidden></button>
+                <button id="compliance-new-failures" type="button" class="inventory-button" aria-controls="compliance-controls" hidden></button>
                 <p id="compliance-export-status" class="compliance-caption" role="status" aria-live="polite"></p>
               </section>
               <section id="compliance-run-review" class="compliance-run-review" hidden aria-label="Saved assessment and remediation plan">
