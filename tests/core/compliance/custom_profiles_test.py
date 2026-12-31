@@ -33,10 +33,12 @@ def test_saved_revisions_compile_to_an_assessment(tmp_path):
     assert dependencies == []
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     assert (
-        yaml.load((output / "inspec.yml").read_text(), Loader=loader)["title"]
+        yaml.load((output / "inspec.yml").read_text(encoding="utf-8"), Loader=loader)[
+            "title"
+        ]
         == draft.name
     )
-    checks = (output / "controls/checks.rb").read_text()
+    checks = (output / "controls/checks.rb").read_text(encoding="utf-8")
     assert "its('mode') { should cmp '01777' }" in checks
     assert "describe file('/etc/ssh') do\n    it { should exist }" in checks
     assert "describe package('telnet')" in checks
