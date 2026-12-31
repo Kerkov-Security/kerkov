@@ -115,12 +115,26 @@ def _result_elements(root: Any) -> list[Any]:
     return results
 
 
-def _benchmark_for_result(root: Any, result: Any, prefix: str) -> Any:
+def _single_child(parent: Any, prefix: str, name: str) -> Any:
+    children = parent.iterchildren(prefix + name)
+    child = next(children, None)
+    if next(children, None) is not None:
+        raise ValueError(f"XCCDF contains duplicate {name} elements")
+    return child
+
+
+def _benchmark_for_result(
+    root: Any, result: Any, prefix: str, reference_id: str | None
+) -> Any:
     for parent in result.iterancestors():
         if parent.tag == prefix + "Benchmark":
+            if reference_id is not None and parent.get("id") not in (
+                None,
+                reference_id,
+            ):
+                raise ValueError("XCCDF benchmark reference conflicts with its parent")
             return parent
-    reference = result.find(prefix + "benchmark")
-    if reference is None or not reference.get("id"):
+    if not reference_id:
         return None
     contents = root.findall(
         f"{{{ARF_NAMESPACE}}}report-requests/{{{ARF_NAMESPACE}}}report-request/{{{ARF_NAMESPACE}}}content"
@@ -129,7 +143,7 @@ def _benchmark_for_result(root: Any, result: Any, prefix: str) -> Any:
         benchmark
         for content in contents
         for benchmark in content.iter(prefix + "Benchmark")
-        if benchmark.get("id") == reference.get("id")
+        if benchmark.get("id") == reference_id
     ]
     return candidates[0] if len(candidates) == 1 else None
 
@@ -274,7 +288,7 @@ def parse_report(
         raise ValueError(
             "Invalid XCCDF end-time; completed assessment evidence is required"
         ) from exc
-    profile_element = result.find(prefix + "profile")
+    profile_element = _single_child(result, prefix, "profile")
     profile = (
         _required(profile_element.get("idref"), "profile idref")
         if profile_element is not None
@@ -284,7 +298,14 @@ def parse_report(
         raise ValueError(
             "Report profile does not match expected_profile (use the full profile id)"
         )
-    benchmark = _benchmark_for_result(root, result, prefix)
+    reference = _single_child(result, prefix, "benchmark")
+    reference_id = reference.get("id") if reference is not None else None
+    benchmark = _benchmark_for_result(root, result, prefix, reference_id)
+    benchmark_id = (
+        benchmark.get("id", reference_id) if benchmark is not None else reference_id
+    )
+    if benchmark_id is not None:
+        benchmark_id = _required(benchmark_id, "benchmark id")
     definitions: dict[str, Any] = {}
     if benchmark is not None:
         for rule in benchmark.iter(prefix + "Rule"):
@@ -311,8 +332,8 @@ def parse_report(
         if len(override_elements) > 20:
             raise ValueError("Rule result exceeds the 20 override limit")
         for override in override_elements:
-            old_result = _text(override.find(prefix + "old-result"))
-            new_result = _text(override.find(prefix + "new-result"))
+            old_result = _text(_single_child(override, prefix, "old-result"))
+            new_result = _text(_single_child(override, prefix, "new-result"))
             if any(
                 value not in RESULTS or value == "waived"
                 for value in (old_result, new_result)
@@ -385,14 +406,6 @@ def parse_report(
             raise ValueError("OpenSCAP results exceed the 16 MiB normalization limit")
     counts = Counter(item["result"] for item in rules)
     rules.sort(key=lambda item: (_RESULT_PRIORITY[item["result"]], item["rule_id"]))
-    benchmark_ref = result.find(prefix + "benchmark")
-    benchmark_id = (
-        benchmark.get("id")
-        if benchmark is not None
-        else (benchmark_ref.get("id") if benchmark_ref is not None else None)
-    )
-    if benchmark_id is not None:
-        benchmark_id = _required(benchmark_id, "benchmark id")
     return {
         "format": (
             "arf"

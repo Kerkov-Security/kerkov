@@ -32,12 +32,18 @@ without remediation. **Preview changes** assesses first, then requests Ansible
 check mode when changes are needed. Review the saved plan and choose **Use this
 preview to apply**, followed by **Apply reviewed changes**. Apply requires a
 completed preview with matching asset, connection settings, profile/playbook/input
-hashes and configured scanner image. Changed settings or files require another
-preview. The workflow rechecks the complete scanner profile and reviewed plan
+hashes and configured scanner image. For Ansible previews, the saved result
+must confirm a successful check-mode run. Prerequisite and community role
+previews also require the playbook hash in the result. Review the logs and run
+a fresh preview if evidence is missing, a reported hash conflicts with the plan,
+or the saved settings have changed. OpenSCAP fix previews use saved evidence
+and do not run Ansible.
+
+The workflow rechecks the complete scanner profile and reviewed plan
 files before approval and again after approval, including the profile used for
-verification. Workflow assessments must keep the plan's `max_controls` of 200,
-so verification sees every selected control. Normal approval rules and execution
-gating still apply to every tool.
+verification. Workflow assessments keep the plan's `max_controls` of 200 for
+the summary. The control browser reads the full report. Normal approval rules
+and execution gating still apply to every tool.
 
 Controller readiness checks cover the profile, credential-file references and
 key permissions, Docker availability, and Ansible availability when needed.
@@ -220,7 +226,9 @@ verification column.
 
 The server records runs atomically under
 `automation/compliance-runs/` in the engagement workspace, independently of chat
-compaction. The latest 30 records are restored when the engagement is opened.
+compaction. Each run record is limited to 2 MiB. If an update exceeds that
+limit, Kerkov reports a save failure and preserves the last readable version.
+The latest 30 records are restored when the engagement is opened.
 An unfinished record from a previous connection is shown as interrupted with an
 unknown outcome. **Reassess this asset** starts assessment only using the saved
 profile snapshot and original connection/input settings, comparing with prior
@@ -772,6 +780,11 @@ are not independently authenticated. Hashes identify bytes, not the producer.
 The importer does not certify compliance, bind resources, approve exceptions,
 or update the ledger. Its default approval scope is the exact report
 call. `max_controls` and runtime deadlines do not enter saved rules.
+
+The importer rejects duplicate keys in Cinc JSON objects. In XCCDF, the selected
+TestResult may reference at most one profile and one benchmark. The benchmark ID
+must agree with the enclosing Benchmark when both specify an ID. Each override
+must contain exactly one original outcome and one replacement outcome.
 
 ### OpenSCAP evidence
 

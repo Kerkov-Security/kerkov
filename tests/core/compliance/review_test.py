@@ -387,6 +387,10 @@ def test_new_failures_exclude_unselected_rules_and_previous_failures(tmp_path):
     changes = browse_controls(tmp_path, record, ControlQuery(outcome="new_failure"))
     assert changes["new_failures"] == 1
     assert changes["controls"][0]["control_id"] == "xccdf_example_rule_manual"
+    record["before"]["sudo"] = False
+    record["after"]["sudo"] = True
+    changes = browse_controls(tmp_path, record, ControlQuery(outcome="new_failure"))
+    assert changes["new_failures"] == changes["matched"] == 0
 
 
 def _create_mock_verification(tmp_path, selected, before, after):
