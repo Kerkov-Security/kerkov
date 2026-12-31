@@ -12,7 +12,7 @@ from rich.console import Console
 
 from kerkov.cli.input_parser import InputParser
 from kerkov.cli.kerkov_cli import KerkovCLI
-from kerkov.cli.messages import logout_message
+from kerkov.cli.messages import credentials_message, logout_message
 from kerkov.cli.messages.credentials_message import CredentialsMessage
 from kerkov.cli.messages.logout_message import LogoutMessage
 from kerkov.core.config_manager import ConfigManager
@@ -20,6 +20,7 @@ from kerkov.core.credentials import CredentialManager, MemorySecretStore
 from kerkov.providers.codex.auth import load_codex_state, persist_codex_state
 from kerkov.providers.codex.plan_auth import (
     CLIENT_ID,
+    EMAIL,
     REFRESH_TOKEN,
     load_plan_state,
     plan_state_path,
@@ -30,8 +31,15 @@ from tests.providers.codex_plan_support import save_signed_in
 
 
 @pytest.fixture
-def config(tmp_path) -> ConfigManager:
-    return ConfigManager(codex_state_path=str(tmp_path / "auth.json"))
+def config(tmp_path, monkeypatch) -> ConfigManager:
+    config = ConfigManager(codex_state_path=str(tmp_path / "auth.json"))
+    _use_settings(monkeypatch, config)
+    return config
+
+
+def _use_settings(monkeypatch, config: ConfigManager) -> None:
+    """Make `config` what a settings reload returns."""
+    monkeypatch.setattr(credentials_message, "get_config", lambda reload=False: config)
 
 
 def _save_browser_sign_in(config: ConfigManager) -> Path:
@@ -131,6 +139,96 @@ def test_removing_one_sign_in_keeps_the_other_connected(config, monkeypatch):
     assert load_plan_state(path)[REFRESH_TOKEN]
     revoke.assert_not_called()
     assert isinstance(cli.provder_manager.provider, ChatGPTPlanProvider)
+
+
+def test_the_active_plan_is_shown_and_revoked_after_its_path_changed(
+    config, monkeypatch, tmp_path
+):
+    started_with = save_signed_in(config)
+    moved = config.model_copy(
+        update={"codex_plan_state_path": str(tmp_path / "second.json")}
+    )
+    in_use = save_signed_in(
+        moved, **{REFRESH_TOKEN: "second-refresh", EMAIL: "second@example.com"}
+    )
+    _use_settings(monkeypatch, moved)
+    revoked = []
+    monkeypatch.setattr(
+        "kerkov.providers.codex.plan_auth._revoke",
+        lambda token, client_id: revoked.append(token) or True,
+    )
+    cli = _create_mock_cli(config, provider=ChatGPTPlanProvider(moved))
+    cli.input_manager.choose.return_value = "remove"
+
+    asyncio.run(CredentialsMessage().execute(cli))
+    assert "second@example.com" in _output(cli)
+    assert "user@example.com" not in _output(cli)
+    # Settings can name the first file again while the second is still in use.
+    _use_settings(monkeypatch, config)
+    asyncio.run(LogoutMessage("codex plan").execute(cli))
+
+    assert revoked == ["second-refresh"]
+    assert REFRESH_TOKEN not in load_plan_state(in_use)
+    assert load_plan_state(started_with)[REFRESH_TOKEN] == "refresh-1"
+
+
+def test_an_inactive_sign_in_follows_current_settings(config, monkeypatch, tmp_path):
+    moved = config.model_copy(
+        update={"codex_plan_state_path": str(tmp_path / "second.json")}
+    )
+    save_signed_in(moved, **{EMAIL: "second@example.com"})
+    _use_settings(monkeypatch, moved)
+    cli = _create_mock_cli(config)
+
+    asyncio.run(CredentialsMessage().execute(cli))
+
+    assert "second@example.com" in _output(cli)
+
+
+def test_a_damaged_browser_file_does_not_block_plan_sign_out(config, monkeypatch):
+    browser = Path(config.codex_state_path)
+    browser.write_bytes(b"\xff\xfe not utf-8")
+    path = save_signed_in(config)
+    revoke = MagicMock(return_value=True)
+    monkeypatch.setattr("kerkov.providers.codex.plan_auth._revoke", revoke)
+    cli = _create_mock_cli(config)
+    cli.input_manager.choose.return_value = "remove"
+
+    asyncio.run(CredentialsMessage().execute(cli))
+    assert "configured (ChatGPT plan sign-in" in _output(cli)
+    asyncio.run(LogoutMessage("codex plan").execute(cli))
+
+    revoke.assert_called_once()
+    assert REFRESH_TOKEN not in load_plan_state(path)
+    assert browser.read_bytes() == b"\xff\xfe not utf-8"
+
+
+def test_plan_sign_out_names_the_revocation_and_can_be_cancelled(config, monkeypatch):
+    path = save_signed_in(config)
+    before = path.read_bytes()
+    revoke = MagicMock()
+    monkeypatch.setattr("kerkov.providers.codex.plan_auth._revoke", revoke)
+    cli = _create_mock_cli(config)
+    cli.input_manager.choose.return_value = "cancel"
+
+    asyncio.run(LogoutMessage("codex plan").execute(cli))
+
+    question, options = cli.input_manager.choose.await_args.args
+    assert "revoke it at OpenAI" in question
+    assert "revoke" in dict(options)["remove"]
+    assert path.read_bytes() == before
+    revoke.assert_not_called()
+
+
+def test_browser_sign_out_stays_local(config):
+    _save_browser_sign_in(config)
+    cli = _create_mock_cli(config)
+
+    asyncio.run(LogoutMessage("codex").execute(cli))
+
+    assert cli.input_manager.choose.await_args.args[0] == (
+        "Remove local Codex credential?"
+    )
 
 
 def test_logout_of_a_missing_plan_sign_in_says_so(config):

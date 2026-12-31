@@ -374,7 +374,8 @@ through the same listener, lock and events. The two sign-ins keep separate state
 files and token managers, and a session never gives one's manager to the other.
 A completed login selects its sign-in as `codex_sign_in`, for this session and in
 the user settings; `provider.configure` with `sign_in` selects one that is already
-signed in. A plan provider reports its API URL as `endpoint` and sets
+signed in. Saving Codex as the default is refused while new sessions would start
+with the other sign-in. A plan provider reports its API URL as `endpoint` and sets
 `chatgpt_plan`, so the picker can tell the two apart.
 
 Callback binding defaults to loopback. An explicit `0.0.0.0` bind supports the

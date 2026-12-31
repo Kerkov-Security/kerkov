@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 
 import httpx
 import pytest
 
-from kerkov.core.config_manager import load_user_setting
+from kerkov.core.config_manager import load_user_setting, save_user_setting
 from kerkov.providers.codex.auth import CodexTokenManager, persist_codex_state
 from kerkov.providers.codex.oauth import CodexLoginFlow
 from kerkov.providers.codex.plan_auth import (
@@ -153,6 +154,8 @@ async def test_returning_to_a_saved_sign_in_keeps_the_token_managers_apart(
     row = _codex(settings["payload"]["providers"])
     assert row["sign_in"] == "plan"
     assert row["signed_in"] == ["browser", "plan"]
+    assert row["label"] == row["sign_in_labels"]["plan"] == "Codex (ChatGPT plan)"
+    assert row["sign_in_labels"]["browser"] == "Codex"
 
     await request(session, "configure", provider="codex", sign_in="browser")
     again = session.providers._build_candidate("codex")
@@ -182,6 +185,126 @@ async def test_a_browser_manager_never_reaches_the_plan_endpoint(login_session, 
         (str(request.url), request.headers["authorization"])
         for request in openai.requests
     } == {("https://api.openai.com/v1/models", "Bearer access-1")}
+
+
+def _save_browser_sign_in(session) -> None:
+    persist_codex_state(
+        Path(session.config.codex_state_path),
+        {"CODEX_ACCESS_TOKEN": "browser-access", "CODEX_ACCOUNT_ID": "account"},
+    )
+
+
+TOKENS = {"plan": "Bearer access-1", "browser": "Bearer browser-access"}
+HOSTS = {"plan": "api.openai.com", "browser": "chatgpt.com"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before, after", [("plan", "browser"), ("browser", "plan")])
+async def test_a_model_lookup_keeps_one_sign_in_during_a_switch(
+    login_session, openai, monkeypatch, before, after
+):
+    session = login_session
+    _save_browser_sign_in(session)
+    save_signed_in(session.config)
+    await request(session, "configure", provider="codex", sign_in=before)
+    providers = session.providers
+    providers._build_candidate("codex")  # keeps a manager for the first sign-in
+    pick = providers._session_manager
+    picked, resume = threading.Event(), threading.Event()
+
+    def pause_once(*args):
+        manager = pick(*args)
+        if not picked.is_set():
+            picked.set()
+            assert resume.wait(5)
+        return manager
+
+    monkeypatch.setattr(providers, "_session_manager", pause_once)
+    session.bus.drain_nowait()
+    lookup = asyncio.create_task(
+        session.handle_provider_message(
+            {"type": "provider.models", "request_id": "models-1", "provider": "codex"}
+        )
+    )
+    try:
+        assert await asyncio.to_thread(picked.wait, 5)
+        switched = await request(session, "configure", provider="codex", sign_in=after)
+        assert switched["type"] == "provider.configured"
+    finally:
+        resume.set()
+        await asyncio.wait_for(lookup, 5)
+    assert [event["type"] for event in session.bus.drain_nowait()] == [
+        "provider.models"
+    ]
+    providers._load_models("codex")
+
+    assert [
+        (sent.url.host, sent.headers["authorization"]) for sent in openai.requests
+    ] == [(HOSTS[before], TOKENS[before]), (HOSTS[after], TOKENS[after])]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["environment", "another tab"])
+async def test_a_default_is_not_saved_for_the_other_sign_in(
+    login_session, openai, monkeypatch, source
+):
+    session = login_session
+    save_signed_in(session.config)
+    save_user_setting("LLM_PROVIDER", "gemini")
+    if source == "environment":
+        monkeypatch.setenv("CODEX_SIGN_IN", "browser")
+    chosen = await request(session, "configure", provider="codex", sign_in="plan")
+    assert chosen["type"] == "provider.configured"
+    if source == "another tab":
+        save_user_setting("CODEX_SIGN_IN", "browser")
+    monkeypatch.setattr(ChatGPTPlanProvider, "validate_model", lambda self: True)
+
+    event = await request(session, "default", provider="codex", model="gpt-6.1-sol")
+
+    assert event["type"] == "provider.selection_error"
+    assert "New sessions use Codex's browser sign-in" in event["payload"]["detail"]
+    assert load_user_setting("LLM_PROVIDER") == "gemini"
+
+    monkeypatch.delenv("CODEX_SIGN_IN", raising=False)
+    save_user_setting("CODEX_SIGN_IN", "plan")
+    event = await request(session, "default", provider="codex", model="gpt-6.1-sol")
+    assert event["type"] == "provider.default_saved"
+
+
+@pytest.mark.asyncio
+async def test_a_sign_in_saved_in_another_tab_can_be_chosen_and_used(
+    login_session, openai, monkeypatch
+):
+    session = login_session
+    save_signed_in(session.config)
+    await request(session, "configure", provider="codex", sign_in="plan")
+    session.provider_manager.set_provider(ChatGPTPlanProvider(session.config))
+    _save_browser_sign_in(session)
+
+    event = await request(session, "configure", provider="codex", sign_in="browser")
+    assert event["type"] == "provider.configured"
+    catalog = await request(session, "catalog")
+    assert _codex(catalog["payload"]["providers"])["configured"] is True
+    listed = await request(session, "models", provider="codex")
+    assert listed["type"] == "provider.models"
+    monkeypatch.setattr(CodexProvider, "validate_model", lambda self: True)
+    switched = await request(session, "switch", provider="codex", model="gpt-6.1-sol")
+    assert switched["type"] == "provider.changed"
+    assert type(session.provider) is CodexProvider
+
+
+@pytest.mark.asyncio
+async def test_a_damaged_browser_file_leaves_the_plan_usable(login_session, openai):
+    session = login_session
+    Path(session.config.codex_state_path).write_bytes(b"\xff\xfe not utf-8")
+    save_signed_in(session.config)
+
+    settings = await request(session, "settings")
+    assert _codex(settings["payload"]["providers"])["signed_in"] == ["plan"]
+    event = await request(session, "configure", provider="codex", sign_in="plan")
+    assert event["type"] == "provider.configured"
+    catalog = await request(session, "catalog")
+    assert _codex(catalog["payload"]["providers"])["configured"] is True
 
 
 @pytest.mark.asyncio

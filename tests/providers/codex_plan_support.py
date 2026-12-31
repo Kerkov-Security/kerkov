@@ -116,7 +116,7 @@ class FakeOpenAI:
             return httpx.Response(200, json=self.discovery)
         if url == plan_auth.PLAN_TOKEN_URL:
             return self._reply(self.token_replies.pop(0), request)
-        if request.url.path == "/v1/models" and request.url.host == "api.openai.com":
+        if request.url.path in {"/v1/models", "/backend-api/codex/models"}:
             return httpx.Response(
                 200, json={"models": [{"slug": "gpt-6.1-sol", "visibility": "list"}]}
             )
