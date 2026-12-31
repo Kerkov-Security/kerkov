@@ -17,6 +17,7 @@ from kerkov.core.compliance.review import (
     export_report,
     plan_fixes,
     review_control,
+    scap_verification_summary,
 )
 from kerkov.core.compliance.workflows import WorkflowRequest, new_record
 
@@ -386,6 +387,87 @@ def test_new_failures_exclude_unselected_rules_and_previous_failures(tmp_path):
     changes = browse_controls(tmp_path, record, ControlQuery(outcome="new_failure"))
     assert changes["new_failures"] == 1
     assert changes["controls"][0]["control_id"] == "xccdf_example_rule_manual"
+
+
+def _create_mock_verification(tmp_path, selected, before, after):
+    from kerkov.core.compliance.openscap import assessment_controls, parse_report
+
+    record = _create_mock_openscap_record(tmp_path)
+    record["request"]["action"] = "apply"
+    record["plan"]["scap_fixes"] = {"selected": selected}
+    original = record["before"]
+    for phase, rules in (("before", before), ("after", after)):
+        path = Path(original["report_artifact"]).with_name(f"{phase}.xml")
+        rows = "".join(
+            f'<rule-result idref="{rule}"><result>{outcome}</result></rule-result>'
+            for rule, outcome in rules.items()
+        )
+        raw = (
+            '<TestResult xmlns="http://checklists.nist.gov/xccdf/1.2" '
+            'id="run" end-time="2026-10-25T10:01:00Z">'
+            f'<profile idref="{original["profile_name"]}"/>{rows}</TestResult>'
+        ).encode()
+        path.write_bytes(raw)
+        summary, _ = assessment_controls(parse_report(raw))
+        record[phase] = {
+            **original,
+            **summary,
+            "controls": summary["controls"][:200],
+            "report_artifact": str(path),
+            "report_sha256": hashlib.sha256(raw).hexdigest(),
+        }
+    return record
+
+
+def test_scap_verification_explains_equal_failure_counts_beyond_row_200(tmp_path):
+    package = (
+        "xccdf_org.ssgproject.content_rule_package_systemd-journal-remote_installed"
+    )
+    socket = "xccdf_org.ssgproject.content_rule_socket_systemd-journal-remote_disabled"
+    other = {f"other-{i}": "error" for i in range(205)}
+    record = _create_mock_verification(
+        tmp_path,
+        [package],
+        {**other, package: "fail", socket: "notapplicable"},
+        {**other, package: "pass", socket: "fail"},
+    )
+    assert (
+        record["before"]["counts"]["failed"] == record["after"]["counts"]["failed"] == 1
+    )
+    assert record["before"]["controls"] == record["after"]["controls"]
+    evidence = ReviewEvidence()
+    assert scap_verification_summary(tmp_path, record, evidence) == [
+        "Selected checks · 1 passed, 0 still failed, 0 unconfirmed.",
+        "package_systemd-journal-remote_installed · fail → pass",
+        "New failures · 1",
+        "socket_systemd-journal-remote_disabled · notapplicable → fail",
+    ]
+    Path(record["after"]["report_artifact"]).write_bytes(b"edited")
+    with pytest.raises(ValueError, match="SHA-256"):
+        scap_verification_summary(tmp_path, record, evidence)
+
+
+def test_scap_verification_limits_examples_and_only_credits_actual_passes(tmp_path):
+    selected = ["absent", "failed", "skipped", "fixed", "unknown"]
+    record = _create_mock_verification(
+        tmp_path,
+        selected,
+        {**dict.fromkeys(selected, "fail"), "outside": "notselected"},
+        {
+            "failed": "fail",
+            "skipped": "notapplicable",
+            "fixed": "fixed",
+            "unknown": "unknown",
+            "outside": "fail",
+        },
+    )
+    summary = scap_verification_summary(tmp_path, record, ReviewEvidence())
+    assert summary[0] == "Selected checks · 0 passed, 1 still failed, 4 unconfirmed."
+    assert "absent · fail → unassessed" in summary
+    assert summary[-2:] == ["Plus 2 more in the full results.", "New failures · 0"]
+    record["after"]["profile_name"] = "other"
+    with pytest.raises(ValueError, match="same host and profile"):
+        scap_verification_summary(tmp_path, record, ReviewEvidence())
 
 
 def test_waiver_details_survive_review_and_both_exports(tmp_path):

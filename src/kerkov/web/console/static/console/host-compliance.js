@@ -1478,6 +1478,7 @@ class HostCompliance {
         ? `Follow-up assessment found ${counts.passed} passed, ${counts.failed} failed, and ${counts.error} ${counts.error === 1 ? "error" : "errors"}.`
         : "Follow-up verification is unavailable. Reassess the host before retrying."));
       if (counts) {
+        for (const line of record.scap_verification || []) card.summary.append(this.node("p", "", line));
         const before = record.before?.counts?.failed;
         if (Number.isInteger(before) && Number.isInteger(counts.failed)) {
           card.summary.append(this.node("p", "", `Failed checks · ${before} before, ${counts.failed} after.`));
@@ -2245,6 +2246,9 @@ class HostCompliance {
     this.result(titles[record.status] || record.status, `${this.sshEndpoint(record.request.scan)} · ${this.profileLabel(record)}`, record);
     this.el("compliance-result").dataset.status = record.status;
     this.text("compliance-run-detail", record.detail);
+    for (const line of record.scap_verification || []) {
+      this.el("compliance-run-detail").append(document.createElement("br"), line);
+    }
     this.text("compliance-run-time", new Date(record.updated_at).toLocaleString());
     const stages = record.request.action === "assess" ? ["readiness", "assessment"] : record.request.action === "preview" ? ["readiness", "assessment", "preview"] : ["readiness", "assessment", "remediation", "verification"];
     this.el("compliance-stages").replaceChildren(...stages.map(stage => {

@@ -5,6 +5,7 @@ import hashlib
 import json
 import shlex
 import sys
+import threading
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -581,6 +582,8 @@ async def test_scap_saved_preview_binds_selected_tasks_and_verifies_after_apply(
         assert (await apply.approve(ansible, apply.remediation)).approved
         apply.result("ansible", ToolResult(success=True, output=""))
         assert (await apply.approve(scanner, params)).approved
+        verification = source_evidence.with_name("verified.xml")
+        verification.write_bytes(evidence.replace(b"<result>fail", b"<result>pass"))
         apply.result(
             "compliance_scan",
             ToolResult(
@@ -588,6 +591,10 @@ async def test_scap_saved_preview_binds_selected_tasks_and_verifies_after_apply(
                 output=json.dumps(
                     {
                         **assessment,
+                        "report_artifact": str(verification),
+                        "report_sha256": hashlib.sha256(
+                            verification.read_bytes()
+                        ).hexdigest(),
                         "counts": {**assessment["counts"], "passed": 1, "failed": 0},
                         "xccdf_counts": {"pass": 1},
                     }
@@ -597,6 +604,11 @@ async def test_scap_saved_preview_binds_selected_tasks_and_verifies_after_apply(
         )
         await apply.finish(EventInterrupt())
         assert apply.record["status"] == "verified"
+        saved = apply.store.load(apply.record["id"])
+        assert (
+            "accounts_users_own_home_directories · fail → pass"
+            in saved["scap_verification"]
+        )
 
         tampered = build_run(session, apply_request, "tampered")
         await tampered.prepare()
@@ -757,9 +769,81 @@ async def test_catalog_scap_uses_only_approved_tools_in_web_session(
             assert approvals[2:] == ["ansible", "compliance_scan"]
             apply.assert_awaited_once()
             assert result["after"]["counts"]["passed"] == 1
+            # This fixture reports a pass but retains the original failing artifact.
+            assert "comparison unavailable" in result["scap_verification"][0]
     finally:
         await session.aclose()
         provider.complete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_stop_skips_scap_apply_evidence_comparison(tmp_path, monkeypatch):
+    session = _create_mock_session(tmp_path)
+    preset = "cis-server-l1-rhel9-ssg-0.1.82"
+    with _create_mock_scap_plan(tmp_path, session, monkeypatch, preset) as plan:
+        request, assessment, rule, _ = plan
+        request.update(
+            action="apply",
+            scap_fixes_of="a" * 32,
+            preview_id="b" * 32,
+            scap_rule_ids=[rule],
+        )
+        run = build_run(session, request, "stopping")
+        run.remediation_attempted = True
+        run.record.update(before=assessment, after=assessment)
+        interrupt = EventInterrupt()
+        interrupt.interrupt_requested.set()
+        with patch(
+            "kerkov.core.workflows.compliance.scap_verification_summary"
+        ) as compare:
+            await run.finish(interrupt)
+            compare.assert_not_called()
+        assert run.record["status"] == "interrupted"
+        assert "scap_verification" not in run.record
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_scap_comparison_persists_interrupted_apply(
+    tmp_path, monkeypatch
+):
+    session = _create_mock_session(tmp_path)
+    preset = "cis-server-l1-rhel9-ssg-0.1.82"
+    with _create_mock_scap_plan(tmp_path, session, monkeypatch, preset) as plan:
+        request, assessment, rule, _ = plan
+        request.update(
+            action="apply",
+            scap_fixes_of="a" * 32,
+            preview_id="b" * 32,
+            scap_rule_ids=[rule],
+        )
+        run = build_run(session, request, "disconnecting")
+        run.remediation_attempted = True
+        run.record.update(before=assessment, after=assessment)
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        release = threading.Event()
+
+        def compare(*args):
+            loop.call_soon_threadsafe(started.set)
+            release.wait(timeout=5)
+            return ["Late summary"]
+
+        with patch(
+            "kerkov.core.workflows.compliance.scap_verification_summary", compare
+        ):
+            task = asyncio.create_task(run.finish(EventInterrupt()))
+            try:
+                await asyncio.wait_for(started.wait(), timeout=5)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            finally:
+                release.set()
+        saved = run.store.load(run.record["id"])
+        assert saved["status"] == "interrupted"
+        assert saved["stage"] == "finished"
+        assert saved["remediation_attempted"]
+        assert "scap_verification" not in saved
 
 
 @pytest.mark.asyncio

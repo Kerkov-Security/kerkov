@@ -88,6 +88,18 @@ def test_record_strings_are_never_parsed_as_markup():
     assert "[red]Root[/red] login" in text
 
 
+def test_run_view_shows_selected_and_new_failures_even_if_totals_are_equal():
+    lines = [
+        "Selected checks · 1 passed, 0 still failed, 0 unconfirmed.",
+        "package_installed · fail → pass",
+        "New failures · 1",
+        "socket_disabled · notapplicable → fail",
+    ]
+    record = _create_mock_projection(scap_verification=lines)
+    text = _render(run_view(record))
+    assert all(line in text for line in lines)
+
+
 def test_run_without_evidence_says_so():
     record = _create_mock_projection(before=None, after=None, remediation=None)
     text = _render(run_view(record))

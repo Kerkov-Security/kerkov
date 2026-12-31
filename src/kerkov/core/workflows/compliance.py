@@ -42,7 +42,7 @@ from kerkov.core.compliance.community_fixes import (
 )
 from kerkov.core.compliance.custom_profiles import CustomProfileStore
 from kerkov.core.compliance.openscap import datastream_bytes
-from kerkov.core.compliance.review import ReviewEvidence
+from kerkov.core.compliance.review import ReviewEvidence, scap_verification_summary
 from kerkov.core.compliance.role_collections import (
     prepare_role_collections,
     verify_role_collections,
@@ -1419,11 +1419,40 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             )
         )
         task = asyncio.current_task()
+        cancelled: asyncio.CancelledError | None = None
+
+        def stopping() -> bool:
+            return (
+                cancelled is not None
+                or interrupt.interrupt_requested.is_set()
+                or self.context.closed()
+                or bool(task and task.cancelling())
+            )
+
         if (
-            interrupt.interrupt_requested.is_set()
-            or self.context.closed()
-            or (task and task.cancelling())
+            self.request.scap_fixes_of
+            and self.request.action == "apply"
+            and self.remediation_attempted
+            and before
+            and after
+            and not stopping()
         ):
+            try:
+                summary = await asyncio.to_thread(
+                    scap_verification_summary, self.workspace, record, self._evidence
+                )
+            except asyncio.CancelledError as exc:
+                # Persist the interrupted Apply before propagating a disconnect.
+                cancelled = exc
+            except (OSError, ValueError):
+                if not stopping():
+                    record["scap_verification"] = [
+                        "Rule comparison unavailable. Check the saved assessment evidence."
+                    ]
+            else:
+                if not stopping():
+                    record["scap_verification"] = summary
+        if stopping():
             status, detail = (
                 "interrupted",
                 "Run interrupted. Changes may have occurred; reassess before retrying remediation.",
@@ -1530,6 +1559,8 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     "The compliance result could not be saved to conversation history. "
                     "Check the run record before relying on it after resume."
                 )
+        if cancelled is not None:
+            raise cancelled
 
 
 def merge_history(
