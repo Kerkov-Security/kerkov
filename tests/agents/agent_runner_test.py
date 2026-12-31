@@ -532,6 +532,21 @@ class StuckPathsTest(unittest.TestCase):
         self.assertEqual(report.status, "stuck")
         self.assertEqual(provider.complete.await_count, 2)
 
+    def test_a_truncated_report_tells_the_parent_why_the_agent_stopped(self) -> None:
+        response = _report_response("unfinished findings")
+        response.output_limit_reached = True
+        provider = _provider([response])
+        runner = AgentRunner(
+            profile=_profile(), instruction="answer", provider=provider, tools=[]
+        )
+
+        report = _run(runner.run())
+
+        self.assertEqual(report.status, "stuck")
+        self.assertIn("output token limit", report.findings)
+        self.assertNotIn("unfinished findings", report.findings)
+        provider.complete.assert_awaited_once()
+
     def test_output_limited_text_without_a_report_is_recorded_as_partial(self):
         answer = "The first two months are January and"
         provider = _provider(

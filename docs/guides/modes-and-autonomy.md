@@ -45,10 +45,11 @@ Kerkov stops running agents before switching. Their reports arrive with your
 next message. If an agent cannot stop or the switch cannot be saved, you stay
 in the old role. Agents that already stopped stay stopped.
 
-A successful switch clears session approval rules and ends the CTF objective
-when you leave Red. Resuming restores the new role. If Kerkov warns that it
-could not save the note about the switch, the resumed conversation will lack
-that note.
+A successful switch clears session-only approval rules. Workspace rules
+stay in effect, and new approvals you save still go to the same workspace.
+Leaving Red ends the CTF objective. Resuming restores the new role. If Kerkov
+warns that it could not save the note about the switch, the resumed
+conversation will lack that note.
 
 The pre-release mode names (`recon`, `audit`, `offensive`, `ctf`) are no longer
 accepted: `--mode` and `/mode` take only `red`, `purple`, and `blue`, and a saved

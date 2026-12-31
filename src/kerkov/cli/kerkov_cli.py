@@ -999,7 +999,7 @@ Type `/help` for commands · `/q` to exit
             self.console.print(f"[bold red]{escape(failure)}[/bold red]")
             return None
         new = self.mode_manager.switch_mode(mode_type)
-        self.tool_approval_helper.clear_session_rules()
+        self.tool_approval_helper.clear_session_rules(keep_workspace=True)
         self._sync_mode_prompt()
         if ended:
             self.console.print(f"[dim]{ended} objective stopped.[/dim]")

@@ -330,6 +330,45 @@ async def test_approval_strategy_propagates_task_cancellation(tmp_path: Path) ->
 
 
 @pytest.mark.asyncio
+async def test_mode_switch_keeps_workspace_approvals_but_clears_session_grants(
+    tmp_path: Path,
+) -> None:
+    session = WebKerkovSession(WebEventBus(), config=_config(tmp_path))
+    session.provider_manager.set_provider(_FakeProvider([]))
+    strategy = session.approval_strategy
+    tool = _EchoTool()
+    temporary = {"text": "temporary"}
+    blocked = {"text": "blocked"}
+    saved = {"text": "saved"}
+    try:
+        with patch.object(
+            session.approvals, "request", return_value={"decision": "approve_save"}
+        ):
+            await strategy.approve(tool, temporary)
+            assert strategy.permits_unprompted(tool, temporary)
+            workspace = session.engagement_workspace()
+            assert workspace is not None
+            strategy.set_workspace(
+                workspace,
+                rules=[ApprovalRule(action="deny", tool="echo", params=blocked)],
+            )
+            await session.handle_user_message("/mode blue")
+            assert strategy.denied_by_rule(tool.name, blocked)
+            assert session._agent_deny_rules.denies(tool, blocked)
+            assert not strategy.permits_unprompted(tool, temporary)
+
+            await strategy.approve(tool, saved)
+            rules = ApprovalRulesEngine.from_file(workspace / "approvals.yaml")
+            assert rules.evaluate_call(tool, saved) == "allow"
+
+        await session.handle_user_message("/clear")
+        assert not strategy.denied_by_rule(tool.name, blocked)
+        assert not strategy.permits_unprompted(tool, saved)
+    finally:
+        session.close()
+
+
+@pytest.mark.asyncio
 async def test_approve_save_survives_workspace_persistence_failure(
     tmp_path: Path,
 ) -> None:

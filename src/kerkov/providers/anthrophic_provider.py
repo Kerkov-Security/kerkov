@@ -6,7 +6,7 @@ import anthropic
 
 from kerkov.models.basic_models import LLMResponse, Message, TokenUsage, ToolCall
 from kerkov.models.reasoning_effort import ReasoningEffort
-from kerkov.providers import BaseLLMProvider
+from kerkov.providers.base_provider import BaseLLMProvider, IncompleteStreamError
 from kerkov.providers.replay import replay_tool_calls
 
 if TYPE_CHECKING:
@@ -120,6 +120,11 @@ class AnthropicProvider(BaseLLMProvider):
                 if not self._adjust_to_rejection(e, request):
                     raise
 
+        # get_final_message() returns the accumulated snapshot even on early EOF.
+        if not message.stop_reason:
+            raise IncompleteStreamError(
+                "Anthropic stream ended before the response completed"
+            )
         content = ""
         tool_calls = []
         for block in message.content:
@@ -147,7 +152,7 @@ class AnthropicProvider(BaseLLMProvider):
             usage=usage,
             tool_calls=tool_calls if tool_calls else None,
             raw_response=message,
-            output_limit_reached=getattr(message, "stop_reason", None) == "max_tokens",
+            output_limit_reached=message.stop_reason == "max_tokens",
         )
 
     def _adjust_to_rejection(

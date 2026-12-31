@@ -568,7 +568,8 @@ class AgentSupervisor:
         """
         if self._workspace_manager is None or self._engagement_store is None:
             return None
-        engagement_id = self._engagement_store.engagement_id
+        # Resume activates the workspace by the header ID, even for a renamed file.
+        engagement_id = self._engagement_store.recorded_id
         if engagement_id is None:
             return None
         try:

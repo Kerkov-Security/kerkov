@@ -176,6 +176,50 @@ def test_local_path_resumes_the_same_usage_without_editing_the_transcript(
         assert totals["outcomes"] == {"completed": 1}
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_agents_of_a_path_resumed_conversation_stay_in_its_tree(
+    tmp_path: Path, legacy: bool
+) -> None:
+    root = _store(tmp_path)
+    eid = root.engagement_id
+    local_path = str(tmp_path / eid)
+    assert root.load_engagement(local_path) is not None
+    agent = _store(tmp_path, root.engagement_id)
+    child = _store(tmp_path, agent.engagement_id)
+    transcript = tmp_path / f"{agent.engagement_id}.jsonl"
+    header = json.loads(transcript.read_bytes())
+    if legacy:
+        header["parent_engagement_id"] = local_path
+        transcript.write_text(json.dumps(header) + "\n", encoding="utf-8")
+    else:
+        assert header["parent_engagement_id"] == eid
+    before = transcript.read_bytes()
+    renamed_agent = tmp_path / "renamed agent.jsonl"
+    renamed_agent.write_bytes(before)
+    _call(agent, _usage(100))
+    _call(child, _usage(20))
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    (backup / f"{eid}.jsonl").write_bytes((tmp_path / f"{eid}.jsonl").read_bytes())
+    unrelated = _store(tmp_path, str(backup / eid))
+    _call(unrelated, _usage(500))
+
+    for name in (eid, local_path):
+        assert summarize_engagement(tmp_path, name)["totals"]["total_tokens"] == 120
+    parents = {row.id: row.parent_engagement_id for row in root.list_engagements(None)}
+    assert parents[agent.engagement_id] == eid
+    assert parents[unrelated.engagement_id] == str(backup / eid)
+    assert transcript.read_bytes() == before
+    assert root.delete_engagement(eid)
+    for run in (agent, child):
+        assert not (tmp_path / f"{run.engagement_id}.jsonl").exists()
+        assert not (tmp_path / "usage" / f"{run.engagement_id}.jsonl").exists()
+    remaining = summarize_engagement(tmp_path, unrelated.engagement_id)
+    assert remaining["totals"]["total_tokens"] == 500
+    assert (backup / f"{eid}.jsonl").exists()
+    assert renamed_agent.read_bytes() == before
+
+
 def test_renamed_copy_does_not_inherit_or_change_the_original_usage(
     tmp_path: Path,
 ) -> None:

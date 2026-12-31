@@ -79,6 +79,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         self._active_message_id: Optional[str] = None
         self._message_interrupt: Optional[EventInterrupt] = None
         self._workflow_running = False
+        self._disconnecting = False
         # After Stop, finished agents wait for the operator's next message.
         self._reports_paused = False
         self._provider_tasks: set[asyncio.Task[None]] = set()
@@ -115,6 +116,8 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             await read_compliance_details(self.session, pending, self._review_evidence)
 
     async def disconnect(self, close_code: int) -> None:
+        # Agents and task callbacks can finish while the first cleanup awaits.
+        self._disconnecting = True
         if self.session is not None:
             # Before the first await, during which a running turn could read what
             # is queued, or end and start the next turn on it.
@@ -203,6 +206,11 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             return
 
         event_type = content.get("type")
+        if not isinstance(event_type, str):
+            self.bus.emit(
+                "error", {"detail": "Unsupported event type. Expected a string."}
+            )
+            return
 
         if event_type in LAB_CATALOG_REQUESTS:
             self._lab_catalogs = self.session.lab_controls.catalogs
@@ -254,7 +262,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                 )
             return
 
-        if isinstance(event_type, str) and event_type in ENGAGEMENT_REQUESTS:
+        if event_type in ENGAGEMENT_REQUESTS:
             if len(self._engagement_tasks) >= 4 or self._engagement_mutation_pending():
                 self.bus.emit(
                     "engagement.error",
@@ -284,7 +292,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                 task.add_done_callback(self._start_next_turn)
             return
 
-        if isinstance(event_type, str) and event_type in AGENT_REQUESTS:
+        if event_type in AGENT_REQUESTS:
             if self._engagement_mutation_pending():
                 self.session.agents.reject(content, "Wait for the engagement to open.")
                 return
@@ -302,7 +310,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             await self.session.handle_provider_message(content)
             return
 
-        if isinstance(event_type, str) and event_type in PROVIDER_REQUESTS:
+        if event_type in PROVIDER_REQUESTS:
             if len(self._provider_tasks) >= MAX_PROVIDER_REQUESTS or (
                 event_type in PROVIDER_MUTATIONS
                 and (
@@ -713,7 +721,8 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         too, so the two never start one each.
         """
         if (
-            self.bus is None
+            self._disconnecting
+            or self.bus is None
             or self.session is None
             or self._turn_running()
             or self._engagement_mutation_pending()

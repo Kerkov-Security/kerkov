@@ -167,7 +167,8 @@ class SharedAgentWorkspaceTest(unittest.TestCase):
     def test_a_traversing_engagement_id_is_still_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = SimpleNamespace(
-                engagement_id="../escape",
+                engagement_id="local-copy",
+                recorded_id="../escape",
                 parent_engagement_id_of=lambda _: None,
             )
             supervisor = AgentSupervisor(

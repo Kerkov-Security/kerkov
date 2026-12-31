@@ -254,7 +254,9 @@ mid-turn as `user.message.delivered`. See
 `ConsoleConsumer._start_next_turn` is the only place that starts a turn the
 browser did not ask for. It takes a queued message before it claims agent
 reports, and a turn on a message delivers the reports too, so the two cannot
-start a turn each. A queued turn waits for the session lock instead of being
+start a turn each. As soon as the socket disconnects, the consumer discards
+the queue and stops starting turns, including for agents that finish during
+cleanup. A queued turn waits for the session lock instead of being
 refused, because its message has already left the queue. Stop and failed turns
 hold the queue. `_retire_engagement()` drops every entry unless the caller names
 the ones to drop: a direct `/clear` names those queued before it, and a queued

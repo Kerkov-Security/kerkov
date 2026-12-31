@@ -1459,7 +1459,7 @@ class WebKerkovSession:
             self.engagement_store, self.mode_manager.get_mode(mode_type)
         )
         new_mode = self.mode_manager.switch_mode(mode_type)
-        self.approval_strategy.clear_session_rules()
+        self.approval_strategy.clear_session_rules(keep_workspace=True)
         sync_mode_prompt(
             self.conversation_history,
             new_mode,

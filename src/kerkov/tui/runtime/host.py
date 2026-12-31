@@ -490,7 +490,7 @@ class TuiHost(KerkovCLI):
 
     def engagement_workspace_path(self) -> Optional[Path]:
         """The live conversation's run workspace; None before its first turn."""
-        engagement_id = self.engagement_store.engagement_id
+        engagement_id = self.engagement_store.recorded_id
         if engagement_id is None or not self.conversation_history:
             return None
         cached = self._workspace_path
