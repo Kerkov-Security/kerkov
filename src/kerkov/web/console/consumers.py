@@ -7,6 +7,7 @@ import contextlib
 import json
 import secrets
 import uuid
+from collections.abc import Iterator
 from typing import Any, Optional
 
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
@@ -23,7 +24,7 @@ from kerkov.web.runtime.compliance import (
     read_evidence,
 )
 from kerkov.web.runtime.engagements import ENGAGEMENT_REQUESTS
-from kerkov.web.runtime.events import WebEventBus
+from kerkov.web.runtime.events import WebEventBus, build_event
 from kerkov.web.runtime.htb import handle_htb_message
 from kerkov.web.runtime.lab_catalogs import LAB_CATALOG_REQUESTS, LabCatalogs
 from kerkov.web.runtime.lab_controls import LAB_REQUESTS
@@ -46,6 +47,9 @@ MAX_MESSAGE_ID_CHARS = 128
 MAX_PROVIDER_REQUESTS = 4
 MAX_AGENT_REQUESTS = 8
 MAX_QUEUED_MESSAGES = 20
+MAX_EVENT_BYTES = 1024 * 1024
+# Leave room for the envelope and worst-case JSON escaping of the ASCII slice.
+EVENT_CHUNK_CHARS = 480 * 1024
 PROVIDER_MUTATIONS = {
     "provider.switch",
     "provider.configure",
@@ -66,6 +70,25 @@ APPROVAL_DECISIONS = {
     "approve_save_broad",
     "deny",
 }
+
+
+def _event_frames(event: dict[str, Any]) -> Iterator[str]:
+    """Keep each outgoing message within Daphne's default 1 MiB limit."""
+    encoded = json.dumps(event, ensure_ascii=True)
+    if len(encoded) <= MAX_EVENT_BYTES:
+        yield encoded
+        return
+    event_id = uuid.uuid4().hex
+    count = (len(encoded) + EVENT_CHUNK_CHARS - 1) // EVENT_CHUNK_CHARS
+    for index in range(count):
+        start = index * EVENT_CHUNK_CHARS
+        payload = {
+            "id": event_id,
+            "index": index,
+            "count": count,
+            "data": encoded[start : start + EVENT_CHUNK_CHARS],
+        }
+        yield json.dumps(build_event("transport.chunk", payload))
 
 
 class ConsoleConsumer(AsyncJsonWebsocketConsumer):
@@ -921,4 +944,5 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         if bus is None:
             return
         while True:
-            await self.send_json(await bus.next_event())
+            for frame in _event_frames(await bus.next_event()):
+                await self.send(text_data=frame)
