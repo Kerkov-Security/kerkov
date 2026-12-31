@@ -165,7 +165,7 @@ class RawModePTYTest(unittest.TestCase):
     def test_turn_started_and_ended_under_an_approval_leaves_the_tty_alone(self):
         asyncio.run(self._hold_under_open_prompt(finish_turn_first=True))
 
-    async def _workflow_approval(self, answer: bytes):
+    async def _workflow_approval(self, answer: bytes, *, reason: bytes = b""):
         manager = self.manager
         helper = ToolApprovalCliHelper(manager)
 
@@ -182,7 +182,15 @@ class RawModePTYTest(unittest.TestCase):
             await self._wait_for_prompt()
             self.assertFalse(manager.is_watching_for_interrupt)
             self._assert_prompt_mode()
+            app = manager._transient_session.app
+            choice = app.future
             os.write(self.master, answer)
+            if reason:
+                async with asyncio.timeout(5):
+                    while not app.is_running or app.future is choice:
+                        await asyncio.sleep(0.01)
+                self.assertFalse(manager.is_watching_for_interrupt)
+                os.write(self.master, reason)
             return await asyncio.wait_for(prompt, timeout=5.0)
         finally:
             prompt.cancel()
@@ -204,4 +212,15 @@ class RawModePTYTest(unittest.TestCase):
     def test_workflow_approval_still_handles_ctrl_c(self):
         with self.assertRaises(InterruptedByUser):
             asyncio.run(self._workflow_approval(b"\x03"))
+        self.assertTrue(self.manager.interrupt_requested.is_set())
+
+    def test_escape_skips_the_reason_without_reversing_the_denial(self):
+        result = asyncio.run(self._workflow_approval(b"2\r", reason=b"draft\x1b"))
+        self.assertFalse(result.approved)
+        self.assertIsNone(result.user_message)
+        self.assertFalse(self.manager.interrupt_requested.is_set())
+
+    def test_ctrl_c_still_interrupts_the_optional_reason(self):
+        with self.assertRaises(InterruptedByUser):
+            asyncio.run(self._workflow_approval(b"2\r", reason=b"\x03"))
         self.assertTrue(self.manager.interrupt_requested.is_set())

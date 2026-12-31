@@ -240,8 +240,9 @@ class ToolApprovalCliHelper:
             try:
                 user_msg = (
                     await self.input_manager.get_line(
-                        "<style fg='gray'>Reason (optional, press Enter to skip):</style> ",
+                        "<style fg='gray'>Reason (optional, Esc to skip):</style> ",
                         transient=True,
+                        skip_on_escape=True,
                     )
                 ).strip()
             except EOFError:

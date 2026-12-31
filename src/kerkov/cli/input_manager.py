@@ -188,12 +188,18 @@ class InputManager(InterruptHandle):
             yield
 
     async def get_line(
-        self, prompt: str = "", *, transient: bool = False, wakeable: bool = False
+        self,
+        prompt: str = "",
+        *,
+        transient: bool = False,
+        wakeable: bool = False,
+        skip_on_escape: bool = False,
     ) -> str:
         """Read a line; transient input is erased and excluded from history.
 
         `wakeable` marks this as the main chat prompt — the only prompt a
         finished agent report is allowed to end with `WAKE_SENTINEL`.
+        `skip_on_escape` discards an optional answer without stopping the turn.
         """
         session = self._transient_session if transient else self._session
         while True:
@@ -205,6 +211,11 @@ class InputManager(InterruptHandle):
                 pending, self._pending_prompt_text = self._pending_prompt_text, ""
                 self._apply_status_strip(session)
             self._wakeable_prompt_active = wakeable and not transient
+            bindings = session.key_bindings
+            if skip_on_escape:
+                session.key_bindings = merge_key_bindings(
+                    [bindings or self._key_bindings, self._skip_bindings()]
+                )
             try:
                 with self._prompting():
                     result: str = await session.prompt_async(
@@ -212,6 +223,8 @@ class InputManager(InterruptHandle):
                         default=pending,
                     )
             finally:
+                if skip_on_escape:
+                    session.key_bindings = bindings
                 self._wakeable_prompt_active = False
             if result != TAKEOVER_SENTINEL:
                 break
@@ -667,6 +680,16 @@ class InputManager(InterruptHandle):
         finally:
             if manage_termios and old_settings is not None:
                 termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+
+    @staticmethod
+    def _skip_bindings() -> KeyBindings:
+        kb = KeyBindings()
+
+        @kb.add("escape")
+        def _(event) -> None:
+            event.app.exit(result="")
+
+        return kb
 
     def _interrupt_bindings(self) -> KeyBindings:
         kb = KeyBindings()
