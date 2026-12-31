@@ -12,7 +12,8 @@
 .compliance-host-picker label, .compliance-access-choice { font-size: 12px; }
 .compliance-host-picker select, .compliance-access-choice select { width: clamp(160px, 30vw, 320px); }
 .compliance-host-picker button { flex-shrink: 0; }
-.compliance-view :is(select, input, summary, #compliance-setup-label).inventory-primary {
+.compliance-view :is(select, input, summary, #compliance-setup-label).inventory-primary,
+.compliance-chat-workflow fieldset.compliance-fix-picker.inventory-primary {
   background-color: var(--panel);
   color: var(--text);
   outline: 2px solid var(--accent);
