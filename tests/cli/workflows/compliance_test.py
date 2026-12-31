@@ -2,6 +2,8 @@
 
 import asyncio
 import signal
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -24,6 +26,7 @@ from kerkov.cli.workflows.compliance import (
     reassess_request,
     start_run,
 )
+from kerkov.core.cancellable_task import EventInterrupt
 from kerkov.core.compliance.baselines import builtin_baselines
 from kerkov.core.compliance.profile_sources import profile_catalog
 from kerkov.core.compliance.scap_catalog import scap_catalog
@@ -33,6 +36,7 @@ from kerkov.core.session.mode_manager import ModeManager
 from kerkov.core.session.modes import ModeType
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW
 from kerkov.tools.base_tool import ToolResult
+from tests.core.workflows import compliance_run_test as runs
 from tests.core.workflows.recording import RecordingSink
 
 
@@ -530,6 +534,40 @@ def test_scap_preview_only_offers_apply_after_individual_selection(tmp_path, pre
     text = _handle(cancel, f"preview {auto['id']}", tmp_path)
     assert "cancelled" in text
     assert len(WorkflowStore(tmp_path).list()) == 3
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Compliance controller requires POSIX"
+)
+def test_prerequisite_apply_leads_to_a_fresh_full_preview(tmp_path):
+    async def scenario():
+        original, applied = await runs._apply_with_python_preview(
+            tmp_path, missing=True
+        )
+        cli = _create_mock_cli()
+        run_id = applied.record["id"]
+        with (
+            patch.object(compliance, "get_current_workspace", return_value=tmp_path),
+            patch.object(compliance, "start_run", new_callable=AsyncMock) as start,
+        ):
+            await handle(cli, COMPLIANCE_WORKFLOW, ["show", run_id])
+            assert f"/workflow compliance preview {run_id}" in cli.console.export_text()
+            await handle(cli, COMPLIANCE_WORKFLOW, ["preview", run_id])
+            request = start.await_args.args[2]
+        assert request == original.request
+        preview = compliance.ComplianceRun(applied.context, request)
+        await runs._prepare(preview)
+        assert preview.remediation["check"] is True
+        assert Path(preview.remediation["playbook"]).name == "remediation.yml"
+        await runs._assess(preview)
+        tool = SimpleNamespace(name="ansible")
+        assert (await preview.approve(tool, preview.remediation)).approved
+        preview.result("ansible", ToolResult(success=True, output="{}"))
+        await preview.finish(EventInterrupt())
+        assert preview.record["status"] == "previewed"
+        assert not preview.record["remediation"]["prerequisites_only"]
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("kind", ["builtin", "custom", "community"])
