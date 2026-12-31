@@ -282,8 +282,9 @@ class ChatGPTPlanTokenManager(CodexTokenManager):
         allowed = PLAN_USE_SCOPE in self.scope.split()
         if not self.access_token and (allowed or not self.scope):
             raise PlanSignInRequired(
-                "The ChatGPT plan sign-in is missing or has ended. Select the "
-                "ChatGPT plan with /provider to sign in again."
+                "The ChatGPT plan sign-in is missing or has ended. Sign in again "
+                "with /provider codex plan, or with Manage providers in the web "
+                "console."
             )
         if not self.access_token or not allowed:
             raise PlanSignInRequired(

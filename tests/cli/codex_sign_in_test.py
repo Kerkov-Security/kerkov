@@ -202,6 +202,34 @@ def test_the_picker_marks_the_active_sign_in(config):
     assert _pick(cli, "codex") == "codex browser"
 
 
+def test_picking_an_active_plan_that_ended_signs_in_again(config):
+    """The error asks for a new sign-in, so the picker must not only show details."""
+    path = save_signed_in(config)
+    cli = _create_mock_cli(config, provider=ChatGPTPlanProvider(config))
+    cli.provder_manager.build_provider.return_value = _candidate()
+    save_declined_grant(path, {})
+    cli.input_manager.choose.return_value = "codex plan"
+
+    asyncio.run(ProviderInfoMessage().execute(cli))
+
+    cli.prompt_for_plan_login.assert_awaited_once_with()
+    cli.prompt_for_codex_login.assert_not_awaited()
+
+
+def test_picking_an_active_browser_sign_in_that_ended_signs_in_again(config):
+    path = _save_browser_sign_in(config)
+    provider = CodexProvider("m", "https://chatgpt.com", "t", "a", config=config)
+    cli = _create_mock_cli(config, provider=provider)
+    cli.provder_manager.build_provider.return_value = _candidate()
+    path.unlink()
+    cli.input_manager.choose.return_value = "codex"
+
+    asyncio.run(ProviderInfoMessage().execute(cli))
+
+    cli.prompt_for_codex_login.assert_awaited_once_with()
+    cli.prompt_for_plan_login.assert_not_awaited()
+
+
 def test_provider_accepts_a_sign_in():
     message = InputParser.parse_for_message_type("/provider codex plan")
     assert message.new_provider_name == "codex plan"

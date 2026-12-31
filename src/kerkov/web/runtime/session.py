@@ -92,6 +92,7 @@ from kerkov.providers.base_provider import (
     ProviderAPIError,
     describe_provider_failure,
 )
+from kerkov.providers.codex.auth import CodexSignInError
 from kerkov.providers.daybreak_command import run_daybreak_command
 from kerkov.providers.effort_command import run_effort_command
 from kerkov.tools import tool_groups as groups
@@ -461,6 +462,7 @@ class WebKerkovSession:
             except InterruptedByUser:
                 self._report_stop(self.bus, interrupt)
             except (
+                CodexSignInError,
                 ContextOverflowError,
                 IncompleteStreamError,
                 ProviderAPIError,
@@ -737,6 +739,7 @@ class WebKerkovSession:
             except InterruptedByUser:
                 self._report_stop(event_bus, active_interrupt)
             except (
+                CodexSignInError,
                 ContextOverflowError,
                 IncompleteStreamError,
                 ProviderAPIError,

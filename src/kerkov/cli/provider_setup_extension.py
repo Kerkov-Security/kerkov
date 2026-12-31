@@ -108,6 +108,15 @@ def _uses_sign_in(
     return provider.token_manager.state_path == flow.configured_state_path(config)
 
 
+def _sign_in_ended(provider: Optional[BaseLLMProvider]) -> bool:
+    """Whether a Codex provider is active but its saved sign-in is gone."""
+    return (
+        isinstance(provider, CodexProvider)
+        and provider.token_manager is not None
+        and provider.token_manager.signed_out()
+    )
+
+
 class ProviderSetupExtension(ABC):
     """Add provider selection and credential onboarding to a CLI host."""
 
@@ -637,8 +646,9 @@ class ProviderSetupExtension(ABC):
     ) -> Optional[str]:
         """Choose a provider, highlighting the active one when present.
 
-        Codex has a row per sign-in. The active one is returned as `codex`; the
-        others name their sign-in where both could apply.
+        Codex has a row per sign-in. The active one is returned as `codex`, unless
+        it has ended and needs a new login; the others name their sign-in where
+        both could apply.
         """
 
         provider = self.provder_manager.provider
@@ -702,8 +712,8 @@ class ProviderSetupExtension(ABC):
         if selected in {None, SETUP_LATER_PROVIDER}:
             return None
         if selected == CODEX_PLAN_CHOICE and plan_active:
-            return current_provider
-        if selected == "codex" and plan_active:
+            return selected if _sign_in_ended(provider) else current_provider
+        if selected == "codex" and (plan_active or _sign_in_ended(provider)):
             return f"codex {CodexSignIn.BROWSER.value}"
         if selected == "codex" and current_provider != "codex":
             # Another session can have saved the plan while the picker was open.

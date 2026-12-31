@@ -21,6 +21,7 @@ from kerkov.providers.codex.plan_auth import (
     CLIENT_ID,
     PLAN_API_URL,
     SCOPE,
+    TOKEN_EXPIRES_AT,
     ChatGPTPlanTokenManager,
     load_plan_state,
     plan_is_signed_in,
@@ -449,3 +450,20 @@ async def test_the_default_names_the_sign_in_a_restart_uses(
     monkeypatch.delenv("CODEX_SIGN_IN")
     panel = await request(session, "settings")
     assert panel["payload"]["default"]["label"] == "Codex (ChatGPT plan)"
+
+
+@pytest.mark.asyncio
+async def test_a_turn_says_when_the_plan_sign_in_has_ended(login_session, openai):
+    session = login_session
+    save_signed_in(session.config, **{TOKEN_EXPIRES_AT: "1"})
+    openai.token_replies = [httpx.Response(400, json={"error": "invalid_grant"})]
+    session.provider_manager.set_provider(ChatGPTPlanProvider(session.config))
+    session.bus.drain_nowait()
+
+    await session.handle_user_message("hello")
+
+    events = session.bus.drain_nowait()
+    assert "error" not in [event["type"] for event in events]
+    [failure] = [event for event in events if event["type"] == "provider.error"]
+    assert "sign-in is missing or has ended" in failure["payload"]["detail"]
+    assert "Manage providers" in failure["payload"]["detail"]
