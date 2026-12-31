@@ -94,6 +94,24 @@ def _prerequisites_only(result: dict[str, Any]) -> bool:
     )
 
 
+def _successful_check(record: dict[str, Any]) -> bool:
+    result = record.get("remediation")
+    plan = record["plan"]
+    files = plan.get("files")
+    if (
+        not isinstance(result, dict)
+        or result.get("success") is not True
+        or result.get("check") is not True
+        or not isinstance(files, dict)
+        or not files.get("playbook")
+    ):
+        return False
+    # Preserve simple previews with the digest recorded only in the plan.
+    if "playbook_sha256" not in result:
+        return "prerequisites" not in plan and "community_fix" not in plan
+    return result["playbook_sha256"] == files["playbook"]
+
+
 def controller_blockers(config: ConfigManager) -> list[str]:
     """Controller conditions that stop every compliance run before it starts."""
     blockers = []
@@ -261,6 +279,30 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         if self._writer is not None:
             await asyncio.shield(self._writer)
 
+    def _load_preview(self) -> dict[str, Any]:
+        if not self.request.preview_id:
+            raise ValueError(
+                "Preview changes and review the saved plan before applying"
+            )
+        preview = self.store.load(self.request.preview_id)
+        reviewed = WorkflowRequest.model_validate(preview["request"])
+        if (
+            preview.get("status") != "previewed"
+            or reviewed.action != "preview"
+            or reviewed.signature() != preview.get("signature")
+            or preview.get("signature") != self.request.signature()
+            or not isinstance(preview.get("plan"), dict)
+        ):
+            raise ValueError(
+                "The preview does not match these settings or files. Preview again before applying"
+            )
+        # OpenSCAP previews select fixes from saved evidence without a check run.
+        if not self.request.scap_fixes_of and not _successful_check(preview):
+            raise ValueError(
+                "A successful check-mode preview is required before applying changes"
+            )
+        return preview
+
     async def prepare(self, interrupt: InterruptHandle | None = None) -> None:
         blockers = controller_blockers(self.context.config)
         if blockers:
@@ -334,6 +376,9 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 self._check_scap_evidence(saved or {})
             if self.request.assessment_of or self.saved_evidence_preview:
                 self.record["before"] = saved
+        preview = None
+        if self.request.action == "apply":
+            preview = await asyncio.to_thread(self._load_preview)
         scap_source = None
         if self.scap_preset and previous is None:
             if not ansible_binary():
@@ -365,21 +410,6 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 if interrupt is not None
                 else await prepare_fixes
             )
-        preview = None
-        if self.request.action == "apply":
-            if not self.request.preview_id:
-                raise ValueError(
-                    "Preview changes and review the saved plan before applying"
-                )
-            preview = await asyncio.to_thread(self.store.load, self.request.preview_id)
-            if (
-                preview.get("status") != "previewed"
-                or preview.get("signature") != self.request.signature()
-                or not isinstance(preview.get("plan"), dict)
-            ):
-                raise ValueError(
-                    "The preview does not match these settings or files. Preview again before applying"
-                )
         await asyncio.to_thread(
             self._prepare_files, rows, previous, scap_source, scap_playbook, preview
         )
@@ -458,7 +488,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             )
         if preview and any(
             preview.get("plan", {}).get(key) != self.record["plan"].get(key)
-            for key in ("fingerprint", "image", "community_collections")
+            for key in ("fingerprint", "files", "image", "community_collections")
         ):
             raise ValueError(
                 "The preview does not match these settings or files. Preview again before applying"
@@ -818,11 +848,6 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             if (
                 not isinstance(reviewed, dict)
                 or not isinstance(result, dict)
-                or preview["request"].get("action") != "preview"
-                or WorkflowRequest.model_validate(preview["request"]).signature()
-                != preview["signature"]
-                or result.get("success") is not True
-                or result.get("check") is not True
                 or result.get("playbook_sha256") != preview["plan"]["files"]["playbook"]
                 or reviewed.get("playbook_sha256")
                 != preview["plan"]["files"].get(
@@ -1481,13 +1506,20 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 "No verified assessment was received. Review workflow details.",
             )
         elif self.request.action == "preview" and record["remediation"]:
-            status, detail = (
-                "previewed",
-                "Preview completed. Review the plan and control outcomes before applying. Check mode may have made changes.",
-            )
-            if record["remediation"].get("prerequisites_only"):
+            if not _successful_check(record):
+                status, detail = (
+                    "incomplete",
+                    "Could not confirm check mode for the reviewed playbook. Review the logs and preview again.",
+                )
+            elif record["remediation"].get("prerequisites_only"):
+                status = "previewed"
                 name = record["plan"]["prerequisites"]["name"]
                 detail = f"Missing {name}. Apply installs prerequisites only. Preview again to review the fixes."
+            else:
+                status, detail = (
+                    "previewed",
+                    "Preview completed. Review the plan and control outcomes before applying. Check mode may have made changes.",
+                )
         elif self.request.action == "apply" and record["remediation"] and not after:
             status, detail = (
                 "incomplete",

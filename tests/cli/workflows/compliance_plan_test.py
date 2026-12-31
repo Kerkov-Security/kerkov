@@ -204,6 +204,13 @@ def test_ctrl_o_during_a_catalog_scan_hands_escape_back_to_the_watcher(
     cli.tools[0].run = AsyncMock(side_effect=scan)
     master, slave = os.openpty()
     with os.fdopen(master, "wb"), os.fdopen(slave, "r") as stdin:
+        if sys.platform == "darwin":
+            import termios
+
+            # macOS consumes Ctrl+O as VDISCARD before the watcher can read it.
+            attributes = termios.tcgetattr(slave)
+            attributes[6][termios.VDISCARD] = os.fpathconf(slave, "PC_VDISABLE")
+            termios.tcsetattr(slave, termios.TCSANOW, attributes)
         monkeypatch.setattr(sys, "stdin", stdin)
         cli.input_manager = InputManager(MagicMock())
         # The simulated operator can type before the watcher thread starts.

@@ -20,6 +20,8 @@ from kerkov.core.private_files import prepare_private_parent
 from kerkov.tools.ansible_tool import AnsibleParams
 from kerkov.tools.compliance_scan_tool import ComplianceScanParams
 
+MAX_RECORD_BYTES = 2 * 1024 * 1024
+
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -93,6 +95,8 @@ class WorkflowStore:
                 temporary = Path(f.name)
                 json.dump(record, f, ensure_ascii=True)
                 f.flush()
+                if os.fstat(f.fileno()).st_size > MAX_RECORD_BYTES:
+                    raise ValueError("Compliance record exceeds processing limit")
                 os.fsync(f.fileno())
             temporary.replace(destination)
         finally:
@@ -101,8 +105,8 @@ class WorkflowStore:
 
     def load(self, run_id: str) -> dict[str, Any]:
         with self.path(run_id).open("rb") as f:
-            raw = f.read(2 * 1024 * 1024 + 1)
-        if len(raw) > 2 * 1024 * 1024:
+            raw = f.read(MAX_RECORD_BYTES + 1)
+        if len(raw) > MAX_RECORD_BYTES:
             raise ValueError("Compliance record exceeds processing limit")
         record = json.loads(raw)
         if not isinstance(record, dict) or record.get("id") != run_id:

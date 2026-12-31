@@ -207,6 +207,7 @@ def _comparable_apply(record: dict[str, Any]) -> bool:
         and before.get("profile_name") == after.get("profile_name")
         and bool(before.get("target"))
         and before["target"] == after.get("target")
+        and before.get("sudo") == after.get("sudo")
         and before.get("engine") == after.get("engine")
     )
 
@@ -229,11 +230,7 @@ def scap_verification_summary(
     workspace: Path, record: dict[str, Any], evidence: ReviewEvidence
 ) -> list[str]:
     """Compare complete reports before limiting the examples shown in the run."""
-    if (
-        not _comparable_apply(record)
-        or record["before"].get("engine") != "openscap"
-        or record["before"].get("sudo") != record["after"].get("sudo")
-    ):
+    if not _comparable_apply(record) or record["before"].get("engine") != "openscap":
         raise ValueError("Verification requires the same host and profile")
     reports = {}
     for phase in ("before", "after"):

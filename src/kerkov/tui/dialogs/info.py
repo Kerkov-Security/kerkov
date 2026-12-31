@@ -15,10 +15,19 @@ from kerkov.tui.dialogs.stack import Dialog
 class InfoDialog(Dialog[None]):
     """Captured command output (usage, MCP status, help); `esc` closes."""
 
+    VERTICAL_BREAKPOINTS = [(0, "-short"), (14, "-regular")]
+
     DEFAULT_CSS = """
     InfoDialog > .dialog-frame {
         width: 100;
         max-width: 95%;
+    }
+    InfoDialog.-short > .dialog-frame {
+        max-height: 100%;
+        padding: 0 1;
+    }
+    InfoDialog.-short .dialog-title, InfoDialog.-short .dialog-hint {
+        margin: 0;
     }
     """
 

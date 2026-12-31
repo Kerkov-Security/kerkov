@@ -36,11 +36,18 @@ def assertion_status(result: Any) -> str:
     return status
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate Cinc/InSpec JSON key")
+    return obj
+
+
 def decode_report(raw: bytes) -> Any:
     if len(raw) > MAX_REPORT_BYTES:
         raise ValueError("Cinc report exceeds the 64 MiB processing limit")
     try:
-        return json.loads(raw)
+        return json.loads(raw, object_pairs_hook=_unique_object)
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise ValueError("Invalid Cinc/InSpec JSON report") from exc
 
