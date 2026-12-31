@@ -83,6 +83,7 @@ from kerkov.core.session.verbosity_prompts import (
 )
 from kerkov.core.update_check import start_update_check
 from kerkov.core.workflows.compliance import ComplianceRun
+from kerkov.core.workflows.compliance_plan import is_community_plan, run_community_plan
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_notice
 from kerkov.models.basic_models import Message, ToolCall
 from kerkov.providers.base_provider import (
@@ -113,9 +114,7 @@ from kerkov.web.runtime.compliance import (
     DockerRecheck,
     build_run,
     compliance_readiness,
-    is_community_plan,
     recommend_for_host,
-    run_community_plan,
 )
 from kerkov.web.runtime.elicitation import WebElicitor
 from kerkov.web.runtime.engagements import WebEngagements
@@ -723,7 +722,9 @@ class WebKerkovSession:
                         return
                     if is_community_plan(run):
                         preparing_workflow = False
-                        await run_community_plan(self, run, active_interrupt)
+                        await run_community_plan(
+                            run, self.engine, self.tools, active_interrupt
+                        )
                         return
                     message = run.plan_message()
                     overlay = [COMPLIANCE_WORKFLOW.overlay]

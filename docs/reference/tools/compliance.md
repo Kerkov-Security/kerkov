@@ -111,6 +111,11 @@ workflow command.
 /workflow compliance show 3f9c2a    # stages, readiness, controls, evidence paths
 ```
 
+The terminal and web console run OpenSCAP catalog plans, verified community
+Cinc scans and pinned community roles without a model call. The usual tool
+approvals still apply to each scan, change and verification. You can stop a
+run while it waits for approval or during tool execution.
+
 The CLI and TUI highlight the next command in **bold**. A failed assessment
 offers a restart when the saved profile is available. If checks need attention,
 review the evidence before using `/workflow compliance reassess <run-id>` to

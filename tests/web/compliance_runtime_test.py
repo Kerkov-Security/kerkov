@@ -25,12 +25,12 @@ from kerkov.core.docker_command import CommandResult
 from kerkov.core.knowledge_base.models import LedgerEntry
 from kerkov.core.session.modes import ModeType
 from kerkov.core.workflows.compliance import ComplianceRun
+from kerkov.core.workflows.compliance_plan import is_community_plan
 from kerkov.providers.base_provider import ContextOverflowError
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.compliance_scan_tool import ComplianceScanParams, ComplianceScanTool
 from kerkov.web.runtime.compliance import (
     build_run,
-    is_community_plan,
     list_runs,
     read_evidence,
     recommend_for_host,

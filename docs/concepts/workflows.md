@@ -12,6 +12,7 @@ the tool surface and the browser panel.
 | `core/workflows/registry.py` | `WORKFLOW_DEFINITIONS`: each workflow's name, recommended modes, actions and static objective overlay |
 | `core/workflows/context.py` | `WorkflowContext`, the front end's live state as getters; `WorkflowObserver` for progress |
 | `core/workflows/compliance.py` | `ComplianceRun`: readiness, plan gating, result folding and the persisted run record |
+| `core/workflows/compliance_plan.py` | Executes fixed catalog and verified community plans using the engine's tool approvals |
 | `core/workflows/output.py` | `WorkflowOutput`, a forwarding `OutputSink` that also hands each tool result to the run |
 | `core/compliance/workflows.py` | `WorkflowRequest`, `WorkflowStore` and the before/after control comparison |
 | `web/runtime/compliance.py` | Builds the context from a browser session and publishes `compliance.*` events |
@@ -72,7 +73,7 @@ engagement, like any the model loads itself.
 | Outcome | Host, profile, action, status, known failure cause and any fresh control counts | A `context_only` message when the run finishes |
 
 You can ask “Why did that fail?” in the main conversation even if readiness
-stopped before the first model call or the console ran a pinned community
+stopped before the first model call or Kerkov ran a pinned community
 plan directly. The outcome comes from the run record and costs no extra
 provider call. It stays in the engagement history across resume and grants
 no approvals. Known causes distinguish a controller readiness failure from
@@ -129,10 +130,15 @@ The web console builds a context from the browser session, emits
 `compliance.event`. Its behavior and events are unchanged by the move into core;
 see [web architecture](web-architecture.md).
 
+The CLI, TUI and web console run catalog OpenSCAP scans and fixes, verified
+community Cinc scans and pinned community roles directly. Each step uses
+`ConversationEngine.execute_tool_call()` with the run as its approval strategy
+and the front end's interrupt handle. OpenSCAP previews use saved evidence
+without calling tools. Other plans still run through the model.
+
 The CLI binds the context to its current engagement, ledger and interactive
-approval, narrates stage changes through its output sink, and runs the plan
-through `KerkovCLI.run_workflow_turn()`, which ends the turn on interrupt so
-`finish()` can record a stopped run as interrupted. `apply` re-issues a
+approval and narrates stage changes through its output sink. An interrupt
+ends the run so `finish()` can record it as interrupted. `apply` re-issues a
 completed preview's stored request with its `preview_id`, so its signature
 matches without re-entering settings. Workflow runs are refused under
 `--message`, whose non-interactive auto-approval would bypass the operator.
