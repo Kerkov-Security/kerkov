@@ -89,7 +89,7 @@
 .provider-settings-actions { margin-top: 20px; }
 .provider-settings-default { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--soft-line); overflow-wrap: anywhere; }
 .codex-sign-in { margin-top: 20px; padding: 16px; border: 1px solid var(--soft-line); border-radius: 12px; }
-.codex-sign-in + :not(.codex-sign-in) { margin-top: 14px; }
+.codex-sign-in ~ :not(.codex-sign-in) { margin-top: 14px; }
 .codex-sign-in h3 { margin: 0; color: var(--text); font-size: 14px; font-weight: 600; }
 .codex-sign-in p { margin: 6px 0 12px; }
 .codex-sign-in .codex-sign-in-state { color: var(--text); font-weight: 500; }
