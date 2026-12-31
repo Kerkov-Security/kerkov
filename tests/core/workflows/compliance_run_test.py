@@ -947,9 +947,7 @@ async def test_python_bootstrap_requires_explicit_matching_preview(tmp_path, ena
         await _prepare(apply)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("missing", [True, False])
-async def test_matching_preview_limits_apply_to_reviewed_steps(tmp_path, missing):
+async def _apply_with_python_preview(tmp_path, missing):
     front = _create_mock_front_end(tmp_path)
     preview = ComplianceRun(
         front.context, _create_mock_request(tmp_path, bootstrap_python=True)
@@ -992,6 +990,13 @@ async def test_matching_preview_limits_apply_to_reviewed_steps(tmp_path, missing
     )
     await _assess(apply, "passed")
     await apply.finish(EventInterrupt())
+    return preview, apply
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing", [True, False])
+async def test_matching_preview_limits_apply_to_reviewed_steps(tmp_path, missing):
+    _, apply = await _apply_with_python_preview(tmp_path, missing)
     assert apply.record["status"] == ("attention" if missing else "verified")
     if missing:
         assert "Preview the fixes again" in apply.record["detail"]

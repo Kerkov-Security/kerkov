@@ -59,6 +59,25 @@ log** open bounded local artifact previews. Full evidence paths remain in the
 plan details. After is unassessed until a follow-up scan has produced evidence;
 a successful playbook alone never verifies the baseline.
 
+## Create a test machine in chat
+
+If your Linux or WSL controller already has QEMU, KVM and a verified
+cloud image with a matching cloud-init seed, you can use a request like this in chat.
+
+> Create a disposable compliance VM using the verified image and seed in
+> my lab directory. Use a new disk overlay in this engagement, restricted
+> networking and an unused loopback SSH port. Verify the public SSH host
+> key against the new guest's serial console before connecting. Record the
+> asset, port, username, private key path and trusted known_hosts path for
+> Compliance. Show me how to stop only this guest. Stop before scanning.
+
+Supply your lab paths and SSH username. Keep the private key contents out
+of chat. Review the proposed commands and approve only what you intend.
+Keep privilege checks in the approved assessment. Once the endpoint is
+recorded, open **Compliance** or type `/assess` in the same engagement.
+Confirm the forwarded port and choose a benchmark matching the guest.
+Chat-created guests are separate from managed Proving Ground labs.
+
 ## Terminal workflow
 
 In the CLI or TUI, record the host with `/asset add ip <address>` and enter
@@ -70,6 +89,14 @@ can also type **run compliance** or **restart compliance** on its own
 to open the same guided flow. Questions and requests with additional
 conditions stay in chat.
 
+The **Baseline** picker includes the pinned OpenSCAP catalog and prepared
+Cinc catalog projects, such as the RHEL 9 STIG profile. Choose the entry for
+your host's distribution and release. OpenSCAP entries supply the datastream,
+digest and profile ID. They require Ansible on the controller and Python and
+OpenSCAP on the target. For a [prepared Cinc project](#catalog-and-url-downloads),
+check the commit shown in the picker. Kerkov verifies the cached files
+before using them.
+
 A restart creates a new assessment using the saved profile and connection
 settings. It checks the asset and files again, keeps normal approvals and
 never applies fixes. If setup stopped before it saved a profile, use
@@ -78,6 +105,7 @@ workflow command.
 
 ```text
 /workflow compliance preview        # pick asset, baseline and SSH settings
+/workflow compliance preview 91aa2e # choose fixes from a saved OpenSCAP run
 /workflow compliance apply 3f9c2a   # apply exactly that preview
 /workflow compliance runs           # saved runs, shared with the web console
 /workflow compliance show 3f9c2a    # stages, readiness, controls, evidence paths
@@ -90,9 +118,30 @@ check the host again without applying fixes. A completed preview with a
 remediation plan offers `apply` for that specific run. Review the plan and
 evidence before running it.
 
-`assess` and `preview` prompt for the asset, a built-in baseline or an existing
-profile project, and SSH settings prefilled from SSH access recorded in the
-ledger; custom remediation also asks for the saved Ansible profile, playbook and
+For an OpenSCAP catalog assessment with failed checks and root or
+noninteractive sudo access, choose fixes as follows.
+
+1. Run `/workflow compliance preview <assessment-id>`. Kerkov uses the saved
+   evidence to list eligible checks and explain which need manual review.
+   No host tasks run during these previews.
+2. The picker starts with no checks selected. Type part of a title or rule ID
+   to filter the list. Use ↑/↓ and Enter to add or remove a check. The filter
+   clears after each choice and your selections stay marked. Choose
+   **Preview selected fixes** to save them, or press Esc to cancel.
+   Use the same command with the initial preview ID to reopen the picker.
+3. Review the SSH endpoint, selected checks, tasks and pinned modules. Run
+   `/workflow compliance apply <selected-preview-id>` only if you want those
+   changes. The initial list cannot be applied. Kerkov checks the host again
+   before applying and verifies the result afterward under the usual approvals.
+
+If an apply installed only prerequisites, use
+`/workflow compliance preview <apply-id>` to preview the full fixes with
+the original settings. This starts a new preview under the usual approvals.
+Ansible check mode can make changes. Review the new plan before applying it.
+
+`assess` and `preview` without a run ID prompt for the asset, a baseline or
+an existing profile project, and SSH settings prefilled from SSH access recorded
+in the ledger. Custom remediation also asks for the saved Ansible profile, playbook and
 host alias. `apply` and `reassess` take a run ID (or a unique prefix of 6+
 characters) and reuse that run's saved settings, so nothing is re-entered and an
 apply's preview signature matches. The plan gating, approvals, readiness checks
