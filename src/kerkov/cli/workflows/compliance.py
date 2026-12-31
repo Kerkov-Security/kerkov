@@ -448,12 +448,15 @@ async def start_run(
         # watcher here, Ctrl-C during readiness would exit the whole CLI.
         await run_interruptible(run.prepare(), cli.input_manager)
         if is_community_plan(run):
-            # End the terminal turn even when Stop interrupts a pending tool row.
-            run.output.start_turn()
-            try:
-                await run_community_plan(run, cli.engine, cli.tools, cli.input_manager)
-            finally:
-                run.output.end_turn()
+            async with cli.terminal_turn():
+                # End the terminal turn even when Stop interrupts a pending tool row.
+                run.output.start_turn()
+                try:
+                    await run_community_plan(
+                        run, cli.engine, cli.tools, cli.input_manager
+                    )
+                finally:
+                    run.output.end_turn()
         elif not run.saved_evidence_preview:
             await cli.run_workflow_turn(
                 run.plan_message(),

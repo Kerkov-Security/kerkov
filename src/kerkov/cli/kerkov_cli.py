@@ -9,10 +9,11 @@ import re
 import shlex
 import sys
 import traceback
+from contextlib import asynccontextmanager
 from functools import cached_property
 from html import escape as escape_html
 from pathlib import Path
-from typing import List, Optional, Sequence
+from typing import AsyncIterator, List, Optional, Sequence
 
 from prompt_toolkit.formatted_text import AnyFormattedText
 from rich.console import Console
@@ -1288,24 +1289,21 @@ Type `/help` for commands · `/q` to exit
             message_queue=self.message_queue,
         )
 
-        self._start_switcher_watch()
-        self.input_manager.hold_raw_mode()
         last_response: Optional[LLMResponse] = None
-        # A run without an operator cannot answer an MCP server's question.
-        with answered_by(None if self._non_interactive else self._mcp_elicitor):
-            try:
-                last_response = await self.engine.run_loop(session)
-                if context_only and session.outcome == "stuck":
-                    # The engine holds only the queue it was given: none here.
-                    self._hold_queued_messages()
-            except Exception as e:
-                self._report_turn_error(e)
-            finally:
-                await self._stop_switcher_watch()
-                self.input_manager.release_raw_mode()
-                self._compaction_warning_shown = session.compaction_warning_shown
-                if self._non_interactive and session.outcome != "completed":
-                    self._record_one_shot_failure(session.failure_reason)
+        async with self.terminal_turn():
+            # A run without an operator cannot answer an MCP server's question.
+            with answered_by(None if self._non_interactive else self._mcp_elicitor):
+                try:
+                    last_response = await self.engine.run_loop(session)
+                    if context_only and session.outcome == "stuck":
+                        # The engine holds only the queue it was given: none here.
+                        self._hold_queued_messages()
+                except Exception as e:
+                    self._report_turn_error(e)
+                finally:
+                    self._compaction_warning_shown = session.compaction_warning_shown
+                    if self._non_interactive and session.outcome != "completed":
+                        self._record_one_shot_failure(session.failure_reason)
 
         self._announce_turn_end(last_response)
 
@@ -1346,6 +1344,19 @@ Type `/help` for commands · `/q` to exit
                 f"{n} agent{'' if n == 1 else 's'} still running — "
                 f"{self.AGENTS_VIEW_HINT}; they report back automatically."
             )
+
+    @asynccontextmanager
+    async def terminal_turn(self) -> AsyncIterator[None]:
+        """Keep the Ctrl-O picker and interrupt watcher coordinated through a turn."""
+        self._start_switcher_watch()
+        try:
+            self.input_manager.hold_raw_mode()
+            yield
+        finally:
+            try:
+                await self._stop_switcher_watch()
+            finally:
+                self.input_manager.release_raw_mode()
 
     def _start_switcher_watch(self) -> None:
         """Listen for a mid-turn Ctrl-O for as long as the turn runs."""

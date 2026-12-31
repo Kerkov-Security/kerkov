@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import signal
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
 from kerkov.cli.input_manager import InputManager
+from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.cli.workflows.compliance import start_run
 from kerkov.core.approval_types import ToolApprovalResult
 from kerkov.core.compliance.openscap_runtime import OpenScapSettings
@@ -37,7 +39,10 @@ pytestmark = pytest.mark.skipif(
 
 
 def _create_mock_catalog_run(tmp_path, monkeypatch):
-    cli = _create_mock_cli()
+    cli = KerkovCLI.__new__(KerkovCLI)
+    vars(cli).update(vars(_create_mock_cli()))
+    cli._switcher_task = cli._switcher_handoff = None
+    cli.input_manager = TuiInputManager()
     cli.config.compliance_projects_dir = str(tmp_path / "cache")
     cli.engine = ConversationEngine()
     cli.tools = [ComplianceScanTool(config=cli.config)]
@@ -168,3 +173,45 @@ def test_terminal_interrupt_cancels_the_pending_step(
         assert not store.busy and store.current_tool() is None
         (tool,) = [row for row in store.rows if isinstance(row, ToolRow)]
         assert tool.state is ToolState.INTERRUPTED
+
+
+def test_ctrl_o_during_a_catalog_scan_hands_escape_back_to_the_watcher(
+    tmp_path, monkeypatch
+):
+    cli, request = _create_mock_catalog_run(tmp_path, monkeypatch)
+    cli.output_sink = MagicMock()
+    cli.interactive_approval.return_value.approve = AsyncMock(
+        return_value=ToolApprovalResult(approved=True)
+    )
+    opened = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def picker(_message):
+        assert cli.input_manager.is_switcher_active
+        opened.set()
+
+    async def scan(*args):
+        try:
+            os.write(master, b"\x0f")
+            await opened.wait()
+            await cli.input_manager.wait_for_terminal()
+            os.write(master, b"\x1b")
+            await asyncio.Future()
+        finally:
+            cancelled.set()
+
+    cli._execute_user_message_safely = picker
+    cli.tools[0].run = AsyncMock(side_effect=scan)
+    master, slave = os.openpty()
+    with os.fdopen(master, "wb"), os.fdopen(slave, "r") as stdin:
+        monkeypatch.setattr(sys, "stdin", stdin)
+        cli.input_manager = InputManager(MagicMock())
+        # The simulated operator can type before the watcher thread starts.
+        monkeypatch.setattr(cli.input_manager, "_drain_stdin", lambda fd: None)
+        asyncio.run(
+            asyncio.wait_for(start_run(cli, COMPLIANCE_WORKFLOW, request), timeout=5)
+        )
+    assert opened.is_set() and cancelled.is_set()
+    assert WorkflowStore(tmp_path).list()[0]["status"] == "interrupted"
+    assert cli._switcher_task is None and cli._switcher_handoff is None
+    assert not cli.input_manager.is_watching_for_interrupt
