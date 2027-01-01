@@ -22,6 +22,7 @@ def dashboard(request: HttpRequest) -> HttpResponse:
     """Render the first web console screen."""
 
     modes = [RED_MODE, PURPLE_MODE, BLUE_MODE]
+    fixes = community_fix_catalog()
     response = render(
         request,
         "console/dashboard.html",
@@ -36,7 +37,10 @@ def dashboard(request: HttpRequest) -> HttpResponse:
                 {**item, "goal": profile_goal(item["id"])}
                 for item in [*profile_catalog(), *scap_catalog()]
             ],
-            "compliance_fixes": community_fix_catalog(),
+            "compliance_fixes": fixes,
+            "compliance_fix_families": list(
+                dict.fromkeys(fix["family"] for fix in fixes)
+            ),
             "reasoning_efforts": [
                 {"value": effort.value, "description": description}
                 for effort, description in REASONING_EFFORT_DESCRIPTIONS.items()

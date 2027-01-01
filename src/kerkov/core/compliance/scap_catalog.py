@@ -46,7 +46,7 @@ _PCI = ScapBenchmark("pci-dss", "pci", "PCI DSS", "PCI DSS v4.0.1")
 _CIS = ScapBenchmark("cis_server_l1", "cis", "CIS", "CIS Level 1 Server")
 _DEB_CIS = ScapBenchmark("cis_level1_server", "cis", "CIS", "CIS Level 1 Server")
 _STIG = ScapBenchmark("stig", "stig", "DISA STIG", "DISA STIG")
-_DERIVED_STIG = ScapBenchmark("stig", "stig", "STIG", "STIG-aligned")
+_DERIVED_STIG = ScapBenchmark("stig", "stig", "STIG-aligned", "STIG-aligned")
 
 _Distribution = Literal["rhel", "ubuntu", "debian", "almalinux", "rocky"]
 _DISTRIBUTIONS: dict[_Distribution, str] = {

@@ -355,7 +355,8 @@
                   <div class="compliance-fix-filters">
                     <label>Search fixes<input id="compliance-fix-search" type="search" maxlength="120" placeholder="Benchmark, platform, or publisher"></label>
                     <label>Benchmark family<select id="compliance-fix-family">
-                      <option value="all">All families</option><option>Hardening</option><option>CIS</option><option>DISA STIG</option><option>PCI DSS</option>
+                      <option value="all">All families</option>
+                      {% for family in compliance_fix_families %}<option>{{ family }}</option>{% endfor %}
                     </select></label>
                     <label>Show<select id="compliance-fix-filter">
                       <option value="all">All sources</option><option value="imported">Available locally</option>
