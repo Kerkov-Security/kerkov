@@ -7,7 +7,7 @@ import hashlib
 import os
 import tempfile
 import zipfile
-from contextlib import ExitStack
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -15,7 +15,6 @@ from typing import Any, Literal
 import aiofiles
 import httpx
 
-from kerkov.core.compliance.profile_sources import cache_generation_lock
 from kerkov.core.compliance.reports import MAX_REPORT_BYTES
 from kerkov.core.compliance.scap_packages import (
     MAX_PACKAGE_BYTES,
@@ -23,7 +22,7 @@ from kerkov.core.compliance.scap_packages import (
     ScapPackage,
     extract_scap_package,
 )
-from kerkov.core.private_files import prepare_private_parent
+from kerkov.core.private_files import FileLease, is_lease_busy, prepare_private_parent
 
 _RELEASE = "0.1.82"
 _RELEASE_NAME = f"scap-security-guide-{_RELEASE}"
@@ -359,16 +358,20 @@ async def _prepare_release_file(
     if os.name != "nt" and directory.stat().st_uid != os.geteuid():
         raise ValueError("SCAP cache directory must be owned by you")
     destination = directory / filename
-    with ExitStack() as lock:
-        while True:
-            try:
-                lock.enter_context(
-                    cache_generation_lock(directory, exclusive=True, blocking=False)
-                )
-            except BlockingIOError:
-                await asyncio.sleep(0.25)
-            else:
-                break
+    lock_path = directory / "generations.lock"
+    while True:
+        if lock_path.is_symlink():
+            raise ValueError("SCAP cache lock must not be a symlink")
+        try:
+            lease = FileLease(lock_path)
+            break
+        except OSError as exc:
+            # Windows uses EACCES for both lock contention and denied file opens.
+            # Only an open error carries the filename.
+            if exc.filename is not None or not is_lease_busy(exc):
+                raise
+            await asyncio.sleep(0.25)
+    with closing(lease):
         if await asyncio.to_thread(_cached_match, destination, sha256):
             return destination
         with tempfile.TemporaryDirectory(prefix=".stage-", dir=directory) as name:
