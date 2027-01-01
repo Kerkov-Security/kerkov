@@ -883,7 +883,7 @@ and datastream digest.
 |---|---|---|
 | CIS Level 1 Server | RHEL, AlmaLinux and Rocky Linux 9 and 10 | `cis_server_l1` |
 | CIS Level 1 Server | Ubuntu 24.04 LTS and Debian 12, 13 | `cis_level1_server` |
-| DISA STIG | RHEL 10, Ubuntu 24.04 LTS | `stig` |
+| DISA STIG | RHEL 9 and 10, Ubuntu 24.04 LTS | `stig` |
 | STIG-aligned | AlmaLinux and Rocky Linux 9 and 10 | `stig` |
 | [PCI DSS v4.0.1](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html) | RHEL 8, 9 and 10, AlmaLinux and Rocky Linux 9 and 10 | `pci-dss` |
 | [STIG mapped (partial)](#mapped-profile-coverage) | Debian 12, 13 | `stig_mapped` |
@@ -892,13 +892,15 @@ and datastream digest.
 These profiles support [automatic and individual fixes](../../guides/web-console.md#select-openscap-fixes)
 from a saved scan with root or noninteractive sudo access. The assessment and
 preview must use the same benchmark even when two profiles share a datastream.
-The RHEL 9 STIG assessment still uses MITRE InSpec and the
-[Ansible-Lockdown role](#community-remediation-library).
+For RHEL 9 STIG, detection selects OpenSCAP when both `/usr/bin/oscap` and
+`/usr/bin/python3` are executable. Otherwise it selects the MITRE InSpec
+assessment. You can also select **RHEL 9 STIG** manually to use MITRE and
+the [Ansible-Lockdown role](#community-remediation-library).
 
 **STIG-aligned** means the distribution adapted RHEL content. Some Rocky Linux
 checks retain RHEL titles. The scan and the fixes use Rocky Linux files and
 check the target release. These results do not establish DISA certification.
-On AlmaLinux and Rocky Linux 9, Apply ensures `initscripts-service` is present
+On RHEL, AlmaLinux and Rocky Linux 9, Apply ensures `initscripts-service` is present
 when selected tasks use `/usr/sbin/service` to restart auditd.
 For selected audit watches on AlmaLinux and Rocky Linux 10, Apply ensures the
 `audit-rules` package is present and restricts group and other access to the

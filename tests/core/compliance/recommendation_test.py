@@ -29,6 +29,18 @@ def test_auto_matches_verified_distro_release_and_goal(distro, version, goal, ex
     assert version in result["reason"]
 
 
+def test_rhel9_prefers_individual_stig_fixes_only_when_scanner_is_ready():
+    header = "KERKOV_OS_RELEASE=Linux\n"
+    ready = header + "KERKOV_OSCAP_READY=1\n"
+    release = "ID=rhel\nVERSION_ID=9.9"
+    assert recommend_profile(ready + release, "stig")["id"] == "stig-rhel9-ssg-0.1.82"
+    assert recommend_profile(header + release, "stig")["id"] == "mitre-rhel-9-stig"
+    assert (
+        recommend_profile(ready + "ID=rhel\nVERSION_ID=8.9", "stig")["id"]
+        == "mitre-rhel-8-stig"
+    )
+
+
 @pytest.mark.parametrize(
     "goal, profile", [("cis", "cis-level1-server"), ("stig", "stig")]
 )

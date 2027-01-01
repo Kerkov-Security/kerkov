@@ -119,7 +119,7 @@ class ScapPreset:
             return f"Partial coverage with {self.mapping.count} checks for {self.platform}. Automatic fixes cover eligible failures."
         if self.package:
             return f"Uses the benchmark adapted for {self.platform}. Review OS-specific differences."
-        return f"Assess host settings mapped to {self.benchmark.title}."
+        return "Scan with OpenSCAP. Use automatic fixes for eligible failures or choose individual checks."
 
     @property
     def filename(self) -> str:
@@ -195,6 +195,7 @@ _FIX_FILES: dict[tuple[_Distribution, int], dict[ScapBenchmark, str]] = {
     ("rhel", 9): {
         _PCI: "e221f28c61516997eb6aeb0bf55dac086ae2aaab11065659dacc768557188a46",
         _CIS: "344e4c633c6d73da036f8f5ad3c383ee6c08de51bba3a13d382ce98c703f52d5",
+        _STIG: "8c6959ca8be361b1d1b426868c0c8af2f31143fb10dc6006dc2e183966f30b45",
     },
     ("rhel", 10): {
         _PCI: "a89e524ff6e6ea363c82b0750a8929d885527b3685848cf1db98b03e3664d111",

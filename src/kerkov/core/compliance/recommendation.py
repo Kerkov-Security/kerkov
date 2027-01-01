@@ -104,8 +104,16 @@ def recommend_profile(output: str, goal: AssessmentGoal) -> dict[str, str]:
         )
     )
     major = version.partition(".")[0]
-    # Retain scan-only alternatives on hosts without the target-side scanner.
-    use_scap = distro == "rhel" or release_lines[:1] == [_OSCAP_READY]
+    stig_fallback = (
+        _STIG.get((distro, major if distro == "rhel" else version))
+        if goal == "stig"
+        else None
+    )
+    # Keep MITRE available on RHEL 9 without OpenSCAP. Other RHEL
+    # benchmarks retain the existing scanner provisioning path.
+    use_scap = release_lines[:1] == [_OSCAP_READY] or (
+        distro == "rhel" and not stig_fallback
+    )
     matching = next(
         (
             preset
@@ -114,10 +122,8 @@ def recommend_profile(output: str, goal: AssessmentGoal) -> dict[str, str]:
         ),
         None,
     )
-    profile_id = matching.id if matching and use_scap else None
-    if not profile_id and goal == "stig":
-        profile_id = _STIG.get((distro, major if distro == "rhel" else version))
-    elif not profile_id and goal in {"cis", "hardening"}:
+    profile_id = matching.id if matching and use_scap else stig_fallback
+    if not profile_id and goal in {"cis", "hardening"}:
         profile_id = "devsec-cis-linux" if goal == "cis" else "devsec-linux"
     if not profile_id:
         if matching:

@@ -501,6 +501,7 @@ def _create_mock_scap_plan(
         "pci-dss-rhel9-ssg-0.1.82",
         "cis-server-l1-rhel9-ssg-0.1.82",
         "cis-server-l1-rhel10-ssg-0.1.82",
+        "stig-rhel9-ssg-0.1.82",
         "stig-rhel10-ssg-0.1.82",
     ],
 )
