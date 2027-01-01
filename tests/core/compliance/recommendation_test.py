@@ -9,6 +9,7 @@ from kerkov.core.compliance.recommendation import NoMatchingProfile, recommend_p
     "distro,version,goal,expected",
     [
         ("ubuntu", "24.04", "stig", "mitre-ubuntu-2404-stig"),
+        ("ubuntu", "24.04", "cis", "devsec-cis-linux"),
         ("rhel", "9.6", "stig", "mitre-rhel-9-stig"),
         ("rhel", "10.1", "stig", "stig-rhel10-ssg-"),
         ("rhel", "9.6", "cis", "cis-server-l1-rhel9-ssg-"),
@@ -25,6 +26,20 @@ def test_auto_matches_verified_distro_release_and_goal(distro, version, goal, ex
     )
     assert result["id"].startswith(expected)
     assert version in result["reason"]
+
+
+@pytest.mark.parametrize(
+    "goal, profile", [("cis", "cis-level1-server"), ("stig", "stig")]
+)
+def test_ubuntu_selective_fixes_require_the_matching_release_and_scanner(goal, profile):
+    output = "KERKOV_OS_RELEASE=Linux\nKERKOV_OSCAP_READY=1\nID=ubuntu\nVERSION_ID="
+    assert (
+        recommend_profile(output + "24.04", goal)["id"]
+        == f"{profile}-ubuntu2404-ssg-0.1.82"
+    )
+    assert "ubuntu2404" not in recommend_profile(output + "22.04", goal)["id"]
+    with pytest.raises(ValueError, match="No PCI DSS"):
+        recommend_profile(output + "24.04", "pci")
 
 
 def test_auto_requires_a_match_and_never_uses_other_framework_as_fallback():

@@ -136,12 +136,24 @@ def _access_risk(rule: str, ssh_user: str, uses_sudo: bool) -> str | None:
         "enable_authselect",
         "sshd_enable_pam",
         "sshd_limit_user_access",
+        "package_pam_sss_installed",
+        "package_sssd_installed",
+        "service_sssd_enabled",
+        "sshd_use_strong_macs",
+        "sshd_use_strong_kex",
+        "sshd_use_approved_ciphers_ordered_stig",
+        "sshd_use_approved_kex_ordered_stig",
+        "sshd_use_approved_macs_ordered_stig",
         "configure_crypto_policy",
         "configure_custom_crypto_policy_cis",
     }:
         return (
             "Changing authentication or cryptographic policy could prevent SSH access."
         )
+    if {"ufw", "iptables", "ip6tables", "nftables"}.intersection(
+        rule.replace("-", "_").split("_")
+    ):
+        return "Changing host firewall packages or rules could interrupt the workflow's SSH connection."
     # Some loopback and SSH exception groups install firewalld themselves.
     if rule.startswith("firewalld_") or rule in {
         "firewalld-backend",
@@ -162,6 +174,24 @@ def _access_risk(rule: str, ssh_user: str, uses_sudo: bool) -> str | None:
     return None
 
 
+def _ubuntu_aide_task(task: dict[str, Any]) -> dict[str, Any]:
+    # aide-common supplies aideinit, but its optional mail client pulls in Postfix.
+    for module in ("ansible.builtin.package", "ansible.builtin.apt"):
+        if task.get(module) == {"name": "aide", "state": "present"}:
+            result = task.copy()
+            del result[module]
+            result["name"] = (
+                f"{task['name']} (aide and aide-common without recommended packages)"
+            )
+            result["ansible.builtin.apt"] = {
+                "name": ["aide", "aide-common"],
+                "state": "present",
+                "install_recommends": False,
+            }
+            return result
+    return task
+
+
 def plan_scap_fixes(
     *,
     workspace: Path,
@@ -172,6 +202,7 @@ def plan_scap_fixes(
     selected: list[str] | None,
     ssh_user: str,
     uses_sudo: bool,
+    os_id: str = "rhel",
 ) -> dict[str, Any]:
     """Write a single-host play from the matching, runnable rule task groups."""
     controls = _controls(evidence, workspace, assessment)
@@ -207,6 +238,8 @@ def plan_scap_fixes(
     groups: dict[str, list[tuple[int, dict[str, Any]]]] = defaultdict(list)
     shared_facts: list[tuple[int, dict[str, Any]]] = []
     for index, task in enumerate(play["tasks"]):
+        if os_id == "ubuntu":
+            task = _ubuntu_aide_task(task)
         tags = task.get("tags", [])
         rule_ids = {tagged[tag] for tag in tags if tag in tagged}
         if not rule_ids and "always" in tags:

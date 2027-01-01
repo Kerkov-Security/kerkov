@@ -982,6 +982,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             selected=self.request.scap_rule_ids,
             ssh_user=scan.user,
             uses_sudo=uses_sudo,
+            os_id=self.scap_preset.os_id,
         )
         if fixes["selected"]:
             host = ssh_inventory_host(

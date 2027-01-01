@@ -9,8 +9,11 @@ from kerkov.core.compliance.scap_catalog import scap_presets
 AssessmentGoal = Literal["hardening", "cis", "stig", "pci"]
 
 _OS_RELEASE_PREFIX = "KERKOV_OS_RELEASE="
+_OSCAP_READY = "KERKOV_OSCAP_READY=1"
 OS_RELEASE_PROBE = (
-    f"""printf '{_OS_RELEASE_PREFIX}%s\\n' "$(uname -s)" && cat /etc/os-release"""
+    f"""printf '{_OS_RELEASE_PREFIX}%s\\n' "$(uname -s)" && """
+    "if test -x /usr/bin/oscap && test -x /usr/bin/python3; then "
+    f"printf '{_OSCAP_READY}\\n'; fi && cat /etc/os-release"
 )
 
 _STIG = {
@@ -47,7 +50,8 @@ def recommend_profile(output: str, goal: AssessmentGoal) -> dict[str, str]:
             "Auto could not confirm a Linux host. Choose a profile manually."
         )
     fields = {}
-    for line in lines[headers[0] + 1 :]:
+    release_lines = lines[headers[0] + 1 :]
+    for line in release_lines:
         key, separator, raw = line.partition("=")
         if not separator or key not in {"ID", "VERSION_ID"}:
             continue
@@ -82,12 +86,14 @@ def recommend_profile(output: str, goal: AssessmentGoal) -> dict[str, str]:
         )
     )
     major = version.partition(".")[0]
+    # Ubuntu also has Cinc profiles that work without a target-side scanner.
+    use_scap = distro == "rhel" or release_lines[:1] == [_OSCAP_READY]
     profile_id = next(
         (
             preset.id
             for preset in scap_presets()
-            if distro == "rhel"
-            and major == str(preset.major)
+            if use_scap
+            and preset.matches(distro, version)
             and goal == preset.benchmark.goal
         ),
         None,

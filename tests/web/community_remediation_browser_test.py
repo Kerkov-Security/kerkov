@@ -15,7 +15,7 @@ from tests.web.compliance_projects_browser_test import (
     _opt_in_to_recommended_role,
     _preparation_result,
     _ready,
-    _recommend_rhel,
+    _recommend_linux,
     _reply,
 )
 from tests.web.host_compliance_browser_test import (
@@ -942,7 +942,7 @@ def _recommended_rhel9_stig_assessment(page: Page):
     open_compliance(page)
     emit_access(page, [_create_mock_access()])
     record, role = _create_mock_failed_assessment(page, url)
-    assert _recommend_rhel(page, "stig", 9, projects=[project]) == "mitre-rhel-9-stig"
+    assert _recommend_linux(page, "stig", 9, projects=[project]) == "mitre-rhel-9-stig"
     card = page.get_by_role("article", name="Compliance assessment")
     action = card.locator("button.inventory-primary:visible")
     expect(action).to_have_text("Review recommended profile")

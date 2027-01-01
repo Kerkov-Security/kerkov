@@ -10,7 +10,7 @@ import zipfile
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import aiofiles
 import httpx
@@ -38,7 +38,10 @@ class ScapBenchmark:
 
 _PCI = ScapBenchmark("pci-dss", "pci", "PCI DSS", "PCI DSS v4.0.1")
 _CIS = ScapBenchmark("cis_server_l1", "cis", "CIS", "CIS Level 1 Server")
+_UBUNTU_CIS = ScapBenchmark("cis_level1_server", "cis", "CIS", "CIS Level 1 Server")
 _STIG = ScapBenchmark("stig", "stig", "DISA STIG", "DISA STIG")
+
+_Distribution = Literal["rhel", "ubuntu"]
 
 
 @dataclass(frozen=True)
@@ -46,10 +49,34 @@ class ScapPreset:
     major: int
     sha256: str
     benchmark: ScapBenchmark = _PCI
+    os_id: _Distribution = "rhel"
+
+    @property
+    def release(self) -> str:
+        return f"{self.major}.04" if self.os_id == "ubuntu" else str(self.major)
+
+    @property
+    def product(self) -> str:
+        return self.os_id + self.release.replace(".", "")
+
+    @property
+    def platform(self) -> str:
+        return (
+            f"Ubuntu {self.release} LTS"
+            if self.os_id == "ubuntu"
+            else f"RHEL {self.major}"
+        )
+
+    def matches(self, distro: str, version: str) -> bool:
+        if distro != self.os_id:
+            return False
+        return self.release == (
+            version.partition(".")[0] if distro == "rhel" else version
+        )
 
     @property
     def fix_id(self) -> str:
-        return f"{self.benchmark.profile.replace('_', '-')}-rhel{self.major}"
+        return f"{self.benchmark.profile.replace('_', '-')}-{self.product}"
 
     @property
     def id(self) -> str:
@@ -57,11 +84,11 @@ class ScapPreset:
 
     @property
     def name(self) -> str:
-        return f"{self.benchmark.title} · RHEL {self.major}"
+        return f"{self.benchmark.title} · {self.platform}"
 
     @property
     def filename(self) -> str:
-        return f"ssg-rhel{self.major}-ds.xml"
+        return f"ssg-{self.product}-ds.xml"
 
     @property
     def profile_id(self) -> str:
@@ -69,16 +96,16 @@ class ScapPreset:
 
     @property
     def playbook(self) -> str:
-        return f"rhel{self.major}-playbook-{self.benchmark.profile}.yml"
+        return f"{self.product}-playbook-{self.benchmark.profile}.yml"
 
     @property
     def playbook_sha256(self) -> str:
-        return _FIX_FILES[self.major, self.benchmark]
+        return _FIX_FILES[self.os_id, self.major][self.benchmark]
 
     def settings(self) -> dict[str, str]:
         return {
-            "distribution": "RedHat",
-            "version": f"{self.major}.*",
+            "distribution": "Ubuntu" if self.os_id == "ubuntu" else "RedHat",
+            "version": self.release if self.os_id == "ubuntu" else f"{self.major}.*",
             "profile_id": self.profile_id,
             "sha256": self.sha256,
         }
@@ -93,24 +120,36 @@ class ScapPreset:
         }
 
 
-_DATASTREAMS = {
-    8: "82592d3cff74a82ce652a65ba67cd755cf57550269798d4c449c2069417c1028",
-    9: "92204daafbf4f38011671ef034fae4cffb48f708516186710346a9ec702a1f8f",
-    10: "3a22f1f747ef7b895268b2da838f680b6a7ea421c5132d6ac4141d858afc60c6",
+_DATASTREAMS: dict[tuple[_Distribution, int], str] = {
+    ("rhel", 8): "82592d3cff74a82ce652a65ba67cd755cf57550269798d4c449c2069417c1028",
+    ("rhel", 9): "92204daafbf4f38011671ef034fae4cffb48f708516186710346a9ec702a1f8f",
+    ("rhel", 10): "3a22f1f747ef7b895268b2da838f680b6a7ea421c5132d6ac4141d858afc60c6",
+    ("ubuntu", 24): "e311189ac70ff73be54121311fca324d6188f8c12ab53416090f595ff00e070c",
 }
-_FIX_FILES = {
-    (8, _PCI): "41f1910c702786ae9939d32768d19af8f0ac21ff5b28ad9044bc274252c68885",
-    (9, _PCI): "e221f28c61516997eb6aeb0bf55dac086ae2aaab11065659dacc768557188a46",
-    (10, _PCI): "a89e524ff6e6ea363c82b0750a8929d885527b3685848cf1db98b03e3664d111",
-    (9, _CIS): "344e4c633c6d73da036f8f5ad3c383ee6c08de51bba3a13d382ce98c703f52d5",
-    (10, _CIS): "0996994284789794fd454fdaeaa7891beb00211e08e3c5d7fa0e89630e46de91",
-    (10, _STIG): "7c449b41af4307fe901a93877d52f3573e4eabddc6de0ecb7723f0d6bca60287",
+_FIX_FILES: dict[tuple[_Distribution, int], dict[ScapBenchmark, str]] = {
+    ("rhel", 8): {
+        _PCI: "41f1910c702786ae9939d32768d19af8f0ac21ff5b28ad9044bc274252c68885",
+    },
+    ("rhel", 9): {
+        _PCI: "e221f28c61516997eb6aeb0bf55dac086ae2aaab11065659dacc768557188a46",
+        _CIS: "344e4c633c6d73da036f8f5ad3c383ee6c08de51bba3a13d382ce98c703f52d5",
+    },
+    ("rhel", 10): {
+        _PCI: "a89e524ff6e6ea363c82b0750a8929d885527b3685848cf1db98b03e3664d111",
+        _CIS: "0996994284789794fd454fdaeaa7891beb00211e08e3c5d7fa0e89630e46de91",
+        _STIG: "7c449b41af4307fe901a93877d52f3573e4eabddc6de0ecb7723f0d6bca60287",
+    },
+    ("ubuntu", 24): {
+        _UBUNTU_CIS: "47c59cbc3022c177e986cfafb4385d6758bf5aa8a3c41cf6f89153cffe9e5dc0",
+        _STIG: "9235cdfe233223d8b30ca1ab02a43db0585f605799de94ee4c6d12779d1458e6",
+    },
 }
 _PRESETS = {
     preset.id: preset
     for preset in (
-        ScapPreset(major, _DATASTREAMS[major], benchmark)
-        for major, benchmark in _FIX_FILES
+        ScapPreset(major, _DATASTREAMS[os_id, major], benchmark, os_id)
+        for (os_id, major), benchmarks in _FIX_FILES.items()
+        for benchmark in benchmarks
     )
 }
 
@@ -129,7 +168,11 @@ def scap_catalog() -> list[dict[str, Any]]:
             **preset.source(),
             "id": preset.id,
             "name": preset.name,
-            "platform": f"Red Hat Enterprise Linux {preset.major}",
+            "platform": (
+                preset.platform
+                if preset.os_id == "ubuntu"
+                else f"Red Hat Enterprise Linux {preset.major}"
+            ),
             "description": f"Assess host settings mapped to {preset.benchmark.title}.",
             "openscap": preset.settings(),
         }

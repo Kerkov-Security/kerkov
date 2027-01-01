@@ -188,7 +188,7 @@ def _catalog() -> dict[str, CommunityFix]:
                 preset.name,
                 preset.benchmark.family,
                 "ComplianceAsCode",
-                f"RHEL {preset.major}",
+                preset.platform,
                 "Whole profile",
                 "Published profile-wide playbook. Review applicable rules and collection dependencies before running.",
                 Release(
