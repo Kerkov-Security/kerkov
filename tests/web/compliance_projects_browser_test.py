@@ -1152,6 +1152,23 @@ def test_fix_library_filters_each_rhel10_benchmark(dashboard: Page):
         expect(dialog.get_by_role("article")).to_contain_text(f"{title} · RHEL 10")
 
 
+def test_fix_library_excludes_whole_playbooks_for_partial_profiles(dashboard: Page):
+    open_compliance(dashboard)
+    dashboard.get_by_role("button", name="Community fixes", exact=True).click()
+    dialog = dashboard.get_by_role("dialog", name="Community fixes")
+    _reply(dashboard, "compliance.fixes", available=[])
+    expect(
+        dialog.get_by_role("article", name="CIS Level 1 Server · Debian 12")
+    ).to_be_visible()
+    expect(
+        dialog.get_by_role("article").filter(has_text="mapped (partial)")
+    ).to_have_count(0)
+    dialog.get_by_label("Benchmark family").select_option("PCI DSS")
+    for platform in ("Debian", "Ubuntu"):
+        dialog.get_by_label("Search fixes").fill(platform)
+        expect(dialog.get_by_text("No fixes match these filters.")).to_be_visible()
+
+
 @pytest.mark.parametrize(
     "goal, distro, major, profile",
     [

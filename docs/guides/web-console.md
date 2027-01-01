@@ -781,7 +781,9 @@ it runs.
 Open **Community fixes** from the profile picker. Search by platform,
 benchmark, or publisher, and filter by benchmark family or local availability.
 Choose **STIG-aligned** for AlmaLinux and Rocky Linux. **DISA STIG** lists
-the separate DISA profiles.
+the separate DISA profiles. For a **mapped (partial)** profile on Debian
+or Ubuntu, start with a scan. Kerkov offers individual tasks from the
+target OS after assessment and excludes the full playbook from this library.
 **Import** caches the pinned source and immediately shows its entry
 point, hashes, and source preview. Imported items can be reopened with
 **Review playbook**.
