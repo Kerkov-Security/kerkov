@@ -33,7 +33,7 @@ cancellable process runner. It does not connect to or assess an SSH target.
 ## Web workflow
 
 Open **Workflows → Compliance**, choose the host and SSH access, then select
-**CIS**, **STIG** or **PCI DSS**. Choose **Find matching profile** to check
+a [benchmark](#openscap-community-profiles). Choose **Find matching profile** to check
 the host release. For an OpenSCAP match, choose **Scan with recommended
 profile**. If you picked a profile yourself, **Scan host** runs the assessment.
 
@@ -103,8 +103,7 @@ Chat-created guests are separate from managed Proving Ground labs.
 
 In the CLI or TUI, record the host with `/asset add ip <address>` or
 `/asset add domain <name>`. Enter `/assess` and choose a host, then select
-**CIS**, **STIG** or **PCI DSS**
-from **Benchmark**. Choose the profile for the host's OS and release, then
+a [benchmark](#openscap-community-profiles) from **Benchmark**. Choose the profile for the host's OS and release, then
 check the SSH settings. **Other profiles** includes built-in checks and
 existing projects. Use ↑/↓ and Enter to choose, **Back to benchmarks** to
 change benchmarks, or Esc to cancel.
@@ -131,7 +130,7 @@ can also type **run compliance** or **restart compliance** on its own
 to open the same guided flow. Questions and requests with additional
 conditions stay in chat.
 
-The profile list includes the pinned OpenSCAP catalog sorted by OS and
+The profile list includes the OpenSCAP catalog sorted by OS and
 release, along with prepared
 Cinc catalog projects, such as the RHEL 9 STIG profile. Choose the entry for
 your host's distribution and release. OpenSCAP entries supply the datastream,
@@ -364,7 +363,7 @@ uv run python -c 'from kerkov.core.compliance.baselines import builtin_baselines
 The GUI library imports pinned DevSec roles for Linux, SSH, and NGINX,
 Ansible-Lockdown roles for Ubuntu 22.04 and 24.04 and RHEL 8 and 9 STIG,
 and [ComplianceAsCode playbooks](#openscap-community-profiles) for
-CIS, DISA STIG and PCI DSS. It groups entries
+native profiles. It groups entries
 by benchmark family and identifies the platform, release, and breadth of each
 import. Importing a playbook only prepares its source for review. Imports
 require Linux, macOS or WSL and `EXECUTION_ENABLED`. They use the current
@@ -374,8 +373,8 @@ GitHub role imports are cached beneath `COMPLIANCE_PROJECTS_DIR/fixes/`
 and use the same bounded archive extraction as community assessment profiles.
 The import creates an Ansible playbook entry point with its local role or collection.
 The library verifies the cached bundle before opening its playbook. ComplianceAsCode
-playbooks share the pinned SCAP release cache and are verified against their
-published-release content digests.
+playbooks share the verified SCAP cache. The review shows the resolved version,
+archive digest and playbook digest. A new release can require a fresh import.
 
 **Preview whole role** binds a failed, cache-verified InSpec assessment to
 its catalog role. The controller stages the role and pinned Ansible collection
@@ -899,13 +898,23 @@ interpretation of the selected trust file.
 
 Choose the benchmark for the target's distribution and release and select **Scan host**.
 The profile card supplies both the datastream and the exact XCCDF profile.
-Expand **Profile source and dependencies** to see the release, profile ID
-and datastream digest.
+Expand **Profile source and dependencies** for the publisher and profile ID.
+The prepared plan records the resolved release and digests. **CIS** selects the
+Level 1 Server option on supported OpenSCAP hosts. Choose **CIS Level 2 Server**
+explicitly for the more restrictive profile.
 
 | Benchmark | Target releases | XCCDF profile suffix |
 |---|---|---|
 | CIS Level 1 Server | RHEL, AlmaLinux and Rocky Linux 9 and 10 | `cis_server_l1` |
 | CIS Level 1 Server | Ubuntu 24.04 LTS and Debian 12, 13 | `cis_level1_server` |
+| CIS Level 2 Server | RHEL, AlmaLinux and Rocky Linux 9 and 10 | `cis` |
+| CIS Level 2 Server | Ubuntu 24.04 LTS and Debian 12, 13 | `cis_level2_server` |
+| [NIST SP 800-171 Rev. 3](https://github.com/ComplianceAsCode/content/blob/v0.1.83/controls/nist_800_171.yml) | RHEL 9 and 10, AlmaLinux 9, Rocky Linux 9 and 10 | `cui` |
+| HIPAA Security Rule | RHEL, AlmaLinux and Rocky Linux 9 and 10 | `hipaa` |
+| BSI SYS.1.1 and SYS.1.3 | RHEL, AlmaLinux and Rocky Linux 9 and 10 | `bsi` |
+| ACSC Essential Eight | RHEL, AlmaLinux and Rocky Linux 9 and 10 | `e8` |
+| ANSSI BP-028 Intermediary | RHEL, AlmaLinux and Rocky Linux 9 and 10, Debian 12 and 13 | `anssi_bp28_intermediary` |
+| IEC 62443-4-2 SL2 | RHEL 9, AlmaLinux 9 and Rocky Linux 9 | `iec_62443_sl2` |
 | DISA STIG | RHEL 9 and 10, Ubuntu 24.04 LTS | `stig` |
 | STIG-aligned | AlmaLinux and Rocky Linux 9 and 10 | `stig` |
 | [PCI DSS v4.0.1](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html) | RHEL 8, 9 and 10, AlmaLinux and Rocky Linux 9 and 10 | `pci-dss` |
@@ -930,6 +939,12 @@ For selected audit watches on AlmaLinux and Rocky Linux 10, Apply ensures the
 default `audit.rules` file if the package creates it. Existing files keep their
 permissions unless you also select a permission fix.
 
+Apply checks the local RPM database first so these two prerequisites do not
+require repository access when already installed. If DNF cannot refresh its
+metadata for a missing package, check the host's network and enabled mirrors.
+Kerkov leaves the repository settings unchanged. Review verification for
+partial changes and rescan after restoring package access.
+
 On Debian and Ubuntu, standard package installs and removals in selected
 OpenSCAP fixes wait up to five minutes for APT if an update holds the dpkg
 lock. Apply leaves the updater and its lock alone. If the wait expires,
@@ -945,15 +960,36 @@ verification. If all the selected checks passed and the only new failures
 were previously inapplicable, Kerkov can offer another pass for eligible
 checks. A changed selection or a report with check errors stops this shortcut.
 
-The controller downloads the pinned [SCAP Security Guide
-release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82)
-(about 175 MB) for RHEL, Ubuntu, Debian and AlmaLinux 9 CIS and PCI DSS.
+#### SCAP content updates
+
+For RHEL, Ubuntu, Debian and non-STIG profiles on AlmaLinux 9, the controller checks
+the [latest stable ComplianceAsCode release](https://github.com/ComplianceAsCode/content/releases/latest)
+on the first new scan or playbook import after six hours. Browsing profiles
+works offline. The first download is about 210 MB. Kerkov checks GitHub's
+asset digests, the published SHA-512 checksum and the selected files before
+making a release current. If the update service is unreachable, a new scan can
+use the verified cache and records a warning. A checksum mismatch, changed tag
+or unsupported profile stops preparation.
+
+A new release can change the tasks behind a rule. Automatic selection checks
+the task groups, including nested tasks, for known modules, directives and
+commands in addition to checking the rule IDs and disruption tags. Unexpected
+implementations require individual review. Treat the upstream publisher as
+a source of executable code and review the planned changes before approval.
+
+The release and file digests belong to the saved assessment. Preview, Apply,
+verification and **Rescan saved profile** reuse that release, even after an
+update. Start a new assessment to use new content. Older saved assessments
+using 0.1.82 still resolve to their original files. Keep the cache for offline
+use. If you clear it, restoring a release requires network access and the
+original archive must still match the saved digests.
+
 AlmaLinux 9 STIG, AlmaLinux 10 and Rocky Linux use the respective
 [AlmaLinux](https://git.almalinux.org/rpms/scap-security-guide) or
 [Rocky Linux](https://git.rockylinux.org/staging/rpms/scap-security-guide)
 AppStream build (under 4 MB per RPM). Kerkov reads the RPM without installing
-it or running its scripts. It verifies the download, datastreams and playbooks
-against pinned SHA-256 digests and keeps separate caches under
+it or running its scripts. Distribution builds retain their own reviewed
+SHA-256 digests because upstream and distribution files differ. Kerkov keeps separate caches under
 `COMPLIANCE_PROJECTS_DIR/scap/`. Concurrent requests for the same release
 share one download. A waiting request can be cancelled independently.
 Subsequent scans reverify cached content.
@@ -963,7 +999,7 @@ version or Ubuntu 24.04 before staging the content. Ansible is required on
 the controller. Target scanner installation uses the separate provisioning flow.
 
 On Debian and Ubuntu, OpenSCAP 1.3 can occasionally stop responding during
-a scan. For a pinned catalog profile with a timeout of at least 180 seconds,
+a scan. For a verified catalog profile with a timeout of at least 180 seconds,
 Kerkov can retry the read-only evaluation once within the original deadline.
 It requires a minute with every scanner thread waiting on a lock and no
 observed progress. It stops the stalled scanner, checks the datastream
@@ -971,23 +1007,29 @@ digest again and refuses to reuse partial reports. The assessment manifest
 records the number of scanner attempts. This never repeats remediation.
 
 These checks produce host configuration evidence for the selected baseline.
+An automatic fix can only address an eligible failed technical check. Policies,
+organizational controls and other systems still need their own review.
+The NIST Rev. 3 profile does not assess [CMMC Level 2](https://dodcio.defense.gov/Portals/0/Documents/CMMC/AssessmentGuideL2v2.pdf),
+which uses Rev. 2.
 PCI DSS validation uses the applicable reporting method from the organization's
 acquirer or payment brand.
 [PCI SSC validation guidance](https://www.pcisecuritystandards.org/faqs/1473/).
 
 ### Mapped profile coverage
 
-The pinned [SCAP Security Guide release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82)
+The [0.1.83 release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.83)
 has no native STIG or PCI DSS profile for Debian 12 or 13, or PCI DSS profile
 for Ubuntu 24.04. Kerkov labels these local profiles **mapped (partial)**.
 They cover a subset of host settings and cannot establish compliance with
-the full benchmark.
+the full benchmark. The table shows the 0.1.83 rule counts. Kerkov computes
+coverage again for each release and records the result in the plan.
 
 | Target | Reference profile | Selected rules |
 |---|---|---:|
 | Debian 12 | Ubuntu 22.04 STIG | 84 |
 | Debian 13 | Ubuntu 24.04 STIG | 86 |
-| Debian 12 or 13 | RHEL 10 PCI DSS v4.0.1 | 160 per release |
+| Debian 12 | RHEL 10 PCI DSS v4.0.1 | 159 |
+| Debian 13 | RHEL 10 PCI DSS v4.0.1 | 160 |
 | Ubuntu 24.04 LTS | RHEL 10 PCI DSS v4.0.1 | 156 |
 
 Kerkov starts with the target release's CIS Level 2 Server rules. It keeps
@@ -998,8 +1040,9 @@ inapplicable on the assessed host.
 
 Only the target release's checks and matching Ansible tasks run. A mapped
 profile never imports the entire Level 2 playbook into the remediation
-library. Kerkov verifies the source files, generated datastream, playbook
-and selected rule IDs against pinned digests. If the scanner returns a
+library. Kerkov builds the local and reference profiles from the same verified release.
+It checks the generated datastream, playbook and selected rule IDs against the
+resolved digests. If the scanner returns a
 different rule set, the assessment stops before remediation.
 
 ### Provision a missing scanner

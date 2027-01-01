@@ -164,8 +164,10 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   Preparation requires the reviewed commit, downloads through GitHub, and runs
   Cinc offline. The global `COMPLIANCE_PROJECTS_DIR` cache lives outside the root
   workspace. Refresh publishes atomically and prunes old generations under lock.
-- `COMPLIANCE_PROJECTS_DIR/scap/` caches pinned SCAP content and `custom/`
-  holds operator-authored checks. Preserve `custom/` when clearing downloads.
+- `COMPLIANCE_PROJECTS_DIR/scap/` caches verified releases and distribution
+  builds. Resolve upstream updates only for fresh scans or imports. Preserve
+  saved release and file digests through fixes, verification and recovery.
+  Preserve operator-authored checks in `custom/` when clearing downloads.
 - `compliance_report` imports Cinc/InSpec JSON or OpenSCAP XML offline. Keep
   execution status separate from control outcomes. Skipped, errored, empty and
   waived checks do not pass. Preserve raw evidence and bounded summaries.

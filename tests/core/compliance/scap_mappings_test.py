@@ -19,7 +19,7 @@ from kerkov.tools.compliance_scan_tool import ComplianceScanParams
 
 _X = f"{{{XCCDF_NAMESPACES[0]}}}"
 _PREFIX = "xccdf_org.ssgproject.content_"
-_MAPPED = [p for p in scap_catalog.scap_presets() if p.mapping]
+_MAPPED = [p for p in scap_catalog.pinned_presets() if p.mapping]
 
 
 def _digest(raw):
@@ -33,8 +33,10 @@ def test_mapped_catalog_explains_coverage_and_uses_target_tasks_only(preset):
     result = recommend_profile(
         f"KERKOV_OS_RELEASE=Linux\nKERKOV_OSCAP_READY=1\n{source}", goal
     )
-    assert result["id"] == preset.id
-    assert preset.mapping.description in result["reason"]
+    current = scap_catalog.scap_preset(result["id"])
+    assert current.latest and current.fix_id == preset.fix_id
+    assert current.description in result["reason"]
+    assert current.playbook == preset.playbook
     assert (
         "(partial)" in preset.name and "Partial coverage" in preset.source()["coverage"]
     )
@@ -109,6 +111,18 @@ def _create_mock_mapping():
         rules_sha256=_digest(b"a\nb"),
     )
     return replace(preset, mapping=mapping), target, reference
+
+
+def test_latest_mapping_recomputes_rules_from_the_same_verified_release():
+    preset, target, reference = _create_mock_mapping()
+    template = replace(preset.mapping, count=7, rules_sha256="0" * 64)
+    mapping, stream = scap_catalog.bind_mapping(template, target, reference, "a" * 64)
+    assert stream == mapped_datastream(preset.mapping, target, reference)
+    assert mapping.count == 2 and mapping.playbook_sha256 == "a" * 64
+    assert mapping.sources == preset.mapping.sources
+    mapping.verify_rule_ids({"a", "b"})
+    with pytest.raises(ValueError, match="coverage differs"):
+        mapping.verify_rule_ids({"a", "c"})
 
 
 def test_selects_only_shared_rules_with_matching_values_and_references():
@@ -186,7 +200,7 @@ def test_managed_collection_rejects_silently_skipped_or_substituted_rules(
             }
         )
     )
-    monkeypatch.setattr(openscap_runtime, "scap_presets", lambda: (preset,))
+    monkeypatch.setattr(openscap_runtime, "pinned_presets", lambda: (preset,))
     controls = [
         {"control_id": k, "xccdf_result": "notapplicable" if k == "b" else "fail"}
         for k in selected

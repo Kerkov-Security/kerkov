@@ -570,7 +570,9 @@ async def collect_request(cli: "KerkovCLI", action: str) -> WorkflowRequest:
     if baseline:
         scan["profile"] = baseline["profile"]
     elif preset:
-        scan.update(profile=preset["filename"], openscap=preset["openscap"])
+        scan["profile"] = preset["filename"]
+        if "sha256" in preset["openscap"]:
+            scan["openscap"] = preset["openscap"]
     else:
         scan["profile"] = project or await _text(cli, "Profile project directory")
         inputs = await _text(cli, "Inputs file (optional)", required=False)
@@ -788,7 +790,12 @@ def _can_preview_scap(record: Dict[str, Any]) -> bool:
         preset
         and _has_snapshot(record)
         and scan.get("profile") == preset.filename
-        and scan.get("openscap") == preset.settings()
+        and preset.matches_settings(scan.get("openscap"))
+        and (
+            not preset.latest
+            or (record["plan"].get("scap_source") or {}).get("datastream_sha256")
+            == scan["openscap"]["sha256"]
+        )
         and (scan.get("user") == "root" or scan.get("sudo"))
     ):
         return False

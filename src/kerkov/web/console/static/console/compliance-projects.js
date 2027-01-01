@@ -373,15 +373,17 @@ class ComplianceProjects {
     const preset = this.catalog.find(item => item.openscap && item.id === this.host.baselineId);
     this.host.el("compliance-project-summary").hidden = !preset && (this.host.baselineId !== "remote" || !this.selected);
     if (preset) {
-      const source = preset.url.endsWith(".rpm") ? "distribution package (under 4 MB)" : "SCAP release (about 175 MB)";
-      this.status(`The first scan downloads the pinned ${source}. Later scans reuse verified content. Scan with root or noninteractive sudo to preview individual fixes.`);
+      const source = preset.release === "latest"
+        ? "New scans check for the latest stable release every six hours. The first download is about 210 MB. Fixes and rescans use the saved release."
+        : "The first scan downloads and verifies the distribution package. Later scans reuse it.";
+      this.status(`${source} Use root or noninteractive sudo for fixes.`);
       this.host.text("compliance-project-detail", [
         `${preset.publisher} · SCAP Security Guide ${preset.release}`,
         preset.url,
         preset.filename,
         preset.openscap.profile_id,
         ...(preset.coverage ? [preset.coverage] : []),
-        "Datastream SHA-256 " + preset.openscap.sha256,
+        preset.openscap.sha256 ? "Datastream SHA-256 " + preset.openscap.sha256 : "The scan records the verified release and file digests.",
       ].join("\n"));
     }
     const pending = this.selectionPending();

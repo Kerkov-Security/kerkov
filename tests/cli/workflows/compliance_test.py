@@ -29,7 +29,7 @@ from kerkov.cli.workflows.compliance import (
 from kerkov.core.cancellable_task import EventInterrupt
 from kerkov.core.compliance.baselines import builtin_baselines
 from kerkov.core.compliance.profile_sources import profile_catalog
-from kerkov.core.compliance.recommendation import profile_goal
+from kerkov.core.compliance.recommendation import BENCHMARKS, profile_goal
 from kerkov.core.compliance.scap_catalog import scap_catalog
 from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore, new_record
 from kerkov.core.knowledge_base.models import LedgerEntry, LedgerSection
@@ -184,16 +184,14 @@ def test_collect_custom_profile_assess_skips_remediation_prompts():
 
 
 @pytest.mark.parametrize("preset", scap_catalog(), ids=lambda preset: preset["id"])
-def test_assess_offers_every_pinned_scap_profile(tmp_path, preset):
+def test_assess_offers_every_scap_profile(tmp_path, preset):
     goal = profile_goal(preset["id"])
     cli = _create_mock_cli(choices=["1", goal, preset["id"], "0", "yes"])
     start = _assess(cli, "/assess", tmp_path)
     menu, profiles = cli.input_manager.choose.await_args_list[1:3]
     assert menu.args[0] == "Benchmark"
     assert [name for _, name in menu.args[1][: menu.kwargs["initial_count"]]] == [
-        "CIS",
-        "STIG",
-        "PCI DSS",
+        *BENCHMARKS.values(),
         "Other profiles",
     ]
     options = dict(profiles.args[1])
@@ -202,7 +200,11 @@ def test_assess_offers_every_pinned_scap_profile(tmp_path, preset):
     request = start.await_args.args[2]
     assert request.scap_preset_id == preset["id"]
     assert request.scan.profile == preset["filename"]
-    assert request.scan.openscap.model_dump() == preset["openscap"]
+    if preset["release"] == "latest":
+        assert request.scan.openscap is None
+        assert "sha256" not in preset["openscap"]
+    else:
+        assert request.scan.openscap.model_dump() == preset["openscap"]
     assert request.scan.user == "audit" and request.scan.port == 2222
     assert request.baseline_id is request.remediation is None
     assert not request.bootstrap_python
@@ -234,6 +236,8 @@ def test_escape_from_benchmark_profile_list_stops_before_ssh():
         ("\x1b[B\r", "stig"),
         ("\x1b[B\x1b[B\r", "pci"),
         ("rhel 10 cis\r", "rhel10"),
+        ("rhel 10 cis level  1\x1b[B\r", "rhel10"),
+        ("rhel 10 cis level 2\r", "rhel10-l2"),
         ("rhel 10 cis\x15\r", "cis"),
     ],
 )
@@ -254,6 +258,7 @@ def test_terminal_benchmark_shortcuts_preserve_direct_profile_search(keys, expec
                         ("pci", "PCI DSS"),
                         ("other", "Other profiles"),
                         ("rhel10", "CIS Level 1 Server · RHEL 10"),
+                        ("rhel10-l2", "CIS Level 2 Server · RHEL 10 · SSG 0.1.83"),
                     ],
                     filter_hint="Search all profiles",
                     initial_count=4,
@@ -476,6 +481,7 @@ def test_attention_recommends_review_and_a_scan_only_recheck(tmp_path):
 
 def _save_scap_assessment(workspace, preset=None, *, port=22):
     preset = preset or scap_catalog()[0]
+    settings = {"sha256": "a" * 64, **preset["openscap"]}
     request = _create_mock_request(
         "assess",
         baseline_id=None,
@@ -484,13 +490,17 @@ def _save_scap_assessment(workspace, preset=None, *, port=22):
             **_create_mock_request().scan.model_dump(),
             "port": port,
             "profile": preset["filename"],
-            "openscap": preset["openscap"],
+            "openscap": settings,
         },
     )
     record = new_record(request, preset["name"])
     record.update(
         status="attention",
-        plan={"profile": "/ws/scan.xml", "files": {"profile_sha256": "abc"}},
+        plan={
+            "profile": "/ws/scan.xml",
+            "files": {"profile_sha256": settings["sha256"]},
+            "scap_source": {"datastream_sha256": settings["sha256"]},
+        },
         before={
             "engine": "openscap",
             "evidence_status": "scanned",

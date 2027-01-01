@@ -15,6 +15,7 @@ from prompt_toolkit.layout import DynamicContainer, HSplit, Layout
 from prompt_toolkit.widgets import Frame, Label, RadioList, TextArea
 
 from kerkov.cli.choice_styles import CHOICE_INPUT_STYLE
+from kerkov.core.choice_filter import filter_words
 
 
 async def filtered_choice(
@@ -55,7 +56,7 @@ async def filtered_choice(
 
     def _filter(buffer: Buffer) -> None:
         nonlocal matches, rows
-        words = buffer.text.casefold().split()
+        words = filter_words(buffer.text)
         matches = (
             [
                 option

@@ -52,6 +52,7 @@ from kerkov.core.compliance.scap_catalog import (
     prepare_scap_playbook,
     prepare_scap_preset,
     read_scap_playbook,
+    resolve_scap_release,
     scap_preset,
 )
 from kerkov.core.compliance.scap_fixes import failed_scap_rules, plan_scap_fixes
@@ -139,7 +140,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         )
         if request.baseline_id and self.baseline is None:
             raise ValueError("Unknown compliance baseline")
-        if request.scan.openscap and (
+        if (request.scan.openscap or request.scap_preset_id is not None) and (
             self.baseline
             or (request.action != "assess" and not request.scap_fixes_of)
             or request.remediation
@@ -162,11 +163,12 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 "A custom profile supports assessment only with its saved checks"
             )
         self.scap_preset = scap_preset(request.scap_preset_id)
+        self.scap_offline = False
         if request.scap_preset_id is not None and (
             self.scap_preset is None
-            or request.scan.openscap is None
+            or request.scan.inputs_file is not None
             or request.scan.profile != self.scap_preset.filename
-            or request.scan.openscap.model_dump() != self.scap_preset.settings()
+            or not self._valid_catalog_settings(request)
         ):
             raise ValueError(
                 "The SCAP settings do not match the selected catalog profile"
@@ -244,6 +246,18 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         self._remembered = False
         self._writer: asyncio.Task[None] | None = None
 
+    def _valid_catalog_settings(self, request: WorkflowRequest) -> bool:
+        assert self.scap_preset is not None
+        settings = request.scan.openscap
+        if self.scap_preset.latest and not (
+            request.assessment_of or request.scap_fixes_of
+        ):
+            # Only the controller can resolve an upstream release for a new assessment.
+            return settings is None
+        return settings is not None and self.scap_preset.matches_settings(
+            settings.model_dump()
+        )
+
     @property
     def saved_evidence_preview(self) -> bool:
         return (
@@ -311,6 +325,41 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             )
         return preview
 
+    async def _resolve_benchmark(
+        self, previous: dict[str, Any] | None, interrupt: InterruptHandle | None
+    ) -> None:
+        assert self.scap_preset is not None
+        source = previous["plan"].get("scap_source") if previous else None
+        if previous and not isinstance(source, dict):
+            raise ValueError("Missing release details. Start a new assessment.")
+        resolve = resolve_scap_release(
+            Path(self.context.config.compliance_projects_dir), self.scap_preset, source
+        )
+        self.scap_preset, self.scap_offline = (
+            await run_cancellable(resolve, interrupt.interrupt_requested)
+            if interrupt is not None
+            else await resolve
+        )
+        settings = self.scap_preset.settings()
+        if previous:
+            if self.scan["openscap"] != settings:
+                raise ValueError("The saved assessment does not match its SCAP release")
+            return
+        self.request = WorkflowRequest.model_validate(
+            {
+                **self.request.model_dump(),
+                "scan": {**self.request.scan.model_dump(), "openscap": settings},
+            }
+        )
+        self.scan["openscap"] = settings
+        self.record.update(
+            request=self.request.model_dump(), signature=self.request.signature()
+        )
+        if self.scap_offline:
+            self.output.warning(
+                f"Update check unavailable. Using verified ComplianceAsCode {self.scap_preset.source()['release']} from cache."
+            )
+
     async def prepare(self, interrupt: InterruptHandle | None = None) -> None:
         blockers = controller_blockers(self.context.config)
         if blockers:
@@ -336,7 +385,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         )
         if error:
             raise ValueError(error)
-        previous = None
+        previous = saved = None
         source_id = (
             self.request.assessment_of
             or self.request.scap_fixes_of
@@ -380,8 +429,6 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     "Choose a completed OpenSCAP assessment with failed checks"
                 )
             saved = previous.get("after") or previous.get("before")
-            if self.scap_preset and (self.request.scap_fixes_of or saved):
-                self._check_scap_evidence(saved or {})
             if self.request.assessment_of or self.saved_evidence_preview:
                 self.record["before"] = saved
         preview = None
@@ -397,9 +444,16 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             package = self.scap_preset.package
             source = f"{package.publisher} RPM" if package else "upstream release"
             self.record["detail"] = (
-                f"Preparing the pinned SCAP benchmark. The first scan downloads the {source}."
+                "Checking for the latest stable ComplianceAsCode release and verifying the benchmark."
+                if self.scap_preset.latest
+                else f"Preparing the pinned SCAP benchmark. The first scan downloads the {source}."
             )
             self.publish()
+        if self.scap_preset and self.scap_preset.latest:
+            await self._resolve_benchmark(previous, interrupt)
+        if self.scap_preset and (self.request.scap_fixes_of or saved):
+            self._check_scap_evidence(saved or {})
+        if self.scap_preset and previous is None:
             prepare = prepare_scap_preset(
                 Path(self.context.config.compliance_projects_dir), self.scap_preset
             )
@@ -512,7 +566,13 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             )
         if preview and any(
             preview.get("plan", {}).get(key) != self.record["plan"].get(key)
-            for key in ("fingerprint", "files", "image", "community_collections")
+            for key in (
+                "fingerprint",
+                "files",
+                "image",
+                "community_collections",
+                "scap_source",
+            )
         ):
             raise ValueError(
                 "The preview does not match these settings or files. Preview again before applying"
@@ -977,6 +1037,8 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         }
         if self.scap_preset:
             self.record["plan"]["scap_source"] = self.scap_preset.source()
+            if self.scap_offline:
+                self.record["plan"]["scap_offline"] = True
 
     def _check_scap_evidence(self, assessment: dict[str, Any]) -> None:
         assert self.scap_preset is not None

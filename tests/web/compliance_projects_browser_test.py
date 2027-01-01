@@ -8,7 +8,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
-from kerkov.core.compliance.recommendation import recommend_profile
+from kerkov.core.compliance.recommendation import BENCHMARKS, recommend_profile
 from kerkov.core.compliance.scap_catalog import scap_preset
 from tests.web.host_compliance_browser_test import (
     _create_mock_access,
@@ -29,6 +29,21 @@ URL = "https://github.com/dev-sec/linux-baseline"
 COMMIT = "a" * 40
 
 
+def _bind_mock_release(record):
+    request = record["request"]
+    preset = scap_preset(request["scap_preset_id"])
+    record["plan"]["scap_source"] = preset.source()
+    if preset.latest:
+        assert "openscap" not in request["scan"]
+        request["scan"]["openscap"] = {**preset.settings(), "sha256": "9" * 64}
+        record["plan"]["scap_source"].update(
+            release="0.1.83",
+            datastream_sha256="9" * 64,
+            archive_sha256="8" * 64,
+            playbook_sha256="7" * 64,
+        )
+
+
 @pytest.mark.parametrize("width", [320, 390, 1024, 1440])
 def test_benchmark_picker_starts_visible_and_filters_only_matching_profiles(
     dashboard: Page, width
@@ -43,9 +58,7 @@ def test_benchmark_picker_starts_visible_and_filters_only_matching_profiles(
     expect(goal.locator("option")).to_have_text(
         [
             "All profiles",
-            "CIS",
-            "STIG",
-            "PCI DSS",
+            *BENCHMARKS.values(),
             "Other profiles",
             "General Linux hardening",
         ]
@@ -110,10 +123,14 @@ def test_sort_profiles_by_os_keeps_filters_and_numeric_release_order(
     )
     page.get_by_label("Search profiles", exact=True).fill("Debian")
     assert names.all_text_contents() == [
+        "ANSSI BP-028 Intermediary · Debian 12",
         "CIS Level 1 Server · Debian 12",
+        "CIS Level 2 Server · Debian 12",
         "PCI DSS mapped (partial) · Debian 12",
         "STIG mapped (partial) · Debian 12",
+        "ANSSI BP-028 Intermediary · Debian 13",
         "CIS Level 1 Server · Debian 13",
+        "CIS Level 2 Server · Debian 13",
         "PCI DSS mapped (partial) · Debian 13",
         "STIG mapped (partial) · Debian 13",
     ]
@@ -186,9 +203,17 @@ def test_automatic_scap_continues_only_the_requested_preview(
             "xccdf_counts": {"fail": 2, "notapplicable": 58, "notselected": 691},
         },
     )
+    _bind_mock_release(record)
+    record["plan"]["scap_offline"] = scenario == "saved"
     if scenario == "no automatic candidates":
         record["before"]["has_automatic_candidates"] = False
     finish(record)
+    card = page.get_by_role("article", name="Compliance assessment").last
+    expect(card).to_contain_text("ComplianceAsCode · SCAP Security Guide 0.1.83")
+    if scenario == "saved":
+        expect(card).to_contain_text("verified cache, update unavailable")
+    else:
+        expect(card).not_to_contain_text("update unavailable")
     counts = page.locator(".compliance-chat-counts").last
     expect(counts).to_contain_text("58 not applicable")
     expect(counts).to_contain_text("691 outside this profile")
@@ -234,6 +259,7 @@ def test_automatic_scap_continues_only_the_requested_preview(
             "scap_rule_ids": selected or None,
         },
         "plan": {
+            "scap_source": record["plan"]["scap_source"],
             "files": {"playbook": "a" * 64, "inventory": "b" * 64},
             "remediation": {"check": True} if selected else None,
             "scap_fixes": {
@@ -520,7 +546,10 @@ def test_search_finds_the_platform_and_prepares_the_selected_benchmark(
     page.get_by_role("searchbox", name="Search profiles").fill(query)
     match = page.locator("#compliance-projects button:visible")
     if title == "Ubuntu 24.04 STIG":
-        expect(match).to_have_count(4)
+        expect(match).to_have_count(5)
+        expect(
+            match.filter(has_text="CIS Level 2 Server · Ubuntu 24.04 LTS")
+        ).to_be_visible()
         expect(
             match.filter(has_text="PCI DSS mapped (partial) · Ubuntu 24.04 LTS")
         ).to_be_visible()
@@ -554,8 +583,9 @@ def test_search_finds_the_platform_and_prepares_the_selected_benchmark(
     [
         (390, 9, "pci dss", "PCI DSS v4.0.1", "pci-dss"),
         (1440, 10, "pci dss", "PCI DSS v4.0.1", "pci-dss"),
-        (390, 9, "cis", "CIS Level 1 Server", "cis_server_l1"),
-        (1440, 10, "cis", "CIS Level 1 Server", "cis_server_l1"),
+        (390, 9, "cis level 1", "CIS Level 1 Server", "cis_server_l1"),
+        (1440, 10, "cis level 1", "CIS Level 1 Server", "cis_server_l1"),
+        (390, 10, "cis level 2", "CIS Level 2 Server", "cis"),
         (390, 9, "stig openscap", "DISA STIG", "stig"),
         (1440, 9, "stig openscap", "DISA STIG", "stig"),
         (390, 10, "stig", "DISA STIG", "stig"),
@@ -574,7 +604,7 @@ def test_catalog_profile_launches_openscap_without_manual_datastream_fields(
     expect(match).to_contain_text(f"{title} · RHEL {major}")
     match.click()
     expect(page.locator("#compliance-project-status")).to_contain_text(
-        "pinned SCAP release"
+        "latest stable release"
     )
     expect(page.locator("#compliance-openscap")).to_be_hidden()
     expect(page.locator("#compliance-advanced")).to_be_hidden()
@@ -583,15 +613,10 @@ def test_catalog_profile_launches_openscap_without_manual_datastream_fields(
     assert request["action"] == "assess"
     assert (
         request["scap_preset_id"]
-        == f"{profile.replace('_', '-')}-rhel{major}-ssg-0.1.82"
+        == f"{profile.replace('_', '-')}-rhel{major}-ssg-latest"
     )
     assert request["scan"]["profile"] == f"ssg-rhel{major}-ds.xml"
-    assert request["scan"]["openscap"]["distribution"] == "RedHat"
-    assert request["scan"]["openscap"]["version"] == f"{major}.*"
-    assert (
-        request["scan"]["openscap"]["profile_id"]
-        == f"xccdf_org.ssgproject.content_profile_{profile}"
-    )
+    assert "openscap" not in request["scan"]
     assert request["remediation"] is None
     assert sent(page, "compliance.project.prepare") == []
     expect(page.get_by_role("article", name="Compliance assessment")).to_contain_text(
@@ -913,11 +938,11 @@ def test_failed_community_scan_opens_evidence_review_directly(dashboard: Page, r
     expect(card).to_contain_text("high severity" if related else "high impact")
     card.get_by_text("Publisher remediation guidance").click()
     expect(card.get_by_text("Use the publisher’s guidance.")).to_be_visible()
-    import_button = card.get_by_role("button", name="Import pinned playbook")
+    import_button = card.get_by_role("button", name="Import playbook for review")
     assert sent(page, "compliance.project.prepare") == []
     if related:
         expect(card).to_contain_text(
-            "scan the host with root access or noninteractive sudo"
+            "Scan with root or noninteractive sudo to use automatic or individual fixes."
         )
         expect(import_button).to_be_visible()
         import_button.click()
@@ -937,7 +962,7 @@ def test_failed_community_scan_opens_evidence_review_directly(dashboard: Page, r
         expect(page.locator("#compliance-status")).not_to_have_text("Working…")
         _fix_import_reply(page, detail="The download failed. Try again.")
         expect(import_button).to_be_visible()
-        expect(primary).to_have_text("Import pinned playbook")
+        expect(primary).to_have_text("Import playbook for review")
         import_button.click()
         assert len(sent(page, "compliance.project.prepare")) == 2
         _fix_import_reply(page, available=["pci-dss-rhel9"], fix=_mock_pci_playbook())
@@ -1119,9 +1144,9 @@ def test_same_datastream_wrong_profile_cannot_offer_fixes(dashboard: Page, previ
         )
         card = page.get_by_role("article", name="Compliance fix review")
         expect(card).to_contain_text("This profile has no paired playbook")
-        expect(card.get_by_role("button", name="Import pinned playbook")).to_have_count(
-            0
-        )
+        expect(
+            card.get_by_role("button", name="Import playbook for review")
+        ).to_have_count(0)
     assert not sent(page, "compliance.run")
 
 
@@ -1157,8 +1182,24 @@ def test_fix_library_filters_each_rhel10_benchmark(dashboard: Page):
         ("PCI DSS", "PCI DSS v4.0.1"),
     ):
         dialog.get_by_label("Benchmark family").select_option(family)
-        expect(dialog.get_by_role("article")).to_have_count(1)
-        expect(dialog.get_by_role("article")).to_contain_text(f"{title} · RHEL 10")
+        expect(dialog.get_by_role("article")).to_have_count(2 if family == "CIS" else 1)
+        expect(dialog.get_by_role("article", name=f"{title} · RHEL 10")).to_be_visible()
+        if family == "CIS":
+            expect(
+                dialog.get_by_role("article", name="CIS Level 2 Server · RHEL 10")
+            ).to_be_visible()
+
+
+def test_fix_library_distinguishes_cis_levels_on_rhel10(dashboard: Page):
+    open_compliance(dashboard)
+    dashboard.get_by_role("button", name="Community fixes", exact=True).click()
+    dialog = dashboard.get_by_role("dialog", name="Community fixes")
+    _reply(dashboard, "compliance.fixes", available=[])
+    dialog.get_by_label("Search fixes").fill("rhel 10 level  1")
+    expect(dialog.get_by_role("article")).to_have_count(1)
+    expect(dialog.get_by_role("article")).to_contain_text(
+        "CIS Level 1 Server · RHEL 10"
+    )
 
 
 def test_fix_library_excludes_whole_playbooks_for_partial_profiles(dashboard: Page):
@@ -1183,6 +1224,13 @@ def test_fix_library_excludes_whole_playbooks_for_partial_profiles(dashboard: Pa
     [
         ("cis", "rhel", 9, "cis_server_l1"),
         ("cis", "rhel", 10, "cis_server_l1"),
+        ("nist", "rhel", 10, "cui"),
+        ("hipaa", "almalinux", 10, "hipaa"),
+        ("cis_l2", "ubuntu", 24, "cis_level2_server"),
+        ("e8", "rocky", 10, "e8"),
+        ("bsi", "rhel", 9, "bsi"),
+        ("anssi", "debian", 13, "anssi_bp28_intermediary"),
+        ("iec", "rocky", 9, "iec_62443_sl2"),
         ("stig", "rhel", 9, "stig"),
         ("stig", "rhel", 10, "stig"),
         ("pci", "rhel", 9, "pci-dss"),
@@ -1224,19 +1272,22 @@ def test_scap_individual_fixes_require_selection_to_apply(
     expect(card).to_contain_text(preset.name)
     if preset.mapping:
         expect(card).to_contain_text("Partial coverage.")
-        expect(card).to_contain_text(str(preset.mapping.count))
+        expect(card).to_contain_text(preset.description)
     action = card.locator("button.inventory-primary:visible")
     expect(action).to_have_text("Scan with recommended profile")
     action.click()
     if preset.mapping:
         expect(page.locator("#compliance-project-detail")).to_contain_text(
-            preset.mapping.description
+            preset.description
         )
     scan = last_request(page, "compliance.run")
     request = scan["workflow_request"]
     assert request["action"] == "assess"
     assert request["scap_preset_id"] == preset.id
-    assert request["scan"]["openscap"] == preset.settings()
+    if preset.latest:
+        assert "openscap" not in request["scan"]
+    else:
+        assert request["scan"]["openscap"] == preset.settings()
     assert request["scan"]["profile"] == preset.filename
     assessment.update(
         label=preset.name,
@@ -1250,6 +1301,8 @@ def test_scap_individual_fixes_require_selection_to_apply(
             "xccdf_counts": {"fail": 2},
         },
     )
+
+    _bind_mock_release(assessment)
 
     def complete(run, message_id):
         emit_socket(
@@ -1281,6 +1334,7 @@ def test_scap_individual_fixes_require_selection_to_apply(
         "status": "previewed",
         "request": auto_request,
         "plan": {
+            "scap_source": assessment["plan"]["scap_source"],
             "scap_fixes": {
                 "selected": ["rule-1", "rule-2"],
                 "modules": {"ansible.posix.sysctl": {"version": "2.1.0"}},
@@ -1358,12 +1412,13 @@ def test_scap_individual_fixes_require_selection_to_apply(
         "id": "c" * 32,
         "request": launch["workflow_request"],
         "plan": {
+            "scap_source": assessment["plan"]["scap_source"],
             "scap_fixes": {
                 **auto["plan"]["scap_fixes"],
                 "selected": ["rule-1"],
                 "modules": {},
                 "task_count": 1,
-            }
+            },
         },
     }
     complete(subset, launch["message_id"])

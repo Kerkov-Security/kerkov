@@ -691,8 +691,8 @@ profile screen is needed.
 ## Compliance
 
 In **Conversation**, type **run compliance** or `/assess`. Check the host
-and port on the card. Choose **CIS**, **STIG** or **PCI DSS** from
-**Benchmark**, then choose **Find matching profile**. Selecting a benchmark
+and port on the card. Choose a [supported profile family](../reference/tools/compliance.md#openscap-community-profiles)
+from **Benchmark**, then choose **Find matching profile**. Selecting a benchmark
 alone does not contact the host. Check the detected OS and profile before
 starting the scan. **Other profiles** opens the profile library.
 
@@ -785,7 +785,7 @@ Choose **STIG-aligned** for AlmaLinux and Rocky Linux. **DISA STIG** lists
 the separate DISA profiles. For a **mapped (partial)** profile on Debian
 or Ubuntu, start with a scan. Kerkov offers individual tasks from the
 target OS after assessment and excludes the full playbook from this library.
-**Import** caches the pinned source and immediately shows its entry
+**Import** verifies and caches the source and immediately shows its entry
 point, hashes, and source preview. Imported items can be reopened with
 **Review playbook**.
 
@@ -938,17 +938,25 @@ The recommendation depends on the host release, installed tools and benchmark.
 | CIS Linux | CIS Level 1 Server | CIS Level 1 Server | CIS Level 1 Server |
 | DISA STIG | DISA STIG with OpenSCAP and Python 3, otherwise MITRE RHEL 9 STIG | DISA STIG | DISA STIG |
 | PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS mapped (partial) |
+| CIS Level 2 Server | Supported | Supported | Supported |
+| NIST SP 800-171 Rev. 3 | Supported | Supported | — |
+| HIPAA Security Rule | Supported | Supported | — |
+| BSI SYS.1.1 and SYS.1.3 | Supported | Supported | — |
+| ACSC Essential Eight | Supported | Supported | — |
+| ANSSI BP-028 Intermediary | Supported | Supported | — |
+| IEC 62443-4-2 SL2 | Supported | — | — |
 
-Debian 12 and 13 support CIS Level 1 Server and partial mappings for STIG and
+Debian 12 and 13 support CIS Levels 1 and 2, ANSSI BP-028 Intermediary and partial mappings for STIG and
 PCI DSS. A **mapped (partial)** profile covers only checks that the selected
-benchmark and the distribution share. The recommendation shows the reference
+benchmark and the distribution share. The prepared plan records the reference
 profile and rule count. Use **Automatic fixes** or **Choose individual fixes**
 as usual. See [mapped profile coverage](../reference/tools/compliance.md#mapped-profile-coverage)
 before using these results as evidence.
 
 AlmaLinux and Rocky Linux
-9 and 10 support **CIS Level 1 Server**, **STIG-aligned** and **PCI DSS v4.0.1**
-with automatic fixes. STIG-aligned profiles use RHEL content adapted by the
+9 and 10 support both CIS server levels, STIG-aligned, PCI DSS, HIPAA, BSI,
+Essential Eight and ANSSI with automatic fixes. IEC SL2 covers version 9.
+NIST Rev. 3 covers AlmaLinux 9 and both Rocky Linux releases. STIG-aligned profiles use RHEL content adapted by the
 distribution. **General Linux hardening** remains a separate DevSec role.
 
 On Ubuntu 24.04, Debian, AlmaLinux and Rocky Linux the read-only probe checks for executable `/usr/bin/oscap` and
@@ -960,9 +968,10 @@ and make sure Python 3 is available before repeating detection.
 You can also choose **Sort by OS** or **Sort by name** in the profile picker,
 search for a benchmark and release, such as **CIS RHEL 10**, and
 select **Scan host**. For [catalog OpenSCAP profiles](../reference/tools/compliance.md#openscap-community-profiles),
-the controller downloads and verifies the pinned SCAP Security Guide release on
-first use (about 175 MB for the upstream archive or under 4 MB for a distribution
-RPM). The approved scan checks the target's distribution
+the controller verifies the latest stable upstream release on first use and
+checks for updates every six hours when used. Distribution RPMs have separate
+verified versions. [Saved scans and their fixes](../reference/tools/compliance.md#scap-content-updates)
+keep the same content through verification. The approved scan checks the target's distribution
 and release and uses its installed OpenSCAP scanner. Use
 [individual fix selection](#select-openscap-fixes) to review the changes.
 
@@ -1202,8 +1211,9 @@ report is being saved, the table retries automatically with the same filters.
 After applying catalog OpenSCAP fixes, the console and terminal show how
 many selected checks passed, still failed or could not be confirmed. They
 show up to three selected checks and three new failures with their before and
-after results. This can explain why the total number of failures stayed the
-same even when a selected check passed.
+after results. The summary uses the check title when available. The full
+report also shows the rule ID. For example, installing AIDE can satisfy
+one check and make its scan notification check apply for the first time.
 
 After Apply, **Review new failures** filters the table to checks that failed
 during verification and had a different result before Apply. Check the

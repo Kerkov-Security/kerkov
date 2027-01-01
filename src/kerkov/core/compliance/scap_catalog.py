@@ -1,35 +1,48 @@
-"""Pinned SCAP benchmarks and their verified local cache."""
+"""SCAP catalog choices, resolved releases and immutable saved benchmarks."""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
-import os
+import re
 import tempfile
 import zipfile
-from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
 import aiofiles
 import httpx
 
+from kerkov.core.compliance.openscap import datastream_bytes
 from kerkov.core.compliance.reports import MAX_REPORT_BYTES
-from kerkov.core.compliance.scap_mappings import ControlMapping, mapped_datastream
+from kerkov.core.compliance.scap_fixes import validated_scap_play
+from kerkov.core.compliance.scap_mappings import (
+    ControlMapping,
+    bind_mapping,
+    mapped_datastream,
+)
 from kerkov.core.compliance.scap_packages import (
     MAX_PACKAGE_BYTES,
     SCAP_PACKAGES,
     ScapPackage,
     extract_scap_package,
 )
-from kerkov.core.private_files import FileLease, is_lease_busy, prepare_private_parent
+from kerkov.core.compliance.scap_releases import (
+    RELEASES,
+    ScapRelease,
+    cache_lock,
+    current_release,
+    open_release,
+    release_cache,
+    verified_archive,
+)
+from kerkov.core.private_files import prepare_private_parent
 
 _RELEASE = "0.1.82"
 _RELEASE_NAME = f"scap-security-guide-{_RELEASE}"
-_REPOSITORY = "https://github.com/ComplianceAsCode/content/releases"
-_RELEASE_URL = f"{_REPOSITORY}/tag/v{_RELEASE}"
-_ARCHIVE_URL = f"{_REPOSITORY}/download/v{_RELEASE}/{_RELEASE_NAME}.zip"
+_RELEASE_URL = f"{RELEASES}/tag/v{_RELEASE}"
+_ARCHIVE_URL = f"{RELEASES}/download/v{_RELEASE}/{_RELEASE_NAME}.zip"
 _ARCHIVE_SHA256 = "765e84bdce7f9055f9b9c2dd0ee2b713d4255f8eec94eac6d35ea4973c28919c"
 _MAX_ARCHIVE_BYTES = 190 * 1024 * 1024
 
@@ -45,6 +58,17 @@ class ScapBenchmark:
 _PCI = ScapBenchmark("pci-dss", "pci", "PCI DSS", "PCI DSS v4.0.1")
 _CIS = ScapBenchmark("cis_server_l1", "cis", "CIS", "CIS Level 1 Server")
 _DEB_CIS = ScapBenchmark("cis_level1_server", "cis", "CIS", "CIS Level 1 Server")
+_NIST = ScapBenchmark("cui", "nist", "NIST SP 800-171", "NIST SP 800-171 Rev. 3")
+_HIPAA = ScapBenchmark("hipaa", "hipaa", "HIPAA", "HIPAA Security Rule")
+_CIS_L2 = ScapBenchmark("cis", "cis_l2", "CIS", "CIS Level 2 Server")
+_DEB_CIS_L2 = replace(_CIS_L2, profile="cis_level2_server")
+_BSI = ScapBenchmark("bsi", "bsi", "BSI", "BSI SYS.1.1 and SYS.1.3")
+_E8 = ScapBenchmark("e8", "e8", "Essential Eight", "ACSC Essential Eight")
+_ANSSI = ScapBenchmark(
+    "anssi_bp28_intermediary", "anssi", "ANSSI", "ANSSI BP-028 Intermediary"
+)
+_IEC = ScapBenchmark("iec_62443_sl2", "iec", "IEC 62443", "IEC 62443-4-2 SL2")
+_SERVER = (_CIS_L2, _HIPAA, _NIST, _BSI, _E8, _ANSSI)
 _STIG = ScapBenchmark("stig", "stig", "DISA STIG", "DISA STIG")
 _DERIVED_STIG = ScapBenchmark("stig", "stig", "STIG-aligned", "STIG-aligned")
 _MAPPED_STIG = ScapBenchmark(
@@ -72,6 +96,9 @@ class ScapPreset:
     os_id: _Distribution = "rhel"
     package: ScapPackage | None = None
     mapping: ControlMapping | None = None
+    latest: bool = False
+    upstream: ScapRelease | None = None
+    upstream_playbook_sha256: str = ""
 
     @property
     def release(self) -> str:
@@ -106,7 +133,11 @@ class ScapPreset:
 
     @property
     def id(self) -> str:
-        release = self.package.release if self.package else _RELEASE
+        release = (
+            self.package.release
+            if self.package
+            else "latest" if self.latest else _RELEASE
+        )
         return f"{self.fix_id}-ssg-{release}"
 
     @property
@@ -115,6 +146,8 @@ class ScapPreset:
 
     @property
     def description(self) -> str:
+        if self.mapping and self.latest and not self.upstream:
+            return "Partial coverage. Only shared rules with matching values and target OS fixes are used."
         if self.mapping:
             return f"Partial coverage with {self.mapping.count} checks for {self.platform}. Automatic fixes cover eligible failures."
         if self.package:
@@ -141,6 +174,10 @@ class ScapPreset:
 
     @property
     def playbook_sha256(self) -> str:
+        if self.latest:
+            if not self.upstream_playbook_sha256:
+                raise ValueError("Resolve the SCAP release before using its playbook")
+            return self.upstream_playbook_sha256
         if self.mapping:
             return self.mapping.playbook_sha256
         if self.package:
@@ -152,8 +189,20 @@ class ScapPreset:
             "distribution": _DISTRIBUTIONS[self.os_id],
             "version": self.release if self.os_id == "ubuntu" else f"{self.major}.*",
             "profile_id": self.profile_id,
-            "sha256": self.sha256,
+            **({"sha256": self.sha256} if self.sha256 else {}),
         }
+
+    def matches_settings(self, settings: Any) -> bool:
+        if self.sha256:
+            return settings == self.settings()
+        if not isinstance(settings, dict):
+            return False
+        digest = settings.get("sha256")
+        return (
+            isinstance(digest, str)
+            and re.fullmatch(r"[a-f0-9]{64}", digest) is not None
+            and settings == {**self.settings(), "sha256": digest}
+        )
 
     def source(self) -> dict[str, str]:
         if self.package:
@@ -164,6 +213,30 @@ class ScapPreset:
                 "archive_sha256": self.package.sha256,
                 "filename": self.filename,
             }
+        if self.latest:
+            source = {
+                "publisher": (
+                    "Kerkov via ComplianceAsCode"
+                    if self.mapping
+                    else "ComplianceAsCode"
+                ),
+                "url": f"{RELEASES}/latest",
+                "release": "latest",
+                "filename": self.filename,
+            }
+            if self.upstream:
+                source.update(
+                    url=f"{RELEASES}/tag/v{self.upstream.version}",
+                    release=self.upstream.version,
+                    archive_sha256=self.upstream.sha256,
+                    datastream_sha256=self.sha256,
+                    playbook_sha256=self.playbook_sha256,
+                )
+            if self.mapping:
+                source["coverage"] = (
+                    self.mapping.description if self.upstream else self.description
+                )
+            return source
         return {
             "publisher": (
                 "Kerkov via ComplianceAsCode" if self.mapping else "ComplianceAsCode"
@@ -226,7 +299,7 @@ _PRESETS = {
     )
 }
 for _package in SCAP_PACKAGES:
-    for _benchmark in (_CIS, _DERIVED_STIG, _PCI):
+    for _benchmark in (_CIS, _DERIVED_STIG, _PCI, *_SERVER, _IEC):
         if _benchmark.profile in _package.playbooks:
             _preset = ScapPreset(
                 _package.major,
@@ -319,18 +392,57 @@ for _preset in (
     _PRESETS[_preset.id] = _preset
 
 
+def _choices() -> dict[str, ScapPreset]:
+    # Immutable release IDs stay valid for saved runs. New upstream selections
+    # resolve only after the workflow admits a scan, never while listing profiles.
+    presets = [
+        p if p.package else replace(p, sha256="", latest=True)
+        for p in _PRESETS.values()
+    ]
+    extra: dict[tuple[_Distribution, int], tuple[ScapBenchmark, ...]] = {
+        ("rhel", 9): (*_SERVER, _IEC),
+        ("rhel", 10): _SERVER,
+        ("almalinux", 9): (*_SERVER, _IEC),
+        ("debian", 12): (_DEB_CIS_L2, _ANSSI),
+        ("debian", 13): (_DEB_CIS_L2, _ANSSI),
+        ("ubuntu", 24): (_DEB_CIS_L2,),
+    }
+    for (os_id, major), benchmarks in extra.items():
+        presets.extend(
+            ScapPreset(major, "", benchmark, os_id, latest=True)
+            for benchmark in benchmarks
+        )
+    return {item.id: item for item in presets}
+
+
+_CHOICES = _choices()
+
+
 def scap_preset(preset_id: str | None) -> ScapPreset | None:
-    return _PRESETS.get(preset_id) if preset_id else None
+    if not preset_id:
+        return None
+    return _PRESETS.get(preset_id) or _CHOICES.get(preset_id)
 
 
-def scap_presets() -> tuple[ScapPreset, ...]:
+def pinned_presets() -> tuple[ScapPreset, ...]:
+    """Return historical and distribution builds whose digests are known offline."""
     return tuple(_PRESETS.values())
 
 
+def scap_presets() -> tuple[ScapPreset, ...]:
+    return tuple(_CHOICES.values())
+
+
 def scap_catalog() -> list[dict[str, Any]]:
+    previous = {
+        p.fix_id: {"previous_id": p.id, "previous_sha256": p.sha256}
+        for p in pinned_presets()
+        if not p.package
+    }
     return [
         {
             **preset.source(),
+            **previous.get(preset.fix_id, {}),
             "id": preset.id,
             "name": preset.name,
             "platform": (
@@ -341,7 +453,7 @@ def scap_catalog() -> list[dict[str, Any]]:
             "description": preset.description,
             "openscap": preset.settings(),
         }
-        for preset in _PRESETS.values()
+        for preset in scap_presets()
     ]
 
 
@@ -432,13 +544,112 @@ def _scap_cache(root: Path, package: ScapPackage | None = None) -> Path:
     return directory
 
 
+def _upstream_dir(root: Path, release: ScapRelease) -> Path:
+    directory = release_cache(root) / release.sha256
+    if directory.resolve() != directory:
+        raise ValueError("SCAP cache directory must not use symlinks")
+    return directory
+
+
+def _release_member(
+    bundle: zipfile.ZipFile, release: ScapRelease, relative: str
+) -> bytes:
+    name = f"{release.name}/{relative}"
+    entries = [e for e in bundle.infolist() if e.filename == name]
+    if len(entries) != 1 or not 0 < entries[0].file_size <= MAX_REPORT_BYTES:
+        raise ValueError(
+            f"Missing, ambiguous or oversized SCAP release file {relative}"
+        )
+    return bundle.read(entries[0])
+
+
+def _bind_upstream(
+    root: Path,
+    preset: ScapPreset,
+    release: ScapRelease,
+    archive: Path,
+    saved: dict[str, Any] | None,
+) -> ScapPreset:
+    if preset.benchmark == _NIST and tuple(map(int, release.version.split("."))) < (
+        0,
+        1,
+        83,
+    ):
+        raise ValueError("This release predates the NIST SP 800-171 Rev. 3 profiles")
+    with open_release(archive, release) as bundle:
+        book = _release_member(bundle, release, f"ansible/{preset.playbook}")
+        playbook_sha256 = hashlib.sha256(book).hexdigest()
+        stream = _release_member(bundle, release, f"ssg-{preset.product}-ds.xml")
+        mapping = preset.mapping
+        if mapping:
+            reference = _release_member(
+                bundle, release, f"ssg-{mapping.reference}-ds.xml"
+            )
+            mapping, stream = bind_mapping(mapping, stream, reference, playbook_sha256)
+    if saved is None:
+        validated_scap_play(book)
+    resolved = replace(
+        preset,
+        upstream=release,
+        sha256=hashlib.sha256(stream).hexdigest(),
+        upstream_playbook_sha256=playbook_sha256,
+        mapping=mapping,
+    )
+    if saved is not None and any(
+        saved.get(k) != v for k, v in resolved.source().items()
+    ):
+        raise ValueError(
+            "The benchmark or playbook differs from the saved SCAP assessment"
+        )
+    directory = _upstream_dir(root, release)
+    prepare_private_parent(directory, managed_parent=directory)
+    with tempfile.TemporaryDirectory(dir=directory) as name:
+        stage = Path(name)
+        (stage / preset.filename).write_bytes(stream)
+        datastream_bytes(stage / preset.filename, resolved.sha256, preset.profile_id)
+        (stage / preset.playbook).write_bytes(book)
+        for filename, digest in (
+            (preset.filename, resolved.sha256),
+            (preset.playbook, playbook_sha256),
+        ):
+            if not _cached_match(directory / filename, digest):
+                (stage / filename).replace(directory / filename)
+    return resolved
+
+
+async def resolve_scap_release(
+    root: Path, preset: ScapPreset, saved: dict[str, Any] | None = None
+) -> tuple[ScapPreset, bool]:
+    """Bind a catalog choice to verified content before approval and preserve it for recovery."""
+    if not preset.latest:
+        return preset, False
+    async with verified_archive(root, saved) as (release, archive, offline):
+        extract = asyncio.create_task(
+            asyncio.to_thread(_bind_upstream, root, preset, release, archive, saved)
+        )
+        try:
+            return await asyncio.shield(extract), offline
+        except asyncio.CancelledError:
+            await asyncio.gather(extract, return_exceptions=True)
+            raise
+
+
 async def prepare_scap_preset(root: Path, preset: ScapPreset) -> Path:
+    if preset.latest:
+        if not preset.upstream:
+            raise ValueError("Resolve the SCAP release before scanning")
+        return _upstream_dir(root, preset.upstream) / preset.filename
     return await _prepare_release_file(
         root, preset.filename, preset.sha256, preset.package, preset.mapping
     )
 
 
 async def prepare_scap_playbook(root: Path, preset: ScapPreset) -> Path:
+    if preset.latest:
+        if not preset.upstream:
+            preset, _ = await resolve_scap_release(root, preset)
+        assert preset.upstream is not None
+        return _upstream_dir(root, preset.upstream) / preset.playbook
     return await _prepare_release_file(
         root, preset.playbook, preset.playbook_sha256, preset.package
     )
@@ -456,13 +667,51 @@ def read_scap_playbook(path: Path, preset: ScapPreset) -> bytes:
     return body
 
 
+def review_scap_playbook(
+    root: Path, path: Path, preset: ScapPreset
+) -> tuple[bytes, dict[str, str]]:
+    """Verify an imported playbook against its cached release, without fetching updates."""
+    if not preset.latest:
+        return read_scap_playbook(path, preset), {}
+    release = current_release(root)
+    if (
+        release is None
+        or path != _upstream_dir(root, release) / preset.playbook
+        or path.is_symlink()
+    ):
+        raise ValueError("The SCAP release changed. Import the playbook again.")
+    with open_release(release_cache(root) / f"{release.sha256}.zip", release) as bundle:
+        book = _release_member(bundle, release, f"ansible/{preset.playbook}")
+    resolved = replace(
+        preset,
+        upstream=release,
+        upstream_playbook_sha256=hashlib.sha256(book).hexdigest(),
+    )
+    return read_scap_playbook(path, resolved), {
+        "url": f"{RELEASES}/tag/v{release.version}",
+        "version": release.version,
+        "revision": release.sha256,
+    }
+
+
 def cached_scap_playbook(
     root: Path, preset: ScapPreset, *, verify: bool = False
 ) -> Path | None:
-    path = _scap_cache(root, preset.package) / preset.playbook
+    if preset.latest:
+        release = preset.upstream or current_release(root)
+        if not release:
+            return None
+        path = _upstream_dir(root, release) / preset.playbook
+    else:
+        path = _scap_cache(root, preset.package) / preset.playbook
+    if not path.is_file() or path.is_symlink():
+        return None
     if verify:
-        return path if _cached_match(path, preset.playbook_sha256) else None
-    return path if path.is_file() and not path.is_symlink() else None
+        try:
+            review_scap_playbook(root, path, preset)
+        except (OSError, ValueError):
+            return None
+    return path
 
 
 def _has_sources(root: Path, mapping: ControlMapping) -> bool:
@@ -492,24 +741,8 @@ async def _prepare_release_file(
     mapping: ControlMapping | None = None,
 ) -> Path:
     directory = _scap_cache(root, package)
-    prepare_private_parent(directory, managed_parent=directory)
-    if os.name != "nt" and directory.stat().st_uid != os.geteuid():
-        raise ValueError("SCAP cache directory must be owned by you")
     destination = directory / filename
-    lock_path = directory / "generations.lock"
-    while True:
-        if lock_path.is_symlink():
-            raise ValueError("SCAP cache lock must not be a symlink")
-        try:
-            lease = FileLease(lock_path)
-            break
-        except OSError as exc:
-            # Windows uses EACCES for both lock contention and denied file opens.
-            # Only an open error carries the filename.
-            if exc.filename is not None or not is_lease_busy(exc):
-                raise
-            await asyncio.sleep(0.25)
-    with closing(lease):
+    async with cache_lock(directory):
         if await asyncio.to_thread(_cached_match, destination, sha256):
             return destination
         with tempfile.TemporaryDirectory(prefix=".stage-", dir=directory) as name:

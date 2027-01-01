@@ -221,7 +221,16 @@ def run_view(record: Dict[str, Any], *, compact: bool = False) -> RenderableType
         line.append(f"{check.get('name', '')}: {check.get('detail', '')}")
         parts.append(line)
 
-    changes = (record.get("plan") or {}).get("changes")
+    plan = record.get("plan") or {}
+    source = plan.get("scap_source")
+    if source:
+        origin = f"{source.get('publisher', 'SCAP')} · SCAP Security Guide {source.get('release', '')}"
+        if plan.get("scap_offline"):
+            origin += " (verified cache, update unavailable)"
+        parts.append(Text(origin, style="dim"))
+        if source.get("coverage"):
+            parts.append(Text(source["coverage"]))
+    changes = plan.get("changes")
     if changes:
         parts.append(Text(f"Plan: {changes}", style="dim"))
 

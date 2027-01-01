@@ -7,6 +7,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
+from kerkov.core.compliance.recommendation import BENCHMARKS
 from kerkov.core.compliance.scap_catalog import scap_preset
 from tests.web.compliance_projects_browser_test import URL, _open, _ready, _reply
 from tests.web.host_compliance_browser_test import (
@@ -124,7 +125,7 @@ def test_chat_benchmark_picker_requires_an_explicit_matching_request(
     select = card.get_by_role("combobox", name="Benchmark")
     expect(select).to_be_enabled()
     expect(select.locator("option")).to_contain_text(
-        ["CIS", "STIG", "PCI DSS", "Other profiles"]
+        [*BENCHMARKS.values(), "Other profiles"]
     )
     select.select_option(goal)
     expect(select).to_have_value(goal)

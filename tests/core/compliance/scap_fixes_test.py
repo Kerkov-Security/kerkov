@@ -191,6 +191,28 @@ def test_automatic_fixes_require_every_task_to_be_eligible(tmp_path):
     assert individual["task_count"] == 2
 
 
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        {"ansible.builtin.command": "unexpected command"},
+        {"block": [{"ansible.builtin.shell": "unexpected command"}]},
+        {"ansible.builtin.command": "/usr/sbin/service auditd restart", "args": {}},
+    ],
+)
+def test_new_task_implementations_require_individual_selection(tmp_path, replacement):
+    rule = "package_aide_installed"
+    params, tasks = _audit_tasks(tmp_path, "rhel", 9, [rule])
+    del tasks[0]["ansible.builtin.debug"]
+    tasks[0].update(replacement)
+    play = yaml.safe_load(params["pinned_playbook"])
+    play[0]["tasks"] = tasks
+    params["pinned_playbook"] = yaml.safe_dump(play).encode()
+    preview = plan_scap_fixes(**params, selected=None, automatic=True)
+    assert not preview["selected"] and not preview["automatic_candidates"]
+    assert not preview["available"][0]["automatic"]
+    assert not params["destination"].exists()
+
+
 def _audit_tasks(tmp_path, os_id, major, rules, *, restart=False):
     prefix = "xccdf_org.ssgproject.content_rule_"
     evidence = Mock(spec=ReviewEvidence)
@@ -267,7 +289,9 @@ def test_audit_rules_loader_only_for_selected_watches(tmp_path, os_id, major, lo
         assert actual == tasks
         return
 
-    check, install, restrict = actual[:-3]
+    facts, check, install, restrict = actual[:-3]
+    assert facts["ansible.builtin.package_facts"] == {"manager": "rpm"}
+    assert install["when"] == "'audit-rules' not in ansible_facts.packages"
     assert install["ansible.builtin.package"] == {
         "name": "audit-rules",
         "state": "present",
@@ -285,8 +309,8 @@ def test_audit_rules_loader_only_for_selected_watches(tmp_path, os_id, major, lo
         f"not {check['register']}.stat.exists",
     ]
     individual = plan_scap_fixes(**params, selected=[prefix + rules[0]])
-    assert yaml.safe_load(destination.read_text())[0]["tasks"] == actual[:4]
-    assert individual["available"][0]["tasks"] == [t["name"] for t in actual[:4]]
+    assert yaml.safe_load(destination.read_text())[0]["tasks"] == actual[:5]
+    assert individual["available"][0]["tasks"] == [t["name"] for t in actual[:5]]
     assert individual["available"][-1]["tasks"] == [rules[2]]
 
 
@@ -320,15 +344,17 @@ def test_service_prerequisite_only_for_selected_restarts(tmp_path, os_id):
     plan_scap_fixes(**params, selected=[prefix + rules[-1]])
     assert yaml.safe_load(dest.read_bytes())[0]["tasks"] == tasks[-1:]
     plan = plan_scap_fixes(**params, selected=None, automatic=True)
-    install, *rest = yaml.safe_load(dest.read_bytes())[0]["tasks"]
+    facts, install, *rest = yaml.safe_load(dest.read_bytes())[0]["tasks"]
+    assert facts["ansible.builtin.package_facts"] == {"manager": "rpm"}
+    assert install["when"] == "'initscripts-service' not in ansible_facts.packages"
     assert install["ansible.builtin.package"] == {
         "name": "initscripts-service",
         "state": "present",
     }
     assert rest == tasks
     assert [entry["tasks"] for entry in plan["available"]] == [
-        [install["name"], rules[0]],
-        [install["name"], rules[1]],
+        [facts["name"], install["name"], rules[0]],
+        [facts["name"], install["name"], rules[1]],
         [rules[-1]],
     ]
 

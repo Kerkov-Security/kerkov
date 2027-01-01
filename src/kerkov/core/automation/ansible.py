@@ -191,8 +191,10 @@ def load_summary(directory: Path, max_hosts: int) -> dict[str, Any]:
         key=lambda item: (-item["unreachable"], -item["failures"], item["host"])
     )
     details: dict[str, Any] = {}
-    if totals["failures"] and payload.get("apt_lock_busy") is True:
-        details["apt_lock_busy"] = True
+    if totals["failures"]:
+        for flag in ("apt_lock_busy", "dnf_repo_unavailable"):
+            if payload.get(flag) is True:
+                details[flag] = True
     warnings = payload.get("role_warnings")
     if (
         isinstance(warnings, dict)

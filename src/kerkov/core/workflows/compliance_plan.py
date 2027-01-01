@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from kerkov.core.cancellable_task import InterruptHandle
+from kerkov.core.compliance.openscap_runtime import active_scap_preset
 from kerkov.core.conversation_engine import ConversationEngine
 from kerkov.core.run_workspace import reset_current_workspace, set_current_workspace
 from kerkov.core.workflows.compliance import ComplianceRun
@@ -74,6 +75,7 @@ async def run_community_plan(
         await run.flush()
 
     token = set_current_workspace(run.workspace)
+    preset_token = active_scap_preset.set(run.scap_preset)
     try:
         await call(ComplianceScanTool, dict(run.scan), "assessment")
         before = run.record["before"]
@@ -94,4 +96,5 @@ async def run_community_plan(
         if verification and run.remediation_attempted:
             await call(ComplianceScanTool, verification, "verification")
     finally:
+        active_scap_preset.reset(preset_token)
         reset_current_workspace(token)

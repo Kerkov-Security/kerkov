@@ -84,6 +84,7 @@ class SelectDialogTest(unittest.TestCase):
             [
                 SelectOption("nine", "CIS Level 1 Server · RHEL 9"),
                 SelectOption("ten", "CIS Level 1 Server · RHEL 10"),
+                SelectOption("level2", "CIS Level 2 Server · RHEL 10 · SSG 0.1.83"),
                 SelectOption("stig", "DISA STIG · RHEL 10"),
             ],
             match_words=True,
@@ -99,8 +100,11 @@ class SelectDialogTest(unittest.TestCase):
             self.assertIn("No matches", str(hint.content))
             search.value = " rhel  10 CIS "
             await pilot.pause()
+            self.assertEqual(dialog.query_one(OptionList).option_count, 2)
+            search.value = " rhel 10 CIS level  1 "
+            await pilot.pause()
             self.assertEqual(dialog.query_one(OptionList).option_count, 1)
-            self.assertIn("1/3", str(hint.content))
+            self.assertIn("1/4", str(hint.content))
             await pilot.press("enter")
 
         self.assertEqual(_open_and_drive(dialog, keys), "ten")

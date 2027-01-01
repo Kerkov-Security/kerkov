@@ -274,7 +274,22 @@ class AnsibleToolTest(unittest.TestCase):
         self.assertNotIn("APT", result.error)
         self.assertNotIn("private-lock-message", result.output)
 
-    def test_package_lock_detection_respects_hidden_and_ignored_failures(self):
+    def test_repository_hint_requires_a_failed_recap_and_a_boolean(self):
+        self.executor.summary["dnf_repo_unavailable"] = True
+        result = asyncio.run(self.tool.execute(self.params))
+        self.assertTrue(result.success)
+        self.assertNotIn("dnf_repo_unavailable", result.output)
+        self.executor.summary["hosts"] = {"first": _recap(failures=1)}
+        result = asyncio.run(self.tool.execute(self.params))
+        self.assertFalse(result.success)
+        self.assertIn("DNF could not load package repository metadata", result.error)
+        self.assertIn("mirrors", result.error)
+        self.executor.summary["dnf_repo_unavailable"] = "private-repo"
+        result = asyncio.run(self.tool.execute(self.params))
+        self.assertNotIn("DNF", result.error)
+        self.assertNotIn("private-repo", result.output)
+
+    def test_package_diagnostics_respect_hidden_and_ignored_failures(self):
         try:
             from kerkov.config.ansible.callbacks.kerkov_summary import CallbackModule
         except ModuleNotFoundError as exc:
@@ -287,6 +302,11 @@ class AnsibleToolTest(unittest.TestCase):
             ("apt", "ansible.builtin.apt", False, False, False, True),
             ("package", None, False, False, False, True),
             ("ansible.legacy.apt", None, False, False, False, True),
+            ("dnf", "ansible.builtin.dnf", False, False, False, True),
+            ("dnf5", None, False, False, False, True),
+            ("package", "ansible.legacy.dnf", False, False, False, True),
+            ("dnf", "custom.collection.dnf", False, False, False, False),
+            ("dnf", None, True, False, False, False),
             ("apt", "custom.collection.apt", False, False, False, False),
             ("apt", None, True, False, False, False),
             ("package", None, False, True, False, False),
@@ -302,10 +322,19 @@ class AnsibleToolTest(unittest.TestCase):
             result._task.get_name.return_value = "Install package"
             result._result = {
                 "_ansible_no_log": censor,
+                "msg": "Failed to download metadata for repo 'private-repo': No URLs in mirrorlist",
                 "stderr": "E: Unable to acquire the dpkg frontend lock (private-path)",
             }
             callback.v2_runner_on_failed(result, ignore_errors=ignored)
-            self.assertIs(callback.apt_lock_busy, expected)
+            module = (resolved or action).split(".")[-1]
+            self.assertIs(
+                callback.apt_lock_busy, expected and module in {"apt", "package"}
+            )
+            self.assertIs(
+                callback.dnf_repo_unavailable,
+                expected and module in {"dnf", "dnf5", "package"},
+            )
+            self.assertNotIn("private-repo", json.dumps(callback.failures))
             self.assertNotIn("private-path", json.dumps(callback.failures))
 
     def test_default_recap_fits_engine_output_limit(self):

@@ -184,7 +184,7 @@ active. CTF targets Red; starting it in another mode only warns. In the web
 console, `/workflow ctf` and its CTF page do the same.
 
 Start compliance from Conversation with `/assess` or **run compliance**.
-Choose **CIS**, **STIG** or **PCI DSS** under **Benchmark**. In a terminal,
+Choose a [supported profile family](tools/compliance.md#openscap-community-profiles) under **Benchmark**. In a terminal,
 select the OS profile or type `rhel 10 cis` at the benchmark menu to search
 all profiles. In the browser, **Find matching profile** checks the host's
 platform before you choose whether to scan.

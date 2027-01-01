@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from lxml import etree  # type: ignore[import-untyped]
@@ -146,10 +146,30 @@ def _shared_rules(target: _Selection, reference: _Selection, profile: str) -> se
         matched -= incomplete
 
 
+def bind_mapping(
+    template: ControlMapping, target: bytes, reference: bytes, playbook_sha256: str
+) -> tuple[ControlMapping, bytes]:
+    """Recompute the intersection from two products in one verified release."""
+    local = _selection(datastream_benchmark(target), _BASE)
+    other = _selection(datastream_benchmark(reference), template.profile)
+    matched = _shared_rules(local, other, template.profile)
+    if not matched:
+        raise ValueError("No shared controls in this SCAP release")
+    mapping = replace(
+        template,
+        target_sha256=hashlib.sha256(target).hexdigest(),
+        reference_sha256=hashlib.sha256(reference).hexdigest(),
+        count=len(matched),
+        rules_sha256=hashlib.sha256("\n".join(sorted(matched)).encode()).hexdigest(),
+        playbook_sha256=playbook_sha256,
+    )
+    return mapping, _insert_profile(mapping, local, matched, target)
+
+
 def mapped_datastream(
     mapping: ControlMapping, target: bytes, reference: bytes
 ) -> bytes:
-    """Insert only the new profile into the exact target distribution's datastream."""
+    """Verify a previously reviewed mapping before rebuilding its datastream."""
     if (
         hashlib.sha256(target).hexdigest() != mapping.target_sha256
         or hashlib.sha256(reference).hexdigest() != mapping.reference_sha256
@@ -159,6 +179,12 @@ def mapped_datastream(
     other = _selection(datastream_benchmark(reference), mapping.profile)
     matched = _shared_rules(local, other, mapping.profile)
     mapping.verify_rule_ids(matched)
+    return _insert_profile(mapping, local, matched, target)
+
+
+def _insert_profile(
+    mapping: ControlMapping, local: _Selection, matched: set[str], target: bytes
+) -> bytes:
     profile = etree.Element(
         _X + "Profile", id=mapping.profile_id, nsmap={"xccdf-1.2": XCCDF_NAMESPACES[0]}
     )

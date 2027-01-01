@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -21,7 +22,7 @@ from kerkov.core.compliance.openscap import (
     import_report,
 )
 from kerkov.core.compliance.reports import new_directory
-from kerkov.core.compliance.scap_catalog import scap_presets
+from kerkov.core.compliance.scap_catalog import ScapPreset, pinned_presets
 from kerkov.core.compliance.scap_fixes import is_automatic_candidate
 
 if TYPE_CHECKING:
@@ -51,6 +52,15 @@ class OpenScapSettings(BaseModel):
 
 
 _HOST_ALIAS = "selected_asset"
+active_scap_preset: ContextVar[ScapPreset | None] = ContextVar(
+    "active_scap_preset", default=None
+)
+
+
+def _verified_presets() -> tuple[ScapPreset, ...]:
+    # A resolved catalog choice belongs only to the workflow that verified it.
+    active = active_scap_preset.get()
+    return (active,) if active and active.sha256 else pinned_presets()
 
 
 def _watch_for_stalls(settings: OpenScapSettings, timeout_seconds: int) -> bool:
@@ -58,7 +68,7 @@ def _watch_for_stalls(settings: OpenScapSettings, timeout_seconds: int) -> bool:
     approved = settings.model_dump()
     return timeout_seconds >= 180 and any(
         preset.os_id in {"debian", "ubuntu"} and preset.settings() == approved
-        for preset in scap_presets()
+        for preset in _verified_presets()
     )
 
 
@@ -158,7 +168,7 @@ def _collect(
         evidence_status="scanned",
     )
     summary, _ = assessment_controls(report)
-    for preset in scap_presets():
+    for preset in _verified_presets():
         if preset.profile_id != settings.profile_id or preset.sha256 != settings.sha256:
             continue
         if preset.mapping:

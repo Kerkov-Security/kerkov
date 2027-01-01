@@ -6,8 +6,31 @@ from typing import Literal
 
 from kerkov.core.compliance.scap_catalog import scap_preset, scap_presets
 
-AssessmentGoal = Literal["hardening", "cis", "stig", "pci"]
-BENCHMARKS = {"cis": "CIS", "stig": "STIG", "pci": "PCI DSS"}
+AssessmentGoal = Literal[
+    "hardening",
+    "cis",
+    "stig",
+    "pci",
+    "nist",
+    "hipaa",
+    "cis_l2",
+    "bsi",
+    "e8",
+    "anssi",
+    "iec",
+]
+BENCHMARKS = {
+    "cis": "CIS",
+    "stig": "STIG",
+    "pci": "PCI DSS",
+    "nist": "NIST SP 800-171 Rev. 3",
+    "hipaa": "HIPAA Security Rule",
+    "cis_l2": "CIS Level 2 Server",
+    "bsi": "BSI SYS.1.1 and SYS.1.3",
+    "e8": "ACSC Essential Eight",
+    "anssi": "ANSSI BP-028 Intermediary",
+    "iec": "IEC 62443-4-2 SL2",
+}
 
 _OS_RELEASE_PREFIX = "KERKOV_OS_RELEASE="
 _OSCAP_READY = "KERKOV_OSCAP_READY=1"
@@ -25,6 +48,7 @@ _STIG = {
 }
 
 _GOALS = {
+    **BENCHMARKS,
     "hardening": "general Linux hardening",
     "cis": "CIS Linux",
     "stig": "DISA STIG",
@@ -136,7 +160,7 @@ def recommend_profile(output: str, goal: AssessmentGoal) -> dict[str, str]:
         )
     reason = f"Verified {platform} over the selected SSH endpoint. "
     if matching and use_scap and matching.mapping:
-        reason += matching.mapping.description
+        reason += matching.description
     elif matching and use_scap and matching.package:
         reason += f"{matching.package.publisher} adapted this profile from RHEL {matching.major}."
     else:

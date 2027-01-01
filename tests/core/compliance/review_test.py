@@ -444,7 +444,7 @@ def test_scap_verification_explains_equal_failure_counts_beyond_row_200(tmp_path
         "Selected checks · 1 passed, 0 still failed, 0 unconfirmed.",
         "package_systemd-journal-remote_installed · fail → pass",
         "New failures · 1 (0 previously passed, 1 newly applicable)",
-        "socket_systemd-journal-remote_disabled · notapplicable → fail",
+        "socket_systemd-journal-remote_disabled · not applicable → fail",
     ]
     Path(record["after"]["report_artifact"]).write_bytes(b"edited")
     with pytest.raises(ValueError, match="SHA-256"):
