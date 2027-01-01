@@ -192,11 +192,11 @@ class ScapPreset:
             **({"sha256": self.sha256} if self.sha256 else {}),
         }
 
-    def matches_settings(self, settings: Any) -> bool:
-        if self.sha256:
-            return settings == self.settings()
+    def matches_settings(self, settings: object) -> bool:
         if not isinstance(settings, dict):
             return False
+        if self.sha256:
+            return settings == self.settings()
         digest = settings.get("sha256")
         return (
             isinstance(digest, str)

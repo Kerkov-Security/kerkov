@@ -270,6 +270,10 @@ def _version_key(tag: str) -> tuple[int, ...]:
     return tuple(map(int, tag.split(".")))
 
 
+def _fresh(path: Path) -> bool:
+    return 0 <= time.time() - path.stat().st_mtime < _REFRESH_SECONDS
+
+
 async def bind_release(
     root: Path,
     key: str,
@@ -290,10 +294,7 @@ async def bind_release(
         previous = None if requested else current_release(root, key)
         release = cached
         offline = False
-        refresh = not requested and (
-            cached is None
-            or not 0 <= time.time() - pointer.stat().st_mtime < _REFRESH_SECONDS
-        )
+        refresh = not requested and (cached is None or not _fresh(pointer))
         async with httpx.AsyncClient(
             timeout=30, trust_env=False, follow_redirects=False
         ) as client:
@@ -343,17 +344,29 @@ async def bind_release(
                         candidate.replace(archive)
         if previous and _version_key(release.version) < _version_key(previous.version):
             raise ValueError("Refusing an older ComplianceAsCode release")
+        unavailable = directory / f"unavailable-{key}.json"
+        if (
+            previous
+            and previous != release
+            and not refresh
+            and _read_receipt(unavailable) == release
+            and _fresh(unavailable)
+        ):
+            return await bind(previous, directory / f"{previous.sha256}.zip"), True
+        compatible = True
         try:
             result = await bind(release, archive)
         except ScapProfileUnavailable:
             if previous is None or previous == release:
                 raise
-            # A different benchmark may already have advanced the shared release.
-            return await bind(previous, directory / f"{previous.sha256}.zip"), True
+            result = await bind(previous, directory / f"{previous.sha256}.zip")
+            compatible = False
+            _save_receipt(unavailable, release)
+        # Discovery is shared. Only advance an individual profile after it binds.
         if not known and not offline:
             _save_receipt(versioned, release)
         if refresh and not offline:
             _save_receipt(pointer, release)
-        if not requested and previous != release:
+        if not requested and compatible and previous != release:
             _save_receipt(_profile_receipt(directory, key), release)
-        return result, offline
+        return result, offline or not compatible

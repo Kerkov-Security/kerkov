@@ -7,6 +7,7 @@ import os
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -244,10 +245,19 @@ def test_incompatible_profile_uses_its_own_verified_release(tmp_path, github, ch
     _expire(tmp_path)
     github.release = _create_mock_release("0.1.84", **change)
     assert _resolve(tmp_path) == (old, True)
-    assert current_release(tmp_path) == old.upstream
+    assert current_release(tmp_path).version == "0.1.84"
+    assert current_release(tmp_path, _PRESET.id) == old.upstream
+    assert (release_cache(tmp_path) / "v0.1.84.json").is_file()
+    github.requests.clear()
+    with patch.object(
+        scap_catalog, "_bind_upstream", wraps=scap_catalog._bind_upstream
+    ) as bind:
+        assert _resolve(tmp_path) == (old, True)
+        assert bind.call_count == 1 and bind.call_args.args[2] == old.upstream
+    assert not github.requests
     other, offline = _resolve(tmp_path, preset=_OTHER)
     assert other.upstream.version == "0.1.84" and not offline
-    github.requests.clear()
+    assert not github.requests
     assert _resolve(tmp_path) == (old, True)
     assert current_release(tmp_path) == other.upstream
     assert current_release(tmp_path, _PRESET.id) == old.upstream
@@ -267,11 +277,33 @@ def test_incompatible_profile_uses_its_own_verified_release(tmp_path, github, ch
     assert current_release(tmp_path, _OTHER.id) == other.upstream
 
 
+def test_incompatible_release_is_retried_after_refresh(tmp_path, github):
+    old, _ = _resolve(tmp_path)
+    _expire(tmp_path)
+    github.release = _create_mock_release("0.1.84", book=None)
+    assert _resolve(tmp_path) == (old, True)
+    _expire(tmp_path)
+    github.requests.clear()
+    with patch.object(
+        scap_catalog, "_bind_upstream", wraps=scap_catalog._bind_upstream
+    ) as bind:
+        assert _resolve(tmp_path) == (old, True)
+        assert [call.args[2].version for call in bind.call_args_list] == [
+            "0.1.84",
+            "0.1.83",
+        ]
+    assert len(github.requests) == 2 and github.requests[0].endswith("/latest")
+    assert github.requests[1].endswith(".sha512")
+    assert _resolve(tmp_path) == (old, True)
+    assert len(github.requests) == 2
+
+
 def test_profile_fallback_requires_compatible_and_untampered_cache(tmp_path, github):
     old, _ = _resolve(tmp_path)
     _expire(tmp_path)
     github.release = _create_mock_release("0.1.84", book=None)
     _resolve(tmp_path, preset=_OTHER)
+    assert _resolve(tmp_path) == (old, True)
     with pytest.raises(ValueError, match="Missing SCAP release file"):
         _resolve(tmp_path / "empty")
     directory = release_cache(tmp_path)

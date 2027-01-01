@@ -335,12 +335,13 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         resolve = resolve_scap_release(
             Path(self.context.config.compliance_projects_dir), self.scap_preset, source
         )
-        self.scap_preset, self.scap_offline = (
+        resolved, self.scap_offline = (
             await run_cancellable(resolve, interrupt.interrupt_requested)
             if interrupt is not None
             else await resolve
         )
-        settings = self.scap_preset.settings()
+        self.scap_preset = resolved
+        settings = resolved.settings()
         if previous:
             if self.scan["openscap"] != settings:
                 raise ValueError("The saved assessment does not match its SCAP release")
@@ -357,7 +358,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         )
         if self.scap_offline:
             self.output.warning(
-                f"Update unavailable for this profile. Using verified ComplianceAsCode {self.scap_preset.source()['release']} from cache."
+                f"Update unavailable for this profile. Using verified ComplianceAsCode {resolved.source()['release']} from cache."
             )
 
     async def prepare(self, interrupt: InterruptHandle | None = None) -> None:
