@@ -49,18 +49,25 @@ class CallbackModule(CallbackBase):
 
     def _failure(self, result: Any, kind: str) -> None:
         self.failure_count += 1
+        stderr = result._result.get("stderr")
         if (
             kind == "failed"
             and not result._task.no_log
             and not result._result.get("_ansible_no_log")
-            and result._task.action
-            in {"ansible.builtin.apt", "ansible.builtin.package"}
+            and isinstance(stderr, str)
+            and "Unable to acquire the dpkg frontend lock" in stderr
         ):
-            stderr = result._result.get("stderr")
-            if (
-                isinstance(stderr, str)
-                and "Unable to acquire the dpkg frontend lock" in stderr
-            ):
+            action = (
+                getattr(result._task, "resolved_action", None) or result._task.action
+            )
+            if action in {
+                "apt",
+                "package",
+                "ansible.builtin.apt",
+                "ansible.builtin.package",
+                "ansible.legacy.apt",
+                "ansible.legacy.package",
+            }:
                 self.apt_lock_busy = True
         if len(self.failures) >= 200:
             return

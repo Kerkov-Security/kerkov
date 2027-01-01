@@ -7,7 +7,7 @@ import yaml
 
 from kerkov.core.compliance.review import ReviewEvidence
 from kerkov.core.compliance.scap_fixes import (
-    _apt_install_task,
+    _apt_package_task,
     _review_reason,
     plan_scap_fixes,
 )
@@ -317,19 +317,26 @@ def test_service_prerequisite_only_for_selected_restarts(tmp_path, os_id):
 
 
 @pytest.mark.parametrize("module", ["ansible.builtin.apt", "ansible.builtin.package"])
-def test_apt_waits_for_unattended_upgrades_without_retrying_the_task(module):
+@pytest.mark.parametrize("state", ["present", "absent"])
+def test_apt_waits_for_unattended_upgrades_without_retrying_the_task(module, state):
     task = {
-        "name": "Ensure apparmor-utils is installed",
+        "name": "Manage apparmor-utils",
         "when": "linux",
-        "tags": ["package_apparmor-utils_installed"],
-        module: {"name": "apparmor-utils", "state": "present"},
+        "tags": ["package_apparmor-utils"],
+        module: {"name": "apparmor-utils", "state": state},
     }
-    updated = _apt_install_task(task)
+    updated = _apt_package_task(task)
     assert updated == {**task, module: {**task[module], "lock_timeout": 300}}
     assert "lock_timeout" not in task[module]
-    for option in ({"lock_timeout": 42}, {"state": "absent"}, {"update_cache": True}):
+    for option in ({"lock_timeout": 42}, {"state": "latest"}, {"update_cache": True}):
         other = {**task, module: {**task[module], **option}}
-        assert _apt_install_task(other) == other
+        assert _apt_package_task(other) == other
+    if state == "absent":
+        removal = {**task, module: {"name": "aide", "state": state}}
+        assert _apt_package_task(removal) == {
+            **removal,
+            module: {**removal[module], "lock_timeout": 300},
+        }
 
 
 @pytest.mark.parametrize("module", ["ansible.builtin.apt", "ansible.builtin.package"])

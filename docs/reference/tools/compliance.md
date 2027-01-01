@@ -894,8 +894,8 @@ For selected audit watches on AlmaLinux and Rocky Linux 10, Apply ensures the
 default `audit.rules` file if the package creates it. Existing files keep their
 permissions unless you also select a permission fix.
 
-On Debian and Ubuntu, standard package installs in selected OpenSCAP fixes
-wait up to five minutes for APT if an unattended update holds the dpkg
+On Debian and Ubuntu, standard package installs and removals in selected
+OpenSCAP fixes wait up to five minutes for APT if an update holds the dpkg
 lock. Apply leaves the updater and its lock alone. If the wait expires,
 review verification and rescan once the update finishes.
 

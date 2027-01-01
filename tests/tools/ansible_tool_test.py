@@ -281,17 +281,22 @@ class AnsibleToolTest(unittest.TestCase):
             if exc.name == "ansible":
                 self.skipTest("Ansible is not installed")
             raise
-        for action, hide, censor, ignored, expected in (
-            ("apt", False, False, False, True),
-            ("package", False, False, False, True),
-            ("apt", True, False, False, False),
-            ("package", False, True, False, False),
-            ("apt", False, False, True, False),
-            ("command", False, False, False, False),
+        for action, resolved, hide, censor, ignored, expected in (
+            ("ansible.builtin.apt", None, False, False, False, True),
+            ("ansible.builtin.package", None, False, False, False, True),
+            ("apt", "ansible.builtin.apt", False, False, False, True),
+            ("package", None, False, False, False, True),
+            ("ansible.legacy.apt", None, False, False, False, True),
+            ("apt", "custom.collection.apt", False, False, False, False),
+            ("apt", None, True, False, False, False),
+            ("package", None, False, True, False, False),
+            ("apt", None, False, False, True, False),
+            ("command", None, False, False, False, False),
         ):
             callback = CallbackModule()
             result = Mock()
-            result._task.action = "ansible.builtin." + action
+            result._task.action = action
+            result._task.resolved_action = resolved
             result._task.no_log = hide
             result._host.get_name.return_value = "host"
             result._task.get_name.return_value = "Install package"
