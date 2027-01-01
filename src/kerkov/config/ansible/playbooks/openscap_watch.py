@@ -48,8 +48,7 @@ def _evaluate(command: list[str], digest: str) -> int:
         while True:
             try:
                 code = scanner.wait(timeout=_POLL_SECONDS)
-                # Reserve 124 for a stall observed here, never a scanner error.
-                return code if code in (0, 2) else 1
+                break
             except subprocess.TimeoutExpired:
                 current = _blocked(scanner.pid)
                 if current is None or current != previous:
@@ -57,13 +56,17 @@ def _evaluate(command: list[str], digest: str) -> int:
                     previous = current
                 elif time.monotonic() - since >= _IDLE_SECONDS:
                     scanner.kill()
-                    if scanner.wait() != -signal.SIGKILL:
-                        return 1
+                    code = scanner.wait()
+                    if code != -signal.SIGKILL:
+                        # The evaluation may have finished before the signal.
+                        break
                     print(
                         "OpenSCAP stopped responding during evaluation.",
                         file=sys.stderr,
                     )
                     return _STALLED
+    # Reserve 124 for a stall observed here, never a scanner error.
+    return code if code in (0, 2) else 1
 
 
 if __name__ == "__main__":

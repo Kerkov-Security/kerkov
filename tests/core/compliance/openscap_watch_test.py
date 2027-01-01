@@ -42,7 +42,9 @@ def test_all_threads_and_progress_counters_must_be_observable(tmp_path):
     "progress,exit_code,expected",
     [
         ([1, 1, 1], -signal.SIGKILL, 124),
-        ([1, 1, 1], 0, 1),
+        ([1, 1, 1], 0, 0),
+        ([1, 1, 1], 2, 2),
+        ([1, 1, 1], 124, 1),
         ([1, 2, 2], 2, 2),
         ([1, None, 1], 0, 0),
         ([None, None, None], 124, 1),
