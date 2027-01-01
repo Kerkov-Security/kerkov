@@ -1,4 +1,4 @@
-"""Prepare upstream profile projects through shared tool execution and approval."""
+"""Discover compliance profiles and prepare upstream projects through shared approvals."""
 
 from __future__ import annotations
 
@@ -22,16 +22,38 @@ from kerkov.core.compliance.profile_sources import (
     profile_catalog,
 )
 from kerkov.core.compliance.projects import ProfileProjects
+from kerkov.core.compliance.scap_catalog import scap_presets
 from kerkov.core.config_manager import ConfigManager, get_config
 from kerkov.core.run_workspace import get_current_workspace
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 
 
+def _openscap_choices() -> dict[str, Any]:
+    """Keep every workflow choice together in the model's bounded list preview."""
+    platforms: dict[str, list[str]] = {}
+    for preset in scap_presets():
+        platforms.setdefault(preset.benchmark.title, []).append(preset.platform)
+    return {
+        "workflow": (
+            "All profiles here, including partial mappings, support Automatic fixes. "
+            "No whole role, prepare or import_fix needed. Use Ansible on the controller "
+            "and Python 3 and OpenSCAP on the host. With root or noninteractive sudo, "
+            "one action previews, applies and verifies eligible failures with approvals."
+        ),
+        "web": "In Compliance, select <benchmark> · <platform>, Scan host, then Automatic fixes.",
+        "cli_tui": (
+            "CLI and TUI use /assess to choose a host, benchmark and profile, "
+            "then /assess fix to select the scan."
+        ),
+        "automatic_fixes": platforms,
+    }
+
+
 class ComplianceProfileParams(ToolParams):
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["list", "validate", "prepare", "import_fix"] = Field(
-        description="List catalog/cache entries, validate a public GitHub profile URL, or download and prepare a local project for compliance_scan, or import a pinned community fix for review."
+    action: Literal["benchmarks", "list", "validate", "prepare", "import_fix"] = Field(
+        description="Use benchmarks for automatic fixes by OS. Use list for the full catalog and cached projects."
     )
     url: str | None = Field(
         default=None,
@@ -66,7 +88,17 @@ class ComplianceProfileTool(BaseTool):
     ) -> None:
         super().__init__(
             name="compliance_profile",
-            description="Use upstream InSpec projects without adding their checks to Kerkov. List available catalog/downloaded projects, validate public GitHub URLs, and prepare cached profiles. Validate before downloading or refreshing and review the returned dependency sources. Preparation downloads source and may execute trusted Ruby during offline Cinc validation; it never assesses or remediates a target. Normal approvals apply. Prepare reuses a ready copy until refresh=true. Failed refresh preserves the previous copy. Use the returned profile path with compliance_scan. List also returns community_fix_catalog IDs for import_fix, which caches pinned source for review without running it.",
+            description=(
+                "Use benchmarks for OpenSCAP profiles with individual automatic fixes. "
+                "List adds InSpec projects and community_fix_catalog IDs for whole roles "
+                "or profile-wide imports. For InSpec, validate public GitHub "
+                "URLs and review dependencies before prepare or refresh. Preparation "
+                "downloads source and may execute trusted Ruby during offline Cinc "
+                "validation. It reuses a ready copy unless refresh=true and keeps it "
+                "on failure. Use the returned profile path with compliance_scan. "
+                "import_fix caches pinned community source for review without running "
+                "it. Normal approvals apply. This tool never assesses or remediates a target."
+            ),
         )
         self.config = config or get_config()
         self.projects = projects or ProfileProjects(
@@ -100,7 +132,7 @@ class ComplianceProfileTool(BaseTool):
         return None
 
     def approval_scope(self, params: dict[str, Any]) -> ApprovalScope:
-        if params.get("action") in {"list", "validate"}:
+        if params.get("action") in {"benchmarks", "list", "validate"}:
             return ApprovalScope.keeping(
                 params, ("action",), volatile=("timeout_seconds",)
             )
@@ -111,12 +143,14 @@ class ComplianceProfileTool(BaseTool):
     async def run(self, toolParams: ToolParams) -> ToolResult:
         params = ComplianceProfileParams.model_validate(toolParams.model_dump())
         try:
-            if params.action == "list":
-                result = {
-                    "catalog": profile_catalog(),
-                    "community_fix_catalog": community_fix_catalog(),
-                    "projects": await asyncio.to_thread(self.projects.list),
-                }
+            if params.action in {"benchmarks", "list"}:
+                result: dict[str, Any] = {"openscap": _openscap_choices()}
+                if params.action == "list":
+                    result.update(
+                        catalog=profile_catalog(),
+                        community_fix_catalog=community_fix_catalog(),
+                        projects=await asyncio.to_thread(self.projects.list),
+                    )
             elif params.action == "validate":
                 result = await self.projects.remote.validate(params.url or "")
             else:

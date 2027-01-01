@@ -19,18 +19,33 @@ execution uses the shared command runner for private logs, process ownership,
 timeouts, and cancellation. There is no published API port or long-running Cinc
 service.
 
-Use `compliance_profile` to discover the default upstream catalog, validate a
-public GitHub URL, and download/prepare a project before assessment. This
+Ask chat which profiles support automatic fixes for your OS and benchmark.
+The offline `compliance_profile` action `benchmarks` shows the same OpenSCAP
+choices as **Compliance** and `/assess`. For example, on a scanner-ready RHEL 9
+host, choose **DISA STIG · RHEL 9** for individual fixes. The MITRE InSpec
+alternative pairs with a whole Ansible-Lockdown role.
+
+For InSpec, use `compliance_profile` to discover the upstream catalog, validate
+a public GitHub URL, and prepare a project before assessment. This
 preparation uses the same approved tool loop, Docker ownership/cleanup and
 cancellable process runner. It does not connect to or assess an SSH target.
 
 ## Web workflow
 
-Open **Workflows → Compliance**, choose an inventory asset and baseline, and
-enter or retrieve the existing SSH file references. **Assess asset** runs checks
-without remediation. **Preview changes** assesses first, then requests Ansible
-check mode when changes are needed. Review the saved plan and choose **Use this
-preview to apply**, followed by **Apply reviewed changes**. Apply requires a
+Open **Workflows → Compliance**, choose the host and SSH access, then select
+**CIS**, **STIG** or **PCI DSS**. Choose **Find matching profile** to check
+the host release. For an OpenSCAP match, choose **Scan with recommended
+profile**. If you picked a profile yourself, **Scan host** runs the assessment.
+
+After a privileged [OpenSCAP scan](#openscap-community-profiles), choose
+**Automatic fixes** to preview, apply and verify eligible failures. Use
+**Review checks** to inspect the results or **Choose individual fixes** to
+select specific changes when available. Whole-role fixes have a separate
+[review process](#community-remediation-library).
+
+For an Ansible playbook, **Preview fixes** assesses first, then requests
+check mode when changes are needed. Review the saved plan before choosing
+**Apply fixes**. Apply requires a
 completed preview with matching asset, connection settings, profile/playbook/input
 hashes and configured scanner image. For Ansible previews, the saved result
 must confirm a successful check-mode run. Prerequisite and community role
@@ -86,8 +101,9 @@ Chat-created guests are separate from managed Proving Ground labs.
 
 ## Terminal workflow
 
-In the CLI or TUI, record the host with `/asset add ip <address>` and enter
-`/assess`. Choose a host, then select **CIS**, **STIG** or **PCI DSS**
+In the CLI or TUI, record the host with `/asset add ip <address>` or
+`/asset add domain <name>`. Enter `/assess` and choose a host, then select
+**CIS**, **STIG** or **PCI DSS**
 from **Benchmark**. Choose the profile for the host's OS and release, then
 check the SSH settings. **Other profiles** includes built-in checks and
 existing projects. Use ↑/↓ and Enter to choose, **Back to benchmarks** to
@@ -535,6 +551,7 @@ project is mounted for preparation; assessment SSH files are not mounted there.
 The CLI/model-facing tool has these operations:
 
 ```json
+{"action": "benchmarks"}
 {"action": "list"}
 {"action": "import_fix", "fix_id": "<ID from community_fix_catalog>"}
 {"action": "validate", "url": "https://github.com/dev-sec/linux-baseline"}
@@ -542,13 +559,19 @@ The CLI/model-facing tool has these operations:
 {"action": "prepare", "url": "https://github.com/dev-sec/linux-baseline", "expected_commit": "<validated commit>", "refresh": true}
 ```
 
-Invoke them with `compliance_profile`. `list` includes the
-`community_fix_catalog` with IDs for `import_fix`. An approved import caches the
+Invoke them with `compliance_profile`. Use `benchmarks` to look up eligible
+profiles without reading the project cache. The `openscap.automatic_fixes`
+table groups platforms by benchmark title. Mapped profiles support automatic
+fixes for eligible checks even though they have no whole-profile import.
+Select these profiles in the workflow without `prepare` or `import_fix`.
+
+The full `list` includes the same table, cached projects, the InSpec `catalog`
+and `community_fix_catalog` IDs for `import_fix`. An approved import caches the
 pinned source and returns its review preview. `prepare` returns a ready `profile` path
 for `compliance_scan`. It requires an active engagement for private preparation
-logs; `list` and `validate` do not execute processes. Preparation defaults to
-600 seconds (`timeout_seconds`: 30–1,800). Saved interactive grants apply only
-to read-only `list` and `validate` actions. A ready copy can be reused offline
+logs. The read-only `benchmarks`, `list` and `validate` actions run no processes
+and are the only actions that allow saved grants. Preparation defaults to
+600 seconds (the `timeout_seconds` range is 30–1,800). A ready copy can be reused offline
 without `expected_commit`. The cache is shared across engagements.
 Upstream checks and downloads require direct access to GitHub. They ignore
 ambient proxy and CA override variables and use GitHub's anonymous API quota.
@@ -589,7 +612,7 @@ available:
    values. Use the upstream input definitions; do not guess approved users,
    time sources or other organizational settings.
 4. In the console, choose **Existing InSpec project**, enter its local directory
-   and optional inputs file, then choose **Assess asset**. An Ansible profile
+   and optional inputs file, then choose **Scan host**. An Ansible profile
    is needed only when explicitly requesting preview/apply remediation.
    The CLI's `compliance_scan` uses the same project directory and inputs file.
 

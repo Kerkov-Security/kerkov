@@ -1029,7 +1029,7 @@ def test_existing_project_identity_and_dependencies_are_visible(dashboard: Page,
     card.click()
     page.locator("#compliance-custom summary").click()
     expect(page.locator("#compliance-custom")).to_contain_text(
-        "does not require an Ansible playbook"
+        "Scan host does not require an Ansible playbook"
     )
     page.locator('#compliance-form [name="profile"]').fill("/profiles/upstream-project")
     page.locator('#compliance-form [name="inputs_file"]').fill("/profiles/inputs.yml")

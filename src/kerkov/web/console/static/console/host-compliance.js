@@ -721,7 +721,7 @@ class HostCompliance {
     if (openscap && !preset) scapSettings.open = true;
     this.el("compliance-local-profile").hidden = remote;
     this.text("compliance-project-settings-title", remote ? "Profile inputs (optional)" : "Existing project settings");
-    this.text("compliance-project-help", remote ? "Kerkov downloads and prepares this project. Supply an inputs file when the upstream profile needs settings for your environment." : "Select a local InSpec project containing inspec.yml. Prepare its dependencies with inspec vendor before scanning. Assess asset does not require an Ansible playbook.");
+    this.text("compliance-project-help", remote ? "Kerkov downloads and prepares this project. Supply an inputs file when the upstream profile needs settings for your environment." : "Select a local InSpec project containing inspec.yml. Prepare its dependencies with inspec vendor before scanning. Scan host does not require an Ansible playbook.");
     this.text("compliance-action-help", openscap || custom || auto ? "" : remote
       ? "Scanning alone does not apply fixes. Matching community roles require root or noninteractive sudo. Tool approvals still apply."
       : `Preview checks for Python 3 without installing it. Other Ansible tasks can still make changes in check mode. ${COMPLIANCE_PYTHON_NOTICE} Apply runs the fixes and checks the host again. Tool approvals still apply.`);

@@ -49,6 +49,10 @@ USAGE = (
 MIN_PREFIX = 6
 CUSTOM = "custom"
 MANUAL = "manual"
+_NO_HOST = (
+    "No IP or domain asset is recorded. Use /asset add ip <address> "
+    "or /asset add domain <name>, then /assess."
+)
 
 
 class SetupCancelled(Exception):
@@ -317,8 +321,8 @@ async def _pick_run(
             raise ValueError("No matching preview is ready. Preview fixes first.")
         if action == "fix":
             raise ValueError(
-                "No matching assessment supports automatic fixes. Run /assess or "
-                "review saved checks with /workflow compliance runs."
+                "No matching assessment supports automatic fixes. Run /assess to "
+                "scan a host or /assess review to inspect saved checks."
             )
         raise ValueError("No matching results in this engagement. Start with /assess.")
     selected = await _choose(
@@ -494,10 +498,7 @@ async def collect_request(cli: "KerkovCLI", action: str) -> WorkflowRequest:
     """Prompt for one assess or preview request, prefilled from the ledger."""
     ledger = cli.get_resource_ledger()
     if ledger is None:
-        raise ValueError(
-            "Record the host first with /asset add ip <address> (or a domain); "
-            "compliance runs against a recorded asset."
-        )
+        raise ValueError(_NO_HOST)
     rows = await ledger.list(sections=(*RESOURCE_SECTIONS, LedgerSection.CREDENTIALS))
     hosts = [
         row
@@ -507,9 +508,7 @@ async def collect_request(cli: "KerkovCLI", action: str) -> WorkflowRequest:
         and row.entry.get("kind") in {"ip", "domain"}
     ]
     if not hosts:
-        raise ValueError(
-            "No ip or domain asset is recorded. Add one with /asset add ip <address>."
-        )
+        raise ValueError(_NO_HOST)
     host_id = int(
         await _choose(
             cli,
