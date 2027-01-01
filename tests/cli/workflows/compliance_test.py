@@ -113,6 +113,7 @@ def _create_mock_cli(choices=(), texts=None, rows=None, ledger=True):
         require_provider=lambda: True,
         config=SimpleNamespace(execution_enabled=True),
         engagement_store=SimpleNamespace(engagement_id="root"),
+        message_queue=None,
         interactive_approval=MagicMock(),
         output_sink=RecordingSink(),
         run_workflow_turn=AsyncMock(),
@@ -146,6 +147,8 @@ def test_collect_prefills_recorded_ssh_access_for_a_baseline_preview():
     cli = _create_mock_cli(choices=["1", baseline["id"], "0", "no"])
     request = asyncio.run(collect_request(cli, "preview"))
     hosts = cli.input_manager.choose.await_args_list[0].args[1]
+    assert cli.input_manager.choose.await_args_list[0].kwargs["filter_hint"]
+    assert cli.input_manager.choose.await_args_list[1].kwargs["filter_hint"]
     # A URL resource cannot be assessed over SSH, so it is not offered.
     assert hosts == [("1", "#1 192.0.2.1 — web (asset)")]
     assert request.action == "preview"
@@ -382,15 +385,16 @@ def _save_assessment(workspace, **updates):
     return record
 
 
-def test_history_highlights_the_next_command_and_uses_full_ids(tmp_path):
+def test_history_highlights_host_actions_without_run_ids(tmp_path):
     cli = _create_mock_cli()
     assert "\x1b[1m/assess\x1b[0m" in _handle(cli, "runs", tmp_path, styles=True)
     record = _save_assessment(tmp_path, id="a" * 32)
     _save_assessment(tmp_path, id="a" * 31 + "b")
     listing = _handle(cli, "runs", tmp_path, styles=True)
-    assert "\x1b[1m/workflow compliance show <run-id>\x1b[0m" in listing
+    assert "\x1b[1m/assess review\x1b[0m" in listing
     shown = _handle(cli, f"show {record['id']}", tmp_path, styles=True)
-    assert f"\x1b[1m/assess restart {record['id']}\x1b[0m" in shown
+    assert "\x1b[1m/assess restart\x1b[0m" in shown
+    assert record["id"] not in shown
     cli.run_workflow_turn.assert_not_awaited()
 
 
@@ -398,12 +402,12 @@ def test_attention_recommends_review_and_a_scan_only_recheck(tmp_path):
     record = _save_assessment(tmp_path, status="attention")
     text = _handle(_create_mock_cli(), f"show {record['id']}", tmp_path)
     assert "Review the evidence" in text
-    assert f"/workflow compliance reassess {record['id']}" in text
+    assert "/workflow compliance reassess 192.0.2.1:22" in text
     assert "/workflow compliance preview" not in text
     assert "/workflow compliance apply" not in text
 
 
-def _save_scap_assessment(workspace, preset=None):
+def _save_scap_assessment(workspace, preset=None, *, port=22):
     preset = preset or scap_catalog()[0]
     request = _create_mock_request(
         "assess",
@@ -411,6 +415,7 @@ def _save_scap_assessment(workspace, preset=None):
         scap_preset_id=preset["id"],
         scan={
             **_create_mock_request().scan.model_dump(),
+            "port": port,
             "profile": preset["filename"],
             "openscap": preset["openscap"],
         },
@@ -427,6 +432,230 @@ def _save_scap_assessment(workspace, preset=None):
     )
     WorkflowStore(workspace).save(record)
     return record
+
+
+def test_fix_picker_uses_the_selected_host_and_scan_without_an_id(tmp_path):
+    first = _save_scap_assessment(tmp_path, port=2251)
+    second = _save_scap_assessment(tmp_path, port=2252)
+    _save_assessment(tmp_path, status="attention")
+    _save_assessment(tmp_path, status="failed")
+    cli = _create_mock_cli(choices=[first["id"]])
+    with patch.object(
+        compliance, "start_run", new=AsyncMock(return_value={"status": "blocked"})
+    ) as start:
+        _handle(cli, "fix", tmp_path)
+    picker = cli.input_manager.choose.await_args
+    assert "apply and verify" in picker.args[0]
+    assert picker.kwargs["filter_hint"]
+    options = dict(picker.args[1])
+    assert set(options) == {first["id"], second["id"]}
+    assert "192.0.2.1:2251" in options[first["id"]]
+    assert "192.0.2.1:2252" in options[second["id"]]
+    assert first["label"] in options[first["id"]]
+    assert first["id"][:8] not in options[first["id"]]
+    assert "UTC" in options[first["id"]]
+    assert "/keys/" not in str(options)
+    start.assert_awaited_once()
+    request = start.await_args.args[2]
+    assert request.scan.port == 2251
+    assert request.scap_fixes_of == first["id"]
+    assert request.action == "preview" and request.scap_selection == "automatic"
+
+
+def test_fix_picker_requires_a_choice_even_for_one_scan(tmp_path):
+    cli = _create_mock_cli(choices=[None])
+    _save_scap_assessment(tmp_path)
+    start = _assess(cli, "/assess fix", tmp_path)
+    start.assert_not_awaited()
+    assert "setup cancelled" in cli.console.export_text()
+    cli.input_manager.choose.assert_awaited_once()
+
+
+def test_host_shortcut_never_guesses_a_port_or_benchmark(tmp_path):
+    one = _save_scap_assessment(tmp_path, port=2251)
+    two = _save_scap_assessment(tmp_path, scap_catalog()[1], port=2251)
+    other = _save_scap_assessment(tmp_path, port=2252)
+    cli = _create_mock_cli(choices=[None, None])
+    _assess(cli, "/assess fix 192.0.2.1:22", tmp_path).assert_not_awaited()
+    cli.input_manager.choose.assert_not_awaited()
+    _assess(cli, "/assess fix 192.0.2.1:2251", tmp_path).assert_not_awaited()
+    matching = dict(cli.input_manager.choose.await_args.args[1])
+    assert set(matching) == {one["id"], two["id"]}
+    assert one["label"] in matching[one["id"]]
+    assert two["label"] in matching[two["id"]]
+    _assess(cli, "/assess fix 192.0.2.1", tmp_path).assert_not_awaited()
+    assert other["id"] in dict(cli.input_manager.choose.await_args.args[1])
+
+
+def test_review_shortcut_is_read_only_and_handles_ipv6(tmp_path):
+    record = _save_scap_assessment(tmp_path, port=2251)
+    record["request"]["scan"]["host"] = "2001:db8::1"
+    WorkflowStore(tmp_path).save(record)
+    cli = _create_mock_cli(choices=[record["id"]])
+    cli.require_provider = MagicMock(return_value=False)
+    _assess(cli, "/assess review [2001:db8::1]:2251", tmp_path).assert_not_awaited()
+    cli.require_provider.assert_not_called()
+    options = dict(cli.input_manager.choose.await_args.args[1])
+    assert "[2001:db8::1]:2251" in options[record["id"]]
+    assert record["id"] not in cli.console.export_text()
+
+
+@pytest.mark.parametrize("choice", ["cancel", "apply"])
+def test_host_apply_reviews_only_the_chosen_preview(tmp_path, choice):
+    previews = []
+    for changes in ("Set ownership", "Set permissions"):
+        record = new_record(_create_mock_request("preview"), "Linux")
+        record.update(
+            status="previewed",
+            plan={
+                "changes": changes,
+                "profile": "profile",
+                "files": {"playbook": "pinned"},
+                "remediation": {"check": True},
+            },
+        )
+        WorkflowStore(tmp_path).save(record)
+        previews.append(record)
+    cli = _create_mock_cli(choices=[previews[0]["id"], choice])
+    start = _assess(cli, "/workflow compliance apply 192.0.2.1:22", tmp_path)
+    text = cli.console.export_text()
+    assert "Set ownership" in text and "Set permissions" not in text
+    confirm = cli.input_manager.choose.await_args
+    assert "192.0.2.1:22" in confirm.args[0] and confirm.args[1][0][0] == "cancel"
+    if choice == "apply":
+        start.assert_awaited_once()
+        assert start.await_args.args[2].preview_id == previews[0]["id"]
+    else:
+        start.assert_not_awaited()
+
+
+def test_hexadecimal_host_cannot_apply_another_hosts_legacy_preview(tmp_path):
+    record = new_record(_create_mock_request("preview"), "Linux")
+    record.update(id="deadbeef" + "a" * 24, status="previewed")
+    store = WorkflowStore(tmp_path)
+    store.save(record)
+    other = _save_assessment(tmp_path)
+    other["request"]["scan"]["host"] = "DEADBEEF"
+    store.save(other)
+    cli = _create_mock_cli()
+    _assess(cli, "/workflow compliance apply deadbeef", tmp_path).assert_not_awaited()
+    assert "Include the SSH port" in cli.console.export_text()
+
+
+def test_changed_host_while_picker_is_open_cannot_start_a_fix(tmp_path):
+    record = _save_scap_assessment(tmp_path)
+    cli = _create_mock_cli()
+
+    async def switch(*args, **kwargs):
+        record["request"]["scan"]["port"] = 2252
+        WorkflowStore(tmp_path).save(record)
+        return record["id"]
+
+    cli.input_manager.choose.side_effect = switch
+    _assess(cli, "/assess fix", tmp_path).assert_not_awaited()
+    assert "Saved results changed" in cli.console.export_text()
+
+
+def test_fix_picker_stops_on_engagement_switch(tmp_path):
+    scan = _save_scap_assessment(tmp_path)
+    cli = _create_mock_cli(choices=[scan["id"]])
+    with (
+        patch.object(compliance, "get_current_workspace", return_value=tmp_path) as ws,
+        patch.object(compliance, "start_run", new_callable=AsyncMock) as start,
+    ):
+
+        async def switch(*args, **kwargs):
+            ws.return_value = tmp_path / "other"
+            return scan["id"]
+
+        cli.input_manager.choose.side_effect = switch
+        with pytest.raises(ValueError, match="engagement changed"):
+            asyncio.run(handle(cli, COMPLIANCE_WORKFLOW, ["fix"]))
+    start.assert_not_awaited()
+
+
+def test_fix_picker_requires_a_usable_scan_and_an_interactive_session(tmp_path):
+    cli = _create_mock_cli()
+    _save_assessment(tmp_path, status="attention")
+    with pytest.raises(ValueError, match="No matching assessment"):
+        _handle(cli, "fix", tmp_path)
+    _save_scap_assessment(tmp_path)
+    cli.tool_approval_helper.non_interactive_auto_approve = True
+    with pytest.raises(ValueError, match="interactive CLI"):
+        _handle(cli, "fix", tmp_path)
+    cli.input_manager.choose.assert_not_awaited()
+    cli.run_workflow_turn.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [
+        "",
+        "queued",
+        "empty",
+        "blocked",
+        "failed",
+        "persistence",
+        "interrupted",
+        "changed",
+    ],
+)
+def test_fix_command_binds_apply_to_one_successful_automatic_preview(tmp_path, stop):
+    cli = _create_mock_cli()
+    assessment = _save_scap_assessment(tmp_path)
+    cli.input_manager.choose.side_effect = [assessment["id"]]
+    if stop == "queued":
+        cli.message_queue = SimpleNamespace(entries=["next"])
+    calls = []
+
+    async def start(cli, definition, request, *, continuing=False):
+        calls.append(request)
+        if request.action == "apply":
+            assert not continuing and request.preview_id == "b" * 32
+            assert request.scap_fixes_of == assessment["id"]
+            assert request.scap_selection is None
+            assert request.scap_rule_ids == ["first"]
+            return {}
+        assert continuing and request.scap_selection == "automatic"
+        assert request.scap_fixes_of == assessment["id"]
+        assert request.scap_rule_ids is None
+        selected = [] if stop == "empty" else ["first"]
+        return {
+            **assessment,
+            "id": "b" * 32,
+            "status": (
+                stop if stop in ("failed", "blocked", "interrupted") else "previewed"
+            ),
+            "persistence_error": "Storage failed" if stop == "persistence" else None,
+            "request": {
+                **request.model_dump(),
+                "scap_selection": None,
+                "scap_rule_ids": selected or None,
+            },
+            "plan": {
+                **assessment["plan"],
+                "remediation": {"check": True} if selected else None,
+                "scap_fixes": {
+                    "automatic": True,
+                    "selected": selected,
+                    "available": [
+                        {"id": "first", "automatic": bool(selected)},
+                        {"id": "other", "automatic": stop == "changed"},
+                    ],
+                },
+            },
+        }
+
+    with patch.object(compliance, "start_run", new=start):
+        if stop == "changed":
+            with pytest.raises(ValueError, match="could not be verified"):
+                _handle(cli, "fix 192.0.2.1:22", tmp_path)
+        else:
+            _handle(cli, "fix 192.0.2.1:22", tmp_path)
+    assert [item.action for item in calls] == (
+        ["preview"] if stop else ["preview", "apply"]
+    )
+    cli.input_manager.choose.assert_awaited_once()
 
 
 def _pick_failed_checks(*keys):
@@ -480,7 +709,8 @@ def test_scap_preview_only_offers_apply_after_individual_selection(tmp_path, pre
     assessment = _save_scap_assessment(tmp_path, preset)
     cli = _create_mock_cli(choices=["0", "1", "0", "preview"])
     shown = _handle(cli, f"show {assessment['id']}", tmp_path)
-    assert f"/workflow compliance preview {assessment['id']}" in shown
+    assert "/workflow compliance preview 192.0.2.1:22" in shown
+    assert "/assess fix" in shown and assessment["id"] not in shown
     assert "/workflow compliance apply" not in shown
 
     async def prepare(run):
@@ -518,8 +748,8 @@ def test_scap_preview_only_offers_apply_after_individual_selection(tmp_path, pre
     assert len(previews) == 2
     auto = next(r for r in previews if not r["request"]["scap_rule_ids"])
     subset = next(r for r in previews if r["request"]["scap_rule_ids"])
-    assert f"/workflow compliance apply {auto['id']}" not in text
-    assert f"/workflow compliance apply {subset['id']}" in text
+    assert text.count("/workflow compliance apply 192.0.2.1:22") == 1
+    assert auto["id"] not in text and subset["id"] not in text
     with pytest.raises(ValueError, match="Select individual checks"):
         apply_request(auto)
     apply = apply_request(subset)
@@ -551,7 +781,9 @@ def test_prerequisite_apply_leads_to_a_fresh_full_preview(tmp_path):
             patch.object(compliance, "start_run", new_callable=AsyncMock) as start,
         ):
             await handle(cli, COMPLIANCE_WORKFLOW, ["show", run_id])
-            assert f"/workflow compliance preview {run_id}" in cli.console.export_text()
+            assert (
+                "/workflow compliance preview 192.0.2.1:22" in cli.console.export_text()
+            )
             await handle(cli, COMPLIANCE_WORKFLOW, ["preview", run_id])
             request = start.await_args.args[2]
         assert request == original.request
@@ -614,7 +846,8 @@ def test_preview_after_prerequisites_reuses_only_the_original_request(tmp_path, 
     )
     WorkflowStore(tmp_path).save(record)
     cli = _create_mock_cli()
-    command = f"/workflow compliance preview {record['id']}"
+    command = "/workflow compliance preview 192.0.2.1:22"
+    cli.input_manager.choose.side_effect = [record["id"]]
     assert command in _handle(cli, f"show {record['id']}", tmp_path)
     preview = _assess(cli, command, tmp_path).await_args.args[2]
     assert preview.action == "preview" and preview.preview_id is None
@@ -682,7 +915,7 @@ def test_restart_picker_reuses_only_the_selected_assessment(tmp_path, command):
     start = _assess(cli, command, tmp_path)
     options = dict(cli.input_manager.choose.await_args.args[1])
     assert len(options) == 2
-    assert "192.0.2.1:22 · Linux · failed" in options[selected["id"]]
+    assert "192.0.2.1:22 · Linux · Scan · failed" in options[selected["id"]]
     assert any("interrupted" in option for option in options.values())
     assert "/keys/" not in str(options)
     start.assert_awaited_once_with(cli, COMPLIANCE_WORKFLOW, reassess_request(selected))
@@ -717,6 +950,9 @@ def test_restart_handles_missing_snapshot_and_cancel(tmp_path):
         "/assess",
         "/assess restart",
         "/assess restart aaaaaa",
+        "/assess fix",
+        "/assess review",
+        "/workflow compliance apply",
         "run compliance",
         "restart compliance",
     ],
@@ -730,8 +966,8 @@ def test_assessment_shortcuts_refuse_one_shot_auto_approval(tmp_path, line):
 
 
 def test_wrong_arity_prints_usage_and_missing_provider_stops_early():
-    with pytest.raises(ValueError, match="apply <run-id>"):
-        _handle(_create_mock_cli(), "apply")
+    with pytest.raises(ValueError, match="apply"):
+        _handle(_create_mock_cli(), "apply a b")
     cli = _create_mock_cli()
     cli.require_provider = lambda: False
     _handle(cli, "preview")
@@ -901,7 +1137,8 @@ def test_readiness_failure_after_snapshot_suggests_a_specific_restart(tmp_path):
     ):
         asyncio.run(start_run(cli, COMPLIANCE_WORKFLOW, _create_mock_request("assess")))
     record = WorkflowStore(tmp_path).list()[0]
-    assert f"/assess restart {record['id'][:12]}" in cli.console.export_text()
+    output = cli.console.export_text()
+    assert "/assess restart" in output and record["id"] not in output
     cli.run_workflow_turn.assert_not_awaited()
 
 
@@ -931,7 +1168,7 @@ def test_previewed_run_suggests_the_matching_apply(tmp_path):
 
     asyncio.run(scenario())
     record = WorkflowStore(tmp_path).list()[0]
-    command = f"/workflow compliance apply {record['id']}"
+    command = "/workflow compliance apply 192.0.2.1:22"
     assert command in cli.console.export_text()
     assert command in _handle(cli, f"show {record['id']}", tmp_path)
     asyncio.run(

@@ -15,7 +15,7 @@ class AssessmentGuide {
     this.waitingForHistory = false;
   }
 
-  show(action, prefix = null, context = this.compliance.inventory.contextId) {
+  show(action, prefix = null, context = this.compliance.inventory.contextId, host = null) {
     const c = this.compliance;
     if (c.inventory.contextId && c.inventory.contextId !== context) return;
     this.dismiss();
@@ -29,6 +29,7 @@ class AssessmentGuide {
     this.context = context;
     this.action = action;
     this.prefix = prefix;
+    this.host = host?.toLowerCase();
     this.render();
   }
 
@@ -50,11 +51,12 @@ class AssessmentGuide {
     card.summary.replaceChildren();
     card.target.hidden = true;
     let start;
-    if (c.readiness.blockers.length) card.status.textContent = c.readiness.blockers.join(" ");
+    const saved = ["restart", "fix", "review"].includes(this.action);
+    if (this.action !== "review" && c.readiness.blockers.length) card.status.textContent = c.readiness.blockers.join(" ");
     else if (!c.inventory.available) card.status.textContent = c.inventory.availabilityDetail || "Waiting for inventory.";
-    else if (this.action === "restart") this.savedAssessment(card);
+    else if (saved) this.savedAssessment(card);
     else start = this.newAssessment(card);
-    if (this.action !== "restart" || !card.controls.childElementCount) {
+    if (!saved || !card.controls.childElementCount) {
       const review = c.cardButton(card, "Review setup", () => {
         this.dismiss("Continue in Compliance.");
         c.inventory.showView("compliance");
@@ -82,7 +84,7 @@ class AssessmentGuide {
     const c = this.compliance;
     const choose = !c.host() || (c.hosts().length > 1 && c.chosenHostIdentity !== c.selectedIdentity);
     const profile = c.el("compliance-profile-name").textContent;
-    const automatic = c.fixes.scanOption?.input.checked;
+    const availableRole = c.fixes.scanRole();
     const scan = c.form.querySelector('[data-compliance-action="assess"]');
     if (choose) {
       card.target.textContent = profile;
@@ -90,10 +92,8 @@ class AssessmentGuide {
     } else {
       c.setCardTarget(card, { host: c.host().entry.value, port: c.field("port").value }, profile);
     }
-    if (automatic || scan.hidden || c.ansibleBlocked() || c.projects.preparation) {
-      card.status.textContent = automatic
-        ? "Automatic fixes are on. Review the setup before starting a run that can change the host."
-        : c.el("compliance-settings-status").textContent || "Review the profile settings before starting.";
+    if (scan.hidden || c.ansibleBlocked() || c.projects.preparation) {
+      card.status.textContent = c.el("compliance-settings-status").textContent || "Review the profile settings before starting.";
       return;
     }
     const needsReview = !choose && (!c.hasProfileSettings() || ((c.accessDirty || c.sshReview) && !c.hasSshAccess()));
@@ -102,14 +102,15 @@ class AssessmentGuide {
       : c.baselineId === "auto" ? "Check the host platform to find a matching profile."
       : "This assessment checks the host without applying fixes.";
     const settings = () => JSON.stringify([
-      c.selectedIdentity, c.chosenHostIdentity, c.baselineId, c.projects.sequence,
+      c.selectedIdentity, c.chosenHostIdentity, c.baselineId, c.projects.sequence, c.projects.ready?.commit,
       c.el("compliance-auto-goal").value, c.field("sudo").checked, c.field("inputs_file").value,
       ...c.assessmentFields().map(name => c.field(name).value),
     ]);
     const offered = settings();
     const label = choose ? "Choose host" : c.baselineId === "auto" ? "Find matching profile" : "Start assessment";
-    const start = this.startButton(card, label, () => {
-      if (scan.disabled || scan.hidden || c.fixes.scanOption?.input.checked || offered !== settings()) {
+    const launch = role => {
+      if (this.card !== card || c.readiness.blockers.length || c.workflowId || c.pendingAssessment || c.assessmentCard) return;
+      if (scan.disabled || scan.hidden || offered !== settings() || (role && role !== c.fixes.scanRole())) {
         this.render();
         card.status.prepend("The setup changed. Review it again. ");
         return;
@@ -117,21 +118,43 @@ class AssessmentGuide {
       this.card = null;
       c.assessmentCard = card;
       card.controls.replaceChildren();
-      c.scanHost();
-    });
+      c.scanHost(role);
+    };
+    const start = this.startButton(card, label, () => launch(null));
+    if (!choose && !needsReview && availableRole) {
+      card.status.textContent = "Choose Start assessment for a scan only. " + ComplianceFixLibrary.scanNotice;
+      const notice = c.fixes.roleNotice(availableRole);
+      card.summary.append(notice);
+      const automatic = c.fixes.automaticButton(card, notice, () => launch(availableRole));
+      card.controls.append(automatic);
+      return automatic;
+    }
     return needsReview ? null : start;
   }
 
   savedAssessment(card) {
     const c = this.compliance;
     const runs = Array.from(c.records.values()).filter(r => !this.prefix || r.id.startsWith(this.prefix));
-    const options = runs.filter(r => c.canRepeatAssessment(r)).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const options = runs.filter(r => {
+      const scan = r.request.scan;
+      if (this.host && this.host !== scan.host.toLowerCase() && this.host !== c.sshEndpoint(scan).toLowerCase()) return false;
+      if (this.action === "review") return r.status !== "running";
+      if (this.action === "fix") return r.request.action === "assess" && c.savedAssetMatches(r) &&
+        !r.persistence_error && (c.automaticEvidence(r) || c.fixes.assessmentRole(r) || c.canPreviewFixes(r));
+      return c.canRepeatAssessment(r);
+    }).sort((a, b) => b.created_at.localeCompare(a.created_at));
     if (this.prefix && runs.length > 1) {
       card.status.textContent = "More than one run matches. Use a longer run ID or /assess restart to choose.";
       return;
     }
     if (!options.length) {
       this.waitingForHistory = true;
+      if (this.action !== "restart") {
+        card.status.textContent = this.action === "fix"
+          ? "No matching assessment has fixes to review. Use /assess to start a scan."
+          : "No matching results in this engagement. Use /assess to start a scan.";
+        return;
+      }
       card.status.textContent = this.prefix ? "No matching saved assessment is available. Check the run ID or start a new assessment."
         : "No saved assessment with a prepared profile is available. Use /assess to start one.";
       return;
@@ -140,10 +163,37 @@ class AssessmentGuide {
     select.className = "assessment-choice";
     select.setAttribute("aria-label", "Saved assessment");
     for (const run of options) {
-      const name = [run.status, new Date(run.created_at).toLocaleString(), c.sshEndpoint(run.request.scan), c.profileLabel(run), run.id.slice(0, 12)];
+      const name = [c.sshEndpoint(run.request.scan), c.profileLabel(run), run.request.action, run.status, new Date(run.created_at).toLocaleString()];
       select.add(new Option(name.join(" · "), run.id));
     }
     if (options.length > 1) card.summary.append(select);
+    if (this.action !== "restart") {
+      const fixes = this.action === "fix";
+      const view = c.cardButton(card, fixes ? "View fixes" : "Review checks", () => {
+        if (this.card !== card || this.context !== c.inventory.contextId) return;
+        const record = c.records.get(select.value);
+        const offered = options[select.selectedIndex];
+        if (!record || record.updated_at !== offered.updated_at || record.label !== offered.label ||
+            JSON.stringify(record.request) !== JSON.stringify(offered.request) || (fixes && !c.savedAssetMatches(record))) {
+          card.status.textContent = "Saved results changed. Choose the host again.";
+          return;
+        }
+        this.dismiss("Opened saved results in Compliance.");
+        c.openSavedRun(record);
+        c.inventory.showView("compliance");
+      });
+      card.controls.append(view);
+      card.status.textContent = fixes ? "Choose an assessment to see its fix options. Opening results makes no changes."
+        : "Choose saved results to review without starting a scan.";
+      const showTarget = () => {
+        const run = options[select.selectedIndex];
+        c.setCardTarget(card, run.request.scan, c.profileLabel(run));
+      };
+      select.addEventListener("change", showTarget);
+      showTarget();
+      c.setCardPrimary(card, view);
+      return;
+    }
     const selected = () => {
       const record = c.records.get(select.value);
       return c.canRepeatAssessment(record) && c.savedAssetMatches(record) ? record : null;

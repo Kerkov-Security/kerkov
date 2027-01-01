@@ -44,7 +44,7 @@ class InventoryPanel {
       "inventory-selection-empty", "inventory-detail", "inventory-detail-icon",
       "inventory-detail-role", "inventory-detail-name", "inventory-detail-kind",
       "inventory-address-label", "inventory-detail-value", "inventory-detail-created",
-      "inventory-other-role", "inventory-other-role-label", "inventory-use", "inventory-edit",
+      "inventory-other-role", "inventory-other-role-label", "inventory-use", "inventory-edit", "inventory-ssh",
       "inventory-evidence", "inventory-evidence-open", "inventory-evidence-content",
       "inventory-evidence-title", "inventory-evidence-body", "inventory-evidence-truncated",
       "inventory-evidence-error", "inventory-form", "inventory-form-heading",
@@ -90,6 +90,7 @@ class InventoryPanel {
     }
     this.el("inventory-add").addEventListener("click", () => this.openForm());
     this.el("inventory-edit").addEventListener("click", () => this.openForm(this.entries.get(this.selectedId)));
+    this.el("inventory-ssh").addEventListener("click", () => this.compliance.setupSsh(this.selectedId));
     this.el("inventory-cancel").addEventListener("click", () => {
       if (this.pendingSave) return;
       this.editing = null;
@@ -381,6 +382,7 @@ class InventoryPanel {
     this.el("inventory-selection-empty").hidden = !!entry || !!this.editing;
     if (!entry || this.editing) return;
     const resource = entry.entry;
+    this.el("inventory-ssh").hidden = !["ip", "domain"].includes(resource.kind);
     this.el("inventory-detail-icon").innerHTML = this.icon(resource.kind);
     this.setText("inventory-detail-role", entry.section === "assets" ? "Asset" : "Target");
     this.setText("inventory-detail-name", resource.name || resource.value);
@@ -539,6 +541,7 @@ class InventoryPanel {
     const writable = this.canWrite();
     this.el("inventory-add").disabled = !writable;
     this.el("inventory-edit").disabled = !writable;
+    this.el("inventory-ssh").disabled = !writable;
     this.el("inventory-use").disabled = !writable;
     this.el("inventory-save").disabled = !writable;
     this.el("inventory-cancel").disabled = this.saving;

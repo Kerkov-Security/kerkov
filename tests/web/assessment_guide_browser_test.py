@@ -40,7 +40,14 @@ def _send(page: Page, text: str) -> None:
 
 
 def _guide(
-    page: Page, text="Start compliance", *, restart=False, prefix=None, loading=False
+    page: Page,
+    text="Start compliance",
+    *,
+    restart=False,
+    prefix=None,
+    loading=False,
+    action="assess",
+    host=None,
 ):
     _send(page, text)
     mid = last_request(page, "user.message")["message_id"]
@@ -52,7 +59,8 @@ def _guide(
     payload = {
         "context_id": "context-1",
         "reply_to": mid,
-        "action": "restart" if restart else "assess",
+        "action": "restart" if restart else action,
+        "host": host,
         "run_prefix": prefix,
     }
     articles = page.get_by_role("article", name="Compliance assessment")
@@ -202,25 +210,29 @@ def test_guide_waits_for_inventory_and_closes_on_disconnect(dashboard: Page):
     assert not sent(page, "compliance.run")
 
 
-def test_chat_never_implicitly_continues_with_automatic_fixes(dashboard: Page):
+@pytest.mark.parametrize("automatic", [False, True])
+def test_chat_keeps_assessment_separate_from_automatic_fixes(
+    dashboard: Page, automatic
+):
     page = dashboard
     _open(page, cached=True, configure=False)
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
-    page.get_by_role("checkbox", name="Automatic fixes", exact=True).check()
     page.locator("#conversation-tab").click()
     card = _guide(page)
-    expect(card).to_contain_text("without applying fixes")
-    page.locator("#compliance-tab").click()
-    option = page.get_by_role("checkbox", name="Automatic fixes", exact=True)
-    expect(option).not_to_be_checked()
-    option.check()
-    page.locator("#conversation-tab").click()
-    card.get_by_role("button", name="Start assessment").click()
-    expect(card).to_contain_text("Automatic fixes are on")
-    expect(card.get_by_role("button", name="Start assessment")).to_have_count(0)
-    card.get_by_role("button", name="Review setup").click()
-    expect(page.get_by_role("button", name="Scan & fix automatically")).to_be_visible()
+    expect(card.locator("button.inventory-primary:visible")).to_have_text(
+        "Automatic fixes"
+    )
+    expect(card).to_contain_text("interrupt access")
+    expect(card.get_by_role("checkbox")).to_have_count(0)
     assert not sent(page, "compliance.run")
+    label = "Automatic fixes" if automatic else "Start assessment"
+    card.get_by_role("button", name=label, exact=True).click()
+    request = last_request(page, "compliance.run")
+    assert request["workflow_request"]["action"] == "assess"
+    if automatic:
+        expect(card).to_contain_text("Automatic fixes enabled")
+    else:
+        expect(card).not_to_contain_text("Automatic fixes enabled")
 
 
 def test_guide_reports_execution_blockers_without_starting(dashboard: Page):
@@ -249,6 +261,59 @@ def test_history_can_arrive_after_request_without_selecting_a_new_run(dashboard:
     _history(page, _create_mock_assessment(page, "b" * 32))
     card.get_by_role("button", name="Restart assessment").click()
     expect(card).to_contain_text("unavailable")
+    assert not sent(page, "compliance.run")
+
+
+@pytest.mark.parametrize("action", ["review", "fix"])
+def test_host_guide_opens_only_the_selected_endpoint_without_running_tools(
+    dashboard: Page, action
+):
+    page = dashboard
+    page.set_viewport_size({"width": 360, "height": 820})
+    _setup(page)
+    first = _create_mock_assessment(page, status="attention")
+    second = _create_mock_assessment(page, "b" * 32, "attention")
+    for item in (first, second):
+        item["before"] = {"counts": {"failed": 3}}
+    second["request"]["scan"]["port"] = 2226
+    _history(page, first, second)
+    card = _guide(page, f"/assess {action}", action=action)
+    pick = card.get_by_label("Saved assessment")
+    expect(pick.locator("option")).to_have_count(2)
+    expect(pick).not_to_contain_text(first["id"][:8])
+    pick.select_option(second["id"])
+    expect(card.locator(".compliance-chat-target")).to_have_text(
+        "example.com:2226 · Linux account protection"
+    )
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    card = _guide(
+        page,
+        f"/assess {action} EXAMPLE.COM:2226",
+        action=action,
+        host="EXAMPLE.COM:2226",
+    )
+    expect(card.get_by_label("Saved assessment")).to_have_count(0)
+    expect(card).to_contain_text("example.com:2226")
+    _history(page, first, second)
+    button = card.locator("button.inventory-primary")
+    expect(button).to_have_text("Review checks" if action == "review" else "View fixes")
+    button.click()
+    expect(page.locator("#compliance-view")).to_be_visible()
+    expect(page.locator("#compliance-result")).to_contain_text("example.com:2226")
+    assert not sent(page, "compliance.run")
+
+
+def test_host_guide_never_redirects_to_a_changed_assessment(dashboard: Page):
+    page = dashboard
+    _setup(page)
+    record = _create_mock_assessment(page, status="attention")
+    _history(page, record)
+    card = _guide(page, "/assess review", action="review")
+    record["request"]["scan"]["port"] = 2244
+    _history(page, record)
+    card.get_by_role("button", name="Review checks").click()
+    expect(card).to_contain_text("Saved results changed")
+    expect(page.locator("#compliance-view")).not_to_be_visible()
     assert not sent(page, "compliance.run")
 
 

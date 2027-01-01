@@ -87,15 +87,23 @@ Chat-created guests are separate from managed Proving Ground labs.
 ## Terminal workflow
 
 In the CLI or TUI, record the host with `/asset add ip <address>` and enter
-`/assess`. Choose the host, profile and SSH settings. To repeat an assessment,
-use `/assess restart` and pick a recent run by host, profile, status and ID.
-Press Esc to cancel. You can also enter `/assess restart 3f9c2a` with a unique
-ID prefix of at least six characters. In any interactive interface you
+`/assess`. Start typing a host name or IP to filter the first list. In the
+baseline list, type `rhel 10 cis`, for example, to find the RHEL 10 CIS
+Server profile. Select the match with ↑/↓ and Enter, then check the SSH
+settings. Esc cancels a picker.
+
+Use `/assess review` for the results or `/assess fix` for automatic fixes.
+Choose by host, port, benchmark and scan time. To narrow the choices,
+enter `/assess fix 192.0.2.1:2222` or type part of an address or benchmark
+in the picker. You still choose the assessment, even if only one matches.
+
+Use `/assess restart` to repeat a scan. In any interactive interface you
 can also type **run compliance** or **restart compliance** on its own
 to open the same guided flow. Questions and requests with additional
 conditions stay in chat.
 
-The **Baseline** picker includes the pinned OpenSCAP catalog and prepared
+The **Baseline** picker includes the pinned OpenSCAP catalog sorted by OS and
+release, along with prepared
 Cinc catalog projects, such as the RHEL 9 STIG profile. Choose the entry for
 your host's distribution and release. OpenSCAP entries supply the datastream,
 digest and profile ID. They require Ansible on the controller and Python and
@@ -103,18 +111,20 @@ OpenSCAP on the target. For a [prepared Cinc project](#catalog-and-url-downloads
 check the commit shown in the picker. Kerkov verifies the cached files
 before using them.
 
-A restart creates a new assessment using the saved profile and connection
-settings. It checks the asset and files again, keeps normal approvals and
-never applies fixes. If setup stopped before it saved a profile, use
-`/assess` to start over. For previews, changes and history, use the full
-workflow command.
+A restart rechecks the asset and files and creates a new assessment.
+It never applies fixes. If setup stopped before saving a profile, use
+`/assess` to start over. The full workflow commands are also available.
 
 ```text
-/workflow compliance preview        # pick asset, baseline and SSH settings
-/workflow compliance preview 91aa2e # choose fixes from a saved OpenSCAP run
-/workflow compliance apply 3f9c2a   # apply exactly that preview
-/workflow compliance runs           # saved runs, shared with the web console
-/workflow compliance show 3f9c2a    # stages, readiness, controls, evidence paths
+/assess                                    # choose a host and benchmark
+/assess review                             # inspect checks and evidence
+/assess fix                                # choose a scan for automatic fixes
+/assess restart                            # repeat a saved scan
+/workflow compliance fix 192.0.2.1:2222    # narrow the list to one endpoint
+/workflow compliance preview 192.0.2.1:2222  # choose individual fixes
+/workflow compliance apply                 # review a saved preview and apply it
+/workflow compliance runs                  # see the engagement history
+/workflow compliance reassess              # recheck a host without changes
 ```
 
 The terminal and web console run OpenSCAP catalog plans, verified community
@@ -122,55 +132,61 @@ Cinc scans and pinned community roles without a model call. The usual tool
 approvals still apply to each scan, change and verification. You can stop a
 run while it waits for approval or during tool execution.
 
-The CLI and TUI highlight the next command in **bold**. A failed assessment
-offers a restart when the saved profile is available. If checks need attention,
-review the evidence before using `/workflow compliance reassess <run-id>` to
-check the host again without applying fixes. A completed preview with a
-remediation plan offers `apply` for that specific run. Review the plan and
-evidence before running it.
+The CLI and TUI highlight the next command in **bold**. Large assessments
+show counts and verification outcomes. Use `/assess review` for the saved
+table. If the table shows a subset, open the listed evidence file for all
+checks. When a run fails, inspect its evidence and recheck the host before
+retrying changes.
 
-For an OpenSCAP catalog assessment with failed checks and root or
-noninteractive sudo access, choose fixes as follows.
+After a scan, `/assess fix` and `/workflow compliance fix` use the same
+picker. Selecting an assessment starts preview, Apply and verification.
+The standard tool approvals still apply. For OpenSCAP, automatic selection includes only reviewed low-disruption
+tasks that require no reboot. Login and firewall changes stay out. If no
+checks qualify, the sequence stops before Apply. For a paired community
+role, confirm that you want to run the whole role. Use
+`/assess review` to review evidence separately.
 
-1. Run `/workflow compliance preview <assessment-id>`. Kerkov uses the saved
+To choose individual OpenSCAP fixes after a catalog assessment with root
+or noninteractive sudo access, follow these steps.
+
+1. Run `/workflow compliance preview <host:port>`. Kerkov uses the saved
    evidence to list eligible checks and explain which need manual review.
    No host tasks run during these previews.
 2. The picker starts with no checks selected. Type part of a title or rule ID
    to filter the list. Use ↑/↓ and Enter to add or remove a check. The filter
    clears after each choice and your selections stay marked. Choose
    **Preview selected fixes** to save them, or press Esc to cancel.
-   Use the same command with the initial preview ID to reopen the picker.
+   Use the same command and choose the earlier preview to reopen the picker.
 3. Review the SSH endpoint, selected checks, tasks and pinned modules. Run
-   `/workflow compliance apply <selected-preview-id>` only if you want those
+   `/workflow compliance apply` only if you want those
    changes. The initial list cannot be applied. Kerkov checks the host again
    before applying and verifies the result afterward under the usual approvals.
 
 When a [community Cinc assessment](#community-remediation-library) such
 as RHEL 9 STIG completes with failed checks, run
-`/workflow compliance preview <assessment-id>` to preview the **whole role**.
+`/workflow compliance preview <host:port>` to preview the **whole role**.
 This option is available when the profile was cache-verified, the scan
 used root or noninteractive sudo, and the matching pinned role was already
 imported. Check the publisher, revision and warnings before approval.
 The role can affect settings beyond failed checks and interrupt access.
-Even check mode can change the host. Use `/workflow compliance apply <preview-id>`
+Even check mode can change the host. Use `/workflow compliance apply`
 only after reviewing the successful preview. If the matching role is
 unavailable, review the findings manually. The terminal never imports a
 role automatically.
 
 If an apply installed only prerequisites, use
-`/workflow compliance preview <apply-id>` to preview the full fixes with
+`/workflow compliance preview <host:port>` to preview the full fixes with
 the original settings. This starts a new preview under the usual approvals.
 Ansible check mode can make changes. Review the new plan before applying it.
 
-`assess` and `preview` without a run ID prompt for the asset, a baseline or
-an existing profile project, and SSH settings prefilled from SSH access recorded
-in the ledger. Custom remediation also asks for the saved Ansible profile, playbook and
-host alias. `apply` and `reassess` take a run ID (or a unique prefix of 6+
-characters) and reuse that run's saved settings, so nothing is re-entered and an
-apply's preview signature matches. The plan gating, approvals, readiness checks
-and saved records are the same as in the browser; Esc or Ctrl-C stops a run and
-records it as interrupted. As in the browser, the controller must be Linux, macOS
-or WSL. Runs need the interactive CLI and are refused under `--message`. See [workflows](../../concepts/workflows.md) for how the two front
+Use `/workflow compliance preview` without a host to start a new preview.
+It prompts for the asset, a baseline or existing profile and SSH settings.
+Custom remediation also asks for the saved Ansible profile, playbook and
+host alias. For a saved preview, choose `/workflow compliance apply`, check
+the host and exact plan, then confirm. To recheck a host without making
+changes, use `/workflow compliance reassess`. Esc or Ctrl-C stops a run.
+Run these commands in an interactive CLI or TUI on Linux, macOS or WSL.
+See [workflows](../../concepts/workflows.md) for how the two front
 ends share one implementation.
 
 ## Review evidence in the web console
@@ -852,18 +868,18 @@ and datastream digest.
 
 | ComplianceAsCode benchmark | Target releases | XCCDF profile suffix |
 |---|---|---|
-| CIS Level 1 Server | RHEL 9, 10 | `cis_server_l1` |
-| CIS Level 1 Server | Ubuntu 24.04 LTS | `cis_level1_server` |
+| CIS Level 1 Server | RHEL 9, 10 and AlmaLinux 9 | `cis_server_l1` |
+| CIS Level 1 Server | Ubuntu 24.04 LTS and Debian 12, 13 | `cis_level1_server` |
 | DISA STIG | RHEL 10, Ubuntu 24.04 LTS | `stig` |
-| [PCI DSS v4.0.1](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html) | RHEL 8, 9, 10 | `pci-dss` |
+| [PCI DSS v4.0.1](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html) | RHEL 8, 9, 10 and AlmaLinux 9 | `pci-dss` |
 
-These profiles support [individual fix selection](../../guides/web-console.md#select-openscap-fixes)
+These profiles support [automatic and individual fixes](../../guides/web-console.md#select-openscap-fixes)
 from a saved scan with root or noninteractive sudo access. The assessment and
 preview must use the same benchmark even when two profiles share a datastream.
 The RHEL 9 STIG assessment still uses MITRE InSpec and the
 [Ansible-Lockdown role](#community-remediation-library).
 
-Ubuntu AIDE fixes install `aide` and `aide-common` without optional APT
+Debian and Ubuntu AIDE fixes install `aide` and `aide-common` without optional APT
 recommendations. This keeps the database tools available and avoids installing
 a mail server as a side effect. The preview lists the packages. Installing
 audit tools can make additional audit checks applicable. Review the verification
@@ -871,12 +887,12 @@ results for newly applicable rules and for changes to previously passing checks.
 
 The first scan downloads the [pinned SCAP Security Guide
 release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82) to the
-controller (about 175 MB). Kerkov verifies the archive and the four selected
+controller (about 175 MB). Kerkov verifies the archive and the seven selected
 datastreams with SHA-256 and caches the datastreams under
 `COMPLIANCE_PROJECTS_DIR/scap/`. Subsequent scans reverify cached content.
 Reassessment uses the original run's datastream snapshot. The approved
-OpenSCAP call checks the target distribution and requires the matching RHEL
-major version or Ubuntu 24.04 before staging the content. Ansible is required on
+OpenSCAP call checks the target distribution and requires the matching major
+version or Ubuntu 24.04 before staging the content. Ansible is required on
 the controller. Target scanner installation uses the separate provisioning flow.
 
 These checks produce host configuration evidence for the selected baseline.
@@ -890,7 +906,7 @@ Ask in chat to install OpenSCAP on the selected target, or call `ansible` with
 `playbook: "builtin:openscap_install"`, an explicit static inventory and host
 limit, and `check: false`. This is a separate operation under the normal tool
 approval policy. It uses privilege escalation and the target's existing
-repositories. The playbook supports Debian, Ubuntu, Red Hat Enterprise Linux
+repositories. The playbook supports Debian, Ubuntu, Red Hat Enterprise Linux, AlmaLinux
 and Fedora. It installs the release-appropriate scanner package when
 `/usr/bin/oscap` is missing. In check mode it reports whether the scanner is
 present and whether installation is needed; it neither installs packages nor

@@ -88,6 +88,25 @@ def test_record_strings_are_never_parsed_as_markup():
     assert "[red]Root[/red] login" in text
 
 
+def test_large_terminal_run_keeps_verification_and_offers_the_saved_checks():
+    record = _create_mock_projection(scap_verification=["New failures · 1"])
+    record["request"]["scan"]["port"] = 2222
+    record["controls"] *= 20
+    record["before"]["controls_truncated"] = True
+    summary = _render(run_view(record, compact=True))
+    assert "192.0.2.1:2222" in summary and "New failures · 1" in summary
+    assert "192.0.2.1:2222" in _render(runs_table([record]))
+    assert "ssh-2" not in summary and "2 passed · 0 failed" in summary
+    assert "/assess review" in summary
+    assert record["id"] not in summary
+    details = _render(run_view(record))
+    assert "ssh-2" in details and "subset of checks" in details
+    assert "/assess review" not in details
+    record["persistence_error"] = "Storage failed"
+    unsaved = _render(run_view(record, compact=True))
+    assert "ssh-2" in unsaved and "/assess review" not in unsaved
+
+
 def test_run_view_shows_selected_and_new_failures_even_if_totals_are_equal():
     lines = [
         "Selected checks · 1 passed, 0 still failed, 0 unconfirmed.",
@@ -107,10 +126,10 @@ def test_run_without_evidence_says_so():
     assert "Evidence:" not in text
 
 
-def test_runs_table_shortens_ids_and_summarizes_the_latest_report():
+def test_runs_table_identifies_hosts_and_summarizes_the_latest_report():
     record = _create_mock_projection()
     text = _render(runs_table([record]))
-    assert "a" * 12 in text and "a" * 13 not in text
+    assert "192.0.2.1" in text and "a" * 12 not in text
     assert "2/2 passed" in text
     assert control_summary({**record, "after": None}) == "0/2 passed"
     assert control_summary({**record, "after": None, "before": None}) == "—"

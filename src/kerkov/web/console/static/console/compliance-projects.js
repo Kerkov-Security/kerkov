@@ -347,7 +347,13 @@ class ComplianceProjects {
   }
 
   render() {
-    this.host.el("compliance-projects").replaceChildren(...this.catalog.map(item => {
+    const sort = this.host.el("compliance-profile-sort").value;
+    const profiles = this.catalog.slice();
+    if (sort !== "default") {
+      const compare = new Intl.Collator("en", { numeric: true, sensitivity: "base" }).compare;
+      profiles.sort((a, b) => (sort === "os" && compare(a.platform, b.platform)) || compare(a.name, b.name));
+    }
+    this.host.el("compliance-projects").replaceChildren(...profiles.map(item => {
       const button = this.host.node("button", "compliance-baseline", "");
       button.type = "button";
       button.dataset.complianceProject = item.id;

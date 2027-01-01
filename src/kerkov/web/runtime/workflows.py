@@ -35,6 +35,16 @@ def _result(
 
 
 def _assessment_guide(session: Any, args: list[str], bus: WebEventBus) -> None:
+    if args and args[0].lower() in {"fix", "review"} and len(args) <= 2:
+        bus.emit(
+            "compliance.guide",
+            {
+                "context_id": session.inventory.context_id,
+                "action": args[0].lower(),
+                "host": args[1] if len(args) == 2 else None,
+            },
+        )
+        return
     if args and (
         args[0].lower() != "restart"
         or len(args) > 2
@@ -43,7 +53,7 @@ def _assessment_guide(session: Any, args: list[str], bus: WebEventBus) -> None:
         bus.emit(
             "command.unsupported",
             {
-                "detail": "Use /assess or /assess restart [run-id]. Include at least six characters of the run ID."
+                "detail": "Use /assess for a new scan or /assess restart to choose a saved assessment."
             },
         )
         return
@@ -90,6 +100,10 @@ def run_workflow_command(session: Any, message: str, bus: WebEventBus) -> None:
             return
         if len(args) >= 2 and args[1].lower() == "restart":
             _assessment_guide(session, args[1:], bus)
+            return
+        if len(args) >= 2 and args[1].lower() in {"fix", "show"}:
+            action = "fix" if args[1].lower() == "fix" else "review"
+            _assessment_guide(session, [action, *args[2:]], bus)
             return
     if definition is not CTF_WORKFLOW:
         _result(

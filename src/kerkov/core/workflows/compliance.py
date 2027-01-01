@@ -171,6 +171,14 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             raise ValueError(
                 "The SCAP settings do not match the selected catalog profile"
             )
+        if request.scap_selection and (
+            request.action != "preview"
+            or not request.scap_fixes_of
+            or request.scap_rule_ids is not None
+        ):
+            raise ValueError(
+                "Automatic selection requires an OpenSCAP preview without individual rules"
+            )
         if request.scap_fixes_of and (
             self.scap_preset is None
             or request.action == "assess"
@@ -413,6 +421,20 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         await asyncio.to_thread(
             self._prepare_files, rows, previous, scap_source, scap_playbook, preview
         )
+        if self.request.scap_selection:
+            # Bind the saved preview and Apply to exactly this set of rule IDs.
+            # Reopening the result must never re-evaluate the automatic choice.
+            selected = self.record["plan"]["scap_fixes"]["selected"]
+            self.request = WorkflowRequest.model_validate(
+                {
+                    **self.request.model_dump(),
+                    "scap_selection": None,
+                    "scap_rule_ids": selected or None,
+                }
+            )
+            self.record.update(
+                request=self.request.model_dump(), signature=self.request.signature()
+            )
         if self.request.community_fix_id:
             self.record["detail"] = (
                 "Preparing the pinned Ansible collections for the community role."
@@ -643,10 +665,10 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 variables = [
                     str(local_file(v, self.workspace)) for v in params.vars_files
                 ]
-            if (
-                self.request.bootstrap_python
-                or self.request.community_fix_id == "rhel9-stig"
-            ):
+            if self.request.bootstrap_python or self.request.community_fix_id in {
+                "rhel9-stig",
+                "os_hardening",
+            }:
                 prerequisites = self._stage_prerequisites(directory, playbook, preview)
                 files.update(
                     {name: file_digest(path) for name, path in self._plan_paths.items()}
@@ -765,10 +787,15 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
     def _stage_prerequisites(
         self, directory: Path, source: Path, preview: dict[str, Any] | None
     ) -> dict[str, Any]:
+        guard = None
         if self.request.bootstrap_python:
             prep = compliance_python_bootstrap(directory)
             guard = "kerkov_python_preview is skipped"
             name = "Python 3"
+        elif self.request.community_fix_id == "os_hardening":
+            prep = directory / "devsec_linux_prerequisites.yml"
+            shutil.copyfile(bundled_playbook(prep.stem), prep)
+            name = "auditd restart helpers on RHEL 9 and 10 family hosts"
         else:
             prep = directory / "rhel9_stig_prerequisites.yml"
             shutil.copyfile(bundled_playbook(prep.stem), prep)
@@ -790,7 +817,9 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         plays: list[dict[str, Any]] = [
             {"ansible.builtin.import_playbook": os.path.relpath(prep, root)}
         ]
-        role: dict[str, Any] = {"ansible.builtin.import_playbook": entry, "when": guard}
+        role: dict[str, Any] = {"ansible.builtin.import_playbook": entry}
+        if guard:
+            role["when"] = guard
         if self.request.community_fix_id == "rhel9-stig":
             # The pinned 2.9.1 task writes multiline text to the boolean enable
             # key. Replace that task only, leaving 271010 to enable the banner.
@@ -983,6 +1012,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             ssh_user=scan.user,
             uses_sudo=uses_sudo,
             os_id=self.scap_preset.os_id,
+            automatic=self.request.scap_selection == "automatic",
         )
         if fixes["selected"]:
             host = ssh_inventory_host(
@@ -1501,6 +1531,9 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 "previewed",
                 "OpenSCAP fix plan ready. Review the selected changes before applying.",
             )
+            fixes = record["plan"]["scap_fixes"]
+            if fixes.get("automatic") and not fixes["selected"]:
+                detail = "No automatic fixes are available. Review the failed checks. No changes were made."
         elif not self.assessment_count:
             status, detail = (
                 "incomplete",

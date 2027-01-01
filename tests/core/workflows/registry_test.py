@@ -36,7 +36,7 @@ def test_lookup_is_case_insensitive_and_rejects_unknown_names():
 def test_compliance_overlay_carries_no_per_run_data():
     compliance = find_workflow("compliance")
     assert compliance is not None
-    assert compliance.actions == ["assess", "preview", "apply"]
+    assert compliance.actions == ["assess", "fix", "preview", "apply"]
     # The overlay is a trailing system message on every turn of the run, so a
     # host, engagement ID or timestamp in it would break prompt caching.
     assert "{" not in compliance.overlay

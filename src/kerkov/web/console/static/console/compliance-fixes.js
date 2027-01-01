@@ -1,5 +1,7 @@
 /* Review pinned sources and hand selected roles to the shared compliance workflow. */
 class ComplianceFixLibrary {
+  static scanNotice = "Choose Automatic fixes to scan the host. If checks fail, Kerkov previews the whole role, applies it after a successful preview, then verifies the result.";
+
   constructor(host) {
     this.host = host;
     this.inventory = host.inventory;
@@ -79,15 +81,20 @@ class ComplianceFixLibrary {
     return box;
   }
 
-  autoOption(box, label, container = box) {
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.autocomplete = "off";
-    input.setAttribute("aria-describedby", box.firstElementChild.id);
-    const option = this.host.node("label", "compliance-role-option", label);
-    option.prepend(input);
-    container.append(option);
-    return input;
+  automaticButton(card, notice, action) {
+    const button = this.host.cardButton(card, "Automatic fixes", action, true);
+    button.classList.add("compliance-automatic");
+    button.setAttribute("aria-describedby", notice.id || notice.firstElementChild.id);
+    return button;
+  }
+
+  scanRole() {
+    const host = this.host;
+    if (host.baselineId !== "remote" || !host.hasSshAccess() || !host.host() ||
+        host.pendingAssessment || host.projects.preparation ||
+        (host.hosts().length > 1 && host.chosenHostIdentity !== host.selectedIdentity) ||
+        (host.field("user").value.trim() !== "root" && !host.field("sudo").checked)) return null;
+    return this.roleFor(host.projects.ready?.url);
   }
 
   syncScanOption() {
@@ -95,11 +102,10 @@ class ComplianceFixLibrary {
     const slot = host.el("compliance-role-option");
     const choice = host.el("compliance-auto-choice");
     const project = host.projects.ready;
-    const role = host.baselineId === "remote" && host.hasSshAccess() &&
-      (host.field("user").value.trim() === "root" || host.field("sudo").checked) && this.roleFor(project?.url);
+    const role = this.scanRole();
     const key = role && JSON.stringify([this.inventory.contextId, host.selectedIdentity, project.profile, project.commit,
       ...COMPLIANCE_SSH_FIELDS.map(name => host.field(name).value), host.field("sudo").checked, host.field("inputs_file").value]);
-    if (!role || !this.inventory.canWrite() || host.readiness.blockers.length || !host.host()) {
+    if (!role || !this.inventory.canWrite() || host.readiness.blockers.length) {
       this.scanOption = null;
       slot.replaceChildren();
       choice.replaceChildren();
@@ -107,15 +113,11 @@ class ComplianceFixLibrary {
     }
     if (this.scanOption?.key === key) return;
     const box = this.roleNotice(role);
-    choice.replaceChildren();
-    const input = this.autoOption(box, "Automatic fixes", choice);
-    box.hidden = true;
-    this.scanOption = { key, role, input };
-    input.addEventListener("change", () => {
-      box.hidden = !input.checked;
-      host.setState();
-      if (input.checked) box.scrollIntoView({ block: "nearest" });
+    const button = this.automaticButton({ context: this.inventory.contextId }, box, () => {
+      if (this.scanOption?.button === button) host.scanHost(role);
     });
+    this.scanOption = { key, role, button };
+    choice.replaceChildren(button);
     slot.replaceChildren(box);
   }
 
@@ -124,7 +126,10 @@ class ComplianceFixLibrary {
       this.host.finishAssessmentCard("Automatic fixes cancelled. Review the profile before scanning.");
     }
     if (this.pending?.destination?.startPreview) this.pending.cancelled = true;
-    if (this.host.run) this.host.run.autoRole = null;
+    if (this.host.run) {
+      this.host.run.autoRole = null;
+      this.host.run.autoScap = null;
+    }
   }
 
   canContinue(card, record) {
@@ -137,7 +142,35 @@ class ComplianceFixLibrary {
       (record.status === "passed" || (record.status === "attention" && record.before?.counts?.failed === 0));
   }
 
-  finishRoleRun(run, completed) {
+  validAutomaticPreview({ request, record, autoScap }) {
+    const current = record.request;
+    const fixes = record.plan?.scap_fixes;
+    const ids = current.scap_rule_ids;
+    const eligible = fixes?.available?.filter(fix => fix.automatic === true).map(fix => fix.id).sort();
+    return current.action === "preview" && current.resource_id === request.resource_id &&
+      current.scap_preset_id === request.scap_preset_id && this.host.isScapFixSource(record) &&
+      current.scap_fixes_of === request.scap_fixes_of && !current.scap_selection &&
+      Object.entries(request.scan).every(([key, value]) => key === "openscap" || current.scan[key] === value) &&
+      fixes?.automatic === true && fixes.source_sha256 === autoScap && record.before?.report_sha256 === autoScap &&
+      record.plan.remediation?.check === true && !!record.plan.files?.playbook && !!record.plan.files?.inventory &&
+      Array.isArray(ids) && ids.length > 0 && new Set(ids).size === ids.length &&
+      ids.length === eligible?.length && ids.length === fixes.selected?.length &&
+      ids.every((id, i) => id === fixes.selected[i] && id === eligible[i]);
+  }
+
+  finishRun(run, completed) {
+    if (run.autoScap) {
+      const { record, card } = run;
+      if (!completed || this.host.workflowError || record?.status !== "previewed" || record.persistence_error) return;
+      if (!record.request.scap_rule_ids?.length && !record.plan?.scap_fixes?.selected?.length) return;
+      if (!this.validAutomaticPreview(run)) {
+        card.apply?.remove();
+        this.host.syncCardPrimary(card.article);
+        card.status.textContent = "Automatic fixes stopped. The preview did not match the assessment. Scan again before applying.";
+        return;
+      }
+      return this.continueRun(card, record, false);
+    }
     const { request, record, autoRole, card } = run;
     const origin = this.rolePanels.get(request.community_fixes_of);
     if (!autoRole && !origin) return;
@@ -169,13 +202,17 @@ class ComplianceFixLibrary {
       origin.status.textContent = "Preview complete. See the preview card for the result.";
       if (current.community_fix_id !== autoRole?.id) return;
     } else return;
+    this.continueRun(card, record, assessment);
+  }
+
+  continueRun(card, record, assessment) {
     // The server admits a queued turn before the browser can submit the next step.
     if (this.inventory.hasWaitingMessage()) {
       card.status.textContent += " Automatic fixes stopped for your queued message. Review this result to continue manually.";
       return;
     }
     queueMicrotask(() => {
-      if (!this.canContinue(card, record) || this.host.records.get(record.id) !== record) {
+      if (!this.canContinue(card, record) || this.host.records.get(record.id) !== record || this.inventory.hasWaitingMessage()) {
         card.status.textContent += " Automatic continuation stopped. Review the saved result and host before continuing.";
         return;
       }
@@ -188,30 +225,26 @@ class ComplianceFixLibrary {
     const existing = this.rolePanels.get(record.id);
     if (existing) {
       card.summary.append(existing.box);
-      return existing.button;
+      return existing.automatic.hidden ? existing.button : existing.automatic;
     }
     const box = this.roleNotice(role);
-    const auto = this.autoOption(box, "Automatically apply the whole role after a successful preview, then verify.");
-    const status = this.host.node("p", "compliance-caption", "Preview prepares the pinned source first.");
+    const status = this.host.node("p", "compliance-caption", "Choose Automatic fixes to preview the whole role. If the preview succeeds, Kerkov applies the role and verifies the result.");
     status.setAttribute("role", "status");
-    const button = this.host.cardButton(card, "Preview whole role", () => start(auto.checked), true);
+    const button = this.host.cardButton(card, "Preview whole role", () => start(false), true);
+    const automatic = this.automaticButton(card, box, () => start(true));
     button.setAttribute("aria-describedby", box.firstElementChild.id);
-    auto.addEventListener("change", () => {
-      button.textContent = auto.checked ? "Preview & apply whole role" : "Preview whole role";
-    });
     const retry = detail => {
       status.textContent = detail;
-      auto.checked = auto.disabled = false;
+      automatic.hidden = true;
       button.hidden = false;
       button.textContent = "Retry preview";
     };
-    const start = automatic => {
+    const start = applyAfterPreview => {
       if (!this.canContinue(card, record)) {
         retry("The saved host or session is unavailable. Check the assessment before retrying.");
         return;
       }
-      auto.checked = automatic;
-      auto.disabled = true;
+      automatic.hidden = true;
       const startPreview = fix => {
         if (fix.revision !== role.revision || !this.canContinue(card, record)) {
           retry("The host or source changed. Review the saved assessment before retrying.");
@@ -220,11 +253,11 @@ class ComplianceFixLibrary {
         button.hidden = true;
         const { resource_id, scan } = record.request;
         const request = { action: "preview", resource_id, scan, community_fixes_of: record.id, community_fix_id: role.id };
-        if (!this.host.launch(request, this.host.profileLabel(record), automatic ? role : null)) {
+        if (!this.host.launch(request, this.host.profileLabel(record), applyAfterPreview ? role : null)) {
           retry("Preview could not start. Check the connection and retry.");
           return;
         }
-        status.textContent = automatic ? "Preview requested. Apply follows a successful preview." : "Preview requested.";
+        status.textContent = applyAfterPreview ? "Preview requested. Apply follows a successful preview." : "Preview requested.";
       };
       if (this.reviewedRoles.get(role.id) === role.revision) {
         startPreview(role);
@@ -234,10 +267,12 @@ class ComplianceFixLibrary {
         status, button, onFailure: () => retry(status.textContent), startPreview,
       });
     };
-    box.append(status, button);
+    const actions = this.host.node("div", "compliance-chat-actions", "");
+    actions.append(button, automatic);
+    box.append(status, actions);
     card.summary.append(box);
-    this.rolePanels.set(record.id, { box, button, start, retry, status });
-    return button;
+    this.rolePanels.set(record.id, { box, button, automatic, start, retry, status });
+    return automatic;
   }
 
   reset() {

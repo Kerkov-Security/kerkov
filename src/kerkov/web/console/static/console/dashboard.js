@@ -1286,7 +1286,7 @@ function handleSocketEvent(data) {
   }
   if (data.type === "compliance.guide") {
     if (answersTypedCommand(payload)) {
-      inventoryPanel.compliance.guide.show(payload.action, payload.run_prefix, payload.context_id);
+      inventoryPanel.compliance.guide.show(payload.action, payload.run_prefix, payload.context_id, payload.host);
     }
     return;
   }

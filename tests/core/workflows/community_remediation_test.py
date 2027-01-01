@@ -176,6 +176,15 @@ def test_whole_role_requires_fresh_assessments_and_verification(
         preview = await _preview(assessment)
         fix = preview.record["plan"]["community_fix"]
         assert fix["role"] == "devsec.hardening.os_hardening"
+        wrapper = Path(preview.remediation["playbook"])
+        imports = json.loads(wrapper.read_text())
+        prep = wrapper.parent / imports[0]["ansible.builtin.import_playbook"]
+        assert prep.name == "devsec_linux_prerequisites.yml"
+        helpers = prep.read_text()
+        assert "/usr/sbin/service: initscripts-service" in helpers
+        assert "/usr/sbin/auditctl" in helpers and "audit-rules" in helpers
+        assert imports[1] == {"ansible.builtin.import_playbook": "os_hardening.yml"}
+        assert not preview.record["plan"]["prerequisites"]["only"]
         assert "beyond the failed checks" in preview.plan_message()
         inventory = json.loads(Path(preview.remediation["inventory"]).read_text())
         host = inventory["all"]["hosts"]["selected_asset"]
@@ -321,7 +330,16 @@ def test_only_matching_original_assessment_and_verified_evidence_allowed(assessm
 
 
 @pytest.mark.parametrize(
-    "change", ["role", "evidence", "collections", "skipped", "profile_error"]
+    "change",
+    [
+        "role",
+        "evidence",
+        "collections",
+        "wrapper",
+        "prerequisites",
+        "skipped",
+        "profile_error",
+    ],
 )
 def test_fresh_findings_and_staged_files_rechecked_at_approval(
     assessment, collections, change
@@ -336,6 +354,12 @@ def test_fresh_findings_and_staged_files_rechecked_at_approval(
         async def approve(*args):
             if change == "collections":
                 collections[1].side_effect = ValueError("changed")
+            elif change in {"wrapper", "prerequisites"}:
+                path = Path(run.remediation["playbook"])
+                if change == "prerequisites":
+                    entry = json.loads(path.read_text())[0]
+                    path = path.parent / entry["ansible.builtin.import_playbook"]
+                path.write_bytes(b"changed")
             else:
                 path = (
                     run.record["plan"]["community_fix"]["role_tasks"]

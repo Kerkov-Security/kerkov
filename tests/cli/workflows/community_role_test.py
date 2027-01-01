@@ -39,6 +39,18 @@ def assessment(tmp_path):
     return cli, source
 
 
+def test_fix_picker_keeps_the_separate_whole_role_decision(assessment, tmp_path):
+    cli, source = assessment
+    cli.input_manager.choose.side_effect = [source.record["id"], "cancel"]
+    start = _assess(cli, "/workflow compliance fix", tmp_path)
+    start.assert_not_awaited()
+    assert cli.input_manager.choose.await_count == 2
+    scope = cli.input_manager.choose.await_args
+    assert "whole role" in scope.args[0]
+    assert scope.args[1][0][0] == "cancel"
+    assert "interrupt access" in cli.console.export_text()
+
+
 def test_stig_preview_uses_the_matching_imported_role_and_original_access(
     assessment, tmp_path
 ):
@@ -47,7 +59,10 @@ def test_stig_preview_uses_the_matching_imported_role_and_original_access(
     command = f"/workflow compliance preview {run_id}"
     with patch.object(CommunityFixStore, "import_fix") as importing:
         text = _handle(cli, f"show {run_id}", tmp_path)
-        assert command in text and "/workflow compliance apply" not in text
+        assert (
+            "/workflow compliance preview 192.0.2.1:22" in text
+            and "/workflow compliance apply" not in text
+        )
         assert "Whole role" in text and "Ansible-Lockdown" in text
         assert "interrupt access" in text and "firewall zone" in text
         assert "user namespaces" in text and "irqbalance" in text
@@ -80,11 +95,12 @@ def test_stig_preview_uses_the_matching_imported_role_and_original_access(
         asyncio.run(review())
     preview_id = preview.record["id"]
     text = _handle(cli, f"show {preview_id}", tmp_path)
-    assert f"/workflow compliance apply {preview_id}" in text
+    assert "/workflow compliance apply 192.0.2.1:22" in text
     assert "apply the whole role and verify" in text
     apply = _assess(
         cli, f"/workflow compliance apply {preview_id}", tmp_path
     ).await_args.args[2]
+    assert preview_id not in text
     assert apply.preview_id == preview_id and apply.signature() == request.signature()
     for changed in (
         patch.dict(preview.record["plan"]["community_fix"], revision="c" * 40),

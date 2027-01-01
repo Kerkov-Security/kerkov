@@ -18,6 +18,44 @@ _SHARED_FACT_MODULES = {
     "ansible.builtin.service_facts",
 }
 
+# Upstream marks some changes to login, firewall and services low disruption.
+# Keep new rules and changes requiring local policy decisions opt-in.
+_AUTOMATIC_RULES = {
+    "audit_rules_login_events_faillock",
+    "audit_rules_login_events_faillog",
+    "audit_rules_login_events_lastlog",
+    "audit_rules_session_events_btmp",
+    "audit_rules_session_events_utmp",
+    "audit_rules_session_events_wtmp",
+    "audit_rules_usergroup_modification_group",
+    "audit_rules_usergroup_modification_gshadow",
+    "audit_rules_usergroup_modification_opasswd",
+    "audit_rules_usergroup_modification_passwd",
+    "audit_rules_usergroup_modification_shadow",
+    "coredump_disable_backtraces",
+    "coredump_disable_storage",
+    "disable_users_coredumps",
+    "file_permissions_cron_d",
+    "file_permissions_cron_daily",
+    "file_permissions_cron_hourly",
+    "file_permissions_cron_monthly",
+    "file_permissions_cron_weekly",
+    "file_permissions_crontab",
+    "file_permissions_etc_audit_rulesd",
+    "journald_compress",
+    "journald_storage",
+    "package_aide_installed",
+    "package_apparmor-utils_installed",
+    "package_audispd-plugins_installed",
+    "package_audit-audispd-plugins_installed",
+    "package_audit_installed",
+    "package_gnutls-utils_installed",
+    "package_nss-tools_installed",
+    "package_rsyslog-gnutls_installed",
+    "package_sequoia-sq_installed",
+}
+_AUTOMATIC_TAGS = {"low_disruption", "low_complexity", "no_reboot_needed"}
+
 
 def _controls(
     evidence: ReviewEvidence, workspace: Path, assessment: dict[str, Any]
@@ -174,7 +212,7 @@ def _access_risk(rule: str, ssh_user: str, uses_sudo: bool) -> str | None:
     return None
 
 
-def _ubuntu_aide_task(task: dict[str, Any]) -> dict[str, Any]:
+def _apt_aide_task(task: dict[str, Any]) -> dict[str, Any]:
     # aide-common supplies aideinit, but its optional mail client pulls in Postfix.
     for module in ("ansible.builtin.package", "ansible.builtin.apt"):
         if task.get(module) == {"name": "aide", "state": "present"}:
@@ -203,8 +241,11 @@ def plan_scap_fixes(
     ssh_user: str,
     uses_sudo: bool,
     os_id: str = "rhel",
+    automatic: bool = False,
 ) -> dict[str, Any]:
     """Write a single-host play from the matching, runnable rule task groups."""
+    if automatic and selected is not None:
+        raise ValueError("Choose either automatic or individual OpenSCAP fixes")
     controls = _controls(evidence, workspace, assessment)
     tagged = {
         control["control_id"].removeprefix(_RULE_PREFIX): control["control_id"]
@@ -238,8 +279,8 @@ def plan_scap_fixes(
     groups: dict[str, list[tuple[int, dict[str, Any]]]] = defaultdict(list)
     shared_facts: list[tuple[int, dict[str, Any]]] = []
     for index, task in enumerate(play["tasks"]):
-        if os_id == "ubuntu":
-            task = _ubuntu_aide_task(task)
+        if os_id in {"ubuntu", "debian"}:
+            task = _apt_aide_task(task)
         tags = task.get("tags", [])
         rule_ids = {tagged[tag] for tag in tags if tag in tagged}
         if not rule_ids and "always" in tags:
@@ -276,11 +317,18 @@ def plan_scap_fixes(
                 {
                     "id": rule_id,
                     "title": title,
+                    "automatic": rule_id.removeprefix(_RULE_PREFIX) in _AUTOMATIC_RULES
+                    and all(
+                        _AUTOMATIC_TAGS.issubset(task["tags"])
+                        for _, task in groups[rule_id]
+                    ),
                     "tasks": [task["name"] for _, task in groups[rule_id]],
                 }
             )
     allowed = {rule["id"] for rule in available}
     selection = allowed if selected is None else set(selected)
+    if automatic:
+        selection = {rule["id"] for rule in available if rule["automatic"]}
     if selected is not None and (
         len(selection) != len(selected) or not selection <= allowed
     ):
@@ -315,6 +363,7 @@ def plan_scap_fixes(
     return {
         "modules": modules,
         "available": available,
+        "automatic": automatic,
         "manual": manual,
         "selected": sorted(selection),
         "task_count": len(tasks),

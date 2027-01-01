@@ -50,6 +50,33 @@ def _open_and_drive(
 
 
 class SelectDialogTest(unittest.TestCase):
+    def test_compliance_filter_matches_all_words_in_any_order(self):
+        dialog = SelectDialog(
+            "Baseline",
+            [
+                SelectOption("nine", "CIS Level 1 Server · RHEL 9"),
+                SelectOption("ten", "CIS Level 1 Server · RHEL 10"),
+                SelectOption("stig", "DISA STIG · RHEL 10"),
+            ],
+            match_words=True,
+        )
+
+        async def keys(pilot):
+            search = dialog.query_one(Input)
+            search.value = "rhel 10 missing"
+            await pilot.pause()
+            await pilot.press("enter")
+            self.assertIs(pilot.app.screen, dialog)
+            hint = dialog.query_one(".dialog-hint", Static)
+            self.assertIn("No matches", str(hint.content))
+            search.value = " rhel  10 CIS "
+            await pilot.pause()
+            self.assertEqual(dialog.query_one(OptionList).option_count, 1)
+            self.assertIn("1/3", str(hint.content))
+            await pilot.press("enter")
+
+        self.assertEqual(_open_and_drive(dialog, keys), "ten")
+
     def test_last_choice_stays_in_view_when_the_terminal_shrinks(self) -> None:
         options = [SelectOption(str(i), f"Choice {i}") for i in range(25)]
         dialog = SelectDialog("Choose", options)

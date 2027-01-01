@@ -692,10 +692,16 @@ profile screen is needed.
 
 In **Conversation**, type **run compliance** or `/assess`. Check the host,
 port and profile on the card, then choose **Start assessment**. **Review
-setup** opens the profile and connection settings. Sending a chat command
-clears any earlier **Automatic fixes** selection. If you turn that option
-on afterwards, review the choice in Compliance before starting. Asking for
-an assessment in chat never approves a tool or applies a fix.
+setup** opens the profile and connection settings. For a prepared profile
+with a paired role, **Automatic fixes** is a separate action. Read the
+whole-role warning before choosing it. Asking for an assessment in chat
+never approves a tool or applies a fix.
+
+Use `/assess review` to inspect saved checks or `/assess fix` to find a
+host with fixes to review. To narrow either list, include a host and SSH
+port, for example `/assess fix 192.0.2.1:2222`. Choose by endpoint,
+benchmark and time. **View fixes** opens the saved result. Use
+**Automatic fixes** to start the sequence or select individual fixes.
 
 To repeat a scan, type **restart compliance** or `/assess restart`. Pick a
 saved assessment and choose **Restart assessment**. You can also use
@@ -707,9 +713,14 @@ Questions such as **Why did compliance fail?** stay in chat.
 
 **Compliance** is under **Workflows** in the sidebar. The welcome screen's
 **Compliance** card opens the same workspace, and host resource profiles
-have a **Make compliant** shortcut. Use the **Host** picker above setup and
+have a **Make compliant** shortcut. From **Assets & targets**, select an IP
+address or domain and choose **Set up SSH** to open its connection fields.
+Use key and trusted host file paths on the controller. Never paste a private
+key or password. **Done** returns to setup without starting a scan.
+Use the **Host** picker above setup and
 results to switch to another host. Switching opens setup for that host and
-retrieves its recorded SSH access. The selected benchmark carries over.
+retrieves its recorded SSH access. The selected benchmark carries over within
+the engagement. A new engagement starts with the default baseline.
 **Add host** opens the inventory form and
 returns to Compliance with the saved host selected. **Scan host** opens
 Conversation with the assessment. Kerkov uses the sole recorded host when
@@ -722,7 +733,7 @@ If the lookup fails or an endpoint is missing details, choose **Review SSH
 settings** on the card. Compliance opens **Customize** at the first missing
 field. Complete the connection, choose **Done**, then select **Scan host**.
 Entering the details alone does not start a scan. When the assessment ends, choose
-**View assessment results** to open the saved report in Compliance.
+**Review checks** or **View assessment results** to open the saved report in Compliance.
 
 If a scan failed, stopped, or was blocked after the profile was saved, choose
 **Restart assessment** on the Conversation card or the saved result. This
@@ -797,18 +808,23 @@ tasks do not support it.
    failures and inconclusive results. If verification is interrupted, check
    the host before retrying.
 
-To run the sequence from an existing result, select **Automatically apply
-the whole role** and choose **Preview & apply whole role**. Selecting a
-profile brings its assessment panel into view. For a prepared community
-profile, check the SSH username, host and port in that panel.
-Select **Automatic fixes** beside **Scan host**, read the
-whole-role warning and profile guidance, then choose **Scan & fix automatically**.
-This choice applies to one run and resets if you edit the SSH connection. The current approval
+To start the sequence from a prepared community profile, check the SSH
+username, host and port and read the whole-role warning. Choose **Automatic
+fixes** to scan and continue to preview, apply and verification when checks
+fail. **Scan host** stops after assessment. On a failed result, choose
+**Automatic fixes** to continue or **Preview whole role** to stop for review
+before applying. Each choice applies to one run. The current approval
 mode still governs each tool call. Stopping, disconnecting or a failed
 preview cancels automatic continuation. Reopening a result never starts work.
 The console reassesses the host before preview and apply. If no checks fail
 but some are inconclusive, the role stays off. Review the latest evidence
 for skipped checks, errors or waivers.
+
+On RHEL, AlmaLinux, Rocky Linux and Oracle Linux 9 or 10, the DevSec Linux
+role needs both `service` and `auditctl` to restart auditd. Preview checks
+package availability. Apply installs missing helpers from `initscripts-service`
+and `audit` (version 9) or `audit-rules` (version 10) using the target's
+configured repositories before hardening.
 
 The active card shows elapsed time, including waits for approval. After
 verification, compare the failed checks before and after the change. Expand
@@ -819,10 +835,20 @@ assessment errors and available publisher guidance in Conversation.
 
 #### Select OpenSCAP fixes
 
-Run a catalog assessment as root or with noninteractive sudo. If checks fail,
-choose **Preview fixes**. You can select individual fixes for **CIS Level 1 Server**
-on RHEL 9, RHEL 10 and Ubuntu 24.04 LTS, **DISA STIG** on RHEL 10 and
-Ubuntu 24.04 LTS, and **PCI DSS v4.0.1** on RHEL 8, 9 and 10.
+Run a [catalog assessment](../reference/tools/compliance.md#openscap-community-profiles)
+as root or with noninteractive sudo. If checks fail, choose how to proceed.
+
+- **Automatic fixes** previews eligible failed checks, applies the saved
+  selection after a fresh scan and verifies the result. Tool approvals still
+  apply. Only reviewed, low-disruption tasks without a reboot qualify. Examples
+  include package installation, audit rules and log settings. Login and firewall
+  policy changes stay out. An empty selection stops before Apply.
+- **Review checks** opens the evidence without applying changes. Use **Review
+  new failures** when verification shows new findings. Installing a package
+  can make previously skipped checks applicable.
+- **Choose individual fixes** opens the list so you can choose a different
+  set and review it before applying.
+
 For **RHEL 9 STIG**, use the [whole-role workflow](#preview-and-apply-community-roles).
 
 The first preview lists eligible failed checks. **Previous assessments** shows
@@ -870,8 +896,8 @@ recorded access to read the host's Linux release under the current approval
 mode. Conversation shows the detected platform and recommended profile.
 For eligible community profiles, **Automatic fixes** lets you continue
 in Conversation. If the profile is new, review the commit and dependencies
-before choosing **Download, scan & fix automatically**. Leave the option off
-for a recommendation only. Choose **Review recommended profile** to return to
+before choosing **Download, scan & fix automatically**.
+Choose **Review recommended profile** to return to
 Compliance, prepare the profile if needed, then choose **Scan host**.
 For an OpenSCAP recommendation,
 choose **Scan with recommended profile**. If the catalog lacks
@@ -887,13 +913,19 @@ The recommendation depends on the host release, installed tools and assessment g
 | DISA STIG | RHEL 9 STIG with the Ansible-Lockdown role | DISA STIG | DISA STIG |
 | PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS v4.0.1 | No matching profile |
 
-On Ubuntu 24.04 the read-only probe checks for executable `/usr/bin/oscap` and
+Debian 12 and 13 also support CIS Level 1 Server. AlmaLinux 9 supports CIS
+Level 1 Server and PCI DSS v4.0.1. For AlmaLinux 10 and Rocky Linux 10, choose
+**General Linux hardening** for the DevSec role. Its results describe general
+hardening only. A generic CIS assessment on those hosts is scan-only.
+
+On Ubuntu 24.04, Debian and AlmaLinux the read-only probe checks for executable `/usr/bin/oscap` and
 `/usr/bin/python3`. If either is missing, CIS uses the distribution-independent
-DevSec assessment and STIG uses the MITRE profile with its optional whole role.
+DevSec assessment. On Ubuntu 24.04, STIG then uses the MITRE profile with its optional whole role.
 To enable individual fixes, [provision the scanner](../reference/tools/compliance.md#provision-a-missing-scanner)
 and make sure Python 3 is available before repeating detection.
 
-You can also search for a benchmark and release, such as **CIS RHEL 10**, and
+You can also choose **Sort by OS** or **Sort by name** in the profile picker,
+search for a benchmark and release, such as **CIS RHEL 10**, and
 select **Scan host**. For [catalog OpenSCAP profiles](../reference/tools/compliance.md#openscap-community-profiles),
 the controller downloads and verifies the pinned SCAP Security Guide release on
 first use (about 175 MB). The approved scan checks the target's distribution

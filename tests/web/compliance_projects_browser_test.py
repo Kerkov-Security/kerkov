@@ -1,5 +1,6 @@
 """Catalog and URL preparation stay separate from target assessments."""
 
+import re
 import sys
 
 import pytest
@@ -26,6 +27,192 @@ pytestmark = pytest.mark.skipif(
 )
 URL = "https://github.com/dev-sec/linux-baseline"
 COMMIT = "a" * 40
+
+
+@pytest.mark.parametrize("width", [390, 1024, 1440])
+def test_sort_profiles_by_os_keeps_filters_and_numeric_release_order(
+    dashboard: Page, width
+):
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 900})
+    open_compliance(page)
+    filters = page.locator(".compliance-profile-filters")
+    assert filters.evaluate("el => el.scrollWidth <= el.clientWidth")
+    profiles = page.locator("#compliance-projects button:visible")
+    names = profiles.locator("strong")
+    default = names.all_text_contents()
+    page.get_by_label("Sort profiles", exact=True).select_option("os")
+    sorted_names = names.all_text_contents()
+    assert sorted_names[0].endswith("AlmaLinux 9")
+    assert sorted_names.index("CIS Level 1 Server · RHEL 9") < sorted_names.index(
+        "CIS Level 1 Server · RHEL 10"
+    )
+    page.get_by_label("Search profiles", exact=True).fill("Debian")
+    assert names.all_text_contents() == [
+        "CIS Level 1 Server · Debian 12",
+        "CIS Level 1 Server · Debian 13",
+    ]
+    profiles.last.click()
+    page.get_by_label("Sort profiles", exact=True).select_option("name")
+    expect(profiles.last).to_have_attribute("aria-pressed", "true")
+    page.get_by_label("Search profiles", exact=True).clear()
+    page.get_by_label("Sort profiles", exact=True).select_option("default")
+    assert names.all_text_contents() == default
+    assert not sent(page, "compliance.run")
+    snapshot(page, [], context_id="next-engagement")
+    expect(page.locator("#compliance-profile-name")).to_have_text(
+        "Linux account protection"
+    )
+    expect(page.locator("#compliance-projects [aria-pressed=true]")).to_have_count(0)
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "run",
+        "saved",
+        "no eligible",
+        "manual only",
+        "stop",
+        "denied",
+        "persistence",
+        "different endpoint",
+        "source",
+        "extra rule",
+        "unavailable",
+    ],
+)
+def test_automatic_scap_continues_only_the_requested_preview(
+    dashboard: Page, width, scenario
+):
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 900})
+    open_compliance(page)
+    emit_access(page, [_create_mock_access()])
+    record = saved_preview(page)
+    _recommend_linux(page, "cis", 10)
+    page.get_by_role("button", name="Scan with recommended profile").click()
+
+    def finish(result, stopped=False):
+        message_id = last_request(page, "compliance.run")["message_id"]
+        emit_socket(
+            page,
+            "compliance.updated",
+            {"context_id": "context-1", "message_id": message_id, "run": result},
+        )
+        emit_socket(
+            page,
+            "user.message.complete",
+            {"message_id": message_id, "stopped": stopped},
+        )
+
+    record.update(
+        status="attention",
+        request=last_request(page, "compliance.run")["workflow_request"],
+        before={
+            "counts": {"passed": 1, "failed": 2},
+            "engine": "openscap",
+            "evidence_status": "scanned",
+            "report_sha256": "d" * 64,
+            "xccdf_counts": {"fail": 2},
+        },
+    )
+    finish(record)
+    if scenario == "saved":
+        page.get_by_role("button", name="Review checks").click()
+        expect(page.locator("#compliance-result-automatic")).to_be_visible()
+        assert len(sent(page, "compliance.run")) == 2
+    automatic = page.get_by_role("button", name="Automatic fixes", exact=True)
+    expect(automatic).to_have_class(re.compile("inventory-primary"))
+    expect(automatic).to_have_accessible_description(re.compile("Tool approvals"))
+    assert automatic.evaluate(
+        "el => el.getBoundingClientRect().left >= 0 && el.getBoundingClientRect().right <= innerWidth"
+    )
+    automatic.click()
+    request = last_request(page, "compliance.run")["workflow_request"]
+    assert request["action"] == "preview" and request["scap_selection"] == "automatic"
+    assert request["scap_fixes_of"] == record["id"] and not request["scap_rule_ids"]
+    selected = [] if scenario in {"no eligible", "manual only"} else ["first"]
+    if scenario == "extra rule":
+        selected.append("other")
+    preview = {
+        **record,
+        "id": "b" * 32,
+        "status": "previewed",
+        "request": {
+            **request,
+            "scap_selection": None,
+            "scap_rule_ids": selected or None,
+        },
+        "plan": {
+            "files": {"playbook": "a" * 64, "inventory": "b" * 64},
+            "remediation": {"check": True} if selected else None,
+            "scap_fixes": {
+                "selected": selected,
+                "automatic": True,
+                "source_sha256": "d" * 64,
+                "available": [
+                    {
+                        "id": "first",
+                        "title": "Install AIDE",
+                        "automatic": bool(selected),
+                        "tasks": ["Install AIDE"],
+                    },
+                    {
+                        "id": "other",
+                        "title": "Site login policy",
+                        "automatic": False,
+                        "tasks": ["Set policy"],
+                    },
+                ],
+                "task_count": len(selected),
+                "manual": [],
+            },
+        },
+    }
+    if scenario == "manual only":
+        preview["plan"]["scap_fixes"]["available"] = []
+    elif scenario == "stop":
+        message_id = last_request(page, "compliance.run")["message_id"]
+        emit_socket(
+            page, "user.message.accepted", {"message_id": message_id, "stoppable": True}
+        )
+        page.locator("#stop-button").click()
+        assert last_request(page, "user.message.stop")["message_id"] == message_id
+    elif scenario == "denied":
+        preview["status"] = "blocked"
+    elif scenario == "persistence":
+        preview["persistence_error"] = "Storage failed"
+    elif scenario == "different endpoint":
+        preview["request"]["scan"]["port"] += 1
+    elif scenario == "source":
+        preview["plan"]["scap_fixes"]["source_sha256"] = "e" * 64
+    elif scenario == "unavailable":
+        snapshot(page, [])
+    finish(preview, stopped=scenario == "stop")
+    if scenario in {"manual only", "no eligible"}:
+        expect(page.get_by_text("All available fixes are included.")).to_have_count(0)
+    if scenario not in ("run", "saved"):
+        assert len(sent(page, "compliance.run")) == 3
+        return
+    assert len(sent(page, "compliance.run")) == 4
+    apply = last_request(page, "compliance.run")["workflow_request"]
+    assert apply["action"] == "apply" and apply["preview_id"] == preview["id"]
+    assert apply["scap_rule_ids"] == ["first"] and not apply["scap_selection"]
+    assert apply["scan"] == record["request"]["scan"]
+    expect(page.get_by_role("button", name="Apply fixes", exact=True)).to_have_count(0)
+    finish(
+        {
+            **preview,
+            "id": "c" * 32,
+            "request": apply,
+            "status": "attention",
+            "after": {"counts": {"passed": 2, "failed": 1, "error": 0}},
+        }
+    )
+    expect(page.get_by_role("button", name="View remediation results")).to_be_visible()
+    assert len(sent(page, "compliance.run")) == 4
 
 
 def _ready(**updates):
@@ -165,7 +352,7 @@ def test_catalog_first_use_requires_explicit_preparation_before_assessment(
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
     expect(page.locator("#compliance-project-status")).to_contain_text("reused until")
     expect(page.locator("#compliance-project-prepare")).to_be_hidden()
-    _expect_setup_action(page, "Scan host")
+    _expect_setup_action(page, "Automatic fixes")
     expect(page.locator('[data-compliance-action="preview"]')).to_be_disabled()
     expect(page.get_by_role("button", name="Apply fixes", exact=True)).to_be_hidden()
     expect(page.locator("#compliance-local-profile")).to_be_hidden()
@@ -386,9 +573,9 @@ def test_automatic_fixes_shows_profile_guidance_before_running(dashboard: Page):
     _reply(page, "compliance.projects", projects=[profile])
     page.locator('[data-compliance-project="mitre-rhel-9-stig"]').click()
     _reply(page, "compliance.project.cached", url=url, project=profile)
-    option = page.get_by_role("checkbox", name="Automatic fixes", exact=True)
-    expect(option).not_to_be_checked()
-    option.check()
+    expect(
+        page.locator("#compliance-setup button.inventory-primary:visible")
+    ).to_have_text("Automatic fixes")
     notice = page.locator("#compliance-role-option")
     expect(notice).to_be_visible()
     expect(notice).to_contain_text("Compare the benchmark release")
@@ -418,13 +605,16 @@ def _opt_in_to_recommended_role(page: Page, cached: bool):
     )
     emit(page, "user.message.complete", {"message_id": request["message_id"]})
     card = page.get_by_role("article", name="Compliance assessment")
-    option = card.get_by_role("checkbox", name="Automatic fixes")
-    expect(option).not_to_be_checked()
-    option.check()
-    label = (
-        "Scan & fix automatically" if cached else "Review profile for automatic fixes"
+    automatic = card.get_by_role("button", name="Automatic fixes", exact=True)
+    review = card.get_by_role("button", name="Review recommended profile")
+    expect(card.get_by_role("checkbox")).to_have_count(0)
+    expect(card.locator("button.inventory-primary:visible")).to_have_text(
+        "Automatic fixes"
     )
-    card.get_by_role("button", name=label).click()
+    expect(automatic).to_have_accessible_description(re.compile("interrupt access"))
+    assert abs(automatic.bounding_box()["y"] - review.bounding_box()["y"]) < 2
+    assert len(sent(page, "compliance.run")) == 1
+    automatic.click()
     expect(page.locator("#conversation-view")).to_be_visible()
     return card
 
@@ -828,9 +1018,13 @@ def test_fix_library_filters_each_rhel10_benchmark(dashboard: Page):
         ("pci", "rhel", 10, "pci-dss"),
         ("cis", "ubuntu", 24, "cis_level1_server"),
         ("stig", "ubuntu", 24, "stig"),
+        ("cis", "debian", 12, "cis_level1_server"),
+        ("cis", "debian", 13, "cis_level1_server"),
+        ("cis", "almalinux", 9, "cis_server_l1"),
+        ("pci", "almalinux", 9, "pci-dss"),
     ],
 )
-def test_recommended_scap_fixes_require_individual_selection_to_apply(
+def test_scap_individual_fixes_require_selection_to_apply(
     dashboard: Page, goal, distro, major, profile
 ):
     page = dashboard
@@ -857,7 +1051,13 @@ def test_recommended_scap_fixes_require_individual_selection_to_apply(
         label=preset.name,
         status="attention",
         request=request,
-        before={"counts": {"passed": 3, "failed": 2}},
+        before={
+            "counts": {"passed": 3, "failed": 2},
+            "engine": "openscap",
+            "evidence_status": "scanned",
+            "report_sha256": "f" * 64,
+            "xccdf_counts": {"fail": 2},
+        },
     )
 
     def complete(run, message_id):
@@ -873,10 +1073,12 @@ def test_recommended_scap_fixes_require_individual_selection_to_apply(
         emit_socket(page, "user.message.complete", {"message_id": message_id})
 
     complete(assessment, scan["message_id"])
-    expect(action).to_have_text("Preview fixes")
-    action.click()
+    expect(action).to_have_text("Automatic fixes")
+    expect(card.get_by_role("button", name="Review checks")).to_be_visible()
+    card.get_by_role("button", name="Choose individual fixes").click()
     launch = last_request(page, "compliance.run")
     auto_request = launch["workflow_request"]
+    assert not auto_request.get("scap_selection")
     assert auto_request["scap_fixes_of"] == assessment["id"]
     assert auto_request["scap_preset_id"] == preset.id
     assert auto_request["scan"] == request["scan"]
@@ -1242,7 +1444,7 @@ def test_refresh_requires_review_and_rechecks_the_available_copy_before_scanning
     expect(refresh).to_be_hidden()
     _expect_setup_action(page, "Update to ccccccc")
     page.locator("#compliance-customize-done").click()
-    _expect_setup_action(page, "Scan host")
+    _expect_setup_action(page, "Automatic fixes")
     page.locator("#compliance-customize").click()
     _expect_setup_action(page, "Update to ccccccc")
     update.click()

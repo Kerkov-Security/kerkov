@@ -375,7 +375,9 @@ async def test_pci_catalog_plan_matches_pin_and_reuses_saved_snapshot(tmp_path):
 
 
 @contextmanager
-def _create_mock_scap_plan(tmp_path, session, monkeypatch, preset_id):
+def _create_mock_scap_plan(
+    tmp_path, session, monkeypatch, preset_id, *, automatic=False
+):
     fixture = Path(__file__).parents[1] / "core/compliance/fixtures"
     preset = scap_preset(preset_id)
     source = tmp_path / preset.filename
@@ -391,7 +393,8 @@ def _create_mock_scap_plan(tmp_path, session, monkeypatch, preset_id):
     ).model_dump()
     request["scap_preset_id"] = preset.id
     request["scan"].update(profile=preset.filename, openscap=preset.settings())
-    rule = "xccdf_org.ssgproject.content_rule_accounts_users_own_home_directories"
+    suffix = "journald_storage" if automatic else "accounts_users_own_home_directories"
+    rule = "xccdf_org.ssgproject.content_rule_" + suffix
     module = "community.general.ini_file"
     module_bytes = b"# fixture module"
     module_sha256 = hashlib.sha256(module_bytes).hexdigest()
@@ -411,7 +414,7 @@ def _create_mock_scap_plan(tmp_path, session, monkeypatch, preset_id):
         manager: auto
       tags: [always]
     - name: Fix the matching rule
-      tags: [accounts_users_own_home_directories]
+      tags: [accounts_users_own_home_directories, low_complexity, low_disruption, no_reboot_needed]
       block:
         - name: Write approved setting
           community.general.ini_file:
@@ -432,6 +435,9 @@ def _create_mock_scap_plan(tmp_path, session, monkeypatch, preset_id):
       ansible.builtin.service_facts:
       tags: [always]
 """
+    signed_tasks = signed_tasks.replace(
+        b"accounts_users_own_home_directories", suffix.encode()
+    )
     source_evidence = session.workspace_path / "artifacts/compliance/source.xml"
     source_evidence.parent.mkdir(parents=True, exist_ok=True)
     evidence = (
@@ -441,7 +447,9 @@ def _create_mock_scap_plan(tmp_path, session, monkeypatch, preset_id):
             b"xccdf_org.ssgproject.content_profile_standard", preset.profile_id.encode()
         )
     )
-    evidence = evidence.replace(b"<result>pass", b"<result>fail")
+    evidence = evidence.replace(b"<result>pass", b"<result>fail").replace(
+        b"accounts_users_own_home_directories", suffix.encode()
+    )
     source_evidence.write_bytes(evidence)
     assessment = {
         "engine": "openscap",
@@ -496,11 +504,14 @@ def _create_mock_scap_plan(tmp_path, session, monkeypatch, preset_id):
         "stig-rhel10-ssg-0.1.82",
     ],
 )
+@pytest.mark.parametrize("automatic", [False, True])
 async def test_scap_saved_preview_binds_selected_tasks_and_verifies_after_apply(
-    tmp_path, monkeypatch, preset_id
+    tmp_path, monkeypatch, preset_id, automatic
 ):
     session = _create_mock_session(tmp_path)
-    with _create_mock_scap_plan(tmp_path, session, monkeypatch, preset_id) as plan:
+    with _create_mock_scap_plan(
+        tmp_path, session, monkeypatch, preset_id, automatic=automatic
+    ) as plan:
         request, assessment, rule, prepare_playbook = plan
         source_evidence = Path(assessment["report_artifact"])
         evidence = source_evidence.read_bytes()
@@ -515,7 +526,11 @@ async def test_scap_saved_preview_binds_selected_tasks_and_verifies_after_apply(
             **request,
             "action": "preview",
             "scap_fixes_of": scan.record["id"],
-            "scap_rule_ids": [rule],
+            **(
+                {"scap_selection": "automatic"}
+                if automatic
+                else {"scap_rule_ids": [rule]}
+            ),
         }
         # A different profile from the same RHEL stream has the same SHA-256.
         scan.store.save(
@@ -540,6 +555,9 @@ async def test_scap_saved_preview_binds_selected_tasks_and_verifies_after_apply(
         assert preview.record["status"] == "previewed"
         assert preview.assessment_count == 0 and preview.record["remediation"] is None
         assert preview.record["plan"]["scap_fixes"]["selected"] == [rule]
+        assert preview.record["plan"]["scap_fixes"]["automatic"] is automatic
+        assert preview.record["request"]["scap_selection"] is None
+        assert preview.record["request"]["scap_rule_ids"] == [rule]
         assert preview.record["plan"]["scap_fixes"]["modules"] == {
             module: {"version": "1.0.0", "sha256": SCAP_MODULES[module].sha256}
         }
@@ -556,10 +574,14 @@ async def test_scap_saved_preview_binds_selected_tasks_and_verifies_after_apply(
         session.approval_strategy.approve.assert_not_awaited()
 
         apply_request = {
-            **preview_request,
+            **preview.store.load(preview.record["id"])["request"],
             "action": "apply",
             "preview_id": preview.record["id"],
         }
+        with pytest.raises(ValueError, match="Automatic selection requires"):
+            build_run(
+                session, {**apply_request, "scap_selection": "automatic"}, "mixed"
+            )
         with pytest.raises(ValueError, match="Select individual OpenSCAP checks"):
             build_run(session, {**apply_request, "scap_rule_ids": None}, "different")
         apply = build_run(session, apply_request, "apply")
@@ -606,7 +628,7 @@ async def test_scap_saved_preview_binds_selected_tasks_and_verifies_after_apply(
         assert apply.record["status"] == "verified"
         saved = apply.store.load(apply.record["id"])
         assert (
-            "accounts_users_own_home_directories · fail → pass"
+            f"{rule.split('content_rule_')[-1]} · fail → pass"
             in saved["scap_verification"]
         )
 
@@ -641,6 +663,49 @@ async def test_scap_saved_preview_binds_selected_tasks_and_verifies_after_apply(
         assert "findings" in denied.user_message
         await stale.finish(EventInterrupt())
         assert stale.record["status"] == "blocked"
+
+
+@pytest.mark.asyncio
+async def test_automatic_preview_without_eligible_rules_is_review_only(
+    tmp_path, monkeypatch
+):
+    session = _create_mock_session(tmp_path)
+    with _create_mock_scap_plan(
+        tmp_path, session, monkeypatch, "stig-rhel10-ssg-0.1.82"
+    ) as plan:
+        request, assessment, rule, _ = plan
+        scan = build_run(session, request, "scan")
+        await scan.prepare()
+        scan.record.update(status="attention", before=assessment)
+        scan.publish()
+        await scan.flush()
+        params = {
+            **request,
+            "action": "preview",
+            "scap_selection": "automatic",
+            "scap_fixes_of": scan.record["id"],
+        }
+        for invalid in (
+            {"action": "assess"},
+            {"scap_fixes_of": None},
+            {"scap_rule_ids": [rule]},
+        ):
+            with pytest.raises(
+                ValueError, match="Automatic selection requires|saved catalog fix plan"
+            ):
+                build_run(session, {**params, **invalid}, "invalid")
+        preview = build_run(session, params, "preview")
+        await preview.prepare()
+        await preview.finish(EventInterrupt())
+        saved = preview.store.load(preview.record["id"])
+        assert saved["status"] == "previewed"
+        assert "No automatic fixes" in saved["detail"]
+        assert saved["request"]["scap_rule_ids"] is None
+        assert saved["request"]["scap_selection"] is None
+        assert saved["plan"]["scap_fixes"]["selected"] == []
+        assert saved["plan"]["scap_fixes"]["available"][0]["id"] == rule
+        assert saved["plan"]["remediation"] is None
+        session.approval_strategy.approve.assert_not_awaited()
 
 
 @pytest.mark.asyncio
