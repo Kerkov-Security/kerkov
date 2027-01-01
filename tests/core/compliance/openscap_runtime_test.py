@@ -9,7 +9,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from lxml import etree
 
-from kerkov.core.compliance.openscap_runtime import _collect, scan_openscap
+from kerkov.core.compliance.openscap_runtime import (
+    _collect,
+    _watch_for_stalls,
+    scan_openscap,
+)
 from kerkov.core.compliance.review import build_report, export_report, review_control
 from kerkov.core.compliance.scap_catalog import scap_presets
 from kerkov.core.compliance.workflows import WorkflowRequest, new_record
@@ -37,6 +41,25 @@ def _create_mock_params():
             },
         }
     )
+
+
+def test_only_pinned_debian_and_ubuntu_scans_with_time_to_retry_are_watched():
+    params = _create_mock_params()
+    for preset in scap_presets():
+        settings = params.openscap.model_copy(update=preset.settings())
+        assert _watch_for_stalls(settings, 600) is (
+            preset.os_id in {"debian", "ubuntu"}
+        )
+        assert not _watch_for_stalls(settings, 179)
+        for field, value in (
+            ("distribution", "Other"),
+            ("version", "1.2"),
+            ("profile_id", "xccdf_example_profile_custom"),
+            ("sha256", "0" * 64),
+        ):
+            assert not _watch_for_stalls(
+                settings.model_copy(update={field: value}), 600
+            )
 
 
 @pytest.mark.parametrize("outcome", ["fail", "pass", "notselected", "notapplicable"])
