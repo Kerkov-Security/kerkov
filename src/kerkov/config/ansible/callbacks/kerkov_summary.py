@@ -22,6 +22,7 @@ class CallbackModule(CallbackBase):
         self.changed_count = 0
         self.role_warning_count = 0
         self.reboot_required = False
+        self.apt_lock_busy = False
 
     def _task_info(self, result: Any) -> dict[str, str]:
         hidden = result._result.get("_ansible_no_log") or result._task.no_log
@@ -48,6 +49,19 @@ class CallbackModule(CallbackBase):
 
     def _failure(self, result: Any, kind: str) -> None:
         self.failure_count += 1
+        if (
+            kind == "failed"
+            and not result._task.no_log
+            and not result._result.get("_ansible_no_log")
+            and result._task.action
+            in {"ansible.builtin.apt", "ansible.builtin.package"}
+        ):
+            stderr = result._result.get("stderr")
+            if (
+                isinstance(stderr, str)
+                and "Unable to acquire the dpkg frontend lock" in stderr
+            ):
+                self.apt_lock_busy = True
         if len(self.failures) >= 200:
             return
         self.failures.append({**self._task_info(result), "kind": kind})
@@ -68,6 +82,8 @@ class CallbackModule(CallbackBase):
             "failed_tasks": self.failures,
             "failed_tasks_truncated": self.failure_count > len(self.failures),
         }
+        if self.apt_lock_busy:
+            payload["apt_lock_busy"] = True
         if self.role_warning_count:
             payload["role_warnings"] = {
                 "count": self.role_warning_count,

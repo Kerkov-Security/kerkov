@@ -256,21 +256,29 @@ def _access_risk(rule: str, ssh_user: str, uses_sudo: bool) -> str | None:
     return None
 
 
-def _apt_aide_task(task: dict[str, Any]) -> dict[str, Any]:
-    # aide-common supplies aideinit, but its optional mail client pulls in Postfix.
+def _apt_install_task(task: dict[str, Any]) -> dict[str, Any]:
     for module in ("ansible.builtin.package", "ansible.builtin.apt"):
-        if task.get(module) == {"name": "aide", "state": "present"}:
-            result = task.copy()
+        options = task.get(module)
+        if (
+            not isinstance(options, dict)
+            or set(options) != {"name", "state"}
+            or options["state"] != "present"
+        ):
+            continue
+        # Unattended upgrades can hold the dpkg frontend lock for several
+        # minutes. Let apt wait for the owner without replaying any tasks.
+        install = {**options, "lock_timeout": 300}
+        result = task.copy()
+        if options["name"] == "aide":
+            # aide-common supplies aideinit, but its optional mail client pulls in Postfix.
             del result[module]
             result["name"] = (
                 f"{task['name']} (aide and aide-common without recommended packages)"
             )
-            result["ansible.builtin.apt"] = {
-                "name": ["aide", "aide-common"],
-                "state": "present",
-                "install_recommends": False,
-            }
-            return result
+            module = "ansible.builtin.apt"
+            install.update(name=["aide", "aide-common"], install_recommends=False)
+        result[module] = install
+        return result
     return task
 
 
@@ -325,7 +333,7 @@ def plan_scap_fixes(
     shared_facts: list[tuple[int, dict[str, Any]]] = []
     for index, task in enumerate(play["tasks"]):
         if os_id in {"ubuntu", "debian"}:
-            task = _apt_aide_task(task)
+            task = _apt_install_task(task)
         tags = task.get("tags", [])
         rule_ids = {tagged[tag] for tag in tags if tag in tagged}
         if not rule_ids and "always" in tags:
