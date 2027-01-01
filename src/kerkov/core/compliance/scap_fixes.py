@@ -150,15 +150,8 @@ def _access_risk(rule: str, ssh_user: str, uses_sudo: bool) -> str | None:
         return (
             "Changing authentication or cryptographic policy could prevent SSH access."
         )
-    if rule.startswith(
-        (
-            "package_ufw_",
-            "service_ufw_",
-            "package_iptables",
-            "package_nftables_",
-            "service_nftables_",
-            "set_nftables_",
-        )
+    if {"ufw", "iptables", "ip6tables", "nftables"}.intersection(
+        rule.replace("-", "_").split("_")
     ):
         return "Changing host firewall packages or rules could interrupt the workflow's SSH connection."
     # Some loopback and SSH exception groups install firewalld themselves.
