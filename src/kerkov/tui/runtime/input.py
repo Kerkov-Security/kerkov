@@ -141,5 +141,6 @@ class TuiInputManager(InterruptHandle):
                 [SelectOption(value, plain_text(label)) for value, label in options],
                 default=default,
                 placeholder=filter_hint or "Type to filter",
+                match_words=bool(filter_hint),
             )
         )

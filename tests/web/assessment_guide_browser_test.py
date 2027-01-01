@@ -40,7 +40,14 @@ def _send(page: Page, text: str) -> None:
 
 
 def _guide(
-    page: Page, text="Start compliance", *, restart=False, prefix=None, loading=False
+    page: Page,
+    text="Start compliance",
+    *,
+    restart=False,
+    prefix=None,
+    loading=False,
+    action="assess",
+    host=None,
 ):
     _send(page, text)
     mid = last_request(page, "user.message")["message_id"]
@@ -52,7 +59,8 @@ def _guide(
     payload = {
         "context_id": "context-1",
         "reply_to": mid,
-        "action": "restart" if restart else "assess",
+        "action": "restart" if restart else action,
+        "host": host,
         "run_prefix": prefix,
     }
     articles = page.get_by_role("article", name="Compliance assessment")
@@ -253,6 +261,59 @@ def test_history_can_arrive_after_request_without_selecting_a_new_run(dashboard:
     _history(page, _create_mock_assessment(page, "b" * 32))
     card.get_by_role("button", name="Restart assessment").click()
     expect(card).to_contain_text("unavailable")
+    assert not sent(page, "compliance.run")
+
+
+@pytest.mark.parametrize("action", ["review", "fix"])
+def test_host_guide_opens_only_the_selected_endpoint_without_running_tools(
+    dashboard: Page, action
+):
+    page = dashboard
+    page.set_viewport_size({"width": 360, "height": 820})
+    _setup(page)
+    first = _create_mock_assessment(page, status="attention")
+    second = _create_mock_assessment(page, "b" * 32, "attention")
+    for item in (first, second):
+        item["before"] = {"counts": {"failed": 3}}
+    second["request"]["scan"]["port"] = 2226
+    _history(page, first, second)
+    card = _guide(page, f"/assess {action}", action=action)
+    pick = card.get_by_label("Saved assessment")
+    expect(pick.locator("option")).to_have_count(2)
+    expect(pick).not_to_contain_text(first["id"][:8])
+    pick.select_option(second["id"])
+    expect(card.locator(".compliance-chat-target")).to_have_text(
+        "example.com:2226 · Linux account protection"
+    )
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    card = _guide(
+        page,
+        f"/assess {action} EXAMPLE.COM:2226",
+        action=action,
+        host="EXAMPLE.COM:2226",
+    )
+    expect(card.get_by_label("Saved assessment")).to_have_count(0)
+    expect(card).to_contain_text("example.com:2226")
+    _history(page, first, second)
+    button = card.locator("button.inventory-primary")
+    expect(button).to_have_text("Review checks" if action == "review" else "View fixes")
+    button.click()
+    expect(page.locator("#compliance-view")).to_be_visible()
+    expect(page.locator("#compliance-result")).to_contain_text("example.com:2226")
+    assert not sent(page, "compliance.run")
+
+
+def test_host_guide_never_redirects_to_a_changed_assessment(dashboard: Page):
+    page = dashboard
+    _setup(page)
+    record = _create_mock_assessment(page, status="attention")
+    _history(page, record)
+    card = _guide(page, "/assess review", action="review")
+    record["request"]["scan"]["port"] = 2244
+    _history(page, record)
+    card.get_by_role("button", name="Review checks").click()
+    expect(card).to_contain_text("Saved results changed")
+    expect(page.locator("#compliance-view")).not_to_be_visible()
     assert not sent(page, "compliance.run")
 
 

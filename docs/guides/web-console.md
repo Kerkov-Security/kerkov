@@ -697,6 +697,12 @@ with a paired role, **Automatic fixes** is a separate action. Read the
 whole-role warning before choosing it. Asking for an assessment in chat
 never approves a tool or applies a fix.
 
+Use `/assess review` to inspect saved checks or `/assess fix` to find a
+host with fixes to review. To narrow either list, include a host and SSH
+port, for example `/assess fix 192.0.2.1:2222`. Choose by endpoint,
+benchmark and time. **View fixes** opens the saved result. Use
+**Automatic fixes** to start the sequence or select individual fixes.
+
 To repeat a scan, type **restart compliance** or `/assess restart`. Pick a
 saved assessment and choose **Restart assessment**. You can also use
 `/assess restart 3f9c2a` with a unique run ID prefix of at least six

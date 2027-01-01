@@ -51,15 +51,14 @@ EVIDENCE_KEYS = {
     "after": "normalized_artifact",
     "remediation": "log_artifact",
 }
-SHORT_ID = 12
 INLINE_CONTROLS = 12
 
 
-def _endpoint(request: Dict[str, Any]) -> str:
+def scan_endpoint(request: Dict[str, Any], *, include_default: bool = False) -> str:
     scan = request.get("scan", {})
     host = str(scan.get("host", ""))
-    port = scan.get("port")
-    if not port or port == 22:
+    port = scan.get("port") or 22
+    if not include_default and port == 22:
         return host
     return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
@@ -81,9 +80,8 @@ def control_summary(record: Dict[str, Any]) -> str:
 
 def runs_table(records: List[Dict[str, Any]]) -> Table:
     table = Table(title="Compliance runs", border_style="dim")
-    table.add_column("Run", style="cyan", no_wrap=True)
     table.add_column("Action")
-    table.add_column("Host", overflow="fold")
+    table.add_column("Host", style="cyan", overflow="fold")
     table.add_column("Baseline", overflow="fold")
     table.add_column("Status")
     table.add_column("Controls", justify="right")
@@ -91,9 +89,8 @@ def runs_table(records: List[Dict[str, Any]]) -> Table:
     for record in records:
         request = record.get("request", {})
         table.add_row(
-            record["id"][:SHORT_ID],
             str(request.get("action", "")),
-            Text(_endpoint(request)),
+            Text(scan_endpoint(request)),
             Text(str(record.get("label", ""))),
             status_text(str(record.get("status", ""))),
             control_summary(record),
@@ -192,7 +189,7 @@ def run_view(record: Dict[str, Any], *, compact: bool = False) -> RenderableType
 
     heading = Text(STATUS_TITLES.get(status, status), style="bold")
     heading.stylize(STATUS_STYLES.get(status, ""))
-    heading.append(f" · {_endpoint(request)}", style="")
+    heading.append(f" · {scan_endpoint(request)}", style="")
     heading.append(f" · {record.get('label', '')}", style="")
     parts.append(heading)
     scap_preview = status == "previewed" and (record.get("plan") or {}).get(
@@ -207,7 +204,7 @@ def run_view(record: Dict[str, Any], *, compact: bool = False) -> RenderableType
     )
     parts.append(
         Text(
-            f"Run {record.get('id', '')} · {request.get('action', '')} · "
+            f"{request.get('action', '').capitalize()} · "
             f"updated {str(record.get('updated_at', ''))[:19].replace('T', ' ')}",
             style="dim",
         )
@@ -246,7 +243,7 @@ def run_view(record: Dict[str, Any], *, compact: bool = False) -> RenderableType
         parts.append(
             Text.assemble(
                 "Review checks\n",
-                (f"/workflow compliance show {record['id']}", "bold"),
+                ("/assess review", "bold"),
             )
         )
     elif controls:

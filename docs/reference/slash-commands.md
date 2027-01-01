@@ -157,8 +157,8 @@ start a VM. Keep community machines on an isolated network.
 
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
-| `/assess` | | `/assess \| /assess restart [run-id]` | Start a guided compliance assessment or pick a saved assessment to run again in the CLI, TUI or web console. |
-| `/workflow` | `/workflows` | `/workflow [list] \| /workflow compliance runs \| /workflow compliance show <run-id> \| /workflow compliance assess\|preview \| /workflow compliance apply\|reassess <run-id> \| /workflow compliance restart [run-id] \| /workflow ctf [start\|stop]` | List the guided workflows and the team roles they support, run one, or review its saved runs. |
+| `/assess` | | `/assess` · `/assess restart` · `/assess review [host]` · `/assess fix [host]` | Start or repeat a scan. In the CLI and TUI, choose a host to review checks or run automatic fixes. |
+| `/workflow` | `/workflows` | `/workflow [list]` · `/workflow compliance <action> [host:port]` · `/workflow ctf [start\|stop]` | List workflows, start one or review its saved results. See [compliance commands](tools/compliance.md#terminal-workflow). |
 
 `assess` and `preview` prompt for a recorded `ip` or `domain` asset, a baseline
 (or an existing profile project) and SSH settings, prefilled from SSH access
@@ -185,7 +185,9 @@ console, `/workflow ctf` and its CTF page do the same.
 
 Start compliance from Conversation with `/assess` or **run compliance**.
 Use `/assess restart` or **restart compliance** to select an earlier run.
-The Compliance panel also offers setup, reports and remediation.
+Use `/assess review` or `/assess fix` in a terminal. Search by host or
+benchmark, use ↑/↓ to move and press Enter to choose. Use Esc to cancel.
+In the browser, use **Review checks** or **Automatic fixes** on the assessment.
 
 ## Tools
 

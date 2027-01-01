@@ -476,6 +476,35 @@ async def test_assessment_prompt_opens_a_guide_without_a_model_or_a_scan(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("line", "action", "host"),
+    [
+        ("/assess fix", "fix", None),
+        ("/assess review 127.0.0.1:2251", "review", "127.0.0.1:2251"),
+        ("/workflow compliance fix host.test", "fix", "host.test"),
+        ("/workflow compliance show", "review", None),
+    ],
+)
+async def test_host_shortcuts_open_a_picker_without_running_tools(
+    runtime, line, action, host
+):
+    model = _Model()
+    console = await _connect(runtime, model)
+    try:
+        message_id = await console.send(line)
+        assert await console.until("compliance.guide") == {
+            "context_id": console.web.inventory.context_id,
+            "reply_to": message_id,
+            "action": action,
+            "host": host,
+        }
+        await console.until("user.message.complete")
+        assert model.requests == []
+    finally:
+        await console.communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "line", ["/assess apply", "/assess restart abc", "/assess restart abcdef extra"]
 )
 async def test_bad_assessment_shortcut_stays_local(runtime, line):
