@@ -807,7 +807,7 @@ class HostCompliance {
     return (record?.request.action === "assess" || followup) && record.status === "attention" &&
       this.canPreviewFixes(record) && this.isScapFixSource(record) &&
       evidence?.engine === "openscap" && evidence.evidence_status === "scanned" &&
-      evidence.xccdf_counts?.fail > 0 && evidence.report_sha256;
+      evidence.has_automatic_candidates !== false && evidence.xccdf_counts?.fail > 0 && evidence.report_sha256;
   }
 
   customRemediationConfigured() {
@@ -1411,6 +1411,8 @@ class HostCompliance {
       this.offerDockerCheck(record, card.status, restart);
     }
     const role = card.action === "assess" && this.fixes.assessmentRole(record);
+    const manualScap = card.action === "assess" && this.canPreviewFixes(record) && this.isScapFixSource(record) &&
+      (record.after || record.before)?.has_automatic_candidates === false;
     let automatic;
     if (role) {
       automatic = this.fixes.offerRole(card, record, role);
@@ -1424,7 +1426,8 @@ class HostCompliance {
       if (card.action === "apply") automatic.textContent = this.followupLabel(record);
       card.controls.append(choose, automatic);
     } else if (card.action === "assess" && this.canPreviewFixes(record)) {
-      const preview = this.cardButton(card, "Preview fixes", () => this.previewSavedRun(record, card.status), true);
+      if (manualScap) card.summary.append(this.node("p", "compliance-caption", "No remaining failures match the automatic fix list."));
+      const preview = this.cardButton(card, manualScap ? "Choose individual fixes" : "Preview fixes", () => this.previewSavedRun(record, card.status), true);
       if (!this.isScapFixSource(record)) {
         const warning = this.node("p", "compliance-caption", this.el("compliance-result-preview-warning").textContent);
         warning.id = `compliance-chat-preview-warning-${record.id}`;
@@ -1494,7 +1497,7 @@ class HostCompliance {
       this.inventory.showView("compliance");
       if (showLog) this.openEvidence(record, "remediation");
     };
-    if (card.action === "assess" && this.automaticEvidence(record)) {
+    if (card.action === "assess" && (manualScap || this.automaticEvidence(record))) {
       card.controls.prepend(this.cardButton(card, "Review checks", () => openResult()));
     } else if (!hasLog || record.remediation.success !== false || (card.action === "apply" && record.after)) {
       card.controls.append(this.cardButton(card, link, () => openResult()));

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from collections import defaultdict
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from kerkov.core.compliance.review import ReviewEvidence
 from kerkov.core.compliance.scap_modules import SCAP_MODULES
+
+if TYPE_CHECKING:
+    from kerkov.core.compliance.review import ReviewEvidence
 
 _RULE_PREFIX = "xccdf_org.ssgproject.content_rule_"
 _NESTED_TASKS = ("block", "rescue", "always")
@@ -120,6 +122,14 @@ def _audit_package_tasks(
         "Check whether auditd created audit.rules", "kerkov_new_rules"
     )
     return [check], [after, restrict]
+
+
+def is_automatic_candidate(rule_id: str) -> bool:
+    """A matching ID still needs the pinned playbook and task checks at preview."""
+    return (
+        rule_id.startswith(_RULE_PREFIX)
+        and rule_id.removeprefix(_RULE_PREFIX) in _AUTOMATIC_RULES
+    )
 
 
 def _controls(
@@ -334,7 +344,7 @@ def plan_scap_fixes(
     if not failed:
         raise ValueError("The saved OpenSCAP assessment has no failed checks")
     candidates = {
-        rule_id for name, rule_id in tagged.items() if name in _AUTOMATIC_RULES
+        rule_id for rule_id in tagged.values() if is_automatic_candidate(rule_id)
     }
     inspect_rules = candidates | failed.keys()
     try:

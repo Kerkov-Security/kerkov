@@ -100,6 +100,9 @@ Use `/assess review` for the results or `/assess fix` for automatic fixes.
 Choose by host, port, benchmark and scan time. To narrow the choices,
 enter `/assess fix 192.0.2.1:2222` or type part of an address or benchmark
 in the picker. You still choose the assessment, even if only one matches.
+New OpenSCAP scans with no failed checks on the automatic fix list stay in
+`/assess review` and are omitted from `/assess fix`. Preview still checks the
+matching playbook before any changes.
 
 After OpenSCAP verifies a change, `/assess fix` removes that source scan
 from the picker. If verification finds eligible newly applicable failures,

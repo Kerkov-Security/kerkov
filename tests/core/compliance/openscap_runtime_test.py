@@ -11,6 +11,7 @@ from lxml import etree
 
 from kerkov.core.compliance.openscap_runtime import _collect, scan_openscap
 from kerkov.core.compliance.review import build_report, export_report, review_control
+from kerkov.core.compliance.scap_catalog import scap_presets
 from kerkov.core.compliance.workflows import WorkflowRequest, new_record
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.compliance_scan_tool import ComplianceScanParams
@@ -36,6 +37,40 @@ def _create_mock_params():
             },
         }
     )
+
+
+@pytest.mark.parametrize("outcome", ["fail", "pass", "notselected", "notapplicable"])
+def test_automatic_hint_uses_full_catalog_failures_before_truncation(tmp_path, outcome):
+    preset = next(p for p in scap_presets() if p.os_id == "rhel" and p.major == 10)
+    params = _create_mock_params()
+    settings = params.openscap.model_copy(update=preset.settings())
+    params = params.model_copy(update={"openscap": settings, "max_controls": 1})
+    manifest = {
+        "inventory_alias": "selected_asset",
+        "inventory_address": params.host,
+        "distribution": "RedHat",
+        "distribution_version": "10.3",
+        "content_sha256": preset.sha256,
+        "profile_id": preset.profile_id,
+        "scanner_exit_code": 2,
+    }
+    controls = [
+        {"control_id": "manual", "xccdf_result": "fail"},
+        {
+            "control_id": "xccdf_org.ssgproject.content_rule_package_aide_installed",
+            "xccdf_result": outcome,
+        },
+    ]
+    module = "kerkov.core.compliance.openscap_runtime"
+    with (
+        patch(f"{module}.read_document", return_value=manifest),
+        patch(f"{module}.import_report", return_value={}),
+        patch(
+            f"{module}.assessment_controls", return_value=({"controls": controls}, {})
+        ),
+    ):
+        report = _collect(tmp_path, params, settings, tmp_path)
+    assert report["has_automatic_candidates"] is (outcome == "fail")
 
 
 def test_disabled_runtime_never_prepares_or_executes(tmp_path):

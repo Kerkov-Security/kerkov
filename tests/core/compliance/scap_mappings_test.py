@@ -201,12 +201,11 @@ def test_managed_collection_rejects_silently_skipped_or_substituted_rules(
         ),
     ):
         if selected == ["a", "b"]:
-            assert (
-                openscap_runtime._collect(tmp_path, params, params.openscap, tmp_path)[
-                    "controls"
-                ]
-                == controls
+            summary = openscap_runtime._collect(
+                tmp_path, params, params.openscap, tmp_path
             )
+            assert summary["controls"] == controls
+            assert summary["has_automatic_candidates"] is False
         else:
             with pytest.raises(ValueError, match="coverage"):
                 openscap_runtime._collect(tmp_path, params, params.openscap, tmp_path)

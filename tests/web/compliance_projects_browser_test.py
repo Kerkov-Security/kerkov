@@ -139,6 +139,7 @@ def test_sort_profiles_by_os_keeps_filters_and_numeric_release_order(
         "saved",
         "no eligible",
         "manual only",
+        "no automatic candidates",
         "followup",
         "failed apply",
         "stop",
@@ -185,11 +186,27 @@ def test_automatic_scap_continues_only_the_requested_preview(
             "xccdf_counts": {"fail": 2, "notapplicable": 58, "notselected": 691},
         },
     )
+    if scenario == "no automatic candidates":
+        record["before"]["has_automatic_candidates"] = False
     finish(record)
     counts = page.locator(".compliance-chat-counts").last
     expect(counts).to_contain_text("58 not applicable")
     expect(counts).to_contain_text("691 outside this profile")
     expect(counts).not_to_contain_text("749 skipped")
+    if scenario == "no automatic candidates":
+        expect(
+            page.get_by_role("button", name="Automatic fixes", exact=True)
+        ).to_have_count(0)
+        review = page.get_by_role("button", name="Review checks")
+        expect(review).to_have_class(re.compile("inventory-primary"))
+        expect(
+            page.get_by_role("button", name="Choose individual fixes")
+        ).to_be_visible()
+        review.click()
+        expect(page.locator("#compliance-result-automatic")).to_be_hidden()
+        expect(page.locator("#compliance-result-preview")).to_be_visible()
+        assert len(sent(page, "compliance.run")) == 2
+        return
     if scenario == "saved":
         page.get_by_role("button", name="Review checks").click()
         expect(page.locator("#compliance-result-automatic")).to_be_visible()

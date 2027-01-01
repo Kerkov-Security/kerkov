@@ -191,7 +191,8 @@ def _automatic_source(record: Dict[str, Any]) -> bool:
     if record["status"] != "attention" or record.get("persistence_error"):
         return False
     if _restartable(record):
-        return True
+        report = record.get("after") or record.get("before") or {}
+        return report.get("has_automatic_candidates") is not False
     return bool(
         record["request"]["action"] == "apply"
         and record.get("after")
@@ -1057,6 +1058,8 @@ async def _show_run(
         label = "After review, apply the selected fixes and verify"
         command = f"/workflow compliance apply {endpoint}"
     elif _can_preview_scap(record):
+        if action == "assess" and not _automatic_source(record):
+            cli.console.print("No remaining failures match the automatic fix list.")
         label = "Choose individual fixes to preview without changing the host"
         command = f"/workflow compliance preview {endpoint}"
     elif (

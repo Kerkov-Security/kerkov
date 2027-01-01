@@ -856,6 +856,10 @@ as root or with noninteractive sudo. If checks fail, choose how to proceed.
 - **Choose individual fixes** opens the list so you can choose a different
   set and review it before applying.
 
+If a new OpenSCAP scan finds only failures outside the automatic fix list,
+**Review checks** becomes the primary action. You can still choose individual
+fixes. Older saved scans may need a preview to determine availability.
+
 For example, installing auditd can activate six audit checks. When all the
 selected fixes pass and the only new failures were previously inapplicable,
 you may see **Fix 6 newly applicable checks**. The number counts only eligible
