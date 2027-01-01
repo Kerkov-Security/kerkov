@@ -32,7 +32,7 @@ with [slash commands](slash-commands.md).
 | `--no-welcome` | — | — | Suppress the welcome panel (for non-interactive or scripted runs). |
 | `--sudo` | — | off | Run the entire interactive terminal agent and its tools as root on Unix or WSL. See [Running as root](#running-as-root). |
 | `--verbosity` | `quiet`, `normal`, `detailed` | `normal` | Set how much Kerkov explains, overriding `VERBOSITY`. The former names still work. |
-| `--approval` | `strict`, `normal`, `permissive`, `yolo` | `normal` | Set which calls ask first, overriding `APPROVAL_MODE`. |
+| `--approval` | `strict`, `normal`, `permissive`, `yolo` | `normal` | Set which calls ask first, overriding `APPROVAL_MODE` and the approval mode of a conversation resumed at terminal startup. |
 | `--yolo` | — | — | Skip all tool-approval prompts for this run. Sugar for `--approval yolo`. |
 | `--interface` | `cli`, `tui`, `web` | saved / prompt | Start the terminal CLI, the experimental full-screen TUI, or the web console. Overrides the saved `INTERFACE` preference; `web` requires the `web` extra. `tui` falls back to the CLI for one-shot and non-TTY runs. The web console honors `--approval`, `--verbosity`, and `--yolo` for that server run. |
 | `--version` | — | — | Print the installed version and exit. |
@@ -44,6 +44,14 @@ and piped prompts select the CLI even if you saved `tui` or `web`. An explicit
 `--interface web` rejects these inputs. In an interactive terminal, use
 `kerkov --interface tui --continue` or `kerkov --interface tui --resume <id>`
 to resume in the [full-screen TUI](../guides/terminal-ui.md).
+
+For example, `kerkov --continue --approval normal` opens the latest conversation
+with normal approvals even if it was saved in YOLO mode. The CLI and TUI
+show the difference on startup. Without an explicit `--approval` or `--yolo`,
+the saved mode applies. To save a new preference for the conversation, use
+`/approval normal`. Switching conversations with `/resume` loads the selected
+conversation's saved mode. One-shot commands still follow the
+[non-interactive rules](#non-interactive-use).
 
 At either first-run interface prompt, Ctrl+D (end of input) exits without
 saving a choice or launching an interface. If saving fails after you confirm,

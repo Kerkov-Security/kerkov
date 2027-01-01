@@ -364,10 +364,14 @@ class TuiHost(KerkovCLI):
         *,
         clear_session_rules: bool = False,
         one_shot: bool = False,
+        approval_override: Optional[ApprovalMode] = None,
     ) -> Optional[Engangement]:
         previous_id = self.engagement_store.engagement_id
         engagement = await super().restore_engagement(
-            engagement_id, clear_session_rules=clear_session_rules, one_shot=one_shot
+            engagement_id,
+            clear_session_rules=clear_session_rules,
+            one_shot=one_shot,
+            approval_override=approval_override,
         )
         if engagement is not None:
             self._conversation_opened = True
@@ -392,7 +396,9 @@ class TuiHost(KerkovCLI):
                 self.app.show_view("session")
             return False
         try:
-            engagement = await self.restore_engagement(engagement_id)
+            engagement = await self.restore_engagement(
+                engagement_id, approval_override=self.startup_approval_mode
+            )
         except EngagementRestoreError as exc:
             self.console.print(f"[red]Could not resume:[/red] {escape(str(exc))}")
             return False
@@ -401,10 +407,7 @@ class TuiHost(KerkovCLI):
                 f"[red]Engagement '{escape(engagement_id)}' not found.[/red]"
             )
             return False
-        self.console.print(
-            f"[green]✓[/green] Resumed engagement [cyan]{escape(engagement_id)}[/cyan] "
-            f"({len(engagement.messages)} messages)"
-        )
+        self.announce_startup_resume(engagement_id, engagement)
         return True
 
     # Input ----------------------------------------------------------------

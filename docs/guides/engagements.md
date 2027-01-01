@@ -178,8 +178,15 @@ live agents, see the [agent subsystem](../concepts/agent-subsystem.md).
 
 Restoring an engagement brings back its conversation history and, with the
 knowledge base enabled, its findings ledger and recallable tool output. Its
-saved mode, verbosity and approval mode are restored; the provider and model
+saved mode, verbosity and approval mode are restored. The provider and model
 stay the session's current ones.
+
+In the CLI and TUI, an explicit `--approval` or `--yolo` overrides the saved
+approval mode for the initial `--resume` or `--continue` only. For example,
+`kerkov --continue --approval strict` asks before each permitted tool call
+in the interactive session. The saved preference stays unchanged until you
+switch it with a command such as `/approval strict`. A later `/resume` uses
+that conversation's saved mode.
 
 If the saved transcript changes while Kerkov checks it, the current
 conversation stays open. Retry `/resume` to load the latest copy. In the web

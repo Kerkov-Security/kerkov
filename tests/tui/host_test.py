@@ -29,6 +29,7 @@ from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.dialogs import ConfirmDialog
+from kerkov.tui.launch import TuiLaunchOptions, build_host
 from kerkov.tui.runtime.host import TuiHost
 from kerkov.tui.runtime.store import (
     AssistantRow,
@@ -776,6 +777,23 @@ class ResumeTest(unittest.TestCase):
     def _visible(self, rows):
         return [r for r in rows if not isinstance(r, NoticeRow)]
 
+    def test_startup_approval_override_only_affects_the_initial_resume(self) -> None:
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+            store = _create_mock_host(Path(tmp), []).engagement_store
+            saved = store.start_engagement("purple", "test", "normal", "yolo")
+            store.detach()
+            host = build_host(
+                TuiLaunchOptions(continue_latest=True, approval_mode="strict")
+            )
+            self.assertEqual(host.startup_engagement_id, saved)
+            self.assertTrue(asyncio.run(host.resume_at_start(saved)))
+            self.assertEqual(host.approval_mode_manager.current, ApprovalMode.STRICT)
+            self.assertEqual(
+                store.read_snapshot(saved).engagement.metadata.approval_mode, "yolo"
+            )
+            asyncio.run(host.restore_engagement(saved, clear_session_rules=True))
+            self.assertEqual(host.approval_mode_manager.current, ApprovalMode.YOLO)
+
     def test_startup_resume_rebuilds_rows_from_the_saved_conversation(self):
         with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
             engagement_id = self._record_engagement(Path(tmp))
@@ -800,6 +818,7 @@ class ResumeTest(unittest.TestCase):
                     self.assertEqual(tool.output, "echo:hi")
                     self.assertEqual(app.current_view, "session")
                     self.assertEqual(app.status.engagement_id, engagement_id)
+                    self.assertEqual(app.status.approval_mode, "permissive")
                     self.assertFalse(app.status.usage_complete)
                     transcript = app.session_view.transcript
                     self.assertEqual(transcript.mounted_rows, len(app.store.rows))
