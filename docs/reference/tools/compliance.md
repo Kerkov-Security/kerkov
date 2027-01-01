@@ -872,10 +872,11 @@ and datastream digest.
 
 | ComplianceAsCode benchmark | Target releases | XCCDF profile suffix |
 |---|---|---|
-| CIS Level 1 Server | RHEL 9, 10 and AlmaLinux 9 | `cis_server_l1` |
+| CIS Level 1 Server | RHEL, AlmaLinux and Rocky Linux 9 and 10 | `cis_server_l1` |
 | CIS Level 1 Server | Ubuntu 24.04 LTS and Debian 12, 13 | `cis_level1_server` |
 | DISA STIG | RHEL 10, Ubuntu 24.04 LTS | `stig` |
-| [PCI DSS v4.0.1](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html) | RHEL 8, 9, 10 and AlmaLinux 9 | `pci-dss` |
+| STIG-aligned | AlmaLinux and Rocky Linux 9 and 10 | `stig` |
+| [PCI DSS v4.0.1](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html) | RHEL 8, 9 and 10, AlmaLinux and Rocky Linux 9 and 10 | `pci-dss` |
 
 These profiles support [automatic and individual fixes](../../guides/web-console.md#select-openscap-fixes)
 from a saved scan with root or noninteractive sudo access. The assessment and
@@ -883,16 +884,31 @@ preview must use the same benchmark even when two profiles share a datastream.
 The RHEL 9 STIG assessment still uses MITRE InSpec and the
 [Ansible-Lockdown role](#community-remediation-library).
 
+**STIG-aligned** means the distribution adapted RHEL content. Some Rocky Linux
+checks retain RHEL titles. The scan and the fixes use Rocky Linux files and
+check the target release. These results do not establish DISA certification.
+On AlmaLinux and Rocky Linux 9, Apply ensures `initscripts-service` is present
+when selected tasks use `/usr/sbin/service` to restart auditd.
+For selected audit watches on AlmaLinux and Rocky Linux 10, Apply ensures the
+`audit-rules` package is present and restricts group and other access to the
+default `audit.rules` file if the package creates it. Existing files keep their
+permissions unless you also select a permission fix.
+
 Debian and Ubuntu AIDE fixes install `aide` and `aide-common` without optional APT
 recommendations. This keeps the database tools available and avoids installing
 a mail server as a side effect. The preview lists the packages. Installing
 audit tools can make additional audit checks applicable. Review the verification
 results for newly applicable rules and for changes to previously passing checks.
 
-The first scan downloads the [pinned SCAP Security Guide
-release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82) to the
-controller (about 175 MB). Kerkov verifies the archive and the seven selected
-datastreams with SHA-256 and caches the datastreams under
+The controller downloads the pinned [SCAP Security Guide
+release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82)
+(about 175 MB) for RHEL, Ubuntu, Debian and AlmaLinux 9 CIS and PCI DSS.
+AlmaLinux 9 STIG, AlmaLinux 10 and Rocky Linux use the respective
+[AlmaLinux](https://git.almalinux.org/rpms/scap-security-guide) or
+[Rocky Linux](https://git.rockylinux.org/staging/rpms/scap-security-guide)
+AppStream build (under 4 MB per RPM). Kerkov reads the RPM without installing
+it or running its scripts. It verifies the download, datastreams and playbooks
+against pinned SHA-256 digests and keeps separate caches under
 `COMPLIANCE_PROJECTS_DIR/scap/`. Subsequent scans reverify cached content.
 Reassessment uses the original run's datastream snapshot. The approved
 OpenSCAP call checks the target distribution and requires the matching major
@@ -910,8 +926,8 @@ Ask in chat to install OpenSCAP on the selected target, or call `ansible` with
 `playbook: "builtin:openscap_install"`, an explicit static inventory and host
 limit, and `check: false`. This is a separate operation under the normal tool
 approval policy. It uses privilege escalation and the target's existing
-repositories. The playbook supports Debian, Ubuntu, Red Hat Enterprise Linux, AlmaLinux
-and Fedora. It installs the release-appropriate scanner package when
+repositories. The playbook supports Debian, Ubuntu, Red Hat Enterprise Linux,
+AlmaLinux, Rocky Linux and Fedora. It installs the release-appropriate scanner package when
 `/usr/bin/oscap` is missing. In check mode it reports whether the scanner is
 present and whether installation is needed; it neither installs packages nor
 runs scanner verification. Supply benchmark content separately. For offline

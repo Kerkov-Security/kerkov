@@ -250,6 +250,15 @@ def scap_verification_summary(
     failed = sum(c.get("after_xccdf_result") == "fail" for c in reviewed)
     unconfirmed = len(reviewed) - passed - failed
     new = _new_failures(record, controls)
+    new_status = f"New failures · {len(new)}"
+    if new:
+        regressed = sum(c.get("before_xccdf_result") == "pass" for c in new)
+        applicable = sum(c.get("before_xccdf_result") == "notapplicable" for c in new)
+        other = len(new) - regressed - applicable
+        new_status += f" ({regressed} previously passed, {applicable} newly applicable"
+        if other:
+            new_status += f", {other} other"
+        new_status += ")"
 
     def examples(rows: list[dict[str, Any]]) -> list[str]:
         lines = []
@@ -265,7 +274,7 @@ def scap_verification_summary(
     return [
         f"Selected checks · {passed} passed, {failed} still failed, {unconfirmed} unconfirmed.",
         *examples(reviewed),
-        f"New failures · {len(new)}",
+        new_status,
         *examples(new),
     ]
 

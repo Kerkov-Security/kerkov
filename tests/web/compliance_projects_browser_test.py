@@ -1052,6 +1052,25 @@ def test_same_datastream_wrong_profile_cannot_offer_fixes(dashboard: Page, previ
     assert not sent(page, "compliance.run")
 
 
+def test_fix_library_separates_stig_aligned_from_disa(dashboard: Page):
+    open_compliance(dashboard)
+    dashboard.get_by_role("button", name="Community fixes", exact=True).click()
+    dialog = dashboard.get_by_role("dialog", name="Community fixes")
+    _reply(dashboard, "compliance.fixes", available=[])
+    family = dialog.get_by_label("Benchmark family")
+    family.select_option("STIG-aligned")
+    expect(dialog.get_by_role("article")).to_have_count(4)
+    for platform in ("AlmaLinux 9", "AlmaLinux 10", "Rocky Linux 9", "Rocky Linux 10"):
+        expect(
+            dialog.get_by_role("article", name=f"STIG-aligned · {platform}", exact=True)
+        ).to_be_visible()
+    family.select_option("DISA STIG")
+    expect(dialog.get_by_role("article", name="DISA STIG · RHEL 10")).to_be_visible()
+    expect(dialog.get_by_role("article").filter(has_text="STIG-aligned")).to_have_count(
+        0
+    )
+
+
 def test_fix_library_filters_each_rhel10_benchmark(dashboard: Page):
     page = dashboard
     open_compliance(page)
@@ -1083,6 +1102,13 @@ def test_fix_library_filters_each_rhel10_benchmark(dashboard: Page):
         ("cis", "debian", 13, "cis_level1_server"),
         ("cis", "almalinux", 9, "cis_server_l1"),
         ("pci", "almalinux", 9, "pci-dss"),
+        ("stig", "almalinux", 9, "stig"),
+        ("stig", "almalinux", 10, "stig"),
+        ("pci", "almalinux", 10, "pci-dss"),
+        ("stig", "rocky", 9, "stig"),
+        ("pci", "rocky", 9, "pci-dss"),
+        ("stig", "rocky", 10, "stig"),
+        ("pci", "rocky", 10, "pci-dss"),
     ],
 )
 def test_scap_individual_fixes_require_selection_to_apply(

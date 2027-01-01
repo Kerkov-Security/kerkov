@@ -193,7 +193,7 @@ def _catalog() -> dict[str, CommunityFix]:
                 preset.id,
                 preset.name,
                 preset.benchmark.family,
-                "ComplianceAsCode",
+                release["publisher"],
                 preset.platform,
                 "Whole profile",
                 "Published profile-wide playbook. Review applicable rules and collection dependencies before running.",

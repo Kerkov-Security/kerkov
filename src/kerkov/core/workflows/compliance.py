@@ -394,8 +394,10 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 raise ValueError(
                     "Install Ansible on the controller; run kerkov setup ansible for guidance"
                 )
+            package = self.scap_preset.package
+            source = f"{package.publisher} RPM" if package else "upstream release"
             self.record["detail"] = (
-                "Preparing the pinned SCAP benchmark. The first scan downloads the upstream release."
+                f"Preparing the pinned SCAP benchmark. The first scan downloads the {source}."
             )
             self.publish()
             prepare = prepare_scap_preset(
@@ -1012,6 +1014,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             ssh_user=scan.user,
             uses_sudo=uses_sudo,
             os_id=self.scap_preset.os_id,
+            os_major=self.scap_preset.major,
             automatic=self.request.scap_selection == "automatic",
         )
         if fixes["selected"]:

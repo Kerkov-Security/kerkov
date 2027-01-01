@@ -55,6 +55,50 @@ _AUTOMATIC_RULES = {
     "package_sequoia-sq_installed",
 }
 _AUTOMATIC_TAGS = {"low_disruption", "low_complexity", "no_reboot_needed"}
+_AUDIT_WATCHES = (
+    "audit_rules_login_events_",
+    "audit_rules_session_events_",
+    "audit_rules_usergroup_modification_",
+)
+_DEFAULT_RULES_FILE = "/etc/audit/rules.d/audit.rules"
+_AUDIT_SERVICE_TASK = {
+    "name": "Ensure initscripts-service is installed for the auditd restart",
+    "ansible.builtin.package": {"name": "initscripts-service", "state": "present"},
+}
+
+
+def _audit_loader_tasks() -> list[dict[str, Any]]:
+    # EL 10 ships the rules loader separately. Its default file is 0640, which
+    # breaks the STIG permission check. Only tighten a newly installed file.
+    return [
+        {
+            "name": "Check for an existing audit.rules file",
+            "ansible.builtin.stat": {
+                "path": _DEFAULT_RULES_FILE,
+                "get_checksum": False,
+                "get_mime": False,
+            },
+            "register": "kerkov_prior_rules",
+        },
+        {
+            "name": "Ensure audit-rules is installed to load the selected audit watches",
+            "ansible.builtin.package": {"name": "audit-rules", "state": "present"},
+            "register": "kerkov_rules_install",
+        },
+        {
+            "name": "Remove group and other access from the new audit.rules file",
+            "ansible.builtin.file": {
+                "path": _DEFAULT_RULES_FILE,
+                "state": "file",
+                "follow": False,
+                "mode": "go-rwx",
+            },
+            "when": [
+                "kerkov_rules_install is changed",
+                "not kerkov_prior_rules.stat.exists",
+            ],
+        },
+    ]
 
 
 def _controls(
@@ -241,6 +285,7 @@ def plan_scap_fixes(
     ssh_user: str,
     uses_sudo: bool,
     os_id: str = "rhel",
+    os_major: int | None = None,
     automatic: bool = False,
 ) -> dict[str, Any]:
     """Write a single-host play from the matching, runnable rule task groups."""
@@ -300,6 +345,13 @@ def plan_scap_fixes(
 
     available = []
     manual = []
+    loader = (
+        _audit_loader_tasks()
+        if os_id in {"almalinux", "rocky"} and os_major == 10
+        else []
+    )
+    audit_watches: set[str] = set()
+    restart_audit: set[str] = set()
     for rule_id, title in sorted(failed.items()):
         reason = _access_risk(
             rule_id.removeprefix(_RULE_PREFIX), ssh_user, uses_sudo
@@ -313,6 +365,21 @@ def plan_scap_fixes(
                 }
             )
         else:
+            task_names = [task["name"] for _, task in groups[rule_id]]
+            if (
+                os_id in {"almalinux", "rocky"}
+                and os_major == 9
+                and any(
+                    task.get("ansible.builtin.command")
+                    == "/usr/sbin/service auditd restart"
+                    for _, task in groups[rule_id]
+                )
+            ):
+                restart_audit.add(rule_id)
+                task_names.insert(0, _AUDIT_SERVICE_TASK["name"])
+            if loader and rule_id.removeprefix(_RULE_PREFIX).startswith(_AUDIT_WATCHES):
+                audit_watches.add(rule_id)
+                task_names[:0] = [task["name"] for task in loader]
             available.append(
                 {
                     "id": rule_id,
@@ -322,7 +389,7 @@ def plan_scap_fixes(
                         _AUTOMATIC_TAGS.issubset(task["tags"])
                         for _, task in groups[rule_id]
                     ),
-                    "tasks": [task["name"] for _, task in groups[rule_id]],
+                    "tasks": task_names,
                 }
             )
     allowed = {rule["id"] for rule in available}
@@ -333,19 +400,21 @@ def plan_scap_fixes(
         len(selection) != len(selected) or not selection <= allowed
     ):
         raise ValueError("Choose distinct OpenSCAP checks with available fixes")
-    tasks = (
-        sorted([*shared_facts, *(item for rule in selection for item in groups[rule])])
-        if selection
-        else []
-    )
-    if tasks:
+    tasks = loader if selection & audit_watches else []
+    if selection & restart_audit:
+        tasks.append(_AUDIT_SERVICE_TASK)
+    if selection:
+        ordered = sorted(
+            [*shared_facts, *(item for rule in selection for item in groups[rule])]
+        )
+        tasks.extend(task for _, task in ordered)
         destination.write_text(
             yaml.safe_dump(
                 [
                     {
                         **play,
                         "hosts": "selected_asset",
-                        "tasks": [task for _, task in tasks],
+                        "tasks": tasks,
                     }
                 ],
                 sort_keys=False,
