@@ -2177,7 +2177,7 @@ class HostCompliance {
       if (!request || payload.context_id !== this.inventory.contextId || payload.run_id !== this.savedRun?.id || payload.request_id !== request.id) return;
       this.controlsRequest = null;
       clearTimeout(this.controlsTimer);
-      if (payload.retry_after_ms && Date.now() < this.controlsRetryDeadline) {
+      if (request.key === this.controlsKey && payload.retry_after_ms && Date.now() < this.controlsRetryDeadline) {
         clearTimeout(this.controlsDebounce);
         this.controlsDebounce = setTimeout(() => this.requestControls(), payload.retry_after_ms);
         return;
@@ -2484,8 +2484,12 @@ class HostCompliance {
     return [this.savedRun?.before, this.savedRun?.after].some(phase => phase?.report_artifact);
   }
 
+  controlReportHashes() {
+    return [this.savedRun?.before?.report_sha256 ?? null, this.savedRun?.after?.report_sha256 ?? null];
+  }
+
   controlQueryKey(query) {
-    return JSON.stringify([this.inventory.contextId, this.savedRun?.id, this.savedRun?.before?.report_sha256, this.savedRun?.after?.report_sha256, query]);
+    return JSON.stringify([this.inventory.contextId, this.savedRun?.id, this.controlReportHashes(), query]);
   }
 
   controlOutcome(control, phase) {
@@ -2521,7 +2525,7 @@ class HostCompliance {
     const request = { id: crypto.randomUUID(), key: this.controlsKey };
     this.controlsRequest = request;
     const sent = this.inventory.send({ type: "compliance.controls", context_id: this.inventory.contextId,
-      run_id: this.savedRun.id, request_id: request.id, query: this.controlsQuery });
+      run_id: this.savedRun.id, request_id: request.id, report_hashes: this.controlReportHashes(), query: this.controlsQuery });
     const failed = () => {
       if (this.controlsRequest !== request) return;
       this.controlsRequest = null;

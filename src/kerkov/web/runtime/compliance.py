@@ -402,6 +402,15 @@ async def read_compliance_details(
         if event_type == "compliance.fix.plan":
             return plan_fixes(workspace, record, evidence=evidence)
         if event_type == "compliance.controls":
+            # The live summary can reach the browser before its checkpoint is saved.
+            if "report_hashes" in content and content["report_hashes"] != [
+                (record.get(phase) or {}).get("report_sha256")
+                for phase in ("before", "after")
+            ]:
+                return {
+                    "detail": "The saved reports have changed. Reload the assessment to see the latest checks.",
+                    "retry_after_ms": 200,
+                }
             return browse_controls(
                 workspace,
                 record,

@@ -423,6 +423,31 @@ async def test_control_page_routes_through_read_only_review(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_control_page_waits_for_the_displayed_reports(tmp_path):
+    session, request = _create_mock_session(tmp_path)
+    store = WorkflowStore(tmp_path)
+    record = store.load(request["run_id"])
+    digest = record["before"]["report_sha256"]
+    request.update(type="compliance.controls", report_hashes=[digest, None])
+    await read_compliance_details(session, request)
+    assert session.bus.drain_nowait()[0]["payload"]["total"] == 6
+
+    request["report_hashes"] = [digest, digest]
+    await read_compliance_details(session, request)
+    pending = session.bus.drain_nowait()[0]["payload"]
+    assert pending["retry_after_ms"] > 0
+    assert "controls" not in pending
+
+    record["after"] = record["before"]
+    store.save(record)
+    await read_compliance_details(session, request)
+    page = session.bus.drain_nowait()[0]["payload"]
+    assert "retry_after_ms" not in page
+    assert len(page["controls"]) == 6
+    assert all(row["before"] == row["after"] for row in page["controls"])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "query",
     [

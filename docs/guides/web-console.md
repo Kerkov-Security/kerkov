@@ -1123,7 +1123,8 @@ or ID, and choose 25, 50, or 100 rows per page. After verification, checks
 missing from it appear as **Unassessed**. **Unresolved** includes failed, errored,
 skipped, waived, empty, and unassessed checks. Select **Outside profile** to see
 OpenSCAP rules the assessment did not select. If the evidence is unavailable,
-the table can show the bounded saved summary.
+the table can show the bounded saved summary. If verification finishes while the
+report is being saved, the table retries automatically with the same filters.
 
 After applying catalog OpenSCAP fixes, the console and terminal show how
 many selected checks passed, still failed or could not be confirmed. They
