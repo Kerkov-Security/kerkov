@@ -219,7 +219,7 @@ def datastream_benchmark(raw: bytes) -> Any:
 def _selectable_profiles(raw: bytes) -> list[dict[str, str]]:
     benchmark = datastream_benchmark(raw)
     prefix = benchmark.tag.removesuffix("Benchmark")
-    profiles = {}
+    profiles: dict[str, str] = {}
     for item in benchmark.iterchildren(prefix + "Profile"):
         profile_id = item.get("id", "")
         if (

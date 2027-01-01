@@ -175,5 +175,5 @@ def mapped_datastream(
     if not sep:
         raise ValueError("No profile insertion point in the target SCAP content")
     # OpenSCAP 1.3.7 skips alternating empty select elements without whitespace.
-    fragment = etree.tostring(profile, encoding="UTF-8", pretty_print=True)
+    fragment: bytes = etree.tostring(profile, encoding="UTF-8", pretty_print=True)
     return head + sep + b"\n" + fragment + tail
