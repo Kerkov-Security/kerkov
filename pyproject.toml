@@ -137,7 +137,7 @@ where = ["src"]
 include = ["kerkov*"]
 
 [tool.setuptools.package-data]
-"kerkov.config" = ["*.yaml", "ansible/*.yaml", "ansible/playbooks/*.yml", "ansible/callbacks/*.py", "compliance/*/*.yml", "compliance/*/controls/*.rb"]
+"kerkov.config" = ["*.yaml", "ansible/*.yaml", "ansible/playbooks/*.yml", "ansible/playbooks/openscap_watch.py", "ansible/callbacks/*.py", "compliance/*/*.yml", "compliance/*/controls/*.rb"]
 "kerkov.routing" = ["evaluation_cases.json"]
 "kerkov.web.console" = [
     "templates/console/*.html",

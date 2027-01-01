@@ -937,6 +937,14 @@ OpenSCAP call checks the target distribution and requires the matching major
 version or Ubuntu 24.04 before staging the content. Ansible is required on
 the controller. Target scanner installation uses the separate provisioning flow.
 
+On Debian and Ubuntu, OpenSCAP 1.3 can occasionally stop responding during
+a scan. For a pinned catalog profile with a timeout of at least 180 seconds,
+Kerkov can retry the read-only evaluation once within the original deadline.
+It requires a minute with every scanner thread waiting on a lock and no
+observed progress. It stops the stalled scanner, checks the datastream
+digest again and refuses to reuse partial reports. The assessment manifest
+records the number of scanner attempts. This never repeats remediation.
+
 These checks produce host configuration evidence for the selected baseline.
 PCI DSS validation uses the applicable reporting method from the organization's
 acquirer or payment brand.

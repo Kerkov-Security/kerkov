@@ -53,6 +53,15 @@ class OpenScapSettings(BaseModel):
 _HOST_ALIAS = "selected_asset"
 
 
+def _watch_for_stalls(settings: OpenScapSettings, timeout_seconds: int) -> bool:
+    """Allow one retry only for a pinned, read-only catalog evaluation."""
+    approved = settings.model_dump()
+    return timeout_seconds >= 180 and any(
+        preset.os_id in {"debian", "ubuntu"} and preset.settings() == approved
+        for preset in scap_presets()
+    )
+
+
 def _prepare(
     workspace: Path,
     params: ComplianceScanParams,
@@ -88,6 +97,9 @@ def _prepare(
                 "openscap_content_sha256": settings.sha256,
                 "openscap_profile": settings.profile_id,
                 "openscap_controller_content": True,
+                "openscap_watch_stalls": _watch_for_stalls(
+                    settings, params.timeout_seconds
+                ),
             }
         ),
         encoding="utf-8",
@@ -179,6 +191,7 @@ def _collect(
             :200
         ],
         "scanner_binary": str(manifest.get("scanner_binary", "/usr/bin/oscap")),
+        "scanner_attempts": manifest.get("scanner_attempts", 1),
         "manifest_artifact": str(manifest_path),
         "html_artifact": str(directory / "report.html"),
         "arf_artifact": str(directory / "results-arf.xml"),
