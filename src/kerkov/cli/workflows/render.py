@@ -143,6 +143,10 @@ def _scap_review(record: Dict[str, Any]) -> Text:
         f" · {scan['user']}@{scan['host']}:{scan.get('port', 22)}",
         f"\n{len(selected)} selected out of {len(available)} eligible failed checks.",
     )
+    if fixes.get("automatic"):
+        review.append(
+            f"\nAutomatic fixes · {len(available)-len(selected)} other fixes require individual selection."
+        )
     for fix in fixes.get("manual", []):
         review.append(
             f"\nManual review · {strip_ansi(fix['title'])} · {strip_ansi(fix['reason'])}",

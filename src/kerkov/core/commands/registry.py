@@ -614,6 +614,7 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "/workflow compliance runs",
                 "/workflow compliance show <run-id>",
                 "/workflow compliance assess",
+                "/workflow compliance fix <run-id>",
                 "/workflow compliance preview [run-id]",
                 "/workflow compliance apply <run-id>",
                 "/workflow compliance reassess <run-id>",
@@ -629,6 +630,8 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "access). Give `preview` a saved OpenSCAP catalog run ID to "
                 "select individual failed checks without changing the host, or "
                 "an ID from a prerequisite installation to preview the full fixes. "
+                "`fix` previews eligible fixes for a saved assessment, applies "
+                "that selection and verifies. Whole roles require a separate scope choice. "
                 "`apply` re-issues a completed preview's exact plan, and "
                 "`reassess` repeats a run's assessment with its original "
                 "settings. `restart` offers the /assess restart picker for saved "

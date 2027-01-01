@@ -1,0 +1,30 @@
+- name: Check the audit restart command used by the pinned DevSec Linux role
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Kerkov | Prepare the service command on Enterprise Linux
+      when:
+        - ansible_facts['os_family'] == 'RedHat'
+        - ansible_facts['distribution'] in ['RedHat', 'AlmaLinux', 'Rocky', 'OracleLinux']
+        - ansible_facts['distribution_major_version'] in ['9', '10']
+      block:
+        - name: Kerkov | Check for the auditd restart helper
+          ansible.builtin.stat:
+            path: /usr/sbin/service
+            follow: true
+          register: kerkov_service_command
+
+        # The role uses service instead of systemctl for auditd on Red Hat.
+        - name: Kerkov | Resolve in preview and install during Apply
+          ansible.builtin.dnf:
+            name: initscripts-service
+            state: present
+          when: not kerkov_service_command.stat.exists
+
+        - name: Kerkov | Require a working service command before hardening
+          ansible.builtin.command:
+            argv: [test, -x, /usr/sbin/service]
+          changed_when: false
+          check_mode: false
+          when: not ansible_check_mode or kerkov_service_command.stat.exists

@@ -95,7 +95,8 @@ can also type **run compliance** or **restart compliance** on its own
 to open the same guided flow. Questions and requests with additional
 conditions stay in chat.
 
-The **Baseline** picker includes the pinned OpenSCAP catalog and prepared
+The **Baseline** picker includes the pinned OpenSCAP catalog sorted by OS and
+release, along with prepared
 Cinc catalog projects, such as the RHEL 9 STIG profile. Choose the entry for
 your host's distribution and release. OpenSCAP entries supply the datastream,
 digest and profile ID. They require Ansible on the controller and Python and
@@ -111,6 +112,7 @@ workflow command.
 
 ```text
 /workflow compliance preview        # pick asset, baseline and SSH settings
+/workflow compliance fix 91aa2e     # preview, apply eligible fixes and verify
 /workflow compliance preview 91aa2e # choose fixes from a saved OpenSCAP run
 /workflow compliance apply 3f9c2a   # apply exactly that preview
 /workflow compliance runs           # saved runs, shared with the web console
@@ -129,8 +131,17 @@ check the host again without applying fixes. A completed preview with a
 remediation plan offers `apply` for that specific run. Review the plan and
 evidence before running it.
 
-For an OpenSCAP catalog assessment with failed checks and root or
-noninteractive sudo access, choose fixes as follows.
+After a saved assessment with failed checks, run
+`/workflow compliance fix <assessment-id>` in the CLI or TUI to preview,
+apply and verify in one sequence. The standard tool approvals still apply.
+For OpenSCAP, automatic selection includes only reviewed low-disruption
+tasks that require no reboot. Login and firewall changes stay out. If no
+checks qualify, the sequence stops before Apply. For a paired community
+role, confirm that you want to run the whole role. Use
+`/workflow compliance show <assessment-id>` to review evidence separately.
+
+To choose individual OpenSCAP fixes after a catalog assessment with root
+or noninteractive sudo access, follow these steps.
 
 1. Run `/workflow compliance preview <assessment-id>`. Kerkov uses the saved
    evidence to list eligible checks and explain which need manual review.
@@ -852,18 +863,18 @@ and datastream digest.
 
 | ComplianceAsCode benchmark | Target releases | XCCDF profile suffix |
 |---|---|---|
-| CIS Level 1 Server | RHEL 9, 10 | `cis_server_l1` |
-| CIS Level 1 Server | Ubuntu 24.04 LTS | `cis_level1_server` |
+| CIS Level 1 Server | RHEL 9, 10 and AlmaLinux 9 | `cis_server_l1` |
+| CIS Level 1 Server | Ubuntu 24.04 LTS and Debian 12, 13 | `cis_level1_server` |
 | DISA STIG | RHEL 10, Ubuntu 24.04 LTS | `stig` |
-| [PCI DSS v4.0.1](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html) | RHEL 8, 9, 10 | `pci-dss` |
+| [PCI DSS v4.0.1](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html) | RHEL 8, 9, 10 and AlmaLinux 9 | `pci-dss` |
 
-These profiles support [individual fix selection](../../guides/web-console.md#select-openscap-fixes)
+These profiles support [automatic and individual fixes](../../guides/web-console.md#select-openscap-fixes)
 from a saved scan with root or noninteractive sudo access. The assessment and
 preview must use the same benchmark even when two profiles share a datastream.
 The RHEL 9 STIG assessment still uses MITRE InSpec and the
 [Ansible-Lockdown role](#community-remediation-library).
 
-Ubuntu AIDE fixes install `aide` and `aide-common` without optional APT
+Debian and Ubuntu AIDE fixes install `aide` and `aide-common` without optional APT
 recommendations. This keeps the database tools available and avoids installing
 a mail server as a side effect. The preview lists the packages. Installing
 audit tools can make additional audit checks applicable. Review the verification
@@ -871,12 +882,12 @@ results for newly applicable rules and for changes to previously passing checks.
 
 The first scan downloads the [pinned SCAP Security Guide
 release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82) to the
-controller (about 175 MB). Kerkov verifies the archive and the four selected
+controller (about 175 MB). Kerkov verifies the archive and the seven selected
 datastreams with SHA-256 and caches the datastreams under
 `COMPLIANCE_PROJECTS_DIR/scap/`. Subsequent scans reverify cached content.
 Reassessment uses the original run's datastream snapshot. The approved
-OpenSCAP call checks the target distribution and requires the matching RHEL
-major version or Ubuntu 24.04 before staging the content. Ansible is required on
+OpenSCAP call checks the target distribution and requires the matching major
+version or Ubuntu 24.04 before staging the content. Ansible is required on
 the controller. Target scanner installation uses the separate provisioning flow.
 
 These checks produce host configuration evidence for the selected baseline.
@@ -890,7 +901,7 @@ Ask in chat to install OpenSCAP on the selected target, or call `ansible` with
 `playbook: "builtin:openscap_install"`, an explicit static inventory and host
 limit, and `check: false`. This is a separate operation under the normal tool
 approval policy. It uses privilege escalation and the target's existing
-repositories. The playbook supports Debian, Ubuntu, Red Hat Enterprise Linux
+repositories. The playbook supports Debian, Ubuntu, Red Hat Enterprise Linux, AlmaLinux
 and Fedora. It installs the release-appropriate scanner package when
 `/usr/bin/oscap` is missing. In check mode it reports whether the scanner is
 present and whether installation is needed; it neither installs packages nor

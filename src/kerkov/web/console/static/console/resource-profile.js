@@ -13,6 +13,7 @@ class ResourceProfile {
     this.tab = "overview";
     this.tabs = ["overview", "services", "findings", "activity"];
     this.el("profile-compliance").addEventListener("click", () => this.inventory.compliance.selectResource(this.entryId));
+    this.el("profile-ssh").addEventListener("click", () => this.inventory.compliance.setupSsh(this.entryId));
     this.el("profile-back").addEventListener("click", () => this.close());
     this.el("profile-refresh").addEventListener("click", () => this.refresh());
     this.el("profile-investigate").addEventListener("click", () => this.investigate());
@@ -102,8 +103,10 @@ class ResourceProfile {
 
   setState() {
     const entry = this.inventory.entries.get(this.entryId);
-    this.el("profile-compliance").hidden = !entry || !["ip", "domain"].includes(entry.entry.kind);
-    this.el("profile-compliance").disabled = !this.inventory.canWrite() || !this.data;
+    for (const id of ["profile-compliance", "profile-ssh"]) {
+      this.el(id).hidden = !entry || !["ip", "domain"].includes(entry.entry.kind);
+      this.el(id).disabled = !this.inventory.canWrite() || !this.data;
+    }
     this.el("profile-investigate").disabled = !this.inventory.canWrite() || !this.data;
     this.el("profile-refresh").disabled = !this.inventory.connected || !!this.pending;
     for (const button of this.el("resource-profile").querySelectorAll("[data-profile-artifact]")) {

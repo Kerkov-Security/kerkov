@@ -38,10 +38,16 @@ class ScapBenchmark:
 
 _PCI = ScapBenchmark("pci-dss", "pci", "PCI DSS", "PCI DSS v4.0.1")
 _CIS = ScapBenchmark("cis_server_l1", "cis", "CIS", "CIS Level 1 Server")
-_UBUNTU_CIS = ScapBenchmark("cis_level1_server", "cis", "CIS", "CIS Level 1 Server")
+_DEB_CIS = ScapBenchmark("cis_level1_server", "cis", "CIS", "CIS Level 1 Server")
 _STIG = ScapBenchmark("stig", "stig", "DISA STIG", "DISA STIG")
 
-_Distribution = Literal["rhel", "ubuntu"]
+_Distribution = Literal["rhel", "ubuntu", "debian", "almalinux"]
+_DISTRIBUTIONS: dict[_Distribution, str] = {
+    "rhel": "RedHat",
+    "ubuntu": "Ubuntu",
+    "debian": "Debian",
+    "almalinux": "AlmaLinux",
+}
 
 
 @dataclass(frozen=True)
@@ -61,17 +67,16 @@ class ScapPreset:
 
     @property
     def platform(self) -> str:
-        return (
-            f"Ubuntu {self.release} LTS"
-            if self.os_id == "ubuntu"
-            else f"RHEL {self.major}"
-        )
+        if self.os_id == "ubuntu":
+            return f"Ubuntu {self.release} LTS"
+        name = "RHEL" if self.os_id == "rhel" else _DISTRIBUTIONS[self.os_id]
+        return f"{name} {self.major}"
 
     def matches(self, distro: str, version: str) -> bool:
         if distro != self.os_id:
             return False
         return self.release == (
-            version.partition(".")[0] if distro == "rhel" else version
+            version if distro == "ubuntu" else version.partition(".")[0]
         )
 
     @property
@@ -104,7 +109,7 @@ class ScapPreset:
 
     def settings(self) -> dict[str, str]:
         return {
-            "distribution": "Ubuntu" if self.os_id == "ubuntu" else "RedHat",
+            "distribution": _DISTRIBUTIONS[self.os_id],
             "version": self.release if self.os_id == "ubuntu" else f"{self.major}.*",
             "profile_id": self.profile_id,
             "sha256": self.sha256,
@@ -125,6 +130,12 @@ _DATASTREAMS: dict[tuple[_Distribution, int], str] = {
     ("rhel", 9): "92204daafbf4f38011671ef034fae4cffb48f708516186710346a9ec702a1f8f",
     ("rhel", 10): "3a22f1f747ef7b895268b2da838f680b6a7ea421c5132d6ac4141d858afc60c6",
     ("ubuntu", 24): "e311189ac70ff73be54121311fca324d6188f8c12ab53416090f595ff00e070c",
+    (
+        "almalinux",
+        9,
+    ): "d5fb1e81a047aa433035cbb8edde011f27ffa918f56ee760d04afdff8b1065af",
+    ("debian", 12): "7d4ccaf3962405d61b00f5ab3c6fb38de3e6cf25075b68837bddf5e17afe65b3",
+    ("debian", 13): "7e7f3522177e52608c37530ff25e5585b24a5eb5f6c936f9fa9ed2ee59273511",
 }
 _FIX_FILES: dict[tuple[_Distribution, int], dict[ScapBenchmark, str]] = {
     ("rhel", 8): {
@@ -140,8 +151,18 @@ _FIX_FILES: dict[tuple[_Distribution, int], dict[ScapBenchmark, str]] = {
         _STIG: "7c449b41af4307fe901a93877d52f3573e4eabddc6de0ecb7723f0d6bca60287",
     },
     ("ubuntu", 24): {
-        _UBUNTU_CIS: "47c59cbc3022c177e986cfafb4385d6758bf5aa8a3c41cf6f89153cffe9e5dc0",
+        _DEB_CIS: "47c59cbc3022c177e986cfafb4385d6758bf5aa8a3c41cf6f89153cffe9e5dc0",
         _STIG: "9235cdfe233223d8b30ca1ab02a43db0585f605799de94ee4c6d12779d1458e6",
+    },
+    ("almalinux", 9): {
+        _CIS: "601b4453317acd43bf2e75fd65d337de3e0f409aeea5f6013f8828645f9f4413",
+        _PCI: "d80b38f31098e8fcaa014980565583b99fe46533af35bc5143e8ec7d0fd31ab1",
+    },
+    ("debian", 12): {
+        _DEB_CIS: "b3a78ae0d18582f2f8c6c54c35433cb21461945b200db01b0b1968517b04cf73",
+    },
+    ("debian", 13): {
+        _DEB_CIS: "a2ea850bf77a53051c9afd493741f4e5c6e1fe0a422ba0155c753af73257abb0",
     },
 }
 _PRESETS = {
@@ -170,7 +191,7 @@ def scap_catalog() -> list[dict[str, Any]]:
             "name": preset.name,
             "platform": (
                 preset.platform
-                if preset.os_id == "ubuntu"
+                if preset.os_id != "rhel"
                 else f"Red Hat Enterprise Linux {preset.major}"
             ),
             "description": f"Assess host settings mapped to {preset.benchmark.title}.",

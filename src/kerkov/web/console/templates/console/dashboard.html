@@ -217,6 +217,12 @@
                 <div class="compliance-profile-filters">
                   <label class="sr-only" for="compliance-profile-search">Search profiles</label><input id="compliance-profile-search" type="search" placeholder="Search profiles or platforms">
                   <label class="sr-only" for="compliance-profile-source">Profile source</label><select id="compliance-profile-source"><option value="all">All sources</option><option value="builtin">Built-in baselines</option><option value="community">Community profiles</option><option value="custom">My profiles</option><option value="local">Local projects</option></select>
+                  <label class="sr-only" for="compliance-profile-sort">Sort profiles</label>
+                  <select id="compliance-profile-sort">
+                    <option value="default">Default order</option>
+                    <option value="os">Sort by OS</option>
+                    <option value="name">Sort by name</option>
+                  </select>
                 </div>
                 <p id="compliance-profile-count" class="compliance-caption" role="status" hidden></p>
                 <div class="compliance-profile-library" tabindex="0" role="region" aria-label="Available compliance profiles">
@@ -398,10 +404,12 @@
                     <button id="compliance-reassess" type="button" class="inventory-button">Rescan saved profile</button>
                     <button id="compliance-export-html" type="button" class="inventory-button">Download HTML report</button>
                     <button id="compliance-result-preview" type="button" class="inventory-button" hidden>View fix guidance</button>
+                    <button id="compliance-result-automatic" type="button" class="inventory-button compliance-automatic" aria-describedby="compliance-automatic-notice" hidden>Automatic fixes</button>
                     <button id="compliance-review-apply" type="button" class="inventory-button" hidden>Open saved preview</button>
                   </div>
                 </div>
                 <p id="compliance-result-preview-warning" class="compliance-caption" hidden>Preview fixes uses Ansible check mode, which can still make changes. Tool approvals still apply.</p>
+                <p id="compliance-automatic-notice" class="compliance-caption" hidden>Automatic fixes will preview, apply and verify eligible failed checks. Login, firewall and reboot changes stay out. Tool approvals still apply.</p>
                 <p id="compliance-outcome-notice" class="compliance-caption" hidden></p>
                 <div id="compliance-metrics" class="compliance-metrics" aria-label="Assessment counts" hidden></div>
                 <p id="compliance-coverage-note" class="compliance-caption"></p>
@@ -694,7 +702,12 @@
                     <div id="inventory-evidence-content" hidden><p id="inventory-evidence-title"></p><pre id="inventory-evidence-body"></pre><p class="inventory-hint" id="inventory-evidence-truncated" hidden>Showing the first 32,000 characters. Ask Kerkov to recall this artifact for more.</p></div>
                     <p id="inventory-evidence-error" class="inventory-error" role="alert" hidden></p>
                   </section>
-                  <div class="inventory-detail-actions"><button id="inventory-profile-open" class="inventory-button inventory-primary" type="button">Open resource profile</button><button id="inventory-use" class="inventory-button inventory-primary" type="button">Use in conversation</button><button id="inventory-edit" class="inventory-button" type="button">Edit details</button></div>
+                  <div class="inventory-detail-actions">
+                    <button id="inventory-profile-open" class="inventory-button inventory-primary" type="button">Open resource profile</button>
+                    <button id="inventory-ssh" class="inventory-button" type="button" hidden>Set up SSH</button>
+                    <button id="inventory-use" class="inventory-button inventory-primary" type="button">Use in conversation</button>
+                    <button id="inventory-edit" class="inventory-button" type="button">Edit details</button>
+                  </div>
                   <p class="inventory-hint">Roles organize context; your operating mode and approval rules still apply.</p>
                 </div>
                 <form id="inventory-form" hidden>
@@ -730,7 +743,11 @@
               <div class="profile-toolbar"><button id="profile-back" class="inventory-link" type="button">← Back to inventory</button><button id="profile-refresh" class="inventory-button" type="button">Refresh</button></div>
               <header class="profile-header">
                 <div><p class="eyebrow" id="profile-roles"></p><h2 id="profile-heading" tabindex="-1"></h2><p id="profile-address" class="profile-address"></p><p id="profile-context" class="profile-meta"></p><p id="profile-recorded" class="profile-meta"></p><p id="profile-observed" class="profile-meta"></p></div>
-                <div class="profile-header-actions"><button id="profile-compliance" class="inventory-button inventory-primary" type="button">Make compliant</button><button id="profile-investigate" class="inventory-button" type="button">Investigate</button></div>
+                <div class="profile-header-actions">
+                  <button id="profile-compliance" class="inventory-button inventory-primary" type="button">Make compliant</button>
+                  <button id="profile-ssh" class="inventory-button" type="button" hidden>Set up SSH</button>
+                  <button id="profile-investigate" class="inventory-button" type="button">Investigate</button>
+                </div>
               </header>
               <p id="profile-status" class="profile-meta" role="status" aria-live="polite"></p>
               <nav class="profile-tabs" role="tablist" aria-label="Resource profile views">

@@ -95,7 +95,27 @@ def test_concurrent_profiles_share_one_release_and_cache_is_reverified(
 
 def test_each_catalog_preset_binds_an_exact_datastream_and_playbook():
     files = scap_catalog._release_files()
-    assert len(files) == 12
+    assert len(files) == 19
+    for os_id, distribution, major, profile in [
+        ("debian", "Debian", 12, "cis_level1_server"),
+        ("debian", "Debian", 13, "cis_level1_server"),
+        ("almalinux", "AlmaLinux", 9, "cis_server_l1"),
+        ("almalinux", "AlmaLinux", 9, "pci-dss"),
+    ]:
+        product = f"{os_id}{major}"
+        preset = scap_catalog.scap_preset(
+            f"{profile.replace('_', '-')}-{product}-ssg-0.1.82"
+        )
+        assert preset.settings()["distribution"] == distribution
+        assert preset.settings()["version"] == f"{major}.*"
+        assert preset.filename == f"ssg-{product}-ds.xml"
+        assert preset.playbook == f"{product}-playbook-{profile}.yml"
+        assert files[preset.filename] == (preset.filename, preset.sha256)
+        assert files[preset.playbook] == (
+            f"ansible/{preset.playbook}",
+            preset.playbook_sha256,
+        )
+        assert preset.platform == f"{distribution} {major}"
     for major, profile in [
         (8, "pci-dss"),
         (9, "pci-dss"),

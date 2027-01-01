@@ -74,7 +74,7 @@ COMPLIANCE_WORKFLOW = WorkflowDefinition(
     ),
     modes=(ModeType.BLUE, ModeType.PURPLE),
     overlay=COMPLIANCE_OVERLAY,
-    actions=["assess", "preview", "apply"],
+    actions=["assess", "fix", "preview", "apply"],
     tool_groups=("compliance",),
 )
 

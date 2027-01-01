@@ -68,6 +68,7 @@ class HostCompliance {
     });
     this.el("compliance-openscap").addEventListener("toggle", () => this.updatePrimaryAction());
     this.el("compliance-profile-search").addEventListener("input", () => this.filterProfiles());
+    this.el("compliance-profile-sort").addEventListener("change", () => this.projects.render());
     this.el("compliance-profile-source").addEventListener("change", () => this.filterProfiles());
     this.el("compliance-profile-settings").addEventListener("click", event => {
       if (!event.target.closest(".compliance-baseline, #compliance-auto")) return;
@@ -136,6 +137,7 @@ class HostCompliance {
       } else this.restoreSettings(this.savedRun, true);
     });
     this.el("compliance-result-preview").addEventListener("click", () => this.reviewFixes(this.savedRun));
+    this.el("compliance-result-automatic").addEventListener("click", () => this.previewScapFixes(this.savedRun, null, null, true));
     this.el("compliance-ask").addEventListener("click", () => {
       const question = this.savedRun?.assessment_question;
       if (!this.inventory.canWrite() || !question || this.el("compliance-ask").hidden) return;
@@ -263,6 +265,7 @@ class HostCompliance {
     this.chosenHostIdentity = null;
     this.el("compliance-profile-search").value = "";
     this.el("compliance-profile-source").value = "all";
+    this.baselineId = this.baselines[0].id;
     this.projects.reset();
     this.builder.reset();
     this.fixes.reset();
@@ -302,6 +305,7 @@ class HostCompliance {
     this.el("compliance-workflow-details").hidden = true;
     this.el("compliance-workflow-output").textContent = "";
     this.renderHosts();
+    this.renderBaselines();
     this.renderSelection();
     this.text("compliance-status", "");
   }
@@ -337,6 +341,15 @@ class HostCompliance {
     this.requestAccess();
     if (navigate) this.inventory.showView("compliance");
     return true;
+  }
+
+  setupSsh(id) {
+    if (!this.selectResource(id)) return;
+    const user = this.field("user");
+    this.openSettings(user);
+    const field = this.mustChooseEndpoint() ? this.el("compliance-access-select") : user;
+    field.focus({ preventScroll: true });
+    field.scrollIntoView({ block: "center" });
   }
 
   resetHostSettings(keepBenchmark) {
@@ -739,12 +752,20 @@ class HostCompliance {
 
   canPreviewFixes(record) {
     const remediation = record?.request.remediation;
-    if (!this.hasFailedChecks(record)) return false;
+    if (!this.hasFailedChecks(record) || record.persistence_error) return false;
     if (record.request.scan.openscap || record.request.scap_preset_id) {
       return this.isScapFixSource(record) && (record.request.scan.user === "root" || !!record.request.scan.sudo);
     }
     return !!(record.request.baseline_id ||
       (remediation?.profile && remediation.playbook && remediation.limit));
+  }
+
+  automaticEvidence(record) {
+    const evidence = record?.after || record?.before;
+    return record?.request.action === "assess" && record.status === "attention" &&
+      this.canPreviewFixes(record) && this.isScapFixSource(record) &&
+      evidence?.engine === "openscap" && evidence.evidence_status === "scanned" &&
+      evidence.xccdf_counts?.fail > 0 && evidence.report_sha256;
   }
 
   customRemediationConfigured() {
@@ -771,7 +792,12 @@ class HostCompliance {
     preview.disabled = !this.inventory.canWrite() || !available || !!this.readiness.blockers.length;
     const resultPreview = this.el("compliance-result-preview");
     const canPreview = this.canPreviewFixes(record);
-    resultPreview.textContent = canPreview ? "Preview fixes" : this.fixes.assessmentRole(record) ? "Review community fixes" : "View fix guidance";
+    const automatic = this.el("compliance-result-automatic");
+    automatic.hidden = !this.automaticEvidence(record);
+    automatic.disabled = !this.inventory.canWrite() || !!this.readiness.blockers.length;
+    this.el("compliance-automatic-notice").hidden = automatic.hidden;
+    resultPreview.textContent = !automatic.hidden ? "Choose individual fixes" : canPreview ? "Preview fixes" :
+      this.fixes.assessmentRole(record) ? "Review community fixes" : "View fix guidance";
     resultPreview.hidden = !this.hasFailedChecks(record) || record.status === "previewed" ||
       (this.el("compliance-setup").open && available);
     resultPreview.disabled = !this.inventory.connected || (canPreview && (!this.inventory.canWrite() || !!this.readiness.blockers.length));
@@ -825,6 +851,7 @@ class HostCompliance {
     if (!this.el("compliance-new-failures").hidden && this.el("compliance-control-filter").value !== "new_failure") {
       return this.el("compliance-new-failures");
     }
+    if (!this.el("compliance-result-automatic").hidden) return this.el("compliance-result-automatic");
     if (!this.el("compliance-result-preview").hidden) return this.el("compliance-result-preview");
     if (!this.el("compliance-controls-retry").hidden) return this.el("compliance-controls-retry");
     return record.before || record.after ? this.el("compliance-export-html") : null;
@@ -1339,6 +1366,13 @@ class HostCompliance {
     if (role) {
       automatic = this.fixes.offerRole(card, record, role);
       card.controls.append(this.cardButton(card, "Review source & failed checks", () => this.reviewFixes(record)));
+    } else if (card.action === "assess" && this.automaticEvidence(record)) {
+      const notice = this.node("p", "compliance-caption", this.el("compliance-automatic-notice").textContent);
+      notice.id = "compliance-auto-" + record.id;
+      card.summary.append(notice);
+      const choose = this.cardButton(card, "Choose individual fixes", () => this.previewSavedRun(record, card.status), true);
+      automatic = this.fixes.automaticButton(card, notice, () => this.previewScapFixes(record, null, card.status, true));
+      card.controls.append(choose, automatic);
     } else if (card.action === "assess" && this.canPreviewFixes(record)) {
       const preview = this.cardButton(card, "Preview fixes", () => this.previewSavedRun(record, card.status), true);
       if (!this.isScapFixSource(record)) {
@@ -1410,7 +1444,9 @@ class HostCompliance {
       this.inventory.showView("compliance");
       if (showLog) this.openEvidence(record, "remediation");
     };
-    if (!hasLog || record.remediation.success !== false) card.controls.append(this.cardButton(card, link, () => openResult()));
+    if (card.action === "assess" && this.automaticEvidence(record)) {
+      card.controls.prepend(this.cardButton(card, "Review checks", () => openResult()));
+    } else if (!hasLog || record.remediation.success !== false) card.controls.append(this.cardButton(card, link, () => openResult()));
     const log = hasLog && this.cardButton(card, "View Ansible log", () => openResult(true));
     if (log) card.controls.append(log);
     if (!card.status.querySelector("[data-docker-check]")) {
@@ -1540,8 +1576,13 @@ class HostCompliance {
   renderScapFixSummary(card, record) {
     const fixes = record.plan.scap_fixes;
     const selected = new Set(fixes.selected);
-    const mode = record.request.scap_rule_ids ? "Selected fixes" : "Available fixes";
+    const mode = fixes.automatic ? "Automatic fixes" : record.request.scap_rule_ids ? "Selected fixes" : "Available fixes";
     card.summary.append(this.node("p", "", `${mode} · ${selected.size} failed ${selected.size === 1 ? "check" : "checks"} · ${fixes.task_count} planned ${fixes.task_count === 1 ? "task" : "tasks"}.`));
+    if (fixes.automatic) {
+      const remaining = fixes.available.length - selected.size;
+      const summary = remaining ? `${remaining} other fixes require individual selection.` : "All available fixes are included.";
+      card.summary.append(this.node("p", "compliance-caption", summary));
+    }
     if (selected.size) {
       const planned = this.node("details", "", "");
       const ruleList = this.node("ul", "compliance-fix-scroll", "");
@@ -1636,8 +1677,10 @@ class HostCompliance {
     return [preview, options];
   }
 
-  previewScapFixes(record, selected = null, status = null) {
-    if (!this.inventory.canWrite()) return;
+  previewScapFixes(record, selected = null, status = null, automatic = false) {
+    if (!record || !this.inventory.canWrite() || this.readiness.blockers.length) return;
+    const evidence = automatic && this.automaticEvidence(record);
+    if (automatic && !evidence) return;
     if (!this.savedAssetMatches(record)) {
       const detail = "The saved host is unavailable. Refresh inventory and review the assessment again.";
       if (status) status.textContent = detail;
@@ -1646,14 +1689,19 @@ class HostCompliance {
     }
     if (selected && status) status.textContent = "";
     const request = record.request;
-    this.launch({
+    const started = this.launch({
       ...request,
       action: "preview",
       assessment_of: null,
       preview_id: null,
       scap_fixes_of: record.status === "previewed" ? request.scap_fixes_of : record.id,
       scap_rule_ids: selected,
+      scap_selection: automatic ? "automatic" : null,
     }, this.profileLabel(record));
+    if (started && evidence) {
+      this.run.autoScap = evidence;
+      this.run.card.status.textContent += " Automatic fixes will continue to Apply and verification after a successful preview.";
+    }
   }
 
   previewSavedRun(record, status = null) {
@@ -1695,7 +1743,7 @@ class HostCompliance {
       ...request, action: "apply", preview_id: record.id,
       remediation: request.remediation ? { ...request.remediation, check: false } : null,
     }, this.profileLabel(record));
-    if (started && request.community_fix_id) {
+    if (started && (request.community_fix_id || record.plan?.scap_fixes?.automatic)) {
       card.apply?.remove();
       this.syncCardPrimary(card.article);
       this.setPreviewStatus(card, record, "Apply requested. Review the remediation result before making further changes.");
@@ -2038,7 +2086,7 @@ class HostCompliance {
   }
 
   hasContinuation() {
-    return Boolean(this.run?.autoRole || this.projects.autoScan || this.fixes.pending?.destination?.startPreview);
+    return Boolean(this.run?.autoRole || this.run?.autoScap || this.projects.autoScan || this.fixes.pending?.destination?.startPreview);
   }
 
   launch(request, label, autoRole = null) {
@@ -2271,7 +2319,7 @@ class HostCompliance {
       else this.finishWorkflowCard(run.card, detail, record);
       this.run = null;
       this.workflowId = null;
-      this.fixes.finishRoleRun(run, type === "user.message.complete" && !payload.stopped);
+      this.fixes.finishRun(run, type === "user.message.complete" && !payload.stopped);
       this.refreshHistory();
     }
   }

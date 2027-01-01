@@ -142,7 +142,12 @@ def _catalog() -> dict[str, CommunityFix]:
             "DevSec",
             platform,
             "Whole role",
-            "Review role variables, supported platforms and collection dependencies before running.",
+            (
+                "On RHEL 9 and 10 family hosts, preview checks for the service command. "
+                "Apply installs initscripts-service if missing so the role can restart auditd."
+                if role == "os_hardening"
+                else "Review role variables, supported platforms and collection dependencies before running."
+            ),
             _DEVSEC,
             "devsec.hardening." + role,
         )
@@ -285,7 +290,7 @@ def verify_community_fix(directory: Path, fix: dict[str, Any]) -> None:
         raise ValueError("The community fix directory must not use symlinks")
     # verify_role_collections checks the separately pinned dependency trees.
     dependencies: set[Path | None] = set()
-    if role.id == "rhel9-stig" and "wrapper_sha256" in fix:
+    if role.id in {"rhel9-stig", "os_hardening"} and "wrapper_sha256" in fix:
         wrapper = directory / "remediation.yml"
         if (
             wrapper.is_symlink()

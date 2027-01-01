@@ -78,15 +78,19 @@ def recommend_profile(output: str, goal: AssessmentGoal) -> dict[str, str]:
         filter(
             None,
             (
-                {"ubuntu": "Ubuntu", "debian": "Debian", "rhel": "RHEL"}.get(
-                    distro, distro
-                ),
+                {
+                    "ubuntu": "Ubuntu",
+                    "debian": "Debian",
+                    "rhel": "RHEL",
+                    "almalinux": "AlmaLinux",
+                    "rocky": "Rocky Linux",
+                }.get(distro, distro),
                 version,
             ),
         )
     )
     major = version.partition(".")[0]
-    # Ubuntu also has Cinc profiles that work without a target-side scanner.
+    # Retain scan-only alternatives on hosts without the target-side scanner.
     use_scap = distro == "rhel" or release_lines[:1] == [_OSCAP_READY]
     profile_id = next(
         (
@@ -106,8 +110,11 @@ def recommend_profile(output: str, goal: AssessmentGoal) -> dict[str, str]:
         raise NoMatchingProfile(
             f"No {_GOALS[goal]} profile in the catalog matches {platform}. Choose a profile manually."
         )
+    reason = f"Verified {platform} over the selected SSH endpoint. This profile matches the {_GOALS[goal]} goal."
+    if profile_id == "devsec-cis-linux":
+        reason += " This CIS profile is scan-only. For a separate whole-role fix, choose General Linux hardening on a supported host."
     return {
         "id": profile_id,
         "platform": platform,
-        "reason": f"Verified {platform} over the selected SSH endpoint. This profile matches the {_GOALS[goal]} goal.",
+        "reason": reason,
     }

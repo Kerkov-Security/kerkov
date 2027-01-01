@@ -84,7 +84,7 @@ class ComplianceFixLibrary {
   automaticButton(card, notice, action) {
     const button = this.host.cardButton(card, "Automatic fixes", action, true);
     button.classList.add("compliance-automatic");
-    button.setAttribute("aria-describedby", notice.firstElementChild.id);
+    button.setAttribute("aria-describedby", notice.id || notice.firstElementChild.id);
     return button;
   }
 
@@ -126,7 +126,10 @@ class ComplianceFixLibrary {
       this.host.finishAssessmentCard("Automatic fixes cancelled. Review the profile before scanning.");
     }
     if (this.pending?.destination?.startPreview) this.pending.cancelled = true;
-    if (this.host.run) this.host.run.autoRole = null;
+    if (this.host.run) {
+      this.host.run.autoRole = null;
+      this.host.run.autoScap = null;
+    }
   }
 
   canContinue(card, record) {
@@ -139,7 +142,35 @@ class ComplianceFixLibrary {
       (record.status === "passed" || (record.status === "attention" && record.before?.counts?.failed === 0));
   }
 
-  finishRoleRun(run, completed) {
+  validAutomaticPreview({ request, record, autoScap }) {
+    const current = record.request;
+    const fixes = record.plan?.scap_fixes;
+    const ids = current.scap_rule_ids;
+    const eligible = fixes?.available?.filter(fix => fix.automatic === true).map(fix => fix.id).sort();
+    return current.action === "preview" && current.resource_id === request.resource_id &&
+      current.scap_preset_id === request.scap_preset_id && this.host.isScapFixSource(record) &&
+      current.scap_fixes_of === request.scap_fixes_of && !current.scap_selection &&
+      Object.entries(request.scan).every(([key, value]) => key === "openscap" || current.scan[key] === value) &&
+      fixes?.automatic === true && fixes.source_sha256 === autoScap && record.before?.report_sha256 === autoScap &&
+      record.plan.remediation?.check === true && !!record.plan.files?.playbook && !!record.plan.files?.inventory &&
+      Array.isArray(ids) && ids.length > 0 && new Set(ids).size === ids.length &&
+      ids.length === eligible?.length && ids.length === fixes.selected?.length &&
+      ids.every((id, i) => id === fixes.selected[i] && id === eligible[i]);
+  }
+
+  finishRun(run, completed) {
+    if (run.autoScap) {
+      const { record, card } = run;
+      if (!completed || this.host.workflowError || record?.status !== "previewed" || record.persistence_error) return;
+      if (!record.request.scap_rule_ids?.length && !record.plan?.scap_fixes?.selected?.length) return;
+      if (!this.validAutomaticPreview(run)) {
+        card.apply?.remove();
+        this.host.syncCardPrimary(card.article);
+        card.status.textContent = "Automatic fixes stopped. The preview did not match the assessment. Scan again before applying.";
+        return;
+      }
+      return this.continueRun(card, record, false);
+    }
     const { request, record, autoRole, card } = run;
     const origin = this.rolePanels.get(request.community_fixes_of);
     if (!autoRole && !origin) return;
@@ -171,13 +202,17 @@ class ComplianceFixLibrary {
       origin.status.textContent = "Preview complete. See the preview card for the result.";
       if (current.community_fix_id !== autoRole?.id) return;
     } else return;
+    this.continueRun(card, record, assessment);
+  }
+
+  continueRun(card, record, assessment) {
     // The server admits a queued turn before the browser can submit the next step.
     if (this.inventory.hasWaitingMessage()) {
       card.status.textContent += " Automatic fixes stopped for your queued message. Review this result to continue manually.";
       return;
     }
     queueMicrotask(() => {
-      if (!this.canContinue(card, record) || this.host.records.get(record.id) !== record) {
+      if (!this.canContinue(card, record) || this.host.records.get(record.id) !== record || this.inventory.hasWaitingMessage()) {
         card.status.textContent += " Automatic continuation stopped. Review the saved result and host before continuing.";
         return;
       }

@@ -176,6 +176,13 @@ def test_whole_role_requires_fresh_assessments_and_verification(
         preview = await _preview(assessment)
         fix = preview.record["plan"]["community_fix"]
         assert fix["role"] == "devsec.hardening.os_hardening"
+        wrapper = Path(preview.remediation["playbook"])
+        imports = json.loads(wrapper.read_text())
+        prep = wrapper.parent / imports[0]["ansible.builtin.import_playbook"]
+        assert prep.name == "devsec_linux_prerequisites.yml"
+        assert "initscripts-service" in prep.read_text()
+        assert imports[1] == {"ansible.builtin.import_playbook": "os_hardening.yml"}
+        assert not preview.record["plan"]["prerequisites"]["only"]
         assert "beyond the failed checks" in preview.plan_message()
         inventory = json.loads(Path(preview.remediation["inventory"]).read_text())
         host = inventory["all"]["hosts"]["selected_asset"]

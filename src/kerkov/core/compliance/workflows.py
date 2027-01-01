@@ -43,6 +43,7 @@ class WorkflowRequest(BaseModel):
     community_fixes_of: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     community_fix_id: str | None = Field(default=None, pattern=r"^[a-z0-9_-]{1,64}$")
     scap_fixes_of: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    scap_selection: Literal["automatic"] | None = None
     scap_rule_ids: (
         list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_.:-]{1,512}$")]] | None
     ) = Field(default=None, min_length=1, max_length=2048)
@@ -61,6 +62,7 @@ class WorkflowRequest(BaseModel):
             "community_fixes_of",
             "community_fix_id",
             "scap_fixes_of",
+            "scap_selection",
             "scap_rule_ids",
         ):
             if data[key] is None:

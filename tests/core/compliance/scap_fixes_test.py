@@ -124,9 +124,72 @@ def test_access_changes_require_manual_review(
     assert {rule_ids[task["name"]] for task in tasks} == set(plan["selected"])
 
 
+def test_automatic_fixes_require_every_task_to_be_eligible(tmp_path):
+    safe = "package_aide_installed"
+    mixed = "journald_storage"
+    rules = [
+        safe,
+        mixed,
+        "sshd_disable_password_authentication",
+        "package_ufw_installed",
+        "new_rule",
+    ]
+    prefix = "xccdf_org.ssgproject.content_rule_"
+    evidence = Mock(spec=ReviewEvidence)
+    evidence.load.return_value = (
+        {
+            "controls": [
+                {"control_id": prefix + rule, "title": rule, "xccdf_result": "fail"}
+                for rule in rules
+            ]
+        },
+        {},
+    )
+    tasks = [
+        {
+            "name": rule,
+            "tags": [rule, "low_disruption", "low_complexity", "no_reboot_needed"],
+            "ansible.builtin.debug": {},
+        }
+        for rule in rules
+    ]
+    tasks.append(
+        {
+            "name": "Reboot",
+            "tags": [mixed, "reboot_required"],
+            "ansible.builtin.debug": {},
+        }
+    )
+    destination = tmp_path / "remediate.yml"
+    params = dict(
+        workspace=tmp_path,
+        evidence=evidence,
+        assessment={
+            "engine": "openscap",
+            "evidence_status": "scanned",
+            "report_sha256": "a" * 64,
+        },
+        pinned_playbook=yaml.safe_dump(
+            [{"name": "Fixture", "hosts": "all", "vars": {}, "tasks": tasks}]
+        ).encode(),
+        destination=destination,
+        ssh_user="audit",
+        uses_sudo=True,
+    )
+    plan = plan_scap_fixes(**params, selected=None, automatic=True)
+    assert plan["selected"] == [prefix + safe]
+    assert plan["manual"][0]["id"] == prefix + "package_ufw_installed"
+    assert yaml.safe_load(destination.read_bytes())[0]["tasks"] == [tasks[0]]
+    with pytest.raises(ValueError, match="either automatic or individual"):
+        plan_scap_fixes(**params, selected=[prefix + mixed], automatic=True)
+    individual = plan_scap_fixes(**params, selected=[prefix + mixed])
+    assert individual["selected"] == [prefix + mixed]
+    assert individual["task_count"] == 2
+
+
 @pytest.mark.parametrize("module", ["ansible.builtin.apt", "ansible.builtin.package"])
-@pytest.mark.parametrize("os_id", ["ubuntu", "rhel"])
-def test_ubuntu_aide_keeps_configuration_tools_without_optional_mta(
+@pytest.mark.parametrize("os_id", ["ubuntu", "debian", "rhel"])
+def test_apt_aide_keeps_configuration_tools_without_optional_mta(
     tmp_path, module, os_id
 ):
     rule = "package_aide_installed"

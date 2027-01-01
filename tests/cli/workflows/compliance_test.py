@@ -113,6 +113,7 @@ def _create_mock_cli(choices=(), texts=None, rows=None, ledger=True):
         require_provider=lambda: True,
         config=SimpleNamespace(execution_enabled=True),
         engagement_store=SimpleNamespace(engagement_id="root"),
+        message_queue=None,
         interactive_approval=MagicMock(),
         output_sink=RecordingSink(),
         run_workflow_turn=AsyncMock(),
@@ -427,6 +428,76 @@ def _save_scap_assessment(workspace, preset=None):
     )
     WorkflowStore(workspace).save(record)
     return record
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [
+        "",
+        "queued",
+        "empty",
+        "blocked",
+        "failed",
+        "persistence",
+        "interrupted",
+        "changed",
+    ],
+)
+def test_fix_command_binds_apply_to_one_successful_automatic_preview(tmp_path, stop):
+    cli = _create_mock_cli()
+    assessment = _save_scap_assessment(tmp_path)
+    if stop == "queued":
+        cli.message_queue = SimpleNamespace(entries=["next"])
+    calls = []
+
+    async def start(cli, definition, request, *, continuing=False):
+        calls.append(request)
+        if request.action == "apply":
+            assert not continuing and request.preview_id == "b" * 32
+            assert request.scap_fixes_of == assessment["id"]
+            assert request.scap_selection is None
+            assert request.scap_rule_ids == ["first"]
+            return {}
+        assert continuing and request.scap_selection == "automatic"
+        assert request.scap_fixes_of == assessment["id"]
+        assert request.scap_rule_ids is None
+        selected = [] if stop == "empty" else ["first"]
+        return {
+            **assessment,
+            "id": "b" * 32,
+            "status": (
+                stop if stop in ("failed", "blocked", "interrupted") else "previewed"
+            ),
+            "persistence_error": "Storage failed" if stop == "persistence" else None,
+            "request": {
+                **request.model_dump(),
+                "scap_selection": None,
+                "scap_rule_ids": selected or None,
+            },
+            "plan": {
+                **assessment["plan"],
+                "remediation": {"check": True} if selected else None,
+                "scap_fixes": {
+                    "automatic": True,
+                    "selected": selected,
+                    "available": [
+                        {"id": "first", "automatic": bool(selected)},
+                        {"id": "other", "automatic": stop == "changed"},
+                    ],
+                },
+            },
+        }
+
+    with patch.object(compliance, "start_run", new=start):
+        if stop == "changed":
+            with pytest.raises(ValueError, match="could not be verified"):
+                _handle(cli, f"fix {assessment['id'][:8]}", tmp_path)
+        else:
+            _handle(cli, f"fix {assessment['id'][:8]}", tmp_path)
+    assert [item.action for item in calls] == (
+        ["preview"] if stop else ["preview", "apply"]
+    )
+    cli.input_manager.choose.assert_not_awaited()
 
 
 def _pick_failed_checks(*keys):

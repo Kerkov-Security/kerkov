@@ -42,6 +42,37 @@ def test_ubuntu_selective_fixes_require_the_matching_release_and_scanner(goal, p
         recommend_profile(output + "24.04", "pci")
 
 
+@pytest.mark.parametrize(
+    "distro,version,goal,expected",
+    [
+        ("debian", "12", "cis", "cis-level1-server-debian12"),
+        ("debian", "13", "cis", "cis-level1-server-debian13"),
+        ("almalinux", "9.9", "cis", "cis-server-l1-almalinux9"),
+        ("almalinux", "9.9", "pci", "pci-dss-almalinux9"),
+    ],
+)
+def test_additional_catalog_profiles_require_exact_platform_and_tools(
+    distro, version, goal, expected
+):
+    ready = "KERKOV_OS_RELEASE=Linux\nKERKOV_OSCAP_READY=1\n"
+    release = f"ID={distro}\nVERSION_ID={version}"
+    assert recommend_profile(ready + release, goal)["id"] == expected + "-ssg-0.1.82"
+    for other in (
+        "ID=rocky\nVERSION_ID=9.9",
+        "ID=almalinux\nVERSION_ID=10.3",
+        "ID=debian\nVERSION_ID=11",
+    ):
+        with pytest.raises(NoMatchingProfile):
+            recommend_profile(ready + other, "pci")
+        fallback = recommend_profile(ready + other, "cis")
+        assert fallback["id"] == "devsec-cis-linux"
+        assert "scan-only" in fallback["reason"]
+    assert (
+        recommend_profile("KERKOV_OS_RELEASE=Linux\n" + release, "cis")["id"]
+        == "devsec-cis-linux"
+    )
+
+
 def test_auto_requires_a_match_and_never_uses_other_framework_as_fallback():
     with pytest.raises(NoMatchingProfile, match="No PCI DSS"):
         recommend_profile("KERKOV_OS_RELEASE=Linux\nID=ubuntu\nVERSION_ID=24.04", "pci")

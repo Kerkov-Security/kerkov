@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 USAGE = (
     "Use /workflow compliance runs, show <run-id>, assess, preview [run-id], "
-    "apply <run-id>, reassess <run-id> or restart [run-id]."
+    "fix <run-id>, apply <run-id>, reassess <run-id> or restart [run-id]."
 )
 MIN_PREFIX = 6
 CUSTOM = "custom"
@@ -145,6 +145,7 @@ def reassess_request(record: Dict[str, Any]) -> WorkflowRequest:
         community_fix_id=None,
         scap_fixes_of=None,
         scap_rule_ids=None,
+        scap_selection=None,
     )
     return validated(data)
 
@@ -266,7 +267,15 @@ async def _choose_profile(
     prepared = {}
     root = getattr(cli.config, "compliance_projects_dir", None)
     if action == "assess":
-        presets = {item["id"]: item for item in scap_catalog()}
+        by_platform = sorted(
+            scap_catalog(),
+            key=lambda item: (
+                item["openscap"]["distribution"],
+                int(item["openscap"]["version"].partition(".")[0]),
+                item["name"],
+            ),
+        )
+        presets = {item["id"]: item for item in by_platform}
         profiles.extend(
             (key, f"{item['name']} — OpenSCAP · SSG {item['release']}")
             for key, item in presets.items()
@@ -438,7 +447,11 @@ def build_context(cli: "KerkovCLI") -> WorkflowContext:
 
 
 async def start_run(
-    cli: "KerkovCLI", definition: WorkflowDefinition, request: WorkflowRequest
+    cli: "KerkovCLI",
+    definition: WorkflowDefinition,
+    request: WorkflowRequest,
+    *,
+    continuing: bool = False,
 ) -> Dict[str, Any]:
     """Prepare, execute and record one gated run, then show its outcome."""
     run = ComplianceRun(build_context(cli), request)
@@ -491,7 +504,10 @@ async def start_run(
     if run.fell_short:
         cli._hold_queued_messages()
     record = run.projection()
-    await _show_run(cli, record)
+    if continuing and record["status"] == "previewed":
+        cli.console.print(run_view(record))
+    else:
+        await _show_run(cli, record)
     return record
 
 
@@ -689,9 +705,17 @@ async def _choose_fixes(cli: "KerkovCLI", available: List[dict]) -> List[str]:
 
 
 async def _preview_saved(
-    cli: "KerkovCLI", definition: WorkflowDefinition, token: str
+    cli: "KerkovCLI",
+    definition: WorkflowDefinition,
+    token: str,
+    *,
+    automatic: bool = False,
 ) -> Optional[WorkflowRequest]:
     record = await asyncio.to_thread(load_run, engagement_workspace(), token)
+    if automatic and (record["status"] != "attention" or not _restartable(record)):
+        raise ValueError(
+            "Automatic fixes require a completed assessment with failed checks. Run /assess first."
+        )
     if _after_prerequisites(record):
         # Reuse the operator's request, never generated inventory or playbook paths.
         data = copy.deepcopy(record["request"])
@@ -701,6 +725,21 @@ async def _preview_saved(
         return validated(data)
     role = await _assessment_role(cli, record)
     if role:
+        if automatic:
+            _role_notice(cli, role)
+            choice = await _choose(
+                cli,
+                "Apply the whole role after preview?",
+                [
+                    ("cancel", "Cancel and review checks"),
+                    (
+                        "fix",
+                        "Automatic fixes · preview, apply the whole role and verify",
+                    ),
+                ],
+            )
+            if choice != "fix":
+                raise SetupCancelled()
         request = record["request"]
         return validated(
             {
@@ -736,6 +775,8 @@ async def _preview_saved(
             else request["scap_fixes_of"]
         ),
     }
+    if automatic:
+        return validated({**settings, "scap_selection": "automatic"})
     if record["status"] == "attention":
         # Ask the shared planner which failures have eligible pinned tasks. This
         # evidence-only preview cannot be applied without a separate selection.
@@ -745,6 +786,58 @@ async def _preview_saved(
     available = record["plan"]["scap_fixes"]["available"]
     selected = await _choose_fixes(cli, available)
     return validated({**settings, "scap_rule_ids": selected})
+
+
+async def _automatic_fixes(
+    cli: "KerkovCLI", definition: WorkflowDefinition, token: str
+) -> None:
+    workspace = engagement_workspace()
+    request = await _preview_saved(cli, definition, token, automatic=True)
+    if request is None:
+        return
+    cli.console.print(
+        "Automatic fixes will preview, apply and verify. Tool approvals still apply."
+    )
+    preview = await start_run(cli, definition, request, continuing=True)
+    if preview["status"] != "previewed" or not _has_snapshot(preview):
+        return
+    queue = cli.message_queue
+    if (
+        cli.input_manager.interrupt_requested.is_set()
+        or get_current_workspace() != workspace
+        or (queue is not None and queue.entries)
+    ):
+        cli.console.print(
+            "Automatic fixes stopped. Review the saved preview to continue manually."
+        )
+        return
+    if request.community_fix_id:
+        if not _reviewed_role(preview):
+            raise ValueError(
+                "The whole-role preview could not be verified. Review the saved result."
+            )
+    else:
+        fixes = preview["plan"].get("scap_fixes") or {}
+        eligible = sorted(
+            fix["id"]
+            for fix in fixes.get("available", [])
+            if fix.get("automatic") is True
+        )
+        if not eligible:
+            cli.console.print("No automatic fixes are available. No changes were made.")
+            if fixes.get("available"):
+                cli.console.print(
+                    _next_command(
+                        "Choose individual fixes",
+                        f"/workflow compliance preview {preview['id']}",
+                    )
+                )
+            return
+        if not fixes.get("automatic") or eligible != fixes.get("selected"):
+            raise ValueError(
+                "Automatic selection could not be verified. Review the saved preview."
+            )
+    await start_run(cli, definition, apply_request(preview))
 
 
 def _next_command(label: str, command: str) -> Text:
@@ -781,7 +874,7 @@ async def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
         label = "After review, apply the selected fixes and verify"
         command = f"/workflow compliance apply {run_id}"
     elif _can_preview_scap(record):
-        label = "Choose failed checks to preview without changing the host"
+        label = "Choose individual fixes to preview without changing the host"
         command = f"/workflow compliance preview {run_id}"
     elif (
         status == "previewed"
@@ -825,6 +918,20 @@ async def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
         command = f"/workflow compliance reassess {run_id}"
     else:
         return
+    if (
+        action == "assess"
+        and status == "attention"
+        and (role or _can_preview_scap(record))
+    ):
+        cli.console.print(
+            _next_command(
+                "Automatic fixes · preview, apply and verify",
+                f"/workflow compliance fix {run_id}",
+            )
+        )
+        cli.console.print(
+            _next_command("Review checks", f"/workflow compliance show {run_id}")
+        )
     cli.console.print(_next_command(label, command))
 
 
@@ -853,7 +960,14 @@ async def handle(
         await _show_run(cli, merge_history([record])[0])
         return
 
-    runs = {"assess": 1, "preview": 1, "restart": 1, "apply": 2, "reassess": 2}
+    runs = {
+        "assess": 1,
+        "preview": 1,
+        "restart": 1,
+        "apply": 2,
+        "reassess": 2,
+        "fix": 2,
+    }
     if runs.get(action) != len(args) and not (
         action in {"preview", "restart"} and len(args) == 2
     ):
@@ -876,6 +990,9 @@ async def handle(
         request = (apply_request if action == "apply" else reassess_request)(record)
     else:
         try:
+            if action == "fix":
+                await _automatic_fixes(cli, definition, args[1])
+                return
             if action == "restart":
                 request = await restart_request(cli, args[1] if len(args) > 1 else None)
             elif action == "preview" and len(args) == 2:
