@@ -1,30 +1,42 @@
-- name: Check the audit restart command used by the pinned DevSec Linux role
+- name: Check the audit restart commands used by the pinned DevSec Linux role
   hosts: all
   gather_facts: true
   become: true
+  vars:
+    # The auditd restart script can report success when auditctl is missing.
+    kerkov_audit_helpers:
+      /usr/sbin/service: initscripts-service
+      /usr/sbin/auditctl: "{{ 'audit-rules' if ansible_facts['distribution_major_version'] == '10' else 'audit' }}"
   tasks:
-    - name: Kerkov | Prepare the service command on Enterprise Linux
+    - name: Kerkov | Prepare the auditd restart commands on Enterprise Linux
       when:
         - ansible_facts['os_family'] == 'RedHat'
         - ansible_facts['distribution'] in ['RedHat', 'AlmaLinux', 'Rocky', 'OracleLinux']
         - ansible_facts['distribution_major_version'] in ['9', '10']
       block:
-        - name: Kerkov | Check for the auditd restart helper
+        - name: Kerkov | Check for the auditd restart helpers
           ansible.builtin.stat:
-            path: /usr/sbin/service
+            path: "{{ item.key }}"
             follow: true
-          register: kerkov_service_command
+          loop: "{{ kerkov_audit_helpers | dict2items }}"
+          register: kerkov_audit_commands
 
-        # The role uses service instead of systemctl for auditd on Red Hat.
         - name: Kerkov | Resolve in preview and install during Apply
           ansible.builtin.dnf:
-            name: initscripts-service
+            name: "{{ kerkov_missing_packages }}"
             state: present
-          when: not kerkov_service_command.stat.exists
+          vars:
+            kerkov_missing_packages: >-
+              {{ kerkov_audit_commands.results | rejectattr('stat.exists')
+                 | map(attribute='item.value') | list }}
+          when: kerkov_missing_packages | length > 0
 
-        - name: Kerkov | Require a working service command before hardening
+        - name: Kerkov | Require executable restart helpers before hardening
           ansible.builtin.command:
-            argv: [test, -x, /usr/sbin/service]
+            argv: [test, -x, "{{ item.item.key }}"]
+          loop: "{{ kerkov_audit_commands.results }}"
+          loop_control:
+            label: "{{ item.item.key }}"
           changed_when: false
           check_mode: false
-          when: not ansible_check_mode or kerkov_service_command.stat.exists
+          when: not ansible_check_mode or item.stat.exists

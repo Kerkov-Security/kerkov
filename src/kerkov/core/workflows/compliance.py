@@ -795,7 +795,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         elif self.request.community_fix_id == "os_hardening":
             prep = directory / "devsec_linux_prerequisites.yml"
             shutil.copyfile(bundled_playbook(prep.stem), prep)
-            name = "service command on RHEL 9 and 10 family hosts"
+            name = "auditd restart helpers on RHEL 9 and 10 family hosts"
         else:
             prep = directory / "rhel9_stig_prerequisites.yml"
             shutil.copyfile(bundled_playbook(prep.stem), prep)

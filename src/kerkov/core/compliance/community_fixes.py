@@ -143,8 +143,9 @@ def _catalog() -> dict[str, CommunityFix]:
             platform,
             "Whole role",
             (
-                "On RHEL 9 and 10 family hosts, preview checks for the service command. "
-                "Apply installs initscripts-service if missing so the role can restart auditd."
+                "On RHEL 9 and 10 family hosts, preview checks for service and auditctl. "
+                "Apply installs missing restart helpers from initscripts-service and "
+                "audit (9) or audit-rules (10) before hardening."
                 if role == "os_hardening"
                 else "Review role variables, supported platforms and collection dependencies before running."
             ),

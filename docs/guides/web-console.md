@@ -815,9 +815,10 @@ but some are inconclusive, the role stays off. Review the latest evidence
 for skipped checks, errors or waivers.
 
 On RHEL, AlmaLinux, Rocky Linux and Oracle Linux 9 or 10, the DevSec Linux
-role needs the `service` command to restart auditd. If the command is missing,
-preview checks package availability and Apply installs `initscripts-service`
-from configured repositories before hardening.
+role needs both `service` and `auditctl` to restart auditd. Preview checks
+package availability. Apply installs missing helpers from `initscripts-service`
+and `audit` (version 9) or `audit-rules` (version 10) using the target's
+configured repositories before hardening.
 
 The active card shows elapsed time, including waits for approval. After
 verification, compare the failed checks before and after the change. Expand
