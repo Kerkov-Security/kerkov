@@ -6,7 +6,11 @@ import pytest
 import yaml
 
 from kerkov.core.compliance.review import ReviewEvidence
-from kerkov.core.compliance.scap_fixes import _review_reason, plan_scap_fixes
+from kerkov.core.compliance.scap_fixes import (
+    _apt_package_task,
+    _review_reason,
+    plan_scap_fixes,
+)
 
 
 @pytest.mark.parametrize(
@@ -313,6 +317,29 @@ def test_service_prerequisite_only_for_selected_restarts(tmp_path, os_id):
 
 
 @pytest.mark.parametrize("module", ["ansible.builtin.apt", "ansible.builtin.package"])
+@pytest.mark.parametrize("state", ["present", "absent"])
+def test_apt_waits_for_unattended_upgrades_without_retrying_the_task(module, state):
+    task = {
+        "name": "Manage apparmor-utils",
+        "when": "linux",
+        "tags": ["package_apparmor-utils"],
+        module: {"name": "apparmor-utils", "state": state},
+    }
+    updated = _apt_package_task(task)
+    assert updated == {**task, module: {**task[module], "lock_timeout": 300}}
+    assert "lock_timeout" not in task[module]
+    for option in ({"lock_timeout": 42}, {"state": "latest"}, {"update_cache": True}):
+        other = {**task, module: {**task[module], **option}}
+        assert _apt_package_task(other) == other
+    if state == "absent":
+        removal = {**task, module: {"name": "aide", "state": state}}
+        assert _apt_package_task(removal) == {
+            **removal,
+            module: {**removal[module], "lock_timeout": 300},
+        }
+
+
+@pytest.mark.parametrize("module", ["ansible.builtin.apt", "ansible.builtin.package"])
 @pytest.mark.parametrize("os_id", ["ubuntu", "debian", "rhel"])
 def test_apt_aide_keeps_configuration_tools_without_optional_mta(
     tmp_path, module, os_id
@@ -364,6 +391,7 @@ def test_apt_aide_keeps_configuration_tools_without_optional_mta(
         "name": ["aide", "aide-common"],
         "state": "present",
         "install_recommends": False,
+        "lock_timeout": 300,
     }
 
 
