@@ -922,9 +922,16 @@ The recommendation depends on the host release, installed tools and benchmark.
 |---|---|---|---|
 | CIS Linux | CIS Level 1 Server | CIS Level 1 Server | CIS Level 1 Server |
 | DISA STIG | RHEL 9 STIG with the Ansible-Lockdown role | DISA STIG | DISA STIG |
-| PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS v4.0.1 | No matching profile |
+| PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS mapped (partial) |
 
-Debian 12 and 13 also support CIS Level 1 Server. AlmaLinux and Rocky Linux
+Debian 12 and 13 support CIS Level 1 Server and partial mappings for STIG and
+PCI DSS. A **mapped (partial)** profile covers only checks that the selected
+benchmark and the distribution share. The recommendation shows the reference
+profile and rule count. Use **Automatic fixes** or **Choose individual fixes**
+as usual. See [mapped profile coverage](../reference/tools/compliance.md#mapped-profile-coverage)
+before using these results as evidence.
+
+AlmaLinux and Rocky Linux
 9 and 10 support **CIS Level 1 Server**, **STIG-aligned** and **PCI DSS v4.0.1**
 with automatic fixes. STIG-aligned profiles use RHEL content adapted by the
 distribution. **General Linux hardening** remains a separate DevSec role.

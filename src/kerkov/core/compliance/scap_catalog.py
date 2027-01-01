@@ -16,6 +16,7 @@ import aiofiles
 import httpx
 
 from kerkov.core.compliance.reports import MAX_REPORT_BYTES
+from kerkov.core.compliance.scap_mappings import ControlMapping, mapped_datastream
 from kerkov.core.compliance.scap_packages import (
     MAX_PACKAGE_BYTES,
     SCAP_PACKAGES,
@@ -46,6 +47,12 @@ _CIS = ScapBenchmark("cis_server_l1", "cis", "CIS", "CIS Level 1 Server")
 _DEB_CIS = ScapBenchmark("cis_level1_server", "cis", "CIS", "CIS Level 1 Server")
 _STIG = ScapBenchmark("stig", "stig", "DISA STIG", "DISA STIG")
 _DERIVED_STIG = ScapBenchmark("stig", "stig", "STIG-aligned", "STIG-aligned")
+_MAPPED_STIG = ScapBenchmark(
+    "stig_mapped", "stig", "STIG mapped (partial)", "STIG mapped (partial)"
+)
+_MAPPED_PCI = ScapBenchmark(
+    "pci_dss_mapped", "pci", "PCI DSS", "PCI DSS mapped (partial)"
+)
 
 _Distribution = Literal["rhel", "ubuntu", "debian", "almalinux", "rocky"]
 _DISTRIBUTIONS: dict[_Distribution, str] = {
@@ -64,6 +71,7 @@ class ScapPreset:
     benchmark: ScapBenchmark = _PCI
     os_id: _Distribution = "rhel"
     package: ScapPackage | None = None
+    mapping: ControlMapping | None = None
 
     @property
     def release(self) -> str:
@@ -106,19 +114,35 @@ class ScapPreset:
         return f"{self.benchmark.title} · {self.platform}"
 
     @property
+    def description(self) -> str:
+        if self.mapping:
+            return f"Partial coverage with {self.mapping.count} checks for {self.platform}. Automatic fixes cover eligible failures."
+        if self.package:
+            return f"Uses the benchmark adapted for {self.platform}. Review OS-specific differences."
+        return f"Assess host settings mapped to {self.benchmark.title}."
+
+    @property
     def filename(self) -> str:
+        if self.mapping:
+            return f"ssg-{self.product}-{self.benchmark.profile}-ds.xml"
         return f"ssg-{self.product}-ds.xml"
 
     @property
     def profile_id(self) -> str:
+        if self.mapping:
+            return self.mapping.profile_id
         return f"xccdf_org.ssgproject.content_profile_{self.benchmark.profile}"
 
     @property
     def playbook(self) -> str:
+        if self.mapping:
+            return f"{self.product}-playbook-cis_level2_server.yml"
         return f"{self.product}-playbook-{self.benchmark.profile}.yml"
 
     @property
     def playbook_sha256(self) -> str:
+        if self.mapping:
+            return self.mapping.playbook_sha256
         if self.package:
             return self.package.playbooks[self.benchmark.profile]
         return _FIX_FILES[self.os_id, self.major][self.benchmark]
@@ -141,11 +165,14 @@ class ScapPreset:
                 "filename": self.filename,
             }
         return {
-            "publisher": "ComplianceAsCode",
+            "publisher": (
+                "Kerkov via ComplianceAsCode" if self.mapping else "ComplianceAsCode"
+            ),
             "url": _RELEASE_URL,
             "release": _RELEASE,
             "archive_sha256": _ARCHIVE_SHA256,
             "filename": self.filename,
+            **({"coverage": self.mapping.description} if self.mapping else {}),
         }
 
 
@@ -210,6 +237,87 @@ for _package in SCAP_PACKAGES:
             _PRESETS[_preset.id] = _preset
 
 
+_MAPPING_PLAYBOOKS: dict[tuple[_Distribution, int], str] = {
+    ("debian", 12): "b9fadc10047d65357d9b658373f9032bf0ee9460e0f77a5df9ac8c77ba7e4fa0",
+    ("debian", 13): "719a3888b13d00e99def5a905f0c988b0e5b00740c2f899f0ee285aa02fe514f",
+    ("ubuntu", 24): "ed7ff029fcb6463113a336f08182a8571bcba0e9295f53bc81728086614ca6af",
+}
+
+
+def _mapped_preset(
+    distro: _Distribution,
+    major: int,
+    benchmark: ScapBenchmark,
+    count: int,
+    digest: str,
+    rules_sha256: str,
+) -> ScapPreset:
+    base = ScapPreset(major, digest, benchmark, distro)
+    if benchmark == _MAPPED_PCI:
+        reference, ref_hash = "rhel10", _DATASTREAMS["rhel", 10]
+    elif major == 12:
+        reference = "ubuntu2204"
+        ref_hash = "18a09c7dc5d05d8c10ca89f0514014da322d4f0430ca6f66b69e71b02fddb12a"
+    else:
+        reference, ref_hash = "ubuntu2404", _DATASTREAMS["ubuntu", 24]
+    mapping = ControlMapping(
+        base.product,
+        _DATASTREAMS[distro, major],
+        reference,
+        ref_hash,
+        "pci-dss" if benchmark == _MAPPED_PCI else "stig",
+        count,
+        _MAPPING_PLAYBOOKS[distro, major],
+        rules_sha256,
+    )
+    return ScapPreset(major, digest, benchmark, distro, mapping=mapping)
+
+
+for _preset in (
+    _mapped_preset(
+        "debian",
+        12,
+        _MAPPED_STIG,
+        84,
+        "790759320576f04b760d6eafd29a66425286b6117912e0588e84639a3f7ef8f8",
+        "d5fa94b4ad8604a3e637c606898321427c476c48b6e346304ebfdf87c0a55a1f",
+    ),
+    _mapped_preset(
+        "debian",
+        13,
+        _MAPPED_STIG,
+        86,
+        "df78602578de301c43919b10f2858fda93e6d09954a8d55ee44e50ea045ebf15",
+        "bfbd6bfab45b1bec70baaa92857f90f60a4cad2398c2e6f50cf6513384afa5d4",
+    ),
+    _mapped_preset(
+        "debian",
+        12,
+        _MAPPED_PCI,
+        160,
+        "bd88c3e4b676483738294bb6ab632cc7a1ae279a2f10c7ac4ff24fce0eb35fb9",
+        "a0b02751b2667a2673c21b74b3885ca22e161b091fe212f9329e4cc3f8c87deb",
+    ),
+    _mapped_preset(
+        "debian",
+        13,
+        _MAPPED_PCI,
+        160,
+        "6f0a0d3faba132f88fbddb24368e2463ef2f4b28c0e906f5c771f2cec5fb29b4",
+        "af1c1d88e6bdba3ab89f84e4814752fe5c9d3681554e27526a0c10929c9785a9",
+    ),
+    _mapped_preset(
+        "ubuntu",
+        24,
+        _MAPPED_PCI,
+        156,
+        "22b054f974f300fb97f40e25d912df5b722c4be179bf4b1582840a108107a674",
+        "2407f7e6e7d1238cd06c53438a180cf2105c7a951214ef327e461b112c8cffa7",
+    ),
+):
+    _PRESETS[_preset.id] = _preset
+
+
 def scap_preset(preset_id: str | None) -> ScapPreset | None:
     return _PRESETS.get(preset_id) if preset_id else None
 
@@ -229,11 +337,7 @@ def scap_catalog() -> list[dict[str, Any]]:
                 if preset.os_id != "rhel"
                 else f"Red Hat Enterprise Linux {preset.major}"
             ),
-            "description": (
-                f"Uses the benchmark adapted for {preset.platform}. Review OS-specific differences."
-                if preset.package
-                else f"Assess host settings mapped to {preset.benchmark.title}."
-            ),
+            "description": preset.description,
             "openscap": preset.settings(),
         }
         for preset in _PRESETS.values()
@@ -270,7 +374,17 @@ async def _download_archive(path: Path, package: ScapPackage | None = None) -> N
 def _release_files(package: ScapPackage | None = None) -> dict[str, tuple[str, str]]:
     presets = [p for p in _PRESETS.values() if p.package == package]
     return {
-        **{preset.filename: (preset.filename, preset.sha256) for preset in presets},
+        **{
+            preset.filename: (preset.filename, preset.sha256)
+            for preset in presets
+            if not preset.mapping
+        },
+        **{
+            name: (name, digest)
+            for preset in presets
+            if preset.mapping
+            for name, digest in preset.mapping.sources.items()
+        },
         **{
             preset.playbook: (f"ansible/{preset.playbook}", preset.playbook_sha256)
             for preset in presets
@@ -319,7 +433,7 @@ def _scap_cache(root: Path, package: ScapPackage | None = None) -> Path:
 
 async def prepare_scap_preset(root: Path, preset: ScapPreset) -> Path:
     return await _prepare_release_file(
-        root, preset.filename, preset.sha256, preset.package
+        root, preset.filename, preset.sha256, preset.package, preset.mapping
     )
 
 
@@ -350,8 +464,31 @@ def cached_scap_playbook(
     return path if path.is_file() and not path.is_symlink() else None
 
 
+def _has_sources(root: Path, mapping: ControlMapping) -> bool:
+    return all(
+        _cached_match(root / name, digest) for name, digest in mapping.sources.items()
+    )
+
+
+def _stage_mapping(
+    root: Path, mapping: ControlMapping, destination: Path, digest: str
+) -> None:
+    inputs = []
+    for name in mapping.sources:
+        with (root / name).open("rb") as handle:
+            inputs.append(handle.read(MAX_REPORT_BYTES + 1))
+    body = mapped_datastream(mapping, *inputs)
+    if len(body) > MAX_REPORT_BYTES or hashlib.sha256(body).hexdigest() != digest:
+        raise ValueError("Mapped SCAP content does not match the reviewed SHA-256")
+    destination.write_bytes(body)
+
+
 async def _prepare_release_file(
-    root: Path, filename: str, sha256: str, package: ScapPackage | None
+    root: Path,
+    filename: str,
+    sha256: str,
+    package: ScapPackage | None,
+    mapping: ControlMapping | None = None,
 ) -> Path:
     directory = _scap_cache(root, package)
     prepare_private_parent(directory, managed_parent=directory)
@@ -376,15 +513,28 @@ async def _prepare_release_file(
             return destination
         with tempfile.TemporaryDirectory(prefix=".stage-", dir=directory) as name:
             stage = Path(name)
-            archive = stage / ("release.rpm" if package else "release.zip")
-            await _download_archive(archive, package)
-            files = _release_files(package)
-            operation = (
-                asyncio.to_thread(extract_scap_package, package, archive, stage, files)
-                if package
-                else asyncio.to_thread(_extract_release, archive, stage, files)
+            cached = mapping is not None and await asyncio.to_thread(
+                _has_sources, directory, mapping
             )
-            extract = asyncio.create_task(operation)
+            archive = stage / ("release.rpm" if package else "release.zip")
+            if not cached:
+                await _download_archive(archive, package)
+            files = {} if cached else _release_files(package)
+
+            def prepare() -> None:
+                if package:
+                    extract_scap_package(package, archive, stage, files)
+                elif not cached:
+                    _extract_release(archive, stage, files)
+                if mapping:
+                    _stage_mapping(
+                        directory if cached else stage,
+                        mapping,
+                        stage / filename,
+                        sha256,
+                    )
+
+            extract = asyncio.create_task(asyncio.to_thread(prepare))
             try:
                 await asyncio.shield(extract)
             except asyncio.CancelledError:
@@ -392,4 +542,6 @@ async def _prepare_release_file(
                 raise
             for name in files:
                 (stage / name).replace(directory / name)
+            if mapping:
+                (stage / filename).replace(destination)
     return destination

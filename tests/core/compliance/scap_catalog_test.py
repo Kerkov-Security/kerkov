@@ -145,7 +145,9 @@ def test_cache_open_denied_is_not_retried_as_lock_contention(tmp_path, monkeypat
 
 def test_each_catalog_preset_binds_an_exact_datastream_and_playbook():
     files = scap_catalog._release_files()
-    assert len(files) == 19
+    # Eight datastreams, including the comparison-only Ubuntu 22.04 file,
+    # and 15 playbooks. The five mapped profiles are built locally.
+    assert len(files) == 23
     for os_id, distribution, major, profile in [
         ("debian", "Debian", 12, "cis_level1_server"),
         ("debian", "Debian", 13, "cis_level1_server"),

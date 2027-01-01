@@ -448,7 +448,7 @@ async def _choose_profile(
             Text(
                 f"{preset['platform']} · {preset['filename']} · {preset['url']}\n"
                 f"{preset['openscap']['profile_id']}\n"
-                f"{preset['description']}\n"
+                f"{preset.get('coverage', preset['description'])}\n"
                 "Requires Ansible on the controller and Python and OpenSCAP on "
                 "the host. Fix previews require root or noninteractive sudo."
             )

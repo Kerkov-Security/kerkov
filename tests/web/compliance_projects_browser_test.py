@@ -65,10 +65,9 @@ def test_benchmark_picker_starts_visible_and_filters_only_matching_profiles(
         ).all_text_contents()
         assert names and all(label in name for name in names)
         assert any(name.endswith("RHEL 10") for name in names)
+        assert any("Ubuntu 24.04" in name for name in names)
         if key == "pci":
-            assert all("Ubuntu" not in name for name in names)
-        else:
-            assert any("Ubuntu 24.04" in name for name in names)
+            assert "PCI DSS mapped (partial) · Ubuntu 24.04 LTS" in names
         assert not sent(page, "compliance.run")
     page.get_by_label("Sort profiles").select_option("os")
     page.get_by_label("Search profiles").fill("rhel 10")
@@ -112,7 +111,11 @@ def test_sort_profiles_by_os_keeps_filters_and_numeric_release_order(
     page.get_by_label("Search profiles", exact=True).fill("Debian")
     assert names.all_text_contents() == [
         "CIS Level 1 Server · Debian 12",
+        "PCI DSS mapped (partial) · Debian 12",
+        "STIG mapped (partial) · Debian 12",
         "CIS Level 1 Server · Debian 13",
+        "PCI DSS mapped (partial) · Debian 13",
+        "STIG mapped (partial) · Debian 13",
     ]
     profiles.last.click()
     page.get_by_label("Sort profiles", exact=True).select_option("name")
@@ -459,7 +462,10 @@ def test_search_finds_the_platform_and_prepares_the_selected_benchmark(
     page.get_by_role("searchbox", name="Search profiles").fill(query)
     match = page.locator("#compliance-projects button:visible")
     if title == "Ubuntu 24.04 STIG":
-        expect(match).to_have_count(3)
+        expect(match).to_have_count(4)
+        expect(
+            match.filter(has_text="PCI DSS mapped (partial) · Ubuntu 24.04 LTS")
+        ).to_be_visible()
         expect(
             match.filter(has_text="CIS Level 1 Server · Ubuntu 24.04 LTS")
         ).to_be_visible()
@@ -918,7 +924,7 @@ def test_unmatched_recommendation_highlights_goal_and_clears_stale_status(
     goal.select_option("pci")
     page.get_by_role("button", name="Find matching profile").click()
     request = last_request(page, "compliance.run")
-    detail = "No PCI DSS v4.0.1 profile in the catalog matches Ubuntu 24.04."
+    detail = "No PCI DSS v4.0.1 profile in the catalog matches Ubuntu 22.04."
     emit_socket(
         page,
         "compliance.event",
@@ -1109,6 +1115,11 @@ def test_fix_library_filters_each_rhel10_benchmark(dashboard: Page):
         ("pci", "rocky", 9, "pci-dss"),
         ("stig", "rocky", 10, "stig"),
         ("pci", "rocky", 10, "pci-dss"),
+        ("stig", "debian", 12, "stig_mapped"),
+        ("stig", "debian", 13, "stig_mapped"),
+        ("pci", "debian", 12, "pci_dss_mapped"),
+        ("pci", "debian", 13, "pci_dss_mapped"),
+        ("pci", "ubuntu", 24, "pci_dss_mapped"),
     ],
 )
 def test_scap_individual_fixes_require_selection_to_apply(
@@ -1120,14 +1131,22 @@ def test_scap_individual_fixes_require_selection_to_apply(
     assessment = saved_preview(page)
     preset_id = _recommend_linux(page, goal, major, distro=distro)
     preset = scap_preset(preset_id)
-    assert preset.profile_id == f"xccdf_org.ssgproject.content_profile_{profile}"
+    publisher = "kerkov" if profile.endswith("_mapped") else "ssgproject.content"
+    assert preset.profile_id == f"xccdf_org.{publisher}_profile_{profile}"
     assert preset.major == major
     assert preset.os_id == distro
     card = page.get_by_role("article", name="Compliance assessment").last
     expect(card).to_contain_text(preset.name)
+    if preset.mapping:
+        expect(card).to_contain_text("Partial coverage.")
+        expect(card).to_contain_text(str(preset.mapping.count))
     action = card.locator("button.inventory-primary:visible")
     expect(action).to_have_text("Scan with recommended profile")
     action.click()
+    if preset.mapping:
+        expect(page.locator("#compliance-project-detail")).to_contain_text(
+            preset.mapping.description
+        )
     scan = last_request(page, "compliance.run")
     request = scan["workflow_request"]
     assert request["action"] == "assess"

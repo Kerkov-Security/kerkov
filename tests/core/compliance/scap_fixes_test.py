@@ -316,6 +316,47 @@ def test_service_prerequisite_only_for_selected_restarts(tmp_path, os_id):
     ]
 
 
+@pytest.mark.parametrize("os_id", ["ubuntu", "debian"])
+def test_audit_install_restricts_only_a_new_regular_file(tmp_path, os_id):
+    rules = [
+        "package_audit_installed",
+        "package_audispd-plugins_installed",
+        "journald_storage",
+    ]
+    params, tasks = _audit_tasks(tmp_path, os_id, 12, rules)
+    dest = params["destination"]
+    prefix = "xccdf_org.ssgproject.content_rule_"
+    plan_scap_fixes(**params, selected=[prefix + rules[-1]])
+    assert yaml.safe_load(dest.read_bytes())[0]["tasks"] == tasks[-1:]
+    plan = plan_scap_fixes(**params, selected=None, automatic=True)
+    prior, *ordered, after, restrict = yaml.safe_load(dest.read_bytes())[0]["tasks"]
+    assert ordered == tasks
+    for task in [prior, after]:
+        assert task["ansible.builtin.stat"]["path"] == "/etc/audit/rules.d/audit.rules"
+    assert restrict["ansible.builtin.file"] == {
+        "path": "/etc/audit/rules.d/audit.rules",
+        "state": "file",
+        "follow": False,
+        "mode": "go-rwx",
+    }
+    assert restrict["when"] == [
+        f"{after['register']}.stat.isreg | default(false)",
+        f"not {prior['register']}.stat.exists",
+    ]
+    assert plan["task_count"] == 6
+    by_id = {rule["id"]: rule["tasks"] for rule in plan["available"]}
+    for rule in rules[:2]:
+        assert by_id[prefix + rule] == [
+            prior["name"],
+            rule,
+            after["name"],
+            restrict["name"],
+        ]
+        plan_scap_fixes(**params, selected=[prefix + rule])
+        selected = yaml.safe_load(dest.read_bytes())[0]["tasks"]
+        assert [t["name"] for t in selected] == by_id[prefix + rule]
+
+
 @pytest.mark.parametrize("module", ["ansible.builtin.apt", "ansible.builtin.package"])
 @pytest.mark.parametrize("state", ["present", "absent"])
 def test_apt_waits_for_unattended_upgrades_without_retrying_the_task(module, state):

@@ -380,6 +380,7 @@ class ComplianceProjects {
         preset.url,
         preset.filename,
         preset.openscap.profile_id,
+        ...(preset.coverage ? [preset.coverage] : []),
         "Datastream SHA-256 " + preset.openscap.sha256,
       ].join("\n"));
     }

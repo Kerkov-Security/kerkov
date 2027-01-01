@@ -129,7 +129,9 @@ def recommend_profile(output: str, goal: AssessmentGoal) -> dict[str, str]:
             f"No {_GOALS[goal]} profile in the catalog matches {platform}. Choose a profile manually."
         )
     reason = f"Verified {platform} over the selected SSH endpoint. "
-    if matching and use_scap and matching.package:
+    if matching and use_scap and matching.mapping:
+        reason += matching.mapping.description
+    elif matching and use_scap and matching.package:
         reason += f"{matching.package.publisher} adapted this profile from RHEL {matching.major}."
     else:
         reason += f"This profile matches the {_GOALS[goal]} goal."

@@ -65,40 +65,61 @@ _AUDIT_SERVICE_TASK = {
     "name": "Ensure initscripts-service is installed for the auditd restart",
     "ansible.builtin.package": {"name": "initscripts-service", "state": "present"},
 }
+_APT_AUDIT_PACKAGES = {
+    "package_audit_installed",
+    "package_audit-audispd-plugins_installed",
+    "package_audispd-plugins_installed",
+}
 
 
-def _audit_loader_tasks() -> list[dict[str, Any]]:
-    # EL 10 ships the rules loader separately. Its default file is 0640, which
-    # breaks the STIG permission check. Only tighten a newly installed file.
-    return [
-        {
-            "name": "Check for an existing audit.rules file",
-            "ansible.builtin.stat": {
-                "path": _DEFAULT_RULES_FILE,
-                "get_checksum": False,
-                "get_mime": False,
-            },
-            "register": "kerkov_prior_rules",
+def _audit_file_check(name: str, register: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "ansible.builtin.stat": {
+            "path": _DEFAULT_RULES_FILE,
+            "get_checksum": False,
+            "get_mime": False,
         },
-        {
+        "register": register,
+    }
+
+
+def _audit_package_tasks(
+    install_loader: bool,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    # Both EL 10's separate loader and Debian's auditd can create a 0640
+    # default file. Only tighten a file created during this package install.
+    check = _audit_file_check(
+        "Check for an existing audit.rules file", "kerkov_prior_rules"
+    )
+    restrict = {
+        "name": "Remove group and other access from the new audit.rules file",
+        "ansible.builtin.file": {
+            "path": _DEFAULT_RULES_FILE,
+            "state": "file",
+            "follow": False,
+            "mode": "go-rwx",
+        },
+        "when": [
+            (
+                "kerkov_rules_install is changed"
+                if install_loader
+                else "kerkov_new_rules.stat.isreg | default(false)"
+            ),
+            "not kerkov_prior_rules.stat.exists",
+        ],
+    }
+    if install_loader:
+        install = {
             "name": "Ensure audit-rules is installed to load the selected audit watches",
             "ansible.builtin.package": {"name": "audit-rules", "state": "present"},
             "register": "kerkov_rules_install",
-        },
-        {
-            "name": "Remove group and other access from the new audit.rules file",
-            "ansible.builtin.file": {
-                "path": _DEFAULT_RULES_FILE,
-                "state": "file",
-                "follow": False,
-                "mode": "go-rwx",
-            },
-            "when": [
-                "kerkov_rules_install is changed",
-                "not kerkov_prior_rules.stat.exists",
-            ],
-        },
-    ]
+        }
+        return [check, install, restrict], []
+    after = _audit_file_check(
+        "Check whether auditd created audit.rules", "kerkov_new_rules"
+    )
+    return [check], [after, restrict]
 
 
 def _controls(
@@ -353,12 +374,9 @@ def plan_scap_fixes(
 
     available = []
     manual = []
-    loader = (
-        _audit_loader_tasks()
-        if os_id in {"almalinux", "rocky"} and os_major == 10
-        else []
-    )
-    audit_watches: set[str] = set()
+    install_loader = os_id in {"almalinux", "rocky"} and os_major == 10
+    before_audit, after_audit = _audit_package_tasks(install_loader)
+    audit_packages: set[str] = set()
     restart_audit: set[str] = set()
     for rule_id, title in sorted(failed.items()):
         reason = _access_risk(
@@ -385,9 +403,13 @@ def plan_scap_fixes(
             ):
                 restart_audit.add(rule_id)
                 task_names.insert(0, _AUDIT_SERVICE_TASK["name"])
-            if loader and rule_id.removeprefix(_RULE_PREFIX).startswith(_AUDIT_WATCHES):
-                audit_watches.add(rule_id)
-                task_names[:0] = [task["name"] for task in loader]
+            suffix = rule_id.removeprefix(_RULE_PREFIX)
+            if (install_loader and suffix.startswith(_AUDIT_WATCHES)) or (
+                os_id in {"debian", "ubuntu"} and suffix in _APT_AUDIT_PACKAGES
+            ):
+                audit_packages.add(rule_id)
+                task_names[:0] = [task["name"] for task in before_audit]
+                task_names.extend(task["name"] for task in after_audit)
             available.append(
                 {
                     "id": rule_id,
@@ -408,7 +430,7 @@ def plan_scap_fixes(
         len(selection) != len(selected) or not selection <= allowed
     ):
         raise ValueError("Choose distinct OpenSCAP checks with available fixes")
-    tasks = loader if selection & audit_watches else []
+    tasks = before_audit if selection & audit_packages else []
     if selection & restart_audit:
         tasks.append(_AUDIT_SERVICE_TASK)
     if selection:
@@ -416,6 +438,8 @@ def plan_scap_fixes(
             [*shared_facts, *(item for rule in selection for item in groups[rule])]
         )
         tasks.extend(task for _, task in ordered)
+        if selection & audit_packages:
+            tasks.extend(after_audit)
         destination.write_text(
             yaml.safe_dump(
                 [
