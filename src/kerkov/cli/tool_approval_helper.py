@@ -93,8 +93,8 @@ class ToolApprovalCliHelper:
         # Deny rules apply in all non-YOLO modes
         if rule_result == "deny":
             logger.info(
-                f"Tool '{tool.name}' denied by rule: "
-                f"{render_call_string(tool.name, parameters)}"
+                f"Tool '{tool.name}' denied by rule; "
+                f"params: {tool.loggable_params(parameters)}"
             )
             self._show_rule_denial(requester)
             return ToolApprovalResult(approved=False, denied_by_rule=True)
@@ -111,8 +111,8 @@ class ToolApprovalCliHelper:
         # Allow rule matches
         if rule_result == "allow":
             logger.info(
-                f"Tool '{tool.name}' auto-approved by rule: "
-                f"{render_call_string(tool.name, parameters)}"
+                f"Tool '{tool.name}' auto-approved by rule; "
+                f"params: {tool.loggable_params(parameters)}"
             )
             return ToolApprovalResult(approved=True)
 
@@ -259,8 +259,8 @@ class ToolApprovalCliHelper:
         # in-memory for this session only.
         self._save_allow_rule(keys[choice])
         logger.info(
-            f"Tool '{tool.name}' approved and saved as allow rule "
-            f"({keys[choice].rule_string}) for call: {call_string}"
+            f"Tool '{tool.name}' approved, and saved an allow rule for "
+            f"{keys[choice].label}; params: {tool.loggable_params(parameters)}"
         )
         _print_verdict(
             "✓ approved",

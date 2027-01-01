@@ -44,23 +44,23 @@ class PtyAdapterStdinTest(unittest.TestCase):
         pty = _create_mock_pty()
         stdin = PtyAdapterStdin(pty)
 
-        stdin.write("hello world")
+        assert stdin.write("hello world") is True
 
         pty.write.assert_called_once_with(b"hello world")
 
-    def test_write_suppresses_os_error(self):
+    def test_write_reports_an_os_error(self):
         pty = _create_mock_pty()
         pty.write.side_effect = OSError("fd closed")
         stdin = PtyAdapterStdin(pty)
 
-        stdin.write("hello")  # should not raise
+        assert stdin.write("hello") is False
 
-    def test_write_suppresses_eof_error(self):
+    def test_write_reports_an_eof_error(self):
         pty = _create_mock_pty()
         pty.write.side_effect = EOFError("eof")
         stdin = PtyAdapterStdin(pty)
 
-        stdin.write("hello")  # should not raise
+        assert stdin.write("hello") is False
 
     def test_close_sends_ctrl_d(self):
         pty = _create_mock_pty()
@@ -86,7 +86,7 @@ class PtyAdapterStdinTest(unittest.TestCase):
 
         stdin.close()
         pty.write.reset_mock()
-        stdin.write("foo")
+        assert stdin.write("foo") is False
 
         pty.write.assert_not_called()
 

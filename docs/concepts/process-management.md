@@ -169,11 +169,14 @@ Abstract interface for writing to a process's stdin:
 
 ```python
 class AdapterStdin(ABC):
-    def write(self, data: str) -> None: ...
+    def write(self, data: str) -> bool: ...
+    async def send(self, *parts: str, clears_line: bool = False) -> bool: ...
     def close(self) -> None: ...
 ```
 
-Both adapters implement this — `ChildAdapterStdin` wraps an `asyncio.StreamWriter`, while `PtyAdapterStdin` wraps `PtyProcess.write()`.
+Both adapters implement this — `ChildAdapterStdin` wraps an `asyncio.StreamWriter`, while `PtyAdapterStdin` wraps `PtyProcess.write()`. `write` and `send` return `False` when the input was not accepted.
+
+The process tool uses `send`, which keeps its parts together and in order. Writing to a terminal blocks while its program is not reading, so the PTY version in `pty_stdin.py` types from a daemon thread, one call at a time. Cancelling a `send` cannot stop a write in progress, but no later part is typed. Text it left at the prompt sets `holds_unsent_text`, and further text, even if already queued, is refused until `send_keys` or `submit` sends with `clears_line`. After a failed write the PTY input stays closed, because part of the text may already have arrived.
 
 #### `ProcessAdapter` (ABC)
 
@@ -1319,12 +1322,12 @@ ProcessTool.run(action="paste", session_id="a1b2c3d4", text="print('hello')")
     │     → "\x1b[200~print('hello')\x1b[201~"   (bracketed)
     │     → "print('hello')"                     (not bracketed)
     │
-    └─▶ session.stdin.write(payload)
+    └─▶ await session.stdin.send(payload)
           PtyProcess.write(payload.encode("utf-8"))
 
 ProcessTool.run(action="submit", session_id="a1b2c3d4")
     │
-    └─▶ session.stdin.write("\r")
+    └─▶ await session.stdin.send("\r")
           PtyProcess.write(b"\r")
 ```
 

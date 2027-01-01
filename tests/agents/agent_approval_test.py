@@ -159,16 +159,18 @@ class AgentDenyRulesTest(unittest.TestCase):
         self.assertFalse(result.approved)
         self.assertEqual(gate.asked, [])
 
-    def test_denying_paste_stops_an_agent_from_using_run(self):
-        strategy = SupervisedAgentApproval(
-            _create_mock_session(),
-            deny_rules=_create_mock_deny_rules(
-                {"deny": "process({'action': 'paste'})"}
-            ),
-        )
+    def test_denying_what_run_does_stops_an_agent_from_using_it(self):
         call = {"action": "run", "session_id": "s1", "text": "id"}
-
-        self.assertFalse(_run(strategy.approve(ProcessTool(), call)).approved)
+        for denied in (
+            "process({'action': 'paste'})",
+            "process({'action': 'poll', 'session_id': 's1'})",
+        ):
+            with self.subTest(denied=denied):
+                strategy = SupervisedAgentApproval(
+                    _create_mock_session(),
+                    deny_rules=_create_mock_deny_rules({"deny": denied}),
+                )
+                self.assertFalse(_run(strategy.approve(ProcessTool(), call)).approved)
 
     def test_an_unmatched_call_still_auto_approves(self):
         """No prompt: a detached agent has nobody to ask about unmatched calls."""

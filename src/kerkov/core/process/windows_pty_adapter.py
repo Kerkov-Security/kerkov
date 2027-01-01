@@ -19,15 +19,15 @@ import threading
 import time
 from typing import Callable, Optional
 
-from winpty import PTY, PtyProcess  # type: ignore
+from winpty import PTY, PtyProcess, WinptyError  # type: ignore
 
 from kerkov.core.process.adapter_interface import (
-    AdapterStdin,
     KillMode,
     ProcessAdapter,
     WaitResult,
 )
 from kerkov.core.process.kill_tree import kill_process_tree
+from kerkov.core.process.pty_stdin import PtyStdin
 from kerkov.core.process.shell_wrap import windows_pty_spec
 
 FORCE_KILL_WAIT_FALLBACK_S = 4.0
@@ -46,32 +46,22 @@ def _format_env(env: dict[str, str]) -> str:
     return "\0".join(f"{k}={v}" for k, v in env.items()) + "\0"
 
 
-class WindowsPtyAdapterStdin(AdapterStdin):
-    """Wraps winpty.PtyProcess.write() to implement AdapterStdin protocol."""
-
-    @property
-    def bracketed_paste_enabled(self) -> bool:
-        return self._bracketed_paste_enabled
+class WindowsPtyAdapterStdin(PtyStdin):
+    """Types into a winpty terminal, which takes text."""
 
     def __init__(self, pty_proc: PtyProcess):
+        super().__init__()
         self._pty = pty_proc
-        self._closed = False
-        self._bracketed_paste_enabled = False
 
-    def write(self, data: str) -> None:
-        if self._closed:
-            return
+    def _write_terminal(self, data: str) -> bool:
         try:
+            # The count it returns is 0 even when everything was written.
             self._pty.write(data)
-        except (OSError, EOFError):
-            # The PTY may already be closing/closed (process exit race); writes are best-effort.
-            return
+        except (OSError, EOFError, WinptyError):
+            return False
+        return True
 
-    def close(self) -> None:
-        """Send EOF (Ctrl-Z on Windows) to the PTY."""
-        if self._closed:
-            return
-        self._closed = True
+    def _send_eof(self) -> None:
         try:
             self._pty.sendeof()
         except Exception:

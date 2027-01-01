@@ -53,16 +53,16 @@ class ChildAdapterStdinTest(unittest.TestCase):
         writer = _create_mock_writer()
         stdin = ChildAdapterStdin(writer)
 
-        stdin.write("hello world")
+        assert stdin.write("hello world") is True
 
         writer.write.assert_called_once_with(b"hello world")
 
-    def test_write_suppresses_os_error(self):
+    def test_write_reports_an_os_error(self):
         writer = _create_mock_writer()
         writer.write.side_effect = OSError("broken pipe")
         stdin = ChildAdapterStdin(writer)
 
-        stdin.write("hello")
+        assert stdin.write("hello") is False
 
     def test_close_closes_writer(self):
         writer = _create_mock_writer()
@@ -88,7 +88,7 @@ class ChildAdapterStdinTest(unittest.TestCase):
 
         stdin.close()
         writer.write.reset_mock()
-        stdin.write("foo")
+        assert stdin.write("foo") is False
 
         writer.write.assert_not_called()
 

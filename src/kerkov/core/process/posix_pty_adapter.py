@@ -17,12 +17,12 @@ from typing import Callable, Optional
 from ptyprocess import PtyProcess
 
 from kerkov.core.process.adapter_interface import (
-    AdapterStdin,
     KillMode,
     ProcessAdapter,
     WaitResult,
 )
 from kerkov.core.process.kill_tree import kill_process_tree
+from kerkov.core.process.pty_stdin import PtyStdin
 from kerkov.core.process.shell_wrap import shell_wrap
 
 FORCE_KILL_WAIT_FALLBACK_S = 4.0
@@ -33,32 +33,21 @@ FORCE_KILL_WAIT_FALLBACK_S = 4.0
 READER_DRAIN_TIMEOUT_S = 0.25
 
 
-class PosixPtyAdapterStdin(AdapterStdin):
-    """Wraps PtyProcess.write() to implement AdapterStdin protocol."""
-
-    @property
-    def bracketed_paste_enabled(self) -> bool:
-        return self._bracketed_paste_enabled
+class PosixPtyAdapterStdin(PtyStdin):
+    """Types into a ptyprocess terminal, which takes bytes."""
 
     def __init__(self, pty_proc: PtyProcess):
+        super().__init__()
         self._pty = pty_proc
-        self._closed = False
-        self._bracketed_paste_enabled = False
 
-    def write(self, data: str) -> None:
-        if self._closed:
-            return
+    def _write_terminal(self, data: str) -> bool:
         try:
             self._pty.write(data.encode("utf-8"))
         except (OSError, EOFError):
-            # The PTY may already be closed/terminated; treat writes as best-effort.
-            pass
+            return False
+        return True
 
-    def close(self) -> None:
-        """Send EOF (Ctrl-D) to the PTY."""
-        if self._closed:
-            return
-        self._closed = True
+    def _send_eof(self) -> None:
         try:
             self._pty.write(b"\x04")
         except (OSError, EOFError):

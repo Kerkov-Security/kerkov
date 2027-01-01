@@ -475,6 +475,11 @@ async def test_web_rejects_save_decisions_that_were_not_offered() -> None:
     for tool, params, decision in (
         (_EchoTool(), {"text": "exact only"}, "approve_save_broad"),
         (HTTPTool(), {"method": "POST", "url": "https://[broken]/"}, "approve_save"),
+        (
+            ProcessTool(),
+            {"action": "run", "session_id": "s1", "text": "id"},
+            "approve_save",
+        ),
     ):
         task = asyncio.create_task(strategy.approve(tool, params))
         approval = (await _collect_until(bus, "approval.request"))[-1]["payload"]

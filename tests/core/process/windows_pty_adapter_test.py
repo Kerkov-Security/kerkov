@@ -14,7 +14,7 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
-from winpty import PtyProcess
+from winpty import PtyProcess, WinptyError
 
 from kerkov.core.process.adapter_interface import KillMode, WaitResult
 from kerkov.core.process.windows_pty_adapter import (
@@ -124,16 +124,20 @@ class WindowsPtyAdapterStdinTest(unittest.TestCase):
         pty = _create_mock_pty()
         stdin = WindowsPtyAdapterStdin(pty)
 
-        stdin.write("hello world")
+        pty.write.return_value = 0  # what pywinpty returns for a full write
+
+        assert stdin.write("hello world") is True
 
         pty.write.assert_called_once_with("hello world")
 
-    def test_write_suppresses_os_error(self):
-        pty = _create_mock_pty()
-        pty.write.side_effect = OSError("closed")
-        stdin = WindowsPtyAdapterStdin(pty)
+    def test_write_reports_a_failure(self):
+        for error in (OSError("closed"), EOFError("closed"), WinptyError("closed")):
+            with self.subTest(error=type(error).__name__):
+                pty = _create_mock_pty()
+                pty.write.side_effect = error
+                stdin = WindowsPtyAdapterStdin(pty)
 
-        stdin.write("hello")  # should not raise
+                assert stdin.write("hello") is False
 
     def test_close_sends_eof(self):
         pty = _create_mock_pty()
@@ -159,7 +163,7 @@ class WindowsPtyAdapterStdinTest(unittest.TestCase):
 
         stdin.close()
         pty.write.reset_mock()
-        stdin.write("foo")
+        assert stdin.write("foo") is False
 
         pty.write.assert_not_called()
 

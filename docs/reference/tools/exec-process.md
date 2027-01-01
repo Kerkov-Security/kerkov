@@ -161,7 +161,8 @@ Manages the sessions `exec` started. Every action but `list` needs a
 
 **Use `run` for commands in a terminal session.** It does what `paste`, `submit`
 and `poll` do, in one call. Use `paste` and `submit` separately for a password
-prompt or a full-screen program. `run` needs a session started with
+prompt or a full-screen program. If the text cannot be typed, `run` returns an error
+and does not press Enter. `run` needs a session started with
 `mode=session` that got a terminal; a finished session, a daemon or a pipe
 session returns an error and nothing is sent.
 
@@ -205,6 +206,10 @@ Wait for the first prompt before using `run`, for example with a `poll` while SS
 connects. Text sent earlier still runs once the shell is ready, but the first
 `run` can return at the prompt, and its output then arrives with the next call.
 
+If you stop `run` or `paste` while the terminal is still taking the text, some of it
+can be left at the prompt without Enter. Both then return an error for that session
+until the text is cleared with `send_keys` or sent with `submit`.
+
 A shell that prints no prompt, such as a raw reverse shell behind `nc`, always
 waits for the timeout, so give those a short one. So does `poll` on a daemon,
 which has no emulated screen to check.
@@ -212,7 +217,9 @@ which has no emulated screen to check.
 ### Approval
 
 An approval saved from a `process` prompt widens to **the action** — `kill` and
-`log` are not the same grant. Three read-only actions ship auto-approved:
+`log` are not the same grant. Typed input can be a password, so for a call that
+carries any, this is the only rule offered and the input is never saved. Three
+read-only actions ship auto-approved:
 
 ```yaml
 - allow: "process({'action': 'list'})"
@@ -221,8 +228,8 @@ An approval saved from a `process` prompt widens to **the action** — `kill` an
 ```
 
 `run` is its own grant: a saved approval for `paste`, `submit` or `poll` does not
-cover it. Denials do carry over. A rule that denies `paste` or `submit` also denies
-a `run` it would match, so an existing deny keeps working.
+cover it. Denials do carry over. A rule that denies `paste`, `submit` or `poll` also
+denies a `run` it would match, so an existing deny keeps working.
 
 `process` has no capability gate of its own. It drives sessions `exec` already
 started, and making them unkillable by turning execution off mid-engagement
@@ -232,7 +239,8 @@ would be worse than the alternative.
 
 `list` returns a table of sessions with `running_count` and `finished_count` in
 metadata. `run`, `poll` and `log` return output text with `status` and
-`session_id`.
+`session_id`. When a process ends without reporting a code, `run` and `poll` say its
+status is unknown and leave `exit_code` empty.
 `kill` reports `status: "killed"`.
 
 `log` tails by default, and **only** by default: with `limit` unset and `offset`

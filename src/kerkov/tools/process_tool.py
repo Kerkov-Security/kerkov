@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any, Dict, List, Optional, Type
+from typing import Any, Dict, List, Optional, Type, Union
 
 from pydantic import Field
 
@@ -39,6 +39,8 @@ OUTPUT_QUIET_SECONDS = 0.5
 _WAIT_STEP_SECONDS = 0.05
 
 STILL_RUNNING = "Process still running."
+
+_INPUT_PARAMS = ("text", "data", "literal", "keys", "hex_bytes")
 
 
 class ProcessToolParams(ToolParams):
@@ -117,14 +119,21 @@ class ProcessTool(BaseTool):
         return ProcessToolParams
 
     def approval_scope(self, params: Dict[str, Any]) -> ApprovalScope:
-        """Widen to the action; `kill` and `log` are not the same grant."""
-        return ApprovalScope.keeping(params, ("action",), volatile=("timeout",))
+        """Widen to the action; `kill` and `log` are not the same grant.
+
+        Typed input can be a password, and nothing in the call marks it as one,
+        so no rule that would pin it is offered.
+        """
+        types_input = any(params.get(name) for name in _INPUT_PARAMS)
+        return ApprovalScope.keeping(
+            params, ("action",), volatile=("timeout",), offers_exact=not types_input
+        )
 
     def implied_calls(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """`run` pastes and submits, so denying either must also stop it."""
+        """`run` pastes, submits and polls, so denying any of them must stop it."""
         if params.get("action") != "run":
             return []
-        return [{**params, "action": action} for action in ("paste", "submit")]
+        return [{**params, "action": action} for action in ("paste", "submit", "poll")]
 
     def validate_params(self, params: ProcessToolParams) -> Optional[str]:
         valid_actions = {
@@ -161,13 +170,13 @@ class ProcessTool(BaseTool):
         elif params.action == "log":
             return self._handle_log(params, runningSession, finishedSession)
         elif params.action == "write":
-            return self._handle_write(params, runningSession)
+            return await self._handle_write(params, runningSession)
         elif params.action == "send_keys":
-            return self._handle_send_keys(params, runningSession)
+            return await self._handle_send_keys(params, runningSession)
         elif params.action == "paste":
-            return self._handle_paste(params, runningSession)
+            return await self._handle_paste(params, runningSession)
         elif params.action == "submit":
-            return self._handle_submit(params, runningSession)
+            return await self._handle_submit(params, runningSession)
         elif params.action == "kill":
             return self._handle_kill(params, runningSession)
 
@@ -229,11 +238,15 @@ class ProcessTool(BaseTool):
                 ),
             )
 
+        payload = _paste_payload(params, session)
+        if not payload:
+            return ToolResult(success=False, output="", error="No paste text provided.")
+
         sent_at_chars = session.total_output_chars
-        pasted = self._handle_paste(params, session)
-        if not pasted.success:
-            return pasted
-        self._handle_submit(params, session)
+        # One send, so nobody else's input lands between the text and Enter.
+        rejected = await self._type(session, payload, "\r")
+        if rejected is not None:
+            return rejected
 
         wait_ms = (
             DEFAULT_RUN_WAIT_MS
@@ -253,29 +266,12 @@ class ProcessTool(BaseTool):
 
         if runningSession is None:
             if finishedSession is not None:
-                exit_label = (
-                    f"signal {finishedSession.exit_signal}"
-                    if finishedSession.exit_signal
-                    else f"code {finishedSession.exit_code or 0}"
-                )
                 text = (
                     strip_ansi(finishedSession.tail)
                     if finishedSession.tail
                     else "(no output recorded)"
                 )
-                return ToolResult(
-                    success=True,
-                    output=_with_incomplete_note(
-                        f"{text}\n\nProcess exited with {exit_label}.",
-                        finishedSession.output_incomplete,
-                    ),
-                    metadata={
-                        "status": finishedSession.status,
-                        "session_id": sid,
-                        "exit_code": finishedSession.exit_code,
-                        "output_incomplete": finishedSession.output_incomplete,
-                    },
-                )
+                return _exit_result(text, finishedSession.status, finishedSession)
             return ToolResult(
                 success=False, output="", error=f"No session found for {sid}"
             )
@@ -326,26 +322,19 @@ class ProcessTool(BaseTool):
                 metadata={"status": "running", "session_id": session.id},
             )
 
-        exit_code = session.exit_code if session.exit_code is not None else 0
-        exit_signal = session.exit_signal
-        status_str = "completed" if exit_code == 0 and exit_signal is None else "failed"
+        finished = self.registry.get_finished_session(session.id)
+        if finished is not None:
+            return _exit_result(output, finished.status, session)
+        exited_cleanly = session.exit_code == 0 and session.exit_signal is None
+        status = "completed" if exited_cleanly else "failed"
         self.registry.mark_exited(
-            session, session.exit_code, session.exit_signal, status_str
+            session,
+            session.exit_code,
+            session.exit_signal,
+            status,
+            output_incomplete=session.output_incomplete,
         )
-        exit_label = f"signal {exit_signal}" if exit_signal else f"code {exit_code}"
-        return ToolResult(
-            success=True,
-            output=_with_incomplete_note(
-                f"{output}\n\nProcess exited with {exit_label}.",
-                session.output_incomplete,
-            ),
-            metadata={
-                "status": status_str,
-                "session_id": session.id,
-                "exit_code": exit_code,
-                "output_incomplete": session.output_incomplete,
-            },
-        )
+        return _exit_result(output, status, session)
 
     def _handle_log(
         self,
@@ -412,7 +401,28 @@ class ProcessTool(BaseTool):
             },
         )
 
-    def _handle_write(
+    async def _type(
+        self, session: ProcessSession, *parts: str, clears_line: bool = False
+    ) -> Optional[ToolResult]:
+        """Send input in order; return an error if the session did not accept it all."""
+        stdin = session.stdin
+        assert stdin is not None
+        if await stdin.send(*parts, clears_line=clears_line):
+            return None
+        if stdin.holds_unsent_text:
+            error = (
+                f"An interrupted call left unsent text at session {session.id}'s "
+                "prompt, and this would be joined to it. Clear it with send_keys, "
+                "e.g. C-c, then retry."
+            )
+        else:
+            error = (
+                f"Session {session.id} stopped accepting input before everything "
+                "was sent. Use poll or log to check its state."
+            )
+        return ToolResult(success=False, output="", error=error)
+
+    async def _handle_write(
         self,
         params: ProcessToolParams,
         session: Optional[ProcessSession],
@@ -421,11 +431,15 @@ class ProcessTool(BaseTool):
         if result is not None:
             return result
 
+        assert session is not None and session.stdin is not None
+        stdin = session.stdin
         data = params.data or ""
-        session.stdin.write(data)  # type: ignore[union-attr]
+        rejected = await self._type(session, data)
+        if rejected is not None:
+            return rejected
 
         if params.eof:
-            session.stdin.close()  # type: ignore[union-attr]
+            stdin.close()
 
         return ToolResult(
             success=True,
@@ -436,7 +450,7 @@ class ProcessTool(BaseTool):
             metadata={"status": "running", "session_id": params.session_id},
         )
 
-    def _handle_send_keys(
+    async def _handle_send_keys(
         self,
         params: ProcessToolParams,
         session: Optional[ProcessSession],
@@ -455,7 +469,10 @@ class ProcessTool(BaseTool):
         if not encoding.data:
             return ToolResult(success=False, output="", error="No key data provided.")
 
-        session.stdin.write(encoding.data)  # type: ignore[union-attr]
+        assert session is not None
+        rejected = await self._type(session, encoding.data, clears_line=True)
+        if rejected is not None:
+            return rejected
 
         text = f"Sent {len(encoding.data)} bytes to session {params.session_id}."
         if encoding.warnings:
@@ -467,7 +484,7 @@ class ProcessTool(BaseTool):
             metadata={"status": "running", "session_id": params.session_id},
         )
 
-    def _handle_paste(
+    async def _handle_paste(
         self,
         params: ProcessToolParams,
         session: Optional[ProcessSession],
@@ -476,25 +493,14 @@ class ProcessTool(BaseTool):
         if result is not None:
             return result
 
-        if not params.text:
-            return ToolResult(
-                success=False,
-                output="",
-                error="No paste text provided.",
-            )
-
-        use_bracketed = False
-        if params.bracketed is not None:
-            use_bracketed = params.bracketed
-        elif isinstance(session.stdin, PtyAdapterStdin):
-            use_bracketed = session.stdin.bracketed_paste_enabled
-        else:
-            use_bracketed = False
-        payload = encode_paste(params.text or "", use_bracketed)
+        assert session is not None
+        payload = _paste_payload(params, session)
         if not payload:
             return ToolResult(success=False, output="", error="No paste text provided.")
 
-        session.stdin.write(payload)  # type: ignore[union-attr]
+        rejected = await self._type(session, payload)
+        if rejected is not None:
+            return rejected
 
         return ToolResult(
             success=True,
@@ -502,7 +508,7 @@ class ProcessTool(BaseTool):
             metadata={"status": "running", "session_id": params.session_id},
         )
 
-    def _handle_submit(
+    async def _handle_submit(
         self,
         params: ProcessToolParams,
         session: Optional[ProcessSession],
@@ -511,7 +517,10 @@ class ProcessTool(BaseTool):
         if result is not None:
             return result
 
-        session.stdin.write("\r")  # type: ignore[union-attr]
+        assert session is not None
+        rejected = await self._type(session, "\r", clears_line=True)
+        if rejected is not None:
+            return rejected
 
         return ToolResult(
             success=True,
@@ -592,6 +601,43 @@ def _resolve_writable_stdin(
             error=f"Session {session_id} stdin is not writable.",
         )
     return None
+
+
+def _paste_payload(params: ProcessToolParams, session: ProcessSession) -> str:
+    """The text as the terminal should receive it; empty when there is none."""
+    if not params.text:
+        return ""
+    bracketed = params.bracketed
+    if bracketed is None:
+        bracketed = (
+            isinstance(session.stdin, PtyAdapterStdin)
+            and session.stdin.bracketed_paste_enabled
+        )
+    return encode_paste(params.text, bracketed)
+
+
+def _exit_result(
+    text: str, status: str, session: Union[ProcessSession, FinishedSession]
+) -> ToolResult:
+    """Report an ended session; a missing exit code stays unknown."""
+    if session.exit_signal is not None:
+        ending = f"Process exited with signal {session.exit_signal}."
+    elif session.exit_code is not None:
+        ending = f"Process exited with code {session.exit_code}."
+    elif status == "killed":
+        ending = "Process was killed."
+    else:
+        ending = "Process exited with an unknown status."
+    return ToolResult(
+        success=True,
+        output=_with_incomplete_note(f"{text}\n\n{ending}", session.output_incomplete),
+        metadata={
+            "status": status,
+            "session_id": session.id,
+            "exit_code": session.exit_code,
+            "output_incomplete": session.output_incomplete,
+        },
+    )
 
 
 def _resolve_poll_wait_ms(value: Optional[int]) -> int:

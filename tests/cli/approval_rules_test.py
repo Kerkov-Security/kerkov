@@ -682,27 +682,58 @@ class ProcessRunApprovalTest(unittest.TestCase):
                 engine.evaluate_call(tool, {**self.RUN, "action": action})
             )
 
-    def test_exact_run_approval_survives_a_different_wait(self):
+    def test_an_exact_approval_survives_a_different_wait(self):
         tool, engine = ProcessTool(), ApprovalRulesEngine()
-        rule = exact_allow_rule(tool, self.RUN)
+        poll = {"action": "poll", "session_id": "s1", "timeout": 5000}
+        rule = exact_allow_rule(tool, poll)
         assert rule is not None
         engine.add_session_rule(rule)
-        self.assertEqual(
-            engine.evaluate_call(tool, {**self.RUN, "timeout": 1}), "allow"
-        )
+        self.assertEqual(engine.evaluate_call(tool, {**poll, "timeout": 1}), "allow")
+        self.assertIsNone(engine.evaluate_call(tool, {**poll, "session_id": "s2"}))
+
+    def test_a_written_rule_for_one_text_rejects_changed_text(self):
+        rule = {"allow": "process({'action': 'run', 'text': 'id'})"}
+        engine = ApprovalRulesEngine(file_rules=parse_rules([rule]))
+        tool = ProcessTool()
+        self.assertEqual(engine.evaluate_call(tool, self.RUN), "allow")
         self.assertIsNone(engine.evaluate_call(tool, {**self.RUN, "text": "w"}))
 
-    def test_denying_paste_or_submit_denies_run(self):
+    def test_typed_input_never_reaches_a_saved_rule(self):
+        for typed in (
+            {"action": "run", "text": "s3cret"},
+            {"action": "paste", "text": "s3cret", "bracketed": False},
+            {"action": "write", "data": "s3cret"},
+            {"action": "send_keys", "literal": "s3cret"},
+            {"action": "send_keys", "keys": ["s3cret"]},
+            {"action": "send_keys", "hex_bytes": ["s3cret"]},
+        ):
+            call = {**typed, "session_id": "s1"}
+            with self.subTest(call=call):
+                self.assertIsNone(exact_allow_rule(ProcessTool(), call))
+                (choice,) = allow_rule_choices(ProcessTool(), call)
+                self.assertEqual(choice.rule.params, {"action": typed["action"]})
+                self.assertFalse(choice.exact)
+                self.assertEqual(choice.label, "any matching process call")
+
+    def test_an_invalid_call_with_typed_input_offers_no_rule(self):
+        call = {**self.RUN, "timeout": "soon"}
+        self.assertEqual(allow_rule_choices(ProcessTool(), call), [])
+
+    def test_denying_what_run_does_denies_run(self):
         allow_run = {"allow": "process({'action': 'run'})"}
         for denied in (
             "process({'action': 'paste'})",
             "process({'action': 'submit'})",
             "process({'action': 'paste', 'text': 'i*'})",
+            "process({'action': 'poll'})",
+            "process({'action': 'poll', 'session_id': 's1'})",
         ):
             with self.subTest(denied=denied):
                 self.assertEqual(self._evaluate(allow_run, {"deny": denied}), "deny")
         other_text = {"deny": "process({'action': 'paste', 'text': 'rm *'})"}
         self.assertEqual(self._evaluate(allow_run, other_text), "allow")
+        other_session = {"deny": "process({'action': 'poll', 'session_id': 's2'})"}
+        self.assertEqual(self._evaluate(allow_run, other_session), "allow")
         self.assertIsNone(self._evaluate({"deny": "process({'action': 'kill'})"}))
 
 

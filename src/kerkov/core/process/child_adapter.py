@@ -63,13 +63,14 @@ class ChildAdapterStdin(AdapterStdin):
         self._writer = writer
         self._closed = False
 
-    def write(self, data: str) -> None:
+    def write(self, data: str) -> bool:
         if self._closed:
-            return
+            return False
         try:
             self._writer.write(data.encode("utf-8"))
         except (OSError, ConnectionResetError):
-            pass
+            return False
+        return True
 
     def close(self) -> None:
         if self._closed:
