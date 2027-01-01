@@ -528,7 +528,13 @@ def test_search_finds_the_platform_and_prepares_the_selected_benchmark(
             match.filter(has_text="CIS Level 1 Server · Ubuntu 24.04 LTS")
         ).to_be_visible()
         expect(match.filter(has_text="DISA STIG · Ubuntu 24.04 LTS")).to_be_visible()
-        page.get_by_role("searchbox", name="Search profiles").fill(f"{query} mitre")
+    else:
+        expect(match).to_have_count(2)
+        expect(match.filter(has_text="DISA STIG · RHEL 9")).to_contain_text(
+            "automatic fixes"
+        )
+        expect(match.filter(has_text="RHEL 9 STIG")).to_contain_text("Ansible-Lockdown")
+    page.get_by_role("searchbox", name="Search profiles").fill(f"{query} mitre")
     expect(match).to_have_count(1)
     expect(match).to_contain_text(title)
     match.click()
@@ -550,6 +556,8 @@ def test_search_finds_the_platform_and_prepares_the_selected_benchmark(
         (1440, 10, "pci dss", "PCI DSS v4.0.1", "pci-dss"),
         (390, 9, "cis", "CIS Level 1 Server", "cis_server_l1"),
         (1440, 10, "cis", "CIS Level 1 Server", "cis_server_l1"),
+        (390, 9, "stig openscap", "DISA STIG", "stig"),
+        (1440, 9, "stig openscap", "DISA STIG", "stig"),
         (390, 10, "stig", "DISA STIG", "stig"),
     ],
 )
@@ -945,7 +953,7 @@ def test_failed_community_scan_opens_evidence_review_directly(dashboard: Page, r
     expect(card.get_by_role("button", name="Apply fixes")).to_have_count(0)
 
 
-def _recommend_linux(page, goal, major, *, distro="rhel", projects=None):
+def _recommend_linux(page, goal, major, *, distro="rhel", projects=None, scanner=True):
     _reply(page, "compliance.projects", projects=projects or [])
     page.get_by_label("Benchmark", exact=True).select_option(goal)
     _expect_setup_action(page, "Find matching profile")
@@ -953,8 +961,9 @@ def _recommend_linux(page, goal, major, *, distro="rhel", projects=None):
     detection = last_request(page, "compliance.run")
     assert detection["workflow_request"]["goal"] == goal
     version = f"{major}.04" if distro == "ubuntu" else f"{major}.1"
+    ready = "KERKOV_OSCAP_READY=1\n" if scanner else ""
     recommendation = recommend_profile(
-        f"KERKOV_OS_RELEASE=Linux\nKERKOV_OSCAP_READY=1\nID={distro}\nVERSION_ID={version}",
+        f"KERKOV_OS_RELEASE=Linux\n{ready}ID={distro}\nVERSION_ID={version}",
         goal,
     )
     emit_socket(
@@ -1174,6 +1183,7 @@ def test_fix_library_excludes_whole_playbooks_for_partial_profiles(dashboard: Pa
     [
         ("cis", "rhel", 9, "cis_server_l1"),
         ("cis", "rhel", 10, "cis_server_l1"),
+        ("stig", "rhel", 9, "stig"),
         ("stig", "rhel", 10, "stig"),
         ("pci", "rhel", 9, "pci-dss"),
         ("pci", "rhel", 10, "pci-dss"),

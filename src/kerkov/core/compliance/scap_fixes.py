@@ -417,7 +417,7 @@ def plan_scap_fixes(
         else:
             task_names = [task["name"] for _, task in groups[rule_id]]
             if (
-                os_id in {"almalinux", "rocky"}
+                os_id in {"rhel", "almalinux", "rocky"}
                 and os_major == 9
                 and any(
                     task.get("ansible.builtin.command")

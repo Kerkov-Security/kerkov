@@ -66,6 +66,7 @@ def store() -> Iterator[CommunityFixStore]:
     [
         ("cis-server-l1-rhel9", "CIS", "rhel9-playbook-cis_server_l1.yml"),
         ("cis-server-l1-rhel10", "CIS", "rhel10-playbook-cis_server_l1.yml"),
+        ("stig-rhel9", "DISA STIG", "rhel9-playbook-stig.yml"),
         ("stig-rhel10", "DISA STIG", "rhel10-playbook-stig.yml"),
         (
             "cis-level1-server-ubuntu2404",

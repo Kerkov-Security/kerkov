@@ -307,7 +307,7 @@ def test_future_watch_is_excluded_from_current_plan(tmp_path):
     assert rules[1] not in params["destination"].read_text()
 
 
-@pytest.mark.parametrize("os_id", ["almalinux", "rocky"])
+@pytest.mark.parametrize("os_id", ["rhel", "almalinux", "rocky"])
 def test_service_prerequisite_only_for_selected_restarts(tmp_path, os_id):
     rules = [
         "audit_rules_login_events_faillock",

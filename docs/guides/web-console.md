@@ -755,7 +755,8 @@ The terminal runs the same workflow and reads the same saved runs through
 
 Setup runs from **Host** to **Profiles** to **Assessment**. Check the supported
 platform on the profile card. For example, **SSH essentials** supports Debian
-and Ubuntu. For a RHEL 9 STIG assessment, select **RHEL 9 STIG**.
+and Ubuntu. For RHEL 9, select **DISA STIG · RHEL 9** for OpenSCAP
+or **RHEL 9 STIG** for the MITRE assessment.
 Use **Search profiles** to find a benchmark by platform,
 version, or service. The source filter shows built-in, community, or local
 profiles and keeps your current selection and connection details.
@@ -869,7 +870,8 @@ fixes. Choose it to start a separate preview, Apply and verification using
 the rescan. The first pass never starts a second pass on its own. If a
 previously passing check fails, review the results before trying more fixes.
 
-For **RHEL 9 STIG**, use the [whole-role workflow](#preview-and-apply-community-roles).
+On RHEL 9, **DISA STIG · RHEL 9** supports automatic and individual fixes.
+The MITRE **RHEL 9 STIG** profile uses the [whole-role workflow](#preview-and-apply-community-roles).
 
 The first preview lists eligible failed checks. **Previous assessments** shows
 **Choose fixes** for that list and the number of selected checks for later
@@ -934,7 +936,7 @@ The recommendation depends on the host release, installed tools and benchmark.
 | Benchmark | RHEL 9 | RHEL 10 | Ubuntu 24.04 LTS with OpenSCAP and Python 3 |
 |---|---|---|---|
 | CIS Linux | CIS Level 1 Server | CIS Level 1 Server | CIS Level 1 Server |
-| DISA STIG | RHEL 9 STIG with the Ansible-Lockdown role | DISA STIG | DISA STIG |
+| DISA STIG | DISA STIG with OpenSCAP and Python 3, otherwise MITRE RHEL 9 STIG | DISA STIG | DISA STIG |
 | PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS mapped (partial) |
 
 Debian 12 and 13 support CIS Level 1 Server and partial mappings for STIG and
