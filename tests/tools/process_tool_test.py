@@ -1016,6 +1016,11 @@ class ProcessToolInputTest(unittest.TestCase):
                         await queued,
                         await self._call("run", text="third"),
                         await self._call("paste", text="third"),
+                        # None of these discards what is already at the prompt.
+                        await self._call("send_keys", keys=["Space"]),
+                        await self._call("send_keys", literal="third\r"),
+                        await self._call("send_keys", keys=["C-c"], literal="third"),
+                        await self._call("run", text="third"),
                     ):
                         assert refused.success is False
                         assert "left unsent text" in refused.error

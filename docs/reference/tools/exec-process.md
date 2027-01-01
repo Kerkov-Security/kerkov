@@ -207,8 +207,9 @@ connects. Text sent earlier still runs once the shell is ready, but the first
 `run` can return at the prompt, and its output then arrives with the next call.
 
 If you stop `run` or `paste` while the terminal is still taking the text, some of it
-can be left at the prompt without Enter. Both then return an error for that session
-until the text is cleared with `send_keys` or sent with `submit`.
+can be left at the prompt without Enter. Further input to that session then returns an
+error until the text is cleared with `send_keys` `C-c`, on its own, or sent with
+`submit`.
 
 A shell that prints no prompt, such as a raw reverse shell behind `nc`, always
 waits for the timeout, so give those a short one. So does `poll` on a daemon,

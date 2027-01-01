@@ -41,6 +41,8 @@ _WAIT_STEP_SECONDS = 0.05
 STILL_RUNNING = "Process still running."
 
 _INPUT_PARAMS = ("text", "data", "literal", "keys", "hex_bytes")
+# C-c and Enter: the keys that leave no typed text at any prompt.
+_LINE_CLEARING_KEYS = "\x03\r"
 
 
 class ProcessToolParams(ToolParams):
@@ -412,8 +414,8 @@ class ProcessTool(BaseTool):
         if stdin.holds_unsent_text:
             error = (
                 f"An interrupted call left unsent text at session {session.id}'s "
-                "prompt, and this would be joined to it. Clear it with send_keys, "
-                "e.g. C-c, then retry."
+                "prompt, and this would be joined to it. Clear it with send_keys C-c "
+                "on its own, or send it with submit, then retry."
             )
         else:
             error = (
@@ -470,7 +472,8 @@ class ProcessTool(BaseTool):
             return ToolResult(success=False, output="", error="No key data provided.")
 
         assert session is not None
-        rejected = await self._type(session, encoding.data, clears_line=True)
+        clears_line = not encoding.data.strip(_LINE_CLEARING_KEYS)
+        rejected = await self._type(session, encoding.data, clears_line=clears_line)
         if rejected is not None:
             return rejected
 
