@@ -136,6 +136,14 @@ def _access_risk(rule: str, ssh_user: str, uses_sudo: bool) -> str | None:
         "enable_authselect",
         "sshd_enable_pam",
         "sshd_limit_user_access",
+        "package_pam_sss_installed",
+        "package_sssd_installed",
+        "service_sssd_enabled",
+        "sshd_use_strong_macs",
+        "sshd_use_strong_kex",
+        "sshd_use_approved_ciphers_ordered_stig",
+        "sshd_use_approved_kex_ordered_stig",
+        "sshd_use_approved_macs_ordered_stig",
         "configure_crypto_policy",
         "configure_custom_crypto_policy_cis",
     }:
@@ -153,17 +161,6 @@ def _access_risk(rule: str, ssh_user: str, uses_sudo: bool) -> str | None:
         )
     ):
         return "Changing host firewall packages or rules could interrupt the workflow's SSH connection."
-    if rule in {
-        "package_pam_sss_installed",
-        "package_sssd_installed",
-        "service_sssd_enabled",
-        "sshd_use_strong_macs",
-        "sshd_use_strong_kex",
-        "sshd_use_approved_ciphers_ordered_stig",
-        "sshd_use_approved_kex_ordered_stig",
-        "sshd_use_approved_macs_ordered_stig",
-    }:
-        return "Changing authentication or SSH algorithms could prevent the verification scan."
     # Some loopback and SSH exception groups install firewalld themselves.
     if rule.startswith("firewalld_") or rule in {
         "firewalld-backend",

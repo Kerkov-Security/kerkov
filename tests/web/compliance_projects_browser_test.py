@@ -211,7 +211,9 @@ def test_search_finds_the_platform_and_prepares_the_selected_benchmark(
     match = page.locator("#compliance-projects button:visible")
     if title == "Ubuntu 24.04 STIG":
         expect(match).to_have_count(3)
-        expect(match.filter(has_text="CIS Level 1 Server · Ubuntu 24.04 LTS")).to_be_visible()
+        expect(
+            match.filter(has_text="CIS Level 1 Server · Ubuntu 24.04 LTS")
+        ).to_be_visible()
         expect(match.filter(has_text="DISA STIG · Ubuntu 24.04 LTS")).to_be_visible()
         page.get_by_role("searchbox", name="Search profiles").fill(f"{query} mitre")
     expect(match).to_have_count(1)

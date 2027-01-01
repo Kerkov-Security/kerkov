@@ -39,16 +39,12 @@ def test_concurrent_profiles_share_one_release_and_cache_is_reverified(
     playbooks = {preset: preset.id.encode() for preset, _ in streams}
     playbooks[cis] = cis.id.encode()
     archive = _create_mock_release(streams, playbooks)
-    monkeypatch.setattr(
-        scap_catalog,
-        "_FIX_FILES",
-        {
-            (preset.os_id, preset.major, preset.benchmark): hashlib.sha256(
-                body
-            ).hexdigest()
-            for preset, body in playbooks.items()
-        },
-    )
+    for preset, body in playbooks.items():
+        monkeypatch.setitem(
+            scap_catalog._FIX_FILES[preset.os_id, preset.major],
+            preset.benchmark,
+            hashlib.sha256(body).hexdigest(),
+        )
     monkeypatch.setattr(
         scap_catalog, "_ARCHIVE_SHA256", hashlib.sha256(archive).hexdigest()
     )

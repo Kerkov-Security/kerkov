@@ -318,7 +318,7 @@ uv run python -c 'from kerkov.core.compliance.baselines import builtin_baselines
 
 The GUI library imports pinned DevSec roles for Linux, SSH, and NGINX,
 Ansible-Lockdown roles for Ubuntu 22.04 and 24.04 and RHEL 8 and 9 STIG,
-and [ComplianceAsCode playbooks](#rhel-openscap-community-profiles) for
+and [ComplianceAsCode playbooks](#openscap-community-profiles) for
 CIS, DISA STIG and PCI DSS. It groups entries
 by benchmark family and identifies the platform, release, and breadth of each
 import. Importing a playbook only prepares its source for review. Imports
@@ -843,18 +843,19 @@ its path is returned as `run_manifest_artifact`. SSH known-hosts paths must not
 contain double quotes, `%`, `$`, or control characters, which can change SSH's
 interpretation of the selected trust file.
 
-### RHEL OpenSCAP community profiles
+### OpenSCAP community profiles
 
-Choose the benchmark for the target's RHEL major release and select **Scan host**.
+Choose the benchmark for the target's distribution and release and select **Scan host**.
 The profile card supplies both the datastream and the exact XCCDF profile.
 Expand **Profile source and dependencies** to see the release, profile ID
 and datastream digest.
 
-| ComplianceAsCode benchmark | RHEL releases | XCCDF profile suffix |
+| ComplianceAsCode benchmark | Target releases | XCCDF profile suffix |
 |---|---|---|
-| CIS Level 1 Server | 9, 10 | `cis_server_l1` |
-| DISA STIG | 10 | `stig` |
-| [PCI DSS v4.0.1](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html) | 8, 9, 10 | `pci-dss` |
+| CIS Level 1 Server | RHEL 9, 10 | `cis_server_l1` |
+| CIS Level 1 Server | Ubuntu 24.04 LTS | `cis_level1_server` |
+| DISA STIG | RHEL 10, Ubuntu 24.04 LTS | `stig` |
+| [PCI DSS v4.0.1](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html) | RHEL 8, 9, 10 | `pci-dss` |
 
 These profiles support [individual fix selection](../../guides/web-console.md#select-openscap-fixes)
 from a saved scan with root or noninteractive sudo access. The assessment and
@@ -864,12 +865,12 @@ The RHEL 9 STIG assessment still uses MITRE InSpec and the
 
 The first scan downloads the [pinned SCAP Security Guide
 release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82) to the
-controller (about 175 MB). Kerkov verifies the archive and the three selected
+controller (about 175 MB). Kerkov verifies the archive and the four selected
 datastreams with SHA-256 and caches the datastreams under
 `COMPLIANCE_PROJECTS_DIR/scap/`. Subsequent scans reverify cached content.
 Reassessment uses the original run's datastream snapshot. The approved
-OpenSCAP call checks the target's Red Hat distribution and matching major
-release before it stages and runs the reviewed content. Ansible is required on
+OpenSCAP call checks the target distribution and requires the matching RHEL
+major version or Ubuntu 24.04 before staging the content. Ansible is required on
 the controller. Target scanner installation uses the separate provisioning flow.
 
 These checks produce host configuration evidence for the selected baseline.

@@ -820,8 +820,9 @@ assessment errors and available publisher guidance in Conversation.
 #### Select OpenSCAP fixes
 
 Run a catalog assessment as root or with noninteractive sudo. If checks fail,
-choose **Preview fixes**. This works for **CIS Level 1 Server** on RHEL 9 and 10,
-**DISA STIG** on RHEL 10 and **PCI DSS v4.0.1** on RHEL 8, 9 and 10.
+choose **Preview fixes**. You can select individual fixes for **CIS Level 1 Server**
+on RHEL 9, RHEL 10 and Ubuntu 24.04 LTS, **DISA STIG** on RHEL 10 and
+Ubuntu 24.04 LTS, and **PCI DSS v4.0.1** on RHEL 8, 9 and 10.
 For **RHEL 9 STIG**, use the [whole-role workflow](#preview-and-apply-community-roles).
 
 The first preview lists eligible failed checks. **Previous assessments** shows
@@ -878,19 +879,25 @@ a matching profile for the chosen goal, choose **Review assessment setup**.
 Change the highlighted **Assessment goal** or select a compatible profile
 manually. Reviewing setup does not run another probe or start a scan.
 
-The recommendation depends on both the RHEL version and the assessment goal.
+The recommendation depends on the host release, installed tools and assessment goal.
 
-| Assessment goal | RHEL 9 | RHEL 10 |
-|---|---|---|
-| CIS Linux | CIS Level 1 Server | CIS Level 1 Server |
-| DISA STIG | RHEL 9 STIG with the Ansible-Lockdown role | DISA STIG with individually selectable fixes |
-| PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS v4.0.1 |
+| Assessment goal | RHEL 9 | RHEL 10 | Ubuntu 24.04 LTS with OpenSCAP and Python 3 |
+|---|---|---|---|
+| CIS Linux | CIS Level 1 Server | CIS Level 1 Server | CIS Level 1 Server |
+| DISA STIG | RHEL 9 STIG with the Ansible-Lockdown role | DISA STIG | DISA STIG |
+| PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS v4.0.1 | No matching profile |
+
+On Ubuntu 24.04 the read-only probe checks for executable `/usr/bin/oscap` and
+`/usr/bin/python3`. If either is missing, CIS uses the distribution-independent
+DevSec assessment and STIG uses the MITRE profile with its optional whole role.
+To enable individual fixes, [provision the scanner](../reference/tools/compliance.md#provision-a-missing-scanner)
+and make sure Python 3 is available before repeating detection.
 
 You can also search for a benchmark and release, such as **CIS RHEL 10**, and
-select **Scan host**. For [catalog OpenSCAP profiles](../reference/tools/compliance.md#rhel-openscap-community-profiles),
+select **Scan host**. For [catalog OpenSCAP profiles](../reference/tools/compliance.md#openscap-community-profiles),
 the controller downloads and verifies the pinned SCAP Security Guide release on
-first use (about 175 MB). The approved scan checks the target's RHEL major
-release and uses its installed OpenSCAP scanner. Use
+first use (about 175 MB). The approved scan checks the target's distribution
+and release and uses its installed OpenSCAP scanner. Use
 [individual fix selection](#select-openscap-fixes) to review the changes.
 
 For a reviewed SCAP benchmark, select **SCAP datastream**, enter its local path,
