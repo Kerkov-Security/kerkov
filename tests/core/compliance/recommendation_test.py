@@ -3,6 +3,7 @@
 import pytest
 
 from kerkov.core.compliance.recommendation import NoMatchingProfile, recommend_profile
+from kerkov.core.compliance.scap_catalog import scap_preset
 
 
 @pytest.mark.parametrize(
@@ -58,8 +59,8 @@ def test_additional_catalog_profiles_require_exact_platform_and_tools(
     release = f"ID={distro}\nVERSION_ID={version}"
     assert recommend_profile(ready + release, goal)["id"] == expected + "-ssg-0.1.82"
     for other in (
-        "ID=rocky\nVERSION_ID=9.9",
-        "ID=almalinux\nVERSION_ID=10.3",
+        "ID=rocky\nVERSION_ID=8.9",
+        "ID=almalinux\nVERSION_ID=11.0",
         "ID=debian\nVERSION_ID=11",
     ):
         with pytest.raises(NoMatchingProfile):
@@ -80,3 +81,26 @@ def test_auto_requires_a_match_and_never_uses_other_framework_as_fallback():
         recommend_profile(
             "KERKOV_OS_RELEASE=Darwin\nID=ubuntu\nVERSION_ID=24.04", "stig"
         )
+
+
+@pytest.mark.parametrize("distro", ["almalinux", "rocky"])
+@pytest.mark.parametrize("major", [9, 10])
+@pytest.mark.parametrize("goal", ["cis", "stig", "pci"])
+def test_distribution_profile_choice_matches_ssh_probe_and_scanner_readiness(
+    distro, major, goal
+):
+    release = f"ID={distro}\nVERSION_ID={major}.3"
+    header = "KERKOV_OS_RELEASE=Linux\n"
+    ready = recommend_profile(header + "KERKOV_OSCAP_READY=1\n" + release, goal)
+    preset = scap_preset(ready["id"])
+    assert (preset.os_id, preset.major, preset.benchmark.goal) == (distro, major, goal)
+    assert preset.matches(distro, f"{major}.3")
+    assert not preset.matches("rhel", f"{major}.3")
+    assert not preset.matches(distro, f"{major + 1}.0")
+    if preset.package:
+        assert f"adapted this profile from RHEL {major}" in ready["reason"]
+    if goal == "cis":
+        assert recommend_profile(header + release, goal)["id"] == "devsec-cis-linux"
+    else:
+        with pytest.raises(NoMatchingProfile, match="openscap_install"):
+            recommend_profile(header + release, goal)

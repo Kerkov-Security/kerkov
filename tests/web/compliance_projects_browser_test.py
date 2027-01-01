@@ -1083,6 +1083,13 @@ def test_fix_library_filters_each_rhel10_benchmark(dashboard: Page):
         ("cis", "debian", 13, "cis_level1_server"),
         ("cis", "almalinux", 9, "cis_server_l1"),
         ("pci", "almalinux", 9, "pci-dss"),
+        ("stig", "almalinux", 9, "stig"),
+        ("stig", "almalinux", 10, "stig"),
+        ("pci", "almalinux", 10, "pci-dss"),
+        ("stig", "rocky", 9, "stig"),
+        ("pci", "rocky", 9, "pci-dss"),
+        ("stig", "rocky", 10, "stig"),
+        ("pci", "rocky", 10, "pci-dss"),
     ],
 )
 def test_scap_individual_fixes_require_selection_to_apply(

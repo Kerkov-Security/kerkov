@@ -443,12 +443,30 @@ def test_scap_verification_explains_equal_failure_counts_beyond_row_200(tmp_path
     assert scap_verification_summary(tmp_path, record, evidence) == [
         "Selected checks · 1 passed, 0 still failed, 0 unconfirmed.",
         "package_systemd-journal-remote_installed · fail → pass",
-        "New failures · 1",
+        "New failures · 1 (0 previously passed, 1 newly applicable)",
         "socket_systemd-journal-remote_disabled · notapplicable → fail",
     ]
     Path(record["after"]["report_artifact"]).write_bytes(b"edited")
     with pytest.raises(ValueError, match="SHA-256"):
         scap_verification_summary(tmp_path, record, evidence)
+
+
+def test_scap_verification_separates_regressions_from_newly_applicable_checks(tmp_path):
+    record = _create_mock_verification(
+        tmp_path,
+        ["selected"],
+        {
+            "selected": "fail",
+            "old": "pass",
+            "added": "notapplicable",
+            "unknown": "error",
+        },
+        {"selected": "pass", "old": "fail", "added": "fail", "unknown": "fail"},
+    )
+    summary = scap_verification_summary(tmp_path, record, ReviewEvidence())
+    assert (
+        "New failures · 3 (1 previously passed, 1 newly applicable, 1 other)" in summary
+    )
 
 
 def test_scap_verification_limits_examples_and_only_credits_actual_passes(tmp_path):

@@ -419,7 +419,10 @@ async def _choose_profile(
         )
         presets = {item["id"]: item for item in by_platform}
         profiles.extend(
-            (key, f"{item['name']} — OpenSCAP · SSG {item['release']}")
+            (
+                key,
+                f"{item['name']} — OpenSCAP · SSG {item['release'].partition('-')[0]}",
+            )
             for key, item in presets.items()
         )
         if root:
@@ -445,6 +448,7 @@ async def _choose_profile(
             Text(
                 f"{preset['platform']} · {preset['filename']} · {preset['url']}\n"
                 f"{preset['openscap']['profile_id']}\n"
+                f"{preset['description']}\n"
                 "Requires Ansible on the controller and Python and OpenSCAP on "
                 "the host. Fix previews require root or noninteractive sudo."
             )

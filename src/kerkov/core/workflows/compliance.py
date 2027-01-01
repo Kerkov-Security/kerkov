@@ -1012,6 +1012,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             ssh_user=scan.user,
             uses_sudo=uses_sudo,
             os_id=self.scap_preset.os_id,
+            os_major=self.scap_preset.major,
             automatic=self.request.scap_selection == "automatic",
         )
         if fixes["selected"]:

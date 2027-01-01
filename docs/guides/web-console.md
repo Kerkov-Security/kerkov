@@ -922,12 +922,12 @@ The recommendation depends on the host release, installed tools and benchmark.
 | DISA STIG | RHEL 9 STIG with the Ansible-Lockdown role | DISA STIG | DISA STIG |
 | PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS v4.0.1 | No matching profile |
 
-Debian 12 and 13 also support CIS Level 1 Server. AlmaLinux 9 supports CIS
-Level 1 Server and PCI DSS v4.0.1. For AlmaLinux 10 and Rocky Linux 10, choose
-**General Linux hardening** for the DevSec role. Its results describe general
-hardening only. A generic CIS assessment on those hosts is scan-only.
+Debian 12 and 13 also support CIS Level 1 Server. AlmaLinux and Rocky Linux
+9 and 10 support **CIS Level 1 Server**, **STIG-aligned** and **PCI DSS v4.0.1**
+with automatic fixes. STIG-aligned profiles use RHEL content adapted by the
+distribution. **General Linux hardening** remains a separate DevSec role.
 
-On Ubuntu 24.04, Debian and AlmaLinux the read-only probe checks for executable `/usr/bin/oscap` and
+On Ubuntu 24.04, Debian, AlmaLinux and Rocky Linux the read-only probe checks for executable `/usr/bin/oscap` and
 `/usr/bin/python3`. If either is missing, CIS uses the distribution-independent
 DevSec assessment. On Ubuntu 24.04, STIG then uses the MITRE profile with its optional whole role.
 To enable individual fixes, [provision the scanner](../reference/tools/compliance.md#provision-a-missing-scanner)
@@ -937,7 +937,8 @@ You can also choose **Sort by OS** or **Sort by name** in the profile picker,
 search for a benchmark and release, such as **CIS RHEL 10**, and
 select **Scan host**. For [catalog OpenSCAP profiles](../reference/tools/compliance.md#openscap-community-profiles),
 the controller downloads and verifies the pinned SCAP Security Guide release on
-first use (about 175 MB). The approved scan checks the target's distribution
+first use (about 175 MB for the upstream archive or under 4 MB for a distribution
+RPM). The approved scan checks the target's distribution
 and release and uses its installed OpenSCAP scanner. Use
 [individual fix selection](#select-openscap-fixes) to review the changes.
 

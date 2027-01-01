@@ -106,25 +106,33 @@ def recommend_profile(output: str, goal: AssessmentGoal) -> dict[str, str]:
     major = version.partition(".")[0]
     # Retain scan-only alternatives on hosts without the target-side scanner.
     use_scap = distro == "rhel" or release_lines[:1] == [_OSCAP_READY]
-    profile_id = next(
+    matching = next(
         (
-            preset.id
+            preset
             for preset in scap_presets()
-            if use_scap
-            and preset.matches(distro, version)
-            and goal == preset.benchmark.goal
+            if preset.matches(distro, version) and goal == preset.benchmark.goal
         ),
         None,
     )
+    profile_id = matching.id if matching and use_scap else None
     if not profile_id and goal == "stig":
         profile_id = _STIG.get((distro, major if distro == "rhel" else version))
     elif not profile_id and goal in {"cis", "hardening"}:
         profile_id = "devsec-cis-linux" if goal == "cis" else "devsec-linux"
     if not profile_id:
+        if matching:
+            raise NoMatchingProfile(
+                f"{matching.name} requires Python 3 and OpenSCAP on the host. "
+                "Provision the scanner with builtin:openscap_install and retry detection."
+            )
         raise NoMatchingProfile(
             f"No {_GOALS[goal]} profile in the catalog matches {platform}. Choose a profile manually."
         )
-    reason = f"Verified {platform} over the selected SSH endpoint. This profile matches the {_GOALS[goal]} goal."
+    reason = f"Verified {platform} over the selected SSH endpoint. "
+    if matching and use_scap and matching.package:
+        reason += f"{matching.package.publisher} adapted this profile from RHEL {matching.major}."
+    else:
+        reason += f"This profile matches the {_GOALS[goal]} goal."
     if profile_id == "devsec-cis-linux":
         reason += " This CIS profile is scan-only. For a separate whole-role fix, choose General Linux hardening on a supported host."
     return {
